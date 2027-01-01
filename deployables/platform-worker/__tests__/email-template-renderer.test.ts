@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { NotificationMessage, TransactionalEmailMessage } from "@chase-sets/outbound-messaging";
+import type {
+  EmailNotificationChannel,
+  NotificationMessage,
+  TransactionalEmailMessage,
+} from "@chase-sets/outbound-messaging";
 import { createSesEmailNotificationAdapter, type SesSendEmailRequest } from "@chase-sets/ses-email";
 import { module as notificationsModule } from "@chase-sets/notifications";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
@@ -7,7 +11,88 @@ import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OrderingOrderCancelledPayload } from "@chase-sets/event-core/public-event-payloads";
 import { platformEmailTemplateRenderer } from "@chase-sets/notifications/server";
 
+const footer = {
+  unsubscribeLink: `https://chasesets.com/unsubscribe?key=${"ab".repeat(32)}`,
+  postalAddress: "1 Example Street, Testville",
+};
+const commercialTemplates = [
+  "waitlist_nurture_welcome",
+  "waitlist_nurture_fee_lock",
+  "waitlist_nurture_open_offers",
+  "waitlist_nurture_wave_approaching",
+  "waitlist_nurture_wave_admitted",
+  "waitlist_beta_invitation",
+];
+
 describe("platform email template renderer", () => {
+  it.each(commercialTemplates)("ends %s with a way to stop it and our postal address, or refuses it", (templateId) => {
+    const render = (templateData: TransactionalEmailMessage["templateData"]) =>
+      platformEmailTemplateRenderer.render(message({ subject: "News", templateId, templateData }));
+    const rendered = render({ headline: "News.", ...footer });
+    expect(rendered.textBody.split("\n").slice(-5)).toEqual([
+      "Stop news and invitations from the waitlist:",
+      footer.unsubscribeLink,
+      footer.postalAddress,
+      "",
+      "Chase Sets",
+    ]);
+    expect(rendered.htmlBody).toContain(`<a href="${footer.unsubscribeLink}"`);
+    expect(rendered.htmlBody).toContain(footer.postalAddress);
+    expect(rendered.unsubscribeUrl).toBe(footer.unsubscribeLink);
+    expect(rendered.textBody).not.toContain("unsubscribeLink:");
+
+    const refusal = "A waitlist email needs its unsubscribe link and our postal address.";
+    expect(() => render({ headline: "News." })).toThrow(refusal);
+    expect(() => render({ headline: "News.", ...footer, unsubscribeLink: "" })).toThrow(refusal);
+    expect(() => render({ headline: "News.", ...footer, postalAddress: null })).toThrow(refusal);
+  });
+
+  it("offers no unsubscribe on an email that is not news", () => {
+    for (const templateId of ["waitlist_signup_confirmation", "order_confirmed", "auth_magic_link"]) {
+      const rendered = platformEmailTemplateRenderer.render(
+        message({ subject: "Yours", templateId, templateData: footer }),
+      );
+      expect(rendered).not.toHaveProperty("unsubscribeUrl");
+      expect(rendered.textBody).not.toContain("Stop news");
+    }
+  });
+
+  it("sends one-click unsubscribe headers with news", async () => {
+    const requests: SesSendEmailRequest[] = [];
+    const adapter = createSesEmailNotificationAdapter({
+      fromEmail: "synthetic-sender@example.test",
+      templateRenderer: platformEmailTemplateRenderer,
+      sendRequest: async (request) => {
+        requests.push(request);
+        return { MessageId: "synthetic_message" };
+      },
+    });
+    for (const templateId of ["waitlist_nurture_welcome", "order_confirmed"]) {
+      const channel: EmailNotificationChannel = {
+        channel: "email",
+        to: [{ email: "collector@example.com" }],
+        subject: "News",
+      };
+      const mapped = {
+        ...message({ subject: "News", templateId, templateData: { headline: "News.", ...footer } }),
+        title: "News",
+        body: "News",
+        channels: [channel],
+      } as unknown as NotificationMessage;
+      await adapter.sendNotificationChannel({ deliveryId: "synthetic_delivery", message: mapped, channel });
+    }
+    const named = requests.map(({ Content }) =>
+      Content.Simple.Headers.filter(({ Name }) => Name.startsWith("List-")).map(({ Name, Value }) => [Name, Value]),
+    );
+    expect(named).toEqual([
+      [
+        ["List-Unsubscribe", `<${footer.unsubscribeLink}>`],
+        ["List-Unsubscribe-Post", "List-Unsubscribe=One-Click"],
+      ],
+      [],
+    ]);
+  });
+
   it.each([
     "waitlist_nurture_welcome",
     "waitlist_nurture_fee_lock",
@@ -20,6 +105,7 @@ describe("platform email template renderer", () => {
         subject: "Your Chase Sets update",
         templateId,
         templateData: {
+          ...footer,
           headline: "A plain-language update.",
           intro: "The useful detail comes first.",
           detailsLink:
@@ -44,6 +130,7 @@ describe("platform email template renderer", () => {
         subject: "Welcome to Chase Sets early access",
         templateId: "waitlist_nurture_welcome",
         templateData: {
+          ...footer,
           foundersTermsLink: "https://chasesets.com/founders?utm_source=waitlist_email",
           discordInviteLink: "https://chasesets.com/welcome?utm_content=discord_invite_welcome",
           referralLink: "https://chasesets.com/?ref=wls_test&utm_medium=waitlist_email",
@@ -55,6 +142,7 @@ describe("platform email template renderer", () => {
         subject: "Your Chase Sets beta access is open",
         templateId: "waitlist_nurture_wave_admitted",
         templateData: {
+          ...footer,
           preferencesLink: "https://marketplace.chasesets.com/?notifications=settings",
         },
       }),

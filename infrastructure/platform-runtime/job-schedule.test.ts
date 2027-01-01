@@ -35,7 +35,12 @@ describe("the host's schedule of its jobs", () => {
             end,
             told,
           });
-          return { ended, stop: () => void told.push("stop"), kill: () => (told.push("kill"), end()) };
+          return {
+            ended,
+            look: (source) => void told.push(`look ${source}`),
+            stop: () => void told.push("stop"),
+            kill: () => (told.push("kill"), end()),
+          };
         },
       },
       fingerprint: LINE,

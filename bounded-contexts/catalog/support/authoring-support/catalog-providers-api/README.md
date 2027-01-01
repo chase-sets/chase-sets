@@ -1,6 +1,7 @@
 # Catalog providers API
 
-The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs, for the
+The routes of the Catalog that tell how its providers stand, those that plan and store a batch of syncs, and the
+one that creates proposed sets with what TCGdex says of them, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -19,8 +20,9 @@ named with or without `catalog`.
 | `GET /api/catalog/source-observations/workbench-surfaces/daily/source-options` | `daily.rs` |
 | `POST /api/catalog/scope-sync-batches/preview` | `batches.rs` |
 | `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
+| `POST /api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create` | `scopes.rs`, `tcgdex.rs` |
 
-Each `GET` needs `catalog.view`, and the two of a batch `catalog.manage`. The attention queue and the workbench wait for
+Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue and the workbench wait for
 every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
 (`GET .../workbench-surfaces/daily/import-preview`), stays with the TypeScript API: a provider has to be asked
 for it.
@@ -162,9 +164,41 @@ Each process that answers has a cache of its own, which these routes share. So w
 replica of the host asks up to four times an hour while somebody looks, as every replica of the TypeScript API
 does without it.
 
+**Proposed sets.** One request creates a Scope Record of each of 1 to 50 proposals, one after another, and accepts
+what providers call the set where no other set can be meant. `creating.rs` of
+[the Catalog's other routes](../catalog-api/README.md) does that by the rules of its one acceptance. Here TCGdex
+is asked first for what the proposals lack.
+
+1. `GET https://api.tcgdex.net/v2/{language}/sets/{id}`, as the one version of TCGdex's profile in force has it,
+   tells the code of a set, the day of its release and its series. A proposal of Pokemon that nobody decided about
+   is looked up by the set it is named after, or by the only one that was seen for it.
+2. Five sets are looked up at once. Each has 8 seconds, its answer included, and is not asked for again. No look
+   starts more than 10 seconds after the request came.
+3. What the caller sends counts first, then what the proposal says, and then TCGdex.
+4. A set of the series `tcgp` was never printed, and is refused. So is one that TCGdex gives no usable answer for,
+   and each one while a setting stops `provider-option-query` of TCGdex. That does not keep the others from being
+   created, and they need not have been looked up.
+5. The lease that every creation of a set takes is had before the first of them. While others have it for 5 seconds
+   the answer is 409 `scope_record_proposal_creation_busy`, and nothing is changed. It is given back after each set
+   and taken again for the next.
+6. `outcome` says what became of each: `created`, `already-created`, `refused` and `failed`, both with their
+   `error`, or `not-started`. A failure leaves the rest not started. So does a lease that is not had again, and the
+   end of 25 seconds. A set for which there was no time left to look it up is not started either, and the others
+   are. Who sends the same proposals again finishes the rest.
+7. `mappingsNeedingReview` has each mapping that an operator has to decide about, with the reason. `otherNames` are
+   other sets that a provider gives the same code.
+
+## What agents take from it
+
+`catalog.create-scopes-from-proposals` at `/mcp` is that route for agents of who operates the platform
+(`src/agents.rs`). Proposals that mean nothing, and a lease that others have, are refused by their code alone. A text
+with the character NUL is refused. The host keeps the keys, so the same key is told the same answer, and what was not
+started is asked for with another one.
+
 ## When the TypeScript API answers
 
-These routes are handed over whole, and nothing is asked here, unless all of this holds when the host starts:
+The route of proposed sets, and its tool, are handed over unless the last two of these hold when the host starts.
+Every other route is handed over whole, and nothing is asked here, unless all of them do:
 
 1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent.
 2. `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger takes no other environment.
@@ -172,7 +206,7 @@ These routes are handed over whole, and nothing is asked here, unless all of thi
 4. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of
-Scrydex. With any other address the routes are handed over.
+Scrydex. With any other address the routes are handed over. `NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set.
@@ -237,6 +271,10 @@ In the Catalog's database:
    `catalog_merge_candidates`, `catalog_provider_option_query_cache`,
    `catalog_source_observation_integration_durable_jobs` and `catalog_provider_scope_observations`, and
    `SELECT, INSERT` on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`.
+5. For proposed sets, what [the Catalog's other routes](../catalog-api/README.md) need to accept one: `SELECT` on
+   `catalog_scope_records`, `catalog_reference_records` and `catalog_provider_scope_mappings`, `SELECT, UPDATE` on
+   `catalog_scope_record_proposals`, `SELECT, INSERT, UPDATE, DELETE` on `catalog_sync_fanout_leases`, and what an
+   append to the event store needs.
 
 ## What it promises
 
@@ -273,11 +311,17 @@ These answers differ from those of the TypeScript API:
 12. A preview or a confirmation whose check of the account cannot be kept is 500, and not told with that as a
     blocker.
 13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
+14. The lease for proposed sets is taken for each of them and not for all at once, so somebody else may create one in
+    between. Each set looks at what there is by then. A new record and the acceptance of its proposal are one
+    transaction.
+15. What TCGdex says of a set is read up to 1 MiB, and only from `https://api.tcgdex.net/`. A longer answer is none, and
+    neither is one that a profile or a redirect looks for elsewhere.
 
 ## Proof
 
 `cargo test` runs the rules, the requests to a stand-in, and pins on the TypeScript that this follows.
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-in of `native-parity/scrydex.ts`, and compares the
-answers, what was asked and what was kept. `native-provider-connections-parity.test.ts` beside it does the same for the
-connections to providers.
+answers, what was asked and what was kept. `native-parity/agent-catalog-scopes.ts` does so for proposed sets, by the
+route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-provider-connections-parity.test.ts`
+does the same for the connections to providers.

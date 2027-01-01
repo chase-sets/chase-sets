@@ -22,6 +22,6 @@ grant, a grant whose secret is no longer read, and a grant file that names no ex
 known to Git count, so add a new file with `git add` before you run it.
 
 A grant declares a use; it does not make it acceptable. The guard still refuses a secret in workflow or job
-`env`, outside the jobs it lists with a reason, and a secret in a pull request workflow outside the image build
-and the preview deploy. `GITHUB_TOKEN` may be used in all those places, but still needs a grant.
+`env`, outside the jobs it lists with a reason, and a secret in a pull request workflow outside the preview
+deploy. `GITHUB_TOKEN` may be used in all those places, but still needs a grant.
 Put a secret in the `env` of the step that reads it.

@@ -1,14 +1,14 @@
 # Scope Sync Batch runner
 
-Sees to the scopes of a Scope Sync Batch natively, as `processNextScopeSyncBatch` does: it starts each one, which asks for its imports, and ends it once they have ended. It also sees to the requests for the operator's browser extension. It asks no provider itself. No host runs it yet: the imports of Scrydex that it asks for need a lane that does them.
+Sees to the scopes of a Scope Sync Batch natively, as `processNextScopeSyncBatch` does: it starts each one, which asks for its imports, and ends it once they have ended. It also sees to the requests for the operator's browser extension. It asks no provider itself. The worker's host has it, off by default and only within the lane that does the imports.
 
 ## What a pass does
 
-It is a job of its own, `catalog.scope-sync-batches`, beside the lane that does the imports. A request for the extension has its turn first (see below). Then:
+The lane `job:catalog.source-observation-integration-jobs.lane-1` has one before each job it claims. Only the parity fixture also runs it as a job of its own, `catalog.scope-sync-batches`. A request for the extension has its turn first (see below). Then:
 
 1. It takes the oldest queued scope whose batch may go on: each of its providers has room under the batch's concurrency, and none has failed as often as the batch allows. A scope that ended because an import was refused for want of credits counts for no failure: its provider was not asked. The rows a pass reads are at most 100, oldest batch first.
 2. Without one, it takes the running scope nobody has seen to for the longest time. A scope is seen to once in two minutes at most.
-3. It goes on with the next scope while the batch it last saw to allows more in a turn, for 10 seconds at most. A scope that is left to somebody else takes nothing of the turn, so a batch of such scopes keeps no other batch waiting.
+3. It goes on with the next scope while the batch it last saw to allows more in a turn. It begins none after 3 seconds, so that the lane comes to its jobs. A scope that is left to somebody else takes nothing of the turn, so a batch of such scopes keeps no other batch waiting.
 
 Each scope is one transaction, so a worker that dies leaves the scope as it was. It takes the lock on what is paid for (below), then the batch, and then the scope. Whoever confirms, cancels or resumes a batch, or tries a set again, takes them in the same order, and so comes before the turn or after it.
 
@@ -67,7 +67,7 @@ It reads the rollout settings of imports that the incumbent reads (`promotion::r
 1. The parts of a start commit together. The incumbent stores the run, each import and each state on its own.
 2. A scope waits two minutes for a lease that somebody else has, and not up to five seconds and then for its claim to end.
 3. A database error is not the end of a scope that has not started before its fifth attempt.
-4. A request for the extension has its turn in this job, at the start of each pass, and not in the import lane. A pass may close one and open the next.
+4. A request for the extension has its turn at the start of each pass. A pass may close one and open the next.
 5. A request that expires writes no log line. Its job has the reason (`extensionFailure`).
 6. A stored scope that says nothing of its game or record fails in words for the operator, such as "Catalog sync scope productDomain is required."
 7. The lock on what is paid for and the batch are held for the whole turn. The incumbent takes them for each import that it stores, so a batch can be cancelled between two imports of one start. Here it is cancelled before the start or after it.
@@ -79,7 +79,9 @@ It reads the rollout settings of imports that the incumbent reads (`promotion::r
 
 ## Switching over
 
-Batches go from one runtime to the other whole: native and TypeScript workers do not see to them at the same time. TypeScript does them at the start of the import lane's turn, and so the extension's requests, so the import lane moves with this job.
+Batches go from one runtime to the other whole: native and TypeScript workers do not see to them at the same time. Both do them, and the extension's requests, at the start of the import lane's turn, so they move with that lane. Each lane of imports does so, which is why the host takes the lane only from a worker that has no second one.
+
+The lane asks nothing of Scrydex yet. A worker with a key for Scrydex (`SCRYDEX_API_KEY`) keeps the lane, and so the batches that ask for its imports.
 
 A native lane that imports from Scrydex has to keep to what was planned, make sure before each request that the import was not cancelled and is still its own, say in each outcome what it asked, and leave a count of the requests of every turn on the import, also of one that it parks or hands back. The limits above count attempts, and would miss those turns.
 

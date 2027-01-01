@@ -34,6 +34,13 @@ open while eBay is asked.
    known, the orders eBay still waits for are read, and those that can be prepared here are
    handed to Fulfillment.
 
+   A card that was added from its eBay listing sells through that listing too, which nobody
+   manages here. Its first sale, or one from up to a day before it was added, links the listing
+   to the card. The link has ended from the start, so nothing at eBay is changed through it. A
+   sale since the card was added is recorded where the sales still open come to exactly the
+   stock there is. Otherwise, or while an earlier question about the card is open, the seller is
+   asked whether it was counted.
+
 The result counts the sellers, shipments and listings taken up (`due`), those that did not
 fail (`ran`) and those that came to something (`acted`). A pass in which one failed is not
 recorded as completed. The others still have their turn.
@@ -94,11 +101,12 @@ The Channels role needs:
 - SELECT on `channel_connections`, `channels_connection_credentials`,
   `channels_ebay_disconnect_records`, `channels_channel_listing_links`,
   `channels_listing_publication_facts`, `channels_inventory_item_facts`,
-  `channels_inventory_hold_facts`,
+  `channels_inventory_hold_facts`, `channels_ebay_listing_stock`,
   `channel_fulfillment_item_facts`, `channel_order_observations` and
   `channel_fulfillment_observations`;
 - SELECT and UPDATE on `channels_ebay_seller_bindings`, which is only locked,
-  `channels_ebay_sale_links`, `channels_ebay_order_reads` and `channels_ebay_shipments`;
+  `channels_ebay_order_reads` and `channels_ebay_shipments`;
+- SELECT, INSERT and UPDATE on `channels_ebay_sale_links`;
 - SELECT, INSERT, UPDATE and DELETE on `channels_ebay_order_lines`;
 - SELECT, INSERT and UPDATE on `channel_order_attention`, `channel_fulfillment_orders`,
   `channel_outbound_lanes`, `channel_outbound_operations` and `event_store_streams`;

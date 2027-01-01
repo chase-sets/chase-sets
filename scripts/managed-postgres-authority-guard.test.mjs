@@ -493,7 +493,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(report.violations).toEqual([{ code: "secret-scope-too-wide", file, jobId, stepAnchor: "job" }]);
   });
 
-  it("refuses a granted secret in a pull request workflow, or one it calls, outside the two preview jobs", async () => {
+  it("refuses a granted secret in a pull request workflow, or one it calls, outside the preview deploy", async () => {
     const secretNames = ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"];
     const job = {
       steps: secretNames.map((name) => ({ name: "Read", env: { VALUE: `\${{ secrets.${name} }}` }, run: "true" })),
@@ -506,7 +506,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
       "nested.yml": { on: { workflow_call: {} }, jobs: { probe: job } },
       "platform-pr.yml": {
         on: { pull_request: {}, merge_group: {} },
-        jobs: { "docker-image": job, "preview-deploy-smoke": job, probe: job, call: call("called.yml") },
+        jobs: { "preview-deploy-smoke": job, probe: job, call: call("called.yml") },
       },
       "target.yml": { on: "pull_request_target", jobs: { probe: job } },
       "trigger-list.yml": { on: ["push", "pull_request"], jobs: { probe: job } },

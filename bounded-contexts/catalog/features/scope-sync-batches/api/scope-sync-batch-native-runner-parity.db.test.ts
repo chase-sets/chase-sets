@@ -22,6 +22,7 @@ import {
   servicesOf,
   until,
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
+import { PENDING } from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
 import {
   BATCHES,
@@ -138,7 +139,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.query(`GRANT SELECT,UPDATE ON ${BATCHES},${UNITS} TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE ON ${JOBS},${STATE} TO ${roles[0]};
         GRANT SELECT,INSERT ON ${[JOB_EVENTS, ...LINKS].join()} TO ${roles[0]};
-        GRANT SELECT,INSERT,UPDATE ON ${REQUESTS} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON ${REQUESTS},catalog_source_observation_integration_work_units TO ${roles[0]};
         GRANT SELECT,UPDATE ON ${PARTS} TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE,DELETE ON ${LEASES} TO ${roles[0]};
         GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_provider_scope_mappings,catalog_merge_candidates,${[SETS, RECORDS, ...PAID]}
@@ -174,7 +175,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      await work(({ owner = WORKER, variables = {} } = {}): Pass => {
+      await work(({ owner = WORKER, variables = {}, lane } = {}): Pass => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -191,7 +192,7 @@ async function withProbe(
         proc.stdin.on("error", () => {});
         const set = { NODE_ENV: process.env.NODE_ENV, DEPLOYMENT_ENVIRONMENT: process.env.DEPLOYMENT_ENVIRONMENT };
         const given = { target, control, marker: config.marker, interval: 1, owner };
-        proc.stdin.end(JSON.stringify({ ...given, variables: { ...set, ...variables } }));
+        proc.stdin.end(JSON.stringify({ ...given, lane, variables: { ...set, ...variables } }));
         return {
           receipt: async () => {
             if (!(await done)) throw new Error("scope sync batch runner exited without receipt");
@@ -337,7 +338,20 @@ it.skipIf(!config)(
       const incumbent = servicesOf(inc);
       const turn = (services = incumbent, claimOwnerId = WORKER) =>
         services.scopeSyncBatches.processNextScopeSyncBatch({ claimOwnerId, claimTtlMs: TTL });
-      await withProbe(config, passwords, async (start) => {
+      await withProbe(config, passwords, async (begin) => {
+        /** A pass that does something is one that the worker would have asked for. */
+        const start: Start = (input) => {
+          const begun = all(native, PENDING).then((found) => ({ waited: found.length > 0, pass: begin(input) }));
+          return {
+            receipt: async () => {
+              const { waited, pass } = await begun;
+              const receipt = await pass.receipt();
+              if (/^ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+              return receipt;
+            },
+            crash: async () => (await begun).pass.crash(),
+          };
+        };
         const pass = () => start().receipt();
         const note = (label: string, line: string) => receipts.push(label + "=" + line);
         const both = [native, inc] as const;
@@ -353,6 +367,7 @@ it.skipIf(!config)(
         };
 
         // An idle turn.
+        expect(await all(native, PENDING)).toEqual([]);
         note("a-idle", await pass());
 
         // One run of each end, alone in its batch.
@@ -894,6 +909,14 @@ it.skipIf(!config)(
       "z-cancelled-paid=ran 1 0 | job#1 completed: scrydex single-card asked job#2",
       "z-cancelled-paid-one=cancelled ended told | scope_op cancelled job#1 1 ended",
       "z-cancelled-paid-import=failed Operator cancelled provider import job.",
+      "q-lane=ran 4 2 | job#1 completed: mtgjson single-card asked job#2, scryfall single-card asked job#3",
+      "q-lane-one=running told | scope_tsp running job#1 1 scope-sync-worker until 2 min",
+      "q-lane-import=completed 1 | asked 2",
+      "q-lane-import=completed 1 | asked 2",
+      "q-lane-disabled=ran 1 0 | job#1 completed: mtgjson single-card asked job#2, scryfall single-card asked job#3",
+      "q-lane-disabled-one=running told | scope_tsp running job#1 1",
+      "q-lane-disabled-import=queued 0 | asked 0",
+      "q-lane-disabled-import=queued 0 | asked 0",
     ]);
   },
   900_000,

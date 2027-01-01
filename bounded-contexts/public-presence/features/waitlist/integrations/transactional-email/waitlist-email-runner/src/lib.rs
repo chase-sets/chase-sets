@@ -6,8 +6,9 @@
 //! becomes the outbox inserts of the incumbent
 //! `buildWaitlistTransactionalEmailProjectionHandlers`: four scheduled nurture
 //! emails for a recorded signup, one beta invitation for an admitted one and
-//! one founders admission email for an account whose signup is stored. See the
-//! README for what it does not cover.
+//! one founders admission email for an account whose signup is stored. None is
+//! written while we have no postal address, or for an address that stopped
+//! these emails, and a fact withheld so stays withheld in a replay. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -123,6 +124,38 @@ pub const PROFILE_SQL: &str = "SELECT role, games, has_store_link, inventory_siz
            FROM public_presence_waitlist_signups
            WHERE signup_id = $1";
 
+/// The incumbent's read of why a fact's email was withheld before (`readWaitlistMail`), verbatim: no row unless it
+/// was.
+pub const WITHHELD_SQL: &str =
+    "SELECT reason FROM public_presence_waitlist_email_withheld WHERE source_event_id = $1";
+
+/// The incumbent's record that a fact's email is withheld for good, verbatim.
+pub const WITHHOLD_SQL: &str =
+    "INSERT INTO public_presence_waitlist_email_withheld (source_event_id, reason, withheld_at)
+           VALUES ($1, $2, now())
+           ON CONFLICT (source_event_id) DO NOTHING";
+/// The reasons it records.
+pub const NO_POSTAL_ADDRESS: &str = "no-postal-address";
+pub const STOPPED: &str = "stopped";
+pub const NO_SIGNUP: &str = "no-signup";
+
+/// The incumbent's read of our postal address (`readWaitlistMail`), verbatim: no row or a null one where none is set.
+pub const POSTAL_ADDRESS_SQL: &str = "SELECT NULLIF(btrim(regexp_replace(value->>'postalAddress', '[[:space:]]+', ' ', 'g')), '') AS postal_address
+           FROM platform_policy_documents
+           WHERE policy_key = $1 AND status = 'active' AND effective_from <= now()
+             AND (effective_until IS NULL OR now() < effective_until)
+           ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
+/// The policy its parameter names.
+pub const EMAIL_POLICY: &str = "public-presence.waitlist-emails";
+
+/// The incumbent's read of an address's link key and choice, verbatim. It gives the address its key the first time,
+/// and locks its row until the fact commits, so that an address that stops these emails waits for what it queues.
+pub const LINK_KEY_SQL: &str =
+    "INSERT INTO public_presence_waitlist_email_choices (email, link_key, created_at)
+           VALUES ($1, replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), now())
+           ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+           RETURNING link_key, stopped_at IS NOT NULL AS stopped";
+
 /// The enqueue and its binds, each the text node-postgres sends for the
 /// incumbent's value.
 #[derive(Debug, PartialEq)]
@@ -144,22 +177,48 @@ pub enum Stop {
     Unported(&'static str),
 }
 
-/// The enqueues for a signup fact, in the incumbent's order; none for another
-/// type or a falsy email. `now` is the outbox clock's `toISOString()`. Every
-/// email is planned before the first is written, as the incumbent maps them.
-pub fn signup_emails(row: &Fact, now: &str) -> Result<Vec<Statement>, Stop> {
+/// Whom a signup fact writes to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Recipient {
+    /// The email as stored in the fact, which the message is sent to.
+    pub email: String,
+    /// It normalized, which the unsubscribe link belongs to.
+    pub address: String,
+}
+
+/// The recipient of a signup fact, or `None` where the incumbent reads and writes nothing (another type, or a
+/// falsy email).
+pub fn recipient(row: &Fact) -> Result<Option<Recipient>, Stop> {
     if row.kind != RECORDED && row.kind != ADMITTED {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let data = row.payload.as_object().ok_or(Stop::Data)?;
-    let Some(email) = truthy(data.get("email")) else {
-        return Ok(Vec::new());
-    };
+    match truthy(data.get("email")) {
+        None => Ok(None),
+        Some(Value::String(email)) => Ok(Some(Recipient {
+            email: email.clone(),
+            address: normalize_email(email, "email")?,
+        })),
+        // Nothing but a string has a `trim` to call.
+        Some(_) => Err(Stop::Poison("email")),
+    }
+}
+
+/// The enqueues for a signup fact, in the incumbent's order. `now` is the
+/// outbox clock's `toISOString()`. Every email is planned before the first is
+/// written, as the incumbent maps them.
+pub fn signup_emails(
+    row: &Fact,
+    recipient: &Recipient,
+    footer: &emails::Footer,
+    now: &str,
+) -> Result<Vec<Statement>, Stop> {
+    let data = row.payload.as_object().ok_or(Stop::Data)?;
+    let to = text(&recipient.email);
     if row.kind == ADMITTED {
         let wave = wave_number(data.get("waveNumber"))?;
         let signup = template(data.get("signupId"), "signupId")?;
-        let invitation = emails::invitation(&wave, &signup);
-        let to = json(email, "email")?;
+        let invitation = emails::invitation(&wave, &signup, footer);
         return Ok(vec![statement(
             row,
             &invitation,
@@ -176,7 +235,6 @@ pub fn signup_emails(row: &Fact, now: &str) -> Result<Vec<Statement>, Stop> {
         Some(_) => return Err(Stop::Unported("recordedAt")),
     };
     let recorded = date(recorded, "recordedAt")?;
-    let to = json(email, "email")?;
     let signup = template(data.get("signupId"), "signupId")?;
     emails::NURTURE
         .iter()
@@ -185,7 +243,7 @@ pub fn signup_emails(row: &Fact, now: &str) -> Result<Vec<Statement>, Stop> {
                 time::iso(time::add_days(recorded, *days)).ok_or(Stop::Unported("recordedAt"))?;
             Ok(statement(
                 row,
-                &emails::nurture(*step, &signup),
+                &emails::nurture(*step, &signup, footer),
                 &to,
                 None,
                 &at,
@@ -196,10 +254,11 @@ pub fn signup_emails(row: &Fact, now: &str) -> Result<Vec<Statement>, Stop> {
 }
 
 /// The account a founders-window fact invites: its email as stored in the
-/// fact, and the signup id that email derives.
+/// fact and normalized, and the signup id that email derives.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invitee {
     pub email: String,
+    pub address: String,
     pub signup_id: String,
 }
 
@@ -212,10 +271,14 @@ pub fn invitee(row: &Fact) -> Result<Option<Invitee>, Stop> {
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     match truthy(data.get("recipientEmail")) {
         None => Ok(None),
-        Some(Value::String(email)) => Ok(Some(Invitee {
-            email: email.clone(),
-            signup_id: stable_signup_id(email)?,
-        })),
+        Some(Value::String(email)) => {
+            let address = normalize_email(email, "recipientEmail")?;
+            Ok(Some(Invitee {
+                email: email.clone(),
+                signup_id: stable_signup_id(&address),
+                address,
+            }))
+        }
         // Nothing but a string has a `trim` to call.
         Some(_) => Err(Stop::Poison("recipientEmail")),
     }
@@ -255,6 +318,7 @@ pub fn founders_email(
     row: &Fact,
     invitee: &Invitee,
     profile: &Profile,
+    footer: &emails::Footer,
     now: &str,
 ) -> Result<Statement, Stop> {
     let data = row.payload.as_object().ok_or(Stop::Data)?;
@@ -271,6 +335,7 @@ pub fn founders_email(
         &starts,
         &ends,
         &profile.missing(),
+        footer,
     );
     Ok(statement(
         row,
@@ -327,26 +392,31 @@ pub fn long_date(ms: i64) -> String {
     format!("{month} {day}, {year}")
 }
 
-/// `stableWaitlistSignupId`: `normalizeEmail`, then a 32-bit djb2 hash over
-/// each character's first UTF-16 unit, in base 36.
-pub fn stable_signup_id(email: &str) -> Result<String, Stop> {
+/// `normalizeEmail` of the fact's `name`.
+pub fn normalize_email(email: &str, name: &'static str) -> Result<String, Stop> {
     let trimmed = js::trim(email);
     let normalized = trimmed.to_lowercase();
     if !is_email(&normalized) {
-        return Err(Stop::Poison("recipientEmail"));
+        return Err(Stop::Poison(name));
     }
     // Rust and V8 may carry different Unicode case tables.
     if trimmed
         .chars()
         .any(|c| !c.is_ascii() && !c.to_lowercase().eq(std::iter::once(c)))
     {
-        return Err(Stop::Unported("recipientEmail"));
+        return Err(Stop::Unported(name));
     }
-    let hash = normalized.chars().fold(5381u32, |hash, c| {
+    Ok(normalized)
+}
+
+/// `stableWaitlistSignupId` of a normalized address: a 32-bit djb2 hash over
+/// each character's first UTF-16 unit, in base 36.
+pub fn stable_signup_id(address: &str) -> String {
+    let hash = address.chars().fold(5381u32, |hash, c| {
         let unit = c.encode_utf16(&mut [0; 2])[0];
         hash.wrapping_mul(33).wrapping_add(u32::from(unit))
     });
-    Ok(format!("wls_{}", base36(hash)))
+    format!("wls_{}", base36(hash))
 }
 
 /// `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`.
@@ -487,24 +557,6 @@ fn statement(
             available_at.to_owned(),
             now.to_owned(),
         ],
-    }
-}
-
-/// A present value's `JSON.stringify` text. An object anywhere inside stalls:
-/// its text keeps JavaScript's member order, which a parsed value does not
-/// carry.
-fn json(value: &Value, name: &'static str) -> Result<String, Stop> {
-    fn ordered(value: &Value) -> bool {
-        match value {
-            Value::Object(_) => false,
-            Value::Array(items) => items.iter().all(ordered),
-            _ => true,
-        }
-    }
-    if ordered(value) {
-        Ok(js::stringify(value))
-    } else {
-        Err(Stop::Unported(name))
     }
 }
 

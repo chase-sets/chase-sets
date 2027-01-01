@@ -51,7 +51,8 @@ pub const STATUS: &str = concat!(
        (SELECT count(*)::int FROM channels_ebay_sale_links link
          WHERE link.connection_id=$1 AND link.ended_at IS NULL) AS listings,
        reads.read_through,CASE WHEN EXISTS (SELECT 1 FROM channels_ebay_sale_links link WHERE link.connection_id=$1
-         AND (ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')) THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
+         AND (ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')) OR (SELECT min(stock.updated_at)-interval '86400 seconds'
+  FROM channels_ebay_listing_stock stock WHERE stock.connection_id=$1 AND stock.status='added') IS NOT NULL THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
        (SELECT jsonb_agg(jsonb_build_object('orderId',order_id,'lineItemId',line_item_id,'title',item_title,
          'inventoryItemId',inventory_item_id,'quantity',quantity,'soldAt',sold_at,'reason',reason,'detail',detail)
          ORDER BY sold_at DESC,order_id,line_item_id) FROM shown) AS orders

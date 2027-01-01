@@ -47,6 +47,17 @@ const PROMOTION_STOPS = [
   "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
 ] as const;
 
+/** What else an operator can set to stop an import. */
+const IMPORT_STOPS = [
+  "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS",
+  "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTER_UNITS",
+  "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+  "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP_UNITS",
+  "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+  "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+  "CATALOG_INTEGRATION_WORKER_MODE",
+] as const;
+
 /** The program that makes a picture's sizes and the libvips sharp loads, where the image has them. */
 export const CATALOG_PICTURE_MAKER = "/usr/local/bin/chase-sets-catalog-picture-maker";
 export const CATALOG_PICTURE_LIBRARY = "/app/lib/libvips-cpp.so";
@@ -102,7 +113,7 @@ export function validNativePictures(pictures: NativePictures) {
 }
 
 /**
- * The host's settings for the lane that promotes the providers' records: each stop by its own name,
+ * The host's settings for the lanes that promote the providers' records: each stop by its own name,
  * set or not, since the host refuses to start without one, whether Catalog takes this worker for
  * production, and where the pictures go.
  */
@@ -115,6 +126,32 @@ export function nativeCatalogPromotionEnvironment(
     ...Object.fromEntries(PROMOTION_STOPS.map((name) => [name, environment[name] ?? ""])),
     NATIVE_CATALOG_PRODUCTION: deployed?.toLowerCase() === "production" ? "on" : "off",
     ...pictureEnvironment("NATIVE_CATALOG_PICTURE", pictures),
+  };
+}
+
+/**
+ * Whether the host can do the providers' imports as this worker does. It asks Scrydex nothing yet, so a worker that
+ * has its key keeps the lane. It also takes the place of one lane alone: each sees to the batches that ask for
+ * imports before its own jobs, and only one runtime may.
+ */
+export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
+  // As `getPositiveNumberEnv` reads it: what is no number above zero is the default.
+  const lanes = Number(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT ?? 1);
+  const hasOneLane = lanes === 1 || !Number.isFinite(lanes) || lanes <= 0;
+  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
+}
+
+/**
+ * What the lane that imports is given beside what the lane that promotes is: each further stop by its own name, set or
+ * not, and the deployment's name, which says whose account the usage of a provider belongs to.
+ */
+export function nativeCatalogImportEnvironment(
+  environment: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string>> {
+  return {
+    ...Object.fromEntries(IMPORT_STOPS.map((name) => [name, environment[name] ?? ""])),
+    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
+    NATIVE_CATALOG_ENVIRONMENT: environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime",
   };
 }
 
