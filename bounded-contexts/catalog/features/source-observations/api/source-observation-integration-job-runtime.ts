@@ -1181,12 +1181,13 @@ export function createSourceObservationIntegrationJobRuntime({
           lastRecordRenewedAt = Date.now();
         }
       },
-      // A cancelled import asks for no further page, nor does one whose batch was cancelled.
+      // A cancelled import asks for no further page, nor does one whose batch was cancelled. The claim is renewed last:
+      // an import that was cancelled meanwhile no longer shows as one of its batch, and its claim is gone.
       beforeProviderRequest: async () => {
-        throwIfJobRunCancelled(input.context);
-        await jobContext.renew();
         if (await createScopeSyncBatchStore(deps.db).isPaidImportCancelled(input.job.jobId))
           throw new Error("The batch of this import was cancelled.");
+        throwIfJobRunCancelled(input.context);
+        await jobContext.renew();
       },
       runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),
       onProgress: async (targetProgress) => {
