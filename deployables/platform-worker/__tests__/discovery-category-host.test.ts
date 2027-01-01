@@ -12,6 +12,7 @@ import {
   hostCascadeBudget,
   idleHostFingerprint,
   ProjectionDispatchRecoveryRequiredError,
+  ProjectionReplyRefusedError,
   ProjectionRequestNotRunError,
   scheduleHostFingerprint,
   startProjectionDispatchPump,
@@ -2905,7 +2906,10 @@ describe("Discovery category host admission", () => {
     }
   });
 
-  it("releases at once when the host did not run the request, and admits the waiting pass", async () => {
+  it.each([
+    ["did not run the request", ProjectionRequestNotRunError],
+    ["ended the pass with a reply the worker refuses", ProjectionReplyRefusedError],
+  ])("releases at once when the host %s, and admits the waiting pass", async (_how, Failure) => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
     let fail!: (error: Error) => void;
@@ -2925,8 +2929,8 @@ describe("Discovery category host admission", () => {
     const waiting = category.run("fp", live()).then(() => (ran = true));
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(ran).toBe(false);
-    fail(new ProjectionRequestNotRunError());
-    await expect(first).rejects.toBeInstanceOf(ProjectionRequestNotRunError);
+    fail(new Failure());
+    await expect(first).rejects.toBeInstanceOf(Failure);
     await waiting;
     expect(calls).toEqual([acquire, "release 1", acquire, "release 2"]);
   });

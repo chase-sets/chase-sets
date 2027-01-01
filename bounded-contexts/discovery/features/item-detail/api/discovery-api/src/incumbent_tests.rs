@@ -46,6 +46,7 @@ const REFERENCES: &str = include_str!("../../../../../support/item-support/refer
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
 const SHOPPING: &str = include_str!("../../../../google-shopping-operations/api/sync-job.ts");
+const SHOPPING_CALLED: &str = include_str!("../../../../google-shopping-operations/api/mcp.ts");
 const LIST_QUERY: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const JOBS: &str =
@@ -72,6 +73,12 @@ const VISIBILITY: &str =
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/discovery.ts");
 const LIST_WORDS: &str = include_str!("../../../../../../../contracts/localization/locales/en.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/catalog.ts");
+const CALLED: &str = include_str!("../../../../../support/item-support/mcp.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/localization/money.ts");
+const PICTURES: &str = include_str!("../../../../../support/item-support/public-product-images.ts");
+const ADDRESSES: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/public-product-urls.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
@@ -97,6 +104,36 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            AGENTS,
+            "export const PRICE_FILTER_IGNORED_CONTENT",
+            "",
+            0x6483_a892_29d3_20d1,
+        ),
+        (
+            CALLED,
+            "function readOptionalPositiveInteger(",
+            "",
+            0xf753_a0ae_3bba_3f44,
+        ),
+        (
+            MONEY,
+            "export function formatMoney(",
+            "\n}\n",
+            0x478b_b346_d745_4780,
+        ),
+        (
+            PICTURES,
+            "import type { createPublicProductUrlPolicy }",
+            "",
+            0x6ab3_bdb0_919e_1ea5,
+        ),
+        (
+            ADDRESSES,
+            "export function absoluteHttpsUrl(",
+            "",
+            0x743e_1fa8_e70a_5aad,
+        ),
         (
             ITEM_ROUTES,
             "app.get(\"/:id/seller-overlay\"",
@@ -433,6 +470,24 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/sync-jobs/:jobId\", ",
             "\n  app.get(\"/sync-jobs/:jobId/events\"",
             0xc8a8_bdfa_29d2_719b,
+        ),
+        (
+            SHOPPING_CALLED,
+            "const GOOGLE_SHOPPING_PERMISSION",
+            "\nfunction readRequiredString(",
+            0x254c_88e4_9e05_161a,
+        ),
+        (
+            SHOPPING_CALLED,
+            "function readRequiredString(",
+            "\nexport function createGoogleShoppingMcpHandlers(",
+            0x07b8_65f3_a383_dc1d,
+        ),
+        (
+            SHOPPING_CALLED,
+            "  const enqueueDiagnosticsRefresh: McpToolHandler",
+            "\n  return {\n    toolHandlers: {\n",
+            0xbbdd_0d67_8426_ff35,
         ),
         (
             SHOPPING_ROUTES,

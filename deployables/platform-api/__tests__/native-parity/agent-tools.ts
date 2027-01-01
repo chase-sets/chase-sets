@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import {
   MCP_CLIENT_CAPABILITIES_HEADER,
   MCP_CLIENT_NAME_HEADER,
@@ -11,12 +9,9 @@ import {
   MCP_NAME_HEADER,
   MCP_PROTOCOL_VERSION_HEADER,
 } from "@chase-sets/platform-runtime/mcp-protocol";
+import { before, during, minted, throughMemberships, type Headers } from "./agent-operators";
 import { atOnce, type Bench } from "./bench";
-import { accounts, id, insert, type Caller } from "./callers";
 import type { Ask } from "./compare";
-import { sides } from "./databases";
-
-type Headers = Readonly<Record<string, string>>;
 
 const talk = "/mcp";
 const lists = ["/mcp/services", "/mcp/tools", "/mcp/resources"];
@@ -59,110 +54,37 @@ export async function everybody({ compare, fixture }: Bench) {
   await compare.same("with a query", 200, { path: `${lists[1]!}?serviceId=auth&a=%zz` });
 }
 
-/** Agents of the platform admin, by what each was granted. */
-const granted = {
-  "agent that reads": ["operations:read"],
-  "agent that writes": ["operations:write"],
-  "agent that reads and writes": ["operations:read", "operations:write", "catalog:read"],
-  "agent without operations": ["catalog:read", "account:read"],
-} as const;
-const minted: string[] = [];
-
-export async function operators({ compare, databases, fixture }: Bench) {
-  const agents: Record<string, Headers> = {};
-  for (const [index, [name, scopes]] of Object.entries(granted).entries()) {
-    const secret = `ucp_at_${randomBytes(24).toString("base64url")}`;
-    minted.push(secret);
-    agents[name] = { authorization: `Bearer ${secret}` };
-    for (const side of sides)
-      await insert(databases.on(side, "identity"), "identity_linked_platform_authorizations", {
-        authorization_id: id("upa", 50 + index),
-        platform_profile_url: "https://agent.example.test/profile",
-        client_id: "parity-operator",
-        user_id: id("usr", 9),
-        account_id: accounts.platform,
-        scopes,
-        status: "active",
-        access_token_hash: createHash("sha256").update(secret).digest("hex"),
-        access_token_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-        granted_at: "2026-12-01T00:00:00.000Z",
-      });
-  }
-  const append = async (member: number, eventType: string, payload: object) => {
-    for (const side of sides)
-      await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
-        streamId: `identity.membership-${id("mbr", member)}`,
-        expectedVersion: "any",
-        context: {
-          tenantId: "tnt_identity",
-          audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
-        } as never,
-        events: [{ eventType: `identity.membership.${eventType}`, payload: payload as never }],
-      });
-  };
-  const all = async (when: string, callers: Readonly<Record<string, Headers>>) => {
-    const seen: Record<string, number> = {};
+export async function operators(bench: Bench) {
+  const { compare } = bench;
+  const seen = new Map<string, number>();
+  await throughMemberships(bench, async (when, callers) => {
     for (const [name, headers] of Object.entries(callers)) {
       for (const path of lists) {
         const { native } = await compare.same(`${path} for the ${name} ${when}`, 200, { path, headers });
-        if (path === lists[1]) seen[name] = told(native.text, "tools");
+        if (path === lists[1]) seen.set(`${name} ${when}`, told(native.text, "tools"));
       }
       for (const method of ["tools/list", "resources/list"])
         await compare.same(`${method} for the ${name} ${when}`, 200, say(method, {}, headers));
     }
-    return seen;
-  };
-  const headersOf = (caller: Caller) => caller.headers;
-  const admin = { "platform admin": headersOf(fixture.callers["platform admin"]) };
-  const nine = { ...admin, ...agents };
-
-  const before = await all("before a membership's stream", nine);
-  const grant = (member: number, more: object = {}) =>
-    append(member, "granted", {
-      membershipId: id("mbr", member),
-      userId: id("usr", member),
-      accountId: accounts.owner,
-      roleKey: "platform-admin",
-      ...more,
-    });
-  await grant(9, { accountId: accounts.platform });
-  const during = await all("while it says so", nine);
+  });
+  const count = (name: string, when: string) => seen.get(`${name} ${when}`) ?? 0;
   for (const name of ["platform admin", "agent that reads", "agent that writes", "agent that reads and writes"])
-    compare.note(`the tools of the ${name}`, during[name]! > before[name]! ? null : "are no more than without");
+    compare.note(
+      `the tools of the ${name}`,
+      count(name, during) > count(name, before) ? null : "are no more than without",
+    );
   compare.note(
     "the tools of an agent that writes",
-    during["agent that writes"]! > during["agent that reads"]! ? null : "are no more than of one that reads",
+    count("agent that writes", during) > count("agent that reads", during)
+      ? null
+      : "are no more than of one that reads",
   );
+  const without = "agent without operations";
   compare.note(
     "the tools of an agent without operations",
-    during["agent without operations"] === before["agent without operations"] ? null : "are others than before",
+    count(without, during) === count(without, before) ? null : "are others than before",
   );
-  for (const [event, payload, when] of [
-    ["role-changed", { roleKey: "owner" }, "once the role is another"],
-    ["role-changed", { roleKey: "platform-admin" }, "once it is the same again"],
-    ["revoked", {}, "once it is revoked"],
-    ["reinstated", {}, "once it is reinstated"],
-  ] as const) {
-    await append(9, event, payload);
-    await all(when, nine);
-  }
-
-  // The stream alone decides, not the role a session was given.
-  const of = (name: "owner" | "manager" | "fulfillment member" | "viewer") => ({
-    [name]: headersOf(fixture.callers[name]),
-  });
-  await grant(1);
-  await all("whom only the stream says to operate", of("owner"));
-  await grant(7, { userId: id("usr", 1) });
-  await all("whose membership is of another user", of("manager"));
-  await grant(8, { accountId: accounts.platform });
-  await all("whose membership is of another account", of("fulfillment member"));
-  await grant(2, { membershipId: "" });
-  await all("whose membership has no id", of("viewer"));
-  await append(9, "archived", {});
-  await all("whose stream says what nobody knows", admin);
 }
-
 export async function versions({ compare }: Bench) {
   const meta = (version: unknown, more: object = {}) => ({
     params: { _meta: { [MCP_META_PROTOCOL_VERSION_KEY]: version, ...more } },

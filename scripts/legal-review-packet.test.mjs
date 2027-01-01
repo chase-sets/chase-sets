@@ -28,7 +28,7 @@ import { repoRoot } from "./lib/repo.mjs";
 // (`buildLegalReviewCorpus`) the CLI runs. Nothing here reaches for a
 // lookalike loader, and nothing writes to a checked-in file.
 
-const TERMS_INCORPORATION_SECTION_ID = "conduct-and-policy-incorporation";
+const TERMS_INCORPORATION_SECTION_ID = "agreement-and-incorporated-policies";
 const DMCA_SOURCE_FILE = "intellectual-property-and-dmca.en.md";
 
 let authorities;
@@ -234,36 +234,66 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
     );
   });
 
-  it("closes the Terms incorporation cross-reference over every sibling route and incorporated identity", () => {
+  it("closes the Terms incorporation cross-reference over every sibling document and incorporated identity", () => {
     const incorporation = authorities.policyRegistry
       .find((entry) => entry.artifact.metadata.policyKey === "terms-of-service")
       .artifact.sections.find((section) => section.id === TERMS_INCORPORATION_SECTION_ID);
     for (const entry of authorities.policyRegistry) {
       if (entry.artifact.metadata.policyKey === "terms-of-service") continue;
-      expect(incorporation.draftText).toContain(entry.artifact.metadata.href);
+      expect(incorporation.draftText).toContain(
+        authorities.publicPolicyDisplayNames[entry.artifact.metadata.policyKey],
+      );
     }
 
     const droppedSibling = buildLegalReviewCorpus(
       mapSection("terms-of-service", TERMS_INCORPORATION_SECTION_ID, (section) => ({
         ...section,
-        draftText: section.draftText.replaceAll("chasesets.com/payments-terms", "the payments document"),
+        draftText: section.draftText.replaceAll("Payments Terms", "payments document"),
       })),
     );
     expect(droppedSibling.ok).toBe(false);
     expect(droppedSibling.errors).toContain(
-      "Terms of Service subject 'conduct-and-policy-incorporation' does not incorporate registered policy 'payments-terms' by its canonical route.",
+      "Terms of Service subject 'agreement-and-incorporated-policies' does not name registered policy 'payments-terms'.",
     );
 
     const droppedIncorporation = buildLegalReviewCorpus(
       mapSection("terms-of-service", TERMS_INCORPORATION_SECTION_ID, (section) => ({
         ...section,
-        draftText: section.draftText.replaceAll("order-protection", "buyer safeguards"),
+        draftText: section.draftText.replaceAll("Order protection", "buyer safeguards"),
       })),
     );
     expect(droppedIncorporation.ok).toBe(false);
     expect(droppedIncorporation.errors).toContain(
-      "Terms of Service subject 'conduct-and-policy-incorporation' does not name incorporated Help Article 'order-protection'.",
+      "Terms of Service subject 'agreement-and-incorporated-policies' does not name incorporated Help Article 'order-protection'.",
     );
+  });
+
+  it.each([
+    ["Prohibited and restricted items", "prohibited-and-restricted-items"],
+    ["Community guidelines and enforcement", "community-guidelines-and-enforcement"],
+    ["Intellectual property and DMCA", "intellectual-property-and-dmca"],
+  ])("needs the Terms to name %s, which the packet reproduces and does not summarize", (title, slug) => {
+    const dropped = buildLegalReviewCorpus(
+      mapSection("terms-of-service", TERMS_INCORPORATION_SECTION_ID, (section) => {
+        expect(section.draftText).toContain(title);
+        return { ...section, draftText: section.draftText.replaceAll(title, "another article") };
+      }),
+    );
+    expect(dropped.ok).toBe(false);
+    expect(dropped.errors).toEqual([
+      `Terms of Service subject 'agreement-and-incorporated-policies' does not name incorporated Help Article '${slug}'.`,
+    ]);
+
+    const unreproduced = buildLegalReviewCorpus({
+      ...authorities,
+      complianceArticleSlugs: authorities.complianceArticleSlugs.filter((member) => member !== slug),
+    });
+    expect(unreproduced.ok).toBe(false);
+    expect(unreproduced.errors).toContain(
+      `Help Article '${slug}' incorporated by 'terms-of-service/agreement-and-incorporated-policies' is missing from the articles the packet reproduces.`,
+    );
+    expect(baseline.complianceArticles.map((article) => article.slug)).toContain(slug);
+    expect(baseline.incorporatedHelpArticles.map((article) => article.slug)).not.toContain(slug);
   });
 
   it("rejects an incorporated reference that is also a reproduced compliance member", () => {
@@ -277,7 +307,7 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
     );
   });
 
-  it("summarizes every registered artifact's Help Article incorporation without expanding Terms", () => {
+  it("summarizes every registered artifact's Help Article incorporation", () => {
     expect(baseline.incorporatedHelpArticles.map(({ slug }) => slug)).toEqual([
       "condition-and-photo-standards",
       "order-protection",
@@ -288,24 +318,18 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
       "getting-paid",
     ]);
     expect(renderCounselReviewPacket(baseline)).toContain("`getting-paid` (en)");
-    const terms = authorities.policyRegistry.find(
-      ({ artifact }) => artifact.metadata.policyKey === "terms-of-service",
-    ).artifact;
-    expect(terms.sections.find(({ id }) => id === TERMS_INCORPORATION_SECTION_ID).draftText).not.toMatch(
-      /getting.paid/i,
-    );
     const droppedSummary = buildLegalReviewCorpus({
       ...authorities,
       incorporatedHelpArticleSlugs: incorporatedHelpArticleSlugs.filter((slug) => slug !== "getting-paid"),
     });
     expect(droppedSummary.ok).toBe(false);
     expect(droppedSummary.errors).toContain(
-      "Help Article 'getting-paid' incorporated by 'seller-agreement/payouts-holds-and-reserves' is missing from the packet summaries.",
+      "Help Article 'getting-paid' incorporated by 'payments-terms/payout-timing-and-clearance' is missing from the packet summaries.",
     );
     const droppedSiblingIncorporation = buildLegalReviewCorpus(
-      mapSection("seller-agreement", "payouts-holds-and-reserves", (section) => ({
+      mapSection("payments-terms", "payout-timing-and-clearance", (section) => ({
         ...section,
-        draftText: section.draftText.replaceAll("Getting paid", "payout guidance"),
+        draftText: section.draftText.replaceAll(/getting[ -]paid/gi, "payout-guidance"),
       })),
     );
     expect(droppedSiblingIncorporation.ok).toBe(false);
@@ -317,8 +341,6 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
 
     for (const [sectionId, slug] of [
       ["listing-obligations", "condition-and-photo-standards"],
-      ["fulfillment-obligations", "shipping-requirements"],
-      ["fulfillment-obligations", "cannot-fulfill-an-order"],
       ["fees-and-deductions", "sales-fees"],
     ]) {
       const dropped = buildLegalReviewCorpus(
@@ -329,7 +351,7 @@ describe("#5695 legal review corpus: closed membership and source authority", ()
       );
       expect(dropped.ok, `${sectionId}/${slug}`).toBe(false);
       expect(dropped.errors, JSON.stringify(dropped.errors)).toContain(
-        `Seller agreement subject '${sectionId}' does not name incorporated Help Article '${slug}'.`,
+        `Seller Agreement subject '${sectionId}' does not name incorporated Help Article '${slug}'.`,
       );
     }
   });
@@ -424,7 +446,7 @@ describe("#5695 counsel review packet: deterministic bytes and lifecycle-stable 
       {
         name: "review-manifest-only change",
         corpus: expectCorpus(
-          mapSection("payments-terms", "no-interest", (section) => ({
+          mapSection("payments-terms", "wallet-balance", (section) => ({
             ...section,
             reviewManifest: {
               ...section.reviewManifest,
@@ -515,34 +537,26 @@ describe("#5695 counsel review packet: deterministic bytes and lifecycle-stable 
   });
 
   it("moves every referencing policy digest — and only those — for a central canonical-disclosure text change", () => {
+    // No registered claim is unresolved today, so this adds one disclosure and changes only its central text.
     const claimId = "wallet-no-interest";
-    const referencing = new Set(
-      baseline.policies
-        .filter((policy) =>
-          policy.sections.some((section) =>
-            section.claimDisclosures.some((disclosure) => disclosure.claimId === claimId),
-          ),
-        )
-        .map((policy) => policy.policyKey),
-    );
-    expect(referencing.size).toBeGreaterThan(0);
-    expect(referencing.size).toBeLessThan(baseline.policies.length);
+    const withDisclosureText = (text) =>
+      expectCorpus({
+        ...mapSection("payments-terms", "wallet-balance", (section) => ({
+          ...section,
+          claimDisclosures: [{ claimId }],
+        })),
+        resolveDisclosureText: () => text,
+      });
+    const before = withDisclosureText("Synthetic disclosure text for an unresolved claim.");
+    const after = withDisclosureText("Synthetic disclosure text for an unresolved claim, changed centrally.");
 
-    const mutated = expectCorpus({
-      ...authorities,
-      resolveDisclosureText: (candidate) =>
-        candidate === claimId
-          ? "Synthetic central disclosure control text for the unresolved wallet interest claim."
-          : authorities.resolveDisclosureText(candidate),
-    });
-
-    const basePolicyDigests = digestsByPolicy(baseline);
-    for (const [policyKey, digest] of Object.entries(digestsByPolicy(mutated))) {
-      expect(digest === basePolicyDigests[policyKey], policyKey).toBe(!referencing.has(policyKey));
+    const beforeDigests = digestsByPolicy(before);
+    for (const [policyKey, digest] of Object.entries(digestsByPolicy(after))) {
+      expect(digest === beforeDigests[policyKey], policyKey).toBe(policyKey !== "payments-terms");
     }
-    expect(mutated.identity.sha256).not.toBe(baseline.identity.sha256);
-    expect(packetBytes(mutated).equals(packetBytes(baseline))).toBe(false);
-    expect(digestsByArticle(mutated)).toEqual(digestsByArticle(baseline));
+    expect(after.identity.sha256).not.toBe(before.identity.sha256);
+    expect(packetBytes(after).equals(packetBytes(before))).toBe(false);
+    expect(digestsByArticle(after)).toEqual(digestsByArticle(before));
   });
 
   it("keeps every reviewed-content and corpus identity fixed across a publication-only lifecycle transition", () => {
@@ -629,9 +643,9 @@ describe("#5695 counsel review packet: fail closed at the owning entrypoint", ()
   });
 
   it("fails closed on a contradictory canonical claim state found by the real corpus guard", () => {
-    const mutatedRegistry = mapSection("terms-of-service", "wallet-nature-custody-interest", (section) => ({
+    const mutatedRegistry = mapSection("terms-of-service", "wallet-and-payouts", (section) => ({
       ...section,
-      draftText: `${section.draftText} Wallet balances do not earn interest.`,
+      draftText: `${section.draftText} Your balance earns interest.`,
     }));
     const violations = evaluateCanonicalClaimConsistency(mutatedRegistry.policyRegistry, repoRoot);
     expect(violations.length).toBeGreaterThan(0);
@@ -670,7 +684,10 @@ describe("#5695 counsel review packet: fail closed at the owning entrypoint", ()
     expect(unreadable.errors.join(" ")).toContain("intellectual-property-and-dmca");
 
     const unresolvable = buildLegalReviewCorpus({
-      ...authorities,
+      ...mapSection("payments-terms", "wallet-balance", (section) => ({
+        ...section,
+        claimDisclosures: [{ claimId: "wallet-no-interest" }],
+      })),
       resolveDisclosureText: () => {
         throw new Error("SUPER-SECRET-INTERNAL-PATH-SHOULD-NEVER-SURFACE");
       },

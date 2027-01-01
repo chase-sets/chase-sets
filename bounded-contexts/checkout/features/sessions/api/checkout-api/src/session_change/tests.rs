@@ -57,7 +57,7 @@ fn a_choice_is_read_as_javascript_reads_it() {
         );
     }
     let odd = json!({ "shippingOption": { "toString": 1 } });
-    assert_eq!(Way::Shipping.asked(&odd), Err(invalid(NO_TEXT)));
+    assert_eq!(Way::Shipping.asked(&odd), Err(unreadable()));
 
     for (body, is_chosen, quote) in [
         (
@@ -92,11 +92,7 @@ fn a_choice_is_read_as_javascript_reads_it() {
     }
 
     for way in WAYS {
-        let Err(Stop::Refused { code, message }) = way.asked(&Value::Null) else {
-            panic!("a refusal");
-        };
-        assert_eq!(code, INVALID);
-        assert!(message.starts_with("Cannot read properties of null (reading '"));
+        assert_eq!(way.asked(&Value::Null), Err(unreadable()));
     }
 }
 

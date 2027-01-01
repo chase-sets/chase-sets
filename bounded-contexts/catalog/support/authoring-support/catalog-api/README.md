@@ -1,6 +1,6 @@
 # Catalog API
 
-The 187 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 188 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -93,6 +93,7 @@ so requests may be split between them.
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
+| `POST /scope-sync-batches/resolve-held-sets` | `held.rs` |
 
 Two other crates answer under names of their own:
 
@@ -192,6 +193,32 @@ to the active items (`measure_impact.rs`): which Products a Blueprint allows is 
 [the reaction that gives them their sizes](../../../features/product-measures/read-model/measure-resolution-runner/README.md).
 What a request says is read in the words of the TypeScript schema (`measure_sent.rs`). The workers'
 `catalog.product-measure-sweep` job publishes a new size.
+
+Agents of who operates the platform read some of it at `/mcp` too. `agents.rs` offers 24 tools, after the `mcp.ts`
+of each feature. Each asks what its route asks and reads the same. A few tell it in another way: a Category
+with how many items are in it, a set without the languages there are to choose from, an observation with `syncRunId`
+besides, and the jobs about a set in one list, those under way before those that failed. What is not there is refused
+in the words of the tool. Whether somebody operates the platform the host asks of Identity before each call
+([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
+They change single Categories, Blueprints, Reference Records and items the same way, with 35 tools in
+`agents/changes.rs`. Each ends in the command of its route, which asks of the relationships of a Reference Record what
+[the routes ask](#what-it-refuses-and-what-it-keeps) (2). Arguments that do not fit are refused before that, in the
+words and the order of its `mcp.ts`. The refusal to publish an item says what the item lacks. The host keeps the keys of
+these calls ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7). A text that holds the
+character NUL, which PostgreSQL cannot store, is refused, while the TypeScript API answers that something failed.
+
+Ten more tools in `agents/many.rs` publish, end or edit many items at once, or publish or end many Blueprints or
+Categories. A preview stores nothing. What an agent confirms becomes the job that the route adds, and `catalog.get-authoring-job`
+tells how far it is. A filter of Blueprints or Categories is refused where it matches more than 10,500, and the refusal
+asks for a narrower one or for ids.
+
+Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what a product holds, pause a provider's
+refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
+merge candidates. A mapping is refused by its code, as its route names it.
+
+Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
+work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 
@@ -538,9 +565,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
     failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
     read.
-84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
-    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
-    404 here.
+84. Planning, confirming and counting stay with TypeScript. `counts` is the id of no batch, so it is 404
+    here.
 85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
     of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
     the set's game and kind, unless an operator said for that unit that the provider has no such set. A
@@ -575,6 +601,16 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
     for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
 94. In rules 90 and 93 a body of `null` is one that names nothing, where the TypeScript API answers 500.
+95. A file of the sets somebody holds is a form with that one file in it, whose header says nothing but its
+    name, its field and its kind. Its rows are read by the columns `Product Line` and `Set Name`, each of
+    which it has once, and an empty line is a row too. A file of another form, one that is no UTF-8 or no CSV
+    and one of more than 100,000 rows are 400, with what is wrong with it. Nothing of a file is stored or
+    logged.
+96. The host leaves a body over 8 MiB to the TypeScript API, which takes files of up to 16 MiB, and so it does
+    with a file that names more than 10,000 sets or has more than 2 MiB of their names.
+97. A set of a file is looked for by its name among the English sets and expansions that were listed for its game,
+    without regard to capitals and blanks. It is one of ours when exactly one of them has the name and exactly
+    one of our sets was accepted for that. Every other is told with the reason why it is not.
 
 ## Proof
 

@@ -288,6 +288,31 @@ export function isSafePrimaryWorkbenchReturnPath(path: string): boolean {
   }
 }
 
+const retiredWorkbenchRoute = /legacy|compat|raw-json|god-page/i;
+
+/**
+ * Whether a link names a retired page or mode: its path, a parameter's name, or
+ * the parameters that choose a page. Every other value is catalog data, such as
+ * the set "Legacy of Destruction", and says nothing about the route.
+ */
+export function namesRetiredPrimaryWorkbenchRoute(href: string): boolean {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(href, "https://admin.example");
+  } catch {
+    return true;
+  }
+  return (
+    retiredWorkbenchRoute.test(parsedUrl.pathname) ||
+    [...parsedUrl.searchParams].some(
+      ([key, value]) =>
+        retiredWorkbenchRoute.test(key) ||
+        ((key === "section" || key === "source") && retiredWorkbenchRoute.test(value)) ||
+        (key === "returnPath" && namesRetiredPrimaryWorkbenchRoute(value)),
+    )
+  );
+}
+
 export function isSafePrimaryWorkbenchObservabilityLink(path: string): boolean {
   if (isSafePrimaryWorkbenchReturnPath(path)) {
     return true;

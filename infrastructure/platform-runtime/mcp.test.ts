@@ -1962,6 +1962,48 @@ describe("MCP runtime routes", () => {
     );
   });
 
+  it("changes an Offer's price once for an agent that repeats the call", async () => {
+    const handler = vi.fn(async () => ({
+      accountId: "account_1",
+      id: "off_1",
+      offerId: "off_1",
+      version: 2,
+      status: "submitted",
+      resourceUri: "chase-sets://marketplace/account_1/offers/off_1",
+    }));
+    const app = createActorApp(
+      { ...actor, permissions: ["offers.manage"] },
+      { toolHandlers: { "marketplace.update-offer-price": handler } },
+    );
+    const call = async () => {
+      const response = await app.request("/", {
+        method: "POST",
+        body: JSON.stringify(
+          createRequest("tools/call", {
+            name: "marketplace.update-offer-price",
+            arguments: {
+              accountId: "account_1",
+              offerId: "off_1",
+              attemptId: "mcp_offer_price_attempt_0001",
+              requestHash: "a".repeat(64),
+              priceAmount: "12.00",
+              priceCurrencyCode: "USD",
+              idempotencyKey: "mcp_offer_price_0001",
+              confirmed: true,
+              confirmationText: "Update Offer Price.",
+            },
+          }),
+        ),
+      });
+      return response.json();
+    };
+
+    const first = await call();
+    expect(first.result).toMatchObject({ structuredContent: { offerId: "off_1", version: 2 } });
+    expect((await call()).result).toEqual(first.result);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
   it("returns an OAuth scope challenge when an agent grant needs incremental consent", async () => {
     const handler = vi.fn();
     const audit = vi.fn();
@@ -2258,6 +2300,101 @@ describe("MCP runtime routes", () => {
       }),
     );
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a tool whose answer is good only once", () => {
+    const setup = (handler: () => Promise<unknown>) => {
+      const repeat = vi.fn(async () => ({ url: "https://setup.example.test/next" }));
+      const clock = { now: Date.parse("2026-12-01T00:00:00Z") };
+      const store = createMemoryPlatformIdempotencyStore({
+        now: () => clock.now,
+        retentionMs: 7 * 24 * 60 * 60_000,
+      });
+      const put = vi.fn(store.complete);
+      const first = vi.fn(handler);
+      const app = (tool: unknown) =>
+        createActorApp(actor, {
+          idempotencyStore: { ...store, complete: put },
+          toolHandlers: { "settlement.request-payout": tool as never },
+        });
+      const call = async (tool: unknown, amount = "25.00") => {
+        const request = createRequest("tools/call", {
+          name: "settlement.request-payout",
+          arguments: {
+            accountId: "account_1",
+            amount,
+            reason: "Seller requested payout.",
+            idempotencyKey: "idem_once",
+            confirmationText: "Request Payout.",
+          },
+          confirmation: { confirmed: true, text: "Request Payout." },
+        });
+        return (await app(tool).request("/", { method: "POST", body: JSON.stringify(request) })).json();
+      };
+      return { clock, put, first, repeat, call, tool: Object.assign(first, { repeat }) };
+    };
+    const link = (name: string) => toolSuccessResponse("request_1", { url: `https://setup.example.test/${name}` });
+
+    it("makes the answer anew for every repeat and keeps none", async () => {
+      const { clock, put, first, repeat, call, tool } = setup(async () => ({
+        url: "https://setup.example.test/first",
+      }));
+
+      expect(await call(tool)).toEqual(link("first"));
+      expect(await call(tool)).toEqual(link("next"));
+      clock.now += 6 * 24 * 60 * 60_000;
+      expect(await call(tool)).toEqual(link("next"));
+
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(repeat).toHaveBeenCalledTimes(2);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(put.mock.calls)).not.toContain("setup.example.test");
+    });
+
+    it("does not give an answer again that an earlier release kept, and tells an API that can't repeat so", async () => {
+      const { call, tool, first, repeat } = setup(async () => ({ url: "https://setup.example.test/first" }));
+      const older = vi.fn(async () => ({ url: "https://setup.example.test/first" }));
+
+      expect(await call(older)).toEqual(link("first"));
+      expect(await call(tool)).toEqual(link("next"));
+      expect(first).not.toHaveBeenCalled();
+      expect(repeat).toHaveBeenCalledTimes(1);
+
+      const newer = setup(async () => ({ url: "https://setup.example.test/first" }));
+      await newer.call(newer.tool);
+      expect(await newer.call(older)).toEqual(
+        toolErrorResponse(
+          "request_1",
+          "This request was already done, and its answer could be used only once. Send it again with a new idempotency key.",
+        ),
+      );
+      expect(older).toHaveBeenCalledTimes(1);
+    });
+
+    it("repeats a refusal, and refuses other arguments and a key that is too old, as for any tool", async () => {
+      const refused = setup(async () => {
+        throw new Error("Payout setup is closed.");
+      });
+      await refused.call(refused.tool);
+      expect(await refused.call(refused.tool)).toEqual(toolErrorResponse("request_1", "Payout setup is closed."));
+      expect(refused.repeat).not.toHaveBeenCalled();
+
+      const { clock, call, tool, repeat } = setup(async () => ({ url: "https://setup.example.test/first" }));
+      await call(tool);
+      expect(JSON.stringify(await call(tool, "26.00"))).toContain("different MCP tool arguments");
+      clock.now += 8 * 24 * 60 * 60_000;
+      expect(JSON.stringify(await call(tool))).toContain("its answer is no longer kept");
+      expect(repeat).not.toHaveBeenCalled();
+    });
+
+    it("does not keep the failure of a repeat", async () => {
+      const { call, tool, repeat } = setup(async () => ({ url: "https://setup.example.test/first" }));
+      await call(tool);
+      repeat.mockRejectedValueOnce(new Error("The provider did not answer."));
+
+      expect(await call(tool)).toEqual(toolErrorResponse("request_1", "The provider did not answer."));
+      expect(await call(tool)).toEqual(link("next"));
+    });
   });
 
   it("issue-7171-key-hash-and-mcp-boundary sends every owner-authoritative replay to Fulfillment without an outer reservation", async () => {

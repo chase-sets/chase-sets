@@ -6,7 +6,7 @@ use crate::{
     Row,
     cart_state::event,
     others::{Others, heard},
-    session_change::{CANCELLED, Chooser, INVALID, NO_TEXT, with_commits},
+    session_change::{CANCELLED, Chooser, INVALID, unreadable, with_commits},
     session_state::{NOT_FOUND, State, Stop, says},
     sessions,
 };
@@ -197,7 +197,7 @@ pub(crate) fn address(said: &Value) -> Result<Value, Stop> {
     ] {
         let text = part(name).map(|part| {
             let text = coerce::string(part);
-            text.ok_or_else(|| Stop::refused(INVALID, NO_TEXT))
+            text.ok_or_else(unreadable)
         });
         let text = text.transpose()?.map_or(other, Value::String);
         address.insert(name.into(), text);
@@ -268,7 +268,7 @@ mod tests {
             Value::Null
         );
         let odd = address(&json!({ "city": { "toString": 1 } }));
-        assert_eq!(odd, Err(Stop::refused(INVALID, NO_TEXT)));
+        assert_eq!(odd, Err(unreadable()));
     }
 
     #[test]

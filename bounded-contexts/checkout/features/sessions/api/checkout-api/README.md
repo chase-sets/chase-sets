@@ -22,6 +22,7 @@ to. Nothing here asks the payment provider.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -48,8 +49,7 @@ to. Nothing here asks the payment provider.
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest:
-the confirmation of a checkout and of a Sell List, and where a checkout is sent if the host has no
-`EASYPOST_API_KEY`.
+the confirmation of a checkout, and where a checkout is sent if the host has no `EASYPOST_API_KEY`.
 
 ## Who may read what
 
@@ -83,6 +83,36 @@ the confirmation of a checkout and of a Sell List, and where a checkout is sent 
    that were stored for their own account.
 8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
+
+## What an agent is told
+
+`GET /ucp/v1/checkout-sessions/{id}` is made in `agents.rs`, after `support/ucp-support/checkout.ts`. The host has that
+route, knows which agent asks and has Ordering's part of the answer
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+
+1. It takes `orders.view`, or `guest-checkout.manage`, and tells a checkout of the caller's own account only.
+2. Whatever is refused or cannot be read is 200 with the code of the refusal, or `validation_failed`, and the same
+   words. The reason of a failure goes to the log, as `checkout.agent.read-failed`.
+3. While nothing has come of a checkout, Ordering says each time whether its first line can still be bought. Its price
+   is that of the quote the checkout has, or else of that answer, or else of the last quote that was recorded. With
+   orders, the orders say what it came to. A line nobody has a price of makes the whole `validation_failed`, and a
+   checkout nobody has a quote of is `not_found`.
+4. While `CHASE_SETS_CHECKOUT_CLOSED` closes, a checkout that would have to be asked of Ordering is `validation_failed`.
+5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
+   whose order has photos nobody can read is an error there and is told here.
+
+An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
+after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
+1. Reading takes `orders.view` and changing `orders.manage`. The cart is always the one of the caller's account, with the
+   lines of the carts it has claimed.
+2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
+   are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
+   cart that kept changing and a line that is refused are told in words, not by a status.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
+4. `dryRun` is refused, as in the TypeScript.
 
 ## What a change stores
 
@@ -126,8 +156,10 @@ the confirmation of a checkout and of a Sell List, and where a checkout is sent 
     `checkout_attempt_conflict`, and opens nothing.
 13. A cart is judged again before its checkout begins, and must still be what the buyer was shown. What its
     order would come to is asked of Ordering afterwards, for the first address the buyer has saved. Where that
-    fails the checkout stays, and its page asks again. Only of a cart that is too large the buyer hears at
-    once. A card that is bought at once is asked about first, and without an answer nothing is stored.
+    fails the checkout stays, and its page asks again. Only of a cart that is too large the buyer hears at once.
+    A cart of more than 250 lines, or 50 for a guest, begins no checkout: that is 400 `cart_too_large`, and says
+    how many have to wait. An attempt that began one before is still told that one. A card that is bought at
+    once is asked about first, and without an answer nothing is stored.
 14. `fulfillment-preview` asks Ordering again, for the address and the shipping option the body names or
     those the checkout has, and keeps the answer in one event. A preview the caller sends is never read.
 15. A cancelled checkout lets go of what is kept of sellers' stock first, one hold at a time under an attempt
@@ -157,6 +189,19 @@ the confirmation of a checkout and of a Sell List, and where a checkout is sent 
     `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
     fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
     is sent out of the states or to a post office box.
+21. To confirm a Sell List, Marketplace first takes the steps its seller reviewed, line by line: it accepts each
+    offer, and creates and publishes a listing for what no offer takes. Each step is a change of Marketplace's own,
+    asked for the seller, with their permissions and counted against their limits, under a name made of the
+    confirmation and the line. Then one event, `checkout.sell-list.checkout-confirmed`, says what came of them, at the
+    version of the list that was read.
+22. The steps and that event are not one transaction. Where a step is not taken the answer is 409
+    `checkout_handoff_interrupted` and says how each line stands, and nothing is stored of the list. It says why in
+    Marketplace's words where Marketplace refused the step with any, in Checkout's where the seller has to review the
+    sale again, and otherwise in one sentence that is always the same. Whoever confirms the same again, at either host,
+    meets the steps that were taken under their names, and goes on with the next. The same is so where the host ends
+    in between.
+23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
+    the workers.
 
 ## Settings
 
@@ -176,11 +221,17 @@ Neither has to be there.
 TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
 sent. The key is in no answer and no log, and neither is an address.
 
+`CHASE_SETS_RATE_LIMITS_DISABLED`, `CHASE_SETS_TRUST_FORWARDED_HEADERS` and what
+[Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#settings) reads to accept an
+offer: how many offers an account and an address may accept, and which address a request comes from. None has to be
+there. A confirmed Sell List and Marketplace's own route count together.
+
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`
-and `DATABASE_URL_SETTLEMENT` to start, besides what every context needs. In Checkout its login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`,
+`DATABASE_URL_SETTLEMENT` and `DATABASE_URL_PRICING` to start, besides what every context needs. In Checkout its
+login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -212,7 +263,8 @@ access their READMEs list, even where the environment does not name them:
    Inventory and settles in Marketplace.
 4. What a sale to an offer comes to, by
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
-   from Commercial Terms and Identity.
+   from Commercial Terms and Identity. For a confirmed Sell List it also accepts offers and creates and publishes
+   listings, with the access to Marketplace, Pricing, Inventory and Ordering that those routes need.
 5. What a seller said of how they ship, and the end of what a guest said of it, by
    [Fulfillment](../../../../../fulfillment/features/shipments/api/fulfillment-api/README.md#what-checkout-asks).
    It writes to Fulfillment.
@@ -261,14 +313,17 @@ access their READMEs list, even where the environment does not name them:
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
     allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
     of it.
-15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
-    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
+15. A checkout with an event nobody knows is 500 where it is shown. The TypeScript route says 400 of it. A choice
+    for a checkout whose events cannot be read, or that the database does not take, is 500 on both.
 16. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
-17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
-    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+17. Whatever begins or changes a checkout is 400 or 409 only for a refusal: one of Checkout's own, or one that
+    another context answered with 400 to 499 other than 408, or with one of the codes in `src/others.rs`. A refusal
+    without words has words of its own here. All else is 500, says nothing of the cause and is logged, on both. A
+    value in a request that JavaScript cannot read is such a failure too. Where a hold may or may not be gone, both
+    say 400, and the log says why.
 18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
     refusal of Ordering or Payments fails the read: the answer says what is missing.
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
@@ -279,8 +334,14 @@ access their READMEs list, even where the environment does not name them:
     preparation that makes no sense is refused alike, and a database that does not answer is 500 on both. What
     cannot be read of another context, of payouts or of terms is no failure on either: the seller is not ready then,
     or the sale has no estimate, and the log says why.
-21. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+21. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
+    that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
+23. A Sell List that is changed while Marketplace takes its steps is 409 `conflict`, in words of its own here. The
+    TypeScript route says 400 where the change took a line out that was sold. What Marketplace did stays done on
+    both.
+24. Who confirms a Sell List is looked up once, as for any request here. The TypeScript asks Marketplace over HTTP,
+    where they are looked up for each step, so a session that ends meanwhile stops the steps that are left there.
 
 ## Proof
 
@@ -290,9 +351,11 @@ access their READMEs list, even where the environment does not name them:
 `native-checkout-entry-parity.test.ts`, and for what a Sell List
 comes to and how a guest's is taken over `native-checkout-review-parity.test.ts` and
 `native-checkout-list-merge-parity.test.ts`, and for whether it can be confirmed
-`native-checkout-list-readiness-parity.test.ts`, in
+`native-checkout-list-readiness-parity.test.ts`, and for what is sold then
+`native-checkout-list-confirm-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
-on a cluster of its own.
+on a cluster of its own. `native-agent-checkouts-parity.test.ts` and `native-agent-carts-parity.test.ts` do the
+same for what an agent is told and changes.

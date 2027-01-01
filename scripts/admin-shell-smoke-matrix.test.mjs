@@ -16,7 +16,7 @@ import {
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
-import { nativeApiContexts } from "./render-platform-helm-values.mjs";
+import { nativeApiPreviewContexts } from "./render-platform-helm-values.mjs";
 
 const runbook = readFileSync(resolve("docs/runbooks/admin-shell-smoke-matrix.md"), "utf8");
 const docsIndex = readFileSync(resolve("docs/README.md"), "utf8");
@@ -207,7 +207,7 @@ describe("admin shell smoke matrix", () => {
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
-    expect(Object.keys(nativeApiContexts).filter((context) => !read.has(context))).toEqual([]);
+    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual([]);
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);

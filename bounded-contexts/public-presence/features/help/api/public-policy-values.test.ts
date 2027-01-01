@@ -3,7 +3,7 @@ import { createPublicPolicyValuesRuntime, type PublicPolicySource } from "./publ
 
 const currentValues: Record<string, unknown> = {
   "commercial-terms.marketplace-sales-fee-schedule": {
-    marketplaceSalesFeePercentageBps: 500,
+    marketplaceSalesFeePercentageBps: 299,
     marketplaceSalesFeeFixedAmount: "0.00",
     marketplaceSalesFeeCapAmount: "25.00",
     shippingAllowancePercentageBps: 500,
@@ -60,7 +60,7 @@ describe("public policy values", () => {
   it("publishes only reviewed field-level permissions and derives processing fees", async () => {
     const result = await createPublicPolicyValuesRuntime(sources()).read("2026-07-12T00:00:00.000Z");
 
-    expect(result.values["marketplace-sales-fee.standard.bps"].value).toBe(500);
+    expect(result.values["marketplace-sales-fee.standard.bps"].value).toBe(299);
     expect(result.values["checkout-processing-fee.bank-account.bps"].value).toBe(50);
     expect(result.values["checkout-processing-fee.bank-account.fixed"].value).toBe("0.00");
     expect(result.values["settlement.clearance.base.days"].value).toBe(2);
@@ -103,7 +103,7 @@ describe("public policy values", () => {
     ).read("2026-07-12T00:00:00.000Z");
 
     expect(result.values["marketplace-sales-fee.standard.bps"]).toMatchObject({
-      value: 500,
+      value: 299,
       upcoming: [{ value: 600, effectiveFrom: "2026-07-20T00:00:00.000Z" }],
     });
   });

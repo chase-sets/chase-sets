@@ -343,13 +343,13 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function quotePlan",
             "\nasync function buildDemandOptions",
-            0x5628_a9c1_671f_0122,
+            0xa385_50bb_1614_ebc9,
         ),
         (
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    commandHandler,",
-            0xe719_e4da_2492_ba48,
+            0x3ea7_4cff_5ede_a7c2,
         ),
         (
             units_claimed,
@@ -381,7 +381,7 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0xcf4b_4f02_fe70_93b1,
         ),
-        (common, "", "", 0x3bff_d886_2bdc_1050),
+        (common, "", "", 0x56eb_0260_d30d_0809),
         (
             domain,
             "function normalizeOrderLines",

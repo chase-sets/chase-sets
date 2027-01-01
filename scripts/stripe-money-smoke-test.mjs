@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { readEnv } from "./lib/cli-options.mjs";
@@ -46,10 +46,12 @@ function authHeaders(env = process.env) {
   return headers;
 }
 
-async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
+/** The headers of whom the smoke acts for, and the account it registered for that in this run, if it did. */
+async function resolveCaller(env, fetchImpl) {
   const headers = authHeaders(env);
+  const caller = { headers, registered: null };
   if (headers.has("Authorization") || headers.has("Cookie")) {
-    return headers;
+    return caller;
   }
 
   const sellerEmail = readEnv("SMOKE_SELLER_EMAIL", env);
@@ -58,25 +60,26 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
     readEnv("PLATFORM_AUTH_BASE_URL", env) ??
     readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
     readEnv("PLATFORM_API_BASE_URL", env);
-  if (sellerEmail && sellerPassword && authBaseUrl) {
-    if (readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
-      const registration = await registerSellerAccount(
-        {
-          authBaseUrl,
-          email: sellerEmail,
-          password: sellerPassword,
-          displayName: readEnv("SMOKE_SELLER_DISPLAY_NAME", env) ?? defaultSmokeSellerDisplayName(sellerEmail),
-          adminEmail: readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env),
-          adminPassword: readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env),
-          projectionTimeoutMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_TIMEOUT_MS", undefined, env),
-          projectionPollMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_POLL_MS", undefined, env),
-        },
-        fetchImpl,
-      );
-      headers.set("Authorization", `Bearer ${registration.sessionToken}`);
-      return headers;
-    }
+  if (sellerEmail && authBaseUrl && readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
+    const registration = await registerSellerAccount(
+      {
+        authBaseUrl,
+        email: sellerEmail,
+        // Nobody signs in with it again, so nobody is told it.
+        password: randomBytes(32).toString("base64url"),
+        displayName: readEnv("SMOKE_SELLER_DISPLAY_NAME", env) ?? defaultSmokeSellerDisplayName(sellerEmail),
+        adminEmail: readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env),
+        adminPassword: readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env),
+        projectionTimeoutMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_TIMEOUT_MS", undefined, env),
+        projectionPollMs: positiveIntegerEnv("SMOKE_INVITATION_PROJECTION_POLL_MS", undefined, env),
+      },
+      fetchImpl,
+    );
+    headers.set("Authorization", `Bearer ${registration.sessionToken}`);
+    return { headers, registered: { accountId: registration.accountId, email: sellerEmail } };
+  }
 
+  if (sellerEmail && sellerPassword && authBaseUrl) {
     const sessionToken = await signInWithPassword(
       {
         authBaseUrl,
@@ -88,13 +91,13 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
       fetchImpl,
     );
     headers.set("Authorization", `Bearer ${sessionToken}`);
-    return headers;
+    return caller;
   }
 
   const adminEmail = readEnv("PLATFORM_ADMIN_EMAIL", env);
   const adminPassword = readEnv("PLATFORM_ADMIN_PASSWORD", env);
   if (!adminEmail || !adminPassword || !authBaseUrl) {
-    return headers;
+    return caller;
   }
 
   const sessionToken = await signInWithPassword(
@@ -109,7 +112,7 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
   );
 
   headers.set("Authorization", `Bearer ${sessionToken}`);
-  return headers;
+  return caller;
 }
 
 async function signInWithPassword(params, fetchImpl) {
@@ -140,9 +143,14 @@ async function resolveRegistrationConsentSubmission(authBaseUrl, fetchImpl) {
     { method: "GET" },
     fetchImpl,
   );
+  // The native host makes no key of the development value that everybody can read, and its answer does not say so.
+  const cause =
+    resolution.response.status === 500
+      ? ' One cause is a PLATFORM_INTERNAL_AUTH_SECRET that is missing or the known development value, where no REGISTRATION_CONSENT_SIGNING_SECRET is set: the native API host then logs "no key signs what is agreed to".'
+      : "";
   assert(
     resolution.response.status === 200,
-    statusFailureMessage("registration consent resolution", resolution, "200"),
+    `${statusFailureMessage("registration consent resolution", resolution, "200")}${cause}`,
   );
 
   return { resolution: resolution.body, affirmed: resolution.body?.requirements?.length > 0 };
@@ -730,19 +738,45 @@ function summarizePayoutPreview(result) {
 export async function runSellerFlow(baseUrl, options = {}) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const marketplaceWebBaseUrl = resolveMarketplaceWebBaseUrl(baseUrl, env);
   const adminEmail = readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env);
   const adminPassword = readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env);
   assert(
     adminEmail && adminPassword,
     "Missing PLATFORM_ADMIN_EMAIL or TF_VAR_platform_admin_email, PLATFORM_ADMIN_PASSWORD or TF_VAR_platform_admin_password. Both are required for platform-wide payout checks.",
   );
-  const headers = await resolveAuthHeaders(env, fetchImpl);
+  const { headers, registered } = await resolveCaller(env, fetchImpl);
   assert(
     headers.has("Authorization") || headers.has("Cookie"),
-    "Set PLATFORM_API_AUTHORIZATION or PLATFORM_API_COOKIE; set SMOKE_SELLER_EMAIL and SMOKE_SELLER_PASSWORD; or set SMOKE_REGISTER_SELLER=true with SMOKE_SELLER_EMAIL, SMOKE_SELLER_PASSWORD, and PLATFORM_AUTH_BASE_URL before running --seller-flow.",
+    "Set PLATFORM_API_AUTHORIZATION or PLATFORM_API_COOKIE; set SMOKE_SELLER_EMAIL and SMOKE_SELLER_PASSWORD; or set SMOKE_REGISTER_SELLER=true with SMOKE_SELLER_EMAIL and PLATFORM_AUTH_BASE_URL before running --seller-flow.",
   );
 
+  let adminSession;
+  const readAdminHeaders = async () => {
+    adminSession ??= await signInWithPassword(
+      {
+        authBaseUrl: readEnv("PLATFORM_AUTH_BASE_URL", env) ?? readEnv("PLATFORM_ADMIN_BASE_URL", env) ?? baseUrl,
+        email: adminEmail,
+        password: adminPassword,
+        accountId: readEnv("PLATFORM_ADMIN_ACCOUNT_ID", env),
+        label: "platform admin password sign-in",
+      },
+      fetchImpl,
+    );
+    return new Headers({ Authorization: `Bearer ${adminSession}` });
+  };
+  const caller = { env, fetchImpl, headers, registered, readAdminHeaders };
+  let checks;
+  let sellerSuspension;
+  try {
+    checks = await runSellerChecks(baseUrl, caller);
+  } finally {
+    sellerSuspension = await suspendRegisteredSeller(baseUrl, caller);
+  }
+  return { ...checks, sellerSuspension };
+}
+
+async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, readAdminHeaders }) {
+  const marketplaceWebBaseUrl = resolveMarketplaceWebBaseUrl(baseUrl, env);
   const accountStatus = await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/account-status`,
@@ -762,17 +796,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     headers,
     "marketplace checkout fee policy",
   );
-  const adminSessionToken = await signInWithPassword(
-    {
-      authBaseUrl: readEnv("PLATFORM_AUTH_BASE_URL", env) ?? readEnv("PLATFORM_ADMIN_BASE_URL", env) ?? baseUrl,
-      email: adminEmail,
-      password: adminPassword,
-      accountId: readEnv("PLATFORM_ADMIN_ACCOUNT_ID", env),
-      label: "platform admin password sign-in",
-    },
-    fetchImpl,
-  );
-  const adminHeaders = new Headers({ Authorization: `Bearer ${adminSessionToken}` });
+  const adminHeaders = await readAdminHeaders();
   const settlementProviderHealth = await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/provider-health`,
@@ -798,7 +822,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
   );
 
   const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
-  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers });
+  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -907,22 +931,23 @@ async function pauseMissingOffer(baseUrl, options) {
   }
 }
 
-// Changes a setting of the seller this smoke registered, reads it back and undoes it. It never runs for
-// an account that was there before, nor outside staging. With "warn" a failure is told and the release
+// Changes a setting of the seller this smoke registered, reads it back and undoes it. A seller may do so
+// only with a confirmed email, so the smoke confirms its own seller's first. It never runs for an account
+// that was there before, nor outside staging. With "warn" a failure is told and the release
 // goes on; with "true" it stops the release.
 async function runSellerChangeProbe(baseUrl, options) {
-  const { env } = options;
+  const { env, registered } = options;
   const mode = readEnv("SMOKE_SELLER_CHANGES", env);
-  const isDisposableSeller =
-    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" && readEnv("SMOKE_REGISTER_SELLER", env) === "true";
-  if ((mode !== "true" && mode !== "warn") || !isDisposableSeller) {
+  const isStaging = readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging";
+  if ((mode !== "true" && mode !== "warn") || !isStaging || !registered) {
     return "skipped";
   }
 
   try {
     const offerPause = await pauseMissingOffer(baseUrl, options);
+    const emailConfirmation = await confirmRegisteredSellerEmail(baseUrl, options);
     const orderLimit = await changeOrderLimit(baseUrl, options);
-    return { status: "ok", offerPause, orderLimit };
+    return { status: "ok", offerPause, emailConfirmation, orderLimit };
   } catch (error) {
     if (mode === "true") {
       throw error;
@@ -930,6 +955,102 @@ async function runSellerChangeProbe(baseUrl, options) {
     const reason = error instanceof Error ? error.message : "unknown";
     console.warn(`::warning title=Staging seller changes::${reason}`);
     return { status: "failed", reason };
+  }
+}
+
+const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
+
+async function readSellerSession(baseUrl, { headers, fetchImpl }) {
+  const session = await requestJson(`${baseUrl}/api/auth/session`, { method: "GET", headers }, fetchImpl);
+  assertStatusAndCode("the registered seller's session", session);
+  return session.body?.actor;
+}
+
+// The user that this run registered, for something the platform admin may do to that one alone. Outside
+// staging, for an address somebody may read and for any other user it is refused, before the platform admin
+// asks for anything. What is told never names the user.
+async function readRegisteredSellerId(baseUrl, options, purpose) {
+  const { env, registered } = options;
+  const isStaging =
+    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
+    URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
+  assert(isStaging, `Refusing to ${purpose} outside staging.`);
+  const isUnread = /^[^@\s]+@[^@\s]+\.test$/i.test(registered?.email.trim() ?? "");
+  assert(isUnread, `Refusing to ${purpose} whose email does not end in .test.`);
+
+  const seller = await readSellerSession(baseUrl, options);
+  const userId = typeof seller?.userId === "string" ? seller.userId : "";
+  assert(
+    /^usr_[A-Za-z0-9_-]+$/.test(userId) && seller.accountId === registered.accountId,
+    `Refusing to ${purpose} this run did not register.`,
+  );
+  return userId;
+}
+
+// Nobody goes on with the seller a run on staging registered, so nobody can sign in as it either. A failure is
+// told and changes nothing about the outcome of the run.
+async function suspendRegisteredSeller(baseUrl, options) {
+  if (!options.registered || readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", options.env) !== "staging") {
+    return "skipped";
+  }
+  try {
+    const userId = await readRegisteredSellerId(baseUrl, options, "suspend a seller");
+    const suspended = await requestJson(
+      `${baseUrl}/api/identity/users/${userId}/suspend`,
+      { method: "POST", headers: await options.readAdminHeaders() },
+      options.fetchImpl,
+    );
+    assertStatusAndCode("suspending the registered seller", suspended);
+    return { status: "ok" };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown";
+    console.warn(`::warning title=Staging smoke seller not suspended::${reason}`);
+    return { status: "failed", reason };
+  }
+}
+
+// Nobody can read mail sent to an address of the reserved domain ".test", so the platform admin confirms it.
+async function confirmRegisteredSellerEmail(baseUrl, options) {
+  const { env, fetchImpl, registered } = options;
+  const userId = await readRegisteredSellerId(baseUrl, options, "confirm the email of a seller");
+  const email = registered.email.trim().toLowerCase();
+
+  const attempts = 30;
+  const ask = (path, init) => requestJson(`${baseUrl}${path}`, init, fetchImpl);
+  const pause = () => delay(positiveIntegerEnv("SMOKE_SELLER_CHANGES_RETRY_MS", 2_000, env));
+  const user = `/api/identity/users/${userId}`;
+  let stored = await ask(user, { method: "GET", headers: options.adminHeaders });
+  for (let attempt = 1; stored.response.status === 404 && attempt < attempts; attempt += 1) {
+    await pause();
+    stored = await ask(user, { method: "GET", headers: options.adminHeaders });
+  }
+  assertStatusAndCode("the registered seller's user", stored);
+  const contacts = Array.isArray(stored.body?.contact_methods) ? stored.body.contact_methods : [];
+  // Identity gives the email a user registers with this name.
+  const contactMethodId = `${userId}-primary-email`;
+  const isTheirs = contacts.some(
+    (contact) =>
+      contact?.contactMethodId === contactMethodId &&
+      contact.type === "email" &&
+      String(contact.value).toLowerCase() === email,
+  );
+  assert(
+    stored.body?.user_id === userId && isTheirs,
+    "Refusing to confirm an email the registered seller does not have.",
+  );
+
+  const verify = `${user}/contact-methods/${contactMethodId}/verify`;
+  assertStatusAndCode(
+    "confirming the seller's email",
+    await ask(verify, { method: "POST", headers: options.adminHeaders }),
+  );
+  for (let attempt = 1; ; attempt += 1) {
+    const session = await readSellerSession(baseUrl, options);
+    if (Array.isArray(session?.permissions) && session.permissions.includes("listings.manage")) {
+      return { status: "ok", readsUntilAllowed: attempt };
+    }
+    assert(attempt < attempts, `Expected the seller to be allowed to change listings after ${attempts} reads.`);
+    await pause();
   }
 }
 
@@ -1074,7 +1195,7 @@ export async function runWalletFundingProbe(baseUrl, options = {}) {
   if (!amount) return "skipped";
   assert(resolveStripeKeyMode(env) === "test", "Wallet funding smoke requires Stripe test mode.");
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers = new Headers(options.headers ?? (await resolveAuthHeaders(env, fetchImpl)));
+  const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
   const input = { requestedAmount: amount, currencyCode: "usd", paymentMethodCategory: "card" };
   const quote = await requestJson(

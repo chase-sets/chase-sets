@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, checkout, cleanup, orders, postage};
+use crate::{CONTEXT, agent_reads, cancel, checkout, cleanup, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const ORDER_AGENTS: &str = include_str!("../../mcp.ts");
+const POSTAGE_AGENTS: &str = include_str!("../../../../postage-policies/api/mcp.ts");
+const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
 const GIVEN_BACK: &str =
@@ -32,6 +35,7 @@ const HOLDS: &str = include_str!(
     "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
 );
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/orders.ts");
 const REPUTATION: &str = include_str!("../../../integrations/reputation/reputation-queries.ts");
 const POSTAGE_ROUTES: &str = include_str!("../../../../postage-policies/api/route.ts");
 const POSTAGE_QUERIES: &str = include_str!("../../../../postage-policies/read-model/queries.ts");
@@ -85,6 +89,36 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CALLED,
+            "export function readMcpStringArgument(",
+            "\nfunction toMcpActor(",
+            0x28e0_ca53_d460_b9bd,
+        ),
+        (
+            ORDER_AGENTS,
+            "function readRequiredString(",
+            "\nfunction orderUriParts(",
+            0x6276_50b4_df23_cb2b,
+        ),
+        (
+            ORDER_AGENTS,
+            "async function readOrder(",
+            "",
+            0xbae5_2713_a6e6_30b3,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "function requiredNumber(",
+            "\nfunction policyCommand(",
+            0xf04e_dd86_4170_7a80,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const listPolicies: McpToolHandler",
+            "\n  const createPolicy: McpToolHandler",
+            0xee9f_1faf_1009_dd1f,
+        ),
         (
             ROUTES,
             "function requireOrderAccess(",
@@ -207,27 +241,39 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
-            "function errorCode(",
+            "function refusalOf(",
             "\n}\n",
-            0xc8d1_e1b6_5380_3bcf,
+            0x0462_9053_8f6b_484d,
+        ),
+        (
+            ROUTES,
+            "function cancellationRefusedResponse(",
+            "\n}\n",
+            0x3141_3661_0548_78b9,
+        ),
+        (
+            ROUTES,
+            "function readCheckoutRequest<",
+            "\nfunction checkoutBodyInvalidResponse(",
+            0x1e22_9f09_8df3_944a,
         ),
         (
             ROUTES,
             "app.get(\"/purchases/checkout/orders\"",
             "\n  });\n",
-            0xd8e8_96e9_b998_df6a,
+            0xa4a4_5d9b_398b_5c6e,
         ),
         (
             ROUTES,
             "app.post(\"/purchases/:id/cancel\"",
             "\n  });\n",
-            0xee7a_b887_553a_7b10,
+            0xc288_a5aa_164b_aaaf,
         ),
         (
             ROUTES,
             "app.post(\"/sales/:id/cancel\"",
             "\n  });\n",
-            0x7219_4666_04f2_b32f,
+            0xf0fb_0db4_db96_b168,
         ),
         (
             RUNTIME,
@@ -395,7 +441,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseCheckoutBody(",
             "\n/**\n",
-            0x9553_b033_3002_3a89,
+            0x89e8_76e3_9938_e663,
         ),
         (
             RUNTIME,
@@ -407,7 +453,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/purchases/checkout/preview\"",
             "\n  });\n",
-            0xc988_242c_389d_f246,
+            0x1ea6_db02_0b98_7b77,
         ),
         (
             ROUTES,
@@ -419,13 +465,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/purchases/checkout\",",
             "\n  });\n",
-            0xbf46_b0cb_a9bd_baee,
+            0x0172_b7fb_238d_036f,
         ),
         (
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0x356b_9807_02d1_29be,
+            0xaf17_03de_b6ef_c11b,
         ),
         (
             RUNTIME,
@@ -443,19 +489,19 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xefd6_46ea_8b59_7ff6,
+            0x562c_b7f2_cfde_7714,
         ),
         (
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
             "\n    findCheckoutOrderIds:",
-            0x3f33_1672_69da_7d03,
+            0xf14c_a16b_4f96_68ea,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0xa0cc_ec7e_72ff_061e,
+            0x8516_aa0a_7d8f_f85d,
         ),
         (
             CAPACITY,
@@ -473,7 +519,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0x8d9c_c358_2d82_dff0,
+            0xaf24_1a2a_d399_fcf1,
         ),
         (
             LIMITS,
@@ -491,7 +537,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xf9fc_ac00_a365_711b,
+            0xe76c_213c_d1a7_67d5,
         ),
         (
             SUPPLY,
@@ -555,9 +601,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CHECK_FEE,
-            "import { addMoneyAmounts",
+            "import {\n  addMoneyAmounts,",
             "",
-            0x0857_6f0a_29d5_9f17,
+            0x654a_b48d_c851_4a03,
         ),
         (TAX, "import ", "", 0x066a_e0e3_2639_24a6),
         (
@@ -573,6 +619,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x0194_aca5_dc01_6db4,
         ),
         (PLANS, "import type ", "", 0x8a90_55a9_2b74_8471),
+        (
+            AGENTS,
+            "import { createUcpEnvelope",
+            "",
+            0x920e_aade_af30_1f7d,
+        ),
         (
             MONEY,
             "export function subtractNonNegativeMoneyAmounts(",
@@ -938,6 +990,25 @@ fn a_read_waits_for_what_the_context_names() {
     }
 }
 
+/// What an agent is told of an address and a side that there is not, and which names of a policy it may send.
+#[test]
+fn an_agent_is_refused_in_the_same_words() {
+    for words in [
+        agent_reads::UNSUPPORTED,
+        agent_reads::NOT_FOUND,
+        agent_reads::NEITHER_SIDE,
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert!(ORDER_AGENTS.contains(&thrown), "{words}");
+    }
+    let policy = part(POSTAGE_AGENTS, "function policyPayload(", "\n}\n");
+    let named = policy
+        .lines()
+        .filter_map(|line| line.trim().split_once(": requiredArray"));
+    let named = named.map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(named, agent_reads::NAMED);
+}
+
 #[test]
 fn a_caller_reads_the_same_words() {
     let said = |words: &str, key: &str, told: &str| {
@@ -976,6 +1047,11 @@ fn a_caller_reads_the_same_words() {
             checkout::STALE,
         ),
         ("orders.api.route.cart.too.large", checkout::TOO_LARGE),
+        ("orders.api.route.changed.meanwhile", cancel::CHANGED),
+        (
+            "orders.api.route.checkout.body.unreadable",
+            checkout::UNREADABLE,
+        ),
         (
             "orders.api.route.checkout.body.invalid",
             checkout::NO_OBJECT,

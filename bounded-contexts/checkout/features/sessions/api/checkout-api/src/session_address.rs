@@ -5,7 +5,7 @@
 use crate::{
     cart_state::event,
     delivered_quote::unserved,
-    session_change::{CANCELLED, Chooser, INVALID, TOO_LARGE},
+    session_change::{CANCELLED, Chooser, INVALID, TOO_LARGE, unreadable},
     session_preview,
     session_state::{State, Stop, says},
 };
@@ -25,7 +25,6 @@ pub(crate) const ORDERED: &str = "Shipping address cannot change after orders ar
 pub(crate) const OFFERED: &str = "Shipping address cannot change after purchase intent is placed.";
 const TOO_LONG: &str = "payload_too_large";
 const NOT_KEPT: &str = "This address is too long to be kept.";
-const NO_BODY: &str = "Cannot read properties of null (reading 'shippingAddress')";
 
 /// `body` is None for one that is no JSON, which names no address.
 pub async fn send(
@@ -49,7 +48,7 @@ pub async fn send(
 /// What the buyer has to choose from, or None once the address is the session's.
 async fn sent(who: &Chooser<'_>, easypost: &EasyPost, body: &Value) -> Result<Option<Value>, Stop> {
     if body.is_null() {
-        return Err(Stop::refused(INVALID, NO_BODY));
+        return Err(unreadable());
     }
     let said = body.get("shippingAddress").unwrap_or(&Value::Null);
     let said = session_preview::address(said)?;

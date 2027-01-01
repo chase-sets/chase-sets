@@ -227,7 +227,7 @@ describe("platform api bootstrap scenario", () => {
     expect(identityTablesInAuth.rows[0]?.relation_name).toBeNull();
     expect(publishedMarketplaceSalesFeeSchedules.rows[0]).toEqual({
       count: "1",
-      percentage_bps: "500",
+      percentage_bps: "299",
       fixed_amount: "0.00",
       cap_amount: "25.00",
     });

@@ -2,6 +2,7 @@
 //! other request to the TypeScript API. README.md lists what a request passes and how a context
 //! moves here and back.
 
+mod agent_commerce;
 mod agent_tools;
 pub mod caller;
 pub mod config;
@@ -15,6 +16,7 @@ mod observe;
 pub mod ownership;
 mod realtime;
 pub mod relay;
+pub mod schema_look;
 pub mod streams;
 pub mod wakes;
 
@@ -23,10 +25,14 @@ use corten::{App, Routes};
 use native::Native;
 use observe::Observed;
 use relay::Relay;
+use std::io;
+use streams::Streams;
+use tokio::net::TcpListener;
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
     &chase_sets_agent_authorizations_api::CONTEXT,
+    &agent_commerce::CONTEXT,
     &chase_sets_agent_documents_api::CONTEXT,
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
@@ -54,11 +60,42 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
     &realtime::CONTEXT,
+    &chase_sets_seller_desk_api::CONTEXT,
     &chase_sets_settlement_api::CONTEXT,
 ];
 
-/// The app with the relay outside everything else it does.
+/// The app once each context has done what it does at a start, and not served yet.
+pub struct Started {
+    app: App,
+    streams: Option<Streams>,
+}
+
+/// Starts each context. Where one of them cannot, nothing is served.
+pub async fn started(config: config::Config) -> Result<Started, String> {
+    let native = Native::new(&config);
+    native.begin().await?;
+    let (app, streams) = built(config, native);
+    Ok(Started { app, streams })
+}
+
+impl Started {
+    /// Serves the app until the process is told to stop, and then until all that it holds is given back.
+    pub async fn serve(self, listeners: Vec<TcpListener>) -> io::Result<()> {
+        let served = corten::serve_wrapped(listeners, caller::caller, self.app).await;
+        if let Some(streams) = self.streams {
+            streams.finish().await;
+        }
+        served
+    }
+}
+
+/// The app with the relay outside everything else it does. For tests: it leaves out what the contexts do at a start.
 pub fn app(config: config::Config) -> App {
+    let native = Native::new(&config);
+    built(config, native).0
+}
+
+fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     for (route, reason) in &config.handed_back {
         tracing::warn!(
             r#type = "platform-api.native.handed-back",
@@ -68,29 +105,32 @@ pub fn app(config: config::Config) -> App {
         );
     }
     chase_sets_event_store::watch(observe::stored);
-    let native = Native::new(&config);
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
     }
     let app = App::new(Routes::new());
-    let app = match native.streams() {
+    let streams = native.streams();
+    let app = match streams.clone() {
         Some(streams) => app.task("streams", |signal| async move {
             signal.aborted().await;
             streams.stop().await;
         }),
         None => app,
     };
-    app.api(|api| native::routes::api(api).errors(errors::shape))
+    let app = app
+        .api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
         .api(|api| native::agent_access::api(api).errors(errors::shape))
+        .api(|api| native::agent_shop::api(api).errors(errors::shape))
         .api(|api| {
             let slow = native::slow::api(api).errors(errors::shape);
             slow.deadline(native::SLOWLY)
         })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
-        .layer(Relay::new(config.upstream, config.ownership, native))
+        .layer(Relay::new(config.upstream, config.ownership, native));
+    (app, streams)
 }
 
 #[cfg(test)]

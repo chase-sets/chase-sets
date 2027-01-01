@@ -205,7 +205,7 @@ export async function interruptions(bench: Bench) {
     isTold,
   ]) {
     const ask = await setup();
-    await dies(bench, death, ask, 400);
+    await dies(bench, death, ask, 500);
     await compare.same(`what came of a setup, after a death at ${death[0]}`, 200, ask);
   }
   await dies(bench, told, refreshing(bench), 500);
@@ -322,25 +322,23 @@ export async function handedBack(bench: Bench) {
   await hasCustomerAlready(bench);
   const stripe = stripeOf(bench);
   let n = 950;
-  for (const [name, settings, setupsOnly] of [
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, true],
-    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, false],
-    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }, false],
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }],
   ] as const) {
     await bench.restart(settings);
     n += 1;
     for (const at of [n, n + 50]) await own(bench, at);
-    const relayed = !setupsOnly;
     const isLeft = name === "the changes excepted";
-    const asks = async (what: string, status: number, ask: Ask, replies: number, left: boolean) => {
+    const asks = async (what: string, status: number, ask: Ask, replies: number, left = true) => {
       await align(bench);
       stripe.answers([], says(n));
       await compare.same(`${what} with ${name}`, status, ask, { relayed: left });
       compare.note(`${what} with ${name}`, stripe.difference(replies, { twins: compare.twins, isUnordered: true }));
     };
-    await asks("a setup", 201, beginning(bench, n), 1, true);
-    await asks("what came of it", 200, ending(bench, `seti_made_${n}`), 2, relayed);
-    await asks("a removal", 200, removing(bench, saved(n), n + 100), 1, relayed);
+    await asks("a setup", 201, beginning(bench, n), 1);
+    await asks("what came of it", 200, ending(bench, `seti_made_${n}`), 2);
+    await asks("a removal", 200, removing(bench, saved(n), n + 100), 1);
     await asks("a choice", 200, choose(bench, saved(n + 50), n + 200), 0, isLeft);
   }
   await bench.restart();

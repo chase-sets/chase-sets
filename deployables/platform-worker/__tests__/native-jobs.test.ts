@@ -12,7 +12,7 @@ import {
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { createJobSocket, createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
@@ -363,7 +363,27 @@ async function listen(path: string, answer: (line: string) => string | Promise<s
   });
 }
 
+/** What the worker makes of this reply to a job's run. */
+async function answered(reply: string) {
+  const path = join((await scratch()).root, "job.sock");
+  await listen(path, () => reply);
+  return createJobSocket(path, RESTORES).run(fingerprint(), new AbortController().signal);
+}
+
 describe("native scheduled jobs", () => {
+  it("accepts every reply the host writes, whatever a job counts", async () => {
+    if (process.platform === "win32") return;
+    // The host's own test writes this file (whatever_a_job_counts_its_reply_is_one_the_worker_accepts).
+    const replies = readFileSync(new URL("../native/src/projections/job-replies.txt", import.meta.url), "utf8");
+    const lines = replies.split("\n").slice(0, -1);
+    expect(lines.length).toBeGreaterThan(10);
+    for (const line of lines) {
+      const kind = line.startsWith("ran ") ? "ran" : line;
+      await expect(answered(line + "\n"), line).resolves.toMatchObject({ kind });
+    }
+    await expect(answered("ran 7 7 33\n")).rejects.toThrow("invalid reply");
+  });
+
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const listed = [
@@ -2644,7 +2664,13 @@ describe("a job on the native host at boot", () => {
     expect(errors).toEqual([]);
     const incumbent = (name: string) => ({ name }) as WorkerRunner;
     const { groups, native } = placeNativeJobs(
-      { jobs: [], "inventory-jobs": [], scheduled: [incumbent(CLOSER)], dispatch: [incumbent(DISPATCHER)] },
+      {
+        jobs: [],
+        "inventory-jobs": [],
+        "outbound-jobs": [],
+        scheduled: [incumbent(CLOSER)],
+        dispatch: [incumbent(DISPATCHER)],
+      },
       Object.values(started.jobRunners),
     );
     // The worker's groups of one slot each, as main.ts makes them.
@@ -3065,8 +3091,10 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "const{groups:jobRunners,native:nativeJobRunners}=placeNativeJobs(jobComposition,hostedJobRunners);",
     );
+    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
+    // One slot no other job can hold, for the lanes that send listing changes.
     expect(flat).toContain(
-      'createRunnerGroup("jobs",jobRunners.jobs.map((runner)=>startsAheadWithWork(runner,pools.channels)),',
+      'createRunnerGroup("outbound-jobs",jobRunners["outbound-jobs"],1,undefined,undefined,createDueListingSendersRead(pools.channels,',
     );
     expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
@@ -3090,7 +3118,7 @@ describe("platform-worker native job wiring", () => {
     );
     // A lane goes on with its next slice as soon as every other had a turn, as it does in TypeScript.
     expect(flat).toContain(
-      'skipIdleWaitAfterWork:["jobs","inventory-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),',
+      'skipIdleWaitAfterWork:["jobs","inventory-jobs","outbound-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name,),',
     );
   });
 });

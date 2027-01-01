@@ -425,6 +425,25 @@ pub async fn open_orders(db: &Pool, account: &str) -> Result<Answer, Failed> {
     Ok(Answer::ok(Value::Object(row)))
 }
 
+/// An order as this side reads it, with its lines as they are stored.
+pub(crate) async fn with_lines(
+    db: &Pool,
+    side: Side,
+    id: &str,
+    account: &str,
+) -> Result<Option<(Row, Vec<Row>)>, Failed> {
+    let (order, lines) = match side {
+        Side::Buyer => (PURCHASE, PURCHASE_LINES),
+        Side::Seller => (SALE, SALE_LINES),
+    };
+    let binds = [Bind::Text(id), Bind::Text(account)];
+    let Some(order) = all(db, order, &binds).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    let lines = all(db, lines, &binds[..1]).await?;
+    Ok(Some((side.order(order), lines)))
+}
+
 pub async fn single(
     db: &Pool,
     photos: Option<&Base>,
@@ -432,18 +451,31 @@ pub async fn single(
     caller: &Caller,
     id: &str,
 ) -> Result<Answer, Failed> {
-    let (order, lines, missing) = match side {
-        Side::Buyer => (PURCHASE, PURCHASE_LINES, PURCHASE_NOT_FOUND),
-        Side::Seller => (SALE, SALE_LINES, SALE_NOT_FOUND),
+    let Some(mut order) = whole(db, photos, side, &caller.account_id, id).await? else {
+        return Ok(not_found(match side {
+            Side::Buyer => PURCHASE_NOT_FOUND,
+            Side::Seller => SALE_NOT_FOUND,
+        }));
+    };
+    let review = review::outcome(db, id, caller).await;
+    order.insert("reviewOutcome".into(), review);
+    Ok(Answer::ok(Value::Object(order)))
+}
+
+/// Everything about an order that this side is told, but for what may be said of the other.
+pub(crate) async fn whole(
+    db: &Pool,
+    photos: Option<&Base>,
+    side: Side,
+    account: &str,
+    id: &str,
+) -> Result<Option<Row>, Failed> {
+    let Some((mut order, lines)) = with_lines(db, side, id, account).await? else {
+        return Ok(None);
     };
     let of = [Bind::Text(id)];
-    let binds = [Bind::Text(id), Bind::Text(&caller.account_id)];
-    let Some(order) = all(db, order, &binds).await?.into_iter().next() else {
-        return Ok(not_found(missing));
-    };
-    let mut order = side.order(order);
-    let lines = all(db, lines, &of).await?.into_iter();
-    let lines: Result<Vec<Row>, Failed> = lines.map(|row| line(photos, row)).collect();
+    let lines = lines.into_iter().map(|row| line(photos, row));
+    let lines: Result<Vec<Row>, Failed> = lines.collect();
     let mut add = |field: &str, value: Value| _ = order.insert(field.into(), value);
     add("lines", json!(lines?));
     if side == Side::Seller {
@@ -457,8 +489,7 @@ pub async fn single(
         let delivery = all(db, DELIVERY, &of).await?.into_iter().next();
         add("delivery_summary", delivery.ok_or_else(unread)?.into());
     }
-    add("reviewOutcome", review::outcome(db, id, caller).await);
-    Ok(Answer::ok(Value::Object(order)))
+    Ok(Some(order))
 }
 
 /// `mapOrderLine`

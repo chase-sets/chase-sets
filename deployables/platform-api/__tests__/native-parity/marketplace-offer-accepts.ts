@@ -96,7 +96,7 @@ const buyerSeen = (bench: Bench, status: "available" | "unavailable") =>
   );
 
 /** Nothing is asked of a listing's photos, both accounts are there, and Ordering knows of no limit and of no listing. */
-async function begin(bench: Bench) {
+export async function begin(bench: Bench) {
   await opened(bench);
   await stock.begin(bench);
   await buyerSeen(bench, "available");
@@ -109,10 +109,10 @@ async function begin(bench: Bench) {
   await inOrdering(bench, "DELETE FROM ordering_seller_order_capacity_inputs");
   await inOrdering(bench, "UPDATE ordering_listing_quantity_start SET ready_at = now()");
 }
-async function inOrdering({ databases }: Bench, sql: string, values: readonly unknown[] = []) {
+export async function inOrdering({ databases }: Bench, sql: string, values: readonly unknown[] = []) {
   for (const side of sides) await databases.on(side, ordering).query(sql, [...values]);
 }
-const limitTo = (bench: Bench, most: number | null) =>
+export const limitTo = (bench: Bench, most: number | null) =>
   inOrdering(
     bench,
     `INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, $2)

@@ -8,7 +8,7 @@ Live numbers for the "Lower fees" and "Better protections" claims are read from 
 
 | Claim | Status | Reason |
 |---|---|---|
-| "Lower fees" | **Softened** | Ratified target numbers (#4066) are not live; today's schedule is close to, not clearly below, TCGplayer/eBay at the low end. |
+| "Lower fees" | **Substantiated (stated rate only)** | The 2.99% standard sales fee is live as of 2026-12-31. See the amendment under Claim 1 for the approved wording. |
 | "Founders lock 0% for 60 days" | **Substantiated (offer terms only)** | Admission automation, agreement creation, activation-triggered numbering/cap, and buyer-facing badge display all shipped and verified in code (#4068, #4887 both closed). No cohort-activity numbers ("N founders locked in") until the offer-economics monitor reports a real non-zero cohort — the mechanism is a code-readable fact, but no wave has been admitted yet. |
 | "Better protections" | **Substantiated** | Every covered order records a replay-safe 1% protection-reserve contribution with its allowance/overage funding split; buyers never see a separate protection fee line. |
 | "Supports graded cards" | **Softened** | Cert-numbered slab data is enforced end-to-end via the API/import path; there is no listing-create UI form for it yet, and no per-grade pricing exists anywhere. |
@@ -26,6 +26,8 @@ Live numbers for the "Lower fees" and "Better protections" claims are read from 
 **Ruling: Softened.** Do not cite "half of what major platforms take," "$25 cap," or any specific comparison number in campaign copy until #4066 and #4099 both ship and the offer-economics monitor's `standardScheduleSource` reflects the ratified schedule (`resolveStandardScheduleTerms` will report `marketplaceSalesFeePercentageBps: 500`, `marketplaceSalesFeeFixedAmount: "0.00"` once seeded). Until then, campaign copy may say only the qualitative, currently-true statement: **"No listing fees, no fixed per-item charge on our published rate — you only pay when you sell."** (True today: the live personal schedule has no fixed *listing* fee, only a percentage-plus-small-fixed *sale* fee; do not imply the fee is capped or state a specific percentage.)
 
 **Unblock:** #4066 (ratification-to-seed) and #4099 (cap threading) both merge; re-run this review, confirm the monitor's `resolveStandardScheduleTerms` reports 500 bps / $0.00 / and (once #4099 also lands) a $25 cap; promote to Substantiated with the exact ratified wording above.
+
+**Amended 2026-12-31 (Todd):** the paragraphs above record the July review. The standard sales fee is now 2.99% of each item's price with no fixed amount, rounded up to the next cent per item and capped at $25 per item. It was published to production on 2026-12-31 for new listings; units listed before then keep their locked terms. It matches the rate PayPal publishes for [sending and receiving money for goods and services](https://www.paypal.com/us/business/paypal-business-fees) (2.99%, no fixed fee, page updated 2026-11-04), which replaces the PayPal figures used in the July ruling. Approved wording: **"2.99% of the item price, rounded up to the next cent and never more than $25 per item."** Say "no fixed fee" only next to that rounding. Do not say "half of what major platforms take", "cheaper than PayPal" or that the total cost is the same as PayPal's: a Chase Sets sale also carries the seller's allowance for Order Protection and shipping, and the buyer's payment fee depends on how they pay.
 
 ## Claim 1a — "Founders lock 0% for 60 days"
 
@@ -95,6 +97,7 @@ Do not claim a seller-match count, time-to-fill, expiry behavior, completed paym
 
 ## Revision log
 
+- **2026-12-31**: Claim 1 ("Lower fees") amended for the published 2.99% standard sales fee, with new approved wording and the current PayPal comparison.
 - **2026-07-17** — Re-ran Claim 1a ("Founders lock 0% for 60 days") against current shipped state per #5579: #4068 and #4887 both closed since the 2026-07-12 review; verified end-to-end in code (admission automation, agreement creation, activation-triggered numbering/cap, buyer-facing badge display) rather than trusting issue state alone. Promoted from Dropped (pre-launch) to Substantiated (offer terms only) — cohort-activity numbers stay gated on real, non-zero monitor data. Softened the badge wording's "permanent" to "publicly displayed" to match #4887's ratified scope.
 - **2026-07-12** — Added the open-offer mechanics ruling and the production-only market-data gate for #4073; exact wording follows the shipped offer flow and Pricing's m111 query boundary.
 - **2026-07-12** — Initial review (this document). All three named claims plus the implicit founders-lock claim reviewed against shipped code; none promoted to full Substantiated. Offer-economics monitor (#4075) shipped alongside this review as the live-data source for Claims 1 and 1a going forward.

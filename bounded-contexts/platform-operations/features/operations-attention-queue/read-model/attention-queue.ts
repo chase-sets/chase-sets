@@ -195,13 +195,31 @@ export function isOperationsAttentionItem(
 
 export type OperationsAttentionSourceStatus = "available" | "unavailable";
 
+export type OperationsAttentionSourceReason =
+  | "source unavailable"
+  | "source returned a non-conforming item"
+  | "not-mounted"
+  | "wake status unavailable";
+
+/** A source that knows why it has nothing to give, in words the queue may show. */
+export class OperationsAttentionSourceUnavailable extends Error {
+  override readonly name = "OperationsAttentionSourceUnavailable";
+
+  constructor(readonly reason: OperationsAttentionSourceReason) {
+    super(reason);
+  }
+}
+
+/** Told why a source is unavailable, so its caller can log it. */
+export type OperationsAttentionSourceFailure = (source: OperationsAttentionSourceId, error: unknown) => void;
+
 export type OperationsAttentionSourceHealth = Readonly<{
   id: OperationsAttentionSourceId;
   status: OperationsAttentionSourceStatus;
   itemCount: number;
   total: OperationsAttentionSourceTotal;
-  // Present only when unavailable — the visible "source unavailable" marker.
-  reason?: string;
+  // Present only when unavailable: fixed words, never the error itself, which goes to `onFailure`.
+  reason?: OperationsAttentionSourceReason;
 }>;
 
 export type OperationsAttentionRollup = Readonly<{
@@ -220,14 +238,9 @@ export type OperationsAttentionQueue = Readonly<{
   degraded: boolean;
 }>;
 
-function reasonFrom(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
-  return "source unavailable";
+function unavailable(id: OperationsAttentionSourceId, error: unknown): LoadedSource {
+  const reason = error instanceof OperationsAttentionSourceUnavailable ? error.reason : "source unavailable";
+  return { health: { id, status: "unavailable", itemCount: 0, total: "unknown", reason }, items: [] };
 }
 
 type LoadedSource = Readonly<{
@@ -238,6 +251,7 @@ type LoadedSource = Readonly<{
 async function loadSource(
   source: OperationsAttentionSource,
   context: OperationsAttentionContext,
+  onFailure: OperationsAttentionSourceFailure,
 ): Promise<LoadedSource> {
   try {
     const loaded = await source.load(context);
@@ -253,26 +267,15 @@ async function loadSource(
       !validTotal ||
       !loaded.items.every((item) => isOperationsAttentionItem(item, source.id))
     ) {
-      return {
-        health: {
-          id: source.id,
-          status: "unavailable",
-          itemCount: 0,
-          total: "unknown",
-          reason: "source returned a non-conforming item",
-        },
-        items: [],
-      };
+      throw new OperationsAttentionSourceUnavailable("source returned a non-conforming item");
     }
     return {
       health: { id: source.id, status: "available", itemCount: loaded.items.length, total: loaded.total },
       items: loaded.items,
     };
   } catch (error) {
-    return {
-      health: { id: source.id, status: "unavailable", itemCount: 0, total: "unknown", reason: reasonFrom(error) },
-      items: [],
-    };
+    onFailure(source.id, error);
+    return unavailable(source.id, error);
   }
 }
 
@@ -302,8 +305,9 @@ function rollup(items: readonly OperationsAttentionItem[]): OperationsAttentionR
 export async function aggregateOperationsAttentionQueue(
   sources: readonly OperationsAttentionSource[],
   context: OperationsAttentionContext,
+  onFailure: OperationsAttentionSourceFailure = () => undefined,
 ): Promise<OperationsAttentionQueue> {
-  const loaded = await Promise.all(sources.map((source) => loadSource(source, context)));
+  const loaded = await Promise.all(sources.map((source) => loadSource(source, context, onFailure)));
 
   const items = loaded
     .flatMap((entry) => entry.items)

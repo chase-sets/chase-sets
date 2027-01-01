@@ -43,7 +43,8 @@ the host turns that into the `Chase-Sets-Commit-*` headers, except on the answer
 of an earlier request names what that stored with `Answer::telling`.
 
 An answer is JSON, or a `File` that its caller saves under a name. `File::whole` is for one that is
-small. `File::in_chunks` is for one that grows with what an account has: it is given what the first
+small. `File::in_parts` is for one whose bytes are all there in several parts, so that nobody puts them together:
+the host sends one after the other and keeps the room of all until the last. `File::in_chunks` is for one that grows with what an account has: it is given what the first
 chunk begins from, and each chunk says what the next one begins from. The next is made once its reader
 has taken the one before, and nothing else is held between the two, so a chunk must take its connection
 and give it back. The first is made before the answer begins, and one that fails is a 500. A later one
@@ -93,7 +94,8 @@ address the caller asked, and none where the host is no host's name, and `Limite
 policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
 it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
-for a surface that counts only what went wrong.
+for a surface that counts only what went wrong. `Hosted::shared` gives handlers of several contexts the one value of a
+type that a host has, for what they have to count or keep together.
 
 About the wait:
 
@@ -106,7 +108,8 @@ About the wait:
    uses `Waits::Through`, which also waits until the projections in `Reaction::readers` have applied
    the events the reaction appended. `Waits::On` must not name a reaction.
 4. `Waits::Through` reads the events of the write from the context that wrote them, so
-   `Context::reads` must name it.
+   `Context::reads` must name it. All projections of a mount are of one context, and the wait asks
+   that context's database, also for a mount that is no context itself.
 5. A write too large to name its events waits until the readers reach the last event the context has.
    Both hosts read that without the append fence.
 6. With `Patience::handled_events_only` a projection has to reach only the last event of the write
@@ -116,7 +119,8 @@ About the wait:
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
    added to that test's list. A reaction, `Waits::Through` and a source whose database the host
    does not have wait for checkpoints too. The host has those of Auth, Identity and Platform
-   Operations and of every context it answers, whether or not the `Context` names them.
+   Operations and of every context it answers, whether or not the `Context` names them. A test of the
+   rendered values holds each environment to the databases of every source its contexts wait for.
 7. Some routes give up at a time of their own instead of the host's. `route-waits.json` lists them with
    their limits. A context's rules do not repeat them, so a route has them from its first day. The list
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and

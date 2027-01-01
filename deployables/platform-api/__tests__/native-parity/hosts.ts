@@ -19,17 +19,27 @@ import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import {
+  createNullEvidenceWindowCorrelation,
+  createPostgresPlatformControlPlane,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
-import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
+import { createAgentGrantRateLimiter } from "@chase-sets/platform-runtime/agent-guardrails";
+import { createMcpToolCallLimiterFromRealtime } from "@chase-sets/platform-runtime/mcp-tool-call-limiter";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
-import { publicUcpBusinessSigningKeys, type UcpBusinessSigningKeySet } from "@chase-sets/platform-runtime/ucp";
+import {
+  createUcpProfileResolver,
+  publicUcpBusinessSigningKeys,
+  type UcpBusinessSigningKeySet,
+} from "@chase-sets/platform-runtime/ucp";
 import {
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
+  UCP_MCP_CHECKOUT_HANDOFF_RESOURCE_URI,
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
 } from "@chase-sets/platform-runtime/ucp-contracts";
 import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
@@ -37,6 +47,7 @@ import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
+import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
@@ -109,10 +120,15 @@ const signingKeys: UcpBusinessSigningKeySet = {
 };
 export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);
 
-/** The widgets that were built. One is empty, and the third was not built at all: neither host has those two. */
+/** The widgets that were built. One is empty, so neither host has it. */
 const widgets = [
-  { uri: UCP_MCP_PRODUCT_CARDS_RESOURCE_URI, file: "product-cards.html", html: "<p>Cards</p>" },
-  { uri: UCP_MCP_CART_REVIEW_RESOURCE_URI, file: "cart-review.html", html: " \n" },
+  {
+    uri: UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
+    file: "product-cards.html",
+    html: '<meta name="chase-sets-public-origins" content="" /><p>Cards</p>',
+  },
+  { uri: UCP_MCP_CART_REVIEW_RESOURCE_URI, file: "cart-review.html", html: "<p>Cart</p>" },
+  { uri: UCP_MCP_CHECKOUT_HANDOFF_RESOURCE_URI, file: "checkout-handoff.html", html: " \n" },
 ];
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
@@ -159,8 +175,10 @@ export function composeTypeScriptApi(
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const processorGateway = stripe
     ? createStripePaymentProcessorGateway({
+        evidenceWindowCorrelation,
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
@@ -185,10 +203,18 @@ export function composeTypeScriptApi(
           implementationSha: process.env.CHASE_SETS_IMPLEMENTATION_SHA,
         },
       ),
+      evidenceWindowCorrelation,
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
+      providerModeObservation: {
+        mode: stripe ? "test" : "unconfigured",
+        paymentProcessorKind: stripe ? "stripe" : "fake",
+        moneyMovementKind: stripe ? "stripe" : "fake",
+        deploymentEnvironment: "test",
+      },
       moneyMovementGateway: stripe
         ? createStripeConnectMoneyMovementGateway({
+            evidenceWindowCorrelation,
             secretKey: keys.secret,
             webhookSecret: keys.webhook,
             previousWebhookSecrets: [keys.webhookBefore],
@@ -249,6 +275,8 @@ export async function startTypeScriptApi(
   accountsApi?: StripeConnectAccountsApi,
   registrationAdmission?: Admission,
   logins?: Logins,
+  /** Where it keeps what agents called. */
+  callsKept?: CallsKept,
   carrier?: CarrierPorts,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
@@ -269,7 +297,10 @@ export async function startTypeScriptApi(
     realtimeStreamLimiter,
     // Without one a stream does not wait between two of its reads.
     realtimeObserver: { wakeWaitEnded: () => undefined },
-    ucp: { businessSigningKeys: signingKeys },
+    ucp: {
+      businessSigningKeys: signingKeys,
+      ...(urls.control ? { profileResolver: createUcpProfileResolver({ db: pools.control }) } : {}),
+    },
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
     workSignalStore,
@@ -282,6 +313,15 @@ export async function startTypeScriptApi(
           readinessChecks: [
             { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },
           ],
+        }
+      : {}),
+    ...(callsKept && realtimeStreamLimiter
+      ? {
+          mcp: {
+            ...callsKept,
+            toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
+            agentGrantRateLimiter: createAgentGrantRateLimiter(),
+          },
         }
       : {}),
     checkoutClosed,

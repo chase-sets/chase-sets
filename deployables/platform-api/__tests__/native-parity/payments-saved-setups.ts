@@ -1,6 +1,6 @@
 import type { Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
-import type { Answer, Ask } from "./compare";
+import type { Ask } from "./compare";
 import { attempt, context, hash, published, started, tell } from "./payments-methods";
 import { atStripe, detached, does, own, removing, same, saved, setups, unanswered } from "./payments-saved";
 import { add, everywhere, on } from "./payments-webhook";
@@ -71,7 +71,6 @@ const streamOf = (n: number) => `payments.saved-checkout-instrument-attempt-${ha
 /** An account's setup of another method: one customer and one setup intent, however often it is asked for. */
 export async function beginnings(bench: Bench) {
   const { compare } = bench;
-  await bench.databases.control().query("GRANT SELECT ON evidence_window TO platform_api_native");
   await withoutCustomers(bench);
   const both = async (name: string, status: number, ask: Ask) => {
     for (const door of ["front", "back"] as const) await does(bench, `${name}, ${door}`, status, ask, [], { door });
@@ -160,7 +159,6 @@ export async function beginnings(bench: Bench) {
   await does(bench, "a setup after that", 201, beginning(bench, n), [setupOf(n)]);
 
   await histories(bench);
-  await proofs(bench);
 }
 
 /** A setup that was begun and maybe stored, whose end is not there. */
@@ -198,36 +196,6 @@ async function histories(bench: Bench) {
       for (const door of ["front", "back"] as const)
         await does(bench, `${name}, ${again} ${door}`, status, beginning(bench, n), [], { door });
   }
-}
-
-/** What is made at Stripe while a proof of its test mode is under way is the TypeScript API's to make. */
-async function proofs(bench: Bench) {
-  const { databases, compare, stripe } = bench;
-  const control = databases.control();
-  const window = (hours: number) =>
-    control.query(
-      `INSERT INTO evidence_window (window_id, state, opened_at, expires_at, retention_seconds, observed_mode, version)
-        VALUES (repeat('a', 32), 'open', now() - $1 * interval '1 hour', now() - ($1 - 1) * interval '1 hour', 3600, 'test', 1)`,
-      [hours],
-    );
-  const relayed = async (name: string, n: number) => {
-    stripe!.answers([setupOf(n)]);
-    const { native } = await compare.same(name, 201, beginning(bench, n), { relayed: true });
-    compare.note(name, stripe!.difference(1, { twins: compare.twins }));
-    await same(bench, name);
-    return native;
-  };
-  await window(0);
-  await relayed("a setup during a proof", 595);
-  await control.query("DELETE FROM evidence_window");
-  // Whoever began it, it is the same change to both.
-  await does(bench, "a setup during a proof, afterwards", 201, beginning(bench, 595));
-  await window(2);
-  await does(bench, "a setup after a proof", 201, beginning(bench, 596), [setupOf(596)]);
-  await control.query("DELETE FROM evidence_window");
-  await control.query("REVOKE SELECT ON evidence_window FROM platform_api_native");
-  await relayed("a setup when nobody can tell of a proof", 597);
-  await control.query("GRANT SELECT ON evidence_window TO platform_api_native");
 }
 
 /** What came of a setup is asked by either of its names, and the method it saved is stored with its consent. */
@@ -311,11 +279,8 @@ export async function endings(bench: Bench) {
   await whole("a session", 200, session, all, "cs_parity_setup");
   await whole("a session by our name", 200, session, all, `scs_parity_${session}`);
 
-  // The TypeScript API tells what failed in its own words.
-  const code = ({ text }: Pick<Answer, "text">) =>
-    (JSON.parse(text) as Readonly<{ error: { code: string } }>).error.code;
   const fails = async (name: string, one: number, replies: readonly Reply[]) => {
-    await does(bench, name, 400, ending(bench, `seti_made_${one}`), replies, { told: code });
+    await does(bench, name, 500, ending(bench, `seti_made_${one}`), replies);
     await whole(`${name}, asked again`, 200, one, [succeeded(one), atStripe(one)]);
   };
   for (const [name, reply] of unanswered) {

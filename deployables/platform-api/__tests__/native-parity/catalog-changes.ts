@@ -581,7 +581,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-const tables = {
+export const tables = {
   events: "SELECT to_jsonb(row)::text AS row FROM event_store_events row ORDER BY global_position",
   "events of a caller's trace": `SELECT concat_ws(' ', event_type, trace_state) AS row FROM event_store_events
     WHERE trace_id = '${trace}' ORDER BY global_position`,

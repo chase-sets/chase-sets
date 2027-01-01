@@ -17,8 +17,8 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Beginning, Call, Caller, Commits, Context, Failed,
+    Hosted, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
     origin::{TRUST_FORWARDED, trusts_forwarded},
 };
 use chase_sets_easypost::{EasyPost, Mode};
@@ -31,13 +31,13 @@ const DISPLAY: &str = "/api/identity/current-actor-display";
 const PREFERENCES: &str = "/api/identity/preferences";
 const CONSENTS: &str = "/api/identity/consents";
 const WITHDRAW: &str = "/api/identity/consents/{id}/withdraw";
-const ACCOUNTS: &str = "/api/identity/accounts";
-const ACCOUNT: &str = "/api/identity/accounts/{id}";
-const SUSPEND: &str = "/api/identity/accounts/{id}/suspend";
-const REACTIVATE: &str = "/api/identity/accounts/{id}/reactivate";
-const CLOSE: &str = "/api/identity/accounts/{id}/close";
-const BADGES: &str = "/api/identity/accounts/{id}/badges";
-const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
+pub(crate) const ACCOUNTS: &str = "/api/identity/accounts";
+pub(crate) const ACCOUNT: &str = "/api/identity/accounts/{id}";
+pub(crate) const SUSPEND: &str = "/api/identity/accounts/{id}/suspend";
+pub(crate) const REACTIVATE: &str = "/api/identity/accounts/{id}/reactivate";
+pub(crate) const CLOSE: &str = "/api/identity/accounts/{id}/close";
+pub(crate) const BADGES: &str = "/api/identity/accounts/{id}/badges";
+pub(crate) const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
 const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
 const PLACE: &str = "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}";
@@ -45,31 +45,31 @@ const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
 const ARCHIVE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive";
-const USERS: &str = "/api/identity/users";
-const USER: &str = "/api/identity/users/{id}";
-const CONTACTS: &str = "/api/identity/users/{id}/contact-methods";
-const VERIFY: &str = "/api/identity/users/{id}/contact-methods/{contactMethodId}/verify";
-const WAYS: &str = "/api/identity/users/{id}/auth-methods";
-const WAY: &str = "/api/identity/users/{id}/auth-methods/{authMethod}";
-const SUSPEND_USER: &str = "/api/identity/users/{id}/suspend";
-const REACTIVATE_USER: &str = "/api/identity/users/{id}/reactivate";
-const MEMBERSHIPS: &str = "/api/identity/memberships";
-const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
-const ROLE: &str = "/api/identity/memberships/{id}/role";
-const REVOKE: &str = "/api/identity/memberships/{id}/revoke";
-const REINSTATE: &str = "/api/identity/memberships/{id}/reinstate";
-const INVITATIONS: &str = "/api/identity/invitations";
-const INVITATION: &str = "/api/identity/invitations/{id}";
-const RESEND: &str = "/api/identity/invitations/{id}/resend";
-const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
-const DECLINE: &str = "/api/identity/invitations/{id}/decline";
-const KEYS: &str = "/api/identity/api-keys";
-const KEY: &str = "/api/identity/api-keys/{id}";
+pub(crate) const USERS: &str = "/api/identity/users";
+pub(crate) const USER: &str = "/api/identity/users/{id}";
+pub(crate) const CONTACTS: &str = "/api/identity/users/{id}/contact-methods";
+pub(crate) const VERIFY: &str = "/api/identity/users/{id}/contact-methods/{contactMethodId}/verify";
+pub(crate) const WAYS: &str = "/api/identity/users/{id}/auth-methods";
+pub(crate) const WAY: &str = "/api/identity/users/{id}/auth-methods/{authMethod}";
+pub(crate) const SUSPEND_USER: &str = "/api/identity/users/{id}/suspend";
+pub(crate) const REACTIVATE_USER: &str = "/api/identity/users/{id}/reactivate";
+pub(crate) const MEMBERSHIPS: &str = "/api/identity/memberships";
+pub(crate) const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
+pub(crate) const ROLE: &str = "/api/identity/memberships/{id}/role";
+pub(crate) const REVOKE: &str = "/api/identity/memberships/{id}/revoke";
+pub(crate) const REINSTATE: &str = "/api/identity/memberships/{id}/reinstate";
+pub(crate) const INVITATIONS: &str = "/api/identity/invitations";
+pub(crate) const INVITATION: &str = "/api/identity/invitations/{id}";
+pub(crate) const RESEND: &str = "/api/identity/invitations/{id}/resend";
+pub(crate) const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
+pub(crate) const DECLINE: &str = "/api/identity/invitations/{id}/decline";
+pub(crate) const KEYS: &str = "/api/identity/api-keys";
+pub(crate) const KEY: &str = "/api/identity/api-keys/{id}";
 const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
-const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
+pub(crate) const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
 const HUB: &str = "/api/identity/access-hub";
-const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
-const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
+pub(crate) const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
+pub(crate) const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
 const TERMS: &str = "/api/identity/consents/terms-of-service";
@@ -306,6 +306,17 @@ impl Routes {
 }
 
 impl Answers for Routes {
+    fn begin(self: Arc<Self>) -> Beginning {
+        Box::pin(async move {
+            let Some(authority) = &self.authority else {
+                return Ok(());
+            };
+            let recorded = authority.record(&self.db).await;
+            recorded
+                .map_err(|why| Failed(format!("who may give a capability is not recorded: {why}")))
+        })
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -556,7 +567,7 @@ impl Routes {
             VERIFY => {
                 let id = user()?;
                 let contact = params.get("contactMethodId");
-                let contact = crate::id(contact, "ctm", "contactMethodId")?;
+                let contact = user_commands::contact(contact, id)?;
                 for_admin()?;
                 user_commands::verify(&commands, id, contact, changes::now() as i64).await
             }
@@ -1501,6 +1512,22 @@ mod tests {
             ),
             (
                 "POST",
+                "users/usr_1/contact-methods/usr_2-primary-email/verify",
+                PLATFORM_ADMIN,
+                UNREAD,
+                400,
+                "contactMethodId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods/usr_1-primary-email/verify",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
                 "users/usr_1/contact-methods/ctm_1/verify",
                 "owner",
                 UNREAD,
@@ -1739,6 +1766,12 @@ mod tests {
             (
                 "POST",
                 "users/usr_2/contact-methods/ctm_1/verify",
+                PLATFORM_ADMIN,
+                "",
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods/usr_2-primary-email/verify",
                 PLATFORM_ADMIN,
                 "",
             ),

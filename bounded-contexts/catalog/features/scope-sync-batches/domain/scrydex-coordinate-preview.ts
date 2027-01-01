@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { countCaptureFields } from "./count-capture-plan";
+import { receiptFields } from "./receipt-fields";
 import {
   classifyScrydexCacheCaptureRequest,
   scrydexCacheCaptureCoordinate,
@@ -84,7 +84,7 @@ export function classifyScrydexCoordinatePreviewRequest(
 
 // --- Receipt ---------------------------------------------------------------------
 
-const { id, instant, hash, sha } = countCaptureFields;
+const { id, instant, hash, sha } = receiptFields;
 const githubId = z.string().regex(/^[1-9]\d{0,19}$/);
 const reasonCode = z.string().regex(/^[a-z0-9-]{1,64}(?::[A-Za-z0-9._:-]{1,200})?$/);
 const sha256Digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);

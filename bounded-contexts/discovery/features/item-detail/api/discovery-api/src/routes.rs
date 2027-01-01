@@ -28,11 +28,11 @@ const SITEMAP_PAGE: &str = "/api/marketplace/sitemap-entities/{kind}/{page}";
 const CATEGORIES: &str = "/api/marketplace/categories";
 const CATEGORY: &str = "/api/marketplace/categories/{slug}";
 const SET: &str = "/api/marketplace/sets/{slug}";
-const ITEMS: &str = "/api/marketplace/items";
+pub const ITEMS: &str = "/api/marketplace/items";
 const SUGGEST: &str = "/api/marketplace/items/suggest";
 const CART_PREVIEW: &str = "/api/marketplace/items/bulk-cart-preview";
 const PRINTINGS: &str = "/api/marketplace/items/card-variants";
-const ITEM: &str = "/api/marketplace/items/{id}";
+pub const ITEM: &str = "/api/marketplace/items/{id}";
 const SIMILAR: &str = "/api/marketplace/items/{id}/similar";
 const OVERLAY: &str = "/api/marketplace/items/{id}/seller-overlay";
 const RECENT_LISTS: &str = "/api/marketplace/account/saved-lists/recent";
@@ -43,14 +43,14 @@ const DELETE: &str = "/api/marketplace/account/product-alerts/{id}/delete";
 const CLAIM: &str = "/api/marketplace/account/product-alert-intents/{id}/claim";
 const GUEST_ALERTS: &str = "/api/marketplace/guest/product-alert-intents";
 
-const FEED_ROWS: &str = "/api/marketplace/google-shopping/feed-rows";
+pub const FEED_ROWS: &str = "/api/marketplace/google-shopping/feed-rows";
 const MAINTENANCE: &str = "/api/marketplace/google-shopping/maintenance/preview";
 const DIAGNOSTICS: &str = "/api/marketplace/google-shopping/diagnostics/snapshot";
-const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
+pub const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
 const SYNC_JOB_EVENTS: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}/events";
-const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
-const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
-const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
+pub const SYNC: &str = "/api/marketplace/google-shopping/sync-jobs";
+pub const MAINTAIN: &str = "/api/marketplace/google-shopping/maintenance/sync-jobs";
+pub const REFRESH: &str = "/api/marketplace/google-shopping/diagnostics/refresh-jobs";
 
 const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-item-detail-projection",
@@ -113,7 +113,7 @@ const fn change(path: &'static str, access: Access, refusals: Refusals) -> Rule 
     }
 }
 
-const fn may(name: &'static str) -> Setting {
+pub const fn may(name: &'static str) -> Setting {
     Setting {
         name,
         is_needed: false,
@@ -208,24 +208,28 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     discovery: Pool,
     collation: Arc<EnglishOfferCollation>,
-    searching: Searching,
+    searching: Arc<Searching>,
     by_meaning: bool,
     /// How often guests ask, counted by this process alone.
     guests: Limiter,
     limits: Arc<Limits>,
 }
 
+/// The order of English text, once for a host.
+///
+/// # Panics
+/// When it is not built in. The host builds every context it knows in its tests, so this never waits
+/// for a request.
+pub fn collation(hosted: &Hosted) -> Arc<EnglishOfferCollation> {
+    hosted.shared(|| EnglishOfferCollation::try_new().expect("the order of English text"))
+}
+
 impl Routes {
-    /// # Panics
-    /// When the order of English text is not built in. The host builds every context it knows in
-    /// its tests, so this never waits for a request.
     fn new(hosted: &Hosted) -> Self {
-        let collation = EnglishOfferCollation::try_new().expect("the order of English text");
-        let collation = Arc::new(collation);
         Self {
             discovery: hosted.database(NAME),
-            searching: Searching::new(hosted, collation.clone()),
-            collation,
+            searching: Searching::shared(hosted),
+            collation: collation(hosted),
             by_meaning: similar::by_meaning(hosted.setting(similar::EMBEDDINGS)),
             guests: guest_alerts::limiter(),
             limits: hosted.limits.clone(),

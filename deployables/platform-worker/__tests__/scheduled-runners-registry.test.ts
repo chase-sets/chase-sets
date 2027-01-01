@@ -79,17 +79,29 @@ const refundedOrderRunner = {
   lease: "job:ordering.refunded-order-cancellation",
   intervalMs: 60_000,
 };
+const interruptedOrderRunner = {
+  name: "ordering.interrupted-order-release",
+  lease: "job:ordering.interrupted-order-release",
+  intervalMs: 60_000,
+};
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
   "inventory.import-product-resolution-maintenance.enqueue",
   "job:inventory.import-product-resolution-maintenance.lane-1",
 ]);
 type RunnerCensus = Record<
-  keyof (typeof baseline.profiles)["proof:enabled"],
+  keyof (typeof baseline.profiles)["proof:enabled"] | "outbound-jobs",
   { name: string; lease: string; intervalMs: number | null }[]
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
-  const expected: RunnerCensus = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  const recorded = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  // The lanes that send listing changes left the group of the long jobs for one of their own.
+  const sends = ({ name }: { name: string }) => name.startsWith("job:channels.outbound-operations.");
+  const expected: RunnerCensus = {
+    ...recorded,
+    jobs: recorded.jobs.filter((runner) => !sends(runner)),
+    "outbound-jobs": recorded.jobs.filter(sends),
+  };
   for (const group of ["scheduled", "inventory-jobs"] as const)
     expected[group] = expected[group].filter(({ name }) => !retiredRunners.has(name));
   if (profile !== "landing")
@@ -134,7 +146,12 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       ({ name }) => name === "platform-operations.seller-compliance-cohort-sweep",
     );
     // Without configured intervals there is no deadline sweep to follow.
-    expected.scheduled.splice(deadlineSweep < 0 ? cohortSweep : deadlineSweep + 1, 0, refundedOrderRunner);
+    expected.scheduled.splice(
+      deadlineSweep < 0 ? cohortSweep : deadlineSweep + 1,
+      0,
+      refundedOrderRunner,
+      interruptedOrderRunner,
+    );
     // Without configured intervals there is no scope refresh, and Catalog's sweep follows Pricing's recovery.
     const catalogPredecessor = enabled ? "catalog.provider-scope-refresh" : recoveryRunner.name;
     const catalogJobs = expected.scheduled.findIndex(({ name }) => name === catalogPredecessor) + 1;
@@ -168,6 +185,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(checkoutHoldExpiryRunner.name);
   expectedIntervals.add(sessionClosureRunner.name);
   expectedIntervals.add(refundedOrderRunner.name);
+  expectedIntervals.add(interruptedOrderRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
@@ -307,6 +325,26 @@ describe("static worker job registry", () => {
       expect.objectContaining({ tenantId: "tnt_identity" }),
     );
     await expect(runnerFor(undefined).runOnce()).rejects.toThrow("need Payments' answer");
+  });
+
+  it("releases interrupted order creations and fails when one could not be released", async () => {
+    const input = censusInput("proof");
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    const releaseInterruptedOrderCreations = vi
+      .fn()
+      .mockResolvedValueOnce({ checked: 3, released: 2, kept: 1, failed: 0 })
+      .mockResolvedValueOnce({ checked: 1, released: 0, kept: 0, failed: 1 });
+    const runner = createPlatformWorkerJobComposition(
+      { ...input, services: { ...input.services, ordering: { orders: { releaseInterruptedOrderCreations } } } },
+      censusRetention,
+    ).scheduled.find(({ name }) => name === "ordering.interrupted-order-release")!;
+
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 2 });
+    expect(releaseInterruptedOrderCreations).toHaveBeenCalledExactlyOnceWith(
+      {},
+      expect.objectContaining({ tenantId: "tnt_identity" }),
+    );
+    await expect(runner.runOnce()).rejects.toThrow("1 interrupted order creation(s)");
   });
 
   it("worker factory and scheduled job ownership is complete", async () => {
@@ -765,6 +803,7 @@ describe("static worker job registry", () => {
     expect(result.scheduled).toEqual([]);
     expect(result.dispatch).toEqual([]);
     expect(result["inventory-jobs"]).toEqual([]);
+    expect(result["outbound-jobs"]).toEqual([]);
   });
   it("retains generic infrastructure call sites and uses the tested composition exactly once", () => {
     const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");

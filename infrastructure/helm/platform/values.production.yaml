@@ -186,6 +186,14 @@ components:
         memory: "512Mi"
     podAnnotations: {}
     podLabels: {}
+  platform-bootstrap:
+    envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+    job:
+      ttlSecondsAfterFinished: 3600
+      hook:
+        deletePolicy:
+          - "before-hook-creation"
   platform-api:
     resources:
       requests:
@@ -552,8 +560,9 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "collections,notifications,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "collections:writes,notifications:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "collections,notifications,ordering,payments,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "collections:writes,notifications:writes,ordering:writes,payments:writes,settlement:writes"
+        DATABASE_POOL_MAX: "3"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -563,18 +572,30 @@ components:
         - "OTEL_RESOURCE_ATTRIBUTES"
         - "DATABASE_POOL_CONNECTION_TIMEOUT_MS"
         - "DATABASE_POOL_IDLE_TIMEOUT_MS"
-        - "DATABASE_POOL_MAX"
         - "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED"
         - "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS"
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
+        - "CATALOG_ASSET_PUBLIC_BASE_URL"
+        - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_RUNTIME_PROFILE"
         - "SES_EVENT_TOPIC_ARN"
+        - "STRIPE_PUBLISHABLE_KEY"
+        - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "DATABASE_URL_AUTH"
         - "DATABASE_URL_CATALOG"
+        - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
+        - "DATABASE_URL_COMMERCIAL_TERMS"
+        - "DATABASE_URL_CUSTOMER_FEEDBACK"
+        - "DATABASE_URL_FULFILLMENT"
         - "DATABASE_URL_IDENTITY"
+        - "DATABASE_URL_INVENTORY"
+        - "DATABASE_URL_MARKETPLACE"
         - "DATABASE_URL_NOTIFICATIONS"
+        - "DATABASE_URL_ORDERING"
         - "DATABASE_URL_PAYMENTS"
         - "DATABASE_URL_PLATFORM_OPERATIONS"
+        - "DATABASE_URL_PRICING"
         - "DATABASE_URL_SETTLEMENT"
     terminationGracePeriodSeconds: 60
   platform-worker:
@@ -583,7 +604,7 @@ components:
         cpu: "200m"
         memory: "512Mi"
       limits:
-        cpu: "1"
+        cpu: "1500m"
         memory: "1536Mi"
     topologySpreadConstraints:
       - maxSkew: 1
@@ -665,7 +686,7 @@ components:
       - name: "DATABASE_POOL_IDLE_TIMEOUT_MS"
         value: "5000"
       - name: "DATABASE_POOL_MAX"
-        value: "8"
+        value: "10"
       - name: "DATABASE_URL_AUTH"
         secret: true
         secretKey: "DATABASE_URL_AUTH"
@@ -929,7 +950,7 @@ components:
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
       - name: "WORKER_NATIVE_PROJECTION_GROUPS"
-        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure"
+        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing"
       - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"
@@ -979,7 +1000,7 @@ components:
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
       - name: "WORKER_NATIVE_JOBS"
-        value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,marketplace.managed-offer-work,marketplace.managed-offer-recovery,payments.refund-decisions,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,customer-feedback.attention-digest,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,channels-order-fulfillment-observations,inventory.channel-sku-rematch,auth.agent-grant-revocation-recovery,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.evaluated-decision-recovery,durable-jobs.retention,work-signals.cleanup,job:catalog.authoring-bulk-jobs.lane-1"
+        value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,job:pricing.repricing-dry-run-jobs.lane-1,marketplace.managed-offer-work,marketplace.managed-offer-recovery,payments.refund-decisions,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,customer-feedback.attention-digest,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,channels-order-fulfillment-observations,inventory.channel-sku-rematch,auth.agent-grant-revocation-recovery,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.evaluated-decision-recovery,durable-jobs.retention,work-signals.cleanup,job:catalog.authoring-bulk-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,channels-drift-reconciliation,job:inventory.import-batch-jobs.lane-1,retention-sweeps"
       - name: "WORKER_NATIVE_IDLE_CHECK"
         value: "native"
       - name: "WORKER_NATIVE_SCHEDULER"

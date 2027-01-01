@@ -41,6 +41,7 @@ const ENQUEUE: &str = "INSERT INTO notification_outbox ( \
 /// The message, and each way it goes: by email where there is an address, and always on the site.
 fn message(account: &str, email: Option<&str>, at: &str) -> (Value, Vec<Value>) {
     let mut channels = Vec::new();
+    let email = email.map(js::trim).filter(|email| !email.is_empty());
     if let Some(email) = email {
         channels.push(json!({
             "channel": "email",
@@ -132,8 +133,12 @@ mod tests {
         let names: Vec<_> = channels.iter().map(|channel| &channel["channel"]).collect();
         assert_eq!(names, ["email", "web"]);
         assert_eq!(told["channels"], Value::Array(channels));
-        let (_, channels) = message("acc_1", None, "then");
-        assert_eq!(channels.len(), 1);
+        let (_, channels) = message("acc_1", Some(" a@example.test\n"), "then");
+        assert_eq!(channels[0]["to"], json!([{ "email": "a@example.test" }]));
+        for none in [None, Some(""), Some(" \u{a0}\n")] {
+            let (_, channels) = message("acc_1", none, "then");
+            assert_eq!(channels.len(), 1, "{none:?}");
+        }
         assert_eq!(
             delivery(&key("acc_1", "2026-01-02T03:04:05.000Z"), "web", 0),
             "notification-delivery:v1:settlement%3Apayout-destination-changed%3Aacc_1%3A2026-01-02T03%3A04%3A05.000Z:web:1"

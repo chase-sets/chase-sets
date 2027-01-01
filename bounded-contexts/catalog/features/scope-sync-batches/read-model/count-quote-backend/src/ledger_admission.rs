@@ -10,11 +10,9 @@ use serde_json::{
 use crate::{
     AllocationRow, COUNT_FRESH_MS, CountAccountSlot, CountDebitBinding, CountDebitClaim,
     CountDebitMode, CountLedgerQuoteKey, CountLedgerTransaction, CountLedgerWriteTransaction,
-    CountOwnedQuote, CountPeriodDecision, CountPeriodGate, CountWholeReservation,
-    ObservedCountAuthority, PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageTotals,
-    UsageTotalsQuery,
+    CountOwnedQuote, CountPeriodGate, CountWholeReservation, ObservedCountAuthority,
+    PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageTotals, UsageTotalsQuery,
     billing_period::{PeriodSnapshot, billing_period, decide_period},
-    capture_journal::bootstrap_planned_credits,
     count_fingerprint,
     fingerprint::Fields,
     ledger_writes::{
@@ -286,21 +284,6 @@ impl ScrydexCountUsageObservation<'_> {
         row["attemptedAt"] = json!(attempted_at);
         to_raw_value(&row).map_err(|_| QuoteRefused)
     }
-
-    /// The period snapshot the producer itself reports, for comparison with the
-    /// retained authority: only a checked read with every value present.
-    fn period_snapshot(&self) -> Option<PeriodSnapshot> {
-        if self.attempt != CountUsageObservationAttempt::Checked {
-            return None;
-        }
-        let observed_at = self.observed_at.filter(|at| instant_millis(at).is_some())?;
-        Some(PeriodSnapshot {
-            allowance: Some(self.total_credits?),
-            balance: Some(self.remaining_credits?),
-            observed_at: Some(observed_at.to_owned()),
-            period: Some(billing_period(self.billing_period?)?),
-        })
-    }
 }
 
 /// Persist the admitted staging observation before reading the period. Every
@@ -309,7 +292,7 @@ impl ScrydexCountUsageObservation<'_> {
 /// rewritten under the same lock, folding every history row it has not folded,
 /// or the whole history when it is missing or unreadable. Unknown commits are
 /// not retried.
-pub async fn retain_count_capture_usage_observation<E, T: UsageLedgerTransaction<E>>(
+pub async fn retain_usage_observation<E, T: UsageLedgerTransaction<E>>(
     mut tx: T,
     slot: &CountAccountSlot,
     observation: &ScrydexCountUsageObservation<'_>,
@@ -338,49 +321,6 @@ pub async fn retain_count_capture_usage_observation<E, T: UsageLedgerTransaction
             next_usage_authority_write(account, folded, updated_at).map_err(|_| QuoteRefused)?;
         tx.write_usage_authority(write).await.map_err(Storage)?;
         Ok(())
-    }
-    .await;
-    finish(tx, operation).await
-}
-
-pub struct CountCaptureBootstrapPeriod<'a> {
-    /// The owned journal run UUID excluded from the usage-credit query.
-    pub capture_run_id: &'a str,
-    /// This gate's run ID is the distinct host dispatch ID in the reserve.
-    pub gate: CountPeriodGate<'a>,
-    pub observation: &'a ScrydexCountUsageObservation<'a>,
-    pub preflight_sent: bool,
-}
-
-/// Compare the producer's actual result with the current retained snapshot
-/// under the same Count lock. Return even a denied decision for the caller to
-/// retain in the owned capture journal; this step authorizes no sends.
-pub async fn check_count_capture_bootstrap_period<E, T: CountLedgerAdmissionTransaction<E>>(
-    mut tx: T,
-    slot: &CountAccountSlot,
-    input: CountCaptureBootstrapPeriod<'_>,
-) -> Result<CountPeriodDecision, CountLedgerWriteError<E>> {
-    let operation = async {
-        if !slot.permits_preparation || !valid_uuid(input.capture_run_id) {
-            return Err(QuoteRefused.into());
-        }
-        lock(&mut tx, slot).await?;
-        let current = ledger(&mut tx, slot).await?;
-        let durable = durable_period_credits(&mut tx, slot, input.capture_run_id, &current).await?;
-        // The producer is bound only when its own complete report is exactly the
-        // retained aggregate the gate would evaluate.
-        let snapshot = input
-            .observation
-            .period_snapshot()
-            .filter(|value| *value == current.period)
-            .map_or_else(PeriodSnapshot::default, |_| current.period);
-        Ok(decide_period(
-            snapshot,
-            &input.gate,
-            durable,
-            bootstrap_planned_credits(input.preflight_sent),
-            tx.now_unix_ms(),
-        ))
     }
     .await;
     finish(tx, operation).await
