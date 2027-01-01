@@ -114,8 +114,11 @@ these steps:
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
    it goes without.
-3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
-   are one transaction.
+3. The Item's events, the approval, the plan, the candidate's application and the end of the unit
+   are one transaction. It checks the version of every stream that the plan rests on, and that the
+   profiles of its records are still allowed. If a stream moved, or the set of a record would be
+   another one now, nothing of the plan is stored and the next attempt plans anew. A profile that was withdrawn
+   fails the unit, which keeps no plan either.
 
 A step locks the streams it decided on with one statement, in the order of their names, and gives
 them up again if one has moved. So the waits for all of them share one time limit. The functions and
@@ -123,10 +126,10 @@ indexes that find what a card is known by are checked before a search, at most o
 process. A check that failed is not kept. So for up to a minute after someone replaced one of these
 functions under its name, searches still go by it. An index that is gone only makes them slower.
 
-A candidate that already has a plan, as from the incumbent, goes on with that one: the Item's
-events that are still missing are stored together, or none. A unit that ended early, as when its
-worker died, is taken up by the next claim, which finds what is stored and does the rest. A unit
-that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
+A candidate that has a plan but was not applied, as from an earlier release, goes on with that one:
+the Item's events that are still missing are stored together, or none. A unit that ended early, as
+when its worker died, is taken up by the next claim, which finds what is stored and does the rest. A
+unit that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
 something to the next one, as before a picture, is followed by it in the same pass, unless the
 worker is stopping. A picture may take 45 seconds, and a pass 70. So a unit that waited for others
 to create their sets is given back before a picture, or another such wait, that might outlast the
@@ -168,8 +171,10 @@ or the same unit comes to it again. Each is a transaction of its own, so a unit 
 does it when it is claimed again. An Item that was only linked is left alone. A unit that changed the
 Item in either says that it promoted.
 
-1. `src/promotion/apply/backfill/rarity.rs`: a card of the sets in `src/promotion/artwork.rs` whose
-   record has no rarity gets the one of the English print of the same artwork. Every card of the
+1. `src/promotion/apply/backfill/rarity.rs`: a Japanese TCGdex card that was approved without a rarity
+   gets the one its record states since, also when the record states another finish of the same card. If
+   it still states none and the card is of the sets in `src/promotion/artwork.rs`, it gets the one of
+   the English print of the same artwork. Every card of the
    English set has to be stored, the prints that match have to agree, and nobody may have set, cleared
    or reviewed the rarity. The event names the English record. The card's own rarity replaces it once
    its record has one, and is not replaced by an English one after that. A card count written as text
@@ -225,6 +230,11 @@ Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most. The
 fails fails the picture, once the others have ended. What they stored stays: its names come from its
 bytes, so a later attempt stores the same again.
 
+A picture that the Item has already, or that a plan which was begun gives it, is not made or uploaded
+again. What the Item has is read from its stream, as its row may be behind. Such a picture is known by
+the hash of its source, which is that of the file as it came or of its WebP copy. Only a picture of
+TCGdex is not looked for, as it is kept as it came.
+
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
 asked, also those that a host sends the worker on to, which are three at most. A card whose picture
@@ -244,9 +254,10 @@ begun is finished with the picture it has.
   transaction too.
 - A job whose unit waits for its next attempt stays `running`. The incumbent's is `queued` meanwhile.
 - Errors of Zod, the database, the network and the storage SDK are told in fixed words.
-- The incumbent stores an approval, a plan, the creation and the publication of a type or a record,
-  the Item's events and the application each on their own. Here a type or a record is created and
-  published in one append, and the rest is one transaction. The events and their order are the same.
+- The incumbent stores the creation and the publication of a type or a record, and what the Item is
+  known by, each on their own before the append that holds the plan and all it does. Here a type or a
+  record is created and published in one append, and the rest is one transaction. The events and
+  their order are the same.
 - A correction of an Item's value is an append of its own in that transaction.
 - A category that a repricing request still has reserved, and a set lease that a TypeScript worker
   holds for over 30 seconds, end the attempt, and the next one comes after a growing pause. The

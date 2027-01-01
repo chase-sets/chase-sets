@@ -37,14 +37,20 @@ export function measureEvent(type: string, streamVersion: number, data: Record<s
   });
 }
 
-export async function syntheticPublication(products = syntheticMeasures(), startVersion = 2, catalogItemId = "cat_1") {
+/** A publication as releases that limited each of its events to 64 KiB stored it: in parts, then a completion. */
+export async function syntheticPublication(
+  products = syntheticMeasures(),
+  startVersion = 2,
+  catalogItemId = "cat_1",
+  partSize = 30,
+) {
   const parts: TransportEvent[] = [];
-  for (let index = 0; index < Math.max(products.length, 1); index += 30) {
+  for (let index = 0; index < Math.max(products.length, 1); index += partSize) {
     parts.push(
       measureEvent(productMeasurePublicationPartRecorded, startVersion + parts.length, {
         catalogItemId,
         partIndex: parts.length,
-        products: products.slice(index, index + 30),
+        products: products.slice(index, index + partSize),
       }),
     );
   }
@@ -168,4 +174,10 @@ export async function assertMeasurePublicationConsumer(input: {
   await apply(empty.completion);
   input.assertProducts([]);
   expect(staging.staged()).toHaveLength(1);
+
+  // The same Products in one event, larger than a part could be.
+  const whole = { catalogItemId: "cat_1", products: syntheticMeasures(300) };
+  expect(Buffer.byteLength(JSON.stringify(whole), "utf8")).toBeGreaterThan(64 * 1024);
+  await apply(measureEvent("catalog.catalog-item.product-measures-resolved", 10, whole));
+  input.assertProducts(whole.products);
 }

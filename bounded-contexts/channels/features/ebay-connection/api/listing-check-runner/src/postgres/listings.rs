@@ -82,9 +82,9 @@ pub(crate) const POSTPONE_ALL: &str =
 pub(crate) const DROP: &str = "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
 pub(crate) const CHECK: &str = "SELECT state FROM channels_ebay_listing_checks WHERE binding_id=$1";
 /// The graded cards the last finished check saw for sale on eBay, whatever the seller answered
-/// about them. Null when there is no such check to read: none ran, or a confirmation that
-/// failed replaced its rows.
-pub(crate) const LISTED: &str = "SELECT CASE WHEN result ? 'rows' THEN COALESCE((
+/// about them. Null when there is no such check to read: none ran, or its list is shown
+/// beside a confirmation that failed.
+pub(crate) const LISTED: &str = "SELECT CASE WHEN result ? 'rows' AND NOT result ? 'state' THEN COALESCE((
        SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
        FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
        WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'

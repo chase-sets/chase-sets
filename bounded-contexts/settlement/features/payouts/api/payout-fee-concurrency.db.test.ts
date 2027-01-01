@@ -10,6 +10,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { module as settlementModule } from "../../../index";
+import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { createWalletRuntime, type WalletServices } from "../../wallets/api/runtime";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import { createPayoutRuntime } from "./runtime";
@@ -18,6 +19,13 @@ const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
+/** For a runtime whose wallet is a stand-in: the payout is committed without a wallet event. */
+const unwrittenPayoutDebits: WalletServices["planPayoutDebits"] = async ({ accountId }, eventContext) => ({
+  streamId: `settlement.wallet-${accountId}`,
+  expectedVersion: "any",
+  context: eventContext,
+  events: [],
+});
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["settlement"] as const;
 const context = {
@@ -72,6 +80,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
             updated_at: "2026-08-31T23:59:59.000Z",
           }),
           postEntry: async () => ({ ledgerEntryId: "led_unused" as never, version: 1 }),
+          planPayoutDebits: unwrittenPayoutDebits,
           listNegativeBalanceAccounts: async () => ({ items: [], total: 0 }),
         } as unknown as WalletServices,
         payoutReadiness: {
@@ -201,6 +210,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
             ledgerEntryId: entry.ledgerEntryId,
             version: 1,
           }),
+          planPayoutDebits: unwrittenPayoutDebits,
           listNegativeBalanceAccounts: async () => ({ items: [], total: 0 }),
         } as unknown as WalletServices,
         payoutReadiness: {
@@ -371,14 +381,19 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
       moneyMovementGateway: createFakeMoneyMovementGateway(),
     });
 
-    const results = await Promise.all([
+    const results = await Promise.allSettled([
       payouts.requestPayout({ accountId: "acc_payout_fee_concurrency" as never, amount: "12.50" }, context),
       payouts.requestPayout({ accountId: "acc_payout_fee_concurrency" as never, amount: "12.50" }, context),
     ]);
-    const active = results.filter((result) => result.payout.status !== "failed");
-    const failed = results.filter((result) => result.payout.status === "failed");
+    const active = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const refused = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
     expect(active).toHaveLength(1);
-    expect(failed).toHaveLength(1);
+    expect(active[0]!.payout.status).toBe("in-transit");
+    expect(refused).toEqual([new SettlementDomainError("Available balance is too low for this payout.")]);
+    const requested = await pool.query(
+      "SELECT 1 FROM event_store_events WHERE event_type = 'settlement.payout.requested'",
+    );
+    expect(requested.rowCount).toBe(1);
 
     const walletEvents = await readCompleteStream(eventStore, {
       streamId: "settlement.wallet-acc_payout_fee_concurrency",

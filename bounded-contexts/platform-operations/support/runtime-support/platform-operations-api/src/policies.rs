@@ -1,7 +1,7 @@
 //! The two policies an operator sets here: `rate-limit-policy/api/rate-limit-policy-route.ts` and
 //! `support-requests/api/deadline-policy-route.ts`.
 
-use crate::{NAME, remedy_policy};
+use crate::{NAME, policy_values, remedy_policy};
 use chase_sets_api_mounts::{Answer, coerce};
 use chase_sets_event_store::Pool;
 use chase_sets_platform_public_rate_limit_window as limits;
@@ -93,6 +93,8 @@ pub static GOVERNED: &[Governed] = &[
         source: documents::SOURCE,
         decode: remedy_policy::judged,
     },
+    policy_values::ALERTS,
+    policy_values::COHORT,
 ];
 
 /// The hours of each kind of case. The public read of the policy tells beside them how long after

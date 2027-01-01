@@ -57,6 +57,7 @@ mod participants;
 mod parties;
 mod policies;
 pub mod policy_console;
+mod policy_values;
 mod queue;
 mod remedies;
 mod remedy_offers;
