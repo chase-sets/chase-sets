@@ -83,10 +83,14 @@ struct Details<'a> {
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 enum Corrected {
     #[serde(rename_all = "camelCase")]
-    Refused { reason: String },
+    Refused {
+        reason: String,
+    },
     Waiting,
     #[serde(rename_all = "camelCase")]
-    Corrected { item_id: String },
+    Corrected {
+        item_id: String,
+    },
 }
 
 /// The form's fields. `DRAFT` as the intent makes the draft again; the other fields are then empty.
@@ -149,11 +153,8 @@ pub(crate) async fn write(
         let number = input.number.trim();
         let sent = match input.choice.split_once('|') {
             Some((company_option_id, grade_option_id)) => {
-                let details = Details {
-                    company_option_id,
-                    grade_option_id,
-                    certification_number: (!number.is_empty()).then_some(number),
-                };
+                let details =
+                    Details { company_option_id, grade_option_id, certification_number: (!number.is_empty()).then_some(number) };
                 let request = caller.request(Method::POST, &path(id), "inventory").json(&details);
                 caller.write::<Corrected>(request).await.map(|(corrected, _)| corrected)
             }

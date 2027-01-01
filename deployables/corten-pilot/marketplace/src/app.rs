@@ -250,9 +250,9 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        AddStock, Archive, CorrectCard, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
-        LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
-        StockRelease, StockSale, WrittenOff,
+        AddStock, Archive, CorrectCard, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports,
+        Inventory, Ledger, LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview,
+        StockHold, StockItem, StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};

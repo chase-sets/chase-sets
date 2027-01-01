@@ -23387,9 +23387,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             .into_response(),
         });
     }
-    let choice = |grade: &str| {
-        json!({ "companyOptionId": "chc_cgc", "company": "CGC", "gradeOptionId": format!("chc_{grade}"), "grade": grade, "current": grade == "9.5" })
-    };
+    let choice = |grade: &str| json!({ "companyOptionId": "chc_cgc", "company": "CGC", "gradeOptionId": format!("chc_{grade}"), "grade": grade, "current": grade == "9.5" });
     let later = (case == "old").then_some("inv_slab_new");
     Some(
         Json(json!({
@@ -23449,12 +23447,19 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
     let sent: Value = serde_json::from_str(&pilot.writes()[0].body).unwrap();
     assert_eq!(sent, json!({ "companyOptionId": "chc_cgc", "gradeOptionId": "chc_10", "certificationNumber": "12345678" }));
     let (_, _, html) = pilot.send(get("/account/inventory/items/inv_slab_new/correct", "slab_lister")).await;
-    assert!(html.contains(r#"href="/account/listings/lst_new""#) && html.contains(r#"href="/account/inventory/items/inv_slab_old""#));
+    assert!(
+        html.contains(r#"href="/account/listings/lst_new""#) && html.contains(r#"href="/account/inventory/items/inv_slab_old""#)
+    );
     assert!(text(&html).contains("This card came from your own eBay listing"), "{html}");
 
     for (number, code, said, button) in [
         ("wait", StatusCode::OK, "the card isn't corrected", "Finish correction"),
-        ("used", StatusCode::UNPROCESSABLE_ENTITY, "Another card in your stock has this certification number.", "Save correction"),
+        (
+            "used",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Another card in your stock has this certification number.",
+            "Save correction",
+        ),
         ("same", StatusCode::UNPROCESSABLE_ENTITY, "These are the details it has now.", "Save correction"),
         ("lost", StatusCode::BAD_GATEWAY, "You won't get a second card.", "Save correction"),
     ] {
@@ -23491,7 +23496,9 @@ async fn a_correction_that_stopped_makes_its_draft_again() {
 #[tokio::test]
 async fn only_a_graded_card_s_page_leads_to_its_correction() {
     let pilot = Pilot::new().await;
-    for (id, session, leads) in [("inv_graded", "slab_lister", true), ("inv_graded", "seller", false), ("inv_1", "slab_lister", false)] {
+    for (id, session, leads) in
+        [("inv_graded", "slab_lister", true), ("inv_graded", "seller", false), ("inv_1", "slab_lister", false)]
+    {
         let (status, _, html) = pilot.send(get(&format!("/account/inventory/items/{id}"), session)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert_eq!(html.contains(&format!(r#"href="/account/inventory/items/{id}/correct""#)), leads, "{id} {session}: {html}");
