@@ -101,7 +101,7 @@ mod telemetry;
 mod turns;
 #[path = "../projections/worker.rs"]
 mod worker;
-use chase_sets_platform_worker::{jobs, shared};
+use chase_sets_platform_worker::{catalog_imports, jobs, shared};
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -1445,6 +1445,7 @@ async fn host(
     let listing_photos = config.listing_photos.take();
     let catalog_providers = config.catalog_providers.take();
     let catalog_reviews = config.catalog_reviews.take();
+    let catalog_imports = config.catalog_imports.take();
     let ses = config.ses.take();
     let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
@@ -1788,6 +1789,9 @@ async fn host(
     if catalog_reviews.is_some_and(|settings| {
         !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings)
     }) {
+        return Err(());
+    }
+    if catalog_imports.is_some_and(|settings| !catalog_imports::keep(settings)) {
         return Err(());
     }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {

@@ -131,6 +131,7 @@ Notes:
 - Payout Release Holds apply to account wallet credits, not to Stripe charge authorization or capture.
 - Returned shipments, fulfillment exceptions, active support holds, a Settlement Payout Review Hold, untrusted account state, and high-dollar seller exposure can extend or prevent release. An unprojected payout review hold decision keeps the credit on extended clearance until caught up; the frozen Identity badge no longer affects release. No credit is released while Settlement has not yet applied every recorded support, dispute, fraud and coverage event: one of them may be a hold.
 - Settlement owns the release decision even when Stripe payment risk checks pass.
+- A partial refund takes what it can from its own sale's pending money: that part is a pending debit, and only the rest is an available one. The sale's pending credits and pending refund debits always clear together.
 
 ## Chargeback Clawback
 

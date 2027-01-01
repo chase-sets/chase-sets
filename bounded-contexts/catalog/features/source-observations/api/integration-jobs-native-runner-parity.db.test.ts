@@ -50,6 +50,7 @@ import {
   WORKER,
   JOBS,
   JOB_EVENTS,
+  PENDING,
   heard,
   roles,
   schemas,
@@ -296,7 +297,13 @@ it.skipIf(!config)(
       };
 
       await withProbe(config, passwords, provider.base, async (start) => {
-        const probe = (input?: ProbeInput) => start(input).receipt();
+        /** A pass that does something is one that the worker would have asked for. */
+        const probe = async (input?: ProbeInput) => {
+          const waited = (await all(native, PENDING)).length > 0;
+          const receipt = await start(input).receipt();
+          if (/(?:^|; )ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+          return receipt;
+        };
         const worked = (input?: ProbeInput) => passes(() => probe(input));
         /** Both lanes until they are idle: what each did, asked and left. */
         const both = async (tag: string, job?: string, settings: Settings = {}) => {
@@ -316,6 +323,7 @@ it.skipIf(!config)(
         await tryRunWithRenewedLease(createPostgresWorkerLeasePort(control), otherLease, async () =>
           note("a-contended", await probe(), await ts(native, control)),
         );
+        expect(await all(native, PENDING)).toEqual([]);
         await both("a-idle");
         note("a-interval", await probe({ interval: 300_000 }), await probe({ interval: 300_000 }));
         await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
@@ -2125,6 +2133,10 @@ const RECEIPTS: readonly string[] = [
   "v2-S12a-ja-references=30",
   "v2-S12a-ja-names=",
   "v2-S12a-ja-facts=48 Card S12a-1 No rarity mark Standard Set Foil, 47 Card S12a-2 No rarity mark Standard Set, 52 Card S12a-both No rarity mark Standard Set Foil, 52 Card S12a-both No rarity mark Parallel Set - Reverse Foil, 49 Card S12a-priced No rarity mark Standard Set",
+  "v2-SM12a-ja=ran 1 1 1 0 | processed 1 | recorded 61 | asked 17 | completed attempt 1 completed 1/1 imported 1 observed 12 requested 1",
+  "v2-SM12a-ja-references=32",
+  "v2-SM12a-ja-names=",
+  "v2-SM12a-ja-facts=135 Card SM12a-1 No rarity mark Standard Set, 135 Card SM12a-1 No rarity mark Parallel Set - Reverse Foil, 6 Card SM12a-2 No rarity mark Standard Set Foil, 6 Card SM12a-2 No rarity mark Parallel Set - Reverse Foil, 11 Card SM12a-3 Rare Holo Standard Set Foil, 12 Card SM12a-4 No rarity mark Standard Set, 12 Card SM12a-4 No rarity mark Parallel Set - Reverse Foil, 21 Card SM12a-5 Rare Holo Standard Set Foil, 135 Card SM12a-none No rarity mark Standard Set, 135 Card SM12a-none No rarity mark Parallel Set - Reverse Foil, 14 Card SM12a-priced No rarity mark Standard Set Foil, 14 Card SM12a-priced No rarity mark Parallel Set - Reverse Foil",
   "v3-language=ran 1 1 1 0; ran 1 1 1 0; ran 1 1 1 0 | processed 1; processed 1; processed 1 | recorded 3 | asked 9",
   "v3-language-says=completed attempt 1 completed 3/3 failed 1 imported 2 observed 3 requested 3 | sv1 imported 2; sv9 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets/sv9.; sv2 imported 1",
   "v3-language-references=18",

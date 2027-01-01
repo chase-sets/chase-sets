@@ -9,21 +9,9 @@ fn read(env: &Texts) -> Result<Program, Vec<String>> {
     Program::read(&|name| env.get(name).cloned(), "/run/worker", &|_| true)
 }
 
-/// A program with every setting there is, also while a part of it has no native runner.
+/// A program with every setting there is.
 fn program() -> Program {
-    let env = everything();
-    let get = |name: &str| env.get(name).cloned();
-    let settings = Settings::read(&get).expect("settings the worker takes");
-    let owner = "worker-1".to_owned();
-    let worker = Worker {
-        settings: &settings,
-        env: &get,
-        owner: &owner,
-        sockets: "/run/worker",
-        has_file: &|_| true,
-    };
-    let start = worker.start().map_err(check::lines).expect("a start");
-    Program::new(settings, owner, start)
+    read(&everything()).expect("a program")
 }
 
 fn objects(lines: &str) -> Vec<Value> {
@@ -33,17 +21,18 @@ fn objects(lines: &str) -> Vec<Value> {
 
 #[test]
 fn a_part_without_a_native_runner_keeps_it_from_starting() {
-    let refused = read(&everything()).err().expect("a refusal");
-    let import = "job:catalog.source-observation-integration-jobs.lane-1: typescript-only";
-    assert_eq!(refused, [import]);
+    let recheck = "channels.listing-recheck: typescript-only";
+    let env = with(&[("CHANNEL_LISTING_RECHECK_ENABLED", Some("true"))]);
+    assert_eq!(read(&env).err().expect("a refusal"), [recheck]);
 
     let groups = everything()["WORKER_NATIVE_PROJECTION_GROUPS"].replace("policy-pricing", "");
     let env = with(&[
         ("WORKER_NATIVE_PROJECTION_GROUPS", Some(&groups)),
+        ("CHANNEL_LISTING_RECHECK_ENABLED", Some("true")),
         ("CHANNELS_CREDENTIAL_KEYRING_JSON", Some("a-secret")),
     ]);
     let refused = read(&env).err().expect("a refusal");
-    for line in [import, "policy-pricing: not-listed", "host: keyring"] {
+    for line in [recheck, "policy-pricing: not-listed", "host: keyring"] {
         assert!(refused.iter().any(|told| told == line), "{refused:?}");
     }
     assert!(!refused.iter().any(|line| line.contains("a-secret")));

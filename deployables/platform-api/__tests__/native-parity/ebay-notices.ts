@@ -5,10 +5,11 @@ import {
   parseChannelCredentialKeyring,
   parseEbayAccountDeletionConfiguration,
   parseEbayApplicationKeyAuthorityConfiguration,
+  parseEbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
 
 /** What eBay has of us in a test. Nothing here is a secret of anybody, and eBay itself is never asked. */
-const application = { id: "parity-application", secret: "parity-application-secret" };
+const application = { id: "parity-application", secret: "parity-application-secret", ruName: "parity-runame" };
 export const proof = "parity_verification_token_0123456789";
 export const endpoint = "https://parity.example/api/channels-webhooks/ebay/account-deletion";
 const accessToken = "parity-access-token";
@@ -32,6 +33,10 @@ export const ebaySettings = {
   EBAY_APPLICATION_CLIENT_ID: application.id,
   EBAY_APPLICATION_CLIENT_SECRET: application.secret,
   CHANNELS_CREDENTIAL_KEYRING_JSON: keyringOf("old"),
+  EBAY_OAUTH_RUNAME: application.ruName,
+  EBAY_LISTING_LABELS_ENABLED: "true",
+  EBAY_LISTING_STOCK_ENABLED: "true",
+  EBAY_LISTING_PHOTOS_ENABLED: "true",
 } as const satisfies EbaySettings;
 
 /** As `config.ts` reads them where it is not production. */
@@ -46,6 +51,15 @@ export const ebayPorts = (settings: EbaySettings) => ({
       "sandbox",
     ),
   ),
+  ebayOAuthConfiguration: parseEbayOAuthConfiguration(
+    "sandbox",
+    settings.EBAY_APPLICATION_CLIENT_ID,
+    settings.EBAY_APPLICATION_CLIENT_SECRET,
+    settings.EBAY_OAUTH_RUNAME,
+  ),
+  ebayListingLabelsEnabled: settings.EBAY_LISTING_LABELS_ENABLED === "true",
+  ebayListingStockEnabled: settings.EBAY_LISTING_STOCK_ENABLED === "true",
+  ebayListingPhotosEnabled: settings.EBAY_LISTING_PHOTOS_ENABLED === "true",
 });
 export type EbayPorts = ReturnType<typeof ebayPorts>;
 
@@ -108,6 +122,33 @@ type Ebay = Readonly<{
   /** What is said in place of a token, until it is taken away again. */
   say: (token: Told | undefined) => void;
 }>;
+/** Of a seller who signs in with a code: their tokens, and who they are at eBay. */
+export const sellerTokens = { access: "parity-access-of-", refresh: "parity-refresh-of-" } as const;
+/** With such a code the token is over in a second. */
+export const briefly = "briefly-";
+
+/** What a seller's sign-in is answered, or nothing for what is no such request. A code is the seller's name. */
+function signingIn(path: string, authorization: string, body: string): Told | undefined {
+  const { access, refresh } = sellerTokens;
+  if (path === "/commerce/identity/v1/user/") {
+    const [, seller] = authorization.split(`Bearer ${access}`);
+    return seller ? { body: { userId: `parity-seller-${seller}`, username: seller } } : { status: 401, body: {} };
+  }
+  const form = new URLSearchParams(body);
+  const code = form.get("code");
+  if (path !== "/identity/v1/oauth2/token" || form.get("grant_type") !== "authorization_code" || !code)
+    return undefined;
+  return {
+    body: {
+      access_token: access + code,
+      expires_in: code.startsWith(briefly) ? 1 : 7_200,
+      refresh_token: refresh + code,
+      refresh_token_expires_in: 47_304_000,
+      token_type: "User Access Token",
+    },
+  };
+}
+
 let started: Promise<Ebay> | undefined;
 
 /**
@@ -141,10 +182,12 @@ async function start(): Promise<Ebay> {
       const path = request.url ?? "";
       asked.set(path, (asked.get(path) ?? 0) + 1);
       const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
+      const sent = Buffer.concat(chunks).toString("utf8");
       const told =
-        language === "en-US"
-          ? answer(request.method ?? "", path, authorization, type, Buffer.concat(chunks).toString("utf8"))
-          : { status: 400, body: { errors: [{ errorId: 25709 }] } };
+        signingIn(path, authorization, sent) ??
+        (language === "en-US"
+          ? answer(request.method ?? "", path, authorization, type, sent)
+          : { status: 400, body: { errors: [{ errorId: 25709 }] } });
       const { status = 200, body = "", after = 0 } = told;
       setTimeout(() => {
         response.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: "/" }) });

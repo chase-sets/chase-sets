@@ -1,8 +1,9 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
 import { internalErrorResponse } from "@chase-sets/http/responses";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { isInternalFailure, loggableFailure } from "@chase-sets/platform-runtime/internal-failure";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryApiEnv } from "../../../api";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
@@ -91,6 +92,19 @@ function checkoutReservationMatches(
 function checkoutReservationIsCurrent(hold: InventoryHoldReadModel, nowMs: number) {
   const expiresAtMs = Date.parse(hold.expires_at ?? "");
   return hold.status === "active" && Number.isFinite(expiresAtMs) && expiresAtMs > nowMs;
+}
+
+/**
+ * Whether Inventory itself refuses what a checkout asked. After any other error nobody knows if the change was
+ * stored, and only a 500 makes Checkout look. The general error handler answers a lock or connection failure with 409.
+ */
+function isRefusal(error: unknown): error is InventoryDomainError {
+  return error instanceof InventoryDomainError && !isInternalFailure(error);
+}
+
+function outcomeUnknown(c: Context, doing: string, error: unknown) {
+  console.error(`Inventory could not tell whether ${doing}:`, loggableFailure(error));
+  return c.json(internalErrorResponse(), 500);
 }
 
 export function inventoryHoldRoutes(services: InventoryHoldServices) {
@@ -274,8 +288,7 @@ export function inventoryCheckoutReservationRoutes(
         : await work();
       return { status: 201, body: result } as const;
     } catch (error) {
-      // Only Inventory's own rules refuse. After any other failure the hold may be stored all the same.
-      if (!(error instanceof InventoryDomainError)) throw error;
+      if (!isRefusal(error)) throw error;
       return {
         status: 409,
         body: {
@@ -301,10 +314,7 @@ export function inventoryCheckoutReservationRoutes(
       );
       return c.json(answer.body, answer.status);
     } catch (error) {
-      // The general error handler answers a lock or connection failure with 409, which Checkout reads as a refusal.
-      // Only a 500 makes it look up whether the hold was stored.
-      console.error("Inventory could not tell whether a checkout line is held:", error);
-      return c.json(internalErrorResponse(), 500);
+      return outcomeUnknown(c, "a checkout line is held", error);
     }
   });
 
@@ -333,7 +343,7 @@ export function inventoryCheckoutReservationRoutes(
       try {
         answer = await reserve(checkoutSessionId, line, attempt, readAuthority);
       } catch (error) {
-        console.error("Inventory could not tell whether a checkout line is held:", error);
+        console.error("Inventory could not tell whether a checkout line is held:", loggableFailure(error));
         results.push({ outcome: "unconfirmed" });
         stopped = true;
         continue;
@@ -399,6 +409,7 @@ export function inventoryCheckoutReservationRoutes(
         status: "active",
       });
     } catch (error) {
+      if (!isRefusal(error)) return outcomeUnknown(c, "a checkout hold has more time", error);
       return c.json(
         {
           error: {
@@ -509,6 +520,7 @@ export function inventoryCheckoutReservationRoutes(
         : await work();
       return c.json(result);
     } catch (error) {
+      if (!isRefusal(error)) return outcomeUnknown(c, "a checkout hold was let go", error);
       return c.json(
         {
           error: {

@@ -409,8 +409,10 @@ question. An API process remembers a key that eBay doesn't have for ten minutes
 and asks again after that. At `limited`, five attempts had already started in
 that minute, either for keys the process had not seen before or for this one
 known key. An attempt counts even if its token request failed. Keys the process
-has seen before don't count toward the limit for new ones. A process knows no
-key right after a restart.
+has seen before don't count toward the limit for new ones. The names of the last
+eight keys that signed a stored notice are in
+`channels_ebay_notification_key_names`, so a new process knows them too and asks
+eBay for the key itself.
 
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
@@ -737,6 +739,18 @@ graded cards without their number, so the same card can be added a second time.
 Each listing stands on its own. If the request stops part way, the cards already added stay added
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
 nothing twice. Finding listings again drops the ones that were not added yet.
+
+When such a listing sells on eBay before Chase Sets manages it, its order is the sale of that card. It
+does not need a custom label. The sale is recorded and the order can be packed here if the card's open
+sales take all the stock it has when the order is read. If there is less or more, or the card sold less
+than a day before it was added, the seller is asked first, on the eBay orders to check. The first sale has
+to be read within 90 days after the seller confirmed the listing. Later sales of that listing keep going to
+the same card until the account is disconnected, as long as its orders are read. They are read once Chase
+Sets has managed a listing of that connection, and while it has a listing that it manages or managed until
+30 days ago, or a card added in the last 90 days. The card's row in `channels_ebay_sale_links` has the
+variation `added` and ended in 1970, which means that it never was managed: the eBay listing itself is
+never changed, and nobody is told that it ended. The first order read after this was released reads the
+last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
 
 #### The trial on one graded card
 

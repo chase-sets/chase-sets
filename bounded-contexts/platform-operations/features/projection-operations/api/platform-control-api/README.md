@@ -68,7 +68,8 @@ only while that route is native.
    context's database, whoever runs it.
 7. **`GET /` reads no context's checkpoints.** Of a group it tells what a worker said in the last two minutes, or
    else what this process read at the last refresh, or else that nothing was read. Each process has its own
-   memory of that, as with several TypeScript APIs. What is stuck is read at once.
+   memory of that, as with several TypeScript APIs. What is stuck is read at once. Of each worker it tells all that
+   the worker said of itself but the event types it reads, which are most of it.
 8. **One reading at a time.** A refresh reads the databases one after the other on one connection each. Who asks
    while one is under way, or within a second of its end, is told the same, as with the TypeScript API. That
    one reads the end of a source once for each subscription; here every end is read once, after all checkpoints. Reading an end waits for the saves under way in that database, at most five seconds.
