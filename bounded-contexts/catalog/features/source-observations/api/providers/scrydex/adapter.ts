@@ -137,6 +137,7 @@ export type ScrydexOnePieceProviderAdapterOptions = Readonly<{
   countAccountRevision?: string;
   onUsageObserved?: (snapshot: ProviderUsageSnapshot) => Promise<void>;
   beforeRequest?: () => Promise<void>;
+  requestBound?: ScrydexRequestBound;
 }>;
 
 export type ScrydexOnePieceExpansion = Readonly<{
@@ -419,7 +420,11 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     },
     async *fetchPayloads(plan, fetchOptions) {
       assertScrydexOnePieceUnit(plan.unitKey);
-      const importOptions = { ...options, beforeRequest: fetchOptions?.beforeRequest };
+      const importOptions = {
+        ...options,
+        beforeRequest: fetchOptions?.beforeRequest,
+        requestBound: scrydexRequestBound(plan.usageEstimate?.estimatedRequestCount),
+      };
       const fetchedAt = (options.now ?? (() => new Date()))().toISOString();
       const productDomain = scrydexProductDomainForUnit(plan.unitKey);
       const productLabel = scrydexProductLabel(productDomain);
@@ -1667,13 +1672,48 @@ async function findScrydexExpansionFromList(input: {
   return null;
 }
 
+/** What an import may ask beyond its plan: a set that grew, and the list of sets where a set's own page is missing. */
+const scrydexSpareRequests = 5;
+/** What may be asked where nobody knows how many pages there are. */
+const scrydexUnplannedRequests = 20;
+
+/** How often Scrydex may be asked for one import or one list, and the pages it was asked for. */
+type ScrydexRequestBound = Readonly<{
+  take: (url: string) => void;
+  has: (url: string) => boolean;
+}>;
+
+function scrydexRequestBound(planned?: number | null): ScrydexRequestBound {
+  const most = planned ? planned + scrydexSpareRequests : scrydexUnplannedRequests;
+  const pages = new Set<string>();
+  let asked = 0;
+  const page = (url: string) => {
+    const named = new URL(url);
+    named.hash = "";
+    named.searchParams.sort();
+    return named.href;
+  };
+  return {
+    take: (url) => {
+      if (asked >= most) {
+        throw new Error(`Scrydex has more pages than were planned. It was asked ${most} times and is not asked again.`);
+      }
+      asked += 1;
+      pages.add(page(url));
+    },
+    has: (url) => pages.has(page(url)),
+  };
+}
+
 async function fetchScrydexPagedJson<TItem>(
   path: string,
   query: Readonly<Record<string, string>>,
-  options: ScrydexOnePieceProviderAdapterOptions,
+  givenOptions: ScrydexOnePieceProviderAdapterOptions,
   productDomain: ScrydexProductDomain = "one-piece",
   onCompleted?: (pagination: Readonly<{ totalCount: number; pageSize: number }> | null) => void,
 ): Promise<readonly ScrydexPage<TItem>[]> {
+  const requestBound = givenOptions.requestBound ?? scrydexRequestBound();
+  const options = { ...givenOptions, requestBound };
   const pages: ScrydexPage<TItem>[] = [];
   const pageSize = Number(query.page_size);
   let countPagination: { total: number; size: number } | null = null;
@@ -1706,6 +1746,9 @@ async function fetchScrydexPagedJson<TItem>(
     const explicitNextUrl = stringValue(recordValue(body, "next_page") ?? recordValue(body, "nextPage"));
     if (explicitNextUrl) {
       nextUrl = absoluteScrydexUrl(explicitNextUrl, options, productDomain);
+      if (requestBound.has(nextUrl)) {
+        throw new Error("Scrydex gave an address for the next page that was already asked for.");
+      }
       page += 1;
       continue;
     }
@@ -2063,6 +2106,7 @@ async function fetchScrydexJson(
   init?: RequestInit,
 ): Promise<JsonValue> {
   const credentials = requireScrydexCredentials(options);
+  options.requestBound?.take(url);
   await options.beforeRequest?.();
   const response = await (options.fetch ?? globalThis.fetch)(url, {
     ...init,
