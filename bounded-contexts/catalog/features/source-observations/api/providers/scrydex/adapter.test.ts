@@ -915,6 +915,77 @@ describe("#9424 exact sealed expansion estimates", () => {
       }
     },
   );
+
+  it("asks before each page of an import whether it may go on", async () => {
+    const asked: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/usage")) return Response.json(syntheticUsageBody());
+      const page = Number(url.searchParams.get("page"));
+      asked.push(`page ${page}`);
+      return Response.json({
+        data: [{ id: `synthetic-${page}`, name: "Synthetic sealed" }],
+        page,
+        page_size: 1,
+        total_count: 3,
+        count: 1,
+      });
+    });
+    const subject = createScrydexOnePieceProviderAdapter({
+      fetch,
+      credentials: syntheticCredentials,
+      baseUrl: syntheticBaseUrl,
+      now: () => observedAt,
+    });
+    const plan = await subject.planImport(scope);
+    let allowed = 1;
+    const run = async () => {
+      for await (const _payload of subject.fetchPayloads(plan, {
+        beforeRequest: async () => {
+          asked.push("check");
+          await Promise.resolve();
+          if (allowed-- === 0) throw new Error("This import was cancelled.");
+        },
+      })) {
+        /* nothing is yielded before the last page */
+      }
+    };
+    await expect(run()).rejects.toThrow("This import was cancelled.");
+    expect(asked).toEqual(["check", "page 1", "check"]);
+  });
+
+  it.each([1, 2])(
+    "fails a sealed import that page %s redirects, also where the set is on the list",
+    async (redirected) => {
+      const write = vi.fn(async () => {});
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/usage")) return Response.json(syntheticUsageBody());
+        if (url.pathname.endsWith("/expansions"))
+          return Response.json({ data: [{ id: "OP01", code: "OP01", name: "Synthetic" }] });
+        const page = Number(url.searchParams.get("page"));
+        if (page === redirected)
+          return new Response(null, { status: 302, headers: { location: "https://synthetic-other.invalid/" } });
+        return Response.json({ data: [{ id: "synthetic-1", name: "Synthetic sealed" }], total_pages: 2 });
+      });
+      const subject = createScrydexOnePieceProviderAdapter({
+        fetch,
+        credentials: syntheticCredentials,
+        baseUrl: syntheticBaseUrl,
+        now: () => observedAt,
+        cacheStore: { read: async () => null, write },
+      });
+      const plan = await subject.planImport(scope);
+      const run = async () => {
+        for await (const _payload of subject.fetchPayloads(plan)) {
+          /* nothing is observed */
+        }
+      };
+      await expect(run()).rejects.toThrow("Scrydex request failed with HTTP 302; provider response body is redacted.");
+      expect(write).not.toHaveBeenCalled();
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("synthetic-other"))).toBe(false);
+    },
+  );
 });
 
 describe("AC3 Scrydex page-1 count authority", () => {

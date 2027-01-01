@@ -103,8 +103,8 @@ pub async fn counted(
     paid::counted(db, environment, plan, profiles).await
 }
 
-/// Takes the ledger of what is paid for until this transaction ends, and says whether a batch of these plans
-/// may be stored: `reserveBatch` of `scope-sync-batches/api/count-runtime.ts`.
+/// Whether a batch of these plans may be stored, for who has the ledger of what is paid for until this
+/// transaction ends: `reserveBatch` of `scope-sync-batches/api/count-runtime.ts`.
 pub async fn may_reserve(
     db: &impl Reads,
     environment: &str,

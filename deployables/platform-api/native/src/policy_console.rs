@@ -5,12 +5,14 @@ use chase_sets_api_mounts::Context;
 use chase_sets_platform_operations_api::policy_console::{MOUNT, OWNERS, answers};
 use chase_sets_policy_documents::governed::Governed;
 
-const GOVERNED: [&[Governed]; 8] = [
+const GOVERNED: [&[Governed]; 10] = [
     chase_sets_platform_operations_api::POLICIES,
     chase_sets_payments_api::POLICIES,
+    chase_sets_identity_api::POLICIES,
     chase_sets_settlement_api::POLICIES,
     chase_sets_commercial_terms_api::POLICIES,
     chase_sets_marketplace_api::POLICIES,
+    chase_sets_public_presence_api::POLICIES,
     chase_sets_discovery_api::POLICIES,
     chase_sets_pricing_api::POLICIES,
     chase_sets_ordering_api::POLICIES,
@@ -43,7 +45,7 @@ mod tests {
             assert_eq!(read, Ok(js::stringify(policy.launch)), "{}", policy.key);
             assert!(keys.insert(policy.key), "{} is named twice", policy.key);
         }
-        assert_eq!(keys.len(), 34);
+        assert_eq!(keys.len(), 36);
     }
 
     /// A read after a change waits for what the receipt names, which is what the context's own runtime names.

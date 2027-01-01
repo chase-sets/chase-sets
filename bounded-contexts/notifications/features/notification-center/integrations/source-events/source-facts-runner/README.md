@@ -20,8 +20,8 @@ A member with a blocked stream stops the members after it, as the incumbent's
 group does.
 
 The worker's native host runs it as group `notice-facts` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's does. Elsewhere the
-TypeScript incumbent keeps running. The pass, its recovery and the operator's
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's and production's do.
+Elsewhere the TypeScript incumbent keeps running. The pass, its recovery and the operator's
 blocked-stream retry go through the shared projection runner. The tests pin the
 mappers, the intents, the handler registration, the case directory, the link
 builder and parser, the display reference, the translator, the outbox enqueue,
@@ -65,7 +65,7 @@ pending notification from the parties as they are then, as the incumbent does.
 ## Payment disputes
 
 The crate also runs `notifications-payment-dispute-outbox-projection`, a group of its own whose
-one source is Payments. The host serves it as `notice-disputes`, off by default. Each
+one source is Payments. The host serves it as `notice-disputes`, which only staging lists. Each
 `payments.payment-disputed` tells the seller of each of the payment's orders whether the bank asks
 about the payment, closed its question, disputed it, or how the dispute ended.
 
@@ -110,6 +110,8 @@ ledger and the quarantine through:
 
 - every branch of each mapper, over the values its members can hold
 - handback in both directions
+- a sent notice whose fact the other runtime applies once more, and a rebuild over
+  one whose row the retention sweep already deleted: neither is sent again
 - a lost marker and an operator rebuild over a sent notification, altered ones,
   a deleted case and another writer's row
 - twelve of the stalls above, each with its handback

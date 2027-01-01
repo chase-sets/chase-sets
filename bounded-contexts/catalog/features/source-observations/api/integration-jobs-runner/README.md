@@ -174,8 +174,9 @@ outcomes it has stay.
 
 What a card says of its product ids on marketplaces is read as text. Nobody is asked about them.
 
-The cards of six gallery sets, such as `swsh12.5gg`, name no picture. TCGdex keeps theirs under the
-main set the gallery was packed with, so that address is recorded.
+Cards of six gallery sets, such as `swsh12.5gg`, of the promo sets `svp` and `mep` and of six Japanese sets,
+such as `S8b`, may name no picture. TCGdex keeps those of a gallery under the main set it was packed with and
+the others in the set's own folder, so that address is recorded. A promotion finds out whether there is a picture.
 
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
@@ -183,6 +184,10 @@ TCGdex tells them, name none. If that mark was the card's own, no other variant 
 
 Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
 that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.
+
+In the Japanese sets `SM8b` and `SM12a` each card printed without a rarity symbol also has a mirror, which
+is a reverse foil. TCGdex marks none, so both prints are recorded whatever its marks and TCGplayer's prices say.
+It also has the rarity and the finish of cards 11 and 12 of `SM12a` the wrong way round, and they are put right.
 
 The word `None` is no rarity. Any other card gets `No rarity mark` if its `localId` is a plain number
 from 1 to the `cardCount.official` in its own record, and no rarity otherwise. A count written as text

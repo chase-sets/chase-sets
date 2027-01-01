@@ -303,9 +303,9 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         ],
         openQuestions: [
           "The owner approved this text before general availability (#4388). No lawyer has reviewed it: that the balance is not a bank account, is not insured and earns no interest is the owner's contract term, which no product source proves.",
-          "Adding money takes cards only today (bounded-contexts/payments/features/wallet-funding/api/limits-policy.ts). Adding it from a bank account, and returning it another lawful way when the source account is gone, are not built.",
+          "Adding money takes cards by default; US bank debits need a policy change (bounded-contexts/payments/features/wallet-funding/api/limits-policy.ts). Returning it another lawful way when the source account is gone is not built.",
           "The exact duration of the processor refund window Stripe permits for a card is not yet confirmed by repository evidence and is not predicted: a withdrawal submits the refund and records the processor's outcome (#4388, https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6158407369). The text says added money goes back another lawful way when its source can no longer receive it.",
-          "Whether the funding fee (the card checkout processing fee charged on top of the requested amount and non-refundable, including when the unspent portion is refunded to the source card) is adequately disclosed in this section and at the Add-funds surface, and whether any jurisdiction requires a specific fee-disclosure form, is a counsel question. The text states the fee rule from #7807.",
+          "Whether the funding fee (the method's checkout processing fee charged on top of the requested amount and non-refundable, including when the unspent portion is refunded to the source card) is adequately disclosed in this section and at the Add-funds surface, and whether any jurisdiction requires a specific fee-disclosure form, is a counsel question. The text states the fee rule from #7807.",
         ],
         assumptions: [
           {
@@ -320,7 +320,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           },
           {
             assertion:
-              "The funding charge's processing fee is the same processing fee a card checkout payment already incurs under the Commercial Terms checkout-processing-fee policy, not a separately invented rate.",
+              "The funding charge's processing fee is the same processing fee a checkout payment using the same method already incurs under the Commercial Terms checkout-processing-fee policy, not a separately invented rate.",
             evidenceRef:
               "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts#checkout-fee-launch-value",
           },

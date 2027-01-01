@@ -939,6 +939,36 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(await generation(native));
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
+
+        // One page with facts of many scopes, whose summaries the native side writes once for
+        // several facts: new observations, moves between scopes and rejections.
+        const scoped = (id: string, scope: number, type = "recorded") =>
+          record(
+            id,
+            {
+              normalized: { seriesId: "ser_" + scope, seriesName: "Series " + id, expansionId: "exp_" + scope },
+              sourceRecordHash: "sha256:" + id + type,
+            },
+            type,
+          );
+        for (let i = 0; i < 24; i++) await scoped("s_" + i, i % 12);
+        for (let i = 0; i < 12; i++) await scoped("s_" + i, (i + 1) % 12, "changed");
+        for (let i = 0; i < 4; i++) await observe("s_" + i, "rejected", { reason: "Not a card" });
+        await both("s-clean");
+        expect((await rows(native)).summaries.filter((r) => String(r.series_id).startsWith("ser_"))).toHaveLength(12);
+        // A fact that is refused inside a page, one of its stream after it, and, in the next page,
+        // one of a stream that is blocked by then. Each scope still gets its summary.
+        for (let i = 0; i < 10; i++) await scoped("s_t" + i, 20 + i);
+        await record("s_bad", { sourceProfileVersion: " Legacy " });
+        for (let i = 0; i < 9; i++) await scoped("s_u" + i, 24 + i);
+        await scoped("s_bad", 24);
+        await both("s-refused");
+        await scoped("s_v", 40);
+        await scoped("s_bad", 40);
+        await scoped("s_w", 41);
+        await both("s-blocked");
+        expect((await rows(native)).summaries.filter((r) => String(r.series_id).startsWith("ser_"))).toHaveLength(27);
+        console.info("s: facts of many scopes in one page leave every scope its summary");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1010,4 +1040,10 @@ const RECEIPTS: string[] = [
   "e-incumbent=Projection group 'catalog.catalog-source-observation-projection' cannot complete rebuild with blocked streams.",
   "e-resolved=completed",
   "e-resolved=completed",
+  "s-clean=applied 132 40",
+  "s-clean-incumbent=processed 40",
+  "s-refused=applied 153 21",
+  "s-refused-incumbent=processed 21",
+  "s-blocked=applied 156 3",
+  "s-blocked-incumbent=processed 3",
 ];

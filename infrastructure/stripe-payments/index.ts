@@ -1949,6 +1949,8 @@ export function createStripePaymentProcessorGateway(
         throw new ProviderWriteRefused("unsafe-material");
       }
       const amount = moneyToMinorUnits(normalizeMoneyAmount(input.amount, "Payment amount"));
+      // A card authentication requirement must never be bypassed by a conflicting method hint.
+      const bank = input.paymentMethodCategory === "bank-account" && !input.cardAuthentication;
       if (input.purpose === "wallet-funding") {
         const body = await stripeRequest<StripePaymentIntentResponse>(
           "/v1/payment_intents",
@@ -1957,7 +1959,9 @@ export function createStripePaymentProcessorGateway(
             body: toFormBody({
               amount: String(amount),
               currency: input.currencyCode,
-              "allowed_payment_method_types[0]": "card",
+              ...(bank
+                ? allowedMethodTypes(input.paymentMethodCategory)
+                : { "allowed_payment_method_types[0]": "card" }),
               description: input.description,
               ...stripeCustomerEntry(
                 input.savedCheckoutInstrument?.providerCustomerReference ?? input.providerCustomerReference,
@@ -1966,7 +1970,7 @@ export function createStripePaymentProcessorGateway(
                 ? { payment_method: input.savedCheckoutInstrument.providerReference }
                 : {}),
               ...paymentMetadataEntries(input),
-              ...cardAuthenticationEntries(input),
+              ...(bank ? orderMethodOptions(input) : cardAuthenticationEntries(input)),
               ...marketplaceRiskMetadataEntries(input),
             }),
           },

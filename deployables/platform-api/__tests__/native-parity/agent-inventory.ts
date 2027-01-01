@@ -455,7 +455,7 @@ export async function settings(bench: Bench) {
   const { compare, fixture, restart } = bench;
   const { headers } = fixture.callers.owner;
   const relay = { relayed: true };
-  await same(compare, "a change of stock", 200, call("inventory.add-stock", its, headers), relay);
+  await same(compare, "orders of another context", 200, call("ordering.list-orders", its, headers), relay);
   const asks: Readonly<Record<string, Ask>> = {
     "an item": read(itemAt(owner, item(items.held)), headers),
     ...Object.fromEntries(Object.entries(right).map(([tool, given]) => [tool, call(tool, given, headers)])),

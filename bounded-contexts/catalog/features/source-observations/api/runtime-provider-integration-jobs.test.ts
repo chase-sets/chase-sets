@@ -948,6 +948,60 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope"]);
   });
 
+  it("refuses a direct import that would spend provider credits before a job is stored", async () => {
+    const harness = createIntegrationJobDedupeHarness();
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    await expect(
+      services.enqueueIntegrationJob({
+        action: "import",
+        scope: {
+          provider: "scrydex",
+          language: "en",
+          ingestionUnitKey: "scrydex:one-piece:single-card:source-observation-import",
+          setId: "OP01",
+        },
+        context,
+      }),
+    ).rejects.toThrow("needs a Scope Sync Batch");
+    expect(harness.insertedJobs).toEqual([]);
+  });
+
+  it.each([
+    ["retry", "failed", null, {}],
+    ["retry", "failed", null, { provider: undefined }],
+    ["retry", "running", "2026-05-28T00:00:00.000Z", {}],
+    ["resume", "running", "2026-05-28T00:00:00.000Z", {}],
+  ] as const)("refuses to %s a %s import that spends provider credits", async (action, status, claimedUntil, by) => {
+    const harness = createIntegrationJobDedupeHarness({
+      existingJob: {
+        ...integrationJobRow({
+          jobId: "job_paid",
+          action: "import",
+          scope: { provider: "scrydex", language: "en", setId: "OP01", ...by },
+          profileSnapshot: { ...tcgdexProfileSnapshot("2026.06.03"), providerKey: "scrydex" },
+          eventContext: context,
+        }),
+        status,
+        claim_owner_id: claimedUntil && "worker-1",
+        claimed_until: claimedUntil,
+      },
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    const again = action === "retry" ? services.retryIntegrationJob : services.resumeIntegrationJob;
+    await expect(again({ jobId: "job_paid", context })).rejects.toThrow("needs a Scope Sync Batch");
+    expect(await services.getIntegrationJob("job_paid", context)).toMatchObject({ status });
+    expect(harness.jobEvents).toEqual([]);
+  });
   it("keeps parent Catalog sync run partial-failure visibility when a child provider job cannot enqueue", async () => {
     const harness = createIntegrationJobDedupeHarness({
       acceptedScopeMappings: [tcgdexBaseSetMappingRow()],
@@ -3907,6 +3961,12 @@ function runQueuedScrydexLorcanaCardPage(setId: string, cards: readonly object[]
 }
 
 describe("source observation runtime: resolved-unit import rollout enforcement", () => {
+  // These imports start as a batch's do, whose credit limits allow them.
+  const allowed =
+    ({ deps }: { deps: CatalogRuntimeDeps }) =>
+    <T>(store: (tx: CatalogRuntimeDeps["db"]) => Promise<T>) =>
+      store(deps.db);
+
   it("denies import preview and start for a stopped resolved unit while a sibling Scrydex unit proceeds", async () => {
     const stoppedUnitKey = await resolvedScrydexUnitKey(SCRYDEX_ONE_PIECE_PROFILE_KEY);
     const policy = createCatalogIntegrationRolloutControlPolicy({ disabledImportUnits: [stoppedUnitKey] });
@@ -3954,7 +4014,12 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
       expectUnitRolloutDenial(startError, "imports-disabled", stoppedUnitKey);
       expect(startHarness.insertedJobs).toEqual([]);
       await expect(
-        startServices.enqueueIntegrationJob({ action: "import", scope: SCRYDEX_LORCANA_SCOPE, context }),
+        startServices.enqueueIntegrationJob({
+          action: "import",
+          scope: SCRYDEX_LORCANA_SCOPE,
+          context,
+          storeWithin: allowed(startHarness),
+        }),
       ).resolves.toMatchObject({ status: "queued" });
       expect(startHarness.insertedJobs).toHaveLength(1);
     } finally {
@@ -3973,7 +4038,12 @@ describe("source observation runtime: resolved-unit import rollout enforcement",
       {} as ReferenceDataServices,
       sharedScrydexProfileVersions(),
       createCatalogIntegrationRolloutControlPolicy(),
-    ).enqueueIntegrationJob({ action: "import", scope: SCRYDEX_ONE_PIECE_SCOPE, context });
+    ).enqueueIntegrationJob({
+      action: "import",
+      scope: SCRYDEX_ONE_PIECE_SCOPE,
+      context,
+      storeWithin: allowed(enqueueHarness),
+    });
     const enqueuedPayload = enqueueHarness.insertedJobs[0]?.payload as {
       scope: Record<string, unknown>;
       profileSnapshot: Record<string, unknown>;

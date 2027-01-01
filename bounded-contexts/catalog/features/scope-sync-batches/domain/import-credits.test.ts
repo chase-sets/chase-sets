@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchImportRefusal, isBatchImportRefusal, type BatchImportCredits } from "./import-credits";
+import { batchImportRefusal, isBatchImportRefusal, notConfirmed, type BatchImportCredits } from "./import-credits";
 
 const enough: BatchImportCredits = { needs: 2, limit: 4, asked: 2, left: 2 };
 
@@ -36,6 +36,8 @@ describe("what a batch may still ask a paid provider for", () => {
     expect(batchImportRefusal({ ...enough, ...given })).toBe(reason);
     expect(isBatchImportRefusal(reason)).toBe(true);
   });
+
+  it("knows the refusal of what was not confirmed as one", () => expect(isBatchImportRefusal(notConfirmed)).toBe(true));
 
   it.each([null, undefined, "", "Provider failed.", "Scope Sync Run ended failed."])(
     "does not take %s for a refusal",

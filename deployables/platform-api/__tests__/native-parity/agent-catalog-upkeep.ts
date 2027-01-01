@@ -307,6 +307,8 @@ export async function works(bench: Bench) {
     "catalog.retry-scope-sync-unit",
   ] as const;
   const missing = "Scope Sync Batch not found.";
+  const held =
+    "Scope Sync Batch job_batch_p_holder is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.";
   const batch = (name: string) => ({ batchId: ` job_batch_${name}` });
   const set = (name: string, n: number) => ({ ...batch(name), scopeRecordId: `csr_${n} ` });
   for (const [tool, given, says] of [
@@ -323,6 +325,9 @@ export async function works(bench: Bench) {
     [resumed, batch("done"), null],
     [resumed, batch("failed"), null],
     [retry, set("text", 1), null],
+    [resumed, batch("p_beside"), held],
+    [retry, set("p_beside", 50), held],
+    [retry, set("p_beside", 51), null],
     [cancel, batch("of_user"), missing],
     [resumed, batch("of_account"), missing],
     [retry, set("of_account", 1), missing],

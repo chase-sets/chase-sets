@@ -343,7 +343,7 @@ export async function settings(bench: Bench) {
     address: read(orderAt(owner, order(purchases.refunded)), headers),
     preview: call(previewPolicy, { policy: terms }, headers),
   };
-  await same(compare, "a change of a policy", 200, call("ordering.create-postage-policy", {}, headers), relay);
+  await same(compare, "a change of stock", 200, call("inventory.adjust-item", {}, headers), relay);
   for (const [name, setting, left] of [
     ["without Ordering", { PLATFORM_API_NATIVE_CONTEXTS: "agent-tools" }, Object.keys(asks)],
     ["with purchases left", { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/purchases" }, ["list"]],

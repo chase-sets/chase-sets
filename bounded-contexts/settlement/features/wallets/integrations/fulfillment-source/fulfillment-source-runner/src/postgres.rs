@@ -12,7 +12,7 @@ pub use chase_sets_projection_runner::postgres::{
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
-    Fact, Replay,
+    Fact, Replay, notes,
     postgres::{
         self, Handler, Projection,
         append::{Context, Decided},
@@ -317,7 +317,7 @@ pub async fn spend_rule(
         return Err(Error::Source);
     }
     let at = posting.at.and_then(Value::as_str).unwrap_or_default();
-    let warn = |line: &str| eprintln!("{line}");
+    let warn = |line: &str| notes::warn(line);
     Ok(Rule::asked(&mut asking, &posting.account, at, &fundings, warn).await)
 }
 

@@ -634,9 +634,10 @@ describe("public policy corpus compiler", () => {
     // in place of the line that imports its type.
     // Re-derived for Terms v2: the text says what the product does, and the owner approved it.
     // Re-derived for Terms v3: the rewritten text the owner approved, in numbered clauses.
+    // Re-derived for the review note that US bank debits need a policy change. The clauses are unchanged.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:28b9b4d0fc1414c45eee4e47879860bb9e99ec0f362a9d309ed4b89c22fcdf8e");
+    ).toBe("sha256:1be103e3230692117de37f899608e7f5187e6ed6f85b5ab8da1cc6ba98c59e33");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

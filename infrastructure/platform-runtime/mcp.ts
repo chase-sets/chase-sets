@@ -58,7 +58,7 @@ import {
 } from "./idempotency";
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
-import { isProviderFailure, loggableProviderFailure } from "./provider-failure";
+import { isProviderFailure, isProviderOutcomeUnknown, loggableProviderFailure } from "./provider-failure";
 import { isInternalFailure, loggableFailure } from "./internal-failure";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
@@ -1521,9 +1521,13 @@ async function callTool(
   } catch (error) {
     const { answer, reason } = describeMcpFailure(`tool ${tool.name}`, error);
     const auditReason = tool.guardrails.idempotencyAuthority === "owner" ? "owner-command-failed" : reason;
-    // A failure of ours can come after the change was made, so its key stays reserved.
-    const outcomeUnknown = reservedIdempotency !== null && isInternalFailure(error);
-    const response = mcpToolErrorResult(outcomeUnknown ? `${answer} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` : answer);
+    // The change can have been made before a failure of ours, or by a provider that gave no clear answer. Its key stays
+    // reserved then.
+    const providerFailure = providerFailureOf(error);
+    const unconfirmed = providerFailure !== null && isProviderOutcomeUnknown(providerFailure);
+    const outcomeUnknown = reservedIdempotency !== null && (unconfirmed || isInternalFailure(error));
+    const said = outcomeUnknown && unconfirmed ? "An outside provider didn't confirm this request." : answer;
+    const response = mcpToolErrorResult(outcomeUnknown ? `${said} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` : said);
     if (reservedIdempotency && !outcomeUnknown) {
       await keepFinishedAnswer(options.idempotencyStore, { ...reservedIdempotency, response }, `MCP tool ${tool.name}`);
     }
@@ -1544,6 +1548,12 @@ async function callTool(
   }
 }
 
+/** The provider's failure behind an error: the error itself, or the cause of a tool's own words. */
+function providerFailureOf(error: unknown) {
+  if (error instanceof Error && isProviderFailure(error.cause)) return error.cause;
+  return isProviderFailure(error) ? error : null;
+}
+
 /**
  * What the caller reads and what the audit keeps. An internal failure and a provider's are logged and told in general
  * words. A tool with better words for a provider's failure throws them with that failure as the `cause`.
@@ -1553,8 +1563,8 @@ function describeMcpFailure(
   error: unknown,
   unknownReason = String(error),
 ): Readonly<{ answer: string; reason: string }> {
-  const providerFailure = error instanceof Error && isProviderFailure(error.cause) ? error.cause : error;
-  if (isProviderFailure(providerFailure)) {
+  const providerFailure = providerFailureOf(error);
+  if (providerFailure) {
     console.error(`MCP ${subject} failed at a provider:`, loggableProviderFailure(providerFailure));
     const answer =
       providerFailure === error
