@@ -181,6 +181,7 @@ components:
   platform-api:
     replicas: 2
     envOverrides:
+      PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true"
       PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
@@ -1064,6 +1065,7 @@ components:
       - name: "WORKER_NATIVE_TURNS"
         value: "small"
     envOverrides:
+      PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true"
       DATABASE_POOL_MAX: "14"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
       WORKER_WAKE_MAX_CONCURRENT_RUNNERS: "3"

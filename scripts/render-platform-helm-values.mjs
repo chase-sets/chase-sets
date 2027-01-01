@@ -119,7 +119,12 @@ const databasePoolMaxByComponent = {
   "platform-bootstrap": "4",
 };
 
+// Every append tells the relay, which wakes the groups that handle it. Without it a group is reached only when the
+// worker next looks for new events, once a second and one group at a time, and a read that follows a change may be 503.
+const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true" };
+
 export const doksStagingWorkerEnvOverrides = {
+  ...stagingWakeNotifications,
   // DOKS staging keeps operation/job runners at the compact Helm baseline but
   // widens the projection runner group to 4: a ~1.8M-event backlog
   // across ~28 independent projection groups was draining serially through the
@@ -917,6 +922,7 @@ export const doksStagingApiOverrides = {
   // duplicated in this staging-only overlay.
   replicas: 2,
   envOverrides: {
+    ...stagingWakeNotifications,
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
