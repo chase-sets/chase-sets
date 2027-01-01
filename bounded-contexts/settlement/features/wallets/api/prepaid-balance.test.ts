@@ -5,6 +5,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import { addMoney } from "../../../support/runtime-support/common";
 import { walletSpendableBalanceAmount } from "../domain/domain";
+import { noPrepaidSpendWait } from "../tests/prepaid-spend-wait.test-data";
 import { isPrepaidBalanceEnabled } from "./prepaid-balance-setting";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 
@@ -33,6 +34,7 @@ function createWallets(prepaidBalanceEnabled: () => boolean = () => true) {
     checkpointStore: createCheckpointStore(),
     db: { query: async () => ({ rows: [] }) } as never,
     prepaidBalanceEnabled,
+    prepaidSpendWait: noPrepaidSpendWait,
   });
 }
 
@@ -546,24 +548,24 @@ describe("Prepaid Balance in the wallet runtime", () => {
     const wallets = createWallets();
     // No added funds: the read model's available balance is the answer, even when money is owed.
     expect(
-      await wallets.getSpendableBalanceAmount({
+      await wallets.getWalletSpendable({
         account_id: SELLER,
         available_balance_amount: "-4.00",
         prepaid_balance_amount: "0.00",
       } as never),
-    ).toBe("-4.00");
+    ).toEqual({ spendableAmount: "-4.00", waiting: [] });
 
     await fund(wallets, "wfp_1", "10.00");
     await earn(wallets, "5.00");
     await hold(wallets, "hold_1", "12.00");
     // With added funds the wallet stream answers: 15.00 less the 12.00 a checkout holds.
     expect(
-      await wallets.getSpendableBalanceAmount({
+      await wallets.getWalletSpendable({
         account_id: SELLER,
         available_balance_amount: "5.00",
         prepaid_balance_amount: "10.00",
       } as never),
-    ).toBe("3.00");
+    ).toEqual({ spendableAmount: "3.00", waiting: [] });
   });
 
   it("writes nothing to a wallet stream while Prepaid Balance is turned off", async () => {
@@ -620,6 +622,7 @@ describe("Prepaid Balance in the wallet runtime", () => {
         checkpointStore: createCheckpointStore(),
         db: { query: async () => ({ rows: [] }) } as never,
         prepaidBalanceEnabled: () => setting.enabled,
+        prepaidSpendWait: noPrepaidSpendWait,
       });
       const prepaidEvents = async () =>
         (await eventStore.readStream({ streamId: `settlement.wallet-${SELLER}` }))
@@ -663,7 +666,7 @@ describe("Prepaid Balance in the wallet runtime", () => {
         ["wfp_2", "16.00"],
       ]);
       const wallet = { account_id: SELLER, available_balance_amount: "5.00", prepaid_balance_amount: "30.00" };
-      expect(await wallets.getSpendableBalanceAmount(wallet as never)).toBe("31.00");
+      expect((await wallets.getWalletSpendable(wallet as never)).spendableAmount).toBe("31.00");
 
       // A checkout still spends added funds first, oldest lot first.
       expect((await hold(wallets, "hold_1", "12.00")).heldAmount).toBe("12.00");

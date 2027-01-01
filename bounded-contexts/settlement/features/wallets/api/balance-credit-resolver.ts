@@ -15,12 +15,7 @@ import {
   getAccountActiveSpendHoldTotalAmount,
   getWallet,
 } from "../read-model/queries";
-import {
-  balanceCreditHoldId,
-  spendHoldExpiresAt,
-  walletSpendableBalanceAmount,
-  type WalletSpendHoldReleaseReason,
-} from "../domain/domain";
+import { balanceCreditHoldId, spendHoldExpiresAt, type WalletSpendHoldReleaseReason } from "../domain/domain";
 import type { WalletServices } from "./runtime";
 
 export { balanceCreditHoldId } from "../domain/domain";
@@ -123,9 +118,10 @@ export type SettlementBalanceCreditResolverDeps = Readonly<{
   /**
    * Reads the wallet's own state. When wired, a wallet that holds Prepaid Balance is quoted from it,
    * because only the wallet stream knows which prepaid money a refund reservation or a lost dispute
-   * has closed to spending. A wallet without prepaid money is still quoted from the read model.
+   * has closed to spending, and which of it still waits. A wallet without prepaid money is still
+   * quoted from the read model.
    */
-  loadWalletState?: WalletServices["loadWalletState"];
+  getSpendableBalance?: WalletServices["getSpendableBalance"];
 }>;
 
 function minMoney(...values: readonly string[]) {
@@ -181,8 +177,8 @@ export function createSettlementBalanceCreditResolver(
       // Money added by card is spent before available balance. The quote for a wallet that holds any
       // comes from the same calculation the hold itself is decided with.
       if (compareMoney(prepaidBalanceAmount, "0.00") > 0) {
-        spendableAmount = deps.loadWalletState
-          ? walletSpendableBalanceAmount(await deps.loadWalletState(input.buyerAccountId))
+        spendableAmount = deps.getSpendableBalance
+          ? (await deps.getSpendableBalance(input.buyerAccountId)).spendableAmount
           : maxMoney(
               "0.00",
               subtractMoney(

@@ -77,14 +77,18 @@ import {
   prepaidLotReservedAmount,
   prepaidLotUnreservedAmount,
   prepaidRefundableAmount,
+  waitingPrepaidLots,
   type PrepaidRefundRefusalReason,
+  type PrepaidSpendRule,
   type WalletPrepaidDispute,
   type WalletPrepaidRefundException,
   type WalletPrepaidRefundExceptionReason,
   type WalletPrepaidRefundReservation,
+  type WalletWaitingPrepaid,
 } from "../domain/prepaid";
 import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-balance-setting";
 import type { WalletPrepaidFundingLots } from "./prepaid-funding-candidates";
+import type { PrepaidSpendWaitPort } from "./prepaid-spend-wait";
 import {
   SettlementDomainError,
   addMoney,
@@ -111,6 +115,8 @@ type WalletRuntimeDeps = Readonly<{
   notificationOutbox?: NotificationOutbox;
   /** Whether prepaid events may be written. Absent reads the deployment setting, which is off by default. */
   prepaidBalanceEnabled?: () => boolean;
+  /** When added money can first be spent. Absent means none of it can: this runtime cannot tell. */
+  prepaidSpendWait?: PrepaidSpendWaitPort;
 }>;
 
 export type NegativeBalancePolicy = Readonly<{
@@ -142,7 +148,8 @@ export type PostedLedgerEntrySnapshot = Readonly<{
 
 /**
  * An account's Prepaid Balance as the wallet stream holds it, lot by lot. `refundableAmount` is what
- * a refund to the card could reserve right now; `spendableAmount` is what a new purchase could use.
+ * a refund to the card could reserve right now; `spendableAmount` is what a new purchase could use
+ * once the lot's wait, if it has one, is over.
  * Both are zero while a lost dispute is waiting on the lot, and a lot with any lost dispute is never
  * refundable.
  */
@@ -306,7 +313,8 @@ export type WalletServices = Readonly<{
    * it is never placed again.
    */
   reserveSpendHold: (
-    params: Omit<PlaceSpendHoldCommand, "type" | "fullAmountOnly" | "paymentId"> & Readonly<{ accountId: AccountId }>,
+    params: Omit<PlaceSpendHoldCommand, "type" | "fullAmountOnly" | "paymentId" | "prepaidSpendRule"> &
+      Readonly<{ accountId: AccountId }>,
     context: EventStoreContext,
   ) => Promise<"held" | "insufficient" | "closed">;
   /** Turns a hold into the debit for what it paid for, in one commit. Posts at most once per ledger entry. */
@@ -497,14 +505,25 @@ export type WalletServices = Readonly<{
     | Readonly<{ outcome: "refused"; reason: "not-found" | "not-set-aside" }>
   >;
   /**
-   * What a purchase can use from this wallet. A wallet that holds no Prepaid Balance answers its
-   * available balance, as before. One that does is read from the wallet stream: unreserved prepaid
-   * money plus available balance, less what holds reserve and less money owed, never below zero.
+   * What a purchase could take at `at`, now when absent, by the rule a hold is decided with: unreserved
+   * prepaid money whose wait is over plus available balance, less what holds reserve and less money
+   * owed, never below zero. `waiting` is the added money that is not in it yet.
    */
-  getSpendableBalanceAmount: (
+  getSpendableBalance: (accountId: AccountId, at?: string) => Promise<WalletSpendableBalance>;
+  /**
+   * The same for a wallet a caller has already read. One that holds no Prepaid Balance answers its
+   * available balance, as before, without reading the wallet stream.
+   */
+  getWalletSpendable: (
     wallet: Pick<SettlementWalletRow, "account_id" | "available_balance_amount" | "prepaid_balance_amount">,
-  ) => Promise<string>;
+  ) => Promise<Pick<WalletSpendableBalance, "spendableAmount" | "waiting">>;
   projectors: readonly ProjectionHandlerSet[];
+}>;
+
+export type WalletSpendableBalance = Readonly<{
+  currencyCode: CurrencyCode;
+  spendableAmount: string;
+  waiting: readonly WalletWaitingPrepaid[];
 }>;
 
 /** Bounded compare-and-set attempts for Wallet commits (matches the commercial-terms policy-window commit). */
@@ -653,6 +672,36 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       }
     }
     throw new SettlementDomainError("Spend hold change did not converge.");
+  }
+
+  /**
+   * Asks Payments when each of the wallet's lots can first be spent. The answer names the lots read
+   * here, so a lot credited before the decision it is used for simply waits for the next one.
+   */
+  async function prepaidSpendRuleFor(accountId: AccountId, state: WalletState, at: string): Promise<PrepaidSpendRule> {
+    const fundings = state.prepaidLots
+      .filter((lot) => compareMoney(prepaidLotRemainingAmount(lot), "0.00") > 0)
+      .map(({ fundingId, capturedAt }) => ({ fundingId, capturedAt }));
+    if (!deps.prepaidSpendWait || fundings.length === 0) return { at, spendableAt: new Map() };
+    return { at, spendableAt: await deps.prepaidSpendWait.spendableAt({ accountId, at, fundings }) };
+  }
+
+  async function prepaidSpendRuleAt(accountId: AccountId, at: string) {
+    const { state } = await repository.load(`settlement.wallet-${accountId}`);
+    return prepaidSpendRuleFor(accountId, state, at);
+  }
+
+  async function getSpendableBalance(
+    accountId: AccountId,
+    at = new Date().toISOString(),
+  ): Promise<WalletSpendableBalance> {
+    const { state } = await repository.load(`settlement.wallet-${accountId}`);
+    const rule = await prepaidSpendRuleFor(accountId, state, at);
+    return {
+      currencyCode: state.currencyCode ?? "usd",
+      spendableAmount: walletSpendableBalanceAmount(state, rule),
+      waiting: waitingPrepaidLots(state, rule),
+    };
   }
 
   /**
@@ -916,6 +965,8 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       await ensureWallet({ accountId: params.accountId, currencyCode, openedAt: placedAt }, context);
       const streamId = `settlement.wallet-${params.accountId}`;
 
+      const prepaidSpendRule = await prepaidSpendRuleAt(params.accountId, placedAt);
+
       // Bounded compare-and-set retry mirroring the commercial-terms policy-window
       // commit: each attempt re-loads the wallet stream, re-decides against fresh
       // in-aggregate state, and appends with the loaded version. A concurrent hold
@@ -928,6 +979,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
             streamId,
             command: {
               type: "PlaceSpendHold",
+              prepaidSpendRule,
               holdId: params.holdId,
               paymentId: params.paymentId ?? null,
               amount,
@@ -961,7 +1013,12 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       await ensureWallet({ accountId, currencyCode: hold.currencyCode, openedAt: hold.placedAt }, context);
       const { state } = await commitSpendHoldChange(
         accountId,
-        { ...hold, type: "PlaceSpendHold", fullAmountOnly: true },
+        {
+          ...hold,
+          type: "PlaceSpendHold",
+          fullAmountOnly: true,
+          prepaidSpendRule: await prepaidSpendRuleAt(accountId, hold.placedAt),
+        },
         context,
       );
       const placed = state.spendHolds.find((candidate) => candidate.holdId === hold.holdId);
@@ -1240,10 +1297,13 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       if (returned > 0) return { outcome: "returned", returned_fact_count: returned };
       return { outcome: "refused", reason: (await kept.find(eventId)) ? "not-set-aside" : "not-found" };
     },
-    async getSpendableBalanceAmount(wallet) {
-      if (compareMoney(wallet.prepaid_balance_amount ?? "0.00", "0.00") <= 0) return wallet.available_balance_amount;
-      const { state } = await repository.load(`settlement.wallet-${wallet.account_id}`);
-      return walletSpendableBalanceAmount(state);
+    getSpendableBalance,
+    async getWalletSpendable(wallet) {
+      if (compareMoney(wallet.prepaid_balance_amount ?? "0.00", "0.00") <= 0) {
+        return { spendableAmount: wallet.available_balance_amount, waiting: [] };
+      }
+      const { spendableAmount, waiting } = await getSpendableBalance(wallet.account_id as AccountId);
+      return { spendableAmount, waiting };
     },
     async getPrepaidBalance(accountId) {
       return (await loadPrepaidFundingLots(accountId)).detail;

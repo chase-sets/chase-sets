@@ -20,6 +20,7 @@ import {
   prepaidLotUnreservedAmount,
   prepaidRefundReservationId,
   prepaidSpendableAmount,
+  type PrepaidSpendRule,
   subtractPrepaidPortions,
   sumPrepaidPortions,
   takePrepaidPortions,
@@ -198,9 +199,9 @@ export const initialWalletState: WalletState = {
  * what holds already reserve from available, floored at zero. Money owed (a negative available
  * balance) comes off what prepaid money can buy.
  */
-export function walletSpendableBalanceAmount(state: WalletState): string {
+export function walletSpendableBalanceAmount(state: WalletState, rule?: PrepaidSpendRule): string {
   const spendable = subtractMoney(
-    addMoney(prepaidSpendableAmount(state), state.availableBalanceAmount),
+    addMoney(prepaidSpendableAmount(state, rule), state.availableBalanceAmount),
     state.heldBalanceAmount,
   );
   return compareMoney(spendable, "0.00") > 0 ? spendable : "0.00";
@@ -287,6 +288,8 @@ export type PlaceSpendHoldCommand = Readonly<{
    * charges the rest elsewhere; a purchase with no other funding must never start part-paid.
    */
   fullAmountOnly?: boolean;
+  /** When each lot's money can first be spent. It decides this hold and is not recorded. */
+  prepaidSpendRule?: PrepaidSpendRule;
 }>;
 
 /**
@@ -1300,7 +1303,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       // append race re-loads, sees the winner's hold here, and is capped to the
       // balance still unheld. This -- not the read model -- is what closes the
       // double-spend race.
-      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state));
+      const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state, command.prepaidSpendRule));
       if (compareMoney(heldAmount, "0.00") <= 0) {
         return [];
       }
@@ -1312,6 +1315,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
         reserved: [],
         reservedStillHeld: false,
         fresh: true,
+        rule: command.prepaidSpendRule,
       });
       return [
         {
