@@ -22,6 +22,7 @@ pub use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Work;
 pub use preview::previewed;
 pub use routes::{ACTIVATED, ADMITTED, CONTEXT, REAPPLY};
 pub use starts::{QUEUED, SYNCED};
+pub use starts::{QUEUED, SYNCED};
 
 /// As `PLATFORM_API_NATIVE_CONTEXTS` names these routes. They have no database of their own.
 pub const NAME: &str = "catalog-promotions";

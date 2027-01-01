@@ -117,7 +117,8 @@ mod tests {
         assert_ne!(key(&of_language), key(&of_none));
 
         assert_eq!(of_none["providerParticipation"], Value::Null);
-        sent["providerParticipation"] = json!({ "selectedUnitKeys": ["a", 7], "excludedUnitKeys": "b" });
+        sent["providerParticipation"] =
+            json!({ "selectedUnitKeys": ["a", 7], "excludedUnitKeys": "b" });
         assert_eq!(
             read(Some(&sent)).unwrap()["providerParticipation"],
             json!({ "requiredUnitKeys": [], "selectedUnitKeys": ["a", "7"], "excludedUnitKeys": [] })

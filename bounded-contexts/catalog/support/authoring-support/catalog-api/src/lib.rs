@@ -100,9 +100,7 @@ pub mod requests {
         command::not_stored,
         impact::{Scope, Use},
         import_changes::UNSUPPORTED,
-        imports::{
-            active as active_imports, recent as recent_imports, run as sync_run, under_way,
-        },
+        imports::{active as active_imports, recent as recent_imports, run as sync_run, under_way},
         item::is_truthy,
         observations::{candidates, list as observations, promotion_outcome},
         profile::{IMPORT, Selector, Unit, Version, stored_mapping},

@@ -142,11 +142,7 @@ pub async fn sync(of: &Asked<'_>, settings: &Settings, sent: &Value) -> Result<A
 }
 
 /// All of it is one transaction, which leaves nothing behind unless there is a run.
-async fn started(
-    of: &Asked<'_>,
-    settings: &Settings,
-    asked: &Start<'_>,
-) -> Result<Started, Stop> {
+async fn started(of: &Asked<'_>, settings: &Settings, asked: &Start<'_>) -> Result<Started, Stop> {
     let mut db = of.db.session().await?;
     db.begin().await?;
     let held = Held(Mutex::new(db));
@@ -244,7 +240,9 @@ mod tests {
         );
         // The marketplace's own words for a place are read for it alone.
         assert_eq!(
-            read(json!({ "provider": "TCGplayer", "seriesId": "3", "setId": "Base", "tcgplayerProductId": "7" })),
+            read(
+                json!({ "provider": "TCGplayer", "seriesId": "3", "setId": "Base", "tcgplayerProductId": "7" })
+            ),
             json!({
                 "provider": "TCGplayer", "seriesId": "3", "setId": "Base", "productLineId": "3",
                 "setName": "Base", "productId": "7",
