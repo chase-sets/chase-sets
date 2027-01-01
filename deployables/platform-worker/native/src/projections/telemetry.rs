@@ -1,8 +1,12 @@
 //! What the host says of itself over OpenTelemetry, where the worker lets it: its standard
 //! streams go nowhere, and the worker sees only its replies and its exit code. The lines
-//! say why it ended and what a pass that did not finish ran into, by fixed names. None
-//! carries an error's text, which may quote a statement, a row or an address.
-use chase_sets_projection_runner::postgres::{Error, holds};
+//! say why it ended and what a pass that did not finish ran into, by fixed names, and none
+//! of these carries an error's text, which may quote a statement, a row or an address. The
+//! lines that a runner says itself (`notes`) are passed on as they are.
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{Error, holds},
+};
 use std::{
     panic::PanicHookInfo,
     sync::{
@@ -27,6 +31,7 @@ pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 pub fn start(build: &str) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
     holds::watch(held);
+    notes::watch(noted);
     Exporting(chase_sets_observability::init_only(
         SERVICE,
         build,
@@ -77,6 +82,11 @@ fn held(hold: holds::Hold) {
             ("subscription", hold.subscription),
         ],
     );
+}
+
+/// A line of a runner's own, which the incumbent writes to its console.
+fn noted(line: &str) {
+    tracing::warn!(r#type = "native-host.noted", "{line}");
 }
 
 pub fn serving(groups: usize, jobs: usize) {
