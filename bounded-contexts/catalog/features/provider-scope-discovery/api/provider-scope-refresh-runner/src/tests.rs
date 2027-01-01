@@ -667,7 +667,14 @@ fn a_mapping_is_proposed_until_it_is_reviewed_and_only_in_new_words() {
         };
         let evidence = json!({ "observationHash": hash, "label": label });
         let standing = Standing::Candidate;
-        Candidate::new(&target, &observation, "ref_lea", json!({}), standing, evidence)
+        Candidate::new(
+            &target,
+            &observation,
+            "ref_lea",
+            json!({}),
+            standing,
+            evidence,
+        )
     };
     let seen = Mapping::after(kind, proposed(&observed("one", "Alpha"))).unwrap();
     assert_eq!(seen.propose(&observed("two", "Alpha")), None);
