@@ -15,7 +15,9 @@ what the buyer gets back and reserves it as a refund in Payments' own streams:
 ask at once, after their commit, and leave to that job only what failed. A pass here that reserved a refund
 makes that job due when it has ended: at once, or 30 seconds after its last start. So a refund decided here
 reaches Stripe some seconds later, and at the next reconciliation interval if the job could not be brought
-forward, for example because the process died first.
+forward, for example because the process died first. A step of a rebuild reserves nothing new and brings nothing
+forward. Each such run does all of that job's work, so while refunds keep coming it looks at open payments up
+to every 30 seconds too, and counts its attempts that much faster.
 
 This crate selects nothing. The host runs the groups when `WORKER_NATIVE_PROJECTION_GROUPS` lists
 them and the job when `WORKER_NATIVE_JOBS` does. Staging and production list the job.
