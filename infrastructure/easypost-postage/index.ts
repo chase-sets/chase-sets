@@ -557,24 +557,46 @@ export function createEasyPostPostageLabelProvider(
 
   const shipmentPath = (providerShipmentId: string) => `/shipments/${encodeURIComponent(providerShipmentId)}`;
 
-  const readRefund = async (providerShipmentId: string) =>
-    shipmentRefund(
-      await easyPostRequest<EasyPostShipment>(shipmentPath(providerShipmentId), {
-        method: "GET",
-        signal: refundTimeout(),
-      }),
-    );
+  const unclearRefund = (httpStatus: number) =>
+    new PostageLabelProviderError({
+      kind: "provider",
+      message: "EasyPost did not say how the refund stands.",
+      providerName: "easypost",
+      providerMode,
+      httpStatus,
+    });
 
-  /** Asks for a label's money back. Throws unless EasyPost accepted the request or clearly refused it. */
-  async function requestRefund(providerShipmentId: string) {
-    const response = await fetchImpl(`${apiBaseUrl}${shipmentPath(providerShipmentId)}/refund`, {
-      method: "POST",
+  /**
+   * How the refund stands by a successful answer about this shipment, or null when it names none. An answer
+   * that cannot be read, is about something else or uses an unknown word throws: it is not "no refund".
+   */
+  async function answeredRefund(response: Response, providerShipmentId: string) {
+    const shipment = (await response.json().catch(() => null)) as EasyPostShipment | null;
+    const refund = shipmentRefund(shipment);
+    if (shipment?.id !== providerShipmentId || (!refund && shipment.refund_status)) {
+      throw unclearRefund(response.status);
+    }
+    return { refund, shipment };
+  }
+
+  const refundFetch = (path: string, method: "GET" | "POST") =>
+    fetchImpl(`${apiBaseUrl}${path}`, {
+      method,
       headers: { Authorization: authorization, "Content-Type": "application/json" },
       signal: refundTimeout(),
     });
+
+  async function readRefund(providerShipmentId: string) {
+    const response = await refundFetch(shipmentPath(providerShipmentId), "GET");
+    if (!response.ok) return parseEasyPostResponse<never>(response, providerMode);
+    return (await answeredRefund(response, providerShipmentId)).refund;
+  }
+
+  /** Asks for a label's money back. Throws unless EasyPost accepted the request or clearly refused it. */
+  async function requestRefund(providerShipmentId: string) {
+    const response = await refundFetch(`${shipmentPath(providerShipmentId)}/refund`, "POST");
     if (response.ok) {
-      const shipment = (await response.json().catch(() => null)) as EasyPostShipment | null;
-      return { refund: shipmentRefund(shipment), shipment, httpStatus: response.status };
+      return { ...(await answeredRefund(response, providerShipmentId)), httpStatus: response.status };
     }
     const refusal = await parseEasyPostResponse<never>(response, providerMode).catch((error: unknown) => error);
     // A request that arrived twice may be refused although the first one stands.
@@ -584,15 +606,6 @@ export function createEasyPostPostageLabelProvider(
     if (!refund) throw refusal;
     return { refund, shipment: null, httpStatus: response.status };
   }
-
-  const unclearRefund = (httpStatus: number) =>
-    new PostageLabelProviderError({
-      kind: "provider",
-      message: "EasyPost did not say how the refund stands.",
-      providerName: "easypost",
-      providerMode,
-      httpStatus,
-    });
 
   const liveShipments = options.liveShipments === true;
 
@@ -863,13 +876,12 @@ export function createEasyPostPostageLabelProvider(
       return { contentType, bytes };
     },
     async voidLabel(request) {
-      const { refund, shipment, httpStatus } = await requestRefund(request.providerShipmentId);
-      // An accepted request that names no status has been submitted. Any other word is not known here.
-      if (!refund && (!shipment || shipment.refund_status)) throw unclearRefund(httpStatus);
+      const { refund, shipment } = await requestRefund(request.providerShipmentId);
       return {
         providerName: "easypost",
         providerMode: shipment?.mode ?? providerMode,
-        refundReference: refund ? refund.refundReference : shipment!.id,
+        refundReference: refund ? refund.refundReference : request.providerShipmentId,
+        // An accepted request that names no status has been submitted.
         refundStatus: refund?.status ?? "submitted",
         voidedAt: new Date().toISOString(),
       };

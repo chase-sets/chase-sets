@@ -560,9 +560,32 @@ describe("EasyPost postage adapter", () => {
       await expect(ask()).rejects.toMatchObject({ httpStatus: 503, providerCode: "TRY.LATER" });
     });
 
-    it("is not known after a refund status EasyPost never told us about", async () => {
-      const { ask } = voiding(() => Response.json({ id: "shp_1", refund_status: "somewhere" }));
+    const unreadable: [string, () => Response][] = [
+      ["cannot be read", () => new Response('{"id":"shp_1","refund_st', { status: 200 })],
+      ["is about another shipment", () => Response.json({ id: "shp_2" })],
+      ["uses an unknown word", () => Response.json({ id: "shp_1", refund_status: "somewhere" })],
+    ];
+    it.each(unreadable)("is not known when the accepted answer %s", async (_name, answer) => {
+      await expect(voiding(answer).ask()).rejects.toMatchObject({ name: "postage_provider_error", httpStatus: 200 });
+    });
+
+    it.each(unreadable)("is not refused when the check after a refusal %s", async (_name, standing) => {
+      const { calls, ask } = voiding(() => refused(422), standing);
       await expect(ask()).rejects.toMatchObject({ name: "postage_provider_error", httpStatus: 200 });
+      expect(calls).toEqual([post, read]);
+    });
+
+    it.each(unreadable)("is not asked for by the job when its first look %s", async (_name, standing) => {
+      const calls: (string | undefined)[] = [];
+      const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(init?.method);
+        return standing();
+      });
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: fetch as never });
+      await expect(provider.refundUspsShipment!({ providerShipmentId: "shp_1" })).rejects.toMatchObject({
+        name: "postage_provider_error",
+      });
+      expect(calls).toEqual(["GET"]);
     });
   });
 
