@@ -76,7 +76,8 @@ others from being told.
 **References taken by an agent.** Agents of who operates the platform take references from an item at `/mcp`, with
 `catalog.detach-promotion-target-reference` (`agents.rs`). It ends in what the route above does. What is sent is refused in
 the order and the words of the tool's `mcp.ts`, and why nothing was released is told by a code, such as
-`promotion-target-detach-bound-elsewhere`. So is a history that allows no decision. The host keeps the keys of these calls
+`promotion-target-detach-bound-elsewhere`. So is a history that allows no decision, one of an item with an event that
+cannot be read included: `promotion-target-invalid-item-history`. The host keeps the keys of these calls
 ([What agents find](../../../../../deployables/platform-api/native/README.md#what-agents-find), 7), so after a change that
 was overtaken a new key is needed. A reference with the character NUL is refused, and damage to a row of a read model is a
 failure.
