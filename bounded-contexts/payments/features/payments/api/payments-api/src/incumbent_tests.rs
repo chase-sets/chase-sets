@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, affordances, availability, changes, checkout, fees, fold, keeping, orders, payments,
-    resumed, routes, setups,
+    CONTEXT, affordances, availability, changes, checkout, fees, fold, keeping, mode, orders,
+    payments, resumed, routes, setups,
 };
-use chase_sets_api_mounts::{Asked, Waits};
+use chase_sets_api_mounts::{Access, Asked, Waits};
 use chase_sets_policy_documents::reads::Policy;
 use http::Method;
 use serde_json::Value;
@@ -14,6 +14,9 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const CONTRACTS: &str = include_str!("../../contracts.ts");
+const SETTINGS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/config-schema.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
 const INTENTS: &str = include_str!("../../webhook-intent-lookup.ts");
@@ -106,6 +109,24 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ROUTES,
+            "export function createPaymentProviderModeRoutes(",
+            "\n}\n",
+            0x7d62_4496_cbf9_7cef,
+        ),
+        (
+            CONTRACTS,
+            "export function parseProviderModeObservation(",
+            "\n}\n",
+            0x3f6a_ee26_81b1_5972,
+        ),
+        (
+            SETTINGS,
+            "  const paymentProcessor: PlatformPaymentProcessorConfig =",
+            "\n  return {\n",
+            0xd645_9e7e_75ef_ccdc,
+        ),
         (
             ROUTES,
             "function providerWebhookFailureResponse(",
@@ -2029,6 +2050,8 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
         "export function createWalletFundingRoutes(",
         "\n}\n",
     )));
+    // What anybody may ask is of no account.
+    offered.push(routes::MODE.to_owned());
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
     let here = rules.filter(|rule| rule.method == Method::GET);
@@ -2036,6 +2059,31 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
     let mut here: Vec<&str> = here.collect();
     here.sort_unstable();
     assert_eq!(here, offered);
+}
+
+#[test]
+fn how_the_provider_is_set_up_is_for_anybody() {
+    let context = json(CONTEXT_JSON);
+    let open = serde_json::json!([{ "routePath": routes::MODE, "methods": ["GET"] }]);
+    assert_eq!(context["anonymousRoutes"], open);
+    let mut rules = CONTEXT.mount.rules.iter();
+    let open = rules.find(|rule| rule.access == Access::Open && rule.method == Method::GET);
+    assert_eq!(open.unwrap().path, routes::MODE);
+    let route = part(
+        ROUTES,
+        "export function createPaymentProviderModeRoutes(",
+        "\n}\n",
+    );
+    let path = routes::MODE.strip_prefix(BASE).unwrap();
+    assert!(route.contains(&format!(".get(\"{path}\"")));
+    assert!(route.contains(&format!("\"{}\"", mode::UNAVAILABLE)));
+    let names = part(
+        SETTINGS,
+        "export const DEPLOYMENT_ENVIRONMENTS",
+        "\n] as const;",
+    );
+    let names: Vec<&str> = names.split('"').skip(1).step_by(2).collect();
+    assert_eq!(names, mode::ENVIRONMENTS);
 }
 
 /// The host answers a read that asks the provider only with an account there. Without one it is left to the TypeScript.

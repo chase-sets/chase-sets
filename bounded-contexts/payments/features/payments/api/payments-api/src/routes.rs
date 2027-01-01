@@ -9,7 +9,7 @@ use crate::{
     chosen, fees,
     funding::{self, till::Till},
     methods::{self, View},
-    orders, payments, refreshed, removed, resumed,
+    mode, orders, payments, refreshed, removed, resumed,
     setups::Desk,
     starts::{self, Starter},
     webhook::{self, Ear},
@@ -81,6 +81,10 @@ pub const ASKED_OF_STRIPE: Relayed = Relayed {
 /// Where Stripe reports payments and saved payment methods. The host leaves it to the TypeScript API unless it was
 /// also told how those reports are signed ([`Stripe::hearing_payments`]).
 pub const WEBHOOK: &str = "/api/payments/provider/webhooks";
+
+/// How the platform is set up with Stripe. The host leaves it to the TypeScript API unless it does all of that itself
+/// ([`mode::is_told_here`]).
+pub const MODE: &str = "/api/marketplace/payment-provider-mode";
 
 /// Whether an account can add to its balance now.
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
@@ -203,6 +207,13 @@ pub static CONTEXT: Context = Context {
             of_fundings(FUNDINGS),
             of_fundings(AVAILABILITY),
             of_fundings(FUNDING),
+            Rule {
+                method: Method::GET,
+                path: MODE,
+                access: Access::Open,
+                refusals: UNTOLD,
+                waits: Waits::All,
+            },
             change_of_fundings(FUNDINGS),
             change_of_fundings(CHECK),
             change_of_fundings(REFUNDS),
@@ -289,6 +300,7 @@ struct Routes {
     funding: Rules,
     photos: Option<Base>,
     publishable_key: Option<String>,
+    environment: Option<String>,
     declines: Limit,
     /// How often payments may be started for one account, and from one address.
     starts: [(&'static str, Limiter); 2],
@@ -307,6 +319,7 @@ impl Routes {
             funding: Rules::of(|name| hosted.setting(name), ENVIRONMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            environment: hosted.setting(ENVIRONMENT).map(str::to_owned),
             declines: webhook::declines::USUAL
                 .configured(webhook::declines::KEY, |name| hosted.setting(name)),
             starts: starts::LIMITS.map(|(surface, key, usual)| {
@@ -342,6 +355,10 @@ impl Answers for Routes {
                 FUNDINGS if rule.method == Method::POST => self.fund(rule, call, acting).await,
                 PAYMENTS | RECOVER => self.start(rule, call, acting).await,
                 WEBHOOK => self.hear(call).await,
+                MODE => Ok(mode::told(
+                    chase_sets_stripe::kept(),
+                    self.environment.as_deref(),
+                )),
                 _ => self.handle(rule, call).await,
             }
         })
@@ -459,6 +476,7 @@ impl Routes {
             .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
         let ear = Ear {
             db: &self.payments,
+            settlement: Some((&self.settlement, self.funding.is_held)),
             stripe,
             declines: self.declines,
             commits: &call.commits,
@@ -587,7 +605,8 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            if rule.method != Method::GET {
+            // How the process is set up is stored nowhere.
+            if rule.method != Method::GET || rule.path == MODE {
                 continue;
             }
             let path = rule.path.replace("{id}", "pay_1");
@@ -596,6 +615,13 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
         }
+    }
+
+    #[tokio::test]
+    async fn a_process_without_an_account_does_not_say_how_it_is_set_up() {
+        let told = asked(rule(MODE), MODE, "", "").await.unwrap();
+        assert_eq!(told.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(told.body["error"]["code"], mode::UNAVAILABLE);
     }
 
     #[tokio::test]

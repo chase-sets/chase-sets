@@ -17,6 +17,7 @@ mod funding;
 mod incumbent_tests;
 mod keeping;
 mod methods;
+mod mode;
 mod orders;
 mod payments;
 #[cfg(feature = "native-postgres")]
@@ -38,7 +39,8 @@ pub mod reviewing {
     };
 }
 
-pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, WEBHOOK};
+pub use mode::is_told_here;
+pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, MODE, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

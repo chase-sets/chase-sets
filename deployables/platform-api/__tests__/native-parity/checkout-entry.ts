@@ -207,6 +207,70 @@ export async function ofCarts(bench: Bench) {
   await level(bench);
 }
 
+/** So many lines, half of them of each of two sellers. */
+const many = (owner: string, count: number) =>
+  Array.from({ length: count }, (_, n) => cartLine(owner, 2_000 + n, n % 2 ? "plain" : "other"));
+const tooMany = (most: number, count: number) =>
+  `One checkout takes up to ${most} different items, and this cart has ${count}. Remove ${count - most} of them, check out, and then buy the rest.`;
+
+/** As many lines as one checkout takes, and one more. */
+export async function full(bench: Bench) {
+  const { compare, databases } = bench;
+  await level(bench);
+  const stored = async () => {
+    const counted = sides.map(async (side) => {
+      const db = databases.on(side, "checkout");
+      return (await db.query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]?.count;
+    });
+    return Promise.all(counted);
+  };
+  const isRefused = async (name: string, ask: Ask, most: number, count: number) => {
+    const before = await stored();
+    for (const door of ["front", "back"] as const) {
+      const { typescript } = await told(bench, `${name}, ${door}`, 400, ask, '"cart_too_large"', door);
+      const { error } = typescript.json<{ error: { message: string } }>();
+      expected(bench, `${name}, ${door}, in words`, error.message, tooMany(most, count));
+    }
+    expected(bench, `${name}, as it is stored`, await stored(), before);
+  };
+  for (const [caller, owner, most] of [
+    ["stranger", accounts.stranger, 250],
+    ["checkout guest", guest, 50],
+  ] as const) {
+    await fill(bench, owner, many(owner, most));
+    const body = { source: await judge(bench, caller), entryAttemptKey: attemptId(`full-${most}`) };
+    const ask = begin(bench, body, caller);
+    const first = idOf(await told(bench, `a full cart of ${caller}`, 201, ask, '"status":"started"'));
+    await compare.same(`a full cart of ${caller}, as it is told`, 200, bench.at(at(first), caller));
+    await fill(bench, owner, many(owner, most + 1));
+    const again = `a full cart of ${caller} that has one more line by now`;
+    for (const door of ["front", "back"] as const)
+      expected(bench, again, idOf(await compare.same(`${again}, ${door}`, 201, ask, { door })), first);
+    const source = await judge(bench, caller);
+    await isRefused(`one line too many of ${caller}`, begin(bench, { source }, caller), most, most + 1);
+    // How many they are is asked before whether the cart is as it was judged, and whether it can be bought.
+    const stale = { source: { ...source, readinessSnapshotId: "x" } };
+    await isRefused(`one line too many of ${caller}, judged otherwise`, begin(bench, stale, caller), most, most + 1);
+    const unsold = [...many(owner, most), cartLine(owner, 2_999, "unsold")];
+    await fill(bench, owner, unsold);
+    const ofNobody = begin(bench, { source: await judge(bench, caller) }, caller);
+    await isRefused(`one line too many of ${caller}, that nobody sells`, ofNobody, most, most + 1);
+    await fill(bench, owner, []);
+  }
+  // An account's cart that is over only with the one its buyer had before signing in.
+  const { recovery } = accounts;
+  const beside = presented(carts.ready);
+  await fill(bench, recovery, many(recovery, 249));
+  await fill(bench, carts.ready, [cartLine(carts.ready, 621, "plain"), cartLine(carts.ready, 622, "other")]);
+  const both = { source: await judge(bench, "recovery", {}, beside) };
+  await isRefused("a cart that is over with another", begin(bench, both, "recovery", beside), 250, 251);
+  const alone = begin(bench, { source: await judge(bench, "recovery") }, "recovery");
+  await told(bench, "a cart that is over with another, alone", 201, alone, '"status":"started"');
+  for (const owner of [recovery, carts.ready]) await fill(bench, owner, []);
+  await bench.sync();
+  await level(bench);
+}
+
 /** One card, bought at once. */
 export async function atOnceBought(bench: Bench) {
   const { compare, sync } = bench;

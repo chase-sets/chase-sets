@@ -2,8 +2,8 @@
 
 Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
 and three of [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
-[a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
-payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+[a refund that was set aside](#a-refund-that-was-set-aside), what [Stripe reports](#what-stripe-reports) of
+payments and [how the platform is set up with it](#how-stripe-is-set-up), for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
 requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with `payments:writes` leaves the changes and the
 reports to the TypeScript API. One read and ten of the changes [ask Stripe](#what-asks-stripe), and only on a host
@@ -24,6 +24,7 @@ that has a key for it.
 | `GET /account/wallet-fundings`                                                     | `funding.rs`      |
 | `GET /account/wallet-fundings/availability`                                        | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}`                                         | `funding.rs`      |
+| `GET /payment-provider-mode`                                                       | `mode.rs`         |
 | `POST /account/payments`                                                           | `starts.rs`       |
 | `POST /account/checkout/recover`                                                   | `starts.rs`       |
 | `POST /account/wallet-fundings`                                                    | `funding/till.rs` |
@@ -63,6 +64,14 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
     `GET /account/checkout/preview-status` over HTTP. Checkout's native route calls `for_checkout.rs` instead,
     which is the same work for the same callers. It reads the fee policy in Commercial Terms and nothing else,
     and does so even where the environment does not name `payments`.
+
+## How Stripe is set up
+
+Anybody may read `GET /payment-provider-mode`, without signing in: whether the key is for tests or live, whether
+payments and payouts go to Stripe, the deployment environment, and the time of the answer. It tells of the settings of
+the process that answers, and Stripe is not asked. So this host answers only when it does all of that work itself: it
+has the key, the secrets of both webhooks and a deployment environment the TypeScript API knows. Otherwise the
+TypeScript API answers.
 
 ## Starting a payment
 
@@ -205,14 +214,23 @@ Without either it leaves every report to the TypeScript API.
    now. Otherwise it is 400 `provider_webhook_signature_invalid` with the reason, and nothing is looked at.
 2. Stripe sends a report again until it is answered with 200. What will never be taken in is 200 with `ignored`:
    another kind of event, or a capture of a payment that was canceled here. What cannot be done now is 400
-   `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike. No answer and no
+   `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike, and for JSON that
+   cannot be held here, such as half a character. That is logged as `payment_webhook_unreadable_json`. No answer and no
    log has Stripe's words, a card's or a customer's name there.
-3. How the payment of money that is added to a balance went, its refunds and its fraud warnings are left to the
-   TypeScript API, and nothing of them is stored here. Whether money is for a balance is looked up first. Where only
-   Stripe knows, it is asked for the payment intent (item 8), and the report is left then. One that gets its name in
-   between is 400, and is left when it comes again. JSON that cannot be held here, such as half a character, is left
-   to it as well. A dispute of such money is recorded here, once for each way it goes, and a dispute that ended stays
-   as it ended.
+3. Money that is added to a balance has a stream of its own, and what is reported of it is recorded there and in no
+   payment.
+   1. It is known by the id Stripe keeps with it, or by Stripe's name for the payment on its page. Where only Stripe
+      knows, it is asked for the payment intent (item 8).
+   2. A capture is recorded whatever was reported before it, unless all of its money went back already. After a
+      capture, a failure or a cancellation nothing else of the payment is. One that was canceled no longer counts
+      against its account's limit.
+   3. A dispute is recorded once for each way it goes, and one that ended stays as it ended. A fraud warning is
+      recorded once and gives nothing back.
+   4. A refund moves the refund that was asked for, if it says the same amount and name at Stripe. Otherwise it is kept
+      for an operator, once. Settlement then takes the money, gives it back or frees it, after the report is on record.
+      Where that fails, the reconciliation of wallet fundings does it.
+   5. A refund that is reported paid after it failed settles nothing. Stripe is asked how it stands, and if it was paid
+      after all an operator is told.
 4. Stripe is asked for what a report does not say, such as who bears a charge, which method was saved or whose a
    payment intent is (item 8), before anything is locked and while no database connection is held.
 5. An event is remembered by its id in the transaction of everything it changes. So it changes that once, at however
@@ -398,5 +416,6 @@ are asked for many times at once, wait for each other and are cut short, and Str
 Stripe is asked, and compares what is stored of the refund, its operation, its claim and the decision.
 `native-payments-funding-parity.test.ts` does it for money added by card, and compares the wallets at Settlement as
 well. A host dies at each step of a payment and of a refund, and neither is asked of Stripe twice.
+`native-payments-funding-told-parity.test.ts` does it for what Stripe reports of that money.
 `native-payments-start-parity.test.ts` does it for payments of orders: every way to pay, whatever Stripe says to it, many
 starts of the same orders at once, and a host that dies at each step. No payment is asked of Stripe twice.

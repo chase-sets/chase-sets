@@ -325,7 +325,7 @@ impl Work<'_> {
 
     pub(super) async fn go_on(&mut self) -> Result<Told, Trouble> {
         if let Some(id) = self.funding().await? {
-            return self.funding_disputed(&id).await;
+            return self.funding_told(&id).await;
         }
         let event = &self.delivery.event;
         if event.happened == Happened::Refunded && event.status != "succeeded" {
@@ -335,9 +335,8 @@ impl Work<'_> {
             return Ok(Told::classed(Class::Unknown));
         };
         // Only Stripe said that it is of money for a balance.
-        if event.happened == Happened::Disputed && event.payment.is_none() && id.starts_with(FUNDED)
-        {
-            return self.funding_disputed(&id).await;
+        if event.payment.is_none() && id.starts_with(FUNDED) {
+            return self.funding_told(&id).await;
         }
         self.lock(&format!("payment:{id}")).await?;
         let mut held = held(self.db, &id).await?;

@@ -24,6 +24,8 @@ use chase_sets_stripe::{
 use serde_json::Value;
 use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 
+pub(crate) mod returned;
+
 const PAYMENTS: &str = "payments";
 const SETTLEMENT: &str = "settlement";
 /// The contexts the job works on beside Payments.
@@ -34,6 +36,8 @@ pub const FURTHER: &[&str] = &[SETTLEMENT];
 /// still recorded before the pass ends.
 pub(crate) const STARTING: Duration = Duration::from_secs(20);
 pub(crate) const REFUNDING: Duration = Duration::from_secs(30);
+/// Nothing is asked later about money that Stripe may have taken back.
+pub(crate) const CHECKING: Duration = Duration::from_secs(40);
 /// How often something is asked of Settlement that another writer got in the way of.
 const ATTEMPTS: usize = 5;
 
@@ -72,7 +76,8 @@ pub(crate) const UNSETTLED: &str = "SELECT c.funding_id FROM payments_wallet_fun
 pub(crate) const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1";
 pub(crate) const RECONCILED: &str = "UPDATE payments_wallet_funding_creation_reservations SET reconciled_at = now() WHERE funding_id = $1";
 /// The two totals the incumbent's operator read counts for this job's warning: the refund
-/// matters nobody took on (`listWalletFundingRefundAttention`), and the refunds Stripe
+/// matters nobody took on and the fundings Stripe does not answer for
+/// (`listWalletFundingRefundAttention`), and the refunds Stripe
 /// refused to make in the last day (`countRefusedRefundCreations`).
 pub(crate) const ATTENTION: &str = "SELECT
            (SELECT count(*) FROM payments_wallet_funding_pages p,
@@ -83,7 +88,9 @@ pub(crate) const ATTENTION: &str = "SELECT
               WHERE jsonb_typeof(r.value->'unverifiedSuccess') IS NOT DISTINCT FROM 'object' OR
                 (r.value->>'exception' = 'create-rejected-unknown-live-refund' AND NOT
                   (jsonb_typeof(r.value->'recheck') IS NOT DISTINCT FROM 'object' AND COALESCE(
-                    r.value->'recheck'->>'at' >= COALESCE(r.value->'otherRefunds'->>'at', r.value->>'updatedAt'), false)))),
+                    r.value->'recheck'->>'at' >= COALESCE(r.value->'otherRefunds'->>'at', r.value->>'updatedAt'), false)))) +
+           (SELECT count(*) FROM payments_wallet_funding_creation_reservations c
+              WHERE c.returned_money_unanswered_since <= now() - interval '6 hours'),
            (SELECT count(*) FROM payments_wallet_funding_pages p,
               jsonb_each(COALESCE(p.state->'refunds', '{}'::jsonb)) r
               WHERE jsonb_typeof(r.value->'rejection') = 'object' AND r.value->>'rejectedAt' >=
@@ -96,7 +103,8 @@ const LOCK: &str =
 /// Stripe account (`chase_sets_stripe::keep`) and says whether Settlement holds added
 /// funds (`prepaid_balance`) before the first.
 ///
-/// Of the pass it returns, `due` counts the unsettled fundings it read, `ran` those it
+/// Of the pass it returns, `due` counts the unsettled fundings it read and the captured ones it
+/// has to ask about again (`returned`), `ran` those it
 /// left nothing to find out about and `acted` those of them it recorded something of.
 /// `failed` names each other one it reached with the first thing still open. The amounts
 /// are how many refund matters wait for a person and how many refunds Stripe refused to
@@ -119,27 +127,15 @@ pub async fn run_wallet_funding_reconciliation(
                     .collect::<Result<Vec<String>, Error>>()
             })
             .await?;
-        let mut tally = Tally::of(unsettled.len());
+        let due = returned::due(steps).await?;
+        let mut tally = Tally::of(unsettled.len() + due.len());
         for id in &unsettled {
             if steps.elapsed() >= STARTING {
                 break;
             }
-            let mut item = Item {
-                steps,
-                stripe,
-                prepaid,
-                id,
-                funding: Funding::read(&[]).map_err(|_| Error::State)?,
-                acted: false,
-                open: None,
-            };
+            let mut item = Item::of(steps, stripe, prepaid, id)?;
             let settled = item.reconcile().await;
-            let settled = match (settled, item.open) {
-                (Err(Fault::Ends(error)), _) => Err(Fault::Ends(error)),
-                (_, Some(open)) => Err(Fault::Failed(open)),
-                (settled, None) => settled.map(|()| item.acted),
-            };
-            tally.count(id, settled)?;
+            tally.count(id, item.came_to(settled))?;
             // Whatever came of it, the others go first next time.
             steps
                 .on(PAYMENTS, async |handler: &mut Handler<'_>| {
@@ -148,6 +144,7 @@ pub async fn run_wallet_funding_reconciliation(
                 })
                 .await?;
         }
+        returned::look(steps, stripe, prepaid, &due, &mut tally).await?;
         let mut done = Done::from(tally);
         done.amounts = steps.on(PAYMENTS, attention).await?;
         Ok(done)
@@ -212,17 +209,44 @@ struct Item<'a, 'b> {
 
 /// How a reason is named in the worker's log, which takes at most four words. What is on
 /// record keeps its whole name.
-pub(crate) fn logged(code: &str) -> &str {
-    match code {
+pub(crate) fn logged(code: &str) -> String {
+    let code = match code {
         "create-rejected-unknown-live-refund" => "unknown-live-refund",
         "refund-success-after-failure-unverified" => "success-after-failure-unverified",
         _ => code,
-    }
+    };
+    code.replace('_', "-")
 }
 
-impl Item<'_, '_> {
+impl<'a, 'b> Item<'a, 'b> {
+    fn of(
+        steps: &'a mut Steps<'b>,
+        stripe: &'a Stripe,
+        prepaid: bool,
+        id: &'a str,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            steps,
+            stripe,
+            prepaid,
+            id,
+            funding: Funding::read(&[]).map_err(|_| Error::State)?,
+            acted: false,
+            open: None,
+        })
+    }
+
+    /// Whether anything was recorded of it, or the first thing about it that is still open.
+    fn came_to(self, settled: Result<(), Fault>) -> Result<bool, Fault> {
+        match (settled, self.open) {
+            (Err(Fault::Ends(error)), _) => Err(Fault::Ends(error)),
+            (_, Some(open)) => Err(Fault::Failed(open)),
+            (settled, None) => settled.map(|()| self.acted),
+        }
+    }
+
     fn note(&mut self, code: &str) {
-        self.open.get_or_insert_with(|| logged(code).to_owned());
+        self.open.get_or_insert_with(|| logged(code));
     }
 
     /// One transaction that reads the funding and records what `decide` makes of it, and
@@ -339,7 +363,11 @@ impl Item<'_, '_> {
 
     /// Whether anything may still be asked of Stripe about a refund in this pass.
     fn in_time(&self) -> Result<(), Fault> {
-        if self.steps.elapsed() >= REFUNDING {
+        self.before(REFUNDING)
+    }
+
+    fn before(&self, limit: Duration) -> Result<(), Fault> {
+        if self.steps.elapsed() >= limit {
             return Err(Fault::Failed("time-spent".into()));
         }
         Ok(())

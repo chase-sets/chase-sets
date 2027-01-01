@@ -673,7 +673,8 @@ impl Routes {
             session: "",
             buyer: &caller.account_id,
         };
-        match session_start::start(&who, &self.others, &entry, key.as_deref()).await {
+        let is_guest = actor == Actor::Guest;
+        match session_start::start(&who, is_guest, &self.others, &entry, key.as_deref()).await {
             Ok(started) => Ok(Answer::new(StatusCode::CREATED, started)),
             Err(Stop::Refused { code, message }) => {
                 if code == sessions::UNRESOLVED {

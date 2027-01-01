@@ -107,6 +107,24 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
             assert!(!format!("{config:?}").contains("whsec"), "{more:?}");
         }
     }
+    // Who does all of it says how it is set up.
+    let all = [
+        key,
+        (CONNECT_SECRET, "whsec_fixture"),
+        (PAYMENTS_SECRET, "whsec_fixture"),
+        ("DEPLOYMENT_ENVIRONMENT", "test"),
+    ];
+    let mode = chase_sets_payments_api::MODE;
+    let is_told = |vars: &[(&str, &str)]| {
+        let own = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], vars].concat();
+        is_native(&told(&own).unwrap(), &Method::GET, mode)
+    };
+    assert!(is_told(&all));
+    for without in 0..all.len() {
+        let mut some = all.to_vec();
+        some.remove(without);
+        assert!(!is_told(&some), "{some:?}");
+    }
     let production = ("DEPLOYMENT_ENVIRONMENT", "production");
     for (more, refused) in [
         (

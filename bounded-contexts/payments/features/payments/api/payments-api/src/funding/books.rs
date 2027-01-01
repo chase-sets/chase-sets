@@ -24,7 +24,7 @@ const TRIES: usize = 6;
 const WALLET_TRIES: usize = 5;
 
 /// `releaseWalletFundingCreation`
-const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1";
+pub const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1";
 
 /// Why a request is not answered as it was asked.
 #[derive(Debug, Eq, PartialEq)]

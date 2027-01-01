@@ -130,7 +130,8 @@ confirmation of a Sell List. It relays where a checkout is sent and its confirma
 13. A cart is judged again before its checkout begins, and must still be what the buyer was shown. What its
     order would come to is asked of Ordering afterwards, for the first address the buyer has saved. Where that
     fails the checkout stays, and its page asks again. Only of a cart that is too large the buyer hears at
-    once. A card that is bought at once is asked about first, and without an answer nothing is stored.
+    once. A cart of more than 250 lines, or 50 for a guest, begins no checkout: that is 400 `cart_too_large`,
+    and says how many have to wait. An attempt that began one before is still told that one. A card that is bought at once is asked about first, and without an answer nothing is stored.
 14. `fulfillment-preview` asks Ordering again, for the address and the shipping option the body names or
     those the checkout has, and keeps the answer in one event. A preview the caller sends is never read.
 15. A cancelled checkout lets go of what is kept of sellers' stock first, one hold at a time under an attempt

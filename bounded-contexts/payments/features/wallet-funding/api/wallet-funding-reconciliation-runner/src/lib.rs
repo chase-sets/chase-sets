@@ -18,6 +18,8 @@ pub mod owed;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod refund;
+pub mod reported;
+pub mod returned;
 pub mod reviewed;
 #[cfg(test)]
 mod tests;
@@ -264,20 +266,19 @@ impl Funding {
                 return Ok(Some("funding-provider-amount-mismatch"));
             }
         }
-        // A capture is recorded whatever was seen before it, and nothing after it.
-        let settled = matches!(self.status(), Some("failed" | "cancelled"));
-        if !self.captured() && (!settled || seen == Seen::Captured) {
-            match seen {
-                Seen::Authorized if self.status() == Some("authorized") => {}
-                Seen::Authorized => self.decide(AUTHORIZED, self.fact(at)?)?,
-                Seen::Captured => self.decide(CAPTURED, self.fact(at)?)?,
-                Seen::Cancelled => self.decide(CANCELLED, self.fact(at)?)?,
-                Seen::Failed => self.fail("provider_failed", at)?,
-                Seen::Expired => self.fail("stale_pending", at)?,
-            }
-        }
-        self.freed = !self.captured() && matches!(seen, Seen::Cancelled | Seen::Expired);
+        self.saw(seen, at)?;
         Ok(None)
+    }
+
+    fn went(&mut self, seen: Seen, at: &str) -> Result<(), Refused> {
+        match seen {
+            Seen::Authorized if self.status() == Some("authorized") => Ok(()),
+            Seen::Authorized => self.decide(AUTHORIZED, self.fact(at)?),
+            Seen::Captured => self.decide(CAPTURED, self.fact(at)?),
+            Seen::Cancelled => self.decide(CANCELLED, self.fact(at)?),
+            Seen::Failed => self.fail("provider_failed", at),
+            Seen::Expired => self.fail("stale_pending", at),
+        }
     }
 
     /// `fact(state, at)`.

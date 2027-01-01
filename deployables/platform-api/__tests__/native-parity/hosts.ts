@@ -174,7 +174,6 @@ export function composeTypeScriptApi(
       })
     : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
-  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     runtimeLifecycle,
@@ -194,6 +193,12 @@ export function composeTypeScriptApi(
       evidenceWindowCorrelation,
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
+      providerModeObservation: {
+        mode: stripe ? "test" : "unconfigured",
+        paymentProcessorKind: stripe ? "stripe" : "fake",
+        moneyMovementKind: stripe ? "stripe" : "fake",
+        deploymentEnvironment: "test",
+      },
       moneyMovementGateway: stripe
         ? createStripeConnectMoneyMovementGateway({
             evidenceWindowCorrelation,
@@ -205,7 +210,7 @@ export function composeTypeScriptApi(
           })
         : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
-      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
@@ -259,7 +264,7 @@ export async function startTypeScriptApi(
   logins?: Logins,
   carrier?: CarrierPorts,
 ) {
-  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+  const { runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
