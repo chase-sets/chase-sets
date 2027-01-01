@@ -906,6 +906,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             UPLOADS,
+            "export async function readChannelSyncRunByReservation(",
+            whole,
+            0x3238_6c69_e12d_d339,
+        ),
+        (
+            UPLOADS,
             "export async function lockConnectorReadbackRunOperations(",
             whole,
             0x8292_3447_a667_71c3,

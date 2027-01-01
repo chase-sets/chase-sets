@@ -149,7 +149,7 @@ export async function policies(bench: Bench) {
   await alike(bench, "after every pace");
 }
 
-const sku = (product: number, condition = "Near Mint") =>
+export const sku = (product: number, condition = "Near Mint") =>
   `tcgplayer:${`product:${product}`.length}:product:${product}:${condition.length}:${condition}`;
 const exported = (connection: number, generation: number, product: number, row: number, change: Row = {}) => ({
   snapshot_id: `pace-${connection}-${generation}`,
@@ -175,7 +175,7 @@ const columns = { "Product Name": "Glurak: \u201cR\u00fanir\u201d \ud83d\udc09",
 
 let runs = 90_000;
 /** An upload of ours for one listing, and what was seen of it since. */
-const uploaded = (
+export const uploaded = (
   connection: number,
   n: number,
   product: number,

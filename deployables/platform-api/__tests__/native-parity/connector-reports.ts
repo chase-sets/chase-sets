@@ -28,7 +28,7 @@ export const reports =
 const exported = "channel_live_export_operations";
 const marked = "channel_tracking_writeback_operations";
 /** What both sides have stored of all this. */
-async function alike(bench: Bench, when: string) {
+export async function alike(bench: Bench, when: string) {
   await held.alike(bench, when);
   await settled(bench, when);
   for (const table of [exported, marked])
@@ -40,7 +40,7 @@ async function alike(bench: Bench, when: string) {
 }
 
 /** A report is taken, and this many events are stored of it. */
-async function settles(bench: Bench, name: string, ask: AskOf, door: Door, events = 0) {
+export async function settles(bench: Bench, name: string, ask: AskOf, door: Door, events = 0) {
   const whole = `${name}, ${door}`;
   const before = await stored(bench);
   const { native } = await bench.compare.same(whole, 200, ask, { door });
@@ -48,7 +48,7 @@ async function settles(bench: Bench, name: string, ask: AskOf, door: Door, event
   const more = (await stored(bench)) - before;
   bench.compare.note(whole, more === events ? null : `is ${more} events, not ${events}`);
 }
-async function says(bench: Bench, name: string, status: number, body: Row, ask: AskOf, door: Door) {
+export async function says(bench: Bench, name: string, status: number, body: Row, ask: AskOf, door: Door) {
   const whole = `${name}, ${door}`;
   const before = await stored(bench);
   const { native } = await bench.compare.same(whole, status, ask, { door });
@@ -57,15 +57,17 @@ async function says(bench: Bench, name: string, status: number, body: Row, ask: 
   const more = (await stored(bench)) - before;
   bench.compare.note(whole, more === 0 ? null : `is ${more} events`);
 }
-const refused = (reason: string) => ({ code: "report-refused", reason });
-const mismatch = refused("reservation-membership-mismatch");
+export const refused = (reason: string) => ({ code: "report-refused", reason });
+export const mismatch = refused("reservation-membership-mismatch");
 
 let last = 12_000;
 const next = () => (last += 1);
+type OfIt = Row | ((n: number) => Row);
+const ofIt = (row: OfIt | undefined, n: number) => (typeof row === "function" ? row(n) : row);
 type Listing = Readonly<{
   outcome: Row;
-  change?: Row;
-  linked?: Row;
+  change?: OfIt;
+  linked?: OfIt;
   next?: "waits" | "is known";
   /** What stops the listing's lane already. */
   lane?: string;
@@ -76,10 +78,10 @@ const kinds = {
   "tracking-writeback": "tcgplayer-tracking-writeback",
   "ship-without-tracking": "tcgplayer-ship-without-tracking",
 } as const;
-const digest = (value: unknown) => print(JSON.stringify(canonical(value)));
+export const digest = (value: unknown) => print(JSON.stringify(canonical(value)));
 
 /** The pairing has taken all this, and this is what it says of it. */
-async function takes(bench: Bench, connection: number, { listings = [], orders = [], exports, change }: Work) {
+export async function takes(bench: Bench, connection: number, { listings = [], orders = [], exports, change }: Work) {
   const reservationId = `res-report-${next()}`;
   const taken = {
     status: "in-flight",
@@ -101,8 +103,8 @@ async function takes(bench: Bench, connection: number, { listings = [], orders =
     const [operationId, attemptId] = [id("cop", n), `try-${n}`];
     await wished(bench, connection, n, {
       next: after,
-      linked,
-      change: { ...taken, operation_id: operationId, attempt_id: attemptId, ...own },
+      linked: ofIt(linked, n),
+      change: { ...taken, operation_id: operationId, attempt_id: attemptId, ...ofIt(own, n) },
     });
     if (lane !== undefined)
       await everywhere(
@@ -208,13 +210,13 @@ async function takes(bench: Bench, connection: number, { listings = [], orders =
   return { numbers, body: { reservationId, outcomes } };
 }
 
-const applied = (externalListingId = "tcgplayer:4:1:9:Near Mint", more: Row = {}) => ({
+export const applied = (externalListingId = "tcgplayer:4:1:9:Near Mint", more: Row = {}) => ({
   kind: "applied",
   result: { kind: "succeeded", externalListingId, ...more },
 });
 const rejected = (code: string) => ({ kind: "rejected", code });
-const unknown = { kind: "outcome-unknown" };
-const abandoned = (reason: string) => ({ kind: "abandoned", reason });
+export const unknown = { kind: "outcome-unknown" };
+export const abandoned = (reason: string) => ({ kind: "abandoned", reason });
 const whole = (more: Row = {}) => ({
   kind: "live-export-complete",
   fileSha256: "b".repeat(64),
@@ -555,7 +557,7 @@ export async function races(bench: Bench) {
   await alike(bench, "after the same report at once");
 }
 
-/** What is about a run or an order pull goes on as it came, and so does what is too large or odd here. */
+/** What is about an order pull goes on as it came, and so does what is too large or odd here. */
 export async function relayed(bench: Bench) {
   const { connection, access } = await paired(bench);
   const { body } = await takes(bench, connection, { listings: [{ outcome: unknown }], exports: whole() });
@@ -573,9 +575,6 @@ export async function relayed(bench: Bench) {
     torn.body.reservationId,
   ]);
   const cases: readonly (readonly [name: string, status: number, body: unknown])[] = [
-    ["a run that begins", 400, { reservationId: body.reservationId, stagedRun: {} }],
-    ["a run that goes live", 400, { reservationId: body.reservationId, liveMove: {} }],
-    ["a run that ends", 400, { ...body, runSettlement: null }],
     ["an order pull", 400, { ...body, outcomes: [{ operationKind: "tcgplayer-order-pull" }] }],
     ["what an order pull holds", 409, { reservationId: pulls, outcomes: [listing] }],
     ["an order that is stored otherwise", 409, torn.body],

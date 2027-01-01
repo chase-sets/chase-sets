@@ -10,6 +10,7 @@ const orders = () => import("./native-parity/connector-orders");
 const sales = () => import("./native-parity/connector-sales");
 const prices = () => import("./native-parity/connector-prices");
 const reports = () => import("./native-parity/connector-reports");
+const runs = () => import("./native-parity/connector-runs");
 const policy = () => import("./native-parity/connector-policy");
 
 describeParity(
@@ -66,6 +67,15 @@ describeParity(
     "reports nobody can keep": async () => (await reports()).unanswered,
     "one report many times": async () => (await reports()).races,
     "reports that go on": async () => (await reports()).relayed,
+    "what is uploaded, until it is on sale": async () => (await runs()).ended,
+    "uploads that are not begun": async () => (await runs()).unbegun,
+    "quantities that have to wait": async () => (await runs()).raised,
+    "what an upload left waiting": async () => (await runs()).leftovers,
+    "uploads that are not put on sale": async () => (await runs()).unmoved,
+    "uploads that do not end": async () => (await runs()).unended,
+    "uploads nobody can keep": async () => (await runs()).unanswered,
+    "one upload many times": async () => (await runs()).races,
+    "uploads that go on": async () => (await runs()).relayed,
     "every caller": async () => (await limits()).callers,
     "requests nobody understands": async () => (await limits()).refusals,
     "databases that do not answer": async () => (await limits()).unanswered,
