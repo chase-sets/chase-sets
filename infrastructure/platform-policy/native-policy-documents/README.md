@@ -29,13 +29,17 @@ A context brings:
 4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
    the one the context's TypeScript names, which is `platform-policy` where that names none.
 
-`replace` puts a document in force instead of the one that is: the old one ends where the new one begins, or
-before that if it does already, and another document of the policy, such as the draft the new one was made of,
-may be changed with them. It is one append under the rules of 1, and the new one has to begin after the old
-one did. `stated` tells what a document says by its own events, for a step that depends on what it was before.
+`replace` puts a document in force, or makes one out of force, instead of the one that is: the old one ends where
+the new one begins, or before that if it does already, and another document of the policy, such as the draft the
+new one was made of, may be changed with them. It is one append under the rules of 1, and the new one has to begin
+after the old one did. `stated` tells what a document says by its own events, for a step that depends on what it was before.
 
 `set` is `change` for a route that takes the status and the times as they are given, with the words of
 `platform-policy` for a time that is none.
+
+`governed::set` is for an operator who sets any policy at the policy console, which knows no policy itself. A context
+lists its policies for that as `Governed`: the key, the `source` of a read after a change, and what judges a value. A
+policy that is a `reads::Policy` is judged by `governed::decoded`.
 
 `reads` is for a policy that says itself (`reads::Policy`) what it is, what it was at launch and what a stored
 value means. `current` tells what holds now, with the document that says so and its history, `document` tells one

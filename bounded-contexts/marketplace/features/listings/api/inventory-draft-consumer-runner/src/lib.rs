@@ -21,6 +21,8 @@ pub enum Refused {
     Conflict,
     /// Marketplace refuses to list the item as it is now.
     Rejected,
+    /// Marketplace has no shipping measure of the product yet.
+    Unmeasured,
     /// The receipts' schema is not installed.
     NotReady,
     /// Anything else, which a later delivery may not meet.
@@ -32,6 +34,7 @@ impl Refused {
         match self {
             Self::Conflict => "inventory-draft-conflict:unexpected-failure",
             Self::Rejected => "inventory-draft-unavailable:listing-rejected",
+            Self::Unmeasured => "inventory-draft-unavailable:shipping-measure-pending",
             Self::NotReady => "inventory-draft-unavailable:receipt-ledger-not-ready",
             Self::Failed => "inventory-draft-unavailable:unexpected-failure",
         }

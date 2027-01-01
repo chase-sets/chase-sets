@@ -12,7 +12,12 @@ mod tests;
 const ATTEMPTS_WHEN_REJECTED: i32 = 8;
 /// How often any other is: for about three days, hourly after the first hour.
 const ATTEMPTS_WHEN_UNAVAILABLE: i32 = 84;
+/// How often one is whose product has no shipping measure yet: for about three months,
+/// daily after the first day.
+const ATTEMPTS_WHEN_UNMEASURED: i32 = 100;
 const LONGEST_WAIT_MS: i64 = 60 * 60 * 1000;
+const LONGEST_UNMEASURED_WAIT_MS: i64 = 24 * LONGEST_WAIT_MS;
+const UNMEASURED: &str = "shipping-measure-pending";
 
 /// Why Marketplace did not accept a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +86,7 @@ fn refused(attempts: i32, refusal: Refusal) -> Outcome {
     let most = match refusal.code.split_once(':') {
         _ if refusal.permanent => 1,
         Some((_, "listing-rejected")) => ATTEMPTS_WHEN_REJECTED,
+        Some((_, UNMEASURED)) => ATTEMPTS_WHEN_UNMEASURED,
         _ => ATTEMPTS_WHEN_UNAVAILABLE,
     };
     if attempts >= most {
@@ -91,11 +97,15 @@ fn refused(attempts: i32, refusal: Refusal) -> Outcome {
 }
 
 /// `retryDelayMs`: a second after the first delivery, and twice as long after
-/// each other one, up to an hour.
-fn wait_ms(attempts: i32) -> i64 {
-    // Twelve doublings are past the hour.
-    let doubled = (attempts - 1).clamp(0, 12);
-    (1000_i64 << doubled).min(LONGEST_WAIT_MS)
+/// each other one, up to an hour, or up to a day for a product without a measure.
+fn wait_ms(attempts: i32, code: &str) -> i64 {
+    let longest = match code.split_once(':') {
+        Some((_, UNMEASURED)) => LONGEST_UNMEASURED_WAIT_MS,
+        _ => LONGEST_WAIT_MS,
+    };
+    // Seventeen doublings are past the day.
+    let doubled = (attempts - 1).clamp(0, 17);
+    (1000_i64 << doubled).min(longest)
 }
 
 /// One event of an item's stream: its version, its type and its payload.
