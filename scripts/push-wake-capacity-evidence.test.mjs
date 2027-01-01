@@ -100,18 +100,18 @@ describe("push wake capacity evidence", () => {
       allowance: null,
       additionalDirectListenerContextsBeforeUpgradeTrigger: 99,
     });
-    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(14);
+    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(15);
     expect(evidence.environments.doksStaging).toMatchObject({
       queryConnectionMode: "transaction-pool",
       apiPoolDemand: 12,
-      workerPoolDemand: 14,
+      workerPoolDemand: 15,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 315,
       apiWaiterListenerDemand: 12,
       workerCapacity: {
         previousDatabasePoolMax: 10,
-        databasePoolMax: 14,
-        configuredRunnerConcurrency: 12,
+        databasePoolMax: 15,
+        configuredRunnerConcurrency: 15,
         wakeMaxConcurrentRunners: 3,
         wakeStandardLaneRunnerCount: 2,
         steadyStatePoolDelta: 0,
@@ -137,7 +137,7 @@ describe("push wake capacity evidence", () => {
     // leaves the native host its 14 sessions, so none fits before the trigger.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
-      workerPoolDemand: 10,
+      workerPoolDemand: 11,
       pgbouncerServerBackendAllocation: 33,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 75,
@@ -306,7 +306,7 @@ describe("push wake capacity evidence", () => {
       "Wave-2 rolling-deploy overlap: 89/94 (above the 75 tier-upgrade trigger; counts 14 native host sessions the totals above leave out)",
     );
     expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 213, no allowance)");
-    expect(markdown).toContain("Worker pool: 10 -> 14; wake max 3; standard lane 2");
+    expect(markdown).toContain("Worker pool: 10 -> 15; wake max 3; standard lane 2");
     expect(markdown).toContain("Query connection mode: `transaction-pool`");
     expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 6, no allowance)");
     expect(markdown).toContain("Posture: **hold-wave-2-direct-listeners-until-tier-or-overlap-decision**");

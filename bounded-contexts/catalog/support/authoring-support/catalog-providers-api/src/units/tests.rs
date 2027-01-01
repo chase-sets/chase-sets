@@ -3,9 +3,9 @@ use crate::usage::tests::{after, checked, refused};
 use catalog_control_plane_readiness::scrydex_usage_cache::CreditState;
 
 const CARDS: &str = "tcgplayer:mtg:single-card:source-observation-import";
-const POKEMON: &str = "tcgdex:pokemon:single-card:source-observation-import";
+pub const POKEMON: &str = "tcgdex:pokemon:single-card:source-observation-import";
 
-fn version(unit: &str, version: &str) -> Version {
+pub fn version(unit: &str, version: &str) -> Version {
     Version {
         provider: unit.split(':').next().unwrap().to_owned(),
         version: version.to_owned(),
@@ -17,7 +17,11 @@ fn version(unit: &str, version: &str) -> Version {
     }
 }
 
-fn all(versions: &[Version], usage: &Usage, settings: &[(&str, &str)]) -> Result<Value, Failed> {
+pub fn all(
+    versions: &[Version],
+    usage: &Usage,
+    settings: &[(&str, &str)],
+) -> Result<Value, Failed> {
     let setting = |name: &str| {
         let found = settings.iter().find(|(known, _)| *known == name);
         found.map(|(_, value)| (*value).to_owned())
@@ -127,6 +131,10 @@ fn a_unit_of_scrydex_stands_as_its_account_does() {
     assert_eq!(known(&usage), ["blocked", "unknown", "blocked"]);
     let usage = after(vec![refused("provider-rate-limited")], None);
     assert_eq!(known(&usage), ["ready", "configured", "ready"]);
+    let usage = Usage::without_a_key();
+    assert_eq!(known(&usage), ["blocked", "missing", "blocked"]);
+    let told = all(&stored, &usage, &[]).unwrap().to_string();
+    assert!(!told.contains(CONFIGURED) && told.contains(r#""code":"credential-missing""#));
 }
 
 #[test]

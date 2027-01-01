@@ -401,6 +401,17 @@ cached, or another notice was already fetching it. eBay signs with ECDSA over SH
 is accepted. Never accept a notice without a valid signature. eBay calls the
 endpoint down after 24 hours without an acknowledged notice.
 
+A notice whose key could not be read is answered with 503, so that eBay sends it
+again. Read `authority_grant` and `authority_lookup` on the line of the notice
+that started the call; one that waited for another notice's call can show
+`not-attempted` for both. At `refused`, eBay doesn't have the key or refused the
+question. An API process remembers a key that eBay doesn't have for ten minutes
+and asks again after that. At `limited`, five attempts had already started in
+that minute, either for keys the process had not seen before or for this one
+known key. An attempt counts even if its token request failed. Keys the process
+has seen before don't count toward the limit for new ones. A process knows no
+key right after a restart.
+
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
 Unavailable fingerprints are retried, not treated as unmatched. Restore worker,

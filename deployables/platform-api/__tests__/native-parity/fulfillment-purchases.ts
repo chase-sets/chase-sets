@@ -745,12 +745,13 @@ export async function crowd(bench: Bench) {
   }
 }
 
-const { posted, held: spent } = walletOf(seller);
+const { funded, posted, held: spent } = walletOf(seller);
 /** The price of a label is held before it is bought, charged once, and returned where nothing was bought. */
 export async function paid(bench: Bench) {
   const { compare, databases } = bench;
   await opened(bench);
-  await pays(bench, [posted("led_buys_1", "credit", "5.00")]);
+  // Money that was added just now pays for none.
+  await pays(bench, [posted("led_buys_1", "credit", "5.00"), funded("wfp_waits", "300.00", ago(hour))]);
   const one = async (name: string, record?: Data) => {
     await sells(bench, name, record);
     return of(name);
@@ -765,7 +766,8 @@ export async function paid(bench: Bench) {
   acted(bench, part, sale(1));
   await again(bench, part, ask, states);
 
-  await pays(bench, [posted("led_buys_2", "credit", "200.00")]);
+  // What was added long enough ago pays first.
+  await pays(bench, [posted("led_buys_2", "credit", "200.00"), funded("wfp_settled", "2.00")]);
   await buying(bench, "a wallet for all", await one("paid for alone"), {
     prices: 1,
     states: "bought",

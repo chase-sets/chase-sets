@@ -2221,7 +2221,6 @@
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/deprecate",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/retire",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/rollback",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/source-observation-review-routes.ts:POST /:id/promote",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/source-observation-review-routes.ts:POST /:id/reject"
       ],
       "visibleDestination": {
