@@ -252,9 +252,14 @@ describe("a card or sticker of no game", () => {
     expect(ready(sticker()).condition).toEqual({ condition: "USED_VERY_GOOD", descriptors: [["40001", "400011"]] });
   });
 
-  it("is not listed when it is filed under a game as well, or its grader is not one that category has", () => {
+  it("is not listed when it is filed anywhere else as well, or its grader is not one that category has", () => {
     for (const input of [
       sticker({ categoryIds: [categories.collectibleCards, categories.singles] }),
+      // A game's category that does not name its game.
+      sticker({ categoryIds: [categories.collectibleCards, categories.trainerCards] }),
+      sticker({ categoryIds: [categories.trainerCards, categories.collectibleCards] }, [
+        { categoryId: categories.trainerCards, gameName: null },
+      ]),
       sticker({}, [{ categoryId: categories.collectibleCards, gameName: "Pok\u00e9mon TCG" }]),
       sticker(slabOf(gradingCompany.optionIds.ace)),
     ])
