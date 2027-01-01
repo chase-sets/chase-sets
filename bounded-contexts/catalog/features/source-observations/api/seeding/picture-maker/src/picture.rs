@@ -1,7 +1,7 @@
 //! `prepareProductAssetSource` with `sharpImageProcessor`, both of
 //! `seeding/product-asset-normalization.ts`.
 use crate::{
-    evidence, listing,
+    evidence, limits, listing,
     vips::{Api, Asked, Input, Output, Pixels},
 };
 use serde_json::{Value, json};
@@ -118,6 +118,9 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
             listing::jpeg(&api, &body).unwrap_or_else(refused)
         }
         Request::Evidence(wanted) => {
+            if !limits::for_lossless() {
+                return Err(io::Error::last_os_error());
+            }
             evidence::made(api, &wanted, &body).map_err(io::Error::other)?
         }
     };
