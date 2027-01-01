@@ -196,7 +196,7 @@ pub async fn record(
         events: &[event(ATTEMPTED, attempt)],
     };
     let stored = append(&mut session, appending).await;
-    stored.map(drop).map_err(|_| UNKNOWN.into())
+    stored.map(drop).map_err(|_| UNKNOWN)
 }
 
 /// `parseEvidenceAccessAttempt` of what is recorded. None for a caller nobody could be recorded as.
