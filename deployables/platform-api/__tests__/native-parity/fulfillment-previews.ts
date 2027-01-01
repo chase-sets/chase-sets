@@ -828,10 +828,15 @@ export async function unsold(bench: Bench) {
 
 /** Everything kept is the same on both sides, and no address is in it or in what the hosts tell others. */
 export async function stored({ compare, databases, hosts, carriers, fixture }: Bench) {
-  // The prices of an event are in the order they came.
+  // Prices are kept in the order they came, and many of them in several events. So an event is told with how
+  // many it has, and the prices of a review by themselves.
   const row = `to_jsonb(row) - 'global_position' || CASE WHEN event_type = '${quoted}' THEN jsonb_build_object('payload',
-    payload || jsonb_build_object('quotes', (SELECT jsonb_agg(one ORDER BY one->>'key') FROM jsonb_array_elements(payload->'quotes') one)))
+    payload || jsonb_build_object('quotes', jsonb_array_length(payload->'quotes')))
     ELSE '{}'::jsonb END`;
+  const prices = `SELECT jsonb_build_object('review', stream_id, 'quote', quote)::text AS row
+    FROM event_store_events, jsonb_array_elements(payload->'quotes') quote WHERE event_type = '${quoted}'
+    ORDER BY stream_id, quote->>'key', stream_version`;
+  await compare.rows("the prices that were kept", (side: Side) => databases.on(side, context), prices);
   for (const [in_, table, key, sql] of [
     [context, "event_store_events", "stream_id, stream_version", row],
     [context, "event_store_streams", "stream_id", "to_jsonb(row)"],
