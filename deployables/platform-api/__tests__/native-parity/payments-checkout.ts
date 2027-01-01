@@ -1,13 +1,14 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { allowing, knownSince, startedAt } from "./added-money";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Answer } from "./compare";
 import { sides } from "./databases";
 import { inputs, orderId, payment, retried, retryOf } from "./payments-fixtures";
 import { expected, unread } from "./payments-reads";
-import { ago, hour } from "./times";
+import { ago, day, hour } from "./times";
 
 export const status = "/account/checkout/status";
 export const preview = "/account/checkout/preview-status";
@@ -331,7 +332,7 @@ export async function balances(bench: Bench) {
         })),
       });
   };
-  const begun: readonly Event[] = [
+  const addedAt = (capturedAt: string): readonly Event[] => [
     ["opened", { currencyCode: "usd", openedAt: when }],
     [
       "prepaid-funded.v1",
@@ -341,10 +342,12 @@ export async function balances(bench: Bench) {
         feeAmount: "0.89",
         grossAmount: "10.89",
         currencyCode: "usd",
-        capturedAt: when,
+        capturedAt,
       },
     ],
   ];
+  /** Longer ago than any added money waits. */
+  const begun = addedAt(ago(4 * day));
   const heldAll: Event = [
     "spend-hold-placed",
     {
@@ -361,6 +364,21 @@ export async function balances(bench: Bench) {
   await told("money added by card", [terms]);
   await written([...begun, heldAll]);
   await told("all of the added money held", []);
+  // Added money that waits pays for nothing yet, and what was earned does.
+  await written(addedAt(when));
+  await told("added money that waits", []);
+  await wallet("5.00", "10.00");
+  await told("some money beside added money that waits", [terms]);
+  await wallet("0.00", "10.00");
+  await knownSince(bench, account, ago(60 * day));
+  await startedAt(bench, account, "wfp_1", when);
+  await told("added money of an account of long standing", [terms]);
+  await allowing(bench, { more: 1 });
+  await told("added money under limits nobody can read", []);
+  await told("added money under limits nobody can read, not asked for", [], { requestedBalanceCreditAmount: "0" });
+  await allowing(bench, null);
+  await startedAt(bench, account, "wfp_1", null);
+  await knownSince(bench, account, null);
   await written([...begun, ["nobody-knows", {}]]);
   const odd = asked(preview, [], { requestedBalanceCreditAmount: "3", amount: "10" });
   await unread(bench, "a wallet nobody can read", at(odd, "owner"), 500);
