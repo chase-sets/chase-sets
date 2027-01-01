@@ -40,7 +40,15 @@ const job = "marketplace.unlisted-stock-work";
 const WORKER = "unlisted-stock-worker";
 const channel = "platform_event_store_commits";
 /** Every context the job reads or writes and the worker's leases, each with the native job's login. */
-const contexts = ["marketplace", "pricing", "commercial-terms", "inventory", "identity", "channels", "control"] as const;
+const contexts = [
+  "marketplace",
+  "pricing",
+  "commercial-terms",
+  "inventory",
+  "identity",
+  "channels",
+  "control",
+] as const;
 type Context = (typeof contexts)[number];
 const logins: Readonly<Record<Context, Readonly<{ role: string; schema: string; input: string }>>> = {
   marketplace: { role: "unlisted_stock_target_writer", schema: "unlisted_stock_native", input: "target" },
@@ -1088,7 +1096,9 @@ it.skipIf(!config)(
         await away("gone_origins", "channels_ebay_card_origins");
         await lapse();
         await agree("c-unasked-then", state, said, news);
-        await both("channels", "TRUNCATE channels_ebay_card_origins,channels_ebay_sale_links");
+        for (const table of ["channels_ebay_card_origins", "channels_ebay_sale_links"]) {
+          await both("channels", `DELETE FROM ${table}`);
+        }
         await gone();
 
         // A failure that says nothing of an item makes the review wait half a minute. The item is tried five times.
