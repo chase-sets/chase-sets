@@ -132,12 +132,12 @@ pub(crate) fn matched(
     }
     let again = again.into_iter().map(|(listing, _)| {
         let listing = serde_json::from_value(listing).map_err(|_| Error::State)?;
-        Ok((listing, true))
+        Ok::<(Choice, bool), Error>((listing, true))
     });
     let slabs = open.into_iter().map(|listing| Ok((listing, false)));
     let mut found = Vec::new();
     for slab in slabs.chain(again) {
-        let (listing, again): (Choice, bool) = slab?;
+        let (listing, again) = slab?;
         let same = by_slab.get(&identity(&listing.company, &listing.certificate));
         let (removed, others): (Vec<&Here>, Vec<&Here>) = same
             .into_iter()
@@ -176,8 +176,8 @@ fn get<'a, T: FromSql<'a>>(row: &'a Row, name: &str) -> Result<T, Error> {
     row.try_get(name).map_err(|_| Error::State)
 }
 
-/// The drafts found by their slab for a seller (`matchedCards`), in the order they are shown. How old the
-/// list is does not count for photos that were asked for.
+/// The drafts found by their slab for a seller (`matchedCards`), in the order they are shown. How
+/// old the list is does not count for photos that were asked for.
 pub async fn read(
     handler: &Handler<'_>,
     (account, connection): (&str, &str),
