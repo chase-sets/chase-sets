@@ -318,7 +318,7 @@ fn the_typescript_is_the_one_this_follows() {
             SETUP,
             "const listsWithinTransactionMs = ",
             "",
-            0x36a8_5a6b_bed4_6dca,
+            0xda89_a66d_7a60_10e3,
         ),
         (SETUP_LISTS, "function record(", "", 0x2bd2_178f_6ed2_eb47),
         (
