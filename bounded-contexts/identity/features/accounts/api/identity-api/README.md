@@ -139,6 +139,12 @@ Who is a platform administrator is decided in one place, `Acting::is_platform_ad
 from what the host resolved for the request: a member with that role who signed in. An agent acts for the
 member and the account that linked it. The host gives that only to a context that asks for it.
 
+Agents read some of it at `/mcp` too. `agents.rs` offers eleven tools and the address of an account, after the `mcp.ts`
+of each feature, and runs the handler of the route that tells the same. `identity.get-account` tells a caller their own
+account. The ten others are for who operates the platform, which the host asks of Identity before each call, and tell
+what the route tells `platform-admin`. There an agent of an administrator is let in as well, with the scopes for it
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
+
 ## A change with a key
 
 A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends
