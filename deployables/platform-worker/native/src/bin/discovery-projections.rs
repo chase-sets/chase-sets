@@ -271,7 +271,8 @@ const COUNTED: u64 = 999_999_999;
 ///
 /// The worker takes any other reply for a pass that failed (`parseJobReply`). By now the
 /// pass has committed what it did, so its runner's counts and words are written as a reply
-/// the worker accepts: what acted also ran, and what ran or failed was also due.
+/// the worker accepts: what acted also ran, and what ran or failed was also due. The log
+/// says when that changed them.
 impl Line for Done {
     fn line(self) -> String {
         let (due, ran, acted) = match self.pass {
@@ -279,23 +280,33 @@ impl Line for Done {
             JobPass::NotDue => return "not-due\n".into(),
             JobPass::Ran { due, ran, acted } => (due, ran, acted),
         };
+        let counted = (due, ran, acted);
         let failed = self.failed.len() as u64;
         let most = COUNTED.saturating_sub(failed);
         let acted = acted.min(most);
         let ran = ran.clamp(acted, most);
         let due = due.clamp((ran + failed).min(COUNTED), COUNTED);
         let mut line = format!("ran {due} {ran} {acted}");
+        let mut renamed = 0;
         for failed in self.failed.iter().take(FAILED_NAMED) {
             let code = match failed.code.as_deref() {
                 None => "-",
                 Some(code) if is_code(code) => code,
                 Some(_) => "unnamed-failure",
             };
-            line.push_str(&format!(" {}={code}", item_name(&failed.item)));
+            let item = item_name(&failed.item);
+            renamed += usize::from(item != failed.item || failed.code.as_deref().unwrap_or("-") != code);
+            line.push_str(&format!(" {item}={code}"));
         }
+        let mut measured = 0;
         let amounts = self.amounts.iter();
         for (name, amount) in amounts.filter(|(n, a)| is_amount(n, a)).take(MEASURED) {
+            measured += 1;
             line.push_str(&format!(" {name}:{amount}"));
+        }
+        let left_out = self.amounts.len() - measured;
+        if counted != (due, ran, acted) || renamed + left_out > 0 {
+            telemetry::reworded(counted, renamed, left_out);
         }
         line.push('\n');
         line
