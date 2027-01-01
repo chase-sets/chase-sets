@@ -104,7 +104,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-discovery.ts",
-            0x9304_6c29_6867_ca39
+            0x3c67_ce49_7113_ace5
         ),
         whole!(
             "promotion/",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xcaa5_6b25_3a0b_f8fb,
+            0x86f7_025f_644e_f5bb,
         ),
         (
             READINESS,

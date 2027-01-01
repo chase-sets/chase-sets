@@ -9,6 +9,7 @@ import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-j
 import { createHash } from "node:crypto";
 import { acquireSourceObservationTarget, promotionCurrentItem } from "./promotion/source-observation-target-exclusion";
 import { trackPromotionProfileAuthority } from "./promotion/promotion-profile-authority";
+import { createdByEarlierRevision } from "./promotion/promotion-target-discovery";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
@@ -301,7 +302,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     const catalogItemId = targetSession.targetId as CatalogItemId;
     const targetState = targetSession.evidence.items.get(catalogItemId)!;
     const refreshExistingItem =
-      targetState.id !== null && (existingCatalogItemId !== null || catalogItemId !== sourceCatalogItemId);
+      targetState.id !== null &&
+      (existingCatalogItemId !== null ||
+        catalogItemId !== sourceCatalogItemId ||
+        createdByEarlierRevision(targetSession.evidence, input.observation.observation_id, catalogItemId));
 
     const { referenceRecordIdsByTypeKey, ...promotionEvidence } = refreshExistingItem
       ? await refreshCatalogItemFromObservation({
