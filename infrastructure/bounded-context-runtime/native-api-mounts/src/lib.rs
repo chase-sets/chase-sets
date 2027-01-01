@@ -263,10 +263,13 @@ impl Params {
     }
 }
 
-/// For a handler that is asked in another way than by its path.
+/// For a handler that is asked in another way than by its path, which is empty then.
 impl FromIterator<(&'static str, String)> for Params {
     fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
-        Self(named.into_iter().collect())
+        Self {
+            path: String::new(),
+            named: named.into_iter().collect(),
+        }
     }
 }
 
