@@ -98,7 +98,7 @@ const bare = (
   };
 };
 /** What an agent asks for a checkout, signed as it should be unless `how` says otherwise. */
-const asks = (bench: Bench, act: Act, asking: Asking = {}) =>
+export const asks = (bench: Bench, act: Act, asking: Asking = {}) =>
   signed(bare(bench, act, asking), asking.key === undefined ? fresh() : asking.key, asking.how);
 
 const codes = (answer: Answer) => {

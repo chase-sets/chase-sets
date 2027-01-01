@@ -1,6 +1,18 @@
 import { keysOf } from "./agent-call-logs";
 import { holder } from "./agent-calls";
-import { forget, fresh, keptKeys, level, line, lines, open, quoted, sameKeys, seller } from "./agent-checkout-changes";
+import {
+  asks as byRest,
+  forget,
+  fresh,
+  keptKeys,
+  level,
+  line,
+  lines,
+  open,
+  quoted,
+  sameKeys,
+  seller,
+} from "./agent-checkout-changes";
 import { profiles } from "./agent-commerce-subject";
 import { call, expected, outcome } from "./agent-shop-tools";
 import { signed, type Signing } from "./agent-signatures";
@@ -404,16 +416,18 @@ export async function crowds(bench: Bench) {
       await native("one under a limit", asks(bench, "complete", { of: open1 })),
       wanted,
     );
-  for (const act of ["begin", "say"] as const)
-    for (const wanted of [unpaid, unpaid, "error,agent_grant_rate_limited"]) {
-      const of = act === "begin" ? undefined : open1;
+  // The request under /ucp/v1 is the first of the two.
+  for (const act of ["begin", "say"] as const) {
+    const of = act === "begin" ? undefined : open1;
+    await native(`${act} without a tool under a limit`, byRest(bench, act, { of }));
+    for (const wanted of [unpaid, "error,agent_grant_rate_limited"])
       expected(
         bench,
         `${act} under a limit of two`,
         await native(`${act} under a limit`, asks(bench, act, { of })),
         wanted,
       );
-    }
+  }
   for (const _ of [1, 2, 3])
     expected(
       bench,
