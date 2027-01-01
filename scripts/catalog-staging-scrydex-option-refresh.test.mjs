@@ -131,7 +131,6 @@ function runnerInput(overrides = {}) {
               },
             ],
           },
-          providerSendWindow: { state: "disabled" },
           readiness: { rolloutControls: { controls: [] } },
         };
       if (path.includes("provider-profiles")) return { items: profiles(), total: 5, count: 5 };

@@ -119,7 +119,6 @@ async fn probe(data: Value) -> Option<String> {
     let owner = data.get("owner")?.as_str()?;
     let setting = |name: &str| Some(data.get("settings")?.get(name)?.as_str()?.to_owned());
     let settings = Settings {
-        windows: data.get("windows").and_then(Value::as_bool) == Some(true),
         promotions: Rollout::read(Work::Promotion, setting).ok()?,
         reapplies: Rollout::read(Work::Reapply, setting).ok()?,
         pictures: match data.get("pictures") {
@@ -127,7 +126,7 @@ async fn probe(data: Value) -> Option<String> {
             Some(of) => Some(Arc::new(studio(of)?)),
         },
     };
-    // As a host does, which is refused where a window may be armed.
+    // As a host does.
     let hosted = data.get("hosted").and_then(Value::as_bool) == Some(true);
     let ran = if hosted {
         if !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings) {

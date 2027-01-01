@@ -7,7 +7,6 @@ import {
 import type { CatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import { listCatalogProviderProfileVersionReviews } from "../providers/provider-profile-review";
 import type { CatalogIntegrationEngineServices, IntegrationJobServices } from "../runtime";
-import type { ProviderSendWindowServices } from "../source-observation-runtime-contracts";
 
 export type CatalogIntegrationControlPlaneOverviewServices = Pick<
   CatalogIntegrationEngineServices,
@@ -31,10 +30,6 @@ export async function loadCatalogIntegrationControlPlaneOverview(
   input: Readonly<{
     context: CatalogAuthoringEnv["Variables"]["context"];
     audience: ReturnType<typeof parseCatalogIntegrationControlPlaneOverviewAudience>;
-    // The route reports a runtime without a send window as unavailable.
-    providerSendWindow:
-      | Awaited<ReturnType<ProviderSendWindowServices["getProviderSendWindow"]>>
-      | { state: "unavailable" };
   }>,
 ) {
   const { services, profileVersions, readCountSpend } = sources;
@@ -50,15 +45,12 @@ export async function loadCatalogIntegrationControlPlaneOverview(
         })),
   ]);
 
-  return {
-    ...buildCatalogIntegrationControlPlaneOverview({
-      readiness,
-      profiles,
-      activeJobs,
-      recentJobs,
-      audience: input.audience,
-      countSpend: await readCountSpend?.(),
-    }),
-    providerSendWindow: input.providerSendWindow,
-  };
+  return buildCatalogIntegrationControlPlaneOverview({
+    readiness,
+    profiles,
+    activeJobs,
+    recentJobs,
+    audience: input.audience,
+    countSpend: await readCountSpend?.(),
+  });
 }

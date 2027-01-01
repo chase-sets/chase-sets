@@ -139,7 +139,6 @@ export async function runScrydexOptionRefresh(input) {
         providerKey: provider?.providerKey,
         providerReadiness: provider?.readiness,
       },
-      providerSendWindow: overview?.providerSendWindow,
       rolloutControls: overview?.readiness?.rolloutControls,
       unitKeys: units.map((unit) => unit.unitKey),
       periodReserve: input.periodReserve,

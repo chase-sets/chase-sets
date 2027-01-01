@@ -1,5 +1,4 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { createHash } from "node:crypto";
 
 import { t } from "../../../ui/localization/translator";
@@ -545,7 +544,7 @@ async function fetchLorcastSetCards(
 }
 
 async function fetchJson<T>(url: string, options: LorcastProviderAdapterOptions): Promise<T> {
-  const response = await sendCatalogProviderRequest("lorcast", options.fetch ?? globalThis.fetch, url);
+  const response = await (options.fetch ?? globalThis.fetch)(url);
   if (!response.ok) {
     throw new Error(`Lorcast request failed with HTTP ${response.status}.`);
   }

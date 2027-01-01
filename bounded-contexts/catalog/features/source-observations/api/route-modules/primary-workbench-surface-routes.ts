@@ -208,15 +208,13 @@ function surfaceSources(
       const items = profileVersions ? await listCatalogProviderProfileVersionReviews(profileVersions) : [];
       return wireShape({ items, total: items.length, count: items.length });
     },
-    getControlPlaneOverview: async (audience) => {
-      const providerSendWindow = (await services.getProviderSendWindow?.()) ?? { state: "unavailable" as const };
-      return wireShape(
+    getControlPlaneOverview: async (audience) =>
+      wireShape(
         await loadCatalogIntegrationControlPlaneOverview(
           { services, profileVersions, readCountSpend },
-          { context, audience, providerSendWindow },
+          { context, audience },
         ),
-      );
-    },
+      ),
     listSourceObservations: async (query) => {
       const result = await services.listSourceObservations(sourceObservationListParamsFromRecord(queryRecord(query)));
       return wireShape({ items: result.items, total: result.total, count: result.items.length });

@@ -29,7 +29,6 @@ import {
   type SourceObservationPromotionProfileEvidence,
 } from "../domain/domain";
 import { BoundedHttpObjectError } from "./providers/bounded-http-object";
-import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
 import { isKnownPictureUrl, PictureHostRefusedError } from "./providers/picture-hosts";
 import { isUnnamedTcgdexPicture } from "./providers/tcgdex/card-corrections";
@@ -772,11 +771,7 @@ async function withClassifiedPictureFailure<T>(
   try {
     return await prepare();
   } catch (error) {
-    if (
-      error instanceof CatalogAssetStorageError ||
-      error instanceof ProviderSendStoppedError ||
-      isDurableJobHandoffError(error)
-    ) {
+    if (error instanceof CatalogAssetStorageError || isDurableJobHandoffError(error)) {
       throw error;
     }
     logPictureFailure(picture, error);

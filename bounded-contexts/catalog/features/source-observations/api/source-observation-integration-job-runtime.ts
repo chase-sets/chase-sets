@@ -1,4 +1,3 @@
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createDurableJobExecutionContext,
@@ -417,7 +416,6 @@ export function createSourceObservationIntegrationJobRuntime({
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
 
     const enqueue = async (db: PgQueryable, jobStore: Pick<typeof integrationJobStore, "enqueue">) => {
-      await retainProviderSendJobBinding({ ...deps, db }, jobId);
       return jobStore.enqueue({
         jobId,
         jobKind: input.action,
@@ -714,19 +712,11 @@ export function createSourceObservationIntegrationJobRuntime({
         });
         return 1;
       }
-      const turnResult = await runProviderSendJob(deps, claimed.jobId, async () =>
+      const turn = { job: activeJob, claimTtlMs: input.claimTtlMs, context: input };
+      const turnResult =
         claimed.action === "import"
-          ? await processIntegrationImportJobTurn({
-              job: activeJob,
-              claimTtlMs: input.claimTtlMs,
-              context: input,
-            })
-          : await processIntegrationReapplyJobTurn({
-              job: activeJob,
-              claimTtlMs: input.claimTtlMs,
-              context: input,
-            }),
-      );
+          ? await processIntegrationImportJobTurn(turn)
+          : await processIntegrationReapplyJobTurn(turn);
 
       throwIfJobRunCancelled(input);
       if (turnResult.complete) {
@@ -852,18 +842,16 @@ export function createSourceObservationIntegrationJobRuntime({
         claimTtlMs: input.claimTtlMs,
         claimedAtMs,
       });
-      const itemResult = await runProviderSendJob(deps, job.jobId, () =>
-        reapplyObservationIds({
-          observationIds: [claim.unit.payload.observationId],
-          context,
-          runReapplyObservation,
-          reapplyProfileMode: requireIntegrationJobReapplyProfileMode(
-            claim.unit.payload.reapplyProfileMode ?? job.reapplyProfileMode,
-            job.jobId,
-          ),
-          profileSnapshot: claim.unit.payload.profileSnapshot ?? job.profileSnapshot,
-        }),
-      );
+      const itemResult = await reapplyObservationIds({
+        observationIds: [claim.unit.payload.observationId],
+        context,
+        runReapplyObservation,
+        reapplyProfileMode: requireIntegrationJobReapplyProfileMode(
+          claim.unit.payload.reapplyProfileMode ?? job.reapplyProfileMode,
+          job.jobId,
+        ),
+        profileSnapshot: claim.unit.payload.profileSnapshot ?? job.profileSnapshot,
+      });
       const outcome = integrationReapplyOutcomeFromBulkOutcome(
         job,
         claim.unit.payload.observationId,

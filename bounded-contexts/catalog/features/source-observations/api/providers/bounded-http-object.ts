@@ -1,5 +1,3 @@
-import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
-
 export type BoundedHttpObjectErrorCode =
   | "not-found"
   | "response-invalid"
@@ -28,25 +26,18 @@ export async function readBoundedHttpObject(input: {
   maxBytes: number;
   deadlineMs: number;
   accept: string;
-  category?: "mirror" | "asset";
 }): Promise<Readonly<{ body: Uint8Array; contentType: string }>> {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), input.deadlineMs);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await raceWithAbort(
-      sendCatalogProviderRequest(
-        "catalog-mirror",
-        input.fetch,
-        input.url,
-        {
-          method: "GET",
-          redirect: "error",
-          signal: controller.signal,
-          headers: { Accept: input.accept, "User-Agent": USER_AGENT },
-        },
-        input.category ?? "mirror",
-      ),
+      input.fetch(input.url, {
+        method: "GET",
+        redirect: "error",
+        signal: controller.signal,
+        headers: { Accept: input.accept, "User-Agent": USER_AGENT },
+      }),
       controller.signal,
     );
     if (response.status === 404) {
@@ -96,9 +87,7 @@ export async function readBoundedHttpObject(input: {
       contentType: response.headers.get("content-type")?.split(";", 1)[0]?.trim() || "application/octet-stream",
     };
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError || error instanceof BoundedHttpObjectError) {
-      throw error;
-    }
+    if (error instanceof BoundedHttpObjectError) throw error;
     throw new BoundedHttpObjectError(controller.signal.aborted ? "deadline-exceeded" : "transport-failed");
   } finally {
     clearTimeout(deadline);

@@ -8,7 +8,6 @@ use catalog_source_observation_run_status::{
     },
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{self, Rollout, Work};
-use chase_sets_catalog_integration_jobs_runner::postgres::WINDOWS;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
@@ -160,14 +159,9 @@ const UNREADABLE: &str = "Scope Sync Run could not be read.";
 pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 
 /// Every variable that `Settings::read` asks for.
-pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 4] = {
-    let own = [
-        rollout::WORKER_MODE,
-        rollout::ENVIRONMENT,
-        "NODE_ENV",
-        WINDOWS,
-    ];
-    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 4];
+pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 3] = {
+    let own = [rollout::WORKER_MODE, rollout::ENVIRONMENT, "NODE_ENV"];
+    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 3];
     let mut at = 0;
     while at < all.len() {
         all[at] = if at < own.len() {
@@ -191,12 +185,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the variables the incumbent reads. An error names one that cannot be read, or the one
-    /// that says a provider send window may be armed: an import asked for here belongs to none.
+    /// Reads the variables the incumbent reads. An error names one that cannot be read.
     pub fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let may_advance = rollout::may_work(&variable)?;
         let environment = paid::environment(&variable);
         let imports = Rollout::read(Work::Import, variable)?;

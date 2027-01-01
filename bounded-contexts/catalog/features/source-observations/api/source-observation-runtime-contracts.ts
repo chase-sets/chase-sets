@@ -1,5 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ProviderSendWindowReadout } from "./providers/provider-send-runtime";
 import type { PreparedProductAssetSource } from "./seeding/product-asset-normalization";
 import type { ProductContentsEvidenceLabelRows } from "./admin/source-observation-evidence-read";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -1367,10 +1366,7 @@ export type CatalogScopePromotionServices = Readonly<{
   countNewerPromotedCards: (scopeRecordId: string) => Promise<number>;
 }>;
 
-export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;
-
-export type SourceObservationServices = ProviderSendWindowServices &
-  SourceObservationCommandServices &
+export type SourceObservationServices = SourceObservationCommandServices &
   ProviderAdapterServices &
   ProviderOptionQueryServices &
   ProviderProfileAdminServices &

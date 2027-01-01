@@ -3,7 +3,6 @@ import {
   catalogProductionTransport,
   isCatalogFixtureTransport,
 } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { magicCardFinishes, type MagicCardFinish } from "../magic-finishes";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -549,7 +548,7 @@ function diagnosticTransportCode(error: unknown): string | undefined {
 
 async function fetchJson<T>(url: string, location: string, options: ScryfallProviderAdapterOptions): Promise<T> {
   const fetch = options.fetch ?? globalThis.fetch;
-  // Mark failures from fetch itself, not from admission or HTTP response handling.
+  // Mark failures from fetch itself, not from HTTP response handling.
   const transport: typeof fetch = isCatalogFixtureTransport(fetch)
     ? fetch
     : async (...args) => {
@@ -560,7 +559,7 @@ async function fetchJson<T>(url: string, location: string, options: ScryfallProv
         }
       };
   const send = () =>
-    sendCatalogProviderRequest("scryfall", transport, url, {
+    transport(url, {
       headers: {
         "User-Agent":
           options.userAgent ??

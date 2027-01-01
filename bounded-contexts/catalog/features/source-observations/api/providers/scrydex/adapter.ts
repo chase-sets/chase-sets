@@ -1,12 +1,5 @@
 import { catalogProductionTransport } from "../catalog-fixture-transports";
 import { z } from "zod";
-import {
-  sendCatalogProviderRequest,
-  ProviderSendStoppedError,
-  currentProviderSendAdmission,
-  currentProviderSendBinding,
-  requireCatalogProviderActivityOutsideDiagnostic,
-} from "../provider-send-admission";
 import { createHash } from "node:crypto";
 import {
   countQuerySchema,
@@ -427,12 +420,6 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
     async *fetchPayloads(plan, fetchOptions) {
       assertScrydexOnePieceUnit(plan.unitKey);
       const importOptions = { ...options, beforeRequest: fetchOptions?.beforeRequest };
-      if (currentProviderSendBinding() && plan.unitKey.includes(":single-card:")) {
-        const expansionId = stringValue(plan.scope.values.expansionId ?? plan.scope.values.setId);
-        const observation = expansionId ? await readScrydexCardEstimate(plan.scope, expansionId, options) : null;
-        if (!observation || observation.estimatedRequestCount > 256)
-          throw new ProviderSendStoppedError("unknown-request");
-      }
       const fetchedAt = (options.now ?? (() => new Date()))().toISOString();
       const productDomain = scrydexProductDomainForUnit(plan.unitKey);
       const productLabel = scrydexProductLabel(productDomain);
@@ -1430,9 +1417,6 @@ async function planScrydexCardImport(
     `Scrydex ${productLabel} card import planning requires expansionId or cardId.`,
   );
   const observation = await readScrydexCardEstimate(scope, expansionId, options);
-  if (currentProviderSendBinding() && (!observation || observation.estimatedRequestCount > 256)) {
-    throw new ProviderSendStoppedError("unknown-request");
-  }
   return {
     unitKey: scope.unitKey,
     planKey: `scrydex:${productSegment}:expansion:${normalizePlanSegment(expansionId)}:cards`,
@@ -1498,17 +1482,6 @@ async function planScrydexSealedImport(
     scope.values.expansionId ?? scope.values.setId ?? scope.values.parentValue ?? scope.values.setName,
     `Scrydex ${productLabel} sealed-product import planning requires expansionId or sealedProductId.`,
   );
-  const admission = currentProviderSendAdmission();
-  const binding = currentProviderSendBinding();
-  const maximum = await admission?.maximum({
-    provider: "scrydex",
-    category: "planning",
-    binding,
-    unitKey: scope.unitKey,
-    language: scope.values.languageCode ?? scope.values.language ?? "en",
-    coordinate: expansionId,
-  });
-  if (binding && maximum !== 256) throw new ProviderSendStoppedError("unknown-request");
   const observation = await readScrydexExpansionEstimate(scope, expansionId, options, "sealed");
   return {
     unitKey: scope.unitKey,
@@ -1519,25 +1492,14 @@ async function planScrydexSealedImport(
       "Sanitize sealed-product payloads",
       "Attach payload provenance",
     ],
-    usageEstimate: {
-      ...scrydexBulkFirstUsageEstimate({
-        pageSize: observation?.pageSize ?? scrydexSealedPageSize,
-        estimatedRequestCount: observation?.estimatedRequestCount,
-        selectedFields: scrydexSealedSelect,
-        estimateReason: "Sealed-product page count requires fresh exact-query Scrydex count evidence.",
-        usageReadiness,
-        countSource: observation?.countSource,
-      }),
-      ...(maximum === 256 && binding
-        ? {
-            enforcedAdmissionMaximum: {
-              label: "enforced-admission-maximum" as const,
-              requestCount: 256 as const,
-              windowId: binding.windowId,
-            },
-          }
-        : {}),
-    },
+    usageEstimate: scrydexBulkFirstUsageEstimate({
+      pageSize: observation?.pageSize ?? scrydexSealedPageSize,
+      estimatedRequestCount: observation?.estimatedRequestCount,
+      selectedFields: scrydexSealedSelect,
+      estimateReason: "Sealed-product page count requires fresh exact-query Scrydex count evidence.",
+      usageReadiness,
+      countSource: observation?.countSource,
+    }),
   };
 }
 
@@ -1875,12 +1837,7 @@ export async function acquireScrydexPageOneCount(
   if (expected.requestFingerprint !== query.requestFingerprint) throw new Error("Count query changed.");
   const request = scrydexCountRequest(query);
   const url = scrydexUrl(request.path, request.query, options, query.productDomain);
-  const body = await fetchScrydexJson(
-    url,
-    options,
-    { redirect: "manual", signal: AbortSignal.timeout(30_000) },
-    "card-force",
-  );
+  const body = await fetchScrydexJson(url, options, { signal: AbortSignal.timeout(30_000) });
   const value = validateScrydexCountPage(body, 1);
   return { ...value, returnedPage: 1 as const, observedAt: (options.now ?? (() => new Date()))().toISOString() };
 }
@@ -1904,7 +1861,7 @@ async function getScrydexUsageReadiness(
   }
 
   try {
-    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options, { redirect: "manual" });
+    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options);
     const usage = sanitizeScrydexUsage(body, (options.now ?? (() => new Date()))());
     const creditState = scrydexCreditState(usage);
     return {
@@ -1916,7 +1873,6 @@ async function getScrydexUsageReadiness(
       credentialState: "configured",
     };
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     if (error instanceof ScrydexTransportError) {
       return {
         usageCheckState: "unavailable",
@@ -1999,8 +1955,6 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {
         return Promise.resolve(latest);
       }
-      // Diagnostics may read completed observations, but never create or join a shared refresh.
-      requireCatalogProviderActivityOutsideDiagnostic();
       pending ??= refresh().finally(() => {
         pending = null;
       });
@@ -2107,26 +2061,19 @@ async function fetchScrydexJson(
   url: string,
   options: ScrydexOnePieceProviderAdapterOptions,
   init?: RequestInit,
-  category?: "card-force",
 ): Promise<JsonValue> {
   const credentials = requireScrydexCredentials(options);
   await options.beforeRequest?.();
-  const response = await sendCatalogProviderRequest(
-    "scrydex",
-    options.fetch ?? globalThis.fetch,
-    url,
-    {
-      ...init,
-      // An answer that sends the client elsewhere is a refusal.
-      redirect: "manual",
-      headers: {
-        Accept: "application/json",
-        "X-Api-Key": credentials.apiKey,
-        "X-Team-ID": credentials.teamId,
-      },
+  const response = await (options.fetch ?? globalThis.fetch)(url, {
+    ...init,
+    // An answer that sends the client elsewhere is a refusal.
+    redirect: "manual",
+    headers: {
+      Accept: "application/json",
+      "X-Api-Key": credentials.apiKey,
+      "X-Team-ID": credentials.teamId,
     },
-    new URL(url).pathname === "/account/v1/usage" ? "usage" : category,
-  );
+  });
   if (!response.ok) {
     throw await scrydexTransportError(response);
   }
@@ -2599,9 +2546,6 @@ function absoluteScrydexUrl(
     resolved.username ||
     resolved.password
   ) {
-    if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-      throw new ProviderSendStoppedError("unknown-request");
-    }
     throw new Error("Scrydex gave an address for the next page that is not its own.");
   }
   return resolved.toString();

@@ -10,11 +10,6 @@ import {
   scrydexCountQuery,
   type ScrydexOnePieceProviderAdapterOptions,
 } from "../../source-observations/api/providers/scrydex/adapter";
-import {
-  runCatalogProviderWork,
-  runProviderSendRequest,
-} from "../../source-observations/api/providers/provider-send-admission";
-import type { CatalogProviderSendRuntime } from "../../source-observations/api/providers/provider-send-runtime";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import {
   CountAcquisitionRefused,
@@ -51,7 +46,6 @@ export function createScopeSyncCountRuntime(deps: {
   accountRevision: string;
   profiles: CatalogProviderIntegrationProfileVersionReader;
   adapterOptions: ScrydexOnePieceProviderAdapterOptions;
-  providerSendRuntime?: CatalogProviderSendRuntime | null;
   now?: () => string;
 }) {
   const policy = createCatalogIntegrationRolloutControlPolicyFromEnv();
@@ -170,20 +164,7 @@ export function createScopeSyncCountRuntime(deps: {
     resolve,
     now: deps.now,
     allowed: () => Boolean(deps.adapterOptions.credentials?.apiKey && deps.adapterOptions.credentials?.teamId),
-    send: (query) => {
-      const send = () =>
-        runProviderSendRequest(
-          {
-            provider: "scrydex",
-            category: "card-force",
-            unitKey: query.unitKey,
-            coordinate: query.parentValue,
-            language: query.languageCode,
-          },
-          () => acquireScrydexPageOneCount(query, deps.adapterOptions),
-        );
-      return deps.providerSendRuntime ? runCatalogProviderWork(deps.providerSendRuntime.admission, send) : send();
-    },
+    send: (query) => acquireScrydexPageOneCount(query, deps.adapterOptions),
   });
   type Batches = ReturnType<typeof createScopeSyncBatchStore>;
   /** Called under the headroom lock, which is held until commit, so of two batches at the same moment one sees the other. */

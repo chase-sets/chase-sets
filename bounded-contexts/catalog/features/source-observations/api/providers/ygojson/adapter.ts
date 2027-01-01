@@ -4,7 +4,6 @@ import {
   ygojsonValidationSetId,
   ygojsonValidationSealedProductId,
 } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { createHash } from "node:crypto";
 
 import { t } from "../../../ui/localization/translator";
@@ -429,7 +428,7 @@ async function fetchYgojsonAggregate<TItem>(
 }
 
 async function fetchJson<T>(url: string, options: YgojsonProviderAdapterOptions): Promise<T> {
-  const response = await sendCatalogProviderRequest("ygojson", options.fetch ?? globalThis.fetch, url);
+  const response = await (options.fetch ?? globalThis.fetch)(url);
   if (!response.ok) {
     throw new Error(`YGOJSON request failed with HTTP ${response.status}.`);
   }

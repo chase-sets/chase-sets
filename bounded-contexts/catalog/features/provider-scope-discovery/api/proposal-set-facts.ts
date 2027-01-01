@@ -1,7 +1,6 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { catalogScopeUnqualifiedLanguageCode } from "../../scope-registry/domain/contract";
 import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
-import { ProviderSendStoppedError } from "../../source-observations/api/providers/provider-send-admission";
 import type { TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
 import type { CanonicalScopeRecordProposalAcceptRefusal } from "./proposal-acceptance";
 import type { CanonicalScopeRecordProposalRecord } from "./scope-record-proposal-store";
@@ -55,7 +54,7 @@ async function readOne(
       ? { ok: false, refusal: { code: "scope_record_proposal_never_printed", details } }
       : { ok: true, officialSetCode, releaseDate };
   } catch (error) {
-    if (error instanceof CatalogIntegrationRolloutControlError || error instanceof ProviderSendStoppedError) {
+    if (error instanceof CatalogIntegrationRolloutControlError) {
       return { ok: false, refusal: { code: "scope_record_proposal_provider_stopped", details } };
     }
     console.warn("[catalog] TCGdex could not be asked about a proposed set", { ...set, error });

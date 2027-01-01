@@ -1,5 +1,3 @@
-import { sendCatalogProviderRequest, type ProviderSendProvider } from "./provider-send-admission";
-
 /**
  * Where each provider keeps its pictures. Catalog asks no other host for one, whatever address a
  * provider record holds. TCGplayer has none on purpose: Chase Sets never sends it a request.
@@ -51,7 +49,6 @@ export function knownPictureUrl(record: Readonly<{ provider_key: string; normali
 
 /** Asks for a picture and follows its redirects itself, so that each address is checked before it is asked. */
 export async function fetchKnownPicture(input: {
-  provider: ProviderSendProvider;
   providerKey: string;
   url: string;
   fetcher: typeof globalThis.fetch;
@@ -59,13 +56,7 @@ export async function fetchKnownPicture(input: {
   let url = input.url;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
     if (!isKnownPictureUrl(input.providerKey, url)) throw new PictureHostRefusedError();
-    const response = await sendCatalogProviderRequest(
-      input.provider,
-      input.fetcher,
-      url,
-      { redirect: "manual" },
-      "asset",
-    );
+    const response = await input.fetcher(url, { redirect: "manual" });
     const location = response.headers.get("location");
     if (response.status < 300 || response.status >= 400 || !location) return response;
     await response.body?.cancel();

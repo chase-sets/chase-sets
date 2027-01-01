@@ -1,7 +1,4 @@
-import {
-  loadCatalogProviderSendWindowEnabled,
-  type PlatformCatalogAssetStorageConfig,
-} from "@chase-sets/platform-runtime/config-schema";
+import type { PlatformCatalogAssetStorageConfig } from "@chase-sets/platform-runtime/config-schema";
 import { existsSync } from "node:fs";
 import { validNativeBucket } from "./native-jobs";
 
@@ -27,10 +24,7 @@ const PROVIDER_STOPS = [
 export function nativeCatalogProviderEnvironment(
   environment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> {
-  return {
-    ...Object.fromEntries(PROVIDER_STOPS.map((name) => [name, environment[name] ?? ""])),
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
-  };
+  return Object.fromEntries(PROVIDER_STOPS.map((name) => [name, environment[name] ?? ""]));
 }
 
 /** Everything an operator can set to stop a promotion or to say that production may promote a game. */
@@ -74,20 +68,6 @@ export type NativePictures = Readonly<{
   pathStyle: boolean;
   publicBaseUrl: string;
 }>;
-
-/**
- * Where the lane that promotes the providers' records is to keep their pictures in this worker's
- * place, or undefined when it could not do the same: the pictures are not in a bucket whose
- * credentials the worker was given, this image has no program that makes them, or a provider send
- * window may be armed here, against which the host counts no picture it asks for.
- */
-export function nativeCatalogPictures(
-  storage: PlatformCatalogAssetStorageConfig,
-  environment: Readonly<Record<string, string | undefined>>,
-  exists: (path: string) => boolean = existsSync,
-): NativePictures | undefined {
-  return loadCatalogProviderSendWindowEnabled(environment) ? undefined : nativePictures(storage, exists);
-}
 
 /**
  * Where the host is to make and keep pictures in this worker's place, or undefined when it could not do the same: they are
@@ -138,7 +118,7 @@ export function nativeHostImportsCatalog(environment: Readonly<Record<string, st
   // As `getPositiveNumberEnv` reads it: what is no number above zero is the default.
   const lanes = Number(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT ?? 1);
   const hasOneLane = lanes === 1 || !Number.isFinite(lanes) || lanes <= 0;
-  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
+  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim();
 }
 
 /**
@@ -150,7 +130,6 @@ export function nativeCatalogImportEnvironment(
 ): Readonly<Record<string, string>> {
   return {
     ...Object.fromEntries(IMPORT_STOPS.map((name) => [name, environment[name] ?? ""])),
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
     NATIVE_CATALOG_ENVIRONMENT: environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime",
   };
 }
