@@ -2,17 +2,24 @@
 //! be who sells by the standard terms, and what evidence an item of the seller's would need. `route.ts` and
 //! `runtime.ts` of the listings, and `fee-quotes.ts`.
 //!
+//! A price can also be asked for a listing there is. Its units keep the terms they were listed at, so what each of
+//! them would leave is told beside the terms of now, as `listing_changes.rs` would store it.
+//!
 //! None stores anything. Where a price is quoted, one that is none is refused before the terms are looked for, and
 //! one below its own fee after that. A seller who has no terms is no refusal but a failure. No rule of evidence
 //! about prices holds for a price that is none.
 
 use crate::{
+    attempts::is_id,
     changes::{REJECTED, fields},
-    drafts, evidence,
+    drafts, evidence, listing,
+    listing_changes::{Refused, Stop as Unlisted, answered, undecided},
+    listing_stock::locks,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
 use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved, Standard, Unquoted};
 use chase_sets_event_store::{Pool, now};
+use chase_sets_marketplace_listing_command_runner::price;
 use chase_sets_policy_documents::Stop;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -57,6 +64,15 @@ impl Asked {
         }
     }
 
+    /// `previewedListingId`: the listing a price is asked for, if it is for one.
+    fn listing(&self) -> Result<Option<&str>, Answer> {
+        match self.0.get("listingId") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(id)) if is_id(id) => Ok(Some(id)),
+            _ => Err(misnamed()),
+        }
+    }
+
     /// `parseTypedIdBoundary`
     fn item(&self) -> Option<&str> {
         let item = js::trim(self.0.get("inventoryItemId")?.as_str()?);
@@ -93,19 +109,84 @@ fn unquoted(why: Unquoted) -> Result<Answer, Failed> {
 }
 
 /// `POST /account/listings/preview`
-pub async fn listing(terms: &Terms, account: &str, body: Body) -> Result<Answer, Failed> {
-    let price = match Asked::read(body).await {
-        Ok(asked) => asked.price("")?,
+pub async fn listing(
+    db: &Pool,
+    terms: &Terms,
+    account: &str,
+    body: Body,
+) -> Result<Answer, Failed> {
+    let asked = match Asked::read(body).await {
+        Ok(asked) => asked,
         Err(refused) => return Ok(refused),
     };
+    let id = match asked.listing() {
+        Ok(id) => id,
+        Err(refused) => return Ok(refused),
+    };
+    let price = asked.price("")?;
     if !is_price(&price) {
         return Ok(rejected());
     }
+    let units = match id {
+        None => None,
+        Some(id) => match listed(db, account, id, &price).await {
+            Ok(units) => Some(units),
+            Err(why) => return answered(Err(why)),
+        },
+    };
     let at = now();
-    match terms::resolve(&terms.db, Some(&terms.accounts), account, &price, &at).await {
-        Ok(resolved) => Ok(Answer::ok(quote(&resolved, &at))),
-        Err(why) => unquoted(why),
+    let resolved = terms::resolve(&terms.db, Some(&terms.accounts), account, &price, &at).await;
+    match (resolved, units) {
+        (Ok(resolved), None) => Ok(Answer::ok(quote(&resolved, &at))),
+        (Ok(resolved), Some(units)) => {
+            let mut told = quote(&resolved, &at);
+            told["listing_units"] = units.into();
+            Ok(Answer::ok(told))
+        }
+        // Only units added now would pay the fee of now.
+        (Err(Unquoted::Fee), Some(units)) if !units.is_empty() => Ok(Answer::ok(json!({
+            "basis_amount": money::cents(js::trim(&price)).map(money::amount),
+            "listing_units": units,
+        }))),
+        (Err(why), _) => unquoted(why),
     }
+}
+
+/// `previewListingPrice`, but for the terms of now: what the units of a listing would leave at a price.
+async fn listed(db: &Pool, account: &str, id: &str, price: &str) -> Result<Vec<Value>, Unlisted> {
+    let owned = listing::owned(db, id, account, None).await?;
+    let owned = owned.ok_or(Refused::Missing)?;
+    if !owned.listing.native {
+        return Err(Refused::Rejected.into());
+    }
+    // One that is sold out still has the last of its locks. A change of its price would work them out too.
+    let locks = locks(&owned.history.facts)?;
+    let locks = price::relocked(&locks, price).map_err(undecided)?;
+    Ok(match owned.listing.sold_out() {
+        true => Vec::new(),
+        false => alike(&locks),
+    })
+}
+
+/// `previewListingUnits`: units that pay the same are one entry, where the first of them is.
+fn alike(locks: &[Value]) -> Vec<Value> {
+    let mut told: Vec<(&Value, &Value, i64)> = Vec::new();
+    for lock in locks {
+        let fee = &lock["marketplaceSalesFeeUnitAmount"];
+        let count = lock["unitCount"].as_i64().unwrap_or_default();
+        match told.iter_mut().find(|(same, ..)| *same == fee) {
+            Some((.., units)) => *units += count,
+            None => told.push((fee, &lock["sellerNetUnitAmount"], count)),
+        }
+    }
+    let told = told.into_iter().map(|(fee, net, count)| {
+        json!({
+            "unit_count": count,
+            "marketplace_sales_fee_unit_amount": fee,
+            "seller_net_unit_amount": net,
+        })
+    });
+    told.collect()
 }
 
 /// `quoteMarketplaceTerms`
@@ -280,6 +361,35 @@ mod tests {
         ] {
             assert_eq!(price(given.clone()).as_deref(), Some(told), "{given}");
         }
+    }
+
+    #[test]
+    fn a_price_is_asked_for_a_listing_or_for_none() {
+        let listing = |given: Value| {
+            let asked = Asked(json!({ "listingId": given }));
+            asked.listing().map(|id| id.map(str::to_owned)).ok()
+        };
+        assert_eq!(Asked(json!({})).listing().ok(), Some(None));
+        assert_eq!(listing(Value::Null), Some(None));
+        assert_eq!(listing(json!("lst_1")), Some(Some("lst_1".into())));
+        for given in [json!(""), json!("lst 1"), json!(7), json!(["lst_1"])] {
+            assert_eq!(listing(given.clone()), None, "{given}");
+        }
+    }
+
+    #[test]
+    fn units_that_pay_the_same_are_told_as_one() {
+        let lock = |count: i64, fee: &str, net: &str| json!({ "unitCount": count, "marketplaceSalesFeeUnitAmount": fee, "sellerNetUnitAmount": net });
+        let locks = [
+            lock(2, "1.00", "9.00"),
+            lock(1, "0.50", "9.50"),
+            lock(3, "1.00", "9.00"),
+        ];
+        assert_eq!(
+            js::stringify(&alike(&locks).into()),
+            r#"[{"unit_count":5,"marketplace_sales_fee_unit_amount":"1.00","seller_net_unit_amount":"9.00"},{"unit_count":1,"marketplace_sales_fee_unit_amount":"0.50","seller_net_unit_amount":"9.50"}]"#
+        );
+        assert!(alike(&[]).is_empty());
     }
 
     #[test]

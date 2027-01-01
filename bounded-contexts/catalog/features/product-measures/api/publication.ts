@@ -6,16 +6,15 @@ import { toJsonValue, type JsonObject } from "@chase-sets/primitives/json";
 import {
   assembleProductMeasurePublication,
   assertProductMeasurePublicationIdentity,
-  digestProductMeasures,
   productMeasurePublicationCompleted,
   productMeasurePublicationPartRecorded,
   ProductMeasurePublicationError,
   type ProductMeasureSnapshot,
 } from "@chase-sets/product-measures";
 
-const publicationPayloadBudgetBytes = 64_512;
-const legacyResolvedEventType = "catalog.catalog-item.product-measures-resolved";
-const encoder = new TextEncoder();
+// Below the event store's limit for this event, about 1,200 Products.
+const publicationPayloadBudgetBytes = 1_000_000;
+const resolvedEventType = "catalog.catalog-item.product-measures-resolved";
 
 export type StoredMeasureEvent = Pick<StoredEvent, "streamId" | "streamVersion" | "eventType" | "payload">;
 
@@ -24,12 +23,9 @@ export class ProductMeasurePublicationTooLargeError extends Error {
 
   constructor(
     readonly catalogItemId: string,
-    readonly productId: string | null,
     readonly payloadBytes: number,
   ) {
-    super(
-      `Product Measure Publication exceeds ${publicationPayloadBudgetBytes} bytes${productId ? ` for Product ${productId}` : ""}.`,
-    );
+    super(`Product Measure Publication exceeds ${publicationPayloadBudgetBytes} bytes.`);
     this.name = "ProductMeasurePublicationTooLargeError";
   }
 }
@@ -48,12 +44,16 @@ export async function publishProductMeasures(
 ): Promise<void> {
   if (await productMeasuresAreCurrent(history, catalogItemId, products)) return;
 
-  const events = await publicationEvents(catalogItemId, products, publicationPayload(catalogItemId, products));
+  const payload = publicationPayload(catalogItemId, products);
+  const payloadBytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+  if (payloadBytes > publicationPayloadBudgetBytes) {
+    throw new ProductMeasurePublicationTooLargeError(catalogItemId, payloadBytes);
+  }
   await eventStore.appendToStream({
     streamId: productMeasuresStreamId(catalogItemId),
     expectedVersion: history.at(-1)?.streamVersion ?? 0,
     context,
-    events,
+    events: [{ eventType: resolvedEventType, payload }],
   });
 }
 
@@ -82,14 +82,14 @@ async function latestCompletePublication(
   const last = [...history]
     .reverse()
     .find((event) =>
-      [legacyResolvedEventType, productMeasurePublicationPartRecorded, productMeasurePublicationCompleted].includes(
+      [resolvedEventType, productMeasurePublicationPartRecorded, productMeasurePublicationCompleted].includes(
         event.eventType,
       ),
     );
   if (!last || last.eventType === productMeasurePublicationPartRecorded) return null;
   try {
     assertProductMeasurePublicationIdentity({ ...last, data: last.payload }, catalogItemId);
-    if (last.eventType === legacyResolvedEventType) return last.payload;
+    if (last.eventType === resolvedEventType) return last.payload;
     const partCount = last.payload.partCount;
     if (!Number.isSafeInteger(partCount) || Number(partCount) < 1) return null;
     const parts = history.filter(
@@ -107,52 +107,4 @@ async function latestCompletePublication(
     if (error instanceof ProductMeasurePublicationError) return null;
     throw error;
   }
-}
-
-async function publicationEvents(
-  catalogItemId: string,
-  products: readonly ProductMeasureSnapshot[],
-  legacyPayload: JsonObject,
-) {
-  if (payloadBytes(legacyPayload) <= publicationPayloadBudgetBytes) {
-    return [{ eventType: legacyResolvedEventType, payload: legacyPayload }];
-  }
-  const events: { eventType: string; payload: JsonObject }[] = [];
-  let part: ProductMeasureSnapshot[] = [];
-  let partBytes = payloadBytes({ catalogItemId, partIndex: 0, products: [] });
-  const flushPart = () => {
-    events.push({
-      eventType: productMeasurePublicationPartRecorded,
-      payload: { catalogItemId, partIndex: events.length, products: toJsonValue(part) },
-    });
-    part = [];
-    partBytes = payloadBytes({ catalogItemId, partIndex: events.length, products: [] });
-  };
-  for (const product of products) {
-    const productBytes = payloadBytes(product);
-    if (part.length > 0 && partBytes + productBytes + 1 > publicationPayloadBudgetBytes) flushPart();
-    const nextBytes = partBytes + productBytes + (part.length > 0 ? 1 : 0);
-    if (nextBytes > publicationPayloadBudgetBytes) {
-      throw new ProductMeasurePublicationTooLargeError(catalogItemId, product.productId, nextBytes);
-    }
-    part.push(product);
-    partBytes = nextBytes;
-  }
-  if (part.length > 0) flushPart();
-  const completion: JsonObject = {
-    catalogItemId,
-    partCount: events.length,
-    productCount: products.length,
-    productsDigest: await digestProductMeasures(products),
-  };
-  const completionBytes = payloadBytes(completion);
-  if (completionBytes > publicationPayloadBudgetBytes || events.length === 0) {
-    throw new ProductMeasurePublicationTooLargeError(catalogItemId, null, completionBytes);
-  }
-  events.push({ eventType: productMeasurePublicationCompleted, payload: completion });
-  return events;
-}
-
-function payloadBytes(value: unknown): number {
-  return encoder.encode(JSON.stringify(value)).byteLength;
 }

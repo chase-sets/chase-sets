@@ -140,23 +140,11 @@ ALTER TABLE event_store_events
   DROP COLUMN IF EXISTS command_id;
 -- event-store-table-upgrade:end
 
-CREATE INDEX IF NOT EXISTS event_store_events_tenant_global_idx
-  ON event_store_events (tenant_id, global_position ASC);
-
 CREATE INDEX IF NOT EXISTS event_store_events_type_global_idx
   ON event_store_events (event_type, global_position ASC);
 
-CREATE INDEX IF NOT EXISTS event_store_events_tenant_type_global_idx
-  ON event_store_events (tenant_id, event_type, global_position ASC);
-
 CREATE INDEX IF NOT EXISTS event_store_events_stream_prefix_global_idx
   ON event_store_events (stream_id text_pattern_ops, global_position ASC);
-
-CREATE INDEX IF NOT EXISTS event_store_events_context_category_type_global_idx
-  ON event_store_events (stream_context_name, stream_category, event_type, global_position ASC);
-
-CREATE INDEX IF NOT EXISTS event_store_events_context_category_global_idx
-  ON event_store_events (stream_context_name, stream_category, global_position ASC);
 
 -- Load-time cache, never a source of truth: the event stream
 -- above stays canonical, and this table must always be safe to truncate or

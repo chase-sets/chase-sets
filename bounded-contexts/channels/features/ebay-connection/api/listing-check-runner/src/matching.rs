@@ -41,7 +41,6 @@ pub struct Stock {
 pub struct Scope {
     pub connection_id: String,
     pub binding_id: String,
-    pub generation: i64,
     pub setup_generation: i64,
     pub writable: bool,
 }
@@ -237,6 +236,8 @@ pub struct Facts<'a> {
     pub previous: Option<&'a Scan>,
     pub action: &'a Action,
     pub census: &'a Census,
+    /// Listings of a move that just ended which may have moved. They are not offered again.
+    pub open: &'a [String],
 }
 
 fn digest(value: &impl Serialize) -> String {
@@ -603,7 +604,7 @@ impl<'a> Work<'a> {
     }
 
     /// A live listing outside the Inventory API, which keeps every copy it could be.
-    fn legacy(&mut self, it: &Outside<'a>, duplicate: bool, twice: bool) -> LegacyRow {
+    fn legacy(&mut self, it: &Outside<'a>, open: bool, duplicate: bool, twice: bool) -> LegacyRow {
         let listing = it.listing;
         self.held_items
             .extend(it.identity.iter().map(|copy| copy.item_id.clone()));
@@ -628,7 +629,9 @@ impl<'a> Work<'a> {
                 self.unidentified = true;
             }
         }
-        let blocker = if duplicate {
+        let blocker = if open {
+            Some("move-open")
+        } else if duplicate {
             Some("duplicate")
         } else if twice {
             Some("listed-twice")
@@ -823,6 +826,7 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
         previous,
         action,
         census,
+        open,
     } = *facts;
     let prior = previous.filter(|scan| scan.binding_id == scope.binding_id);
     let before: &[Assignment] = prior.map_or(&[], |scan| &scan.assigned);
@@ -1018,7 +1022,8 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
             .items
             .iter()
             .any(|item| repeated(&item.certificate));
-        let row = work.legacy(it, duplicate, listed.twice(it, place));
+        let open = open.contains(&it.listing.listing_id);
+        let row = work.legacy(it, open, duplicate, listed.twice(it, place));
         if row
             .adopt_key
             .as_deref()

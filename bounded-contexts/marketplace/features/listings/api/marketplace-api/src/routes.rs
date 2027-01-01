@@ -755,7 +755,7 @@ impl Routes {
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
                 let account = call.signed_in()?.account_id.clone();
-                return previews::listing(&self.terms, &account, call.body).await;
+                return previews::listing(db, &self.terms, &account, call.body).await;
             }
             READINESS => {
                 let account = call.signed_in()?.account_id.clone();

@@ -559,7 +559,13 @@ async fn ask<'a>(
         Kind::Void if claim.operation.status == AMBIGUOUS => {
             return ask_again(steps, easypost, claim).await;
         }
-        Kind::Void => void(easypost, &claim.operation.request).await,
+        Kind::Void => match void(easypost, &claim.operation.request).await {
+            Ok(answer) => Ok(answer),
+            Err(unanswered) => {
+                let result = js::stringify(&unanswered.result);
+                return leave(steps, &claim, Some(&result), unanswered.code).await;
+            }
+        },
         Kind::Unused => return give_back(steps, easypost, claim).await,
     };
     let at = now()?;
@@ -580,17 +586,8 @@ async fn ask<'a>(
                 next => Ok(next),
             };
         }
-        Err(Lost::Unknown(code)) => {
-            let to = Move {
-                invoked: Some(true),
-                why: Some(UNKNOWN),
-                ..Move::to(AMBIGUOUS)
-            };
-            let storing =
-                async |handler: &mut Handler<'_>| go(handler, &claim, INVOKING, to, &at).await;
-            persist(steps, storing).await?;
-            return Err(Fault::Failed(code));
-        }
+        // A purchase stores nothing but a label.
+        Err(Lost::Unknown(code)) => return leave(steps, &claim, None, code).await,
     };
     let storing =
         async |handler: &mut Handler<'_>| keep(handler, &claim, INVOKING, &answer, &at).await;
@@ -599,6 +596,26 @@ async fn ask<'a>(
     }
     claim.answered(answer);
     Ok(Next::Record(claim))
+}
+
+/// Leaves it to a later pass to find out what the carrier did with a request whose answer is not
+/// known, with what is known of it.
+async fn leave<'a>(
+    steps: &mut Steps<'_>,
+    claim: &Claim<'_>,
+    result: Option<&str>,
+    code: String,
+) -> Result<Next<'a>, Fault> {
+    let at = now()?;
+    let to = Move {
+        invoked: Some(true),
+        result,
+        why: Some(UNKNOWN),
+        ..Move::to(AMBIGUOUS)
+    };
+    let storing = async |handler: &mut Handler<'_>| go(handler, claim, INVOKING, to, &at).await;
+    persist(steps, storing).await?;
+    Err(Fault::Failed(code))
 }
 
 /// How the refund of a claimed void's label stands. The carrier is asked for it only when

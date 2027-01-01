@@ -85,7 +85,7 @@ fn stopped(stop: Stop) -> Error {
         // The incumbent stalls on the first itself, and this port does not
         // decide the other.
         Stop::Data | Stop::Shape => Error::State,
-        Stop::Poison | Stop::TooLarge(_) => Error::Handler,
+        Stop::Poison | Stop::TooLarge => Error::Handler,
     }
 }
 
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn only_a_handler_throw_quarantines() {
-        for refused in [Stop::Poison, Stop::TooLarge(None)] {
+        for refused in [Stop::Poison, Stop::TooLarge] {
             assert!(matches!(stopped(refused), Error::Handler));
         }
         for stall in [Stop::Data, Stop::Shape] {

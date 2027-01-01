@@ -37,7 +37,7 @@
   },
   "discovery.search-embedding-enrichment": {
     "context": "discovery",
-    "sql": "SELECT 1 FROM discovery_search_items AS item WHERE item.status = 'active' AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1) LIMIT 1"
+    "sql": "SELECT 1 WHERE EXISTS (SELECT 1 FROM discovery_search_items WHERE status = 'active' AND embedding_updated_at IS NULL) OR EXISTS (SELECT 1 FROM discovery_search_items WHERE status = 'active' AND embedding_model IS NULL) OR (SELECT min(embedding_model) FROM discovery_search_items WHERE status = 'active') < $1 OR (SELECT max(embedding_model) FROM discovery_search_items WHERE status = 'active') > $1"
   },
   "job:discovery.google-shopping-full-sync-jobs.lane-1": {
     "context": "discovery",

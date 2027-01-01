@@ -12,6 +12,7 @@ export type { DiscoveryServices } from "./support/runtime-support/services";
 
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";
+export { searchEmbeddingWaitingSql } from "./features/search/read-model/waiting-embeddings";
 export { aliasSearchContributionEnabled } from "./features/search/domain/alias-rollout";
 export {
   DISCOVERY_SEARCH_EMBEDDINGS_ENV_VAR,

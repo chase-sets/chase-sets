@@ -361,7 +361,7 @@ pub(crate) async fn page(
     if place.preview.is_some() {
         let price = place.price_amount.clone().unwrap_or_default();
         let caller = config.platform.caller(&headers, config.proto, None);
-        match caller.preview_terms(&price).await {
+        match caller.preview_terms(&price, Some(&*id)).await {
             Ok(preview) => edits.preview = Some(preview),
             Err(error) => match error.refusal() {
                 Some(message) => edits.errors.add_form(message),

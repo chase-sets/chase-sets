@@ -158,6 +158,9 @@ pub enum Stopped {
     Told(String),
     /// The caller is told that something failed here, and only the log says what.
     Failed(Failed),
+    /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
+    /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
+    Provider(Option<&'static str>, Failed),
 }
 
 impl Stopped {

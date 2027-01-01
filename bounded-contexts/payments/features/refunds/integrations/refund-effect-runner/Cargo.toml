@@ -17,7 +17,7 @@ chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounde
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-tokio = { version = "1", features = ["time"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }

@@ -2051,6 +2051,26 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return true;
   }
 
+  /**
+   * Logs why the carrier's answer to a request is not known, and returns it to be stored: what kind of
+   * error, and the provider's status and code. Its text stays out of both, since it can repeat an address.
+   */
+  function unknownCarrierAnswer(operation: PostageOperationAuthority, error: unknown) {
+    const provider = error instanceof PostageLabelProviderError ? error : null;
+    const failure = {
+      error: error instanceof Error ? error.name : "unknown",
+      httpStatus: provider?.httpStatus ?? null,
+      providerCode: provider?.providerCode ?? null,
+    };
+    console.warn("The carrier's answer to a postage request is not known.", {
+      shipmentId: operation.subject_id,
+      operationId: operation.operation_id,
+      operationKind: operation.operation_kind,
+      ...failure,
+    });
+    return { failure };
+  }
+
   /** The error of a purchase that failed before anything was bought, or null when a label may exist. */
   function unboughtPurchaseError(error: unknown) {
     return error instanceof PostageLabelProviderError && error.nothingBought ? error : null;
@@ -2204,6 +2224,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         providerShipmentId: String(request.providerShipmentId),
       });
     } catch (error) {
+      unknownCarrierAnswer(claim, error);
       await releasePostageOperationClaim(deps.db, claim);
       throw error;
     }
@@ -2312,11 +2333,14 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       ) {
         return null;
       }
+      const unknown = unknownCarrierAnswer(operation, error);
       await transitionPostageOperation(deps.db, {
         claim,
         from: "invoking",
         to: "ambiguous",
         providerInvoked: true,
+        // A purchase keeps only a label here.
+        ...(operation.operation_kind === "void-label" ? { providerResult: unknown } : {}),
         closedReason: "invocation-outcome-unknown",
       });
       return null;
@@ -3055,6 +3079,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           if (uninsured && (await giveBackUninsuredLabel(claim, "invoking", uninsured, context))) {
             throw new FulfillmentDomainError(labelUninsuredMessage);
           }
+          unknownCarrierAnswer(claim, error);
           await transitionPostageOperation(deps.db, {
             claim,
             from: "invoking",
@@ -3407,12 +3432,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         let voidedLabel: Awaited<ReturnType<PostageLabelProvider["voidLabel"]>>;
         try {
           voidedLabel = await postageLabelProvider.voidLabel(request);
-        } catch {
+        } catch (error) {
           await transitionPostageOperation(deps.db, {
             claim,
             from: "invoking",
             to: "ambiguous",
             providerInvoked: true,
+            providerResult: unknownCarrierAnswer(claim, error),
             closedReason: "invocation-outcome-unknown",
           });
           throw new FulfillmentDomainError("Postage label void outcome is ambiguous; reconciliation is required.");
