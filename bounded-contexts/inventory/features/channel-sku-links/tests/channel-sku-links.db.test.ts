@@ -531,6 +531,20 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(new Date(due.next_attempt_at).getUTCFullYear()).toBe(1926);
       expect((await readInTurn())[0]).toBe(retry);
     });
+
+    it("lets a sold-out SKU have its turn before one in stock that was tried too often", async () => {
+      await stock({ "7001001": 0, "7001002": 1, "7001003": 1 });
+      const tried = (skuId: string, attempts: number) =>
+        pools.inventory.query(
+          "UPDATE inventory_channel_sku_links SET attempts = $2, next_attempt_at = '2026-12-14T12:08:00Z' WHERE sku_id = $1",
+          [skuId, attempts],
+        );
+      await tried("7001002", channelSkuTriesBeforeHeld);
+      await tried("7001003", channelSkuTriesBeforeHeld - 1);
+      clock = Date.parse("2026-12-14T12:09:00.000Z");
+      await stock({ "7001001": 0, "7001002": 1, "7001003": 1 });
+      expect(await readInTurn()).toEqual(["7001003", "7001001", "7001002"]);
+    });
   });
 
   it("enriches each listed SKU once and again only when its row evidence changes", async () => {

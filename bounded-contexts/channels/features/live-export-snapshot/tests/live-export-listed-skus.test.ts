@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryResult, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { ParsedTcgplayerExport } from "../../tcgplayer-csv/domain/contracts";
 import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { createTcgplayerLiveExportSnapshotRuntime } from "../api/runtime";
-import type { LiveExportSkuLinkPort } from "../domain/listed-skus";
+import { listedSkus, type LiveExportSkuLinkPort } from "../domain/listed-skus";
 
 function exportPayload(rows: readonly Record<string, string>[]) {
   const csv = [
@@ -125,6 +126,27 @@ describe("links for the SKUs an export lists", () => {
     expect(noteListed.mock.calls[0]![0].listings.map(({ skuId, inStock }) => [skuId, inStock])).toEqual([
       ["7001", false],
       ["7002", true],
+    ]);
+  });
+
+  it("counts a SKU in two rows as in stock when either row has a quantity", () => {
+    const row = (sku: string, totalQuantity: number) => ({
+      externalKey: `product:${sku}`,
+      totalQuantity,
+      referenceColumns: {
+        "Product Line": "Pokemon",
+        "Set Name": "Base Set",
+        "Product Name": "Pikachu",
+        Number: "58/102",
+        Condition: "Near Mint",
+      },
+    });
+    const rows = [row("7001", 2), row("7001", 0), row("7002", 0), row("7002", 1), row("7003", 0), row("7003", 0)];
+    const skus = listedSkus({ rows } as unknown as ParsedTcgplayerExport);
+    expect(skus.map(({ skuId, inStock }) => [skuId, inStock])).toEqual([
+      ["7001", true],
+      ["7002", true],
+      ["7003", false],
     ]);
   });
 

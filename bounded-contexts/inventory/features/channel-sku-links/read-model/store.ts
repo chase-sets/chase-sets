@@ -270,16 +270,17 @@ export async function openChannelSkuLinks(
         input.now,
       ],
     );
-    // One that waits unread from an earlier export moves ahead once, with its evidence, revision and claim
-    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays.
+    // One that waits unread from an earlier export moves ahead too, with its evidence, revision and claim
+    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays. So
+    // does one tried so often that it counts as held: moved at every export, it could keep the rest waiting.
     const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
     if (inStock.length > 0)
       await db.query(
         `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
          WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
-           AND state = 'matching' AND facts IS NULL AND NOT ignored
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
            AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'`,
-        [input.accountId, inStock, input.now],
+        [input.accountId, inStock, input.now, channelSkuTriesBeforeHeld],
       );
     return result.rows.length;
   });
