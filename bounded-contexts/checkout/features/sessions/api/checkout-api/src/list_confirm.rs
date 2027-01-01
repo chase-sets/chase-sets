@@ -160,6 +160,7 @@ impl Seller<'_> {
             version: list.version,
             confirmation: &asked.id,
         };
+        self.has_read_all()?;
         let held_by_another = match self.claim(&sale).await? {
             Claim::Ours => None,
             Claim::Taken => Some(refused(OPEN, UNFINISHED)),

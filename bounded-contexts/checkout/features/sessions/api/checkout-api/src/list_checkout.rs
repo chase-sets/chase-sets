@@ -31,7 +31,7 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, read_stream,
+    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, read_stream, room,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -561,6 +561,15 @@ impl Seller<'_> {
         is_so.then_some(Some(data)).ok_or(None)
     }
 
+    /// What is read for a review, a preparation or a sale is left out where the host had no room for it. Nothing is
+    /// stored of that, so that the request can still be answered where there is room.
+    pub(crate) fn has_read_all(&self) -> Result<(), Failed> {
+        match room::ran_short() {
+            true => Err(Failed("there was no room to read a Sell List whole".into())),
+            false => Ok(()),
+        }
+    }
+
     /// Stores one event in a stream of its own, and gives what is stored there where that is not possible.
     pub(crate) async fn keep(&self, append: &[Append<'_>]) -> Result<bool, Stop> {
         let stored = {
@@ -594,6 +603,7 @@ impl Seller<'_> {
 
     /// Keeps a review once. The same one again is the one that is kept.
     async fn keep_review(&self, review: Value) -> Result<Value, Stop> {
+        self.has_read_all()?;
         let id = review["readiness"]["snapshotId"].as_str();
         let id = id.ok_or_else(unread)?.to_owned();
         let stream = self.stream(REVIEW_STREAM, &id);
@@ -622,6 +632,7 @@ impl Seller<'_> {
 
     /// `save` of `handoff-preparation.ts`, while the list is as it was read.
     async fn prepare(&self, id: &str, prepared: Value) -> Result<Value, Stop> {
+        self.has_read_all()?;
         let list = format!("{STREAM}{}", self.id);
         let stream = self.stream(PREPARATION_STREAM, id);
         let events = [event(PREPARED, &prepared)];
