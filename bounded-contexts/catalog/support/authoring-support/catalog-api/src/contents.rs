@@ -98,23 +98,31 @@ pub async fn read(
     query: &Query,
 ) -> Result<Option<Answer>, Stop> {
     let id = params.get("id");
+    Ok(Some(Answer::ok(match path {
+        TYPES | POLICIES | CONTAINER | CONTAINED => listed(db, path, id).await?,
+        AUTHORING => {
+            let given = query.decoded("containerSelectedOptions");
+            authoring(db, id, given.map(Value::from).as_ref()).await?
+        }
+        _ => return Ok(None),
+    })))
+}
+
+/// The list one of these paths has.
+pub async fn listed(db: &Pool, path: &str, id: &str) -> Result<Value, Failed> {
     let items = match path {
         TYPES => types(db).await?,
         POLICIES => policies(db).await?,
         CONTAINER => lines(db, LINES_IN, id).await?,
-        CONTAINED => lines(db, LINES_WITH, id).await?,
-        AUTHORING => {
-            let given = query.decoded("containerSelectedOptions");
-            let given = given.map(Value::from);
-            let seen = look(db, id, given_options(given.as_ref())?).await?;
-            return Ok(Some(Answer::ok(seen.snapshot())));
-        }
-        _ => return Ok(None),
+        _ => lines(db, LINES_WITH, id).await?,
     };
     let count = items.len();
-    Ok(Some(Answer::ok(
-        json!({ "items": items, "total": count, "count": count }),
-    )))
+    Ok(json!({ "items": items, "total": count, "count": count }))
+}
+
+/// What a container was last said to hold with the options that are given.
+pub async fn authoring(db: &Pool, id: &str, given: Option<&Value>) -> Result<Value, Stop> {
+    Ok(look(db, id, given_options(given)?).await?.snapshot())
 }
 
 async fn types(db: &Pool) -> Result<Vec<Value>, Failed> {

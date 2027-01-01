@@ -390,6 +390,23 @@ pub(crate) fn is_retired(text: &str) -> bool {
         .any(|word| text.contains(word))
 }
 
+/// `namesRetiredPrimaryWorkbenchRoute`: whether an address names a retired page by its path, by a
+/// parameter's name or by one that chooses a page. Any other value is something of the Catalog's.
+pub(crate) fn names_retired(href: &str) -> bool {
+    let is_retired =
+        |text: &str| is_retired(text) || text.to_ascii_lowercase().contains("god-page");
+    let Some(url) = address(href) else {
+        return true;
+    };
+    let params = Params::of(url.query());
+    is_retired(url.path())
+        || params.0.iter().any(|(name, value)| {
+            is_retired(name)
+                || matches!(name.as_str(), "section" | "source") && is_retired(value)
+                || name == "returnPath" && names_retired(value)
+        })
+}
+
 /// `normalizeCatalogPrimaryWorkbenchSection`
 pub fn section_named(name: &str) -> &'static str {
     let name = js::trim(name);
@@ -491,7 +508,7 @@ fn index(name: &str) -> Option<u32> {
 /// `sanitizeReturnPath`: the way back to a surface, written anew.
 fn way_back(path: &str) -> Option<String> {
     let path = js::trim(path);
-    if path.is_empty() || path.starts_with("//") || is_retired(path) {
+    if path.is_empty() || path.starts_with("//") || names_retired(path) {
         return None;
     }
     let url = address(path).filter(is_own)?;

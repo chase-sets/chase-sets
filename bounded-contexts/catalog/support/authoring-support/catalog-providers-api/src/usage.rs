@@ -12,6 +12,7 @@ use catalog_control_plane_readiness::{
 use catalog_scope_sync_count_quote::CountAccountSlot;
 use chase_sets_api_mounts::Failed;
 use chase_sets_catalog_api::dates;
+use chase_sets_catalog_sync_scope_planner::gates;
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time;
 use serde_json::{Value, json};
@@ -100,6 +101,22 @@ impl Account {
     }
 }
 
+impl Account {
+    /// Asks Scrydex now, for who plans what to import. It is kept with every other check, and whoever asks for
+    /// the last one is not told of it. It goes on when who asked for it has left.
+    pub async fn live(self: &Arc<Self>) -> Result<Usage, Failed> {
+        let account = Arc::clone(self);
+        let check = tokio::spawn(async move {
+            let attempted = time::iso(dates::now()).ok_or_else(ended)?;
+            let Outcome { usage, retry_after } = account.scrydex.check().await;
+            let seen = account.seen().cache.beside(attempted, usage);
+            ledger::keep(&account.db, &account.slot, &seen).await?;
+            Ok(Usage { seen, retry_after })
+        });
+        check.await.map_err(|_| ended())?
+    }
+}
+
 fn ended() -> Failed {
     Failed("a check of Scrydex's account ended without an answer".into())
 }
@@ -143,6 +160,23 @@ const LAGS: &str =
 impl Usage {
     fn code(&self) -> Option<&str> {
         self.seen.diagnostic_code.as_deref()
+    }
+
+    /// What goes with each estimate of what an import would ask Scrydex for: `getScrydexUsageReadiness`.
+    pub fn planned(&self) -> gates::Usage<'_> {
+        let says = self.seen.diagnostic.as_deref();
+        if self.seen.attempt_state == "checked" {
+            return gates::Usage {
+                check: "checked",
+                credits: says,
+                degraded: Some(LAGS),
+            };
+        }
+        gates::Usage {
+            check: "unavailable",
+            credits: (self.code() == Some("scrydex-credit-exhausted")).then_some(NO_CREDITS),
+            degraded: says,
+        }
     }
 
     /// What is told of a key that Scrydex did not take: the place of the words in the units' file.
