@@ -228,8 +228,8 @@ type Side = Readonly<{ db: PgTransactionalPool; control: PgTransactionalPool }>;
 
 /** What both runtimes count. */
 const counts = counting();
-const services = ({ db }: Side) =>
-  createCatalogServices(createProjectionAwarePool(db), { sourceObservationTelemetry: counts.telemetry });
+const services = ({ db }: Side, ports: Parameters<typeof createCatalogServices>[1] = {}) =>
+  createCatalogServices(createProjectionAwarePool(db), ports);
 
 async function leased<T>(control: PgQueryable, owner: string, work: () => Promise<T>) {
   const result = await tryRunWithRenewedLease(
@@ -245,7 +245,8 @@ async function leased<T>(control: PgQueryable, owner: string, work: () => Promis
 function incumbentRunner(side: Side) {
   const says = { last: "not due" };
   const runners = catalogModule.workerJobFactories.createCatalogProviderScopeRefreshRunners({
-    services: { catalog: services(side) },
+    // What an operator does meanwhile is not the job's, so only this one counts.
+    services: { catalog: services(side, { sourceObservationTelemetry: counts.telemetry }) },
     config: { catalogProviderScopeRefreshIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(side.control),
     logger: {
