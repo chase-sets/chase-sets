@@ -369,11 +369,14 @@ export function createInventoryDraftListingConsumer(
       } catch (error) {
         if (error instanceof InventoryDraftListingConflict) throw error;
         if (error instanceof InventoryDraftListingUnavailable) throw error;
+        // Catalog measures a product after it is published, so this can come right without the seller.
+        if (error instanceof MarketplaceListingDomainError && error.code === "shipping-measure-missing")
+          throw new InventoryDraftListingUnavailable("shipping-measure-pending");
         if (
           error instanceof MarketplaceListingDomainError &&
           (error.code === "command-rejected" ||
             error.code === "quantity-exceeds-stock" ||
-            error.code === "shipping-measure-missing")
+            error.code === "already-listed")
         )
           throw new InventoryDraftListingUnavailable("listing-rejected");
         throw new InventoryDraftListingUnavailable("unexpected-failure");
