@@ -213,7 +213,8 @@ async fn add(work: &mut Work<'_>, slab: &Listed<'_>) -> Result<Added, Stop> {
         return Ok(Added::Refused("card"));
     };
     let company = graded["gradingCompany"].as_str().ok_or_else(rows::unread)?;
-    let of = [text(&account), (&[slab.number] as _, Type::TEXT_ARRAY)];
+    let numbers = vec![slab.number];
+    let of = [text(&account), (&numbers as _, Type::TEXT_ARRAY)];
     for known in work.session().query(KNOWN, &of).await? {
         let known: String = column(&known, 0)?;
         if known.to_uppercase() == company.to_uppercase() {

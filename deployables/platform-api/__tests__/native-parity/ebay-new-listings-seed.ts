@@ -19,6 +19,13 @@ const chosen = {
   none: [],
 } as const;
 
+/** What its options come to as one text, in the order of their ids. */
+const keyOf = (options: keyof typeof chosen) =>
+  chosen[options]
+    .map(({ dimensionId, optionId }) => `${dimensionId}:${optionId}`)
+    .sort()
+    .join("|");
+
 type Card = Readonly<{
   options?: keyof typeof chosen;
   certificate?: string;
@@ -254,7 +261,7 @@ async function listed(channels: PgQueryable, marketplace: PgQueryable, account: 
     price_currency_code: currency,
     quantity_cap: 10,
     selected_options: chosen[options],
-    selected_option_key: options,
+    selected_option_key: keyOf(options),
     graded_card: certificate
       ? { gradingCompany: "PSA", grade: "10", certificationNumber: certificate, conditionDescriptors: [] }
       : null,
@@ -270,7 +277,7 @@ async function listed(channels: PgQueryable, marketplace: PgQueryable, account: 
       external_key: product,
       catalog_item_id: catalog,
       selected_options: chosen[options],
-      selected_option_key: options,
+      selected_option_key: keyOf(options),
       link_state: "linked",
       updated_at: at,
       reference_stream_version: 1,
