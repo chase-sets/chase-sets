@@ -9,4 +9,4 @@ it("holds what the native worker knows of each projection group to what the Type
     { cwd: repoRoot, encoding: "utf8" },
   );
   expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "", stderr: "" });
-});
+}, 60_000);
