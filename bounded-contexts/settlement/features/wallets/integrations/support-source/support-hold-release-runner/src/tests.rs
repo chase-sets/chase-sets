@@ -460,6 +460,58 @@ fn a_refund_debit_is_in_the_wallet() {
     }
 }
 
+/// Added money moves through a wallet as events of its own and as parts of entries. None of it ends a hold, and a
+/// refund's debit is read the same whatever it drew on.
+#[test]
+fn added_money_ends_no_hold() {
+    let source = include_str!("../../../../domain/domain.ts");
+    let wallet: std::collections::BTreeSet<&str> = source
+        .split('"')
+        .filter(|text| text.starts_with("settlement.wallet."))
+        .collect();
+    let added = wallet
+        .iter()
+        .filter(|kind| kind.contains(".prepaid-"))
+        .count();
+    assert_eq!(added, 8, "{wallet:?}");
+    for kind in wallet.into_iter().chain(["settlement.wallet.not-known.v9"]) {
+        let handled = SETTLEMENT_EVENT_TYPES.contains(&kind);
+        assert_eq!(handled, kind == LEDGER_POSTED, "{kind}");
+        // The pass steps over a type that is not handled, whatever its payload holds.
+        let planned = plan(&fact(kind, json!(["-1.00"])));
+        assert_eq!(planned.is_some(), handled, "{kind}");
+    }
+    let entry = |kind: &str, direction: &str, extra: Value| {
+        let mut entry = json!({
+            "ledgerEntryId": "led_1", "kind": kind, "direction": direction, "amount": "30.00", "orderId": "ord_1",
+            "fundsStatus": "available", "postedAt": AT,
+        });
+        let more = extra.as_object().unwrap().clone();
+        entry.as_object_mut().unwrap().extend(more);
+        steps(LEDGER_POSTED, entry)
+    };
+    let split = json!({ "prepaidPortions": [{ "fundingId": "wfp_1", "amount": "12.50" }, { "fundingId": "wfp_2", "amount": "7.50" }] });
+    for (kind, direction) in [
+        ("wallet-funding-clawback", "debit"),
+        ("platform-purchase", "debit"),
+        ("fee", "debit"),
+        ("refund", "credit"),
+        ("not-known", "debit"),
+    ] {
+        assert_eq!(entry(kind, direction, split.clone()), Ok(vec![]), "{kind}");
+    }
+    let plain = entry("refund", "debit", json!({}));
+    assert_eq!(plain.as_ref().unwrap().len(), 2);
+    for extra in [
+        split,
+        json!({ "amount": "-30.00" }),
+        json!({ "amount": null, "fundsStatus": "pending" }),
+        json!({ "spendHoldId": "wsh_1", "prepaidPortions": "-1" }),
+    ] {
+        assert_eq!(entry("refund", "debit", extra), plain);
+    }
+}
+
 #[test]
 fn an_operators_release_keeps_the_version_it_was_for() {
     assert_eq!(

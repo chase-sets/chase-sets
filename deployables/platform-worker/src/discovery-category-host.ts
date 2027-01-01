@@ -2381,10 +2381,12 @@ function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undef
     });
 }
 
+type ScheduleOptions = Parameters<typeof createNativeProjectionSchedule>[0];
+
 /** Logs what only the host's schedule knows; each group's passes and recoveries go through its pump. */
 function scheduleReports(
   logger: HostLogger,
-): Pick<Parameters<typeof createNativeProjectionSchedule>[0], "onRan" | "onRefused" | "onUnread" | "onConnection"> {
+): Pick<ScheduleOptions, "onRan" | "onRefused" | "onUnread" | "onConnection"> {
   const observers = new Map<string, NonNullable<ReturnType<typeof hostPassTimingObserver>>>();
   const contextsChanged = (type: string, failing: string, again: string, report: "warn" | "error") => {
     let known: readonly string[] = [];
@@ -2534,9 +2536,12 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any" }>;
+    schedule?: HostSchedule &
+      Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any"; wakes?: ScheduleOptions["wakes"] }>;
     /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
     trackWait?: () => (waitedMs: number) => void;
+    /** Takes how long an event took to its group's turn on that schedule. */
+    onEventToTurn?: ScheduleOptions["onEventToTurn"];
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
     telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2869,7 +2874,9 @@ export async function startDiscoveryCategoryNative(
           ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
+          wakes: schedule.wakes,
           onLooked: input.trackWait?.(),
+          onEventToTurn: input.onEventToTurn,
           ...scheduleReports(input.logger),
         });
       } else if (input.local) throw new Error("Native schedule attestation refused.");
