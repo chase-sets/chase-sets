@@ -976,8 +976,6 @@ jobs:
         suite_batch: ${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 2
 
       # The webServer's sandbox Postgres (docker-compose.dev.yml) must start
       # from its digest-pinned mirror with Docker Hub unreachable (#9230).
@@ -986,27 +984,6 @@ jobs:
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
           install: true
-
-      - name: Capture responsive evidence checkout identity
-        id: responsive-evidence-checkout
-        env:
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
-        run: |
-          set -euo pipefail
-          checkout_commit="$(git rev-parse --verify 'HEAD^{commit}')"
-          checkout_tree="$(git rev-parse --verify 'HEAD^{tree}')"
-          checkout_parents="$(git show -s --diff-merges=off --format=%P HEAD)"
-          executed_base_sha="$(printf '%s\n' "$checkout_parents" | awk '{print $1}')"
-          executed_base_tree="$(git rev-parse --verify "${executed_base_sha}^{tree}")"
-          source_head_tree="$(git rev-parse --verify "${RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA}^{tree}")"
-          {
-            echo "checkout-commit=${checkout_commit}"
-            echo "checkout-tree=${checkout_tree}"
-            echo "checkout-parents=${checkout_parents}"
-            echo "executed-base-sha=${executed_base_sha}"
-            echo "executed-base-tree=${executed_base_tree}"
-            echo "source-head-tree=${source_head_tree}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Resolve Playwright Chromium cache
         id: e2e-browser-cache
@@ -1031,9 +1008,7 @@ jobs:
           OPERATOR_EVIDENCE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
           OPERATOR_EVIDENCE_JOB_INDEX: ${{ strategy.job-index }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-        run: |
-          set -o pipefail
-          pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
+        run: pnpm run test:e2e:suite "${{ matrix.suite_batch }}"
 
       - name: Publish Playwright flake report
         if: ${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
@@ -1061,31 +1036,6 @@ jobs:
           path: |
             artifacts/hosted-operator-extension/summary.json
             artifacts/hosted-operator-extension/scan.json
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Prepare successful responsive evidence
-        id: responsive-evidence
-        env:
-          RESPONSIVE_EVIDENCE_CHECKOUT_PARENTS: ${{ steps.responsive-evidence-checkout.outputs.checkout-parents }}
-          RESPONSIVE_EVIDENCE_CHECKOUT_SHA: ${{ steps.responsive-evidence-checkout.outputs.checkout-commit }}
-          RESPONSIVE_EVIDENCE_CHECKOUT_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.checkout-tree }}
-          RESPONSIVE_EVIDENCE_EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          RESPONSIVE_EVIDENCE_EXECUTED_BASE_SHA: ${{ steps.responsive-evidence-checkout.outputs.executed-base-sha }}
-          RESPONSIVE_EVIDENCE_EXECUTED_BASE_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.executed-base-tree }}
-          RESPONSIVE_EVIDENCE_JOB_INDEX: ${{ strategy.job-index }}
-          RESPONSIVE_EVIDENCE_PRODUCER_LOG: ${{ runner.temp }}/responsive-evidence-producer.log
-          RESPONSIVE_EVIDENCE_PRODUCER_OUTCOME: ${{ steps.e2e-producer.outcome }}
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.source-head-tree }}
-        run: node ./scripts/validate-responsive-evidence-artifacts.mjs --prepare-hosted-artifact --suite-batch="${{ matrix.suite_batch }}"
-
-      - name: Upload successful responsive evidence
-        if: steps.responsive-evidence.outputs.publish == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          path: artifacts/hosted-responsive-evidence
           if-no-files-found: error
           retention-days: 14
 

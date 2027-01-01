@@ -365,7 +365,7 @@ describe("shared E2E setup regression and enforcement", () => {
     },
   );
 
-  it("preserves matrix, budgets, retries and success-only publication wiring", () => {
+  it("preserves matrix, budgets, retries and flake report wiring", () => {
     const workflow = parseYaml(headWorkflow);
     const job = workflow.jobs["e2e-tests"];
     expect(job.name).toBe("E2E Tests (${{ matrix.suite_batch }})");
@@ -375,9 +375,6 @@ describe("shared E2E setup regression and enforcement", () => {
       matrix: { suite_batch: "${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}" },
     });
     expect(job.steps.find(({ id }) => id === "e2e-producer")["continue-on-error"]).toBeUndefined();
-    expect(job.steps.find(({ name }) => name === "Upload successful responsive evidence").if).toBe(
-      "steps.responsive-evidence.outputs.publish == 'true'",
-    );
     expect(job.steps.find(({ name }) => name === "Publish Playwright flake report")).toMatchObject({
       if: "${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
       uses: "./.github/actions/publish-playwright-flake-report",
