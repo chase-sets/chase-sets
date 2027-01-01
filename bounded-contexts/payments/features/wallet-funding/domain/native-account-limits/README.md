@@ -7,11 +7,14 @@ purchase can take it: `account-limits.ts` beside this crate, with `account-limit
 1. `in_force` reads the policy `payments.wallet-funding-account-limits` as it holds now, each time it is asked.
    Without a document the defaults hold. A document that is no such policy is an error.
 2. `created` reads when an account was created: when Identity recorded its first event.
-3. `spendable_at` says when each funding can first be spent. It looks for the account's age and for when the
-   payments were started only when a funding could still wait.
+3. `spendable_at` says when each funding can first be spent. A card and a bank account have waits of their own.
+   When a payment was started, and how it pays, is read only when a funding could still wait, and the account's age
+   only when a start is known, its method waits differently for a new account and its longer wait has not passed.
+   A funding nobody knows the start of waits as long as the longer wait of a new account. Without an answer about
+   the age, the fundings that need it are left out, and the answer says why.
 
 The crate opens no connection. Whoever uses it implements `Reads`, which answers a statement with its rows as
-text. A failed read is an error here, and the caller decides what holds then.
+text. Any other failed read is an error here, and the caller decides what holds then.
 
 The login for Payments needs `SELECT` on `platform_policy_documents` and
 `payments_wallet_funding_creation_reservations`. The one for Identity needs `SELECT` on `event_store_events`.

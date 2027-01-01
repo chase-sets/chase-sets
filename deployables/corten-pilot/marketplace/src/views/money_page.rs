@@ -343,6 +343,24 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
             if let Some(funding) = &screen.funding {
                 <super::add_funds_page::FundingLimits p={p} clock={clock} standing={funding} />
             }
+            if screen.bank_payments.iter().any(|payment| payment.bank_failure.is_none()) {
+                <p>{p.add_funds_bank_processing()}</p>
+            }
+            for payment in &screen.bank_payments {
+                <p>
+                    if payment.bank_failure.is_some() {
+                        <strong>{p.add_funds_bank_failed_amount(&crate::add_funds::dollars(p, &payment.gross_amount))}</strong>
+                        " " {super::add_funds_page::bank_reason(p, payment.bank_failure.as_deref())} " "
+                    }
+                    if payment.bank_failure.is_some() && payment.status.as_deref() == Some("cancelled") && screen.may.add_funds {
+                        <a class={More} href={url::AddFunds::default()}>{p.add_funds_bank_retry()}</a>
+                    } else {
+                        <a class={More} href={url::AddedFunds { id: &payment.funding_id, place: Default::default() }}>
+                            {p.add_funds_bank_check(&crate::add_funds::dollars(p, &payment.gross_amount))}
+                        </a>
+                    }
+                </p>
+            }
             <p class={(Muted, Under)}>
                 <a class={More} href={&on_public("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
             </p>

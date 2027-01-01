@@ -502,7 +502,7 @@ export const doksProductionNativeProjectionGroups = [
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
-  // notification dispatchers, `case-delivery` and `notice-facts` work on. The host opens only what is listed.
+  // notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes` work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -544,6 +544,16 @@ export const doksStagingNativeProjectionGroups = [
   "case-delivery",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
+  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
+  "dispute-holds",
+  "dispute-orders",
+  "dispute-support",
+  "metrics-disputes",
+  "notice-disputes",
+  // The orders of accepted offers, and of the part of a batch whose sale ended early. They know no tax but zero, so a
+  // worker that has to ask a tax provider may not list them.
+  "offer-accept",
+  "offer-batch-end",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -595,7 +605,7 @@ export const doksProductionNativeJobs = [
   "channels-live-export-snapshots",
 ];
 // Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
-// five that finish what a request, a reader or a provider's message left open.
+// seven that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -614,6 +624,12 @@ export const doksStagingNativeJobs = [
   "catalog.product-measure-sweep",
   "auth.session-closure-recovery",
   "fulfillment.carrier-event-retry",
+  "ordering.refunded-order-cancellation",
+  "ordering.interrupted-order-release",
+  // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
+  "job:discovery.google-shopping-full-sync-jobs.lane-1",
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
