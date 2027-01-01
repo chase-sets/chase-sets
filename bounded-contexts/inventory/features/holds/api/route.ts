@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
+import { internalErrorResponse } from "@chase-sets/http/responses";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryApiEnv } from "../../../api";
@@ -292,11 +293,19 @@ export function inventoryCheckoutReservationRoutes(
   app.post("/", async (c) => {
     const body = await c.req.json();
     const checkoutSessionId = parseTypedIdBoundary(body.checkoutSessionId, "chk", "checkoutSessionId");
+    const line = reservationLine(body);
     const context = c.get("context");
-    const answer = await reserve(checkoutSessionId, reservationLine(body), context, async () =>
-      authority?.({ checkoutSessionId, context }),
-    );
-    return c.json(answer.body, answer.status);
+    try {
+      const answer = await reserve(checkoutSessionId, line, context, async () =>
+        authority?.({ checkoutSessionId, context }),
+      );
+      return c.json(answer.body, answer.status);
+    } catch (error) {
+      // The general error handler answers a lock or connection failure with 409, which Checkout reads as a refusal.
+      // Only a 500 makes it look up whether the hold was stored.
+      console.error("Inventory could not tell whether a checkout line is held:", error);
+      return c.json(internalErrorResponse(), 500);
+    }
   });
 
   // The same as one request per line, in order, with the checkout read once for all of them.
