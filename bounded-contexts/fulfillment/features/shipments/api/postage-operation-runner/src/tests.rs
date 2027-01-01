@@ -1399,4 +1399,40 @@ mod sql {
         assert!(longest < schedule.pass_timeout);
         assert_eq!(crate::postgres::STARTING, Duration::from_secs(10));
     }
+
+    #[test]
+    fn a_void_nobody_can_tell_the_end_of_stores_what_is_known_of_it() {
+        use chase_sets_easypost::{Error, Unclear};
+        use serde_json::{Value, json};
+        let stored = |error, status, code: Option<&str>| {
+            let code = code.map(str::to_owned);
+            let unanswered = crate::carrier::Unanswered::from(Unclear {
+                error,
+                status,
+                code,
+            });
+            (unanswered.code, unanswered.result["failure"].clone())
+        };
+        let failure = |error: &str, status: Value, code: Value| json!({ "error": error, "httpStatus": status, "providerCode": code });
+        let provider = "postage_provider_error";
+        assert_eq!(
+            stored(Error::Refused(503), Some(503), Some("DOWN")),
+            (
+                "carrier-refused-503".into(),
+                failure(provider, json!(503), json!("DOWN"))
+            )
+        );
+        assert_eq!(
+            stored(Error::Unreadable, Some(200), None),
+            (
+                "carrier-unreadable".into(),
+                failure(provider, json!(200), Value::Null)
+            )
+        );
+        let none = "carrier-unreachable";
+        assert_eq!(
+            stored(Error::Unreachable, None, None),
+            (none.into(), failure(none, Value::Null, Value::Null))
+        );
+    }
 }
