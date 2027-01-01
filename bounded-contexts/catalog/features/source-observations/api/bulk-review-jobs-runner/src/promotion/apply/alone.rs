@@ -42,9 +42,6 @@ pub trait Rows: aliases::Rows {
 
     /// The mapping contract that is stored with a version of a profile.
     async fn contract(&mut self, of: &Version) -> Result<Value, Self::Error>;
-
-    /// The pictures an Item has.
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Self::Error>;
 }
 
 /// An observation as its row has it, which may be behind its stream.
@@ -375,7 +372,8 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         unpictured(told.words.strip_prefix(&prefix).unwrap_or(&told.words))
     })?;
     if let Some(Order::Fetch { held, .. }) = &mut order {
-        *held = store.pictures(target).await?;
+        let begun = bound_pictures(&placed.session.evidence, target, placed.mode);
+        held.extend(begun.into_iter().cloned());
     }
     let rest = Box::new(Rest::Referred(placed, resolved));
     Ok(match order {
@@ -420,7 +418,8 @@ fn planned_picture<'a>(
         Got::Missing | Got::Kept => false,
         Got::Refused => set["sourcePolicy"]["sourceProviderKey"] == *provider,
     };
-    if let Some(set) = bound_picture(evidence, &session.target, mode, is_its) {
+    let begun = bound_pictures(evidence, &session.target, mode);
+    if let Some(set) = begun.into_iter().find(|set| is_its(set)) {
         return Ok(Picture::Stored(set));
     }
     match got {
@@ -454,28 +453,21 @@ fn planned_picture<'a>(
     })
 }
 
-/// `boundPicture`: the picture of a plan that was begun. A later release can call the sizes of the
+/// `boundPicture`: the pictures of plans that were begun. A later release can call the sizes of the
 /// same source something else.
-fn bound_picture<'a>(
-    evidence: &'a Evidence,
-    item: &str,
-    mode: Mode,
-    is_its: impl Fn(&Value) -> bool,
-) -> Option<&'a Value> {
+fn bound_pictures<'a>(evidence: &'a Evidence, item: &str, mode: Mode) -> Vec<&'a Value> {
     let version = evidence.item_history(item).len();
     let bindings = evidence.bindings.values().flatten();
+    let mut pictures = Vec::new();
     for execution in bindings.filter_map(|bound| bound.execution.as_ref()) {
         let events: Vec<&Written> = execution.expected().collect();
         if mode == Mode::Refresh && version >= execution.baseline + events.len() {
             continue;
         }
         let sets = events.into_iter().filter(|event| event.kind == ASSETS_SET);
-        let mut sets = sets.flat_map(|event| list(&event.payload, "productAssetSets"));
-        if let Some(set) = sets.find(|set| is_its(set)) {
-            return Some(set);
-        }
+        pictures.extend(sets.flat_map(|event| list(&event.payload, "productAssetSets")));
     }
-    None
+    pictures
 }
 
 /// The plan, what it does to the Item, the other names of both, and the word of the observation
