@@ -1,16 +1,22 @@
 use super::*;
-use crate::emails::{Step, encode_component};
+use crate::emails::{Footer, Step, encode_component};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
+/// Not the default, so that no link can be right by accident.
+const ORIGIN: &str = "https://public.example.test";
 const NOW: &str = "2026-12-21T12:00:00.000Z";
 /// Byte length and FNV-1a of each pinned incumbent source, in the order the
 /// statement test lists them.
-const PINS: [(usize, u64); 9] = [
+const PINS: [(usize, u64); 11] = [
     // projector
-    (4630, 0xe80b_b885_a316_6dfb),
+    (6247, 0x9fc7_e022_1152_26d5),
     // intents
-    (10067, 0x5f23_d7dd_cc1b_9d29),
+    (11734, 0x7b9b_f35d_b19f_a667),
+    // withholdWaitlistMail
+    (383, 0x46ce_ce28_5610_3b7f),
+    // readWaitlistMail
+    (1876, 0x67ff_6bbd_2b96_6348),
     // normalizeEmail
     (202, 0x6758_77e2_3101_a0f3),
     // stableWaitlistSignupId
@@ -41,11 +47,20 @@ fn fact(kind: &str, stream: &str, payload: Value, trace: Option<&str>) -> Fact {
     }
 }
 
+fn footer() -> Footer {
+    Footer {
+        public_origin: ORIGIN.into(),
+        link_key: "ab12".into(),
+        postal_address: "1 Example Street, Testville".into(),
+    }
+}
+
 fn signup(kind: &str, payload: Value) -> Result<Vec<Statement>, Stop> {
-    signup_emails(
-        &fact(kind, "public-presence.waitlist-signup-wls_1", payload, None),
-        NOW,
-    )
+    let row = fact(kind, "public-presence.waitlist-signup-wls_1", payload, None);
+    match recipient(&row)? {
+        Some(recipient) => signup_emails(&row, &recipient, &footer(), NOW),
+        None => Ok(vec![]),
+    }
 }
 
 fn account(payload: Value) -> Fact {
@@ -69,7 +84,7 @@ fn profile() -> Profile {
 fn founders(payload: Value, profile: &Profile) -> Result<Statement, Stop> {
     let row = account(payload);
     let invitee = invitee(&row)?.expect("an invitee");
-    founders_email(&row, &invitee, profile, NOW)
+    founders_email(&row, &invitee, profile, &footer(), NOW)
 }
 
 fn message(statement: &Statement) -> Value {
@@ -190,6 +205,7 @@ fn the_context_declares_the_group_and_the_outbox_is_the_context_pool() {
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),"#
                 ))
@@ -203,7 +219,8 @@ fn the_context_declares_the_group_and_the_outbox_is_the_context_pool() {
     for line in [
         "  const db = pool as PgQueryable;\n",
         "  const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });\n",
-        "    notificationOutbox,\n    rateLimitPolicyResolver:",
+        "    notificationOutbox,\n    notificationSendCheck: createWaitlistSendCheck(db),\n    publicOrigin,\n    rateLimitPolicyResolver:",
+        "  const publicOrigin = publicSiteOrigin();\n",
     ] {
         assert_eq!(services.matches(line).count(), 1, "{line}");
     }
@@ -228,6 +245,27 @@ fn the_statements_and_messages_are_the_incumbent_text() {
             .replace("\r\n", "\n");
     let stream_id = include_str!("../../../../../../../../contracts/event-core/stream-id.ts")
         .replace("\r\n", "\n");
+    let choices = include_str!("../../../../read-model/email-choices.ts").replace("\r\n", "\n");
+    let mail = slice(&choices, "export async function readWaitlistMail(", "\n}\n");
+    let withhold = slice(
+        &choices,
+        "export async function withholdWaitlistMail(",
+        "\n}\n",
+    );
+    assert_eq!(withhold.matches(WITHHOLD_SQL).count(), 1);
+    assert!(projector.contains(&format!(
+        "withholdWaitlistMail(db, event.id, \"{NO_SIGNUP}\")"
+    )));
+    for sql in [WITHHELD_SQL, POSTAL_ADDRESS_SQL, LINK_KEY_SQL] {
+        assert_eq!(mail.matches(sql).count(), 1);
+    }
+    for reason in [NO_POSTAL_ADDRESS, STOPPED] {
+        assert!(mail.contains(&format!("withhold(\"{reason}\")")));
+    }
+    assert!(
+        include_str!("../../../../domain/email-policy.ts")
+            .contains(&format!("policyKey: \"{EMAIL_POLICY}\","))
+    );
     let normalize = slice(&common, "export function normalizeEmail(", "\n}\n");
     let signup_id = slice(&common, "export function stableWaitlistSignupId(", "\n}\n");
     let enqueue = slice(&outbox, "    async enqueueNotification(", "\n    },");
@@ -253,6 +291,8 @@ fn the_statements_and_messages_are_the_incumbent_text() {
         [
             (projector.len(), fnv(&projector)),
             (intents.len(), fnv(&intents)),
+            (withhold.len(), fnv(withhold)),
+            (mail.len(), fnv(mail)),
             (normalize.len(), fnv(normalize)),
             (signup_id.len(), fnv(signup_id)),
             (message.len(), fnv(message)),
@@ -272,17 +312,17 @@ fn the_statements_and_messages_are_the_incumbent_text() {
 fn every_email_text_is_the_incumbents() {
     let intents = intents();
     for (step, _) in emails::NURTURE {
-        let email = emails::nurture(step, "wls_1");
+        let email = emails::nurture(step, "wls_1", &footer());
         assert!(intents.contains(&format!("subject: \"{}\"", email.subject)));
         assert!(intents.contains(&format!("templateId: \"{}\"", email.template_id)));
         for (name, value) in &email.template_data {
-            if !name.ends_with("Link") {
+            if !name.ends_with("Link") && *name != "postalAddress" {
                 assert!(intents.contains(&format!("\"{value}\"")), "{value}");
             }
         }
     }
     for missing in [&[][..], &["x"]] {
-        let email = emails::founders("wls_1", AT, "START", "END", missing);
+        let email = emails::founders("wls_1", AT, "START", "END", missing, &footer());
         assert!(intents.contains(&format!("subject: \"{}\"", email.subject)));
         assert!(intents.contains(&format!("templateId: \"{}\"", email.template_id)));
         assert!(intents.contains(&format!("\"{}\"", email.template_data[0].1)));
@@ -300,7 +340,7 @@ fn every_email_text_is_the_incumbents() {
         );
         assert!(intents.contains(&ask), "{ask}");
     }
-    let email = emails::invitation("WAVE", "wls_1");
+    let email = emails::invitation("WAVE", "wls_1", &footer());
     assert!(intents.contains(&email.subject.replace("WAVE", "${input.waveNumber}")));
     assert!(
         intents.contains(
@@ -310,6 +350,28 @@ fn every_email_text_is_the_incumbents() {
         )
     );
     assert!(intents.contains(&format!("\"{}\"", email.template_data[1].1)));
+}
+
+/// Each email ends with the way to stop it and our postal address, as the renderer needs them.
+#[test]
+fn every_email_ends_with_its_unsubscribe_link_and_our_postal_address() {
+    let mut all: Vec<_> = emails::NURTURE
+        .iter()
+        .map(|(step, _)| emails::nurture(*step, "s", &footer()))
+        .collect();
+    all.push(emails::invitation("1", "s", &footer()));
+    all.push(emails::founders("s", AT, "a", "b", &[], &footer()));
+    for email in all {
+        assert_eq!(
+            email.template_data[email.template_data.len() - 2..],
+            [
+                ("unsubscribeLink", format!("{ORIGIN}/unsubscribe?key=ab12")),
+                ("postalAddress", "1 Example Street, Testville".to_owned()),
+            ],
+            "{}",
+            email.template_id
+        );
+    }
 }
 
 #[test]
@@ -328,8 +390,8 @@ fn another_type_or_a_non_object_payload_is_not_written() {
     }
 }
 
-/// `data.email || null`: every falsy value writes nothing; any other is
-/// written as it is, untrimmed.
+/// Every falsy email writes nothing. Another is written as it is, untrimmed,
+/// and its link belongs to the normalized address; one that has none throws.
 #[test]
 fn falsy_emails_are_skipped_and_others_kept_as_they_are() {
     for email in [json!(null), json!(""), json!(0), json!(-0.0), json!(false)] {
@@ -342,18 +404,34 @@ fn falsy_emails_are_skipped_and_others_kept_as_they_are() {
         );
     }
     assert_eq!(signup(RECORDED, json!({ "signupId": {} })), Ok(vec![]));
-    for (email, written) in [
-        (json!(" a@x.test "), json!(" a@x.test ")),
-        (json!(5), json!(5)),
-        (json!(true), json!(true)),
-        (json!(["a", 1]), json!(["a", 1])),
-    ] {
-        let all = signup(ADMITTED, json!({ "email": email, "signupId": "s" })).unwrap();
-        assert_eq!(message(&all[0])["channels"][0]["to"][0]["email"], written);
-    }
+    let payload = json!({ "email": " A@x.test ", "signupId": "s" });
+    let row = fact(
+        ADMITTED,
+        "public-presence.waitlist-signup-s",
+        payload.clone(),
+        None,
+    );
+    assert_eq!(recipient(&row).unwrap().unwrap().address, "a@x.test");
+    let all = signup(ADMITTED, payload).unwrap();
+    assert_eq!(
+        message(&all[0])["channels"][0]["to"][0]["email"],
+        json!(" A@x.test ")
+    );
     for kind in [RECORDED, ADMITTED] {
+        for thrown in [
+            json!(5),
+            json!(true),
+            json!(["a", 1]),
+            json!({}),
+            json!("a b"),
+        ] {
+            assert_eq!(
+                signup(kind, json!({ "email": thrown, "signupId": "s" })),
+                Err(Stop::Poison("email"))
+            );
+        }
         assert_eq!(
-            signup(kind, json!({ "email": { "a": 1 }, "signupId": "s" })),
+            signup(kind, json!({ "email": "É@x.test", "signupId": "s" })),
             Err(Stop::Unported("email"))
         );
     }
@@ -389,7 +467,7 @@ fn a_recorded_signup_schedules_four_emails_from_its_recorded_time() {
         assert_eq!(
             message(statement)["templateData"]["referralLink"],
             json!(format!(
-                "https://chasesets.com/?ref={encoded}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content={step}"
+                "{ORIGIN}/?ref={encoded}&utm_source=referral&utm_medium=waitlist_email&utm_campaign=waitlist_nurture&utm_content={step}"
             ))
         );
     }
@@ -398,31 +476,31 @@ fn a_recorded_signup_schedules_four_emails_from_its_recorded_time() {
     assert_eq!(
         link(0, "foundersTermsLink"),
         json!(format!(
-            "https://chasesets.com/founders?{utm}&utm_content=founders_terms_welcome"
+            "{ORIGIN}/founders?{utm}&utm_content=founders_terms_welcome"
         ))
     );
     assert_eq!(
         link(0, "discordInviteLink"),
         json!(format!(
-            "https://chasesets.com/welcome?signup={encoded}&{utm}&utm_content=discord_invite_welcome"
+            "{ORIGIN}/welcome?signup={encoded}&{utm}&utm_content=discord_invite_welcome"
         ))
     );
     assert_eq!(
         link(1, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/sales-fees?{utm}&utm_content=sales_fees_fee-lock"
+            "{ORIGIN}/sales-fees?{utm}&utm_content=sales_fees_fee-lock"
         ))
     );
     assert_eq!(
         link(2, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/?{utm}&utm_content=open_offers_preview_open-offers#open-offers"
+            "{ORIGIN}/?{utm}&utm_content=open_offers_preview_open-offers#open-offers"
         ))
     );
     assert_eq!(
         link(3, "detailsLink"),
         json!(format!(
-            "https://chasesets.com/welcome?signup={encoded}&{utm}&utm_content=welcome_wave-approaching"
+            "{ORIGIN}/welcome?signup={encoded}&{utm}&utm_content=welcome_wave-approaching"
         ))
     );
 }
@@ -437,7 +515,7 @@ fn the_message_keeps_the_incumbent_member_order() {
     .unwrap();
     let statement = &all[2];
     let subject = "Open offers turn an ISO post into an order";
-    let data: Vec<String> = emails::nurture(Step::OpenOffers, "wls_1")
+    let data: Vec<String> = emails::nurture(Step::OpenOffers, "wls_1", &footer())
         .template_data
         .iter()
         .map(|(k, v)| format!("\"{k}\":\"{v}\""))
@@ -486,7 +564,7 @@ fn a_recorded_time_falls_back_throws_or_stalls() {
         assert_eq!(
             signup(
                 RECORDED,
-                json!({ "email": {}, "signupId": {}, "recordedAt": at })
+                json!({ "email": "a@x.test", "signupId": {}, "recordedAt": at })
             ),
             Err(Stop::Poison("recordedAt")),
             "{at:?}"
@@ -611,7 +689,8 @@ fn signup_ids_follow_the_incumbent() {
             "wls_1ecmohz",
         ),
     ] {
-        assert_eq!(stable_signup_id(email).as_deref(), Ok(id), "{email}");
+        let address = normalize_email(email, "email").unwrap();
+        assert_eq!(stable_signup_id(&address), id, "{email}");
     }
     for refused in [
         "a",
@@ -627,17 +706,20 @@ fn signup_ids_follow_the_incumbent() {
         "a@\u{feff}x.test",
     ] {
         assert_eq!(
-            stable_signup_id(refused),
+            normalize_email(refused, "recipientEmail"),
             Err(Stop::Poison("recipientEmail")),
             "{refused:?}"
         );
     }
     // Shape first, then the case table; an uncased or lowercase letter is kept.
     assert_eq!(
-        stable_signup_id("É@x.test"),
+        normalize_email("É@x.test", "recipientEmail"),
         Err(Stop::Unported("recipientEmail"))
     );
-    assert_eq!(stable_signup_id("É@x"), Err(Stop::Poison("recipientEmail")));
+    assert_eq!(
+        normalize_email("É@x", "recipientEmail"),
+        Err(Stop::Poison("recipientEmail"))
+    );
     assert_eq!(base36(0), "0");
     assert_eq!(base36(u32::MAX), "1z141z3");
     for email in [json!(5), json!(true), json!({}), json!([])] {
@@ -656,7 +738,7 @@ fn a_founders_window_becomes_one_email_to_the_account() {
         "foundersWindowEndsAt": "2026-09-29T00:00:00.000Z"
     });
     let statement = founders(payload.clone(), &profile()).unwrap();
-    let id = stable_signup_id("seller@example.test").unwrap();
+    let id = stable_signup_id("seller@example.test");
     let key =
         format!("public-presence:waitlist-nurture:{id}:wave-admitted:2026-07-31T23:30:00-01:00");
     assert_eq!(statement.values[0], key);
@@ -690,7 +772,7 @@ fn a_founders_window_becomes_one_email_to_the_account() {
     assert_eq!(
         data["detailsLink"],
         json!(format!(
-            "https://chasesets.com/welcome?signup={id}&{utm}&utm_content=complete_wave_profile_wave-admitted"
+            "{ORIGIN}/welcome?signup={id}&{utm}&utm_content=complete_wave_profile_wave-admitted"
         ))
     );
     assert_eq!(

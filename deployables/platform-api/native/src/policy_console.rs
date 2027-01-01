@@ -45,7 +45,7 @@ mod tests {
             assert_eq!(read, Ok(js::stringify(policy.launch)), "{}", policy.key);
             assert!(keys.insert(policy.key), "{} is named twice", policy.key);
         }
-        assert_eq!(keys.len(), 36);
+        assert_eq!(keys.len(), 37);
     }
 
     /// A read after a change waits for what the receipt names, which is what the context's own runtime names.

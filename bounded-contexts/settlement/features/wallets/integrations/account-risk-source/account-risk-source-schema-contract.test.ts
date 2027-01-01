@@ -73,6 +73,7 @@ const migrationIds = [
 // The shared bootstrap exports the migrations every context begins with and how it names a concurrent index, for the
 // export of the schema; no statement, order or boot step changes. It also drops four event indexes that no read uses,
 // in the migrations that run before Settlement's own.
+// The shared notification outbox can ask once more right before it sends a delivery; its table and indexes are unchanged.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "14c9124e2f42d587e0154b20e236cc4a2742f1accb44a30bf1c9a6198841a246",
@@ -104,7 +105,7 @@ const composedSources = {
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
   "infrastructure/event-core-postgres/schema.ts": "d3b934ec1f197f16b9ce2d2d12016b6283e25d874d46ec1bd09824d63b6ba2e0",
-  "infrastructure/notification-outbox/index.ts": "2ea55c76739c2040b55547b0a23b23d0f7de071572d61ebe518caeacb8bf778e",
+  "infrastructure/notification-outbox/index.ts": "1f9414e8cb9885fc201354294f26dc7db2392d5d5e5c0f6e27f681018a019bc4",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
     "4a517a65c40ccb3efeab77fbeb6a466d314eaede5e903cac28ee26720c54ab74",

@@ -11859,6 +11859,7 @@ export const englishTranslations = {
   "publicPresence.api.promoBar.notFound": "Promo bar message was not found.",
   "publicPresence.api.rate.limited": "Too many waitlist requests. Try again in a few minutes.",
   "publicPresence.api.request.failed": "Public presence request failed.",
+  "publicPresence.api.waitlist.emails.link.not.found": "This unsubscribe link does not work.",
   "publicPresence.api.waitlist.signup.not.found": "Waitlist signup was not found.",
   "publicPresence.appRoot.error.trustCue": "No payment, listing, account, or waitlist changes were made. You can return to the public waitlist safely.",
   "publicPresence.appRoot.goHome": "Go home",
