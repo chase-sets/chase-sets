@@ -531,12 +531,12 @@ async fn prepared<S: Store>(
     };
     // Looking for a set waits for every append in progress, and one of them may wait for a stream
     // that the bindings of the target lock.
-    let mut rests_on = Vec::new();
+    let mut guards = Vec::new();
     for author in authors {
-        rests_on.extend(material(store, author, scope, &references.target).await?);
+        guards.extend(rests_on(store, author, scope, &references.target).await?);
     }
     let mut session = acquired(store, target, &profiles).await?;
-    for (stream, version) in rests_on {
+    for (stream, version) in guards {
         session.guard(&stream, version)?;
     }
     let target = held(&session)?;
@@ -593,20 +593,30 @@ async fn provided<S: Store>(
     Ok(Ok(found?))
 }
 
-/// `guardPromotionMaterial`: the version of each stream that the choice of this record rests on. If
-/// a promotion would choose another one now, they are of that one, and it has to plan again.
+/// `readPromotionMaterial`: the record a promotion would choose now, and the version of each
+/// stream that choice rests on.
 async fn material<S: Store>(
+    store: &mut S,
+    author: &Author,
+    scope: &str,
+) -> Result<(String, HashMap<String, usize>), Failed<S>> {
+    let mut hierarchy = Hierarchy::new(store, false);
+    let facts = author.revision.facts();
+    let found = hierarchy.material(&author.version.profile, facts, scope);
+    Ok((found.await?, hierarchy.versions))
+}
+
+/// `guardPromotionMaterial`: the versions that the choice of this record rests on. If a promotion
+/// would choose another one now, they are of that one, and it has to plan again.
+async fn rests_on<S: Store>(
     store: &mut S,
     author: &Author,
     scope: &str,
     chosen: &str,
 ) -> Result<HashMap<String, usize>, Failed<S>> {
-    let mut hierarchy = Hierarchy::new(store, false);
-    let facts = author.revision.facts();
-    let found = hierarchy.material(&author.version.profile, facts, scope);
-    let found = found.await?;
+    let (found, versions) = material(store, author, scope).await?;
     must::<S>(chosen.is_empty() || found == chosen)?;
-    Ok(hierarchy.versions)
+    Ok(versions)
 }
 
 /// The Item a promotion has hold of.

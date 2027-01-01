@@ -397,7 +397,7 @@ fn another_set_at_the_second_look_ends_the_try() {
     let recorded = [recorded.latest()];
     let authors = authors_of(&mut world, unit(&rollout, "job_1"), &recorded);
     let authors = done(authors).unwrap();
-    let mut look = |chosen| done(material(&mut world, &authors[0], "", chosen));
+    let mut look = |chosen| done(rests_on(&mut world, &authors[0], "", chosen));
     assert!(!look("ref_set").unwrap().is_empty());
     assert!(look("").is_ok());
     assert_eq!(look("ref_other").unwrap_err().words, MOVED);

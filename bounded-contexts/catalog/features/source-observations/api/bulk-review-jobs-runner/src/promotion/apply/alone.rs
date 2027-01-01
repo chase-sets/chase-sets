@@ -2,7 +2,7 @@
 //! promoted one up to date: `promoteObservationIds` and `reapplyObservationIds` of
 //! `source-observation-promotion-reapply-runtime.ts`.
 use super::{
-    Failed, Fault, Session, Step, Store, Told, held, material, must, provided, reserved, stored,
+    Failed, Fault, Session, Step, Store, Told, held, must, provided, reserved, rests_on, stored,
 };
 use crate::{
     Event, Unread, observation as records,
@@ -361,7 +361,7 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
         Err(Pause::Wrote) => return Ok(Step::Next(Box::new(Rest::Placed(placed)))),
         Err(Pause::Busy) => return Ok(Step::Busy),
     };
-    let versions = material(store, &placed.author, "", &resolved.target).await?;
+    let versions = rests_on(store, &placed.author, "", &resolved.target).await?;
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
