@@ -151,7 +151,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.legacy.move_title": "Move listings to Chase Sets",
   "channels.ebay.matches.legacy.move_intro":
     "eBay keeps each listing live and moves it to the Inventory API, so Chase Sets can update its price and stock. Nothing is relisted. eBay only moves a listing that uses business policies with immediate payment and has an item location. After a move, Seller Hub can’t change that listing’s buyer requirements or upgrades such as a bold title.",
-  "channels.ebay.matches.legacy.move_limit": "You can move up to 25 listings at a time.",
+  "channels.ebay.matches.legacy.move_limit": "You can move up to 50 listings at a time.",
   "channels.ebay.matches.legacy.confirm": "I understand that moving a listing can’t be undone",
   "channels.ebay.matches.legacy.move": "Move selected listings",
   "channels.ebay.matches.legacy.unconfirmed": "Confirm that moving can’t be undone, then move the listings again.",

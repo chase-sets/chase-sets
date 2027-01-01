@@ -143,6 +143,13 @@ or an answer that cannot be read, the operation is `ambiguous`, because the labe
 been bought or voided all the same. A worker that dies in between leaves it `invoking`,
 with the same end.
 
+When the carrier turns a void down, the shipment is read once. A refund that stands there is
+the answer, and a 422 with none standing is a refusal. Anything else leaves the void
+`ambiguous`: another status, or an answer that cannot be read, is about another shipment or has
+a word for the refund that is not known here. Such a void keeps what is known of the answer
+(`failure` in `provider_result_json`), which is the status and EasyPost's code when that is one
+word, and never EasyPost's text. A later answer replaces it.
+
 A purchase that is closed because it bought nothing leaves its reason on the shipment for
 the seller, who can buy another label. The reason can be EasyPost's own words, so it is
 never logged.
@@ -153,7 +160,10 @@ later pass takes the shipment's operations until an operator restores the bindin
 
 It differs from the incumbent:
 
-- The carrier has 15 seconds to rate a label or to void one, and 30 to sell it. A label
+- Where no whole answer to a void came, `failure.error` is `carrier-unreachable`. The incumbent
+  has the name of its JavaScript error there. An answer that is cut off, is too large or names
+  an unknown mode is stored without its status.
+- The carrier has 15 seconds for each request, and 30 to sell a label. A label
   sold by a slower answer is found by a later look.
 - A pass takes at most 100 operations, and starts none after its first three seconds, or
   after ten for one that is `ambiguous`. What it did not reach is first at the next
