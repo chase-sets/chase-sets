@@ -197,14 +197,23 @@ async fn a_first_step_that_does_not_begin_one_is_told_as_it_is() {
 /// An operation that lost its claim after the first step meets this with its next one.
 #[tokio::test(start_paused = true)]
 async fn a_rebuild_under_way_is_joined() {
-    for (recovering, reply, asked) in [(true, "", 0), (false, "contended\n", 1)] {
-        let one = One::new(2, Ok(reply));
+    let ways = [(true, "", 0), (false, "contended\n", 1)];
+    let resets = [
+        (Reset::Truncate, failed(BLOCKED)),
+        (Reset::Cutover, Called::Begun),
+    ];
+    for ((recovering, reply, asked), (reset, blocked)) in ways
+        .into_iter()
+        .flat_map(|way| resets.clone().map(|reset| (way, reset)))
+    {
+        let mut one = One::new(2, Ok(reply));
+        one.group.reset = reset;
         one.recovering.set(recovering);
         let known = Known::new(rows(false, [20, 0], 1));
         let requests = Requests::new(vec![&one], &known);
         assert_eq!(requests.rebuild(0, false).await, Called::Begun);
         known.stored.replace(Some(rows(false, [40, 40], 1)));
-        assert_eq!(requests.rebuild(0, true).await, failed(BLOCKED));
+        assert_eq!(requests.rebuild(0, true).await, blocked);
         known.stored.replace(Some(rows(true, [40, 40], 0)));
         assert_eq!(requests.rebuild(0, true).await, Called::Done);
         assert_eq!(one.asked.borrow().len(), asked);
@@ -215,6 +224,15 @@ async fn a_rebuild_under_way_is_joined() {
             heads: Ok(None),
             ..Known::new(rows(false, [20, 0], 0))
         };
+        let requests = Requests::new(vec![&one], &known);
+        assert_eq!(requests.rebuild(0, false).await, Called::Held);
+
+        // Nor is one of an older build, which the host begins anew.
+        let older = Stored {
+            target_revision: Some(1),
+            ..rows(false, [20, 0], 0)
+        };
+        let known = Known::new(older);
         let requests = Requests::new(vec![&one], &known);
         assert_eq!(requests.rebuild(0, false).await, Called::Held);
     }
@@ -228,9 +246,12 @@ async fn a_first_step_that_had_no_time_for_more_than_the_reset_has_begun_one() {
         ("waiting\n", Called::Begun),
         ("failed\n", failed(STEP_FAILED)),
     ] {
-        let one = One::new(2, Ok(reply));
-        let requests = Requests::new(vec![&one], &known);
-        assert_eq!(requests.rebuild(0, false).await, called, "{reply:?}");
+        for reset in [Reset::Truncate, Reset::Cutover] {
+            let mut one = One::new(2, Ok(reply));
+            one.group.reset = reset;
+            let requests = Requests::new(vec![&one], &known);
+            assert_eq!(requests.rebuild(0, false).await, called, "{reply:?}");
+        }
     }
 }
 

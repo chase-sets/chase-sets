@@ -178,7 +178,7 @@ impl<T: Target, R: Rows> Requests<'_, T, R> {
     async fn joined(&self, i: usize) -> Called {
         let group = self.targets[i].group();
         let stored = self.rows.stored(group).await;
-        if !stored.is_ok_and(|stored| stored.rebuild(group).is_some()) {
+        if !stored.is_ok_and(|stored| stored.is_rebuilding(group)) {
             return Called::Held;
         }
         match self.read_heads(group).await {
@@ -209,7 +209,7 @@ impl<T: Target, R: Rows> Requests<'_, T, R> {
             StepReply::Contended => return self.joined(i).await,
             StepReply::Failed(cause) => {
                 let stored = self.rows.stored(group).await;
-                let begun = stored.ok().filter(|stored| stored.rebuild(group).is_some());
+                let begun = stored.ok().filter(|stored| stored.is_rebuilding(group));
                 let called = begun.map(|stored| self.goes_on(i, &stored));
                 return match (called, cause) {
                     // One that only a blocked stream holds open is refused as well.
