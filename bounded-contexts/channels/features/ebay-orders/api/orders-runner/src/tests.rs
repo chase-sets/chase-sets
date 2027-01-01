@@ -1688,6 +1688,7 @@ mod job {
     const STORE_TS: &str = include_str!("../../../read-model/store.ts");
     const ADDED_TS: &str = include_str!("../../../read-model/added-cards.ts");
     const ADDED_FROM_TS: &str = include_str!("../../../../ebay-listing-stock/read-model/store.ts");
+    const ORIGINS_TS: &str = include_str!("../../../../ebay-card-origins/read-model/store.ts");
     const SHIPPED_TS: &str = include_str!("../../../read-model/shipped.ts");
     const SHIPPING_TS: &str = include_str!("../../../read-model/shipping.ts");
     const RUNTIME_TS: &str = include_str!("../../runtime.ts");
@@ -1810,6 +1811,30 @@ mod job {
                 SOLD,
                 &KEEP.replace("$6::text::jsonb", "$6::jsonb"),
                 "prior && prior.status !== \"active\" ? prior.status : (order?.status ?? endedAs(lines));",
+            ],
+        );
+    }
+
+    #[test]
+    fn it_takes_down_what_sold_at_ebay_with_the_incumbent_statement() {
+        let origins = flat(ORIGINS_TS);
+        let (_, managed) = origins.split_once("const managedSql = `").unwrap();
+        let (managed, _) = managed.split_once("`;").unwrap();
+        let managed = managed.replace("${addedCardVariation}", ADDED);
+        found(
+            &origins.replace("${managedSql}", &managed),
+            &[
+                SOLD_THERE,
+                "if (!sales.length) return;",
+                "[bindingId, sales.map((sale) => sale.listingId), sales.map((sale) => sale.soldAt), searchLagSeconds],",
+                "const searchLagSeconds = 60 * 60;",
+            ],
+        );
+        assert_eq!(added::LAG, 3600.0);
+        found(
+            &flat(STORE_TS),
+            &[
+                "const observed = await nameSoldCards(db, job, [...found.values()]); await recordOriginSales( db, job.bindingId, observed.filter((line) => !line.cancelled), ); const counted",
             ],
         );
     }

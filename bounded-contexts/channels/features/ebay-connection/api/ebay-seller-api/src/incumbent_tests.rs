@@ -2,6 +2,7 @@
 //! nothing here depends on it, and then take the hash the failure names.
 
 use crate::{connecting, connection, labels, listings, photos, sales, setup, signing_in, stock};
+use chase_sets_channels_ebay_listing_check_runner::postgres::origins;
 
 const ROUTE: &str = include_str!("../../route.ts");
 const MATCHES: &str = include_str!("../../listing-matches.ts");
@@ -22,6 +23,7 @@ const LABEL_RULES: &str = include_str!("../../../../ebay-listing-labels/domain/l
 const LABEL_RUNS: &str = include_str!("../../../../ebay-listing-labels/read-model/store.ts");
 const STOCK: &str = include_str!("../../../../ebay-listing-stock/api/runtime.ts");
 const STOCK_RULES: &str = include_str!("../../../../ebay-listing-stock/domain/listing-stock.ts");
+const ORIGINS: &str = include_str!("../../../../ebay-card-origins/read-model/store.ts");
 const STOCK_ROWS: &str = include_str!("../../../../ebay-listing-stock/read-model/store.ts");
 const PHOTOS: &str = include_str!("../../../../ebay-listing-photos/api/runtime.ts");
 const PHOTO_RULES: &str = include_str!("../../../../ebay-listing-photos/domain/listing-photos.ts");
@@ -458,6 +460,7 @@ fn the_statements_are_the_typescripts() {
                 connecting::NAME_CREDENTIAL,
             ],
         ),
+        (ORIGINS, &[origins::TO_ADD]),
         (ACCOUNTS, &[signing_in::LOCK_ACCOUNT, signing_in::CLOSED]),
         (RENEWALS, &[connection::STOPPED]),
         (SETUP, &[&keep]),

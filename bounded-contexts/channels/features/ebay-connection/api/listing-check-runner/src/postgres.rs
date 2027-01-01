@@ -30,6 +30,7 @@ pub mod budget;
 pub(crate) mod check;
 pub mod judging;
 pub(crate) mod listings;
+pub mod origins;
 pub mod sales;
 pub mod state;
 pub mod stock;
