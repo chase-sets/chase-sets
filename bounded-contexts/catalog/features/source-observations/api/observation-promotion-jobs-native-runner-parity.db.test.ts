@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import { buildCatalogAliasCandidate, type CatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
 import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import { magicObservation } from "../tests/magic-provider-role-fixture";
@@ -801,6 +803,33 @@ it.skipIf(!config)(
             await pictured("p-again", await submit(ids, false, picturing), { hashes: true });
             answers.set(front, { ...png, body: await drawn(7) });
             await pictured("p-repainted", await submit(ids.slice(0, 1), false, picturing), { hashes: true });
+            // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
+            const received = [ids[0]!, ids.find((id) => labels.get(id) === "lorcana drawn")!];
+            const files = [front, "https://images.scrydex.com/drawn.png"].map((address) => answers.get(address)!.body!);
+            const setsOf = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT payload FROM event_store_events WHERE stream_id=$1 AND event_type LIKE '%.product-asset-sets-set' ORDER BY stream_version DESC LIMIT 1",
+                [item(itemOf(id))],
+              );
+              return (row!.payload as unknown as { productAssetSets: readonly ProductAssetSet[] }).productAssetSets;
+            };
+            const given: (readonly ProductAssetSet[])[] = [];
+            for (const [at, id] of received.entries()) {
+              const sourceHash = createHash("sha256").update(files[at]!).digest("hex");
+              const [set] = await setsOf(id);
+              expect(set!.sourceHash).not.toBe(sourceHash);
+              given.push([{ ...set!, sourceHash }]);
+              await onItem(itemOf(id), { type: "SetCatalogItemProductAssetSets", productAssetSets: given[at]! });
+            }
+            await pictured("p-received", await reapply(received, NOW, picturing), {
+              hashes: true,
+              before: () =>
+                inc.query("UPDATE catalog_items SET product_asset_sets='[]' WHERE catalog_item_id=ANY($1)", [
+                  received.map(itemOf),
+                ]),
+            });
+            expect(await Promise.all(received.map(setsOf))).toEqual(given);
             for (const [host, name, format] of [
               ["images.lorcanajson.org", "cards/en/1/041.webp", "webp"],
               ["images.scrydex.com", "lorcana/tfc-041.png", "png"],
@@ -1447,6 +1476,9 @@ const RECEIPTS: readonly string[] = [
   "p-repainted=ran 1 1 1 0 | processed 1",
   "p-repainted-says=magic drawn: promoted",
   "p-repainted-kept=0 asked, 0 kept",
+  "p-received=ran 2 2 2 0 | processed 2",
+  "p-received-says=lorcana drawn: reapplied; magic drawn: reapplied",
+  "p-received-kept=2 asked, 0 kept",
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
   "p-kinds-kept=4 asked, 21 kept",

@@ -1,10 +1,9 @@
 //! What the promotion of one observation by itself reads and keeps besides: the row of the
-//! observation, the other names it found, and the pictures of its Item.
+//! observation, and the other names it found.
 use super::{Catalog, Context, Error, Fault, Handler, ToSql, get};
 use crate::promotion::{
     aliases::{self, Alias, ITEM, Name},
     apply::alone::{self, Observation},
-    list,
     profile::Version,
     source::Revision,
 };
@@ -23,8 +22,6 @@ pub const OBSERVATION: &str = r#"SELECT observation_id, provider_key, external_k
 const CONTRACT: &str = "SELECT executable_mapping_contract_json
      FROM catalog_provider_integration_profile_versions
      WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3";
-/// `findStoredProductAssetSetBySourceHash`
-const PICTURES: &str = "SELECT product_asset_sets FROM catalog_items WHERE catalog_item_id = $1";
 
 /// `listCandidatesForObservation`: what was decided about a name counts for as long as what it
 /// rests on is the same.
@@ -287,16 +284,5 @@ impl alone::Rows for Catalog<'_, '_> {
         let rows = self.handler.rows(CONTRACT, &binds).await?;
         let contract = rows.first().map(|row| get::<Option<Value>>(row, 0));
         Ok(contract.transpose()?.flatten().unwrap_or_default())
-    }
-
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Fault> {
-        let rows = self.handler.rows(PICTURES, &[&item]).await?;
-        let sets = rows.first().map(|row| get::<Option<Value>>(row, 0));
-        let sets = serde_json::json!({ "sets": sets.transpose()?.flatten() });
-        let own = list(&sets, "sets").iter();
-        Ok(own
-            .filter(|set| set["kind"] == "product-image")
-            .cloned()
-            .collect())
     }
 }

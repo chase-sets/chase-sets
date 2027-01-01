@@ -407,6 +407,37 @@ fn a_plan_goes_on_with_its_own_picture() {
     assert_eq!(whole.streams[&stream], expected);
 }
 
+/// The pictures that the one it asks for is compared with.
+fn compared(world: &mut World, task: &Task) -> Value {
+    let made = Ok(Some(picture("b")));
+    let mut steps = 1..9;
+    let held = steps.find_map(|steps| match run_task(world, task, &[], &made, steps) {
+        Ok(Step::Picture(order, _)) => match *order {
+            Order::Fetch { held, .. } => Some(held),
+            Order::Recut { .. } => None,
+        },
+        _ => None,
+    });
+    held.expect("a picture is asked for").into()
+}
+
+#[test]
+fn a_picture_is_known_by_its_item_and_by_a_plan_that_was_begun() {
+    let mut whole = world();
+    whole.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);
+    told(run_with(&mut whole, &[], &Ok(Some(picture("a"))), 9));
+    let (stream, _) = made_of(&whole);
+    let mut begun = whole.clone();
+    // The plan of an Item that is whole adds nothing to what the Item has.
+    assert_eq!(compared(&mut whole, &REAPPLY), json!([picture("a")]));
+
+    begun.streams.get_mut(RECORD).unwrap().truncate(1);
+    begun.streams.get_mut(&stream).unwrap().truncate(3);
+    let (_, item) = made_of(&begun);
+    assert_eq!(super::list(&item.told, "productAssetSets").len(), 0);
+    assert_eq!(compared(&mut begun, &PROMOTE), json!([picture("a")]));
+}
+
 #[test]
 fn a_set_becomes_a_record() {
     let mut world = world();

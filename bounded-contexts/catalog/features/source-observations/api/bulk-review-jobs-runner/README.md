@@ -209,6 +209,11 @@ Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most. The
 fails fails the picture, once the others have ended. What they stored stays: its names come from its
 bytes, so a later attempt stores the same again.
 
+A picture that the Item has already, or that a plan which was begun gives it, is not made or uploaded
+again. What the Item has is read from its stream, as its row may be behind. Such a picture is known by
+the hash of its source, which is that of the file as it came or of its WebP copy. Only a picture of
+TCGdex is not looked for, as it is kept as it came.
+
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
 asked, also those that a host sends the worker on to, which are three at most. A card whose picture
