@@ -958,7 +958,7 @@ it.skipIf(!config)(
         };
         note("t-first", String((await sendAll()).length));
         // The deliveries of an order's two notices, in the app and by email.
-        const told = async (id: string) =>
+        const noticesOf = async (id: string) =>
           (
             await native.query<{ delivery_id: string }>(
               "SELECT delivery_id FROM notification_outbox WHERE idempotency_key=$1",
@@ -981,7 +981,7 @@ it.skipIf(!config)(
           positions.push(position);
           await first();
           await ts();
-          const notices = await told(id);
+          const notices = await noticesOf(id);
           expect(notices).toHaveLength(2);
           expect(await sendAll(), id).toEqual(notices);
           const before = await rows(native);
@@ -1011,7 +1011,7 @@ it.skipIf(!config)(
           "UPDATE event_store_events SET occurred_at=occurred_at-interval '31 days' WHERE global_position=$1",
           [positions[0]],
         );
-        const old = await told("ord_told_by_incumbent");
+        const old = await noticesOf("ord_told_by_incumbent");
         for (const db of targets)
           await db.query("DELETE FROM notification_outbox WHERE delivery_id=ANY($1::text[])", [old]);
         const others = await rows(native);
