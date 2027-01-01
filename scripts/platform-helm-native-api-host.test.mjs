@@ -270,7 +270,11 @@ describe("the platform API's native host in its pod", () => {
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
     const stock = "POST /api/inventory/checkout-reservations";
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
+    const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
+      (what) => `POST /api/catalog/source-observations/${what}`,
+    );
+    const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, stock];
+    const except = ["GET /api/marketplace/items", ...apart, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
