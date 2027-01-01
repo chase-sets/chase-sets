@@ -432,10 +432,11 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     const title = "Payout destination changed";
     const body =
       "The payout destination for your Chase Sets account changed. If this was not you, contact support before requesting a payout.";
-    const emailChannel: EmailNotificationChannel | null = params.contactEmail
+    const email = normalizeOptionalText(params.contactEmail);
+    const emailChannel: EmailNotificationChannel | null = email
       ? {
           channel: "email",
-          to: [{ email: params.contactEmail }],
+          to: [{ email }],
           subject: title,
           templateId: "settlement_payout_destination_changed",
           templateVersion: 1,

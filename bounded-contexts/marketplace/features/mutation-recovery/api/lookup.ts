@@ -29,6 +29,7 @@ export function createMarketplaceMutationLookup(eventStore: Pick<EventStore, "re
     mutationKind: MarketplaceMutationKind;
     target: MarketplaceMutationRecoveryResult["target"];
     requestHash: string;
+    listingId?: string | null;
   }): Promise<MarketplaceMutationRecoveryResult> => {
     const { mutationKind } = input;
     if (isMarketplaceListingMutationKind(mutationKind)) return listingLookup({ ...input, mutationKind });
