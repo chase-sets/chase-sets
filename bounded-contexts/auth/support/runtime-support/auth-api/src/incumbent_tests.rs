@@ -314,13 +314,13 @@ fn the_typescript_is_the_one_this_follows() {
             INVITING,
             "  const createAndSendInvitation:",
             "\n  const loadInvitation =",
-            0x83dd_42ce_2546_cbe6,
+            0xfc90_d989_850a_f369,
         ),
         (
             INVITING,
             "  const resendAndSendInvitation:",
             "\n  const getInvitation:",
-            0xf0a0_afe7_6a76_c73c,
+            0xd72e_a39a_027f_edef,
         ),
         (
             ASKING_FOR_LINK,
