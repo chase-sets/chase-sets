@@ -1478,10 +1478,7 @@ fn a_refund_of_a_whole_sale_takes_its_pending_money_first() {
         told(&partly, &refund(600)),
         ("free led_a 10.00, free led_p 4.00, post 6.00".into(), 0, 0)
     );
-    assert_eq!(
-        told(&partly, &refund(599)),
-        ("wait 5.99".into(), 0, 1)
-    );
+    assert_eq!(told(&partly, &refund(599)), ("wait 5.99".into(), 0, 1));
     let cleared = [of_sale("led_a", "sale", "10.00", "available"), part];
     assert_eq!(
         told(&cleared, &refund(600)),
