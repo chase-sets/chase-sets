@@ -320,7 +320,7 @@ describe("settlement wallet domain", () => {
         payoutId: "pyo_1" as never,
         postedAt: "2026-04-02T00:02:00.000Z",
       }),
-    ).toThrow("Available balance is too low for this ledger entry.");
+    ).toThrow("Available balance is too low for this payout.");
   });
 
   it("allows explicit chargeback recovery debits to create a negative balance", () => {
@@ -549,6 +549,56 @@ describe("settlement wallet domain", () => {
         "Spend hold id must belong to the Payment.",
       );
       expect(() => decideWallet(initialWalletState, retire)).toThrow("Wallet must be opened first.");
+    });
+
+    describe("earnings a hold reserved", () => {
+      type Entry = Extract<Parameters<typeof decideWallet>[1], { type: "PostLedgerEntry" }>;
+      const opened = walletWithAvailableCredit("50.00");
+      const held = decideWallet(opened, place).reduce(evolveWallet, opened);
+      const debit = (kind: Entry["kind"], amount: string, more: Partial<Entry> = {}): Entry => ({
+        type: "PostLedgerEntry",
+        ledgerEntryId: `led_${kind}` as never,
+        kind,
+        direction: "debit",
+        amount,
+        currencyCode: "usd",
+        fundsStatus: "available",
+        postedAt: "2026-04-02T00:03:00.000Z",
+        ...more,
+      });
+      const payoutId = "pyo_1" as never;
+
+      it.each(["payout", "fee"] as const)("are not taken by a payout's %s debit", (kind) => {
+        expect(() => decideWallet(held, debit(kind, "30.01", { payoutId }))).toThrow(
+          "Wallet balance is reserved for an in-flight checkout and is not yet payable.",
+        );
+        expect(() => decideWallet(held, debit(kind, "50.01", { payoutId }))).toThrow(
+          "Available balance is too low for this payout.",
+        );
+        const paid = decideWallet(held, debit(kind, "30.00", { payoutId })).reduce(evolveWallet, held);
+        expect(paid).toMatchObject({ availableBalanceAmount: "20.00", heldBalanceAmount: "20.00" });
+      });
+
+      it("are not taken by the fee once the payout itself took the rest", () => {
+        const paid = decideWallet(held, debit("payout", "30.00", { payoutId })).reduce(evolveWallet, held);
+        expect(() => decideWallet(paid, debit("fee", "0.01", { payoutId }))).toThrow("is not yet payable");
+      });
+
+      it("can be paid out when the hold has ended", () => {
+        const released = decideWallet(held, retire).reduce(evolveWallet, held);
+        expect(decideWallet(released, debit("payout", "50.00", { payoutId }))).toHaveLength(1);
+      });
+
+      it.each([
+        ["a refund", debit("refund", "60.00", { allowNegativeBalance: true })],
+        ["a lost dispute", debit("adjustment", "60.00", { allowNegativeBalance: true })],
+        ["an approved correction", debit("adjustment", "60.00", { allowNegativeBalance: true })],
+        ["postage", debit("platform-purchase", "60.00", { allowNegativeBalance: true })],
+        ["a correction within the balance", debit("adjustment", "40.00")],
+        ["a fee that is not a payout's", debit("fee", "40.00")],
+      ])("can still be taken by %s", (_name, command) => {
+        expect(decideWallet(held, command)[0]).toMatchObject({ type: "settlement.wallet.ledger-entry-posted" });
+      });
     });
 
     it("leaves a legacy zero placement and ordinary unknown release eventless", () => {
