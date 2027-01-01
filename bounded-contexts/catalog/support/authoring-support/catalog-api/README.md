@@ -106,9 +106,9 @@ Two other crates answer under names of their own:
 The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
 the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
-counts a batch of sets. Of source observations it includes the promotion of one, how far the promotion of a set
-is, the start of an import or of a sync, the generation of merge candidates and what an import would bring, on
-the daily page of the workbench.
+counts a batch of sets. Of source observations it includes how far the promotion of a set is, the start of an
+import or of a sync, the generation of merge candidates and what an import would bring, on the daily page of the
+workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.

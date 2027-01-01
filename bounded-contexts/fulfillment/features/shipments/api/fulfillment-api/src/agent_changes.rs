@@ -217,6 +217,7 @@ pub(crate) fn required(call: &ToolCall, name: &str) -> Result<String, Stopped> {
 fn refused(stop: Stop) -> Stopped {
     match stop {
         Stop::Told(words) => Stopped::told(words),
+        Stop::Named(words) => Stopped::Told(words),
         Stop::Overtaken => Stopped::told(OVERTAKEN),
         Stop::Relayed => Stopped::told(NO_ZONE),
         Stop::Failed(why) => why.into(),

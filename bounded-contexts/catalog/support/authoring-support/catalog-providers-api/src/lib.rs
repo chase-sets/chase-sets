@@ -5,6 +5,7 @@ pub mod agents;
 mod batch;
 mod batches;
 mod confirm;
+pub mod connections;
 mod daily;
 #[cfg(test)]
 mod incumbent_tests;
@@ -19,7 +20,7 @@ mod units;
 mod usage;
 mod workbench;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, tells_connections};
 
 /// As `PLATFORM_API_NATIVE_CONTEXTS` names these routes. They have no database of their own.
 pub const NAME: &str = "catalog-providers";

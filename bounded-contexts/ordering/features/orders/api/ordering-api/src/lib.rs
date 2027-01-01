@@ -18,8 +18,10 @@ mod postage;
 mod postage_changes;
 mod review;
 mod routes;
+mod shipping_rates;
 
 pub use routes::CONTEXT;
+pub use shipping_rates::GOVERNED as POLICIES;
 
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
 use http::StatusCode;

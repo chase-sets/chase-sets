@@ -9,6 +9,9 @@ macro_rules! observations {
 }
 const ROUTES: &str = observations!("api/route-modules/provider-options-routes.ts");
 const PAGE: &str = observations!("api/route.ts");
+const CONNECTIONS: &str = observations!("api/admin/provider-connections-read-source.ts");
+const LIMITS: &str = observations!("api/admin/admin-control-plane-read-model-slos.ts");
+const MANIFEST: &str = include_str!("../../../../context.json");
 const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
 const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
 const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
@@ -78,6 +81,30 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONNECTIONS,
+            "export function createCatalogProviderConnectionsReadSource(",
+            "",
+            0x1d1e_c8b0_16a2_4f12,
+        ),
+        (
+            OVERVIEW,
+            "export function buildCatalogProviderDetailDestination(",
+            "\n}\n",
+            0x3e99_6426_e3ce_3458,
+        ),
+        (
+            LIMITS,
+            "    key: \"provider-transport-readiness-summary\",",
+            "\n  }),\n",
+            0x8ee0_00c8_5aeb_691e,
+        ),
+        (
+            MANIFEST,
+            "          \"routeId\": \"provider-detail\",",
+            "}",
+            0x93bb_3e7a_c8ce_2932,
+        ),
         (
             PAGE,
             "  app.get(\"/integration-control-plane/overview\",",

@@ -115,6 +115,11 @@ impl Grant {
         Ok(ends.is_some_and(|ends| ends > now))
     }
 
+    /// Until when its access token lets in.
+    pub fn access_ends(&self) -> Result<i64, Failed> {
+        millis(text(&self.0, "access_expires_at")?)
+    }
+
     pub fn is_valid(&self, now: i64) -> Result<bool, Failed> {
         Ok(column(&self.0, "revoked_at")?.is_null() && self.lasts("expires_at", now)?)
     }
@@ -136,15 +141,23 @@ pub async fn by_id(db: &mut Session, id: &str) -> Result<Option<Grant>, Failed> 
     one(db, BY_ID, id).await
 }
 
-/// `resolveTokenToRevoke`: the grant an access token may end, though the token itself may have expired. It lets
-/// nobody read or send anything.
-pub async fn to_end(auth: &Pool, token: &str) -> Result<Option<Grant>, Failed> {
+/// `readTokenGrant`: the grant an access token is of, if that has not ended. Of use as `resolveTokenToRevoke`: the
+/// token itself may have expired, so this lets nobody read or send anything.
+pub async fn to_end(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
     if !token.starts_with("cc_at_") {
         return Ok(None);
     }
-    let grant = one(&mut auth.session().await?, BY_ACCESS, &hashed(token)).await?;
+    let grant = one(auth, BY_ACCESS, &hashed(token)).await?;
     match grant {
         Some(grant) if grant.is_valid(now_ms()?)? => Ok(Some(grant)),
+        _ => Ok(None),
+    }
+}
+
+/// `resolveToken`: the grant an access token stands for now.
+pub async fn by_access(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
+    match to_end(auth, token).await? {
+        Some(grant) if grant.lasts("access_expires_at", now_ms()?)? => Ok(Some(grant)),
         _ => Ok(None),
     }
 }
