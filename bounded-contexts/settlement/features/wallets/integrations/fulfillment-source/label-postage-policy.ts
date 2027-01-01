@@ -73,8 +73,8 @@ export async function readMarketplaceLabelPostageActivation(
 }
 
 /**
- * The phase-2 worker is the sole caller. The database authors the immutable
- * instant, and racing workers converge by the singleton key without updating it.
+ * The bootstrap Job and a starting worker call this. The database authors the immutable
+ * instant, and whoever comes later converges by the singleton key without updating it.
  */
 export async function activateMarketplaceLabelPostage(db: PgQueryable): Promise<MarketplaceLabelPostageActivation> {
   await db.query(
