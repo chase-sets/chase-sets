@@ -5,6 +5,8 @@ import { paymentDisputeAnswer } from "./payment-dispute-read";
 const dispute = (lifecycleState: PaymentDispute["lifecycleState"], day: number): PaymentDispute => ({
   providerDisputeId: `dp_${lifecycleState}_${day}`,
   lifecycleState,
+  isInquiry: false,
+  beganAsInquiry: false,
   amount: "10.00",
   reportedAt: `2026-12-0${day}T00:00:00.000Z`,
 });

@@ -46,9 +46,9 @@ pub async fn orders(db: &Pool, query: &Query, account: &str) -> Result<Answer, S
 }
 
 /// `previewCheckoutFulfillment`
-pub async fn preview(from: &Sources, body: &Value, buyer: &str) -> Result<Answer, Stop> {
+pub async fn preview(from: &Sources, body: &Value, buyer: &str) -> Result<Value, Stop> {
     let asked = Asked::read(body, false)?;
     let basis = Basis::read(from, asked, buyer).await?;
     let (_, preview) = basis.work(Basis::preview).await?;
-    Ok(Answer::ok(preview))
+    Ok(preview)
 }

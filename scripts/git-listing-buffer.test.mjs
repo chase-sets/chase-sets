@@ -11,6 +11,7 @@ const self = "scripts/git-listing-buffer.test.mjs";
 // Files that name a listing command without stating a limit where the rule looks for one.
 const exceptions = {
   "scripts/check-structure/db-duration-baseline.test.mjs": "answers for Git with a stand-in",
+  "scripts/lib/repository-read-guard.mjs": "recognizes the command in a test's own call, and lists nothing",
   "scripts/typecheck-scope.mjs": "lists one path, with options declared above the call",
 };
 

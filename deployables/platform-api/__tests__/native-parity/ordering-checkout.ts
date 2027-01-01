@@ -33,7 +33,7 @@ const few = "Not enough active supply is available for Card counted.";
 const noText = { toString: 1 };
 
 /** A line for one listing, and one for whatever is best. */
-const locked = (thing: Thing, quantity = 1, n = 1, more: Line = {}): Line => ({
+export const locked = (thing: Thing, quantity = 1, n = 1, more: Line = {}): Line => ({
   cartLineId: `cli_${thing}_${n}`,
   listingId: offer(thing, n),
   lockedListingId: offer(thing, n),
@@ -42,7 +42,7 @@ const locked = (thing: Thing, quantity = 1, n = 1, more: Line = {}): Line => ({
   quantity,
   ...more,
 });
-const open = (thing: Thing, quantity = 1, more: Line = {}): Line => ({
+export const open = (thing: Thing, quantity = 1, more: Line = {}): Line => ({
   cartLineId: `cli_${thing}`,
   listingId: null,
   fulfillmentMode: "optimize",

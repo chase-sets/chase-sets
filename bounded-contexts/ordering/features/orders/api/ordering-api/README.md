@@ -41,6 +41,12 @@ Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
 
+What an agent that shops reads of one order, `GET /ucp/v1/orders/{id}`, is made in `agents.rs`. The host has that
+route and knows which agent asks
+([What agents that shop read](../../../../../../deployables/platform-api/native/README.md#what-agents-that-shop-read)).
+The same file gives Checkout's answer to an agent the orders of a checkout and what it would come to now. The latter is
+the preview that `/account/purchases/checkout/preview` answers with.
+
 ## Who may do what
 
 1. The reads of purchases and sales need `orders.view` and tell only what the session's account bought or
@@ -57,6 +63,10 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    refused a listing that limits what an account buys in a day or in all.
 7. Only the account a checkout was started for in Checkout can confirm it. One that Checkout does not know is
    the first buyer's who does.
+8. An agent is told an order with `orders.view`: as a purchase where its account bought it, and otherwise as a
+   sale. What the sale earns and which stock it came from is told of a sale only. A guest is told nothing there. The
+   photos, the refunds and the support cases of an order are not in that answer. The TypeScript reads them all the
+   same, so an order whose photos nobody can read is an error there and is told here.
 
 ## What a checkout becomes
 

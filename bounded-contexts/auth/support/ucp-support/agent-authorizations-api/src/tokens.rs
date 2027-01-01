@@ -1,13 +1,13 @@
-//! `POST /token` for an agent that has a refresh token (`refreshAccessToken`). One with a code is the
-//! TypeScript API's to answer, because it ends the grant it makes where the person first proved who they
-//! are meanwhile.
+//! `POST /token`: who counts it, and new tokens for a refresh token (`refreshAccessToken`). codes.rs has
+//! those for a code.
 
 use crate::{
     AgentAuthorizations, Fields,
     clients::{BY_CODE, BY_REFRESH, text},
-    form,
+    codes, form,
     grants::{self, column, now_ms},
     hashed, opaque, refused,
+    revocation::is_activated,
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, rows};
 use chase_sets_event_store::{Param, Session, Type, column as at, room};
@@ -141,14 +141,16 @@ pub async fn token(of: &AgentAuthorizations, call: Call) -> Result<Answer, Faile
         Err(unread) => return Ok(unread),
     };
     let asked = text(&sent, "grant_type");
-    if asked == Some(BY_CODE) {
-        // The TypeScript API counts it, where this host counts too.
+    if asked == Some(BY_CODE) && !is_activated(&mut of.identity.session().await?).await? {
+        // The grant it makes may have to end again, which is the TypeScript API's until ends are recorded.
+        // It counts the request, where this host counts too.
         return Ok(Answer::relayed());
     }
     if let Some(refused) = of.limits.token.refuses(&of.auth, &whom).await? {
         return Ok(refused);
     }
     match asked {
+        Some(BY_CODE) => return codes::exchange(of, &sent).await,
         Some(BY_REFRESH) => {}
         _ => {
             return invalid(
@@ -184,7 +186,18 @@ pub async fn token(of: &AgentAuthorizations, call: Call) -> Result<Answer, Faile
             "No supported scopes remain. Reconnect the agent.",
         );
     }
-    let Parsed::Ms(ends) = time::parse(column(&grant, "access_token_expires_at")?) else {
+    given(&grant, now, &access, &refresh, &scopes)
+}
+
+/// What the platform is told of its new tokens, once.
+pub fn given(
+    grant: &Fields,
+    now: i64,
+    access: &str,
+    refresh: &str,
+    scopes: &[&str],
+) -> Result<Answer, Failed> {
+    let Parsed::Ms(ends) = time::parse(column(grant, "access_token_expires_at")?) else {
         return Err(rows::unread());
     };
     Ok(Answer::ok(json!({
