@@ -76,7 +76,7 @@ impl Changes {
     async fn make(&self, call: &ToolCall) -> Result<Value, Stopped> {
         let caller = call.caller.as_ref();
         let caller = caller.ok_or_else(|| Failed("a change that nobody makes".into()))?;
-        let context = &acting_for(caller, call.trace.clone());
+        let context = &acting_for(caller, None);
         match call.tool.name {
             SAVE_PREFERENCES => self.preferences(call, context).await,
             TAKE_IN => self.take_in(call, context).await,

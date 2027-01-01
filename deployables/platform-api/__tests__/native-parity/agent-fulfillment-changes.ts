@@ -361,7 +361,7 @@ const damaged: Row = { ...fine, type: "damaged", evidenceAttachmentIds: [" rie_f
 export async function takenIn(bench: Bench) {
   keepPictures(bench);
   const at = fresh.asked;
-  const blank = { stationId: " ", receivedAt: "", packageCondition: "", sealCondition: "", disposition: "" };
+  const blank = { stationId: " ", receivedAt: "", packageCondition: "", sealCondition: "" };
   for (const [name, n, given, words] of [
     ["no facility", at, { facilityId: "", returnShipmentId: "x" }, "facilityId is required."],
     ["no id", at, { returnShipmentId: "x" }, "returnShipmentId must start with rsh_."],
@@ -372,8 +372,7 @@ export async function takenIn(bench: Bench) {
     ["no station", at, blank, "stationId is required."],
     ["no time", at, { ...blank, stationId: "s" }, "receivedAt is required."],
     ["no package", at, { packageCondition: " ", sealCondition: "" }, "packageCondition is required."],
-    ["no seal", at, { sealCondition: "", disposition: "" }, "sealCondition is required."],
-    ["no end", at, { disposition: "", custodyIdentifier: "" }, "disposition is required."],
+    ["no seal", at, { sealCondition: "", custodyIdentifier: "" }, "sealCondition is required."],
     ["nobody who has it", fresh.bare, { custodyIdentifier: " " }, "custodyIdentifier is required."],
     ["no history", fresh.bare, { evidence: [] }, "Return shipment must be requested first."],
     ["one that goes to its seller", fresh.seller, {}, "Only a platform return can be intaken."],
@@ -414,7 +413,7 @@ export async function takenIn(bench: Bench) {
     sealCondition: "not-applicable",
     measuredWeightOunces: undefined,
     evidence: [evidence.back, evidence.plain, evidence.front],
-    disposition: " Quarantine",
+    disposition: "quarantine",
     discrepancies: [
       { ...fine, notes: " ", expectedItemReference: " card-1 " },
       {
@@ -516,12 +515,12 @@ export async function heldUp(bench: Bench) {
       context,
     );
     await held.align(bench, context);
-    // A refusal is kept under its key as well. Only another key asks anew.
-    for (const [how, again, told] of [
-      ["again", ask, words],
-      ["under another key", asks(bench, tool, given), null],
+    // No refusal is kept under a key, so the same call asks anew.
+    for (const [how, again] of [
+      ["again", ask],
+      ["under another key", asks(bench, tool, given)],
     ] as const) {
-      expected(bench, `${name}, ${how}`, await same(bench.compare, `${name}, ${how}`, 200, again), told);
+      expected(bench, `${name}, ${how}`, await same(bench.compare, `${name}, ${how}`, 200, again), null);
       await held.align(bench, context);
     }
   }

@@ -246,7 +246,7 @@ impl Shipping {
         let account = call.own_account()?;
         let shipment = call.id("shipmentId", "shp")?;
         let request = Request::read(call)?;
-        let context = acting_for(caller, call.trace.clone());
+        let context = acting_for(caller, None);
         let step = Step {
             shipping: self,
             context: &context,

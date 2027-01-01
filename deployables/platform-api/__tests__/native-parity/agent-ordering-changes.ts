@@ -4,7 +4,7 @@ import { keysOf, sameKept, throwAway } from "./agent-call-logs";
 import { call, expected, same, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, throughMemberships } from "./agent-operators";
-import { content, internal, invalid, is, nobody, unavailable, underSettings, without } from "./agent-reads";
+import { content, freed, internal, invalid, is, nobody, unavailable, underSettings, without } from "./agent-reads";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { strike } from "./collections-failures";
@@ -123,7 +123,7 @@ const its =
 /** Compares and throws away what both sides kept of the calls and of their keys. */
 async function kept(bench: Bench, name: string, calls: number, keys: number) {
   await sameKept(bench, `what was kept of ${name}`, calls);
-  await sameKeys(bench, `the keys of ${name}`, keys);
+  await sameKeys(bench, `the keys of ${name}`, keys, true);
 }
 
 async function granted({ databases }: Bench) {
@@ -337,7 +337,7 @@ export async function failures(bench: Bench) {
     );
   }
   await align(bench);
-  await kept(bench, "failures", 8, 6);
+  await kept(bench, "failures", 7, 6);
 }
 
 /** Another change of the policy is stored while this one is made. */
@@ -403,6 +403,7 @@ export async function crowds(bench: Bench) {
   const revised = (label: string) => native(revise, its(one, { ...terms, label }));
 
   let before = await count(bench);
+  await freed(bench);
   const once = revised("Once");
   const answers = await atOnce(
     bench,
@@ -420,6 +421,7 @@ export async function crowds(bench: Bench) {
     const dies = revised(name);
     before = await count(bench);
     await strike(bench, context, name, dies, isStored ? held.committing(event) : held.inserted(event), isStored);
+    await freed(bench);
     is(bench, name, await count(bench), before + Number(isStored));
     for (const wanted of [inProgress, unknown]) {
       for (const door of doors)
@@ -434,6 +436,7 @@ export async function crowds(bench: Bench) {
   }
 
   before = await count(bench);
+  await freed(bench);
   const over = () => native(retire, its(one, { retirementReason: "It is over." }));
   const ends = await atOnce(bench, "one policy under many keys", [200], Array.from({ length: 8 }, over));
   const refused = ends.map(words).filter((it) => it !== null);

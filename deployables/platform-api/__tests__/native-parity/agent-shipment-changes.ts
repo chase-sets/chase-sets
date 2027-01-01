@@ -2,7 +2,18 @@ import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-c
 import { sameKept, throwAway } from "./agent-call-logs";
 import { expected, same, say, wrong } from "./agent-calls";
 import * as agents from "./agent-reads";
-import { content, internal, invalid, is, nobody, statusOf, underSettings, without, type Row } from "./agent-reads";
+import {
+  content,
+  freed,
+  internal,
+  invalid,
+  is,
+  nobody,
+  statusOf,
+  underSettings,
+  without,
+  type Row,
+} from "./agent-reads";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Caught } from "./collections-failures";
@@ -72,6 +83,11 @@ function ask(
   };
   return say("tools/call", { name: tool, arguments: args }, fixture.callers[caller].headers);
 }
+
+/** What the carrier here calls the first parcel of a shipment. */
+const trackingOf = (n: number) => `9400${n}_1`;
+/** What is told of a label that was asked for and not sold. */
+const ended = "The carrier sold no label for this purchase. Start a new one.";
 
 let asked = 0;
 /**
@@ -327,7 +343,7 @@ export async function steps(bench: Bench) {
   await follows(bench, n, "awaiting-label");
   await tells(bench, "the second step, again", ask(bench, advance, n, second), packs, false);
   const third = { idempotencyKey: next(), serviceLevel: " usps_priority ", package: size };
-  const buys = { ...its, action: "buy-label", status: "label-attached", trackingIdentifier: `9400${n}` };
+  const buys = { ...its, action: "buy-label", status: "label-attached", trackingIdentifier: trackingOf(n) };
   await tells(bench, "the third step", ask(bench, advance, n, third), buys, true);
   askedFor(bench, "the third step", all);
   await tells(bench, "the third step, again", ask(bench, advance, n, third), buys, false);
@@ -409,12 +425,13 @@ export async function labels(bench: Bench) {
     nowhere: (n: number) => shop(n, { street1: " " }),
   } as const;
   type Asks = Readonly<{ sender?: keyof typeof places; recipient?: keyof typeof places; more?: Row }>;
-  for (const [name, { sender, recipient, more }, isSold] of [
+  type Case = readonly [name: string, asks: Asks, isSold: boolean, later?: string];
+  for (const [name, { sender, recipient, more }, isSold, later] of [
     ["another service", { more: { serviceLevel: "Priority" } }, true],
-    ["a service nobody has", { more: { serviceLevel: "Overnight" } }, false],
+    ["a service nobody has", { more: { serviceLevel: "Overnight" } }, false, ended],
     ["its own size", { more: { package: size } }, true],
-    ["no weight", { more: { package: { ...size, weightOunces: 0 } } }, false],
-    ["a size below none", { more: { package: { ...size, lengthInches: -7 } } }, false],
+    ["no weight", { more: { package: { ...size, weightOunces: 0 } } }, false, ended],
+    ["a size below none", { more: { package: { ...size, lengthInches: -7 } } }, false, ended],
     ["another sender", { sender: "from", more: { overrideReason } }, true],
     ["another sender without a reason", { sender: "from" }, false],
     ["another sender with a reason of spaces", { sender: "from", more: { overrideReason: " " } }, false],
@@ -422,7 +439,7 @@ export async function labels(bench: Bench) {
     ["a recipient by the old names", { recipient: "old", more: { overrideReason } }, true],
     ["a recipient without a street", { recipient: "nowhere", more: { overrideReason } }, false],
     ["both and a size", { sender: "from", recipient: "to", more: { overrideReason, package: size } }, true],
-  ] as const satisfies readonly (readonly [string, Asks, boolean])[] as readonly (readonly [string, Asks, boolean])[])
+  ] as const satisfies readonly Case[] as readonly Case[])
     for (const tool of [buy, advance] as const) {
       const n = await shipment(bench, "awaiting-label");
       const what = ask(bench, tool, n, {
@@ -434,7 +451,13 @@ export async function labels(bench: Bench) {
       const answers = await tells(bench, how, what, null);
       bench.compare.note(how, (wrong(answers) === null) === isSold ? null : `says ${wrong(answers)}`);
       askedFor(bench, how);
-      await tells(bench, `${how}, again`, what, wrong(answers) ?? { trackingIdentifier: `9400${n}` }, false);
+      await tells(
+        bench,
+        `${how}, again`,
+        what,
+        later ?? wrong(answers) ?? { trackingIdentifier: trackingOf(n) },
+        false,
+      );
       askedFor(bench, `${how}, again`, []);
     }
   for (const [name, status, tool, script] of [
@@ -487,7 +510,7 @@ async function bothWays(bench: Bench) {
     const idempotencyKey = next();
     const given = { idempotencyKey, sender, package: size, overrideReason: " It moved " };
     const body = { ...Object.fromEntries(from), ...sizes, overrideReason: "It moved" };
-    const label = { trackingIdentifier: `9400${n}` };
+    const label = { trackingIdentifier: trackingOf(n) };
     const routed = async (name: string) => {
       await bench.compare.same(name, 200, step(bench, n, "label/purchase", idempotencyKey, body));
       await align(bench);
@@ -612,16 +635,19 @@ export async function deaths(bench: Bench) {
   ] as const satisfies readonly (readonly [string, Caught, boolean])[]) {
     const what = ask(bench, advance, await shipment(bench, "awaiting-package"));
     await dies(bench, [name, write, isStored], what, 200);
+    await freed(bench);
     await tells(bench, `the next step after a death at ${name}`, what, start, !isStored);
     await tells(bench, `the next step after a death at ${name}, again`, what, start, false);
   }
   // Here the step was chosen and not yet done.
   const at = ask(bench, advance, await shipment(bench, "awaiting-package"));
   await dies(bench, ["the commit of the choice", held.committing(chosen), true], at, 200);
+  await freed(bench);
   await tells(bench, "the next step after a death at the commit of the choice", at, start, true);
   await tells(bench, "the next step after a death at the commit of the choice, again", at, start, false);
   const what = ask(bench, advance, await shipment(bench, "awaiting-package"));
   await leaves(bench, held.inserted(receipt), what, 3);
+  await freed(bench);
   await align(bench);
   await tells(bench, "the next step of a caller who left", what, start, false);
   await throwAway(bench);
@@ -660,6 +686,7 @@ export async function crowds(bench: Bench) {
         const n = await shipment(bench, status);
         const what = ask(bench, advance, n);
         const asks = Array.from({ length: crowded }, () => (isOne ? what : ask(bench, advance, n)));
+        await freed(bench);
         const answers = await atOnce(bench, name, [200], asks);
         const isDone = answers.some(({ text }) => !isRefused(text));
         compare.note(name, isDone ? null : answers.map(({ text }) => text).join(" | "));
@@ -668,6 +695,7 @@ export async function crowds(bench: Bench) {
         compare.note(name, rows[0]!.count === "1" ? null : `${rows[0]!.count} steps`);
         const sales = carriers!.native.asked().filter((one) => one.act === act).length;
         compare.note(name, act === null || sales === 1 ? null : `${sales} labels`);
+        await freed(bench);
         for (const door of isOne ? doors : []) {
           const { text } = await compare.alone(`${name}, after all`, "native", what, door);
           compare.note(`${name}, after all`, isRefused(text) ? text : null);

@@ -4,7 +4,18 @@ import { keysOf, sameKept, throwAway } from "./agent-call-logs";
 import { expected, same, say, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, throughMemberships } from "./agent-operators";
-import { content, internal, invalid, is, nobody, statusOf, unavailable, underSettings, without } from "./agent-reads";
+import {
+  content,
+  freed,
+  internal,
+  invalid,
+  is,
+  nobody,
+  statusOf,
+  unavailable,
+  underSettings,
+  without,
+} from "./agent-reads";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { strike } from "./collections-failures";
@@ -774,6 +785,7 @@ export async function crowds(bench: Bench) {
   const words = (answer: Answer) => wrong({ native: answer, typescript: answer });
 
   let before = await events(bench);
+  await freed(bench);
   const takes = () => asks(bench, accept, { offerId: theirs, listingId: there, feeQuoteFingerprint }, seller)("native");
   await atOnce(bench, "one offer under many keys", [200], strikes.times(takes));
   is(bench, "the events of one offer", await events(bench), before + 5);
@@ -782,6 +794,7 @@ export async function crowds(bench: Bench) {
     asks(bench, reprice, { listingId: there, priceAmount, priceCurrencyCode: "USD" }, seller)("native");
   before = await events(bench);
   const one = costs("24.00");
+  await freed(bench);
   const once = await atOnce(
     bench,
     "one key many times",
@@ -798,6 +811,7 @@ export async function crowds(bench: Bench) {
     const dies = costs(isStored ? "23.00" : "22.00");
     before = await events(bench);
     await strike(bench, context, name, dies, isStored ? committing(event) : inserted(event), isStored);
+    await freed(bench);
     is(bench, name, await events(bench), before + Number(isStored));
     for (const wanted of [inProgress, unknown]) {
       for (const door of doors)

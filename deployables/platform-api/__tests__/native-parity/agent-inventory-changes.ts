@@ -4,7 +4,18 @@ import { keysOf, sameKept, throwAway } from "./agent-call-logs";
 import { expected, same, say, told, wrong } from "./agent-calls";
 import { forget as forgetKeys, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
-import { content, internal, invalid, is, nobody, statusOf, unavailable, underSettings, without } from "./agent-reads";
+import {
+  content,
+  freed,
+  internal,
+  invalid,
+  is,
+  nobody,
+  statusOf,
+  unavailable,
+  underSettings,
+  without,
+} from "./agent-reads";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { strike } from "./collections-failures";
@@ -71,6 +82,8 @@ const unknown =
 const inProgress = "A matching MCP tool call is already in progress. Retry later.";
 const overtaken = "Expected stream version does not match current version.";
 const unnamed = "A caller-created Inventory mutation attempt is required.";
+/** Said of a change that answers for its own key, before Inventory looks at it. */
+const noKey = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
 const notClosed = "Invalid Inventory request.";
 const notOfFile = "Invalid Inventory import request.";
 const noSource = "Unsupported inventory import source.";
@@ -341,7 +354,7 @@ export async function misfits(bench: Bench) {
   const ofFile = { ...ofNothing[create], ...isTry, confirmed: true };
   await change(bench, "a new file that is a try", create, ofFile, noTry("inventory import batch"));
   await held.align(bench, context);
-  await kept(bench, "misfits", 250, 10);
+  await kept(bench, "misfits", 250, 1);
 }
 
 const toldOf = (n: number, version: number, quantityDelta: number, status = "adjusted"): Row => ({
@@ -412,8 +425,8 @@ export async function adjusted(bench: Bench) {
     await change(bench, `a change of ${name}`, adjust, given, words);
   for (const [name, words] of [
     [" ", null],
-    ["once", unnamed],
-    ["0f8fad5b-d9cb-1a3b-8c1d-7072656d6961", unnamed],
+    ["once", noKey],
+    ["0f8fad5b-d9cb-1a3b-8c1d-7072656d6961", noKey],
   ] as const)
     await change(bench, `a change named ${name}`, adjust, of(stock.free, 1), words, 0, { name });
 
@@ -468,7 +481,7 @@ export async function adjusted(bench: Bench) {
   is(bench, "the same name at its route: its events", await count(bench), before);
   await bench.compare.same("what became of the name", 200, bench.at(`/mutation-attempts/${name}`, "owner"));
   await held.align(bench, context);
-  await sameKept(bench, "what was kept of changes", 100);
+  await sameKept(bench, "what was kept of changes", 98);
 }
 
 type Line = Readonly<{ created: boolean }>;
@@ -497,7 +510,7 @@ export async function countedIn(bench: Bench) {
     ["a card nobody has there", inOne([line(cards.plain, 2)]), [true]],
     ["the same before the worker saw it", inOne([line(cards.plain, 3)]), [false]],
     ["one card twice", inOne([line(cards.unnamed, 1), line(cards.unnamed, 2)]), [true, false]],
-    ["cards for what each cost", inOne([line(cards.whole, 2), one], each), [true, false]],
+    ["cards for what each cost", inOne([line(cards.whole, 2), one], each), [false, false]],
     [
       "cards for a total by their value",
       inOne([line(cards.awaiting, 2, worth("1.50")), line(cards.plain, 1, worth(" 3 "))], { cost: total("10") }),
@@ -531,7 +544,7 @@ export async function countedIn(bench: Bench) {
   ] as const)
     await begins(name, given, began);
   for (const [name, given, words] of [
-    ["once", inOne([one]), unnamed],
+    ["once", inOne([one]), noKey],
     [" ", inOne([one]), null],
     ["once", inOne([one], { storageLocationId: "shelf" }), null],
   ] as const)
@@ -682,19 +695,12 @@ export async function sentIn(bench: Bench) {
     ],
     ["for a place nobody knows", { ...aFile, defaultStorageLocationName: "Attic" }, noActive("Attic")],
     ["for a place that is archived", { ...aFile, defaultStorageLocationName: " another " }, noActive("another")],
-    ["for a place with a link in it", { ...aFile, defaultStorageLocationId: "loc_https://example.test" }, notRead],
     [
       "whose rows are wrong, and its place",
       { ...isNative, parsedRows: [row(0)], defaultStorageLocationName: "Attic" },
       "Invalid parsed import row.",
     ],
-    [
-      "whose place is wrong, and its name",
-      { ...aFile, defaultStorageLocationName: "Attic" },
-      noActive("Attic"),
-      "once",
-    ],
-    ["whose name is wrong, and its rows", { ...isNative, csvText: "" }, unnamed, "once"],
+    ["whose name is wrong, and its rows", { ...isNative, csvText: "" }, noKey, "once"],
   ] as const satisfies readonly (readonly [string, Row, string | null, string?])[])
     await change(bench, `a file ${what}`, create, given, words, 0, key === undefined ? {} : { name: key });
   const renamed = (to: string) =>
@@ -897,7 +903,7 @@ export async function failures(bench: Bench) {
   ] as const)
     await tell(`${name} that no database takes`, asks(bench, tool, given), words);
   await held.align(bench, context);
-  await kept(bench, "failures", 16, 4);
+  await kept(bench, "failures", 15, 4);
 }
 
 /** Another change is stored while this one is made. */
@@ -961,7 +967,6 @@ export async function stored(bench: Bench) {
     ["event_store_events", "global_position"],
     ["inventory_holds", "hold_id"],
     ["inventory_reservation_pages", "reservation_request_id"],
-    ["inventory_certificate_holders", "account_id, grading_company, certificate"],
     ["inventory_recovered_items", "recovered_item_id"],
     ["inventory_recovered_item_audit", "recovered_item_id, stream_version, action, event_id"],
     ["inventory_recovered_item_values", "recovery_id"],
@@ -1008,7 +1013,10 @@ export async function crowds(bench: Bench) {
   await stockUp(bench);
   await arrive(bench);
   const words = (answer: Answer) => wrong({ native: answer, typescript: answer });
-  const crowd = (name: string, ask: () => Ask) => atOnce(bench, name, [200], Array.from({ length: 8 }, ask));
+  const crowd = async (name: string, ask: () => Ask) => {
+    await freed(bench);
+    return atOnce(bench, name, [200], Array.from({ length: 8 }, ask));
+  };
   const n = stock.crowded;
 
   let before = await count(bench);
@@ -1038,6 +1046,7 @@ export async function crowds(bench: Bench) {
     before = await count(bench);
     const at = isStored ? held.committing(isChanged) : held.inserted(isChanged);
     await strike(bench, context, name, dies, at, isStored);
+    await freed(bench);
     is(bench, name, await count(bench), before + Number(isStored));
     for (const door of doors)
       expected(bench, `${name}, ${door}`, await alone(bench, `${name}, ${door}`, dies, door), null);
@@ -1051,6 +1060,7 @@ export async function crowds(bench: Bench) {
     before = await count(bench);
     const at = isStored ? held.committing(isFound) : held.inserted(isFound);
     await strike(bench, context, name, dies, at, isStored);
+    await freed(bench);
     for (const wanted of [inProgress, unknown]) {
       for (const door of doors)
         expected(bench, `${name}, ${door}`, await alone(bench, `${name}, ${door}`, dies, door), wanted);

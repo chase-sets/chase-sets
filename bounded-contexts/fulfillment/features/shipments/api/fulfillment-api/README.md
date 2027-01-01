@@ -126,7 +126,7 @@ one, is told as an `outcome` and not as a failure.
 ## What agents change
 
 `agent_changes.rs` answers these tools at `/mcp`. Each ends in the change of the route beside it. The host looks at who
-asks, at what they agreed to and at the key, which it keeps, and answers a tool only while its route is native.
+asks, at what they agreed to and at the form of the key, and answers a tool only while its route is native.
 
 | Tool                                                      | Route under `/api/marketplace`                         |
 | --------------------------------------------------------- | ------------------------------------------------------ |
@@ -144,8 +144,8 @@ asks, at what they agreed to and at the key, which it keeps, and answers a tool 
 4. The times of pictures must be full times with their zone. At a route the TypeScript API answers any other; a tool
    refuses it.
 5. A parcel that was taken in already is seen again, which changes nothing of how it was. One without a name that was
-   recorded already is left as it is. When two calls record it at once, the later is refused, and can be
-   sent again with a new key.
+   recorded already is left as it is. When two calls record it at once, the later is refused and can be
+   sent again.
 
 ### The steps of a shipment
 

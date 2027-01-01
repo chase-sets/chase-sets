@@ -62,6 +62,9 @@ export function is(bench: Bench, its: string, told: unknown, right: unknown) {
   bench.compare.note(its, has === wanted ? null : `has ${has}, not ${wanted}`);
 }
 
+/** Gives back every place, since a host that was killed gives back none for a while. Nobody may be asking. */
+export const freed = ({ databases }: Bench) => databases.control().query("DELETE FROM platform_realtime_stream_leases");
+
 export const counts = (page: unknown) => {
   const { items, total, count } = (page ?? {}) as Readonly<{ items?: readonly Row[]; total?: number; count?: number }>;
   return [items?.length, total, count];
