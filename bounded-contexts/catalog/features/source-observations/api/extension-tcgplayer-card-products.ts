@@ -12,7 +12,6 @@ import {
   decideCatalogItem,
   evolveCatalogItem,
   initialCatalogItemState,
-  type CatalogItemCommand,
   type CatalogItemEvent,
 } from "../../catalog-items/domain/domain";
 import type { TcgplayerSealedProductObservationResult } from "../../operator-session/api/sealed-product-observations";
@@ -41,6 +40,13 @@ function hasAnotherProduct(state: typeof initialCatalogItemState, externalKey: s
     (held) => held.providerKey === providerKey && held.externalKey.split(":")[1] !== externalKey.split(":")[1],
   );
 }
+
+/** The read model a match comes from may not show a product the Item was given since. */
+const decideProductLink: typeof decideCatalogItem = (state, command) => {
+  if (command.type === "LinkExternalCatalogItemReference" && hasAnotherProduct(state, command.externalKey))
+    throw new CatalogDomainError("The Catalog Item has another TCGplayer product.");
+  return decideCatalogItem(state, command);
+};
 
 /** The Item streams each key is linked on now. The read model moves a key to whichever Item is linked last. */
 async function linkedStreams(db: PgQueryable, externalKeys: readonly string[]) {
@@ -150,12 +156,7 @@ export async function linkTcgplayerCardProducts(
     codec: createPassthroughDomainEventCodec<CatalogItemEvent>(),
     initialState: () => initialCatalogItemState,
     evolve: evolveCatalogItem,
-    decide: (state, command: CatalogItemCommand) => {
-      // The read model these matches come from may not show a product the Item was given since.
-      if (command.type === "LinkExternalCatalogItemReference" && hasAnotherProduct(state, command.externalKey))
-        throw new CatalogDomainError("The Catalog Item has another TCGplayer product.");
-      return decideCatalogItem(state, command);
-    },
+    decide: decideProductLink,
   });
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
