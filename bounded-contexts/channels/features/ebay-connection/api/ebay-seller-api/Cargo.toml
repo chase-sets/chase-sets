@@ -14,6 +14,8 @@ chase-sets-channels-ebay = { path = "../ebay-client", features = ["native-postgr
 chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner", features = ["native-postgres"] }
 # What a seller chose for eBay and lets Chase Sets do there.
 chase-sets-channels-ebay-listing-check-runner = { path = "../listing-check-runner", features = ["native-postgres"] }
+# When a seller's access is renewed.
+chase-sets-channels-ebay-credential-refresh-runner = { path = "../credential-refresh-runner", features = ["native-postgres"] }
 # The list of graded cards the worker made, and whether a card is a draft here.
 chase-sets-channels-ebay-listing-photos-runner = { path = "../../../ebay-listing-photos/api/listing-photos-runner", features = ["native-postgres"] }
 chase-sets-channels-ebay-listing-stock-runner = { path = "../../../ebay-listing-stock/api/listing-stock-runner", features = ["native-postgres"] }
@@ -37,6 +39,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
+zeroize = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

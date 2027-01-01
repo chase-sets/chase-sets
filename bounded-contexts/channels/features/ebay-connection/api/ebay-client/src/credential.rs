@@ -5,7 +5,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-const FORMAT: &str = "ChannelOAuthTokenSet/v1";
+pub(crate) const FORMAT: &str = "ChannelOAuthTokenSet/v1";
+pub(crate) const VERSION: &str = "ChannelCredentialEnvelope/v1";
+pub(crate) const KIND: &str = "oauth-token-set";
 /// The most bytes a token set may take.
 pub(crate) const LARGEST: usize = 32768;
 /// The most bytes one token may take.
@@ -34,9 +36,9 @@ impl Envelope {
     /// other row, account, Connection or generation.
     pub(crate) fn aad(&self) -> String {
         json!([
-            "ChannelCredentialEnvelope/v1",
+            VERSION,
             self.row_id,
-            "oauth-token-set",
+            KIND,
             self.provider,
             self.environment,
             self.account,
@@ -80,8 +82,8 @@ pub enum Refresh {
     },
 }
 
-/// eBay's answer to a refresh. The last two fields come together, when it gives a
-/// refresh token to use from then on, or not at all.
+/// eBay's answer to a refresh or to a seller who signed in. The last two fields come
+/// together, when it gives a refresh token to use from then on, or not at all.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Answer {
@@ -104,6 +106,16 @@ impl TokenSet {
     /// at `now`, in milliseconds (`parseRefreshResponse`). None for one that is refused
     /// or could not be stored.
     pub(crate) fn renewed(&self, answer: &[u8], now: i64) -> Option<Self> {
+        Self::given(answer, now, Some(&self.refresh))
+    }
+
+    /// What eBay gives a seller who signed in (`parseTokenResponse`), which has a refresh
+    /// token of its own.
+    pub(crate) fn first(answer: &[u8], now: i64) -> Option<Self> {
+        Self::given(answer, now, None)
+    }
+
+    fn given(answer: &[u8], now: i64, kept: Option<&Refresh>) -> Option<Self> {
         // serde would take a list of the values as well.
         if answer.trim_ascii_start().first() != Some(&b'{') {
             return None;
@@ -115,7 +127,7 @@ impl TokenSet {
         };
         let sent = |token: &str| usable(token) && !token.contains(|c| c < ' ');
         let refresh = match (answer.refresh_token, answer.refresh_token_expires_in) {
-            (None, None) => self.refresh.clone(),
+            (None, None) => kept?.clone(),
             (Some(token), Some(lasts)) if sent(&token) => Refresh::Present {
                 token,
                 expires_at: Some(until(lasts)?),

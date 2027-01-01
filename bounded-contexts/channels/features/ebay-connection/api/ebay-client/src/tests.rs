@@ -16,6 +16,7 @@ use tokio::{
 mod disconnecting;
 mod feeding;
 mod sending;
+mod signing_in;
 
 const PROVIDER_TS: &str = include_str!("../../provider.ts");
 const CONFIGURATION_TS: &str = include_str!("../../../domain/configuration.ts");
@@ -726,6 +727,9 @@ fn a_credential_is_sealed_again_for_its_row_with_the_active_key() {
     // The next generation begins only with another token.
     for (tokens, generation) in [(&before, 2), (&renewed, 3)] {
         let (after, sealed) = ring.reseal(&envelope(), &before, tokens, at).unwrap();
+        // What a seller gives anew begins it whatever they give.
+        let given = ring.supersede(&envelope(), tokens, at, true).unwrap().0;
+        assert_eq!((given.generation, given.revision), (3, 4));
         let expected = Envelope {
             generation,
             revision: 4,
@@ -871,6 +875,9 @@ mod closing {
         let credentials = flat(CREDENTIALS_TS);
         for rule in [
             &format!("{} AND version = $11", flat(REWRITE)),
+            &format!("`{}`", flat(CREATE)),
+            "await current(db, expected); const bytes = encodeTokenSet(payload); try { return await rewrite( db, expected, { ...expected, tokenGeneration: nextCredentialCounter(expected.tokenGeneration), envelopeRevision: nextCredentialCounter(expected.envelopeRevision), keyId: active().keyId, updatedAt: at, }, bytes, );",
+            "rowId: `credential-${randomUUID()}`, kind: \"oauth-token-set\", providerKey: binding.providerKey, environment: binding.environment, accountId: binding.accountId, connectionId: binding.connectionId, payloadFormat: \"ChannelOAuthTokenSet/v1\", tokenGeneration: 1, envelopeRevision: 1, keyId, createdAt: at, updatedAt: at,",
             "const materialChanged = beforeTokens.accessToken !== afterTokens.accessToken || beforeTokens.refresh.kind !== afterTokens.refresh.kind || (beforeTokens.refresh.kind === \"present\" && afterTokens.refresh.kind === \"present\" && beforeTokens.refresh.token !== afterTokens.refresh.token);",
             "tokenGeneration: materialChanged ? nextCredentialCounter(expected.tokenGeneration) : expected.tokenGeneration, envelopeRevision: nextCredentialCounter(expected.envelopeRevision), keyId: active().keyId, updatedAt: at,",
         ] {

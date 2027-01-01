@@ -1,7 +1,7 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connection, labels, listings, photos, sales, setup, signing_in, stock};
+use crate::{connecting, connection, labels, listings, photos, sales, setup, signing_in, stock};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const MATCHES: &str = include_str!("../../listing-matches.ts");
@@ -9,6 +9,7 @@ const MATCH_RULES: &str = include_str!("../../../domain/listing-matches.ts");
 const LEGACY: &str = include_str!("../../../domain/legacy-listings.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const OAUTH: &str = include_str!("../../../domain/oauth.ts");
+const ACCOUNTS: &str = include_str!("../../../read-model/closed-account.ts");
 const SETTINGS: &str = include_str!("../../../domain/configuration.ts");
 const RENEWALS: &str = include_str!("../../../read-model/refresh-schedule.ts");
 const ORDERS: &str = include_str!("../../../../ebay-orders/api/runtime.ts");
@@ -60,14 +61,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ROUTE,
             "export function createEbayConnectionRoutes(",
-            "  app.post(\"/start\"",
-            0x045a_d9a1_2139_2d4b,
-        ),
-        (
-            ROUTE,
-            "  app.post(\"/declined\"",
             "  app.get(\"/connections/:id/listing-matches\"",
-            0x1efb_3cb2_671c_6402,
+            0x322e_2ce6_4941_3dfb,
         ),
         (
             ROUTE,
@@ -84,21 +79,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
-            "  async function withSellerSetupCredential",
+            "  /** Refuses consent that a disconnect",
             "\n  return {\n",
-            0xecec_eda3_16aa_9039,
+            0xe767_a1db_8896_e6ca,
         ),
         (
             RUNTIME,
             "    consent: (publication: boolean)",
-            "    async start(",
-            0x5d6d_f910_834f_9e64,
-        ),
-        (
-            RUNTIME,
-            "    async consume(",
-            "    async callback(",
-            0xf1d2_9c7a_f234_f376,
+            "    async beforeConnectionLock(",
+            0x4e24_be82_dfa1_5e6d,
         ),
         (RUNTIME, "    async detail(", "", 0xe6ce_740d_108f_1c62),
         (
@@ -397,6 +386,10 @@ fn the_statements_are_the_typescripts() {
         .replace("${waiting}", waiting.trim_start_matches('`'));
     // The TypeScript leaves the type of its lowest price to the server.
     let without = listings::WITHOUT.replace("$5::bigint", "$5");
+    let runtime = RUNTIME.replace(
+        "${ebayDeletionConsumerLeaseTable}",
+        "channels_ebay_account_deletion_leases",
+    );
     let keep = setup::KEEP.replace("$5::text::timestamptz", "$5");
     for (source, statements) in [
         (
@@ -435,7 +428,23 @@ fn the_statements_are_the_typescripts() {
             &[stock::NO_PHOTOS, stock::PHOTOS, photos::ROWS, photos::ASK],
         ),
         (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
-        (RUNTIME, &[connection::ALLOWED, signing_in::CONSUME]),
+        (
+            runtime.as_str(),
+            &[
+                connection::ALLOWED,
+                signing_in::CONSUME,
+                signing_in::LOCK_ATTEMPTS,
+                signing_in::BEGIN,
+                connecting::STILL,
+                connecting::BIND,
+                connecting::BOUND,
+                connecting::REVOKING,
+                connecting::ENDED_SINCE,
+                connecting::NAME_CONNECTION,
+                connecting::NAME_CREDENTIAL,
+            ],
+        ),
+        (ACCOUNTS, &[signing_in::LOCK_ACCOUNT, signing_in::CLOSED]),
         (RENEWALS, &[connection::STOPPED]),
         (SETUP, &[&keep]),
     ] {

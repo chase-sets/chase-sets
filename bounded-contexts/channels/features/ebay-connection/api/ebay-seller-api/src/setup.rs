@@ -5,10 +5,10 @@
 //! transaction that keeps it.
 
 use crate::{
-    By, CHANNELS, Done, Of, Sellers, Stop, UNAVAILABLE, chosen as standing_of, closed, finished,
-    granted_to, now, setup_lists::Lists, within,
+    By, CHANNELS, Done, Of, Sellers, Stop, UNAVAILABLE, chosen as standing_of, closed,
+    fence_failed, finished, granted_to, now, setup_lists::Lists, within,
 };
-use chase_sets_channels_api::for_ebay::{Fence, Stop as Unopened};
+use chase_sets_channels_api::for_ebay::Fence;
 use chase_sets_channels_connection_health_runner::{
     health::{Outcome, State, health_digest},
     postgres::{Health, Seen, policy_readable},
@@ -32,7 +32,7 @@ use chase_sets_inventory_api::for_ebay::{Place, ShipsFrom};
 use chase_sets_projection_runner::{
     js,
     postgres::{
-        Audit, Error, Handler,
+        Error, Handler,
         append::{Context, Decided},
     },
     time,
@@ -527,22 +527,11 @@ pub async fn changed(of: &Sellers, which: Of, by: &By<'_>, sent: &Value) -> Resu
     let lists = Lists::read(of.ebay()?, &grant.access_token, SAVING).await?;
     let kept = compose(of, &which, &command, &asked, &lists).await?;
     let answer = json!({ "selection": told(&kept.selection), "status": "active" });
-    let trace = by.trace.as_ref();
     let saving = Saving {
         is_fixed: find(&kept.selection, &lists.known).is_empty(),
         kept,
         at: instant()?,
-        context: Context {
-            audit: Audit {
-                performed_by_user_id: by.caller.user_id.clone(),
-                for_account_id: which.account.clone(),
-                tenant_id: by.caller.tenant_id.clone(),
-            },
-            trace_id: trace.map(|trace| trace.trace_id.clone()),
-            span_id: trace.and_then(|trace| trace.span_id.clone()),
-            parent_span_id: trace.and_then(|trace| trace.parent_span_id.clone()),
-            trace_state: trace.and_then(|trace| trace.trace_state.clone()),
-        },
+        context: by.made(&which.account),
         asker: by.context(&which.account),
         of: which,
     };
@@ -551,10 +540,7 @@ pub async fn changed(of: &Sellers, which: Of, by: &By<'_>, sent: &Value) -> Resu
         marketplace: &of.marketplace,
     };
     let session = fence.open(&saving.of.connection, Expected::Any).await;
-    let session = session.map_err(|why| match why {
-        Unopened::Pending => Stop::Refused("connection-change-pending"),
-        Unopened::Conflict | Unopened::Failed => UNAVAILABLE,
-    })?;
+    let session = session.map_err(fence_failed)?;
     let (custody, wakes) = (Arc::clone(&of.custody), of.channels.wakes().is_some());
     let told = finished(session, CHANNELS, wakes, async move |handler| {
         saving.save(handler, &custody).await

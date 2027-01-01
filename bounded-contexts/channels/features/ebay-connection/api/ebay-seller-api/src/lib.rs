@@ -1,6 +1,7 @@
 //! What a seller does with their eBay connection: the routes of `ebay-connection/api/route.ts`, for the platform
 //! API's native host. README.md lists them, and those left to the TypeScript.
 
+mod connecting;
 mod connection;
 #[cfg(test)]
 mod incumbent_tests;
@@ -18,9 +19,10 @@ mod stock;
 pub use settings::Settings;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Commits, Context, Failed, Hosted,
-    Mount, Refusals, Rule, Setting, Waits, coerce,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Commits, Context as Mounted, Failed,
+    Hosted, Mount, Refusals, Rule, Setting, Waits, coerce,
 };
+use chase_sets_channels_api::for_ebay::Stop as Unopened;
 use chase_sets_channels_ebay::{
     Custody,
     postgres::{Credential, Grant, Ungranted, granted},
@@ -35,7 +37,7 @@ use chase_sets_channels_ebay_listing_check_runner::{
 use chase_sets_event_store::{Client, Pool, Session, Trace, room::changes_only_databases};
 use chase_sets_inventory_api::for_ebay::{Places, Slabs};
 use chase_sets_marketplace_public_gallery::{self as gallery, Base};
-use chase_sets_projection_runner::postgres::{Error, Handler};
+use chase_sets_projection_runner::postgres::{Audit, Error, Handler, append::Context};
 use chrono::{DateTime, Utc};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -50,6 +52,8 @@ const INVENTORY: &str = Slabs::READS[0];
 const MARKETPLACE: &str = Slabs::READS[1];
 
 const CONSENT: &str = "/api/channels/ebay/consent";
+const START: &str = "/api/channels/ebay/start";
+const CALLBACK: &str = "/api/channels/ebay/callback";
 const DECLINED: &str = "/api/channels/ebay/declined";
 const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
@@ -86,7 +90,7 @@ const fn optional(name: &'static str) -> Setting {
     }
 }
 
-pub static CONTEXT: Context = Context {
+pub static CONTEXT: Mounted = Mounted {
     mount: &Mount {
         name: NAME,
         rules: &[
@@ -98,6 +102,8 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, PHOTOS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
             rule(Method::GET, SETUP, VIEW, Waits::All),
+            rule(Method::POST, START, MANAGE, Waits::None),
+            rule(Method::POST, CALLBACK, MANAGE, Waits::None),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
             rule(Method::POST, MATCHES, MANAGE, Waits::None),
@@ -148,6 +154,8 @@ impl From<Failed> for Stop {
 
 const UNAVAILABLE: Stop = Stop::Refused("unavailable");
 const INVALID: Stop = Stop::Refused("invalid-request");
+/// The connection, or what was allowed for it, is no longer what the seller goes by.
+const STALE: &str = "stale-authorization";
 
 struct Sellers {
     channels: Pool,
@@ -192,7 +200,7 @@ impl Sellers {
         let of = Of {
             account: caller.account_id.clone(),
             connection: match rule.path {
-                DECLINED => String::new(),
+                START | CALLBACK | DECLINED => String::new(),
                 _ => call.params.get("id").to_owned(),
             },
         };
@@ -214,7 +222,7 @@ impl Sellers {
                 let sent = sent(call.body).await?;
                 labels::changed(self, of, &caller, &sent).await?
             }
-            (MATCHES | SETUP, &Method::POST) => {
+            (MATCHES | SETUP | CALLBACK, &Method::POST) => {
                 let by = By {
                     caller: &caller,
                     trace: call.trace,
@@ -223,6 +231,7 @@ impl Sellers {
                 let sent = sent(call.body).await?;
                 match rule.path {
                     MATCHES => matches::changed(self, of, &by, &sent).await?,
+                    CALLBACK => connecting::called_back(self, of.account, &by, &sent).await?,
                     _ => setup::changed(self, of, &by, &sent).await?,
                 }
             }
@@ -241,6 +250,10 @@ impl Sellers {
                     STOCK => stock::changed(self, of, &by, &sent).await?,
                     _ => photos::changed(self, of, &by, &sent).await?,
                 }
+            }
+            (START, _) => {
+                let sent = sent(call.body).await?;
+                signing_in::started(self, of.account, &sent).await?
             }
             (DECLINED, _) => {
                 let sent = sent(call.body).await?;
@@ -273,6 +286,22 @@ impl By<'_> {
     /// `authorityOf`
     fn authority(&self) -> Value {
         json!({ "tenantId": self.caller.tenant_id, "userId": self.caller.user_id })
+    }
+
+    /// What an event of this request says of who made it.
+    fn made(&self, account: &str) -> Context {
+        let trace = self.trace.as_ref();
+        Context {
+            audit: Audit {
+                performed_by_user_id: self.caller.user_id.clone(),
+                for_account_id: account.to_owned(),
+                tenant_id: self.caller.tenant_id.clone(),
+            },
+            trace_id: trace.map(|trace| trace.trace_id.clone()),
+            span_id: trace.and_then(|trace| trace.span_id.clone()),
+            parent_span_id: trace.and_then(|trace| trace.parent_span_id.clone()),
+            trace_state: trace.and_then(|trace| trace.trace_state.clone()),
+        }
     }
 
     /// What the worker's events will say of who asked.
@@ -328,6 +357,14 @@ where
     finished(session, context, db.wakes().is_some(), work).await
 }
 
+/// Why a change of a connection could not be begun.
+fn fence_failed(why: Unopened) -> Stop {
+    match why {
+        Unopened::Pending => Stop::Refused("connection-change-pending"),
+        Unopened::Conflict | Unopened::Failed => UNAVAILABLE,
+    }
+}
+
 /// Does the rest of a transaction that was begun.
 async fn finished<T, F>(
     session: Session,
@@ -357,7 +394,7 @@ async fn granted_to(handler: &Handler<'_>, custody: &Custody, of: &Of) -> Done<G
     let granted = granted(handler, custody, &of.account, &of.connection).await?;
     Ok(granted.map_err(|why| match why {
         Ungranted::Here => "unavailable",
-        Ungranted::Missing => "stale-authorization",
+        Ungranted::Missing => STALE,
         Ungranted::NotCurrent => "credential-not-current",
     }))
 }
