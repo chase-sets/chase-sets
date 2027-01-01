@@ -2274,9 +2274,14 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ROUTES,
             "export function termsOfServiceConsentRoutes(",
             "",
-            0xa752_e2d4_ca7a_9e5a,
+            0xe5f3_77eb_2940_70d6,
         ),
-        (AGREEMENT_ROUTES, "async function agreements(", "", 0x1),
+        (
+            AGREEMENT_ROUTES,
+            "async function agreements(",
+            "",
+            0xb5f0_1f20_e75c_7db1,
+        ),
         (
             CONSENT_RUNTIME,
             "export function agreementScope(",
@@ -2311,7 +2316,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIVATION_ROUTES,
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
-            0x4639_a220_1f77_d941,
+            0x8968_698f_b50f_4710,
         ),
         (
             ADMINISTRATOR,
