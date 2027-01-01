@@ -83,6 +83,8 @@ const OFFER_PAYMENT_ROUTES: &str =
 const CONSENT_ROUTES: &str =
     include_str!("../../../../offer-payment-consent/api/activation-route.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../mutation-recovery/api/route.ts");
+const ATTEMPT_CLIENT: &str = include_str!("../../../../mutation-recovery/api/client.ts");
+const CLIENT: &str = include_str!("../../../../../client.ts");
 const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
 const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
@@ -1737,6 +1739,25 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function validateReviewReportOutcome(",
             "",
             0xf7b0_f13b_cc8b_a16c,
+        ),
+        // `Sales::accept`, for whom the TypeScript asks over HTTP.
+        (
+            CLIENT,
+            "function errorField(",
+            "\n}\n",
+            0xb690_335d_0712_aec3,
+        ),
+        (
+            CLIENT,
+            "function isDefiniteMarketplaceCommandResponse(",
+            "\n}\n",
+            0x10c8_eb03_5529_2390,
+        ),
+        (
+            ATTEMPT_CLIENT,
+            "class MarketplaceCommandRecoveryError",
+            "",
+            0x348b_2b1f_1971_1600,
         ),
         (
             ATTEMPT_ROUTES,

@@ -5,7 +5,7 @@ use crate::{session_change::INVALID, session_state::Stop};
 use chase_sets_api_mounts::{Answer, Failed, Hosted};
 use chase_sets_fulfillment_api::for_checkout::Setups;
 use chase_sets_inventory_api::for_checkout::Holds;
-use chase_sets_marketplace_api::for_checkout::Quotes;
+use chase_sets_marketplace_api::for_checkout::{Quotes, Sales};
 use chase_sets_ordering_api::for_checkout::Previews;
 use chase_sets_payments_api::for_checkout::Fees;
 use chase_sets_projection_runner::js;
@@ -33,6 +33,7 @@ pub struct Others {
     pub quotes: Quotes,
     pub setups: Setups,
     pub risks: Risks,
+    pub sales: Sales,
 }
 
 impl Others {
@@ -46,6 +47,7 @@ impl Others {
             quotes: Quotes::new(hosted),
             setups: Setups::new(hosted),
             risks: Risks::new(hosted),
+            sales: Sales::new(hosted),
         }
     }
 }

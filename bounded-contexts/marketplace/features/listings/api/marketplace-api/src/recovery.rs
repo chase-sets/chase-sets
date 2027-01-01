@@ -214,6 +214,15 @@ async fn named(db: &Pool, sent: Sent, attempt: &attempts::Attempt) -> Found {
     }
 }
 
+/// What a change that has a stream of its own stored last, for a context that asked for it. None where nobody
+/// can say that it did.
+pub async fn stored(db: &Pool, attempt: &attempts::Attempt) -> Option<Stored> {
+    match named(db, Sent::Named(attempt.kind()), attempt).await {
+        Found::Done(_, last) => Some(*last),
+        _ => None,
+    }
+}
+
 async fn stamped(db: &Pool, stream: &str, changed: &str, attempt: &Attempt) -> Found {
     let Ok(history) = streams::whole(db, stream, None).await else {
         return Found::Unknown;
