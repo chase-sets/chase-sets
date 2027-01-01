@@ -91,6 +91,7 @@ function fingerprintArtifactContent(artifact) {
   const ownedContent = {
     title: artifact.title,
     description: artifact.description,
+    ...(artifact.textFormat ? { textFormat: artifact.textFormat } : {}),
     sections: artifact.sections.map((section) => ({
       id: section.id,
       title: section.title,

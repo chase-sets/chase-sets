@@ -44,15 +44,25 @@ export const complianceLegalReviewArticleSlugs = [
 export type ComplianceLegalReviewArticleSlug = (typeof complianceLegalReviewArticleSlugs)[number];
 
 /**
- * Help Article incorporations by registered policy section. Terms-only
- * obligations stay on Terms; sibling obligations do not expand its prose.
+ * Help Article incorporations by registered policy section. The Terms make
+ * every one of these part of the contract; a sibling document links the ones
+ * its own subject depends on. The Terms also incorporate three compliance
+ * members, which the packet already reproduces in full.
  * The ordered union is summarized, not reproduced, in the packet.
  */
 export const helpArticleIncorporations = [
   {
     policyKey: "terms-of-service",
-    sectionId: "conduct-and-policy-incorporation",
-    articleSlugs: ["condition-and-photo-standards", "order-protection", "refunds-and-returns"],
+    sectionId: "agreement-and-incorporated-policies",
+    articleSlugs: [
+      "condition-and-photo-standards",
+      "order-protection",
+      "refunds-and-returns",
+      "shipping-requirements",
+      "cannot-fulfill-an-order",
+      "sales-fees",
+      "getting-paid",
+    ],
   },
   {
     policyKey: "seller-agreement",
@@ -61,18 +71,13 @@ export const helpArticleIncorporations = [
   },
   {
     policyKey: "seller-agreement",
-    sectionId: "fulfillment-obligations",
-    articleSlugs: ["shipping-requirements", "cannot-fulfill-an-order"],
-  },
-  {
-    policyKey: "seller-agreement",
     sectionId: "fees-and-deductions",
     articleSlugs: ["sales-fees"],
   },
   {
-    policyKey: "seller-agreement",
-    sectionId: "payouts-holds-and-reserves",
-    articleSlugs: ["getting-paid", "order-protection"],
+    policyKey: "payments-terms",
+    sectionId: "payout-timing-and-clearance",
+    articleSlugs: ["getting-paid", "sales-fees"],
   },
 ] as const;
 

@@ -235,7 +235,7 @@ const shippedEvidenceChecks: readonly {
   {
     subjectId: "liability-limits",
     ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
-    keyword: "Authenticity Service Terms",
+    keyword: "an authentication service that we offer under its own terms",
   },
   {
     subjectId: "service-termination",
@@ -342,13 +342,11 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
 
 describe("authenticity service terms artifact: legal-claim consistency mutation table (against terms-of-service.ts)", () => {
   it("keeps the liability-limits carve-out consistent with the Terms of Service authenticity-check exception", () => {
-    const tosSection = termsOfServicePolicyArtifact.sections.find(
-      (section) => section.id === "disclaimers-and-liability-limits",
-    )!;
+    const tosSection = termsOfServicePolicyArtifact.sections.find((section) => section.id === "marketplace-role")!;
     const ourSection = sectionsById.get("liability-limits")!;
 
     expect(tosSection.draftText).toContain(
-      "except through an authenticity-check service that Chase Sets makes available",
+      "unless you use an authentication service that we offer under its own terms",
     );
     expect(ourSection.draftText).toContain("sole exception");
   });

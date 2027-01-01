@@ -103,9 +103,12 @@ describe("founder badge permanence claim guard", () => {
   });
 
   it.each([
-    ["wallet adjustment entry", realPolicyDraftContaining("single, permanent Wallet ledger entry")],
-    ["wallet history", realPolicyDraftContaining("recorded permanently")],
-    ["privacy retention", realPolicyDraftContaining("permanent records that are never edited or deleted")],
+    ["added money", realPolicyDraftContaining("Added money does not expire")],
+    ["privacy retention", realPolicyDraftContaining("Some old records cannot be changed")],
+    [
+      "synthetic ledger entry",
+      { id: "synthetic-ledger-entry", text: "A correction is a permanent entry in your wallet.", founderScoped: false },
+    ],
     [
       "promo-bar deletion",
       {
@@ -245,12 +248,12 @@ describe("registered founders artifact claim controls", () => {
   );
 
   it("references the existing Terms Wallet subject without inventing a canonical claim or local Wallet status", () => {
-    const owner = termsOfServicePolicyArtifact.sections.find(
-      (section) => section.id === "cash-equivalent-and-marketplace-credit",
-    )!;
+    const owner = termsOfServicePolicyArtifact.sections.find((section) => section.id === "wallet-and-payouts")!;
     expect(owner.reviewManifest.openQuestions.join(" ")).not.toContain("Marketplace Credit");
-    expect(owner.draftText).toContain("Chase Sets does not currently offer Marketplace Credit");
-    expect(canonicalClaimIds).not.toContain("cash-equivalent-and-marketplace-credit");
+    expect(owner.draftText).toContain(
+      "**Promotional credit.** Promotional credit, if we ever offer it, has its own terms and cannot be paid out.",
+    );
+    expect(canonicalClaimIds).not.toContain("wallet-and-payouts");
     const subject = foundersOfferTermsPolicyArtifact.sections.find((section) => section.id === "no-cash-value")!;
     expect(subject.draftText).toContain("subject of the Terms of Service at /terms");
     expect(subject.reviewManifest.canonicalClaims).toBeUndefined();
