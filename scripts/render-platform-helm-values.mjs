@@ -495,6 +495,9 @@ export const doksProductionNativeProjectionGroups = [
   "hold-release",
   "funding-source",
   "order-dispatch",
+  // The refunds of cancelled orders and support cases. Both only reserve one; `payments.reconciliation` asks Stripe.
+  "cancel-refund",
+  "support-refund",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -527,10 +530,7 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   // Sign-in emails.
   "magic-link-email",
-  // Refunds, what payments do to a wallet, and protection coverage.
-  // The coverage groups decide on what `payment-source` keeps.
-  "cancel-refund",
-  "support-refund",
+  // What payments do to a wallet, and protection coverage. The coverage groups decide on what `payment-source` keeps.
   "payment-source",
   "coverage-reserve",
   "coverage-recover",
@@ -772,6 +772,8 @@ export const nativeApiStagingExcept = [
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
+  // What several photos of a listing show, said at once. Tried in previews first.
+  "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",
