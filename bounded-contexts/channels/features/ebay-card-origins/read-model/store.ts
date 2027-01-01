@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
+import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
 import type { OriginReading } from "../domain/card-origin";
 
 /** Chase Sets manages its eBay listing, so a sale there is counted here. A disconnect ends this. */
@@ -50,13 +51,13 @@ export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
-/** An order of the card is still being recorded or asked about, which comes first: it may take the card out of stock. */
+/** An order of the card is still being recorded or asked about, which comes first: it may change the card's stock. */
 const orderAskedSql = `EXISTS (SELECT 1 FROM channels_ebay_sale_links link
   JOIN channels_ebay_order_lines line ON line.connection_id=link.connection_id
     AND line.external_listing_id=link.external_listing_id AND line.variation=link.variation
   WHERE link.account_id=origin.account_id AND link.inventory_item_id=origin.item_id
-    AND link.variation='${addedCardVariation}' AND line.checked_at IS NULL AND (line.state IN ('unmapped','refused','in-check')
-      OR (line.state IN ('pending','recording') AND NOT line.cancelled)))`;
+    AND link.variation='${addedCardVariation}' AND line.checked_at IS NULL
+    AND (line.state IN ('pending','recording') OR ${ebayOrderCheckReasonSql("line")} IS NOT NULL))`;
 
 /** Whether nothing stands against selling the card here: it is managed, or the seller said that it is still there. */
 const settledSql = `(origin.confirmed_at IS NOT NULL OR ${managedSql})`;
