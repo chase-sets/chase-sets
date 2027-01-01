@@ -30516,7 +30516,8 @@ async fn a_payment_into_the_balance_says_only_what_payments_and_settlement_know(
             false,
         ),
     ] {
-        let (status, headers, html) = pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder_added"))).await;
+        let (status, headers, html) =
+            pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder_added"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(csp.contains("https://js.stripe.com"), "{csp}");
