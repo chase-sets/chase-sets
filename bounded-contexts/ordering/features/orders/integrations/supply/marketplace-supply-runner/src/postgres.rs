@@ -2,7 +2,7 @@ use crate::{
     CATALOG, CATALOG_ORDER, MARKETPLACE, MARKETPLACE_ORDER, catalog, marketplace, replacement,
     resolved,
 };
-use chase_sets_ordering_order_page_runner::postgres::{reconcile_capacity, run, stopped};
+use chase_sets_ordering_order_page_runner::postgres::{reconcile_capacity, run, stopped, write};
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
     GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -134,7 +134,10 @@ impl Projection for Measures {
             }
             None => return Err(Error::State),
         };
-        run(handler, &replace).await.map(drop)
+        write(handler, &replace).await
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
     }
 }
 
