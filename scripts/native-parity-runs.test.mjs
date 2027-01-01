@@ -24,7 +24,11 @@ const cartText = `
   const binary = process.env.CHECKOUT_CART_RUNNER_BINARY;
   const comment = "checkout-cart-runner-parity:" + marker;
 `;
-const probe = "bounded-contexts/checkout/features/cart/cart-runner/examples/cart_runner_parity.rs";
+const crate = "bounded-contexts/checkout/features/cart/cart-runner";
+const probe = {
+  [`${crate}/examples/cart_runner_parity.rs`]: "",
+  [`${crate}/Cargo.toml`]: `[[example]]\nname = "cart_runner_parity"\nrequired-features = ["native-postgres", "loopback"]\n\n[features]\n`,
+};
 
 describe("the runs of a parity dispatch", () => {
   it("plans each spec of the API host once for each PostgreSQL version", () => {
@@ -37,7 +41,7 @@ describe("the runs of a parity dispatch", () => {
   });
 
   it("reads what a runner's server and probe are called from its spec", () => {
-    const root = repository({ [cart]: cartText, [probe]: "" });
+    const root = repository({ [cart]: cartText, ...probe });
     expect(planNativeParity(root, { specs: cart, postgres: "16" })).toEqual([
       {
         kind: "runner",
@@ -48,7 +52,9 @@ describe("the runs of a parity dispatch", () => {
         cluster: "checkout_cart_runner_parity",
         comment: "checkout-cart-runner-parity",
         example: "cart_runner_parity",
-        crate: "bounded-contexts/checkout/features/cart/cart-runner",
+        crate,
+        features: "native-postgres,loopback",
+        pictures: false,
         postgres: "16",
       },
     ]);
@@ -62,7 +68,7 @@ describe("the runs of a parity dispatch", () => {
       [`${folder}/list-native-runner-parity.test-support.ts`]: cartText
         .replaceAll("cart", "list")
         .replace("CART", "LIST"),
-      [probe]: "",
+      ...probe,
     });
     expect(planNativeParity(root, { specs: cart, postgres: "18" })[0].prefix).toBe("CHECKOUT_CART_RUNNER");
   });
@@ -70,7 +76,6 @@ describe("the runs of a parity dispatch", () => {
   it("refuses what it cannot run", () => {
     const root = repository({
       [cart]: cartText,
-      "deployables/platform-api/__tests__/native-marketplace-listing-photo-files-parity.test.ts": "",
     });
     const plan =
       (specs, postgres = "16") =>
@@ -79,10 +84,15 @@ describe("the runs of a parity dispatch", () => {
     expect(plan("")).toThrow("between 1 and 30");
     expect(plan("checkout")).toThrow("does not exist at this commit");
     expect(plan("checkout", "17")).toThrow("16, 18 or both");
-    expect(plan("marketplace-listing-photo-files")).toThrow("picture maker");
     expect(plan("bounded-contexts/checkout/../cart-native-runner-parity.db.test.ts")).toThrow("no runner parity spec");
     expect(plan('checkout";echo')).toThrow("no runner parity spec");
+    expect(plan("checkout,catalog")).toThrow(/native-checkout-parity.*\n.*native-catalog-parity/u);
     // No example of its name: the probe cannot be told.
     expect(plan(cart)).toThrow("cannot tell its probe, found 0");
+  });
+
+  it("says which specs need the picture maker", () => {
+    const root = repository({ [cart]: `${cartText} process.env.CHECKOUT_CART_RUNNER_PICTURE_MAKER`, ...probe });
+    expect(planNativeParity(root, { specs: cart, postgres: "16" })[0].pictures).toBe(true);
   });
 });

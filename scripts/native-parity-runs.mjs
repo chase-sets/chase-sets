@@ -9,7 +9,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const runnerSpecPattern =
   /^(bounded-contexts\/[a-z0-9-]+|deployables\/platform-worker|infrastructure\/platform-runtime)\/([A-Za-z0-9_./-]+-native-runner-parity\.db\.test\.ts)$/u;
-const pictureSpec = "marketplace-listing-photo-files";
 
 const unique = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))];
 
@@ -43,6 +42,21 @@ function only(values, what, spec) {
   return values[0];
 }
 
+/** The support files a spec imports itself. */
+function supportOf(root, spec, text) {
+  return unique(text, /from "(\.[^"]+(?:parity|test-support)[^"]*)"/gu)
+    .map((path) => join(dirname(spec), `${path}.ts`))
+    .filter((path) => existsSync(join(root, path)));
+}
+
+/** The features of its crate that Cargo wants for this example. */
+function featuresOf(root, crate, example) {
+  const sections = readFileSync(join(root, crate, "Cargo.toml"), "utf8").split(/^(?=\[)/mu);
+  const own = sections.find((text) => text.startsWith("[[example]]") && text.includes(`name = "${example}"`)) ?? "";
+  const required = /^required-features = \[([^\]]*)\]/mu.exec(own)?.[1] ?? "";
+  return [...new Set(["native-postgres", ...unique(required, /"([a-z0-9-]+)"/gu)])].join(",");
+}
+
 /** What a runner spec says of its own server and probe. */
 export function runnerSpec(root, spec) {
   const match = runnerSpecPattern.exec(spec);
@@ -54,9 +68,7 @@ export function runnerSpec(root, spec) {
     .at(-1)
     .replace(/-native-runner-parity\.db\.test\.ts$/u, "");
   const own = readFileSync(join(root, spec), "utf8");
-  const support = unique(own, /from "(\.[^"]+(?:parity|test-support)[^"]*)"/gu)
-    .map((path) => join(dirname(spec), `${path}.ts`))
-    .filter((path) => existsSync(join(root, path)));
+  const support = supportOf(root, spec, own);
   // Shared support names other specs' servers too, so it is asked last, and only about what is still missing.
   const mine = support.filter((path) => path.split("/").at(-1).startsWith(`${name}-native-runner-parity.`));
   const texts = [
@@ -73,22 +85,31 @@ export function runnerSpec(root, spec) {
     candidate.startsWith(context) ? [candidate, candidate.slice(context.length)] : [candidate],
   );
   const { example, crate } = only(probeOf(root, workspace, names), "probe", spec);
-  return { kind: "runner", name, workspace, file, prefix, cluster, comment, example, crate };
+  const pictures = texts.some((text) => text.includes(`${prefix}_PICTURE_MAKER`));
+  const features = featuresOf(root, crate, example);
+  return { kind: "runner", name, workspace, file, prefix, cluster, comment, example, crate, features, pictures };
 }
 /** What a spec of the native API host needs. */
 function hostSpec(root, spec) {
-  if (spec === pictureSpec) throw new Error(`${spec} needs the picture maker, which this workflow does not build`);
   const file = `__tests__/native-${spec}-parity.test.ts`;
   if (!existsSync(join(root, "deployables/platform-api", file)))
     throw new Error(`deployables/platform-api/${file} does not exist at this commit`);
+  const workspace = "deployables/platform-api";
+  const own = readFileSync(join(root, workspace, file), "utf8");
+  const texts = [
+    own,
+    ...supportOf(root, join(workspace, file), own).map((path) => readFileSync(join(root, path), "utf8")),
+  ];
+  const prefix = "PLATFORM_API_NATIVE_PARITY";
   return {
     kind: "host",
     name: spec,
-    workspace: "deployables/platform-api",
+    workspace,
     file,
-    prefix: "PLATFORM_API_NATIVE_PARITY",
+    prefix,
     cluster: "platform_api_native_parity",
     comment: "platform-api-native-parity",
+    pictures: texts.some((text) => text.includes(`${prefix}_PICTURE_MAKER`)),
   };
 }
 
@@ -97,10 +118,18 @@ export function planNativeParity(root, { specs, postgres }) {
   if (names.length === 0 || names.length > 30) throw new Error("name between 1 and 30 specs");
   if (!["16", "18", "both"].includes(postgres)) throw new Error("PostgreSQL is 16, 18 or both");
   const majors = postgres === "both" ? ["16", "18"] : [postgres];
-  return names.flatMap((spec) => {
-    const run = /^[a-z][a-z0-9-]*$/u.test(spec) ? hostSpec(root, spec) : runnerSpec(root, spec);
-    return majors.map((major) => ({ ...run, postgres: major }));
+  const refused = [];
+  const runs = names.flatMap((spec) => {
+    try {
+      const run = /^[a-z][a-z0-9-]*$/u.test(spec) ? hostSpec(root, spec) : runnerSpec(root, spec);
+      return majors.map((major) => ({ ...run, postgres: major }));
+    } catch (error) {
+      refused.push(error.message);
+      return [];
+    }
   });
+  if (refused.length > 0) throw new Error(refused.join("\n"));
+  return runs;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
