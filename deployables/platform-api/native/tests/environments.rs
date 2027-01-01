@@ -646,7 +646,6 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support",
             "/api/marketplace/operations/accounts/{accountId}/unshipped-orders",
             "/api/marketplace/operations/return-intake",
-            "/api/marketplace/operations/return-intake/evidence/{attachmentId}",
             "/api/marketplace/operations/return-intake/resolve",
         ],
     ),
