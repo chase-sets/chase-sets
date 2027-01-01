@@ -1,11 +1,12 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{receipts, staff};
+use crate::{names, receipts, staff};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const SIGNATURE: &str = include_str!("../../signature.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const KEY_NAMES: &str = include_str!("../../../read-model/key-names.ts");
 const STAFF: &str = include_str!("../../staff-route.ts");
 const SETTINGS: &str = include_str!("../../../domain/configuration.ts");
 const NOTICE: &str = include_str!("../../../domain/notice.ts");
@@ -45,13 +46,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             "export function createEbayAccountDeletionRoutes({",
             "",
-            0x7dbb_ef1f_182f_40b8,
+            0x86c7_a4e2_3baf_fcd4,
         ),
         (
             SIGNATURE,
             "export class EbayDeletionBoundaryError",
             "",
-            0xde89_e3f2_27d0_b81e,
+            0x5088_9228_eec5_e14d,
         ),
         (
             RUNTIME,
@@ -106,8 +107,9 @@ fn the_typescript_is_the_one_this_follows() {
             INDEX,
             "      ebayAccountDeletion: {\n",
             "\n      },\n",
-            0x6e39_068f_b302_9ee4,
+            0x6eb8_23b3_1cd3_88c4,
         ),
+        (KEY_NAMES, "const namesKept = 8;", "", 0x9bf5_8672_0652_cb4f),
         (
             INDEX,
             "      router: createEbayReceiptStaffRoutes(",
@@ -150,4 +152,9 @@ fn the_statements_are_the_typescripts() {
     ] {
         assert!(runtime.contains(&format!("`{sql}`")), "{sql}");
     }
+    let names = KEY_NAMES.replace('\r', "");
+    for sql in [names::READ, names::KEEP] {
+        assert!(names.contains(&format!("`{sql}`")), "{sql}");
+    }
+    assert!(names.contains(&format!("const namesKept = {};", names::KEPT)));
 }

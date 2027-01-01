@@ -21,6 +21,7 @@ export const ebayAccountDeletion: Subject = {
     channels: [
       // A receipt that is compared is locked, which needs the right to change it.
       "SELECT, INSERT, UPDATE ON channels_ebay_account_deletion_receipts",
+      "SELECT, INSERT, UPDATE, DELETE ON channels_ebay_notification_key_names",
       "SELECT (connection_id, account_id, provider_key, environment, status) ON channel_connections",
       // Not what is sealed there.
       "SELECT (connection_id, account_id, provider_key, environment) ON channels_connection_credentials",

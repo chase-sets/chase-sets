@@ -11,7 +11,8 @@ names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answer
 | `POST /api/channels/staff/ebay-account-deletion/lookup`          | Staff with `support.platform.manage`  |
 | `GET /api/channels/staff/ebay-account-deletion/subject-data-count` | The same                              |
 
-It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside it, which `src/incumbent_tests.rs` pins.
+It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside it and `read-model/key-names.ts`, which
+`src/incumbent_tests.rs` pins.
 
 1. **The address.** eBay sends one `challenge_code` and gets the SHA-256 of it, the verification token and the address.
 2. **A notice** counts with eBay's signature. Its header names a key, which the host asks eBay for with the deployment's
@@ -21,8 +22,11 @@ It follows `route.ts`, `signature.ts`, `runtime.ts` and `staff-route.ts` beside 
    the one who asked, so that the key and the token are kept for the next notice.
    A name eBay has no key for is not asked about again for ten minutes, 128 such names at most. In a minute the host asks
    at most five times for all names it does not know together, and five times for each one it knows. A notice that
-   cannot be checked for one of these reasons is 503, so that eBay sends it again. The host's memory of names and keys
-   ends with its process.
+   cannot be checked for one of these reasons is 503, so that eBay sends it again. The host's memory of keys and of
+   names without one ends with its process.
+   The names of the last eight keys that signed a notice which was kept are in `channels_ebay_notification_key_names`. A
+   host that has just started reads them with the first notice, so it knows those names and asks eBay for the keys. Where
+   they cannot be read or kept, a notice is taken all the same.
 3. **A receipt** is kept for 30 days: when the notice was made and a fingerprint of the user, with the user's id sealed.
    The same notice again changes nothing and is 200. Another one under its id is 409.
 4. **200 only when it is kept.** Without a setting, a key from eBay or the database the answer is 503, so eBay sends the
@@ -58,6 +62,7 @@ In the database of Channels the login needs, besides what every wait needs:
 
 - `SELECT, INSERT, UPDATE` on `channels_ebay_account_deletion_receipts`. Nothing is changed: a receipt that is compared
   is locked, which needs the right.
+- `SELECT, INSERT, UPDATE, DELETE` on `channels_ebay_notification_key_names`.
 - `SELECT` of `connection_id`, `account_id`, `provider_key` and `environment` on `channel_connections` and
   `channels_connection_credentials`, and of `status` on the first.
 
