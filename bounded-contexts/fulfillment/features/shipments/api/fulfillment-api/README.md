@@ -521,7 +521,7 @@ besides what every context needs. Its login needs `SELECT` in the databases of t
    `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
    `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
-5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
+5. Catalog: `catalog_items`, `catalog_item_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.

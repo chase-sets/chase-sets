@@ -620,7 +620,7 @@ export async function unread(bench: Bench) {
     ["inventory", "inventory_storage_locations", 503, {}],
     ["ordering", "ordering_postage_policy_pages", 200, {}],
     ["ordering", "ordering_postage_policy_pages", 503, heavy],
-    ["catalog", "catalog_resolved_product_measures", 200, heavy],
+    ["catalog", "catalog_item_product_measures", 200, heavy],
     ["channels", "channel_connector_inbound_payloads", 200, {}],
     [context, corrections, 503, {}],
   ] as const) {
