@@ -287,6 +287,13 @@ const headerText = (header: string, value: string) => {
 const counted = (header: string, text: string) =>
   header.startsWith("chase-sets-commit-") ? text.replace(/\b(evt|mla)_[0-9A-Za-z]+(?::\d+)?/gu, "$1") : text;
 
+/**
+ * What a side that had trouble storing something may say of it in its headers: another place, since a try that was
+ * rolled back uses places up, or less, since it never heard what it stored.
+ */
+export type Commits = "elsewhere" | "unheard";
+const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
+
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
 
@@ -341,7 +348,7 @@ export class Comparison {
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
    * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
-   * seconds they may say to wait.
+   * seconds they may say to wait. `commits` is for an answer that only one side had trouble with.
    */
   async same(
     name: string,
@@ -355,6 +362,7 @@ export class Comparison {
       within = later,
       place = (to) => to,
       counts = false,
+      commits,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
@@ -363,6 +371,7 @@ export class Comparison {
       within?: number;
       place?: (to: string) => string;
       counts?: boolean;
+      commits?: Commits | undefined;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -389,6 +398,8 @@ export class Comparison {
       ...Object.keys(own),
     ])) {
       if (transport.has(header)) continue;
+      const isCommit = header.startsWith("chase-sets-commit-");
+      if (commits === "unheard" && header === "chase-sets-commit-receipt") continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
@@ -397,7 +408,11 @@ export class Comparison {
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
+          // What native names is the last that the other names, since it did not hear of the first.
+          if (commits === "unheard" && header === "chase-sets-commit-event-ids")
+            return value.split(",").slice(-right.split(",").length).join(",");
           const text = headerText(header, header === "location" ? place(value) : value);
+          if (isCommit && commits === "elsewhere") return text.replace(isPlace, "its place");
           return counts ? counted(header, text) : text;
         });
         const difference = this.twins.difference(one!, other!);

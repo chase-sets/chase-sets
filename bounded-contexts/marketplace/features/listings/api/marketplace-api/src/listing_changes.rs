@@ -554,7 +554,7 @@ impl Asked {
 }
 
 /// Terms nobody can work a price out by fail, and say which account they are of in no answer.
-fn undecided(decision: Decision) -> Stop {
+pub fn undecided(decision: Decision) -> Stop {
     match decision {
         Decision::Refused(words) if words == price::BELOW_FEE => Refused::Fee.into(),
         Decision::Refused(words) if words != price::TERMS => Refused::Rejected.into(),

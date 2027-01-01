@@ -1,7 +1,7 @@
 //! The API's JSON answers and texts, as the TypeScript API writes them.
 
 use crate::relay::Holding;
-use chase_sets_api_mounts::Answer;
+use chase_sets_api_mounts::{Answer, agent_answers};
 use chase_sets_projection_runner::js;
 use corten::{
     ToJson,
@@ -10,11 +10,15 @@ use corten::{
 
 /// An answer as a response, its numbers and text written as `JSON.stringify` writes them.
 pub fn response(answer: Answer) -> Response {
-    response_of(answer, Body::from)
+    response_of(answer, false, Body::from)
 }
 
-/// The same, with what `body` makes of the text.
-pub fn response_of(mut answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
+/// The same, with what `body` makes of the text. An agent is told only what one may know.
+pub fn response_of(
+    mut answer: Answer,
+    is_agents: bool,
+    body: impl FnOnce(String) -> Body,
+) -> Response {
     let (body, media_type) = match answer.take_plain() {
         Some(text) if text.is_empty() => (Body::empty(), None),
         Some(text) => {
@@ -25,9 +29,16 @@ pub fn response_of(mut answer: Answer, body: impl FnOnce(String) -> Body) -> Res
             (own, Some("text/plain; charset=UTF-8"))
         }
         None => {
-            let text = answer
-                .take_written()
-                .unwrap_or_else(|| js::stringify(&answer.body));
+            let text = match answer.take_written() {
+                Some(text) if is_agents => agent_answers::clean_text(&text).unwrap_or(text),
+                Some(text) => text,
+                None => {
+                    if is_agents {
+                        agent_answers::clean(&mut answer.body);
+                    }
+                    js::stringify(&answer.body)
+                }
+            };
             drop(answer.body);
             (body(text), Some("application/json"))
         }
@@ -111,6 +122,24 @@ mod tests {
         let text = Answer::text(StatusCode::BAD_REQUEST, "No.");
         assert_eq!(kind(text), (400, named("text/plain; charset=UTF-8")));
         assert_eq!(kind(Answer::no_content()), (204, None));
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_told_no_secret_and_everybody_else_what_is_answered() {
+        let secret = r#"{"payment":{"processor_client_secret":"pi_1_secret_2"}}"#;
+        let clean = r#"{"payment":{"processor_client_secret":null}}"#;
+        let value = || Answer::ok(serde_json::from_str(secret).unwrap());
+        let written = || Answer::written(secret.to_owned());
+        for (answer, is_agents, expected) in [
+            (value(), true, clean),
+            (written(), true, clean),
+            (value(), false, secret),
+            (written(), false, secret),
+        ] {
+            let response = response_of(answer, is_agents, Body::from);
+            let body = corten::extract::bytes_up_to(response.into_body(), 1_000).await;
+            assert_eq!(body.unwrap().unwrap(), expected);
+        }
     }
 
     #[test]

@@ -253,6 +253,14 @@ function commandAddressId(c: Readonly<{ req: Readonly<{ param: (name: "id") => s
   return id.data;
 }
 
+/** The Listing a price is checked for, or none. */
+function previewedListingId(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const id = marketplaceRecoveryTargetSchema.shape.id.safeParse(value);
+  if (!id.success) throw new MarketplaceListingRequestError("id-invalid", "The listing ID is invalid.");
+  return id.data;
+}
+
 /** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
 function parseListingIdOverride(value: unknown): ListingId | undefined {
   const listingId = parseOptionalTypedIdBoundary(value, "lst", "listingIdOverride");
@@ -1119,14 +1127,16 @@ export function createAccountListingRoutes(
 
       const body = await readJsonFields(c);
 
-      const preview = await services.previewListingTerms({
-        accountId: access.actor.accountId,
-        priceAmount: String(body.priceAmount ?? ""),
-      });
+      const listingId = previewedListingId(body.listingId);
+      const quoted = { accountId: access.actor.accountId, priceAmount: String(body.priceAmount ?? "") };
+      const preview =
+        listingId === undefined
+          ? await services.previewListingTerms(quoted)
+          : await services.previewListingPrice({ ...quoted, listingId });
 
       return c.json(preview);
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected", "price-below-fee"]);
+      return listingErrorResponse(error, ["command-rejected", "id-invalid", "listing-not-found", "price-below-fee"]);
     }
   });
 

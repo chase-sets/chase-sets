@@ -73,7 +73,7 @@ describe("closed promotion material guards", () => {
     },
   );
 
-  it("rediscoveries are bounded to two and never report a conflicting append as success", async () => {
+  it("writes nothing to acquire a target and never reports a conflicting append as success", async () => {
     const { eventStore } = createInMemoryEventStore();
     let attempts = 0;
     const boundary = createPromotionTargetExclusion({
@@ -85,16 +85,18 @@ describe("closed promotion material guards", () => {
         throw createEventStoreError("concurrency_conflict", "synthetic competing writer");
       },
     });
+    const session = await boundary.acquire({
+      keys: [{ level: "item", providerKey: "synthetic", externalKey: "retry" }],
+      additionalTargetIds: ["cat_candidate_retry"],
+      context,
+      validateAuthority: async () => undefined,
+      selectTarget: async () => "cat_candidate_retry",
+    });
+    expect(attempts).toBe(0);
     await expect(
-      boundary.acquire({
-        keys: [{ level: "item", providerKey: "synthetic", externalKey: "retry" }],
-        additionalTargetIds: ["cat_candidate_retry"],
-        context,
-        validateAuthority: async () => undefined,
-        selectTarget: async () => "cat_candidate_retry",
-      }),
-    ).rejects.toThrow("promotion-target-rediscovery-exhausted");
-    expect(attempts).toBe(3);
+      session.append({ streamId: "catalog.item-cat_candidate_retry", expectedVersion: 0, context, events: [] }),
+    ).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(attempts).toBe(1);
     expect(await eventStore.readAll()).toEqual([]);
   });
 

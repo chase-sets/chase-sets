@@ -22,7 +22,7 @@ to. Nothing here asks the payment provider.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
-| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_claims.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -202,6 +202,15 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     in between.
 23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
     the workers.
+24. One confirmation at a time sells from each version of a Sell List. Before its first step a request stores a
+    claim in `checkout.sell-list-sale-v1-{fingerprint}`, which is named after the seller and the version, while the
+    list is at that version. Another confirmation is 409 `checkout_sell_list_sale_open` then, at either host, until
+    the list has changed. A request that has sold and listed nothing takes its own claim back where Marketplace
+    refused the step before it wrote anything. After any other answer, or none, the claim stays, and the same
+    confirmation goes on with it. From the claim on this host answers by itself, also where it has no room for a
+    step: that is 409 `checkout_handoff_interrupted`, and to confirm again goes on.
+25. An offer counts as sold only once Marketplace shows that this confirmation accepted it. Where it was accepted in
+    another way the line is `conflict`, and where nobody can say it is `ambiguous`.
 
 ## Settings
 
@@ -293,7 +302,9 @@ access their READMEs list, even where the environment does not name them:
    writes one.
 8. A Checkout Session is told from its page. While nothing has come of it, it is read from its events as
    well, and they are told where they know of an order, a payment, an Offer or a cancellation that the page
-   does not. A session that is ordered and not paid is told with the quote its orders were made from.
+   does not. A session that is ordered and not paid is told with the quote its orders were made from. A cart
+   that is ordered, paid or not, is told with the lines its orders do not hold in full, which stayed in the cart
+   (`cart_line_ids_left_out`). It is left out where there are none, or where nobody noted what was ordered.
 9. The cart of a session that nobody has ordered is judged again on every read, with what its buyer decided
    before. If it is not the same any more, the answer is 400: `readiness_snapshot_stale`,
    `split_group_handoff_stale` or `unresolved_fulfillment`. A cart its buyer had before signing in is part of

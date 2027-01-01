@@ -170,6 +170,19 @@ fn the_typescript_is_the_one_this_follows() {
             part(OUTBOX, "function parseRealtimeProjectionPatchJson(", END),
             0x2670_1a5e_3051_7318,
         ),
+        // What is told of them all.
+        (
+            part(
+                ROUTES,
+                "export async function createRealtimeStatusSnapshot(",
+                END,
+            ),
+            0x012a_053c_10b4_409b,
+        ),
+        (
+            part(APP, "    app.get(\"/internal/realtime/status\"", "\n    );"),
+            0xdd9d_3f6f_c6f5_6c14,
+        ),
         // The topics of each context.
         (
             part(CATALOG, "export const catalogAdminRealtimeSurfaces", "\n\n"),
@@ -254,6 +267,20 @@ fn the_typescript_is_the_one_this_follows() {
     ]);
 }
 
+/// The pins above hold the rest of these lists.
+#[test]
+fn the_topics_of_each_context_are_its_own() {
+    for (keeper, source) in
+        super::topics::KEEPERS
+            .iter()
+            .zip([CATALOG, DISCOVERY, MARKETPLACE, ATTENTION, PRICING])
+    {
+        for topic in keeper.exact.iter().chain(keeper.prefixes) {
+            assert!(source.contains(&format!("\"{topic}\"")), "{topic}");
+        }
+    }
+}
+
 #[test]
 fn no_other_context_keeps_patches() {
     let contexts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bounded-contexts");
@@ -267,5 +294,8 @@ fn no_other_context_keeps_patches() {
         .map(|entry| entry.file_name().into_string().unwrap())
         .collect();
     owners.sort();
-    assert_eq!(owners, super::topics::stores());
+    assert_eq!(
+        owners,
+        super::topics::KEEPERS.each_ref().map(|keeper| keeper.name)
+    );
 }

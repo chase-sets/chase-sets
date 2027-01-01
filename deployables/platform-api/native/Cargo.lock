@@ -202,6 +202,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-event-store",
@@ -283,9 +284,11 @@ dependencies = [
 name = "chase-sets-auth-request-actor"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-api-mounts",
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
@@ -631,6 +634,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
@@ -644,11 +648,13 @@ dependencies = [
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]
