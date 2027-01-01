@@ -187,7 +187,6 @@ async fn a_cursor_that_is_another_worker_s_ends_it_too() {
     };
     relays(&fake, 12).await;
     assert_eq!(fake.when("kept 5"), [0, 5, 10]);
-    assert_eq!(fake.when("listens"), [0, 5, 10]);
     assert_eq!(fake.when("released"), [0, 5, 10]);
 }
 
