@@ -1906,7 +1906,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {

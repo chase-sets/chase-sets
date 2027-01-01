@@ -1,10 +1,12 @@
 use super::{Error, Session, append::Context};
-use crate::{Fact, Replay, pass::Page};
+use crate::{Fact, Replay, pass::Page, signals::Operation};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
 use tokio_postgres::{Row, types::ToSql};
 
+/// What metrics call it.
+pub(super) const READ_STREAM: &str = "read_stream";
 /// The incumbent event store's `readStream`: one stream from a version, in order.
 pub(crate) const STREAM: &str = "SELECT event_id, stream_id, stream_version, global_position, event_type, payload, metadata, occurred_at, recorded_at, trace_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2::bigint ORDER BY stream_version ASC LIMIT $3::bigint";
 
@@ -236,6 +238,7 @@ impl Source {
             return Err(Error::Source);
         }
         params.push(limit);
+        let read = Operation::begin("read_all");
         let rows = self
             .0
             .db
@@ -249,6 +252,7 @@ impl Source {
         };
         let facts: Option<Vec<_>> = rows.iter().map(fact).collect();
         let facts = facts.ok_or(Error::Source)?;
+        read.done();
         let cut = usize::try_from(found).is_ok_and(|found| found > facts.len());
         Ok(Page { facts, cut })
     }
@@ -265,16 +269,14 @@ impl Source {
     }
     /// Up to `limit` events of one stream from `from`, in version order.
     pub async fn stream(&self, id: &str, from: i64, limit: i64) -> Result<Vec<Fact>, Error> {
-        self.0
-            .db
-            .client()
-            .query(STREAM, &[&id, &from, &limit])
-            .await
-            .map_err(|_| Error::Source)?
-            .iter()
-            .map(fact)
-            .collect::<Option<_>>()
-            .ok_or(Error::Source)
+        let read = Operation::begin(READ_STREAM);
+        let client = self.0.db.client();
+        let rows = client.query(STREAM, &[&id, &from, &limit]).await;
+        let rows = rows.map_err(|_| Error::Source)?;
+        let facts = rows.iter().map(fact).collect::<Option<_>>();
+        let facts = facts.ok_or(Error::Source)?;
+        read.done();
+        Ok(facts)
     }
 }
 

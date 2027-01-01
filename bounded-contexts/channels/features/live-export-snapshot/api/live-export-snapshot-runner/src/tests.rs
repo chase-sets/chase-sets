@@ -229,28 +229,32 @@ fn an_export_is_measured_as_the_incumbent_writes_it() {
     assert_eq!(js::stringify(&wide).len(), 830);
 }
 
-/// The SKUs and what each is, as `listedSkus` answered for the same rows.
+/// The SKUs, what each is and whether it is in stock, as `listedSkus` answered for
+/// the same rows.
 #[test]
 fn the_skus_an_export_lists_are_the_incumbents() {
     let long = FACE.repeat(128);
     let rows = [
-        ("9", json!({})),
-        ("9", json!({ "TCGplayer Id": "other", "Title": "x" })),
-        ("10", json!({ "Condition": " Near Mint " })),
-        ("11", json!({})),
-        ("11", json!({ "Condition": "Lightly Played" })),
-        ("11", json!({})),
-        ("12", json!({ "Set Name": long })),
-        ("13", json!({ "Set Name": format!("{long}x") })),
-        ("12345678901234567", json!({})),
-        ("14", json!({ "Number": null })),
-        ("8", json!({ "Product Name": "" })),
-        ("15", json!({ "Condition": "a" })),
-        ("15", json!({ "Condition": "b".repeat(257) })),
+        ("9", 0, json!({})),
+        ("9", 3, json!({ "TCGplayer Id": "other", "Title": "x" })),
+        ("10", 0, json!({ "Condition": " Near Mint " })),
+        ("11", 1, json!({})),
+        ("11", 1, json!({ "Condition": "Lightly Played" })),
+        ("11", 1, json!({})),
+        ("12", 1, json!({ "Set Name": long })),
+        ("13", 1, json!({ "Set Name": format!("{long}x") })),
+        ("12345678901234567", 1, json!({})),
+        ("14", 1, json!({ "Number": null })),
+        ("8", 2, json!({ "Product Name": "" })),
+        ("8", 0, json!({ "Product Name": "" })),
+        // A row that is left out has no say.
+        ("15", 0, json!({ "Condition": "a" })),
+        ("15", 5, json!({ "Condition": "b".repeat(257) })),
     ];
     // An export holds no key twice under one condition, so each row has its own.
-    let own = |((sku, over), number): (&(&str, Value), i64)| {
-        row(sku, number, Some(&number.to_string()), over)
+    let own = |((sku, quantity, over), number): (&(&str, i64, Value), i64)| {
+        let row = row(sku, number, Some(&number.to_string()), over);
+        with(&row, "/totalQuantity", Some(json!(quantity)))
     };
     let value = export(&rows.iter().zip(2..).map(own).collect::<Vec<_>>());
     let limits = Limits {
@@ -260,18 +264,19 @@ fn the_skus_an_export_lists_are_the_incumbents() {
     let listed = Snapshot::read(&value, limits).unwrap().listed();
     let lotus = ["Magic", "Alpha", "Black Lotus", "232", "Near Mint"];
     let expected = [
-        ("9", lotus),
-        ("10", lotus),
+        ("9", lotus, true),
+        ("10", lotus, false),
         (
             "12",
             ["Magic", long.as_str(), "Black Lotus", "232", "Near Mint"],
+            true,
         ),
-        ("8", ["Magic", "Alpha", "", "232", "Near Mint"]),
-        ("15", ["Magic", "Alpha", "Black Lotus", "232", "a"]),
+        ("8", ["Magic", "Alpha", "", "232", "Near Mint"], true),
+        ("15", ["Magic", "Alpha", "Black Lotus", "232", "a"], false),
     ];
     assert_eq!(
         listed,
-        expected.map(|(sku, said)| Listed::new(sku, said).unwrap())
+        expected.map(|(sku, said, in_stock)| Listed::new(sku, said, in_stock).unwrap())
     );
 }
 
@@ -875,7 +880,7 @@ fn the_decisions_are_the_incumbents() {
                 include_str!("../../../domain/listed-skus.ts"),
                 "export function listedSkus(",
             ),
-            "df56f39c2fa4a223fd3f2e3eaf59b91c266e70130640721c96b4811c5af9f237",
+            "b8701c5e3d9520db252c590c64d329abb48f9a03e6ce789e7726ba2fff4aabdc",
         ),
         (
             "liveExportShadowRows",

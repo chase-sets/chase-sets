@@ -29,15 +29,18 @@ const FIELD: usize = 256;
 pub struct Listed {
     sku: String,
     fields: [String; 5],
+    in_stock: bool,
 }
 
 impl Listed {
-    /// None is a SKU or a field the incumbent refuses.
-    pub fn new(sku: &str, fields: [&str; 5]) -> Option<Self> {
+    /// One in_stock is read before those that are sold out. None is a SKU or a
+    /// field the incumbent refuses.
+    pub fn new(sku: &str, fields: [&str; 5], in_stock: bool) -> Option<Self> {
         let sound = is_sku(sku) && fields.iter().all(|field| js::length(field) <= FIELD);
         sound.then(|| Self {
             sku: sku.to_owned(),
             fields: fields.map(|field| js::trim(field).to_owned()),
+            in_stock,
         })
     }
 
@@ -45,7 +48,7 @@ impl Listed {
         &self.sku
     }
 
-    /// `channelSkuEvidenceDigest`.
+    /// `channelSkuEvidenceDigest`. Stock is no evidence, so a sale opens no SKU again.
     fn digest(&self) -> String {
         let fields = Value::from(self.fields.as_slice());
         let digest = Sha256::digest(js::stringify(&fields));
@@ -58,7 +61,10 @@ impl Listed {
         let listing: serde_json::Map<String, Value> = named
             .map(|(name, field)| ((*name).to_owned(), field.as_str().into()))
             .collect();
-        json!({ "sku_id": self.sku, "evidence_digest": self.digest(), "listing": listing })
+        json!({
+            "sku_id": self.sku, "evidence_digest": self.digest(), "listing": listing,
+            "in_stock": self.in_stock,
+        })
     }
 }
 
