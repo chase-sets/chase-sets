@@ -52,7 +52,7 @@ export function createMarketObservationRoutes(
       return {
         kind: "market-observations",
         requestId: marketRequest.requestId,
-        // This is the lifetime of the v2 offer, not the Pricing request.
+        // This is the lifetime of the v2 offer, not the Pricing request or its v1 upload contract.
         expiresAt: new Date(Date.parse(await deps.databaseNow()) + 5 * 60_000).toISOString(),
         marketRequest,
       };
