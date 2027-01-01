@@ -11,6 +11,8 @@ export const agentEconomics: Subject = {
   ...reads,
   mount: "agent-tools",
   native: `agent-tools,${control}`,
+  // Identity is asked who operates the platform.
+  grants: { ...reads.grants, identity: [...(reads.grants?.identity ?? []), "SELECT ON event_store_events"] },
   hasStreams: true,
   keepsCalls: true,
 };

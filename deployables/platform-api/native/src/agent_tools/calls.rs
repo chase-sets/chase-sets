@@ -813,6 +813,9 @@ mod tests {
             "inventory.preview-stock-cost",
             "ordering.preview-postage-policy",
         ];
+        /// What asks for all that it tells of, as its catalog says, and not for the permission of its route's
+        /// context, which no agent can be granted.
+        const ASKS_OTHERWISE: [&str; 1] = ["channels.get-sale-earnings"];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
         let mut names = Vec::new();
@@ -841,9 +844,10 @@ mod tests {
                     Access::Permission(permission) => asks_one_of(&[permission]),
                     Access::AnyOf(these) => asks_one_of(these),
                 };
-                assert!(
+                assert_ne!(
                     is_as_strict(rule),
-                    "{} asks for less than its route",
+                    ASKS_OTHERWISE.contains(&tool.name),
+                    "{} asks for less than its route, or for no less",
                     tool.name
                 );
                 for path in tool.reads_too {

@@ -1,6 +1,6 @@
 import { sameKept } from "./agent-call-logs";
 import { call, expected, read, same, told } from "./agent-calls";
-import { during, throughMemberships } from "./agent-operators";
+import { before, during, throughMemberships } from "./agent-operators";
 import {
   content,
   counts,
@@ -62,7 +62,9 @@ export async function everybody(bench: Bench) {
     ] as const) {
       const title = `${tool} for ${name}`;
       const answers = await same(compare, title, may === null ? 401 : 200, call(tool, given, headers));
-      expected(bench, title, answers, may === null ? nobody : unavailable);
+      // Identity says here from the start that this one operates the platform.
+      const words = name === "platform admin" ? null : unavailable;
+      expected(bench, title, answers, may === null ? nobody : words);
     }
   }
   // An agent that was granted what is sent and nothing else.
@@ -207,7 +209,8 @@ export async function operating(bench: Bench) {
         [getQueue, { facilityId: facilities.tidy }],
         [resolve, { facilityId: facilities.busy, identifier: id("rsh", returns.full) }],
       ] as const) {
-        const words = operates && name !== "agent without operations" ? null : unavailable;
+        const may = (operates || when === before) && name !== "agent without operations";
+        const words = may ? null : unavailable;
         await said(bench, `${tool} for the ${name} ${when}`, call(tool, given, headers), words);
       }
     if (when === during) {

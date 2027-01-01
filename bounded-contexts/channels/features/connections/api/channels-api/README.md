@@ -67,8 +67,8 @@ what channels send have prefixes of their own and stay with the TypeScript API.
 
 At `/mcp`, `agents.rs` answers `channels.get-sale-earnings` with what `GET /api/channels/sale-earnings` finds, and says
 whose it is. The [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who
-may call it, and answers it only while that route is native. It needs `orders.view`, `inventory.view` and `payouts.view`,
-as the route does.
+may call it, and answers it only while that route is native. It needs `orders.view`, `inventory.view` and `payouts.view`.
+The route also needs `channels.view`, for which there is no scope an agent could be granted; the tool does not ask for it.
 
 ## Who may read and change what
 
