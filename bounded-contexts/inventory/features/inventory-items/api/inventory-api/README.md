@@ -400,7 +400,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 6. A record is read 500 rows at a time, both for the comparison with the stock and for the digest a start
    keeps. Of each row and each item only its numbers are kept, about 100 bytes for the two and up to twice
    that with the room the tables have left, and the few that are told in full are read again. So the largest
-   record fits in what a request may hold, beside some 100,000 items. A seller with more of them is left to the TypeScript API, as is a file that needs more.
+   record fits in what a request may hold, beside some 100,000 items. A seller with more of them
+   is left to the TypeScript API, as is a file that needs more.
 
 ## Before the TypeScript routes go
 
