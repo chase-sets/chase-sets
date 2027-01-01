@@ -576,9 +576,9 @@ runs it yet.
    `identity_agent_grant_revocation_work`.
 3. Without an argument the TypeScript command turns them on. This one refuses.
 
-A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. Two things
-differ: for a login that is refused the diagnostic does not tell the class of the SQLSTATE, and a connection that ends
-halfway is a failed connection also where no SQLSTATE came with it, which the TypeScript command calls a failed read.
+A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
+differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
+of its SQLSTATE, also where the TypeScript command calls it a failed read.
 `native-grant-revocation-parity.test.ts` compares both.
 
 ## Before the TypeScript API goes
