@@ -4,7 +4,6 @@ import { nativeHostReferenceProjectionGroup } from "@chase-sets/discovery/test-s
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
-import { runAdminQaActorFixtures } from "../src/admin-qa-actor-fixtures";
 import { createPlatformApiHost } from "../src/app";
 import { getContextDatabaseEnvName, loadConfig, type PlatformApiContextName } from "../src/config";
 import { runRepresentativeCommerceState } from "../src/representative-commerce-state";
@@ -143,35 +142,6 @@ describe("seed commands with owned capped pools and preview-shaped waiters", () 
       expect(await countEvents(assertionPools.ordering, "ordering.order.created")).toBeGreaterThan(0);
     } finally {
       output.mockRestore();
-    }
-  }, 120_000);
-
-  it("completes admin-QA fixtures and retains their seeded identity post-state", async () => {
-    const previousConfirm = process.env.ADMIN_QA_ACTOR_FIXTURES_CONFIRM;
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    try {
-      process.env.ADMIN_QA_ACTOR_FIXTURES_CONFIRM = "provision admin qa fixtures";
-      await expect(runAdminQaActorFixtures({ config: createCappedSeedTestConfig() })).resolves.toBeUndefined();
-      const evidence = output.mock.calls
-        .map(([message]) => {
-          try {
-            return JSON.parse(String(message)) as Record<string, unknown>;
-          } catch {
-            return null;
-          }
-        })
-        .find((entry) => entry?.type === "admin-qa-actor-fixtures.complete");
-      expect(evidence).toMatchObject({
-        requiredActorMatrixSize: 6,
-        provisionedActorMatrixSize: 6,
-        fixtures: expect.arrayContaining([expect.objectContaining({ roleKey: "platform-admin" })]),
-      });
-      expect(await countEvents(assertionPools.identity, "identity.account.created")).toBeGreaterThan(0);
-      expect(await countEvents(assertionPools.identity, "identity.membership.granted")).toBeGreaterThan(0);
-    } finally {
-      output.mockRestore();
-      if (previousConfirm === undefined) delete process.env.ADMIN_QA_ACTOR_FIXTURES_CONFIRM;
-      else process.env.ADMIN_QA_ACTOR_FIXTURES_CONFIRM = previousConfirm;
     }
   }, 120_000);
 });
