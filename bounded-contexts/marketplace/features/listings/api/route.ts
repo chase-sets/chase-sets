@@ -1127,11 +1127,12 @@ export function createAccountListingRoutes(
 
       const body = await readJsonFields(c);
 
-      const preview = await services.previewListingTerms({
-        accountId: access.actor.accountId,
-        priceAmount: String(body.priceAmount ?? ""),
-        listingId: previewedListingId(body.listingId),
-      });
+      const listingId = previewedListingId(body.listingId);
+      const quoted = { accountId: access.actor.accountId, priceAmount: String(body.priceAmount ?? "") };
+      const preview =
+        listingId === undefined
+          ? await services.previewListingTerms(quoted)
+          : await services.previewListingPrice({ ...quoted, listingId });
 
       return c.json(preview);
     } catch (error) {

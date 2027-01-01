@@ -4108,7 +4108,9 @@ pub struct SupplyItems {
 /// shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TermsPreview {
-    pub account_type: String,
+    /// `None` with the rest of today's terms when today's sales fee is above the price and the
+    /// listing's own is not.
+    pub account_type: Option<String>,
     /// The quote a price write sends back, so it is the one the seller saw.
     pub fee_quote_fingerprint: Option<String>,
     pub agreement_id: Option<String>,

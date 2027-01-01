@@ -1511,7 +1511,7 @@
     "quote_units_one": "{net} for {count} unit, after a {fee} sales fee",
     "quote_units_other": "{net} each for {count} units, after a {fee} sales fee",
     "quote_keeps_fee": "Units you've already listed keep the sales fee they were listed with. Today's sales fee at this price is {fee}, for new listings and units you add.",
-    "quote_added": "Units you add now: at {price} you get {net} for each one sold, after a {fee} sales fee.",
+    "quote_added": "Units you add now: at {price} you get {net} for each one sold, after a {fee} sales fee, before shipping and order protection.",
     "change_quantity": "Change quantity",
     "quantity_label": "Quantity for sale",
     "quantity_hint": "How many to sell from now on. It goes down with each sale on Chase Sets, and adding stock doesn't raise it. Leave it empty to offer everything in stock, including stock you add later. Units added later use the sales fee in effect when you add them.",

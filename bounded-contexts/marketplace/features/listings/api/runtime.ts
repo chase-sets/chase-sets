@@ -59,6 +59,7 @@ import type {
   MarketplaceListingBatchResult,
   MarketplaceListingFeeLockReportEntry,
   MarketplaceListingFeeHistoryEntry,
+  MarketplaceListingPricePreview,
   MarketplaceListingTermsPreview,
   MarketplacePublicStandardTermsPreview,
 } from "../ui/contracts";
@@ -592,10 +593,13 @@ type MarketplaceListingCoreServices = Readonly<{
   previewListingEvidenceReadiness: (
     params: Readonly<{ accountId: string; inventoryItemId: string; priceAmount: string; now?: string | null }>,
   ) => Promise<import("../ui/contracts").MarketplaceListingEvidenceReadiness>;
-  /** Names a Listing to also get what its own units would pay, which is what saving the price gives. */
   previewListingTerms: (
-    params: Readonly<{ accountId: string; priceAmount: string; listingId?: string }>,
+    params: Readonly<{ accountId: string; priceAmount: string }>,
   ) => Promise<MarketplaceListingTermsPreview>;
+  /** What saving a price on a Listing would give its units, beside today's terms. Refuses what saving would refuse. */
+  previewListingPrice: (
+    params: Readonly<{ accountId: string; listingId: string; priceAmount: string }>,
+  ) => Promise<MarketplaceListingPricePreview>;
   previewPublicStandardListingTerms: (
     params: Readonly<{ priceAmount: string }>,
   ) => Promise<MarketplacePublicStandardTermsPreview>;
@@ -3009,14 +3013,24 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       return buildMarketplaceListingEvidenceReadiness(snapshot, [], readiness);
     },
     previewListingTerms: async (params) => {
-      if (params.listingId === undefined) return quoteListingTerms(params.accountId, params.priceAmount);
-      normalizePriceAmount(params.priceAmount);
-      const listing = await loadOwnedListingState(params.listingId, params.accountId);
+      return quoteListingTerms(params.accountId, params.priceAmount);
+    },
+    previewListingPrice: async ({ accountId, listingId, priceAmount }) => {
+      const basis_amount = normalizePriceAmount(priceAmount);
+      const listing = await loadOwnedListingState(listingId, accountId);
       assertNativeListingCommand(listing);
+      // Every Fee Lock is requoted first: a sold out Listing still has its last ones, and saving the price requotes them.
+      const requoted = previewListingUnits(listing.feeLocks, priceAmount);
       // The next units of a sold out Listing are all new ones.
-      const feeLocks = isListingQuantitySold(listing) ? [] : listing.feeLocks;
-      const listing_units = previewListingUnits(feeLocks, params.priceAmount);
-      return { ...(await quoteListingTerms(params.accountId, params.priceAmount)), listing_units };
+      const listing_units = isListingQuantitySold(listing) ? [] : requoted;
+      try {
+        return { ...(await quoteListingTerms(accountId, priceAmount)), listing_units };
+      } catch (error) {
+        // Today's fee can be above a price that the Listing's own units can have. Only units added now would pay it.
+        if (error instanceof SalesFeeExceedsPriceError && listing_units.length > 0)
+          return { basis_amount, listing_units };
+        throw error;
+      }
     },
     previewPublicStandardListingTerms: async (params) => {
       return quotePublicStandardListingTerms(params.priceAmount);

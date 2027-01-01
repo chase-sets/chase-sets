@@ -35,7 +35,7 @@ Content-Type: application/json
 }
 ```
 
-That quote is for units put on sale today. To check a new price for an existing Listing, name it with `listingId`. The answer then also has `listing_units`: what its units would pay at that price, each by its own Fee Lock, which is what saving the price gives.
+That quote is for units put on sale today. To check a new price for an existing Listing, name it with `listingId`. The answer then also has `listing_units`: what its units would pay at that price, each by its own Fee Lock, which is what saving the price gives. It refuses a price that saving would refuse. When only today's sales fee is above the price, the answer has just `basis_amount` and `listing_units`.
 
 Publish the already fee-locked draft:
 

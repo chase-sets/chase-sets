@@ -17804,6 +17804,14 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "1.00" => {
             Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."))
         }
+        // Today's fee is above this price, and the listing's own is not.
+        ("POST", TERMS_PREVIEW) if sent["priceAmount"] == "0.10" => Some(
+            Json(json!({
+                "basis_amount": "0.10",
+                "listing_units": [{ "unit_count": 1, "marketplace_sales_fee_unit_amount": "0.00", "seller_net_unit_amount": "0.10" }],
+            }))
+            .into_response(),
+        ),
         ("POST", TERMS_PREVIEW) => Some(
             Json(json!({
                 "account_type": "individual", "basis_amount": sent["priceAmount"], "marketplace_sales_fee_unit_amount": "4.50",
@@ -20457,6 +20465,13 @@ async fn a_price_check_says_what_each_unit_keeps_and_when_todays_fee_is_lower() 
     assert!(page.contains("$39.00 for 1 unit, after a $6.00 sales fee"), "{page}");
     assert!(page.contains("$40.50 each for 3 units, after a $4.50 sales fee"), "{page}");
     assert!(page.contains(keeps) && !page.contains("At $45.00 you get"), "{page}");
+    // A price under today's fee is still one the listing can have.
+    let (status, _, html) =
+        pilot.send(get("/account/listings/lst_all?preview=1&priceAmount=0.10&priceCurrencyCode=USD", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("At $0.10 you get $0.10 for each one sold, after a $0.00 sales fee"), "{page}");
+    assert!(!page.contains("keep the sales fee"), "{page}");
 }
 
 #[tokio::test]
@@ -20467,7 +20482,7 @@ async fn a_quantity_refused_for_a_new_fee_says_what_the_added_units_pay_and_noth
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     let page = text(&html);
     assert!(
-        page.contains("Units you add now: at $399.99 you get $387.99 for each one sold, after a $12.00 sales fee."),
+        page.contains("Units you add now: at $399.99 you get $387.99 for each one sold, after a $12.00 sales fee, before shipping and order protection."),
         "{page}"
     );
     assert!(!page.contains("At $399.99 you get"), "{page}");

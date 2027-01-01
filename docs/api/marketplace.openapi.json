@@ -132,7 +132,7 @@
     "/api/marketplace/account/listing-availability/disable": { "post": { "tags": ["Listings and Offers"], "summary": "Turn off the account's listings for new purchase commitments.", "responses": { "200": { "$ref": "#/components/responses/Command" }, "400": { "$ref": "#/components/responses/ValidationFailed" } } } },
     "/api/marketplace/account/listing-availability/enable": { "post": { "tags": ["Listings and Offers"], "summary": "Turn on the account's listings for new purchase commitments.", "responses": { "200": { "$ref": "#/components/responses/Command" } } } },
     "/api/marketplace/account/listings": {"get":{"tags":["Listings and Offers"],"summary":"List account listings.","responses":{"200":{"$ref":"#/components/responses/AccountListings"},"400":{"$ref":"#/components/responses/ValidationFailed"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]},"post":{"tags":["Listings and Offers"],"summary":"Create a listing.","responses":{"201":{"$ref":"#/components/responses/Command"}}}},
-    "/api/marketplace/account/listings/preview": { "post": { "tags": ["Listings and Offers"], "summary": "Preview what a listing would pay at a price.", "description": "The quote is for units put on sale today. Name one of the account's listings to also get listing_units: what its own units pay at that price, by the fee terms they were put on sale with. Saving the price gives those amounts.", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["priceAmount"], "properties": { "priceAmount": { "type": "string" }, "listingId": { "type": "string" } } } } } }, "responses": { "200": { "$ref": "#/components/responses/ListingTermsPreview" }, "400": { "$ref": "#/components/responses/ValidationFailed" }, "404": { "$ref": "#/components/responses/NotFound" } } } },
+    "/api/marketplace/account/listings/preview": { "post": { "tags": ["Listings and Offers"], "summary": "Preview what a listing would pay at a price.", "description": "The quote is for units put on sale today. Name one of the account's listings to also get listing_units: what its own units pay at that price, by the fee terms they were put on sale with. Saving the price gives those amounts. A price that saving would refuse is refused.", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["priceAmount"], "properties": { "priceAmount": { "type": "string" }, "listingId": { "type": "string" } } } } } }, "responses": { "200": { "$ref": "#/components/responses/ListingTermsPreview" }, "400": { "$ref": "#/components/responses/ValidationFailed" }, "404": { "$ref": "#/components/responses/NotFound" } } } },
     "/api/marketplace/account/listings/fee-lock-report": {"get":{"tags":["Listings and Offers"],"summary":"List seller-visible fee lock report rows for listing management and support.","responses":{"200":{"$ref":"#/components/responses/ListingFeeLockReport"},"400":{"$ref":"#/components/responses/ValidationFailed"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]}},
     "/api/marketplace/account/listings/{id}": {"get":{"tags":["Listings and Offers"],"summary":"Get an account listing.","responses":{"200":{"$ref":"#/components/responses/AccountListing"},"404":{"$ref":"#/components/responses/NotFound"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]}},
     "/api/marketplace/account/listings/{id}/fee-history": { "get": { "tags": ["Listings and Offers"], "summary": "List seller-visible listing fee lock history.", "responses": { "200": { "$ref": "#/components/responses/ListingFeeHistory" }, "404": { "$ref": "#/components/responses/NotFound" } } } },
@@ -668,10 +668,18 @@
           "schedule_id": { "type": ["string", "null"] },
           "agreement_id": { "type": ["string", "null"] },
           "resolved_at": { "type": "string", "format": "date-time" },
-          "fee_quote_fingerprint": { "type": "string" },
+          "fee_quote_fingerprint": { "type": "string" }
+        }
+      },
+      "MarketplaceListingPricePreview": {
+        "type": "object",
+        "description": "A price checked for one listing. It also has every field of MarketplaceListingTermsPreview, unless today's sales fee is above the price and the listing's own fee is not.",
+        "required": ["basis_amount", "listing_units"],
+        "properties": {
+          "basis_amount": { "type": "string" },
           "listing_units": {
             "type": "array",
-            "description": "Only when the preview names a listing. Units that pay the same are one entry. Empty when the listing is sold out, because units added to it take today's terms.",
+            "description": "What the listing's own units pay, which is what saving the price gives. Units that pay the same are one entry. Empty when the listing is sold out, because units added to it take today's terms.",
             "items": {
               "type": "object",
               "required": ["unit_count", "marketplace_sales_fee_unit_amount", "seller_net_unit_amount"],
@@ -804,7 +812,7 @@
       "AccountListing": { "description": "One of the account's listings.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccountListing" } } } },
       "PayoutSummary": { "description": "Complete account-scoped payout summary. A bounded-incomplete result fails closed for next and blocked answers.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PayoutSummary" } } } },
       "OutboundOperations": { "description": "Account-scoped outbound operation log page and independent event-origin summary.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OutboundOperationsResponse" } } } },
-      "ListingTermsPreview": { "description": "Seller-confirmed fee preview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MarketplaceListingTermsPreview" } } } },
+      "ListingTermsPreview": { "description": "Seller-confirmed fee preview.", "content": { "application/json": { "schema": { "anyOf": [{ "$ref": "#/components/schemas/MarketplaceListingTermsPreview" }, { "$ref": "#/components/schemas/MarketplaceListingPricePreview" }] } } } },
       "ListingFeeHistory": { "description": "Listing fee lock history.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingFeeHistoryResponse" } } } },
       "ListingFeeLockReport": { "description": "Marketplace sales fee lock report.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingFeeLockReportResponse" } } } },
       "PayoutEmbeddedSession": { "description": "Embedded payout setup or account management session. Client secrets are returned only to the authenticated caller and must not be stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PayoutEmbeddedSessionResponse" } } } },
