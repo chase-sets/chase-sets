@@ -1064,6 +1064,8 @@ components:
         value: "native"
       - name: "WORKER_NATIVE_TURNS"
         value: "small"
+      - name: "WORKER_NATIVE_JOB_SCHEDULE"
+        value: "native"
       - name: "WORKER_NATIVE_TELEMETRY"
         value: "native"
     envOverrides:
