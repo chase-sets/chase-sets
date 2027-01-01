@@ -70,7 +70,7 @@ export async function looks(bench: Bench) {
       `revoked_at = ${past}`,
       "user_id = 'another'",
       `account_id = '${accounts.stranger}'`,
-      "pairing_id = pairing_id || '-another'",
+      "pairing_id = pairing_id || '_another'",
     ]) {
       const over = await paired(bench, door);
       await granted(bench, over.connection, change);
@@ -98,7 +98,7 @@ export async function looks(bench: Bench) {
   for (const side of sides) await append(bench, side, stream(theirs), [["channels.connection.connected", first]]);
   await align(bench);
   for (const door of doors)
-    for (const connection of ["nobody", theirs, "a b", encodeURIComponent("\u00e9/"), "%zz"])
+    for (const connection of ["nobody", theirs, "a%20b", encodeURIComponent("\u00e9/"), "%zz"])
       for (const [more, body] of [
         ["", undefined],
         ["/code", {}],
@@ -120,7 +120,7 @@ export async function looks(bench: Bench) {
 
 /** A code ends what was there, unless it is asked to leave an extension that works. */
 export async function codes(bench: Bench) {
-  const { compare, at } = bench;
+  const { at } = bench;
   const keeping = { keepPaired: true };
   const ask = (connection: number, body: unknown = {}, caller: CallerName = "owner") =>
     at(held.of(connection, "/code"), caller, { method: "POST", body });
@@ -160,7 +160,7 @@ export async function codes(bench: Bench) {
   await everywhere(bench, "DELETE FROM channel_tcgplayer_seller_binding_accounts");
   for (const body of [{ keepPaired: false }, { keepPaired: null }, { keepPaired: 1 }, { more: 1 }, [], "null", 5])
     await refuses(bench, `a code with ${JSON.stringify(body)}`, 400, "invalid-request", ask(closes, body));
-  await compare.same("a code with much space", 200, ask(closes, `{}${" ".repeat(8_190)}`), { told: held.told });
+  await coded(bench, closes, "front", { body: `{}${" ".repeat(8_190)}` });
   await alike(bench, "after every code");
 }
 
