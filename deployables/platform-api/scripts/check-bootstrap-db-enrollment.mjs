@@ -120,7 +120,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "retained-state phase two: proves ordinary boot two appends nothing on the retained phase-one database",
-        identity: "b8a98c6398a79ad2",
+        identity: "7f15f8f3385162c4",
       },
     ],
   },
