@@ -64,11 +64,19 @@ async function fixture(enabled = true) {
   const rows = new Map<string, Record<string, unknown>>();
   const db = {
     query: vi.fn(async (_sql: string, values?: readonly unknown[]) => {
-      const [first, second, keys] = values ?? [];
+      const [first, second, keys, account] = values ?? [];
       const matches = [...rows.values()].filter((r) =>
-        Array.isArray(keys)
-          ? r.subject_type === first && r.subject_id === second && keys.includes(r.policy_key)
-          : r.policy_key === first && (r.account_id === second || r.user_id === second),
+        _sql.includes("account_id <>")
+          ? r.user_id === first && r.account_id !== second && r.status === "recorded"
+          : Array.isArray(keys)
+            ? (!account || r.account_id === account) &&
+              r.subject_type === first &&
+              r.subject_id === second &&
+              keys.includes(r.policy_key)
+            : r.policy_key === first &&
+              (keys
+                ? r.user_id === second && r.account_id === keys
+                : r.subject_type === "account" && r.account_id === second),
       );
       return { rows: matches, rowCount: matches.length };
     }),
@@ -82,7 +90,7 @@ async function fixture(enabled = true) {
     const state = await consents.getConsentState(item.revision);
     if (!state) throw new Error("No Consent was written");
     const subject = state.subjectType === "account" ? state.accountId : state.userId;
-    rows.set(`${subject}:${state.policyKey}`, {
+    rows.set(`${subject}:${state.accountId}:${state.policyKey}`, {
       subject_type: state.subjectType,
       subject_id: subject,
       user_id: state.userId,
@@ -145,7 +153,9 @@ describe("agreements for the signed-in person and account", () => {
       expect(await h.accept(item)).toBe(200);
     }
     expect((await h.read()).every((i) => i.accepted)).toBe(true);
-    expect(await resolveTermsAcceptanceStatus(h.db, h.authority, { accountId: owner.accountId })).toMatchObject({
+    expect(
+      await resolveTermsAcceptanceStatus(h.db, h.authority, { userId: owner.userId, accountId: owner.accountId }),
+    ).toMatchObject({
       accepted: true,
     });
     expect(await resolvePaymentsTermsAcceptanceStatus(h.db, h.authority, { accountId: owner.accountId })).toMatchObject(
@@ -155,12 +165,13 @@ describe("agreements for the signed-in person and account", () => {
       expect(
         await resolveConsentBundleAcceptance(h.db, h.authority, {
           bundleKey,
+          accountId: owner.accountId,
           subjectId: bundleKey === "registration" ? owner.userId : owner.accountId,
         }),
       ).toMatchObject({ satisfied: true });
     }
   });
-  it("asks again after switching accounts, as the wallet does, but not for Privacy", async () => {
+  it("keeps both personal agreements for each account after switching back", async () => {
     const h = await fixture();
     for (const item of (await h.read()).slice(0, 2)) {
       await h.accept(item);
@@ -170,15 +181,30 @@ describe("agreements for the signed-in person and account", () => {
     const list = await other.read();
     const terms = list[0]!;
     expect(terms).toMatchObject({ accepted: false, otherAccount: true });
-    expect(list[1]).toMatchObject({ policyKey: "privacy-policy", accepted: true });
-    expect(await resolveTermsAcceptanceStatus(h.db, h.authority, { accountId: "acc_b" })).toMatchObject({
+    expect(list[1]).toMatchObject({ policyKey: "privacy-policy", accepted: false, otherAccount: true });
+    expect(
+      await resolveTermsAcceptanceStatus(h.db, h.authority, { userId: owner.userId, accountId: "acc_b" }),
+    ).toMatchObject({
       accepted: false,
     });
     expect(await other.accept(terms)).toBe(201);
     await h.project(terms);
-    expect(await resolveTermsAcceptanceStatus(h.db, h.authority, { accountId: "acc_b" })).toMatchObject({
+    expect(await other.accept(list[1]!)).toBe(201);
+    await h.project(list[1]!);
+    expect((await h.read()).slice(0, 2).map((item) => item.accepted)).toEqual([true, true]);
+    expect(await resolveTermsAcceptanceStatus(h.db, h.authority, owner)).toMatchObject({ accepted: true });
+    expect(
+      await resolveTermsAcceptanceStatus(h.db, h.authority, { userId: owner.userId, accountId: "acc_b" }),
+    ).toMatchObject({
       accepted: true,
     });
+  });
+  it("two simultaneous posts make just one agreement", async () => {
+    const h = await fixture();
+    const item = (await h.read())[0]!;
+    expect((await Promise.all([h.accept(item), h.accept(item)])).sort()).toEqual([200, 201]);
+    await h.project(item);
+    expect((await h.read())[0]?.accepted).toBe(true);
   });
   it("withdrawal needs a new decision, not a replay of an old form", async () => {
     const h = await fixture();
@@ -190,6 +216,7 @@ describe("agreements for the signed-in person and account", () => {
       authorization: authorizeConsentForActor(h.context),
       command: { type: "WithdrawConsent", withdrawnAt: new Date().toISOString() },
     });
+    expect(await h.accept(first)).toBe(409);
     await h.project(first);
     const again = (await h.read())[0]!;
     expect(again.accepted).toBe(false);

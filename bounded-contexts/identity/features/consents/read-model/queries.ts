@@ -43,41 +43,30 @@ export type ConsentListParams = ListParams &
     subject: Readonly<{ userId: string; accountId: string }>;
   }>;
 
-/**
- * Returns the current recorded-or-withdrawn state for `policyKey` and the
- * given subject (user and/or account), or null if none exists. Used by the
- * Terms of Service acceptance gate to compare against the active required
- * version -- see `terms-acceptance.ts`.
- */
-export async function findCurrentConsent(
-  db: PgQueryable,
-  params: Readonly<{ userId?: string | null; accountId?: string | null; policyKey: string }>,
-): Promise<CurrentConsentRow | null> {
-  if (!params.userId && !params.accountId) {
-    return null;
-  }
+export type PolicySubject =
+  | Readonly<{ policyKey: "terms-of-service" | "privacy-policy"; subject: { userId: string; accountId: string } }>
+  | Readonly<{ policyKey: "seller-agreement" | "payments-terms"; subject: { accountId: string } }>;
 
-  const conditions = ["policy_key = $1"];
-  const values: unknown[] = [params.policyKey];
-  const subjectConditions: string[] = [];
-  if (params.userId) {
-    values.push(params.userId);
-    subjectConditions.push(`user_id = $${values.length}`);
+// The current-state projection has only one slot per person and policy. It
+// cannot answer for both accounts when a person belongs to more than one.
+export async function findCurrentConsent(db: PgQueryable, params: PolicySubject): Promise<CurrentConsentRow | null> {
+  if (!params.subject.accountId) return null;
+  if (params.policyKey === "terms-of-service" || params.policyKey === "privacy-policy") {
+    if (!params.subject.userId) return null;
+    const result = await db.query<CurrentConsentRow>(
+      `SELECT c.*, c.user_id AS subject_id FROM identity_consents c
+       WHERE c.subject_type = 'user' AND c.user_id = $2 AND c.account_id = $3 AND c.policy_key = $1
+       ORDER BY c.recorded_at DESC, c.consent_id DESC LIMIT 1`,
+      [params.policyKey, params.subject.userId, params.subject.accountId],
+    );
+    return result.rows[0] ?? null;
   }
-  if (params.accountId) {
-    values.push(params.accountId);
-    subjectConditions.push(`account_id = $${values.length}`);
-  }
-  conditions.push(`(${subjectConditions.join(" OR ")})`);
-
   const result = await db.query<CurrentConsentRow>(
     `SELECT subject_type, subject_id, user_id, account_id, policy_key, consent_id, policy_version,
             status, recorded_at, withdrawn_at, updated_at
      FROM identity_consent_current_states
-     WHERE ${conditions.join(" AND ")}
-     ORDER BY updated_at DESC, consent_id DESC
-     LIMIT 1`,
-    values,
+     WHERE subject_type = 'account' AND subject_id = $2 AND policy_key = $1`,
+    [params.policyKey, params.subject.accountId],
   );
   return result.rows[0] ?? null;
 }
@@ -88,34 +77,29 @@ export type SubjectExactConsentRow = CurrentConsentRow &
     member_ordinal: number;
   }>;
 
-/**
- * Returns the current consent state for EXACTLY one subject, for each of the
- * requested policy keys, ordered by the requested key order.
- *
- * Subject-exact is the point. `findCurrentConsent` above answers the shipped
- * Terms host question with a user-OR-account disjunction, and that contract is
- * unchanged. A bundle read cannot use a disjunction: with one, a Consent
- * recorded by a different user of the same account, or an account-scoped
- * Consent standing in for a user-scoped one, would satisfy the bundle for a
- * subject that never agreed to anything. `subject_type` and `subject_id` are
- * the first two columns of the read model's primary key, so pinning both
- * selects one subject and nothing else.
- *
- * Every column reference is table-qualified because it has to be: the requested
- * key list is joined in as a derived table that also has a `policy_key` column,
- * so an unqualified `policy_key` anywhere in this statement is an ambiguous
- * column reference PostgreSQL rejects outright. The ordinality column carries
- * the requested order into SQL instead of relying on the physical row order the
- * read model happens to return.
- */
 export async function listSubjectExactCurrentConsents(
   db: PgQueryable,
   params: Readonly<{
     subjectType: "user" | "account";
+    accountId: string;
     subjectId: string;
     policyKeys: readonly string[];
   }>,
 ): Promise<readonly SubjectExactConsentRow[]> {
+  if (params.subjectType === "user") {
+    const result = await db.query<SubjectExactConsentRow>(
+      `SELECT c.*, c.user_id AS subject_id, m.member_ordinal::int AS member_ordinal
+       FROM unnest($3::text[]) WITH ORDINALITY AS m(policy_key, member_ordinal)
+       JOIN LATERAL (
+         SELECT h.* FROM identity_consents h
+         WHERE h.subject_type = $1 AND h.user_id = $2 AND h.account_id = $4 AND h.policy_key = m.policy_key
+         ORDER BY h.recorded_at DESC, h.consent_id DESC LIMIT 1
+       ) c ON true
+       ORDER BY m.member_ordinal`,
+      [params.subjectType, params.subjectId, [...params.policyKeys], params.accountId],
+    );
+    return result.rows;
+  }
   const result = await db.query<SubjectExactConsentRow>(
     `SELECT c.subject_type, c.subject_id, c.user_id, c.account_id, c.policy_key, c.consent_id,
             c.policy_version, c.status, c.recorded_at, c.withdrawn_at, c.updated_at,
@@ -131,17 +115,31 @@ export async function listSubjectExactCurrentConsents(
   return result.rows;
 }
 
+// The cross-account projection is useful only as a hint, never as proof.
+export async function agreementsElsewhere(db: PgQueryable, userId: string, accountId: string) {
+  const result = await db.query<{ policy_key: string; policy_version: string }>(
+    `SELECT policy_key, policy_version FROM identity_consent_current_states
+     WHERE subject_type = 'user' AND subject_id = $1 AND account_id <> $2 AND status = 'recorded'`,
+    [userId, accountId],
+  );
+  return result.rows;
+}
+
+const isCurrent = `CASE WHEN h.subject_type = 'user' THEN h.consent_id = (
+    SELECT c.consent_id FROM identity_consents c
+    WHERE c.subject_type = 'user' AND c.user_id = h.user_id AND c.account_id = h.account_id
+      AND c.policy_key = h.policy_key
+    ORDER BY c.recorded_at DESC, c.consent_id DESC LIMIT 1
+  ) ELSE EXISTS (
+    SELECT 1 FROM identity_consent_current_states c
+    WHERE c.subject_type = 'account' AND c.subject_id = h.account_id AND c.policy_key = h.policy_key
+      AND c.consent_id = h.consent_id
+  ) END`;
+
 export async function getConsent(db: PgQueryable, consentId: string): Promise<ConsentRow | null> {
   const result = await db.query<ConsentRow>(
     `SELECT h.*,
-            EXISTS (
-              SELECT 1
-              FROM identity_consent_current_states c
-              WHERE c.subject_type = h.subject_type
-                AND c.subject_id = CASE WHEN h.subject_type = 'user' THEN h.user_id ELSE h.account_id END
-                AND c.policy_key = h.policy_key
-                AND c.consent_id = h.consent_id
-            ) AS is_current
+            ${isCurrent} AS is_current
      FROM identity_consents h
      WHERE h.consent_id = $1`,
     [consentId],
@@ -157,14 +155,7 @@ export async function listConsents(db: PgQueryable, params: ConsentListParams) {
 
   const query = buildFilteredQuery(
     `(SELECT h.*,
-             EXISTS (
-               SELECT 1
-               FROM identity_consent_current_states c
-               WHERE c.subject_type = h.subject_type
-                 AND c.subject_id = CASE WHEN h.subject_type = 'user' THEN h.user_id ELSE h.account_id END
-                 AND c.policy_key = h.policy_key
-                 AND c.consent_id = h.consent_id
-             ) AS is_current
+             ${isCurrent} AS is_current
       FROM identity_consents h) AS consent_history`,
     params,
     ["policy_key", "policy_version", "subject_type"],

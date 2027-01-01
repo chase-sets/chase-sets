@@ -1206,6 +1206,7 @@ describe("payment runtime", () => {
     );
     if (target) {
       const status = await runtime.getCheckoutStatus({
+        buyerUserId: "usr_1",
         accountId: "acc_buyer" as never,
         orderIds: ["ord_1" as never],
         paymentMethodCategory: "card",
@@ -1579,7 +1580,7 @@ describe("payment runtime", () => {
       paymentMethodCategory: "card" as const,
       ...(balance ? { requestedBalanceCreditAmount: balance } : {}),
     };
-    const quote = await services.getCheckoutStatus(input);
+    const quote = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
     const payment = await services.createAccountPayment(
       {
         ...input,
@@ -1859,6 +1860,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -1956,6 +1958,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -2242,7 +2245,12 @@ describe("payment runtime", () => {
     });
     const accountId = "acc_buyer" as never;
     const orderIds = ["ord_1" as never];
-    const status = await services.getCheckoutStatus({ accountId, orderIds, paymentMethodCategory: "card" });
+    const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
+      accountId,
+      orderIds,
+      paymentMethodCategory: "card",
+    });
     const input = {
       accountId,
       orderIds,
@@ -2324,7 +2332,7 @@ describe("payment runtime", () => {
       sourceReferenceId: "chk_1",
       confirmationTokenId: "ctoken_first",
     };
-    const status = await services.getCheckoutStatus(input);
+    const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
     const paymentInput = {
       ...input,
       marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint,
@@ -2635,6 +2643,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -2689,6 +2698,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -2857,7 +2867,7 @@ describe("payment runtime", () => {
         paymentMethodCategory: "card" as const,
         requestedBalanceCreditAmount: balance,
       };
-      const status = await services.getCheckoutStatus(input);
+      const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
       const payment = await services.createAccountPayment(
         {
           ...input,
@@ -2916,6 +2926,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -2960,6 +2971,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3058,7 +3070,7 @@ describe("payment runtime", () => {
         requestedBalanceCreditAmount: balance,
       };
       const createPayment = async () => {
-        const status = await services.getCheckoutStatus(input);
+        const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
         return services.createAccountPayment(
           { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
           context,
@@ -3326,6 +3338,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3390,6 +3403,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       requestedBalanceCreditAmount: "10.00",
@@ -3491,6 +3505,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       requestedBalanceCreditAmount: "10.00",
@@ -3543,6 +3558,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       requestedBalanceCreditAmount: "10.00",
@@ -3580,6 +3596,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3606,6 +3623,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       requestedBalanceCreditAmount: "24.99",
@@ -3681,6 +3699,7 @@ describe("payment runtime", () => {
     });
 
     const statusBeforeRevision = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3724,6 +3743,7 @@ describe("payment runtime", () => {
 
     // Re-quoting picks up the revised policy...
     const statusAfterRevision = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3785,6 +3805,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3819,6 +3840,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -3835,6 +3857,7 @@ describe("payment runtime", () => {
     ]);
 
     const preview = await services.previewCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       amount: "24.99",
       paymentMethodCategory: "card",
@@ -3881,12 +3904,14 @@ describe("payment runtime", () => {
     const quotingOperations: readonly (() => Promise<unknown>)[] = [
       () =>
         services.getCheckoutStatus({
+          buyerUserId: "usr_1",
           accountId: "acc_buyer" as never,
           orderIds: ["ord_1" as never],
           paymentMethodCategory: "card",
         }),
       () =>
         services.previewCheckoutStatus({
+          buyerUserId: "usr_1",
           accountId: "acc_buyer" as never,
           amount: "24.99",
           paymentMethodCategory: "card",
@@ -3930,6 +3955,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "bank-account",
@@ -3987,6 +4013,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -4048,7 +4075,7 @@ describe("payment runtime", () => {
         orderIds: ["ord_1" as never],
         paymentMethodCategory: "bank-account" as const,
       };
-      const status = await services.getCheckoutStatus(input);
+      const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
       await expect(
         services.createAccountPayment(
           {
@@ -4119,7 +4146,7 @@ describe("payment runtime", () => {
         paymentMethodCategory: "card" as const,
         savedCheckoutInstrumentId: "sci_synthetic_card",
       };
-      const status = await services.getCheckoutStatus(input);
+      const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
       const request = {
         ...input,
         marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint,
@@ -4208,6 +4235,7 @@ describe("payment runtime", () => {
     });
 
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -4271,6 +4299,7 @@ describe("payment runtime", () => {
         processorGateway: creationGateway,
       });
       const status = await creationRuntime.getCheckoutStatus({
+        buyerUserId: "usr_1",
         accountId: "acc_buyer" as never,
         orderIds: ["ord_1" as never],
         paymentMethodCategory: "card",
@@ -4965,6 +4994,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -5031,6 +5061,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -5111,6 +5142,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -5200,7 +5232,7 @@ describe("payment runtime", () => {
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card" as const,
     };
-    const status = await services.getCheckoutStatus(input);
+    const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
     const payment = await services.createAccountPayment(
       { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
       context,
@@ -5268,7 +5300,7 @@ describe("payment runtime", () => {
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card" as const,
     };
-    const status = await services.getCheckoutStatus(input);
+    const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
     const payment = await services.createAccountPayment(
       { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
       context,
@@ -5328,7 +5360,7 @@ describe("payment runtime", () => {
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card" as const,
     };
-    const status = await services.getCheckoutStatus(input);
+    const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
     const payment = await services.createAccountPayment(
       { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
       context,
@@ -5412,6 +5444,7 @@ describe("payment runtime", () => {
     });
     const orderIds = ["ord_1" as never];
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds,
       paymentMethodCategory: "card",
@@ -5549,6 +5582,7 @@ describe("payment runtime", () => {
     });
     const orderIds = ["ord_1" as never];
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds,
       paymentMethodCategory: "card",
@@ -5638,7 +5672,7 @@ describe("payment runtime", () => {
         orderIds: ["ord_1" as never],
         paymentMethodCategory: "card" as const,
       };
-      const status = await services.getCheckoutStatus(input);
+      const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
       const start = async () => {
         // Leaves an earlier declined payment open, as a release that did not close it could.
         const earlier = paymentIds;
@@ -5871,6 +5905,7 @@ describe("payment runtime", () => {
     });
     const orderIds = ["ord_1" as never];
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds,
       paymentMethodCategory: "card",
@@ -5959,7 +5994,7 @@ describe("payment runtime", () => {
     };
     vi.useFakeTimers({ now: Date.parse("2026-04-29T01:00:00.000Z"), toFake: ["Date"] });
     try {
-      const status = await services.getCheckoutStatus(input);
+      const status = await services.getCheckoutStatus({ ...input, buyerUserId: "usr_1" });
       const payment = services.createAccountPayment(
         { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
         context,
@@ -5989,6 +6024,7 @@ describe("payment runtime", () => {
       processorGateway,
     });
     const status = await services.getCheckoutStatus({
+      buyerUserId: "usr_1",
       accountId: "acc_buyer" as never,
       orderIds: ["ord_1" as never],
       paymentMethodCategory: "card",
@@ -6089,6 +6125,7 @@ describe("payment runtime", () => {
         },
       );
       const status = await services.getCheckoutStatus({
+        buyerUserId: "usr_1",
         accountId: "acc_buyer" as never,
         orderIds: ["ord_1" as never],
         paymentMethodCategory: "card",

@@ -83,6 +83,12 @@ async function insertCurrentState(
       params.status === "withdrawn" ? "2026-06-05T00:00:00.000Z" : null,
     ],
   );
+  await pools.identity.query(
+    `INSERT INTO identity_consents (consent_id,subject_type,user_id,account_id,policy_key,policy_version,status,recorded_at,withdrawn_at,updated_at)
+    SELECT consent_id,subject_type,user_id,account_id,policy_key,policy_version,status,recorded_at,withdrawn_at,updated_at
+      FROM identity_consent_current_states WHERE subject_type=$1 AND subject_id=$2 AND policy_key=$3`,
+    [params.subjectType, params.subjectId, params.policyKey],
+  );
 }
 
 function activatableCorpus(
@@ -151,6 +157,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
     });
 
     const rows = await listSubjectExactCurrentConsents(pools.identity, {
+      accountId: "acc_shared",
       subjectType: "user",
       subjectId: "usr_holder",
       policyKeys: consentBundleDeclarations.registration.members,
@@ -183,6 +190,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
     }
 
     const rows = await listSubjectExactCurrentConsents(pools.identity, {
+      accountId: "acc_shared",
       subjectType: "user",
       subjectId: "usr_holder",
       policyKeys: consentBundleDeclarations.registration.members,
@@ -205,6 +213,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
 
     await expect(
       listSubjectExactCurrentConsents(pools.identity, {
+        accountId: "acc_shared",
         subjectType: "user",
         subjectId: "usr_holder",
         policyKeys: [],
@@ -317,6 +326,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
       ]);
 
       const rows = await listSubjectExactCurrentConsents(pools.identity, {
+        accountId: "acc_shared",
         subjectType: resolution.subjectScope,
         subjectId: holder.userId,
         policyKeys: consentBundleDeclarations.registration.members,
@@ -337,37 +347,31 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
       subjectType: "account" as const,
       subjectId: "acc_shared",
     },
-  ])(
-    "shows the shipped or-based host read would accept $name while the subject-exact read does not",
-    async ({ subjectType, subjectId }) => {
-      await insertCurrentState({
-        subjectType,
-        subjectId,
-        userId: subjectType === "user" ? subjectId : "usr_other",
-        accountId: "acc_shared",
-        policyKey: "terms-of-service",
-        policyVersion: "v2",
-        status: "recorded",
-      });
+  ])("rejects $name for both the wallet and the bundle", async ({ subjectType, subjectId }) => {
+    await insertCurrentState({
+      subjectType,
+      subjectId,
+      userId: subjectType === "user" ? subjectId : "usr_other",
+      accountId: "acc_shared",
+      policyKey: "terms-of-service",
+      policyVersion: "v2",
+      status: "recorded",
+    });
 
-      // The discriminating control: the shipped Terms host query, unchanged,
-      // matches a fact that does not belong to the subject being asked about.
-      const hostRow = await findCurrentConsent(pools.identity, {
-        userId: "usr_holder",
-        accountId: "acc_shared",
-        policyKey: "terms-of-service",
-      });
-      expect(hostRow).not.toBeNull();
-      expect(hostRow?.subject_id).toBe(subjectId);
+    const hostRow = await findCurrentConsent(pools.identity, {
+      subject: { userId: "usr_holder", accountId: "acc_shared" },
+      policyKey: "terms-of-service",
+    });
+    expect(hostRow).toBeNull();
 
-      const subjectExact = await listSubjectExactCurrentConsents(pools.identity, {
-        subjectType: "user",
-        subjectId: "usr_holder",
-        policyKeys: consentBundleDeclarations.registration.members,
-      });
-      expect(subjectExact).toEqual([]);
-    },
-  );
+    const subjectExact = await listSubjectExactCurrentConsents(pools.identity, {
+      accountId: "acc_shared",
+      subjectType: "user",
+      subjectId: "usr_holder",
+      policyKeys: consentBundleDeclarations.registration.members,
+    });
+    expect(subjectExact).toEqual([]);
+  });
 
   it("resolves the published texts to no requirements before activation without writing authority events", async () => {
     await insertCurrentState({
@@ -507,6 +511,7 @@ describeDb("Consent Bundle acceptance against real PostgreSQL", () => {
     });
 
     const rows = await listSubjectExactCurrentConsents(pools.identity, {
+      accountId: "acc_shared",
       subjectType: consentBundleDeclarations["seller-onboarding"].subjectScope,
       subjectId: "acc_seller",
       policyKeys: consentBundleDeclarations["seller-onboarding"].members,
