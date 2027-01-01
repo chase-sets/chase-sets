@@ -176,8 +176,8 @@ Scrydex. With any other address the routes are handed over.
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set.
 
-An environment lists `catalog-providers` only together with the release that brings both APIs' shared rule for
-confirming the same batch again.
+An environment lists `catalog-providers` only once both its APIs and all its workers run a release in which a set is
+imported from Scrydex by one batch at a time.
 
 ## Database access
 
