@@ -134,7 +134,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0x6c7a_8975_e1f6_faac
+            0x93e9_516a_5beb_8b33
         ),
         whole!(
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x40d4_52df_ef2d_17c6,
+            0xfe21_dbb3_c1cc_308b,
         ),
         (
             READINESS,
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xb8f7_80e9_e84e_fe6b,
+            0x2a61_d7e0_9d3d_9b14,
         ),
         (
             DOMAIN,
@@ -235,7 +235,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function requirePromotable(",
             "function requireReviewable(",
-            0xc7b4_ef3b_ea4f_fccd,
+            0x437a_a993_fe18_c167,
         ),
         (
             REVIEWS,

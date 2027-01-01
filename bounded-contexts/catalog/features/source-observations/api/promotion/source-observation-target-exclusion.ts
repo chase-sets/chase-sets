@@ -12,7 +12,11 @@ import {
   type CatalogItemEvent,
   type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
-import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../../domain/domain";
+import {
+  requireAppliedRevision,
+  SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+  type SourceObservationRevision,
+} from "../../domain/domain";
 import type { SourceObservationDetailRow } from "../../read-model/queries";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../source-observation-runtime-contracts";
 import {
@@ -67,6 +71,8 @@ export async function acquireSourceObservationTarget(input: {
   deps: CatalogRuntimeDeps;
   boundary: PromotionTargetExclusion;
   observation: SourceObservationDetailRow;
+  /** The revision the plan is made from. An older one than the record has now writes no Item. */
+  revision: SourceObservationRevision;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
   selectedTargetId: CatalogItemId | null;
   expectedBlueprintId: string;
@@ -87,6 +93,7 @@ export async function acquireSourceObservationTarget(input: {
   ) {
     throw new Error("promotion-target-source-projection-outdated");
   }
+  requireAppliedRevision(source, input.revision);
   const fallback = sourceObservationTargetId(source.id!);
   const incomingKeys = sourceObservationTargetKeys(source);
   const productOptions = new Map<string, unknown>();

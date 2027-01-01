@@ -222,18 +222,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       });
     }
 
-    try {
-      return await promoteCatalogItemObservationFromRow(input);
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "concurrency_conflict") throw error;
-      // Another writer was first. Plan once more from what is stored now, so nobody has to ask for it again.
-      return promoteCatalogItemObservationFromRow(input).catch((retryError: unknown) => {
-        // The record itself changed, so somebody has to look at it first. The conflict says so.
-        const recordChanged =
-          retryError instanceof Error && retryError.message === "promotion-target-source-projection-outdated";
-        throw recordChanged ? error : retryError;
-      });
-    }
+    return promoteCatalogItemObservationFromRow(input);
   }
 
   async function promoteCatalogItemObservationFromRow(input: {
@@ -304,6 +293,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       deps,
       boundary: deps.promotionTargetExclusion,
       observation: input.observation,
+      revision: revisionOf(input.observation),
       profileVersions: authority.reader,
       selectedTargetId: reusableCatalogItemId,
       expectedBlueprintId: catalogMapping.blueprintId,
@@ -613,6 +603,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       deps,
       boundary: deps.promotionTargetExclusion,
       observation: input.observation,
+      revision: revisionOf(input.observation),
       profileVersions: authority.reader,
       selectedTargetId: catalogItemId,
       expectedBlueprintId: catalogMapping.blueprintId,

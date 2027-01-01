@@ -1808,6 +1808,38 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await fieldsOf(catalogItemId)).toContain("Second Illustrator");
     });
 
+    it.each([
+      { moment: "before its first promotion", promotedBefore: false },
+      { moment: "before it is promoted again", promotedBefore: true },
+    ])("writes nothing from a record whose hash alone changed $moment", async ({ promotedBefore }) => {
+      const promote = () => services.sourceObservations.promoteObservation({ observationId: "obs_rehashed", context });
+      const said = await record("obs_rehashed", "246");
+      if (promotedBefore) {
+        await promote();
+        await project();
+      }
+      // The import is stored, but what the promotion reads is still the earlier revision.
+      await services.sourceObservations.commandHandler({
+        streamId: "catalog.source-observation-obs_rehashed",
+        command: { type: "RecordSourceObservation", ...said, sourceRecordHash: "synthetic-next-hash" },
+        context,
+      });
+      const stored = async () =>
+        (await pool.query<{ count: number }>("SELECT count(*)::integer AS count FROM event_store_events")).rows[0]!
+          .count;
+      const before = await stored();
+      await expect(promote()).rejects.toMatchObject({ code: "concurrency_conflict", message: changedSince });
+      expect(await stored()).toBe(before);
+
+      await project();
+      await promote();
+      await project();
+      expect(await observation("obs_rehashed")).toMatchObject({
+        status: "promoted",
+        source_record_hash: "synthetic-next-hash",
+      });
+    });
+
     it("leaves a set open whose record changed, and its next promotion ends it", async () => {
       const set = magicObservation("mtgjson-set");
       const say = async (revision: string) => {
@@ -2074,6 +2106,11 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect((await readItem(expectedTarget)).history).toHaveLength(before + (archives ? 1 : 0));
   });
 
+  const itemChanged = {
+    code: "concurrency_conflict",
+    message: "This item changed while it was being promoted. Promote it again.",
+  };
+
   describe.each(["chosen", "beforeItem", "afterItem"] as const)("another writer of the same item (%s)", (moment) => {
     /** Runs the other writer once at the moment, and proves that it wrote the Item. */
     function interrupted(itemId: string, write: () => Promise<unknown>) {
@@ -2151,40 +2188,20 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       await expectPromoted(job.jobId, cards);
     });
 
-    it("promotes a record although an operator edits its Item", async () => {
+    it("leaves a record promotable after an operator's edit", async () => {
       const itemId = await existingItem();
       await record("obs_shared_first", "221", {}, "Second Illustrator");
       const { runtime, interruption } = interrupted(itemId, () => edit(itemId));
-      await expect(runtime.promoteObservation({ observationId: "obs_shared_first", context })).resolves.toMatchObject({
-        catalogItemId: itemId,
-      });
+      const promoted = runtime.promoteObservation({ observationId: "obs_shared_first", context });
+      if (moment === "afterItem") await promoted;
+      else await expect(promoted).rejects.toMatchObject(itemChanged);
       expect(interruption.ran).toBe(true);
+      await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      await expect(
+        services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context }),
+      ).resolves.toMatchObject({ catalogItemId: itemId });
       expect(JSON.stringify((await readItem(itemId)).state.fieldValues)).toContain("Second Illustrator");
     });
-  });
-
-  it("plans a record's promotion twice at most while others write its Item, and stores nothing of it", async () => {
-    await record("obs_busy", "226");
-    const { catalogItemId } = await services.sourceObservations.promoteObservation({
-      observationId: "obs_busy",
-      context,
-    });
-    await record("obs_busy", "226", {}, "Second Illustrator");
-    const before = (await readItem(catalogItemId!)).history.length;
-    let edits = 0;
-    const runtime = runtimeWith({
-      beforeItem: () =>
-        services.items.commandHandler({
-          streamId: `catalog.item-${catalogItemId}`,
-          command: { type: "SetCatalogItemTags", tags: [`operator-choice-${(edits += 1)}`] },
-          context,
-        }),
-    });
-    await expect(runtime.promoteObservation({ observationId: "obs_busy", context })).rejects.toMatchObject({
-      code: "concurrency_conflict",
-    });
-    expect(edits).toBe(2);
-    expect((await readItem(catalogItemId!)).history).toHaveLength(before + 2);
   });
 
   describe("a set that moves to another Reference Record while a card is promoted", () => {
@@ -2242,7 +2259,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect(await setOf(expectedTarget)).toBe(nextSet);
     });
 
-    it("plans a record again with the record the set has now", async () => {
+    it("refuses a record until it is promoted again", async () => {
       await record("obs_set_moved", "232");
       let moved = false;
       // A record's own promotion holds the Item before it looks the set up, and creates the set when there is none.
@@ -2252,10 +2269,13 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         },
       });
       const itemId = sourceObservationTargetId("obs_set_moved");
-      await runtime.promoteObservation({ observationId: "obs_set_moved", context });
+      await expect(runtime.promoteObservation({ observationId: "obs_set_moved", context })).rejects.toMatchObject(
+        itemChanged,
+      );
       expect(moved).toBe(true);
+      expect((await readItem(itemId)).history).toEqual([]);
+      await services.sourceObservations.promoteObservation({ observationId: "obs_set_moved", context });
       expect(await setOf(itemId)).toBe(nextSet);
-      expect(await itemCreations()).toBe(1);
     });
   });
 
