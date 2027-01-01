@@ -320,11 +320,87 @@ fn a_stream_that_moves_is_looked_at_again_or_ends_the_try() {
     world.others = vec![note(RECORD); 3];
     let words = "promotion-target-rediscovery-exhausted";
     assert_eq!(run(&mut world).reason.as_deref(), Some(words));
-    // After that: this try ends, and the next one does all of it.
+    // After that: this try ends with nothing of its plan, and the next one does all of it.
     let mut world = sealed();
-    world.others = vec![note(RECORD), None, None];
+    world.others = vec![note(RECORD), None];
     let told = run_with(&mut world, "job_1", &Err("none".into()), 9).unwrap_err();
     assert_eq!(told.words, MOVED);
+    assert_eq!(world.kinds(CANDIDATE), ["created"]);
+    assert!(is_untouched(&world));
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+fn is_untouched(world: &World) -> bool {
+    let mut streams = world.streams.iter();
+    streams.all(|(stream, history)| !stream.starts_with(item::STREAM) || history.is_empty())
+}
+
+/// The plan of a candidate, before any of it is stored.
+fn plan_of(world: &mut World, unit: Unit<'_>) -> Rest {
+    for _ in 0..9 {
+        match done(begin(world, unit)).unwrap() {
+            Step::Again => {}
+            Step::Next(rest) => return *rest,
+            step => panic!("{step:?}"),
+        }
+    }
+    panic!("it is never planned");
+}
+
+#[test]
+fn a_plan_is_stored_with_all_it_does() {
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let unit = unit(&rollout, "job_1");
+    let mut world = sealed();
+    let rest = plan_of(&mut world, unit);
+    let writes = world.writes;
+    let open = world.clone();
+
+    let Step::End(told) = done(go_on(&mut world, unit, rest.clone(), None)).unwrap() else {
+        panic!("one step is the whole plan");
+    };
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    assert_eq!(world.writes, writes + 1);
+    let (stream, _) = item(&world);
+    let at = |stream: &str, from: usize| {
+        let history = &world.streams[stream][from..];
+        let at: Vec<i64> = history.iter().filter_map(|entry| entry.at).collect();
+        (at[0], at[at.len() - 1])
+    };
+    let (made, kept) = (at(&stream, 0), at(CANDIDATE, 1));
+    assert!(made.1 < kept.0, "{made:?} {kept:?}");
+    let keys = |stream: &&String| stream.starts_with(crate::promotion::keys::STREAM);
+    for key in world.streams.keys().filter(keys) {
+        assert!(kept.1 < at(key, 1).0, "{key}");
+    }
+
+    // A profile that is withdrawn meanwhile ends the unit, which keeps nothing.
+    let mut world = open;
+    world.versions[0].is_active = false;
+    world.versions[0].lifecycle = "deprecated".into();
+    let before = world.streams.clone();
+    let Step::End(told) = done(go_on(&mut world, unit, rest, None)).unwrap() else {
+        panic!("it is refused");
+    };
+    let code = "promotion-application-profile-revoked";
+    assert_eq!(told.status, "failed");
+    assert_eq!(told.value["failureDiagnosticCode"], code);
+    assert_eq!((world.streams, world.writes), (before, writes));
+}
+
+#[test]
+fn another_set_at_the_second_look_ends_the_try() {
+    let mut world = sealed();
+    run(&mut world);
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let recorded = source::fold("o1", &world.streams[RECORD]).unwrap();
+    let recorded = [recorded.latest()];
+    let authors = authors_of(&mut world, unit(&rollout, "job_1"), &recorded);
+    let authors = done(authors).unwrap();
+    let mut look = |chosen| done(material(&mut world, &authors[0], "", chosen));
+    assert!(!look("ref_set").unwrap().is_empty());
+    assert!(look("").is_ok());
+    assert_eq!(look("ref_other").unwrap_err().words, MOVED);
 }
 
 #[test]
