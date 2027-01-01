@@ -547,7 +547,7 @@ pub enum Brought {
     Nothing,
     /// More lines than one checkout takes, and how many they are.
     TooMany(usize),
-    Judged(Judged),
+    Judged(Box<Judged>),
 }
 
 /// The cart an account checks out, and what it comes to as its buyer has decided. One of more than `most`
@@ -567,11 +567,11 @@ pub async fn to_start(
     }
     let lines = cart.judged()?;
     let snapshot = readiness::snapshot(&lines, decisions, cart.union())?;
-    Ok(Brought::Judged(Judged {
+    Ok(Brought::Judged(Box::new(Judged {
         lines: bought(&lines, &snapshot)?,
         snapshot,
         presented: cart.presented,
-    }))
+    })))
 }
 
 /// The lines of a cart that can be bought as it was judged.

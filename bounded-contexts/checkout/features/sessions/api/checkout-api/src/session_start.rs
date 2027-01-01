@@ -368,7 +368,7 @@ pub async fn start(
                 cart::Brought::TooMany(count) => {
                     return Err(Stop::refused(TOO_LARGE, too_many(count, most)));
                 }
-                cart::Brought::Judged(judged) => judged,
+                cart::Brought::Judged(judged) => *judged,
             };
             start.cart(judged, [snapshot, revision]).await?
         }

@@ -222,7 +222,7 @@ export async function full(bench: Bench) {
       const db = databases.on(side, "checkout");
       return (await db.query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]?.count;
     });
-    return Promise.all(counted);
+    return (await Promise.all(counted)).join(" and ");
   };
   const isRefused = async (name: string, ask: Ask, most: number, count: number) => {
     const before = await stored();
