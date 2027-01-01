@@ -272,6 +272,67 @@ fn the_word_none_is_no_rarity() {
 }
 
 #[test]
+fn a_japanese_card_tcgdex_has_no_rarity_for_has_the_printed_one() {
+    let read = |set: &str, language: &str, number: &str, stated: Option<Value>| {
+        let about = json!({ "cardCount": { "official": 100 } });
+        let mut card = json!({ "localId": number, "set": about, "name": "A" });
+        if let Some(stated) = stated {
+            card["rarity"] = stated;
+        }
+        let place = Place {
+            language,
+            ..of(set)
+        };
+        let card = variants::corrected(&card, place).unwrap();
+        card.get("rarity").cloned()
+    };
+    for (set, number, rarity) in [
+        ("S9", "013", "Triple Rare"),
+        ("S9", "101", "Ultra Rare"),
+        ("S9", "124", "Hyper rare"),
+        ("S9", "127", "Secret Rare"),
+        ("S9a", "026", "Radiant Rare"),
+        ("S9a", "071", "Character Rare"),
+        ("S9a", "084", "Character Super Rare"),
+        ("S12", "122", "Hyper rare"),
+        ("SV2P", "083", "Illustration rare"),
+        ("SV2P", "084", "Ultra Rare"),
+        ("SV5a", "055", "ACE SPEC Rare"),
+        ("SV7", "103", "Illustration rare"),
+        ("SV7", "135", "Hyper rare"),
+        ("SV8", "95", "ACE SPEC Rare"),
+        ("SV8a", "187", "ACE SPEC Rare"),
+        ("SV8a", "207", "Special illustration rare"),
+    ] {
+        for stated in [
+            None,
+            Some("None".into()),
+            Some("".into()),
+            Some(Value::Null),
+        ] {
+            let told = read(set, "JA", number, stated);
+            assert_eq!(told, Some(rarity.into()), "{set} {number}");
+        }
+    }
+    let unmarked = Some("No rarity mark".into());
+    for (set, language, number, stated, told) in [
+        ("S9a", "ja", "071", Some("Rare"), Some("Rare".into())),
+        ("S9", "ja", "012", None, None),
+        ("S9", "ja", "012", Some("None"), unmarked),
+        ("S9", "ja", "128", Some("None"), None),
+        ("S9", "ja", "000", None, None),
+        ("S9", "ja", "13a", None, None),
+        ("S9", "ja", "012", Some(""), Some("".into())),
+        ("S9a", "zh-tw", "071", None, None),
+        ("s9a", "ja", "071", None, None),
+        ("SV8a", "ja", "238", None, None),
+    ] {
+        let read = read(set, language, number, stated.map(Value::from));
+        assert_eq!(read, told, "{set} {language} {number}");
+    }
+}
+
+#[test]
 fn what_tcgdex_records_wrongly_is_put_right() {
     let ordinary =
         json!({ "firstEdition": false, "holo": false, "normal": true, "reverse": false });

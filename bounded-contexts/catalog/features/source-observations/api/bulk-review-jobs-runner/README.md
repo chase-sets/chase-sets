@@ -168,8 +168,10 @@ or the same unit comes to it again. Each is a transaction of its own, so a unit 
 does it when it is claimed again. An Item that was only linked is left alone. A unit that changed the
 Item in either says that it promoted.
 
-1. `src/promotion/apply/backfill/rarity.rs`: a card of the sets in `src/promotion/artwork.rs` whose
-   record has no rarity gets the one of the English print of the same artwork. Every card of the
+1. `src/promotion/apply/backfill/rarity.rs`: a Japanese TCGdex card that was approved without a rarity
+   gets the one its record states since, also when the record states another finish of the same card. If
+   it still states none and the card is of the sets in `src/promotion/artwork.rs`, it gets the one of
+   the English print of the same artwork. Every card of the
    English set has to be stored, the prints that match have to agree, and nobody may have set, cleared
    or reviewed the rarity. The event names the English record. The card's own rarity replaces it once
    its record has one, and is not replaced by an English one after that. A card count written as text
