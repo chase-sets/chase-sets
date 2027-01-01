@@ -25,6 +25,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createPostgresNotificationOutbox, REPLAYED_AFTER_RETENTION_LAST_ERROR } from "@chase-sets/notification-outbox";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
@@ -240,6 +241,29 @@ async function rows(db: PgQueryable) {
         FROM notification_outbox ORDER BY delivery_id`,
     )
   ).rows;
+}
+// What the notification dispatcher finds to send, which it then marks as sent.
+async function send(db: PgTransactionalPool, now: string) {
+  const outbox = createPostgresNotificationOutbox({ db });
+  const claimed = await outbox.claimPendingNotificationDeliveries({
+    limit: 500,
+    claimOwnerId: "dispatcher",
+    claimTtlMs: 60_000,
+    now,
+  });
+  for (const { deliveryId, channel, attemptCount } of claimed)
+    await outbox.markNotificationDeliverySent({
+      deliveryId,
+      receipt: {
+        channel: channel.channel,
+        providerName: "stand-in",
+        providerMessageId: deliveryId,
+        acceptedAt: now,
+        attemptCount,
+      },
+      now,
+    });
+  return claimed.map((delivery) => delivery.deliveryId).sort();
 }
 async function cases(db: PgQueryable) {
   return (await db.query("SELECT to_jsonb(c) AS stored FROM notification_support_cases c ORDER BY support_request_id"))
@@ -924,6 +948,92 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("g: an operator rebuild replays every subscription");
 
+        // Whatever was sent stays sent when its fact comes again, whichever runtime queued it and whichever meets it then.
+        const targets = [native, inc] as const;
+        const sendAll = async () => {
+          const now = new Date(Date.now() + 1000).toISOString();
+          const [fromNative, fromIncumbent] = [await send(native, now), await send(inc, now)];
+          expect(fromNative).toEqual(fromIncumbent);
+          return fromNative;
+        };
+        note("t-first", String((await sendAll()).length));
+        // The deliveries of an order's two notices, in the app and by email.
+        const noticesOf = async (id: string) =>
+          (
+            await native.query<{ delivery_id: string }>(
+              "SELECT delivery_id FROM notification_outbox WHERE idempotency_key=$1",
+              ["notifications:ordering:order_created:" + id],
+            )
+          ).rows
+            .map((row) => row.delivery_id)
+            .sort();
+        const byNative = async () => void (await probe());
+        const byIncumbent = async () => void (await ts(native, control));
+        const positions: number[] = [];
+        for (const [id, first, second] of [
+          ["ord_told_by_incumbent", byIncumbent, byNative],
+          ["ord_told_by_native", byNative, byIncumbent],
+        ] as const) {
+          const position = await append(
+            "ordering",
+            created({ orderId: id, shippingDestinationSnapshot: { email: "b@x.test" } }),
+          );
+          positions.push(position);
+          await first();
+          await ts();
+          const notices = await noticesOf(id);
+          expect(notices).toHaveLength(2);
+          expect(await sendAll(), id).toEqual(notices);
+          const before = await rows(native);
+          // As if the pass that applied it had not been recorded.
+          for (const db of targets) {
+            const taken = await db.query(
+              "DELETE FROM event_subscription_applications WHERE projection_key=$1 AND global_position=$2 RETURNING event_id",
+              [keys[0], position],
+            );
+            expect(taken.rows).toHaveLength(1);
+            for (const [table, column] of [
+              ["event_subscription_checkpoints", "checkpoint_key"],
+              ["event_projection_recovery_markers", "projection_key"],
+            ])
+              await db.query(`UPDATE ${table} SET last_global_position=$2 WHERE ${column}=$1`, [keys[0], position - 1]);
+          }
+          await second();
+          await ts();
+          expect((await ledger(native)).filter((l) => l.global_position === String(position))).toHaveLength(1);
+          expect(await sendAll(), id).toEqual([]);
+          expect(await rows(native)).toEqual(before);
+          await parity();
+        }
+        // A rebuild finds the row of everything sent in the last 30 days. Older rows are swept, so it queues those
+        // notices once more, and the dispatcher ends them without sending.
+        await sources.ordering.query(
+          "UPDATE event_store_events SET occurred_at=occurred_at-interval '31 days' WHERE global_position=$1",
+          [positions[0]],
+        );
+        const old = await noticesOf("ord_told_by_incumbent");
+        for (const db of targets)
+          await db.query("DELETE FROM notification_outbox WHERE delivery_id=ANY($1::text[])", [old]);
+        const others = await rows(native);
+        note("t-rebuild", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
+        await leased(otherControl, "facts-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, sources), ctx));
+        await parity();
+        expect(await sendAll()).toEqual([]);
+        await parity();
+        const isOld = (row: Record<string, unknown>) => old.includes(String(row.delivery_id));
+        const rebuilt = await rows(native);
+        expect(rebuilt.filter((row) => !isOld(row))).toEqual(others);
+        expect(rebuilt.filter(isOld)).toMatchObject(
+          old.map((delivery_id) => ({
+            delivery_id,
+            status: "failed",
+            attempt_count: 0,
+            sent_at: null,
+            last_error: REPLAYED_AFTER_RETENTION_LAST_ERROR,
+          })),
+        );
+        console.info("t: what was sent is not sent again");
+
         // Values the native runner does not evaluate stall their member
         // without writing, and the incumbent applies each on handback.
         for (const [label, source, fact] of unread) {
@@ -1167,6 +1277,8 @@ it.skipIf(!config)(
         "f-after=applied 1019:0:0 2013:0:0 3011:0:0 4007:0:0 5005:0:0 6015:0:0 7054:0:0 8004:0:0",
         "g-steps=reset,completed 1019:18:0 2013:13:0 3011:11:0 4007:7:0 5005:5:0 6015:15:0 7054:53:0 8004:4:0",
         "g-after=applied 1019:0:0 2013:0:0 3011:0:0 4007:0:0 5005:0:0 6015:0:0 7054:0:0 8004:0:0",
+        "t-first=130",
+        "t-rebuild=reset,completed 1021:20:0 2013:13:0 3011:11:0 4007:7:0 5005:5:0 6015:15:0 7054:53:0 8004:4:0",
         "s-total=page refused",
         "s-total-incumbent=1",
         "s-quantity=page refused",
@@ -1191,17 +1303,17 @@ it.skipIf(!config)(
         "s-flow-incumbent=1",
         "s-counts=page refused",
         "s-counts-incumbent=1",
-        "d-platform-operations=applied 1021:0:0 2014:0:0 3012:0:0 4008:0:0 5006:0:0 6019:0:0 7063:8:6",
+        "d-platform-operations=applied 1023:0:0 2014:0:0 3012:0:0 4008:0:0 5006:0:0 6019:0:0 7063:8:6",
         "d-platform-operations-blocked=1,0,0,0,0,0",
-        "d-customer-feedback=applied 1021:0:0 2014:0:0 3012:0:0 4008:0:0 5006:0:0 6031:12:11",
+        "d-customer-feedback=applied 1023:0:0 2014:0:0 3012:0:0 4008:0:0 5006:0:0 6031:12:11",
         "d-customer-feedback-blocked=0,0,0,0,0,0,0,0,0,0,0",
-        "d-settlement=applied 1021:0:0 2014:0:0 3012:0:0 4013:5:4",
+        "d-settlement=applied 1023:0:0 2014:0:0 3012:0:0 4013:5:4",
         "d-settlement-blocked=0,0,0,0",
-        "d-inventory=applied 1021:0:0 2014:0:0 3016:4:3",
+        "d-inventory=applied 1023:0:0 2014:0:0 3016:4:3",
         "d-inventory-blocked=0,0,0",
-        "d-fulfillment=applied 1021:0:0 2019:5:4",
+        "d-fulfillment=applied 1023:0:0 2019:5:4",
         "d-fulfillment-blocked=0,0,0,0",
-        "d-ordering=applied 1030:9:8",
+        "d-ordering=applied 1032:9:8",
         "d-ordering-blocked=0,0,0,0,0,0,0,0",
         "r-sup_other=still blocked",
         "r-incumbent-sup_other=still-blocked",

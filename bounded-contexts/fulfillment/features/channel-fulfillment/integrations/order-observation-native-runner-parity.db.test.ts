@@ -115,9 +115,16 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/**
+ * A pool for each database a deployment has. Their schemas share one here, and Fulfillment reads the other contexts
+ * inside its own transaction.
+ */
+const databases = ["source", "admin", "control", "ordering", "catalog", "inventory"] as const;
+type Pools = Readonly<Record<(typeof databases)[number], PgTransactionalPool>>;
+
+async function setup(raw: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(raw.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -137,7 +144,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const pools = schemas.map((schema) => schemaPool(raw, schema));
+  // The incumbent's target and control plane, the last two, are never used within the native side's.
+  const owners = [...databases, "admin", "control"] as const;
+  const pools = schemas.map((schema, i) => schemaPool(raw[owners[i]!], schema));
   const [source, native, control, ordering, catalog, inventory, inc, otherControl] = pools as [
     PgTransactionalPool,
     PgTransactionalPool,
@@ -450,12 +459,20 @@ it.skipIf(!config)(
   "records the orders a channel reports natively with the incumbent's appended events, record rows, package plans, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing fulfillment order observation fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const url = config.url.href;
+    const pools = createMultiContextTestPools({
+      source: url,
+      admin: url,
+      control: url,
+      ordering: url,
+      catalog: url,
+      inventory: url,
+    });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
+      const fixture = await setup(pools, config.marker, config.major);
       const { source, native, control, ordering, catalog, inventory, inc, otherControl } = fixture;
       const ports = planPorts(ordering, catalog, inventory);
 

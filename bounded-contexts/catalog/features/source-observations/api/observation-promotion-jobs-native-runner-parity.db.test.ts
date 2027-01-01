@@ -113,6 +113,7 @@ it.skipIf(!config)(
         pictured,
         answer,
         tcgdex,
+        promo,
         withdraw,
         replace,
         restore,
@@ -1455,6 +1456,53 @@ it.skipIf(!config)(
             expect(after.map((now, at) => now > before[at]!)).toEqual([false, false, true]);
             await both("y-left-again", await submit(ids));
           },
+
+          async "z: pictures that TCGdex may not have"() {
+            const address = (name: string) => "https://assets.tcgdex.net/en/me/mep/" + name;
+            const arrives = async (name: string, tone: number) =>
+              answers.set(address(name) + "/high.webp", { ...webp, body: await drawn(tone, "webp") });
+            const ids: string[] = [];
+            for (const [at, [name, given]] of Object.entries<Answer>({
+              absent: { status: 404 },
+              page: { type: "text/html", body: Buffer.from("<p>") },
+              named: { status: 404 },
+              unavailable: { status: 503 },
+            }).entries())
+              ids.push(
+                await pokemon(
+                  "obs_promo_" + name,
+                  "55" + at,
+                  promo(name, "55" + at, given, name === "named" ? address(name) : undefined),
+                ),
+              );
+            const missing = await submit(ids, false, picturing);
+            await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [missing]);
+            await pictured("z-missing", missing);
+            await arrives("absent", 87);
+            await pictured("z-arrived", await reapply(ids.slice(0, 2), NOW, picturing));
+
+            // A plan that was begun without the picture is finished without it, and the next refresh adds it.
+            const begun = await pokemon("obs_promo_begun", "560", promo("begun", "560", { status: 404 }));
+            await broken(begun, { commands: 0 });
+            // So is one over an Item that keeps the picture it has.
+            const shown: string[] = [];
+            for (const [at, name] of ["gone", "resumed"].entries()) {
+              const number = "56" + (at + 1);
+              const id = await pokemon(
+                "obs_promo_" + name,
+                number,
+                promo(name, number, { ...webp, body: await drawn(89 + at, "webp") }),
+              );
+              await promoted(id, picturing);
+              await revised(id, number, "Another", promo(name, number, { status: 404 }));
+              shown.push(id);
+            }
+            await broken(shown[1]!, { commands: 0 });
+            await arrives("begun", 91);
+            await arrives("resumed", 93);
+            await pictured("z-begun", await submit([begun, ...shown], false, picturing));
+            await pictured("z-begun-again", await reapply([begun, ...shown], NOW, picturing));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1769,4 +1817,16 @@ const RECEIPTS: readonly string[] = [
   "y-left-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
   "y-left-again=ran 3 3 3 0 | processed 3",
   "y-left-again-says=obs_left_changed: promoted; obs_left_dated: promoted; obs_left_known: promoted",
+  "z-missing=ran 4 4 4 0 | processed 4",
+  "z-missing-says=obs_promo_absent: promoted; obs_promo_named: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/me/mep/named/high.webp.; obs_promo_page: promoted; obs_promo_unavailable: failed asset-processing-failed TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.",
+  "z-missing-kept=4 asked, 0 kept",
+  "z-arrived=ran 2 2 2 0 | processed 2",
+  "z-arrived-says=obs_promo_absent: reapplied; obs_promo_page: reapplied",
+  "z-arrived-kept=2 asked, 7 kept",
+  "z-begun=ran 3 3 3 0 | processed 3",
+  "z-begun-says=obs_promo_begun: promoted; obs_promo_gone: promoted; obs_promo_resumed: promoted",
+  "z-begun-kept=3 asked, 14 kept",
+  "z-begun-again=ran 3 3 3 0 | processed 3",
+  "z-begun-again-says=obs_promo_begun: reapplied; obs_promo_gone: reapplied; obs_promo_resumed: reapplied",
+  "z-begun-again-kept=3 asked, 0 kept",
 ];

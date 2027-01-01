@@ -50,9 +50,11 @@ mod user_commands;
 mod users;
 mod wallet;
 
+pub use activation::GOVERNED as POLICIES;
 pub use display::primary_email;
 pub use history::{
     Membership, UNKNOWN as OPERATOR_UNKNOWN, denies_operator, is_operator, membership, operates,
+    operates_still,
 };
 pub use routes::CONTEXT;
 pub use switched_off::{SwitchedOff, switched_off};
