@@ -37,6 +37,8 @@ describe("account-profile-report ownership", () => {
       "bounded-contexts/platform-operations/features/reported-content/read-model/projection.ts",
       "bounded-contexts/platform-operations/tests/worker-graph.contract.json",
       "contracts/event-core/public-event-payloads/identity.ts",
+      // Names, for the native worker, the groups it can run and the events each handles.
+      "deployables/platform-worker/native/src/projections/groups.json",
       // Names, for the native API, the events each projection handles.
       "infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json",
     ]);

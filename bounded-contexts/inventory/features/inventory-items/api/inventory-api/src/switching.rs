@@ -3,16 +3,18 @@
 
 use crate::{
     Row,
-    comparison::{Comparison, Holding, Stock, combined, compare},
+    comparison::{Comparing, Stock},
     counted, is_uuid,
     ledger::FILE,
     safe, text, uncached,
 };
 use chase_sets_api_mounts::{Answer, Failed, Query, rows};
-use chase_sets_event_store::{Param, Pool, Session, Type};
+use chase_sets_event_store::{Param, Pool, Session, Type, room};
 use chase_sets_projection_runner::postgres::row::node_row;
 use http::StatusCode;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far a page may begin.
 const FURTHEST: i64 = 10_000_000;
@@ -94,6 +96,119 @@ pub async fn all(db: &mut Session, sql: &str, params: &[Param<'_>]) -> Result<Ve
         .iter()
         .map(|row| node_row(row).map_err(|_| rows::unread()));
     read.collect()
+}
+
+/// How many rows of a long statement are here at once.
+const PAGE: u32 = 500;
+
+/// A statement of any number of rows, which are all as they were when it was opened. It lasts as long
+/// as the transaction, or until it is closed.
+pub(crate) struct Long(&'static str);
+
+impl Long {
+    pub async fn open(
+        db: &mut Session,
+        name: &'static str,
+        sql: &str,
+        params: &[Param<'_>],
+    ) -> Result<Self, Failed> {
+        // It is read to its end, which the planner does not expect.
+        db.execute("SET LOCAL cursor_tuple_fraction = 1", &[])
+            .await?;
+        let open = format!("DECLARE {name} SCROLL CURSOR FOR {sql}");
+        db.execute(&open, params).await?;
+        Ok(Self(name))
+    }
+
+    /// The next rows, each handed over and dropped. It says how many there were.
+    async fn next(
+        &self,
+        db: &mut Session,
+        count: u32,
+        mut take: impl FnMut(Row) -> Result<(), Failed>,
+    ) -> Result<u32, Failed> {
+        let next = format!("FETCH {count} FROM {}", self.0);
+        let (found, taken) = db
+            .query_into(&next, &[], |found| {
+                let mut rows = found.iter();
+                let taken = rows.try_for_each(|row| {
+                    let row = node_row(row).map_err(|_| rows::unread())?;
+                    take(row)
+                });
+                (found.len() as u32, taken)
+            })
+            .await?;
+        taken.map(|()| found)
+    }
+
+    /// All that are left. `kept` is how many bytes are kept of them so far.
+    pub async fn each<T>(
+        &self,
+        db: &mut Session,
+        kept: &mut T,
+        mut take: impl FnMut(&mut T, Row) -> Result<(), Failed>,
+        bytes: impl Fn(&T) -> usize,
+    ) -> Result<(), Failed> {
+        let mut counted = bytes(kept);
+        loop {
+            let found = self.next(db, PAGE, |row| take(kept, row)).await?;
+            let now = bytes(kept);
+            room::makes(now.saturating_sub(counted)).await?;
+            counted = now;
+            if found < PAGE {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Goes back to where this many rows are behind.
+    async fn goes(&self, db: &mut Session, behind: u32) -> Result<(), Failed> {
+        let goes = format!("MOVE ABSOLUTE {behind} FROM {}", self.0);
+        db.execute(&goes, &[]).await?;
+        Ok(())
+    }
+
+    /// The rows that stand at these places. Those near each other are read together.
+    async fn at<T>(
+        &self,
+        db: &mut Session,
+        places: &BTreeSet<u32>,
+        read: impl Fn(Row) -> Result<T, Failed>,
+    ) -> Result<BTreeMap<u32, T>, Failed> {
+        let mut found = BTreeMap::new();
+        let mut from = 0;
+        while let Some(&first) = places.range(from..).next() {
+            let near = places.range(first..first.saturating_add(PAGE));
+            let last = near.last().copied().unwrap_or(first);
+            self.goes(db, first).await?;
+            let mut at = first;
+            let count = last - first + 1;
+            self.next(db, count, |row| {
+                if places.contains(&at) {
+                    found.insert(at, read(row)?);
+                }
+                at += 1;
+                Ok(())
+            })
+            .await?;
+            from = last + 1;
+        }
+        Ok(found)
+    }
+
+    pub async fn close(self, db: &mut Session) -> Result<(), Failed> {
+        db.execute(&format!("CLOSE {}", self.0), &[]).await?;
+        Ok(())
+    }
+}
+
+/// The facts of a record's row.
+fn recorded(mut row: Row) -> Result<Stock, Failed> {
+    rows::read(row.remove("facts").unwrap_or_default())
+}
+
+fn whole<T: DeserializeOwned>(row: Row) -> Result<T, Failed> {
+    rows::read(Value::Object(row))
 }
 
 /// `GET /switching-tools`
@@ -202,20 +317,49 @@ pub async fn told(
 
     let run = text(found, "run_id")?;
     let of = [owner.clone(), (&run, Type::TEXT)];
-    let facts = all(db, STOCK, &of).await?;
-    let facts = facts.into_iter().map(|mut row| {
-        let facts = row.remove("facts").unwrap_or_default();
-        rows::read::<Stock>(facts)
-    });
-    let stock = facts.collect::<Result<Vec<_>, _>>()?;
-    let holdings = holdings(db, owner.clone(), is_file.then_some(stock.as_slice())).await?;
-    let Comparison {
-        differences,
-        told: comparison,
-    } = compare(&stock, &holdings, offset, group_offset);
+    // The seller's raw stock at locations in use, by the seller's own SKUs, or by those of a file.
+    let stock = Long::open(db, "switching_stock", STOCK, &of).await?;
+    let mut skus = None;
+    if is_file {
+        let mut named = Vec::new();
+        let take = |named: &mut Vec<String>, row| {
+            named.push(format!("sku:{}", recorded(row)?.sku));
+            Ok(())
+        };
+        // Once as they are here, and once as they are sent.
+        let bytes = |named: &Vec<String>| 2 * (64 * named.len());
+        stock.each(db, &mut named, take, bytes).await?;
+        stock.goes(db, 0).await?;
+        skus = Some(named);
+    }
+    let of_stock = [owner.clone(), (&skus, Type::TEXT_ARRAY)];
+    let held = Long::open(db, "switching_holdings", HOLDINGS, &of_stock).await?;
+    let mut comparing = Comparing::new(is_file);
+    let take = |comparing: &mut Comparing, row| {
+        comparing.held(&whole(row)?);
+        Ok(())
+    };
+    held.each(db, &mut comparing, take, Comparing::bytes)
+        .await?;
+    let take = |comparing: &mut Comparing, row| {
+        comparing.recorded(&recorded(row)?);
+        Ok(())
+    };
+    stock
+        .each(db, &mut comparing, take, Comparing::bytes)
+        .await?;
+    let (stocked, pending) = comparing.stock();
+    let outcome = comparing.outcome(offset, group_offset);
+    let differences = outcome.differences;
+    let (lines, items) = outcome.named();
+    let lines = stock.at(db, &lines, recorded).await?;
+    let items = held.at(db, &items, whole).await?;
+    let comparison = outcome.told(&lines, &items).ok_or_else(rows::unread)?;
+    stock.close(db).await?;
+    held.close(db).await?;
     let history = all(db, HISTORY, &of).await?.pop();
     let history = history.ok_or_else(rows::unread)?;
-    if stock.len() as i64 + counted(Some(&history), "total")? != expected {
+    if stocked as i64 + counted(Some(&history), "total")? != expected {
         return Err(Failed(
             "a run has not the rows it was completed with".into(),
         ));
@@ -227,18 +371,16 @@ pub async fn told(
             "units",
         )?),
     };
-    let cards = stock.iter().filter_map(|row| row.source_card.as_ref());
-    let pending = cards.filter(|card| card.pending != 0).count();
     let blockers = [
         ("writer-unverified", true),
         ("file-scope-only", is_file),
         ("pending-edits", pending > 0),
-        ("no-baseline", stock.is_empty()),
+        ("no-baseline", stocked == 0),
         ("stock-differences", differences > 0),
     ];
     let blockers = blockers.into_iter().filter(|(_, is_met)| *is_met);
     let blockers: Vec<&str> = blockers.map(|(name, _)| name).collect();
-    let status = match (stock.is_empty(), differences, is_file) {
+    let status = match (stocked == 0, differences, is_file) {
         (true, ..) => "no-baseline",
         (false, 1.., _) => "review",
         (false, 0, true) => "file-compared",
@@ -265,18 +407,4 @@ pub async fn told(
         ],
     );
     Ok(Some(told))
-}
-
-/// The seller's raw stock at locations in use, by the seller's own SKUs, or by those of a file.
-async fn holdings(
-    db: &mut Session,
-    owner: Param<'_>,
-    file: Option<&[Stock]>,
-) -> Result<Vec<Holding>, Failed> {
-    let skus = file.map(|stock| stock.iter().map(|row| format!("sku:{}", row.sku)));
-    let skus: Option<Vec<String>> = skus.map(Iterator::collect);
-    let found = all(db, HOLDINGS, &[owner, (&skus, Type::TEXT_ARRAY)]).await?;
-    let held = found.into_iter().map(|row| rows::read(Value::Object(row)));
-    let held = held.collect::<Result<Vec<Holding>, _>>()?;
-    Ok(if skus.is_some() { combined(held) } else { held })
 }
