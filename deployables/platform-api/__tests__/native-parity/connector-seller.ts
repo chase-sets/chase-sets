@@ -52,7 +52,7 @@ export async function looks(bench: Bench) {
     await everywhere(
       bench,
       `UPDATE channel_connector_liveness_authority SET last_seen_at = $2::timestamptz, served_poll_window_seconds = 60,
-          served_policy_identity = $3, heartbeat_due_at = $2::timestamptz, heartbeat_revision = heartbeat_revision + 1
+          served_policy_identity = $3, heartbeat_due_at = $2::timestamptz + interval '60 seconds', heartbeat_revision = heartbeat_revision + 1
         WHERE connection_id = $1`,
       [named(connection), "2026-12-01T10:00:00.123456Z", held.hashed("policy")],
     );
@@ -70,7 +70,7 @@ export async function looks(bench: Bench) {
       `revoked_at = ${past}`,
       "user_id = 'another'",
       `account_id = '${accounts.stranger}'`,
-      "pairing_id = 'another'",
+      "pairing_id = pairing_id || '-another'",
     ]) {
       const over = await paired(bench, door);
       await granted(bench, over.connection, change);
@@ -204,6 +204,10 @@ export async function returns(bench: Bench) {
       });
     await back("a browser that signed in before the proof", "pairing_code_missing");
     await held.inAuth(bench, "DELETE FROM auth_first_contact_proofs");
+    // Its code had its one grant.
+    await back("that browser without the proof", "pairing_code_missing");
+    await held.forgotten(bench);
+    await coded(bench, await connected(bench));
     await held.authorized(bench, client, door);
 
     // The operators' extension.

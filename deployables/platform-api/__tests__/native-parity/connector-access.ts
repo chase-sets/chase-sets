@@ -91,7 +91,7 @@ export async function renewals(bench: Bench) {
 
     // Its pairing has another grant, which Auth does not know of.
     const lost = await paired(bench, door);
-    await changed(bench, lost.connection, "grant_id = 'another'");
+    await changed(bench, lost.connection, `grant_id = 'another-${lost.connection}'`);
     await no(bench, "a refresh of a pairing with another grant", byRefresh(lost.client, lost.refresh), door);
 
     // Whoever paired it may leave the account. What it may do then is asked elsewhere.
@@ -198,7 +198,7 @@ export async function revocations(bench: Bench) {
     await compare.same("access to a connection that ended", 200, revoking(ended.access), { door });
 
     const lost = await paired(bench, door);
-    await changed(bench, lost.connection, "grant_id = 'another'");
+    await changed(bench, lost.connection, `grant_id = 'another-${lost.connection}'`);
     await no(bench, "access of a pairing with another grant", revoking(lost.access), door);
   }
   await alike(bench, "after every access that was given up");

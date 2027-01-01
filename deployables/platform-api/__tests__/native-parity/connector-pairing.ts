@@ -155,8 +155,9 @@ export async function shows(bench: Bench, connection: number, state: string, doo
   return answers;
 }
 
-/** An extension that is let in, all of it at one host. */
+/** An extension that is let in, all of it at one host. No other code of the seller waits then. */
 export async function paired(bench: Bench, door: Door = "front") {
+  await forgotten(bench);
   const connection = await connected(bench);
   const client = await registered(bench, door);
   const { pairing } = await coded(bench, connection, door);
@@ -167,13 +168,27 @@ export async function paired(bench: Bench, door: Door = "front") {
 const kept = [
   [context, "channel_connector_pairings", "created_sequence"],
   [context, "channel_connector_liveness_authority", "connection_id"],
-  [context, "channel_connector_audit", "occurred_at"],
+  // Two requests may be noted in one millisecond, and a note is never changed.
+  [context, "channel_connector_audit", "occurred_at, ctid"],
   [context, "event_store_events", "global_position"],
-  ["auth", "auth_connector_clients", "created_at"],
+  ["auth", "auth_connector_clients", "created_at, ctid"],
   ["auth", "auth_connector_grants", "created_at"],
 ] as const;
 /** What both sides have stored of all this. The category of a stream is the part of its name before the last dash. */
 export async function alike({ compare, databases }: Bench, when: string) {
+  // What was made for a request that failed after it was told to nobody, so its hash has had no twin yet.
+  const hashes = await Promise.all(
+    sides.map(async (side) => {
+      const sql = `SELECT hash FROM auth_connector_grants,
+          LATERAL unnest(ARRAY[code_hash, access_hash, refresh_hash]) WITH ORDINALITY one (hash, n) ORDER BY created_at, n`;
+      const { rows } = await databases.on(side, "auth").query<{ hash: string | null }>(sql);
+      return rows.map(({ hash }) => hash);
+    }),
+  );
+  for (const [n, hash] of hashes[0]!.entries()) {
+    const other = hashes[1]![n];
+    if (hash && other) compare.twins.pair(hash, other);
+  }
   for (const [name, table, key] of kept)
     await compare.rows(
       `${table}, ${when}`,
