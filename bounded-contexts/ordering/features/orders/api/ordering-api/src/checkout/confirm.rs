@@ -14,7 +14,9 @@ use super::{
 };
 use crate::changes::{Maker, Stop};
 use chase_sets_api_mounts::{Answer, Failed, rows};
-use chase_sets_event_store::{NewEvent, Pool, Session, Stored, Type, column, create_id};
+use chase_sets_event_store::{
+    NewEvent, Pool, Session, Stored, Type, column, create_id, room::changes_elsewhere,
+};
 use chase_sets_ordering_offer_acceptance_runner::{
     AMOUNTS, CREATED, address,
     money::Cents,
@@ -113,7 +115,9 @@ pub async fn confirm(
         orders,
         maker: maker.clone(),
     };
-    // Apart from the request, so that a caller who leaves does not leave a claim behind.
+    // Apart from the request, so that a caller who leaves does not leave a claim behind. What it stores is not seen
+    // by the request, which nobody else may answer from here on.
+    changes_elsewhere();
     let made = tokio::spawn(making.run()).await;
     let made = made.map_err(|_| Failed("a confirm panicked".into()))?;
     made.map_err(|stop| match stop {
