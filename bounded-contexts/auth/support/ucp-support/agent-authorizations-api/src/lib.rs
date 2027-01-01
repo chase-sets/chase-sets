@@ -12,6 +12,7 @@ mod incumbent_tests;
 mod limits;
 #[cfg(test)]
 mod oauth_tests;
+pub mod release;
 mod revocation;
 mod tokens;
 mod webhooks;
