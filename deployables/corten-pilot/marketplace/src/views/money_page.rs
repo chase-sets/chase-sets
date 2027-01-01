@@ -614,7 +614,7 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
 fn FeeTerms(p: Pilot) -> impl Render {
     html! {
         <p class={Terms}>
-            <a href={&on_public("/payments-terms#payout-fee")}>{p.money_request_fee_terms()}</a>
+            <a href={&on_public("/payments-terms#payout-timing-and-clearance")}>{p.money_request_fee_terms()}</a>
             <a href={&on_public("/seller-agreement#fees-and-deductions")}>{p.money_request_seller_fees()}</a>
         </p>
     }

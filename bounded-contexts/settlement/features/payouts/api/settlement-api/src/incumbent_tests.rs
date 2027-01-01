@@ -1030,7 +1030,7 @@ fn the_typescript_is_the_one_this_follows() {
             READINESS_RUNTIME,
             "  function payoutDestinationNotice(",
             "\n  }\n",
-            0x9de5_2816_ae09_ee81,
+            0x7457_1832_3474_20d3,
         ),
         (
             READINESS_RUNTIME,

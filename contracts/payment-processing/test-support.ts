@@ -182,6 +182,8 @@ export function createFakePaymentProcessorGateway(
         processorStatus,
         outcome: result.outcome,
         internalPaymentId: input.paymentId,
+        amount: input.amount,
+        currencyCode: input.currencyCode,
       };
     },
     async retrievePaymentResult(processorPaymentReference) {

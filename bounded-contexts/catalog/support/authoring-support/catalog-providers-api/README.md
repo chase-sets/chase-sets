@@ -1,6 +1,6 @@
 # Catalog providers API
 
-The routes of the Catalog that tell how its providers stand, for the
+The routes of the Catalog that tell how its providers stand, and those that plan and store a batch of syncs, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -17,9 +17,11 @@ named with or without `catalog`.
 | `GET /api/catalog/source-observations/workbench-surfaces/health` | `workbench.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily` | `daily.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily/source-options` | `daily.rs` |
+| `POST /api/catalog/scope-sync-batches/preview` | `batches.rs` |
+| `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
 
-Each needs `catalog.view`. The attention queue and the workbench wait for every projection of the Catalog, the
-other two for none. What an import would bring, which the daily page asks for later
+Each `GET` needs `catalog.view`, and the two of a batch `catalog.manage`. The attention queue and the workbench wait for
+every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
 (`GET .../workbench-surfaces/daily/import-preview`), stays with the TypeScript API: a provider has to be asked
 for it.
 
@@ -98,7 +100,8 @@ promotion would do and what came of one. It is put together by the same crate, w
 `primary-workbench-native-daily-cases.test.ts` holds to the TypeScript.
 
 1. A location below `/catalog/scopes/` is the page of a Scope Record. The record then says which game, series and
-   set are selected, whatever the address says of them. One that does not exist is 404.
+   set are selected, whatever the address says of them. A line break in a stored name is one space there. A record
+   that does not exist is 404.
 2. The selection says what else is read: up to 100 observations of its provider, the first 25 candidates, the
    result of the caller's own promotion, and for who may promote, the preview of one. The lists are named in
    `readModelFailures` if they cannot be read. Without a result or a preview, the page says that there is none.
@@ -107,7 +110,8 @@ promotion would do and what came of one. It is put together by the same crate, w
 4. A unit whose requests cost credits is only selected if an earlier import of it was settled. Otherwise an
    operator has to set a limit first. If it cannot be read which these are, none of them is selected.
 5. `catalogSyncScope` is what the page's own sync posts.
-6. An address with `evidenceRef` is left to the TypeScript API, before anything is read.
+6. A provider's unit without a name is left out of the page's units, which are then `degraded`.
+7. An address with `evidenceRef` is left to the TypeScript API, before anything is read.
 
 **What a scope is chosen from.** `daily/source-options` tells the languages, series, sets and the like that a
 provider has, which the daily page asks for once it is drawn, with the fields to choose them with.
@@ -125,6 +129,29 @@ provider has, which the daily page asks for once it is drawn, with the fields to
    whose lists a setting stops.
 4. An option is called by its English name if that can be trusted, with the provider's own behind it. What else a
    provider says of an option is not told.
+
+**A batch of syncs.** An operator chooses Scope Records, by their ids or by game, kind and language, and is told
+what a sync of each would ask of its providers. That is the preview. The confirmation names the preview by its
+`planFingerprint`, and is stored for [the lane of batches](../../../features/scope-sync-batches/api/batch-runner/README.md)
+if the scopes still come to the same. `src/batch.rs` has the rules, and
+`src/batch/cases.ndjson` what the TypeScript makes of a number of plans.
+
+1. A scope is planned by its accepted mappings, the versions of the profiles in force and the counts that are kept.
+   One that is not active, has no mapping or nothing to ask for is named among those left out, with the reason.
+2. No provider is asked for cards, sets or counts. Scrydex is asked how the account stands, by the cache above
+   where a plan has a unit of it, and once more where a request that costs credits is planned. That second check
+   is not kept in the cache, but in the ledger like every other.
+3. A confirmation whose plan has changed since, or that something blocks, is 409 with the preview as it is now.
+   Nothing is stored.
+4. The same confirmation again is told the batch of the first one, if that has ended with all it had to do and
+   nothing it asked for can have changed. `importAgain` with `previewedAt` starts another one, once for each preview.
+5. A batch is stored under the lock of the ledger, and only while no other work holds the account's credits and
+   every count it was planned by is still the one that is kept. Otherwise it is 409 `count-acquisition-refused`.
+6. One batch is planned at a time in each process. Others wait for it, also while it waits for Scrydex.
+
+A batch of more than 250 scopes is left to the TypeScript API, before a provider is asked. One for which the host
+has no room is left to it as well, as long as nothing was stored. That may be after the check, so that API may ask
+Scrydex as well.
 
 Each process that answers has a cache of its own, which these routes share. So with these routes native, every
 replica of the host asks up to four times an hour while somebody looks, as every replica of the TypeScript API
@@ -144,6 +171,9 @@ Scrydex. With any other address the routes are handed over.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set.
+
+An environment lists `catalog-providers` only together with the release that brings both APIs' shared rule for
+confirming the same batch again.
 
 ## Database access
 
@@ -168,6 +198,10 @@ In the Catalog's database:
 2. `SELECT, INSERT` on `catalog_scope_sync_count_history`.
 3. `SELECT, INSERT, UPDATE` on `catalog_scope_sync_count_usage_authority` and, for a provider's page, on
    `catalog_provider_refresh_schedule`.
+4. For a batch, `SELECT` on `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_scope_sync_state`,
+   `catalog_merge_candidates`, `catalog_provider_option_query_cache`,
+   `catalog_source_observation_integration_durable_jobs` and `catalog_provider_scope_observations`, and
+   `SELECT, INSERT` on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`.
 
 ## What it promises
 
@@ -197,6 +231,13 @@ These answers differ from those of the TypeScript API:
    and not a page of it at a time. It has no limit of 2.5 seconds of its own.
 9. A promotion that cannot be previewed, because something it is made from cannot be read, is told as none on the
    daily page. It is not told as one whose observations are all blocked.
+10. A batch whose choice, limits or confirmation mean nothing is 400 `validation_failed`, with what is wrong. The
+    TypeScript API answers 500.
+11. Planning a batch asks Scrydex at most once for the check that is not taken from the cache, and not once for
+    each of its scopes.
+12. A preview or a confirmation whose check of the account cannot be kept is 500, and not told with that as a
+    blocker.
+13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
 
 ## Proof
 

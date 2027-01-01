@@ -95,6 +95,39 @@ describe("Marketplace owner lookup", () => {
       ownerStatus: "not-observed",
     });
 
+    // A create that asked for its own Listing id is found by that id, and only for its own account.
+    const ownId = listingAttempt({
+      idempotencyKey: "lookup_listing_create_02",
+      mutationKind: "listing.create",
+      accountId: "acc_seller",
+      targetId: "inv_one",
+      listingIdOverride: "lst_asked_for",
+      request: { inventoryItemId: "inv_one", listingIdOverride: "lst_asked_for" },
+    });
+    await createStore.appendToStream({
+      streamId: ownId.streamId,
+      expectedVersion: "any",
+      context,
+      events: stampListingAttemptEvents(ownId, [{ eventType: "marketplace.listing.created", payload: {} }]),
+    });
+    const ownQuery = {
+      ...createQuery,
+      attemptId: "lookup_listing_create_02",
+      requestHash: ownId.binding.canonicalRequestHash,
+      listingId: "lst_asked_for",
+    };
+    const ownLookup = createMarketplaceMutationLookup(createStore);
+    await expect(ownLookup(ownQuery)).resolves.toMatchObject({
+      ownerStatus: "committed",
+      ownerReceipt: { id: "lst_asked_for", version: 1 },
+    });
+    for (const other of [
+      { accountId: "acc_other" },
+      { listingId: "lst_other" },
+      { attemptId: "lookup_listing_create_03" },
+    ])
+      await expect(ownLookup({ ...ownQuery, ...other })).resolves.toMatchObject({ ownerStatus: "not-observed" });
+
     const incompleteStore = createInMemoryEventStore();
     await incompleteStore.eventStore.appendToStream({
       streamId: attempt.streamId,
