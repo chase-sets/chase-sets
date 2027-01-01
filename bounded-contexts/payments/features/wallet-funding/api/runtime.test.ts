@@ -112,10 +112,13 @@ function listingReservations(pool: PgTransactionalPool): PgTransactionalPool {
       return { rows: [...started].map(([funding_id, amount]) => ({ funding_id, amount })) as Row[] };
     };
   return {
-    query: listing((sql, values) => pool.query(sql, values)),
+    query: listing(<Row>(sql: string, values?: readonly unknown[]) => pool.query<Row>(sql, values)),
     connect: async () => {
       const client = await pool.connect();
-      return { query: listing((sql, values) => client.query(sql, values)), release: () => client.release() };
+      return {
+        query: listing(<Row>(sql: string, values?: readonly unknown[]) => client.query<Row>(sql, values)),
+        release: () => client.release(),
+      };
     },
   };
 }
