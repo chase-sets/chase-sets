@@ -86,9 +86,10 @@ pub trait Projection {
         event: &Fact,
     ) -> impl Future<Output = Result<(), Error>>;
     /// Whether `event`'s handler may leave work to `next` (`Handler::may_leave`), its
-    /// stream's next event (or see `LEAVES_ACROSS_STREAMS`), which the same transaction applies right after it or not at
-    /// all. Nobody else ever sees the state between the two. `next`'s handler does
-    /// whatever was left, and finds the events that left it in `Handler::left`.
+    /// stream's next event (or see `LEAVES_ACROSS_STREAMS`), which the same transaction
+    /// applies right after it or not at all. Nobody else ever sees the state between the
+    /// two. `next`'s handler does whatever was left, and finds the events that left it in
+    /// `Handler::left`.
     /// Each event keeps its own ledger row, and a rejection is recorded for the event
     /// it belongs to: when `next` cannot answer for one before it, its handler returns
     /// a transient error, and the page's events run again one by one. Never for a
