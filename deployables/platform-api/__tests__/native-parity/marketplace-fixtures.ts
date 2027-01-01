@@ -337,7 +337,7 @@ const documents: readonly Row[] = [
   document(6, { effective_from: ago(day), policy_key: "marketplace.another" }),
 ];
 
-async function seedTables(db: PgTransactionalPool) {
+export async function seedTables(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
     ["marketplace_listing_pages", pageRows],
     ["marketplace_supply_items", stockRows],

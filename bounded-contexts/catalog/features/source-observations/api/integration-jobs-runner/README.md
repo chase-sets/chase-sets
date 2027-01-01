@@ -93,6 +93,10 @@ out. Each turn asks for it again, so a set of several turns knows of all of them
 cards without a number take a turn all of its 40 seconds fails for that and does not name them. A
 `cardCount` that is written as text is not compared.
 
+`src/tcgdex/variants.rs` puts right what TCGdex is known to say wrongly of a card's printings. A card it
+knows no version of has the finish TCGplayer sells it in, else the one its name, number and rarity
+tell or that is listed there by number, else the variant "Unclassified Variant - Unknown Finish".
+
 ### When TCGdex cannot answer
 
 A list of sets, a set or a card is asked for again after a status of 429, 502, 503, 504 or 520 to 524,
@@ -186,7 +190,14 @@ their open candidates have.
    a time.
 3. One that a reviewer promoted, ignored or split stays as it was decided. References that it did not
    have before are linked to the Item it became, and the outcome says how many.
-4. Where this would take an observation from a reviewed candidate, or give one candidate two
+4. So does any candidate with a review when TCGdex states another finish for its Pokemon card now. It
+   keeps the finish it was reviewed in. A new record of TCGdex's in that finish gets no candidate.
+5. A marketplace product is of one finish. The Item of a TCGdex card is linked to one only while it has
+   the finish that the record states. Once a promotion corrected the Item's finish, or while its
+   candidate keeps another one, that goes for every product of the record that nobody else unlinked,
+   not only for new ones. The Item is read in the transaction that links it, five times at most.
+6. A card whose finish nobody knows has the blocking conflict `unknown-finish`.
+7. Where this would take an observation from a reviewed candidate, or give one candidate two
    identities, the set fails and no candidate is written. So it does where more than 125 candidates
    would have to change in one transaction.
 
@@ -266,8 +277,8 @@ an import, sync runs, jobs that hold outcomes, a stop, a worker that dies, a cla
 over, database errors that pass and that do not, two lanes at once and a job handed over in each
 direction. For Merge Candidates they include several languages and records of one card, scopes that
 are placed twice, not at all or anew, cards that trade places, sealed products, reviewed candidates
-of each kind, references that are linked, there already or refused, and each reason not to write
-any. A worker also stops, dies and loses its claim between two commits of one set's candidates, stops
+of each kind, references that are linked, there already or refused, finishes that TCGdex learns after
+the review, and each reason not to write any. A worker also stops, dies and loses its claim between two commits of one set's candidates, stops
 and dies between two exchanges, and a reviewer approves a candidate meanwhile. For TCGdex they include
 each way a card says what variants it was printed in, what it cannot be read from, English names that
 are lost once, late or not there, answers that are refused for a while or break off, a pause that

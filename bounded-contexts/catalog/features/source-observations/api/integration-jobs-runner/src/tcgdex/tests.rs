@@ -268,6 +268,10 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     // Prices by edition say nothing of a finish.
     let editions = generated(sold(7, &["unlimited-holofoil"]));
     assert_eq!(variants::corrected(&editions, "ecard1").unwrap(), editions);
+    // Nor do prices that name no product, and this is a common card.
+    let mut unsold = generated(json!({ "tcgplayer": { "holofoil": { "lowPrice": 1 } } }));
+    (unsold["localId"], unsold["rarity"]) = ("1".into(), "Common".into());
+    assert_eq!(variants::corrected(&unsold, "xy4").unwrap(), unsold);
 
     let promo =
         json!({ "variants": ordinary, "rarity": "Rare", "pricing": sold(8, &["holofoil"]) });
@@ -295,6 +299,60 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     ] {
         assert_eq!(variants::corrected(&unread, "sv1"), None);
     }
+}
+
+#[test]
+fn a_card_tcgdex_knows_no_version_of_has_the_finish_it_was_printed_in() {
+    const STANDARD: &[&str] = &["Standard Set*"];
+    const FOIL: &[&str] = &["Standard Set Foil*"];
+    const BOTH: &[&str] = &["Standard Set Foil*", "Reverse Foil"];
+    const UNKNOWN: &[&str] = &["Unclassified Variant - Unknown Finish*"];
+    let filled = json!([{ "type": "normal", "size": "standard", "variantId": "generated" }]);
+    let known = json!([{ "type": "normal", "size": "standard", "variantId": "3takscxpcqodqyjz" }]);
+    let card = |number: &str, name: &str, rarity: &str, detailed: &Value| {
+        json!({
+            "localId": number, "name": name, "rarity": rarity,
+            "variants": { "firstEdition": false, "holo": false, "normal": true, "reverse": false },
+            "variants_detailed": detailed,
+        })
+    };
+    for (set, number, name, rarity, printed) in [
+        ("sma", "SV1", "Scyther", "Shiny rare", FOIL),
+        ("sma", "SV87", "Silvally", "Secret Rare", FOIL),
+        ("sma", "SV46", "Charizard-GX", "Shiny rare", FOIL),
+        ("xyp", "XY01", "Chespin", "Promo", FOIL),
+        ("xyp", "XY33", "Regirock", "Promo", STANDARD),
+        ("xyp", "XY150a", "Yveltal-EX", "Promo", FOIL),
+        ("xyp", "XY176", "Champions Festival", "Promo", UNKNOWN),
+        ("bwp", "BW14", "Tepig", "Common", STANDARD),
+        ("bwp", "BW77", "Victini", "Common", UNKNOWN),
+        ("sm9", "10", "Shaymin \u{25c7}", "Rare", FOIL),
+        ("sm9", "133", "Bill's Analysis", "Rare", BOTH),
+        ("sm115", "51", "Bill's Analysis", "Rare", STANDARD),
+        ("sm9", "172", "Misty's Favor", "Ultra Rare", FOIL),
+        ("sm9", "54", "Nidoran", "Common", STANDARD),
+        ("sm9", "127", "Farfetch'd", "Uncommon", STANDARD),
+        ("xy12", "109", "Exeggutor", "Secret Rare", STANDARD),
+        ("xy4", "24a", "M Manectric-EX", "Rare", FOIL),
+        ("xy10", "105a", "N", "Ultra Rare", UNKNOWN),
+        ("xy6", "92a", "Trainers' Mail", "Uncommon", UNKNOWN),
+        ("xy4", "5", "A card nobody has looked up", "Rare", UNKNOWN),
+        (
+            "mep",
+            "1",
+            "A promo nobody has looked up",
+            "Common",
+            UNKNOWN,
+        ),
+    ] {
+        let of = |detailed| read(set, &card(number, name, rarity, detailed));
+        assert_eq!(of(&filled), printed, "{set}-{number}");
+        // What TCGdex knows of a card is left as it is.
+        assert_eq!(of(&known), STANDARD, "{set}-{number}");
+    }
+    let radiant = |number| read("bw11", &card(number, "a", "Common", &known));
+    assert_eq!(radiant("RC4"), FOIL);
+    assert_eq!(radiant("RC1"), STANDARD);
 }
 
 #[test]

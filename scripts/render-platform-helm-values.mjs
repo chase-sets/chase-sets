@@ -521,6 +521,10 @@ export const doksStagingNativeProjectionGroups = [
   "channel-sold",
   "label-postage",
   "case-delivery",
+  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
+  "notice-facts",
+  // What takes an order's units out of the seller's stock once its shipment has left.
+  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -560,7 +564,8 @@ export const doksProductionNativeJobs = [
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
-// their Live exports, and the hourly sweep of rows that no context keeps.
+// their Live exports, the hourly sweep of rows that no context keeps, and
+// five that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -583,6 +588,11 @@ export const doksStagingNativeJobs = [
   "job:inventory.import-batch-jobs.lane-1",
   "channels-live-export-snapshots",
   "retention-sweeps",
+  "channels-tcgplayer-orders",
+  "inventory.checkout-hold-expiry",
+  "catalog.product-measure-sweep",
+  "auth.session-closure-recovery",
+  "fulfillment.carrier-event-retry",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
