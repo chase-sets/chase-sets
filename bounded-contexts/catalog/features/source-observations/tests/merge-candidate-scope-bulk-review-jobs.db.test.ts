@@ -872,6 +872,33 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
       expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
     });
 
+    it("ends the wait, and says nothing more, once the set's promotion is cancelled", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass } = twoLanes();
+      behind = 5_000n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect(await pass()).toBe(0);
+
+      // A promotion is left, so the log repeats that it waits.
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(await pass()).toBe(0);
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+      ]);
+
+      await runtime.cancelCatalogMergeCandidateBulkJob({ jobId: promotion.jobId, context });
+      vi.advanceTimersByTime(5 * 60_000);
+      await pass();
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+        "catalog.promotion.reader_wait_ended",
+      ]);
+      expect(logger.info.mock.calls.at(-1)![0]).toContain("no set's promotion is left");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("goes on without a reader that is behind and does not move, also with the next set", async () => {
       const promotion = await promoteSetOf(4);
       const { lanes, pass, drain } = twoLanes();

@@ -213,13 +213,15 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       return 0;
     }
 
+    // A wait for the readers ends when no set's promotion is queued or running any more.
+    const promotionLeft = async () => (await jobStore.listActive({ jobKinds: promotionJobKinds })).length > 0;
     const claimedAtMs = performance.now();
     const claimResult = await workUnitStore.claimNext({
       claimOwnerId: input.claimOwnerId,
       claimTtlMs: input.claimTtlMs,
       workflowMaxActiveClaims: input.workflowMaxActiveClaims ?? 1,
       jobMaxActiveClaims: input.jobMaxActiveClaims ?? 1,
-      jobKinds: (await input.promotionReaderWait?.holds()) ? jobKindsWhilePromotionsWait : storedJobKinds,
+      jobKinds: (await input.promotionReaderWait?.holds(promotionLeft)) ? jobKindsWhilePromotionsWait : storedJobKinds,
       laneName: input.laneName ?? null,
     });
     if (!claimResult.claim) {

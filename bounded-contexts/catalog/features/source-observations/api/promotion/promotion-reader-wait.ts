@@ -21,9 +21,11 @@ export const PROMOTION_RESUME_AT_EVENTS = 500n;
 /** One read for all lanes of a process at most this often, and none while no bulk promotion runs. */
 export const PROMOTION_READER_CHECK_MS = 5_000;
 /**
- * A reader that works moves its checkpoint within seconds while it is behind. One that is over the
- * limit and has not moved for this long is stopped or broken, and promotion goes on without it
- * until it is within the upper limit again. A reader that moves is waited for however long it takes.
+ * A reader that works moves its checkpoint within seconds while it is behind. One that has been
+ * over the limit for this long without moving is stopped or broken, and promotion goes on without
+ * it until it is within the upper limit again. The time starts when the reader is seen over the
+ * limit, and starts again when it was level, could not be read or was not watched in between. A
+ * reader that moves is waited for however long it takes.
  */
 export const PROMOTION_READER_STALLED_MS = 5 * 60_000;
 /** How long after a lane's last claimed card the readers are still watched. */
@@ -48,8 +50,11 @@ export type PromotionReaderLag = Readonly<{
 export type ReadPromotionReaderLag = () => Promise<readonly PromotionReaderLag[]>;
 
 export type PromotionReaderWait = Readonly<{
-  /** Whether a lane leaves bulk promotions unclaimed now. Never throws, and answers no when it cannot tell. */
-  holds: () => Promise<boolean>;
+  /**
+   * Whether a lane leaves bulk promotions unclaimed now. Never throws, and answers no when it cannot tell.
+   * `promotionLeft` says whether a set's promotion is still queued or running; a wait with none left ends.
+   */
+  holds: (promotionLeft?: () => Promise<boolean>) => Promise<boolean>;
   /** A lane claimed a card of a bulk promotion. */
   claimed: () => void;
 }>;
@@ -69,7 +74,10 @@ export function createPromotionReaderWait(input: {
   let checkedAt: number | null = null;
   let check: Promise<void> | null = null;
   let unreadLoggedAt: number | null = null;
-  const moved = new Map<string, Readonly<{ checkpoint: string | null; at: number }>>();
+  // The one read that runs. It stays here until it has ended, however long after its limit.
+  let reading: Promise<unknown> | null = null;
+  // Readers seen over the limit at every check since `since`, with the checkpoint they had then.
+  const overLimit = new Map<string, Readonly<{ checkpoint: string | null; since: number }>>();
   const passedOver = new Map<string, PassedOver>();
   const limits = {
     waitAboveEvents: String(PROMOTION_WAIT_ABOVE_EVENTS),
@@ -77,14 +85,19 @@ export function createPromotionReaderWait(input: {
   };
 
   async function readWithinLimit(): Promise<readonly PromotionReaderLag[]> {
-    const read = input.readLag();
+    // A read that outlived its limit still holds its connection, so none is started beside it.
+    if (reading) throw new Error("The earlier read of the reader lag has not ended.");
+    const read = (async () => input.readLag())();
+    reading = read;
+    const ended = () => {
+      reading = null;
+    };
+    read.then(ended, ended);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`Reader lag was not read within ${READ_LIMIT_MS} ms.`)), READ_LIMIT_MS);
       timer.unref?.();
     });
-    // A read that fails after the limit has nobody left to tell.
-    read.catch(() => undefined);
     try {
       return await Promise.race([read, limit]);
     } finally {
@@ -95,18 +108,23 @@ export function createPromotionReaderWait(input: {
   /** Why a reader is not waited for now, and says so when that changes. */
   function passOver(reader: PromotionReaderLag, at: number): PassedOver | undefined {
     const name = describe(reader).reader;
-    const seen = moved.get(name);
-    const movedAt = seen && seen.checkpoint === reader.checkpoint ? seen.at : at;
-    if (movedAt === at) moved.set(name, { checkpoint: reader.checkpoint, at });
     const was = passedOver.get(name);
-    const over = state === "waiting" ? PROMOTION_RESUME_AT_EVENTS : PROMOTION_WAIT_ABOVE_EVENTS;
+    const limit = state === "waiting" ? PROMOTION_RESUME_AT_EVENTS : PROMOTION_WAIT_ABOVE_EVENTS;
+    let unmovedMs = 0;
+    if (reader.eventsBehind === null || reader.rebuilding || reader.eventsBehind <= limit) {
+      overLimit.delete(name);
+    } else {
+      const seen = overLimit.get(name);
+      if (seen && seen.checkpoint === reader.checkpoint) unmovedMs = at - seen.since;
+      else overLimit.set(name, { checkpoint: reader.checkpoint, since: at });
+    }
     const reason: PassedOver | undefined =
       reader.eventsBehind === null
         ? "not-mounted"
         : reader.rebuilding
           ? "rebuilding"
           : (was === "stalled" && reader.eventsBehind > PROMOTION_WAIT_ABOVE_EVENTS) ||
-              (reader.eventsBehind > over && at - movedAt >= PROMOTION_READER_STALLED_MS)
+              unmovedMs >= PROMOTION_READER_STALLED_MS
             ? "stalled"
             : undefined;
     if (reason === was) return reason;
@@ -126,7 +144,7 @@ export function createPromotionReaderWait(input: {
         type: "catalog.promotion.reader_stalled",
         ...describe(reader),
         checkpoint: reader.checkpoint,
-        unmovedMs: Math.round(at - movedAt),
+        unmovedMs: Math.round(unmovedMs),
         ...limits,
       });
     } else if (reason === "rebuilding") {
@@ -143,7 +161,7 @@ export function createPromotionReaderWait(input: {
     return reason;
   }
 
-  async function checkReaders(): Promise<void> {
+  async function checkReaders(promotionLeft: (() => Promise<boolean>) | undefined): Promise<void> {
     let lag: readonly PromotionReaderLag[];
     try {
       lag = await readWithinLimit();
@@ -151,6 +169,7 @@ export function createPromotionReaderWait(input: {
       const at = now();
       // Nothing waits on a guess, and a wait that cannot be judged must not keep the reads going.
       state = "open";
+      overLimit.clear();
       if (unreadLoggedAt === null || at - unreadLoggedAt >= UNREAD_LOG_INTERVAL_MS) {
         unreadLoggedAt = at;
         input.logger.warn("Catalog bulk promotion goes on: how far its readers are behind could not be read.", {
@@ -179,6 +198,17 @@ export function createPromotionReaderWait(input: {
     } else if (worst > PROMOTION_RESUME_AT_EVENTS) {
       if (at - waitLoggedAt < STILL_WAITING_LOG_INTERVAL_MS) return;
       waitLoggedAt = at;
+      // Cancelled or failed meanwhile: nothing waits, so nothing is said and nothing more is read.
+      if (promotionLeft && !(await promotionLeft().catch(() => true))) {
+        state = "open";
+        input.logger.info("Catalog bulk promotion no longer waits for its readers: no set's promotion is left.", {
+          type: "catalog.promotion.reader_wait_ended",
+          waitedMs: Math.round(at - waitingSince),
+          readers,
+          ...limits,
+        });
+        return;
+      }
       input.logger.info("Catalog bulk promotion is still waiting for search and item pages to catch up.", {
         type: "catalog.promotion.reader_wait_continues",
         waitedMs: Math.round(at - waitingSince),
@@ -200,13 +230,16 @@ export function createPromotionReaderWait(input: {
     claimed: () => {
       claimedAt = now();
     },
-    holds: async () => {
+    holds: async (promotionLeft) => {
       const at = now();
       const watched = state === "waiting" || (claimedAt !== null && at - claimedAt < PROMOTION_ACTIVE_MS);
-      if (!watched) return false;
+      if (!watched) {
+        overLimit.clear();
+        return false;
+      }
       if (!check && (checkedAt === null || at - checkedAt >= PROMOTION_READER_CHECK_MS)) {
         checkedAt = at;
-        check = checkReaders()
+        check = checkReaders(promotionLeft)
           .catch(() => {
             state = "open";
           })

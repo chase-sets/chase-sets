@@ -17,6 +17,7 @@ function setup() {
   let at = 0;
   let reads = 0;
   let behind: readonly Reading[] | Error = [0n, 0n, 0n];
+  const promotion = { left: true };
   const readLag = vi.fn(async (): Promise<readonly PromotionReaderLag[]> => {
     if (behind instanceof Error) throw behind;
     reads += 1;
@@ -48,8 +49,10 @@ function setup() {
     async holdsAt(worst: bigint | readonly Reading[] | Error): Promise<boolean> {
       behind = typeof worst === "bigint" ? [0n, worst, 0n] : worst;
       at += PROMOTION_READER_CHECK_MS;
-      return wait.holds();
+      return wait.holds(async () => promotion.left);
     },
+    /** Whether a set's promotion is still queued or running. */
+    promotion,
   };
 }
 
@@ -174,11 +177,22 @@ describe("bulk promotion waiting for its readers", () => {
     expect(await holdsAt(2_000n)).toBe(true);
   });
 
-  it("goes on when the read does not answer", async () => {
+  it("goes on when the read does not answer, and starts no other read beside it", async () => {
     vi.useFakeTimers();
     let at = 0;
+    const answers: ((lag: readonly PromotionReaderLag[]) => void)[] = [];
+    const readLag = vi.fn(() => new Promise<readonly PromotionReaderLag[]>((answer) => answers.push(answer)));
     const logger = { info: vi.fn(), warn: vi.fn() };
-    const wait = createPromotionReaderWait({ readLag: () => new Promise(() => undefined), logger, now: () => at });
+    const wait = createPromotionReaderWait({ readLag, logger, now: () => at });
+    const behind = [
+      {
+        targetContextName: "discovery",
+        projectionName: "search",
+        eventsBehind: 5_000n,
+        checkpoint: "1",
+        rebuilding: false,
+      },
+    ];
     wait.claimed();
 
     const first = wait.holds();
@@ -186,11 +200,45 @@ describe("bulk promotion waiting for its readers", () => {
     expect(await first).toBe(false);
     expect(logger.warn).toHaveBeenCalledTimes(1);
 
-    // The read that still hangs does not keep the next one from starting.
+    // The read still holds its connection. For as long as it does, no further one is started, and no lane waits.
+    for (let check = 0; check < 40; check += 1) {
+      at += PROMOTION_READER_CHECK_MS;
+      wait.claimed();
+      expect(await wait.holds()).toBe(false);
+    }
+    expect(readLag).toHaveBeenCalledTimes(1);
+
+    // Once it has ended, whatever it answered so late is not used, and the next check reads again.
+    answers[0]!(behind);
+    await vi.advanceTimersByTimeAsync(0);
     at += PROMOTION_READER_CHECK_MS;
-    const second = wait.holds();
+    wait.claimed();
+    const next = wait.holds();
+    expect(readLag).toHaveBeenCalledTimes(2);
+    answers[1]!(behind);
+    expect(await next).toBe(true);
+  });
+
+  it("starts no other read beside one that fails long after its limit", async () => {
+    vi.useFakeTimers();
+    let at = 0;
+    const failures: ((error: Error) => void)[] = [];
+    const readLag = vi.fn(() => new Promise<readonly PromotionReaderLag[]>((_, fail) => failures.push(fail)));
+    const wait = createPromotionReaderWait({ readLag, logger: { info: vi.fn(), warn: vi.fn() }, now: () => at });
+    wait.claimed();
+    const first = wait.holds();
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(await second).toBe(false);
+    expect(await first).toBe(false);
+
+    at += PROMOTION_READER_CHECK_MS;
+    expect(await wait.holds()).toBe(false);
+    expect(readLag).toHaveBeenCalledTimes(1);
+    failures[0]!(new Error("statement timeout"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    at += PROMOTION_READER_CHECK_MS;
+    void wait.holds();
+    expect(readLag).toHaveBeenCalledTimes(2);
   });
 
   it("goes on without a reader that is behind and does not move, until it is within the limit again", async () => {
@@ -246,16 +294,104 @@ describe("bulk promotion waiting for its readers", () => {
     expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
   });
 
-  it("does not take a level reader's unmoved checkpoint for a stopped reader", async () => {
-    const { wait, holdsAt, pass } = setup();
+  it("counts the time a reader stands still from when it is over the limit, not from when it was level", async () => {
+    const { wait, holdsAt, pass, logged } = setup();
+    const level = [0n, { behind: 900n, stuck: true }, 0n] as const;
+    const over = [0n, { behind: 1_001n, stuck: true }, 0n] as const;
     wait.claimed();
-    expect(await holdsAt([0n, { behind: 900n, stuck: true }, 0n])).toBe(false);
+    expect(await holdsAt(level)).toBe(false);
     pass(2 * PROMOTION_READER_STALLED_MS);
     wait.claimed();
+    expect(await holdsAt(level)).toBe(false);
 
-    // Within the limit it never held anything up, so the time it stood still does not count against it.
-    expect(await holdsAt([0n, { behind: 900n, stuck: true }, 0n])).toBe(false);
-    expect(await holdsAt(1_001n)).toBe(true);
+    // The same reader with the same checkpoint, now over the limit: the five minutes begin here.
+    expect(await holdsAt(over)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - 2 * PROMOTION_READER_CHECK_MS);
+    expect(await holdsAt(over)).toBe(true);
+    expect(logged("warn")).toEqual([]);
+    expect(await holdsAt(over)).toBe(false);
+    expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
+  });
+
+  it("counts that time anew after the readers could not be read", async () => {
+    const { wait, holdsAt, pass, logged } = setup();
+    const over = [0n, { behind: 9_000n, stuck: true }, 0n] as const;
+    wait.claimed();
+    expect(await holdsAt(over)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - 2 * PROMOTION_READER_CHECK_MS);
+    expect(await holdsAt(new Error("connection refused"))).toBe(false);
+
+    wait.claimed();
+    expect(await holdsAt(over)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - 2 * PROMOTION_READER_CHECK_MS);
+    expect(await holdsAt(over)).toBe(true);
+    expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
+    expect(await holdsAt(over)).toBe(false);
+  });
+
+  it("counts that time anew after a time in which the readers were not watched", async () => {
+    const { wait, holdsAt, pass, promotion, logged } = setup();
+    const over = [0n, { behind: 9_000n, stuck: true }, 0n] as const;
+    wait.claimed();
+    // A reader that moves is waited for until the set's promotion is cancelled; it stops just then.
+    expect(await holdsAt(9_000n)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS);
+    promotion.left = false;
+    expect(await holdsAt(over)).toBe(false);
+    pass(10 * 60_000);
+    expect(await wait.holds()).toBe(false);
+
+    // The next promotion finds it where it stopped. That it did not move while nobody looked does not count.
+    promotion.left = true;
+    wait.claimed();
+    expect(await holdsAt(over)).toBe(true);
+    pass(PROMOTION_READER_STALLED_MS - 2 * PROMOTION_READER_CHECK_MS);
+    expect(await holdsAt(over)).toBe(true);
+    expect(logged("warn")).toEqual([]);
+    expect(await holdsAt(over)).toBe(false);
+  });
+
+  it("ends a wait for which no set's promotion is left, without saying that it still waits", async () => {
+    const { wait, readLag, holdsAt, pass, promotion, logged } = setup();
+    wait.claimed();
+    expect(await holdsAt(2_000n)).toBe(true);
+    promotion.left = false;
+    pass(5 * 60_000);
+
+    expect(await holdsAt(2_000n)).toBe(false);
+    expect(logged("info")).toEqual(["catalog.promotion.reader_wait_started", "catalog.promotion.reader_wait_ended"]);
+    // Nothing is read for a promotion that is no longer there.
+    const reads = readLag.mock.calls.length;
+    pass(60_000);
+    expect(await holdsAt(2_000n)).toBe(false);
+    expect(readLag).toHaveBeenCalledTimes(reads);
+  });
+
+  it("goes on waiting when it cannot tell whether a set's promotion is left", async () => {
+    let at = 0;
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const wait = createPromotionReaderWait({
+      readLag: async () => [
+        {
+          targetContextName: "discovery",
+          projectionName: "search",
+          eventsBehind: 5_000n,
+          checkpoint: String(at),
+          rebuilding: false,
+        },
+      ],
+      logger,
+      now: () => at,
+    });
+    const unknown = async (): Promise<boolean> => {
+      throw new Error("connection refused");
+    };
+    wait.claimed();
+    expect(await wait.holds(unknown)).toBe(true);
+    at += 5 * 60_000;
+
+    expect(await wait.holds(unknown)).toBe(true);
+    expect(logger.info.mock.calls.at(-1)![1]).toMatchObject({ type: "catalog.promotion.reader_wait_continues" });
   });
 
   it("does not wait for a reader that is being rebuilt, and waits for it again afterwards", async () => {
