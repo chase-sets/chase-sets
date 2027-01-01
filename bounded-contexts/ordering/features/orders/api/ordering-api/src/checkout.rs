@@ -14,6 +14,7 @@ mod search;
 mod supply;
 mod triage;
 
+pub(crate) use claims::{Came, Source, abandoned};
 #[cfg(test)]
 pub use {
     asked::UNREADABLE,
@@ -25,7 +26,7 @@ use crate::changes::Stop;
 use asked::Asked;
 use chase_sets_api_mounts::{Answer, Query};
 use chase_sets_event_store::Pool;
-use claims::{Made, Source};
+use claims::Made;
 use preview::Basis;
 use serde_json::{Value, json};
 

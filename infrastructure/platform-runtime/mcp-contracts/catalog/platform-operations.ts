@@ -15,21 +15,8 @@ export const platformOperationsService = {
   kind: "bounded-context",
   owner: "bounded-contexts/platform-operations",
   packageName: "@chase-sets/platform-operations",
-  serviceBoundary: "Operator workflows, support read models, risk queues, and current insight dashboard reads.",
+  serviceBoundary: "Operator workflows, support read models, risk queues, and offer economics.",
   tools: [
-    {
-      ...readTool(
-        "platform-operations",
-        "get-seller-insight-summary",
-        "Get Seller Insight Summary",
-        "Read seller dashboard KPIs currently exposed by Platform Operations insights dashboards.",
-        "accounts.view",
-        objectSchema({ accountId: stringProperty("Authenticated account scope.") }, ["accountId"]),
-        "seller-insight-summary",
-        ["Use for non-mutating seller performance analysis."],
-      ),
-      availability: "available",
-    },
     {
       ...readTool(
         "platform-operations",
@@ -101,17 +88,6 @@ export const platformOperationsService = {
     },
   ],
   resources: [
-    {
-      ...resource(
-        "platform-operations",
-        "chase-sets://platform-operations/{accountId}/insights/summary",
-        "Seller Insight Summary",
-        "Sales performance, fulfillment latency, and conversion KPI summary.",
-        "accounts.view",
-        ["Use for seller dashboard analysis."],
-      ),
-      availability: "available",
-    },
     {
       ...resource(
         "platform-operations",

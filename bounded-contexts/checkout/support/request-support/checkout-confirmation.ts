@@ -2,7 +2,11 @@ import { createInternalAuthRequestApiClient } from "@chase-sets/auth/server";
 import { createOrderingRequestApiClient } from "@chase-sets/ordering/server";
 import { createPaymentsRequestApiClient, hasPaymentsFreshReadAfterWriteSource } from "@chase-sets/payments/server";
 import { createMarketplaceRequestApiClient, MarketplaceApiError } from "@chase-sets/marketplace/server";
-import { createInventoryRequestApiClient, inventoryMutationAttemptFromSource } from "@chase-sets/inventory/server";
+import {
+  CHECKOUT_RESERVATIONS_PER_REQUEST,
+  createInventoryRequestApiClient,
+  inventoryMutationAttemptFromSource,
+} from "@chase-sets/inventory/server";
 import {
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
@@ -207,15 +211,17 @@ const defaultPaymentStartReadinessRetry = {
   // Inventory reserves stock, Ordering records pending-payment, then Payments
   // projects the updated order input. The default covers that multi-context
   // readiness path without changing Payments' strict payment-ready rule.
-  maxAttempts: 24,
+  // `paymentStartWaitLimitMs` ends the wait first.
+  maxAttempts: 61,
   delayMs: 500,
 } as const;
 
 /**
- * Payments holds a read for up to 2.5 seconds before it answers that its copy of the order is behind, so 24 of those
- * would keep a buyer waiting for over a minute. After this long, one more held read ends the wait.
+ * How long a buyer waits for the order to become payable. Each step of that handoff waits for its projection's turn,
+ * and just after a worker starts a turn takes longest. An answer also takes time, up to 2.5 seconds when Payments holds
+ * the read because its copy of the order is behind, so time ends the wait and not the number of tries.
  */
-const heldReadLimitMs = 15_000;
+const paymentStartWaitLimitMs = 30_000;
 
 const paymentOrderReadinessPendingCodes = new Set(["order_input_not_ready", "order_not_payment_ready"]);
 
@@ -242,13 +248,11 @@ function paymentReadWasHeld(error: unknown) {
 }
 
 function paymentOrderReadinessIsPending(error: unknown, elapsedMs: number) {
-  if (paymentReadWasHeld(error)) {
-    return elapsedMs < heldReadLimitMs;
-  }
-
   return (
-    responseLikeErrorStatus(error) === 400 &&
-    paymentOrderReadinessPendingCodes.has(readApiErrorCode(responseLikeErrorBody(error)) ?? "")
+    elapsedMs < paymentStartWaitLimitMs &&
+    (paymentReadWasHeld(error) ||
+      (responseLikeErrorStatus(error) === 400 &&
+        paymentOrderReadinessPendingCodes.has(readApiErrorCode(responseLikeErrorBody(error)) ?? "")))
   );
 }
 
@@ -360,6 +364,17 @@ function checkoutStockUnconfirmed() {
   return new CheckoutDomainError(t("checkout.support.requestSupport.checkoutConfirmation.stock.unconfirmed"));
 }
 
+/** Whether Inventory may have done what it was asked although no answer came. */
+function inventoryAnswerWasLost(error: unknown) {
+  const status = typeof error === "object" && error !== null && "status" in error ? Number(error.status) : null;
+  return (
+    error instanceof TypeError ||
+    (error instanceof Error && error.name === "TimeoutError") ||
+    status === 408 ||
+    (status !== null && status >= 500)
+  );
+}
+
 async function recoverCheckoutInventoryWrite<T>(
   api: ReturnType<typeof createInventoryRequestApiClient>,
   attemptId: string,
@@ -369,8 +384,7 @@ async function recoverCheckoutInventoryWrite<T>(
   try {
     return await write();
   } catch (error) {
-    const status = typeof error === "object" && error !== null && "status" in error ? Number(error.status) : null;
-    if (!(error instanceof TypeError) && status !== 408 && !(status !== null && status >= 500)) throw error;
+    if (!inventoryAnswerWasLost(error)) throw error;
     const receipt = await api.getMutationAttempt(attemptId).catch(() => null);
     if (receipt?.family === family) return receipt.result as T;
     // Nothing is ordered yet, and the next try names the same attempt, so the buyer may simply try again.
@@ -438,29 +452,26 @@ export async function createCheckoutInventoryReservations(
           },
     );
 
-  const reservations: CheckoutInventoryReservation[] = [];
-  const unavailableLines: CheckoutInventoryReservationUnavailableLine[] = [];
-  for (const line of holdLines) {
-    const keptReservation = kept.find((reservation) => holdsLineStock(reservation, line));
-    if (keptReservation) {
-      reservations.push(keptReservation);
-      continue;
-    }
-
-    const earlier = session.checkout_reservations.filter((reservation) => holdsLineStock(reservation, line));
-    try {
-      reservations.push(await placeCheckoutHold(request, session.session_id, line, earlier));
-    } catch (error) {
-      if (!checkoutReservationIsUnavailable(error)) {
-        return {
-          reservations: [...new Set([...kept, ...reservations])],
-          ended,
-          unavailableLines,
-          failure: { error },
-        };
-      }
-
-      unavailableLines.push({
+  const keptFor = (line: CheckoutHoldLine) => kept.find((reservation) => holdsLineStock(reservation, line));
+  const { held, unavailable, failure } = await placeCheckoutHolds(
+    request,
+    session.session_id,
+    holdLines
+      .filter((line) => !keptFor(line))
+      .map((line) => ({
+        line,
+        follows: session.checkout_reservations.filter((hold) => holdsLineStock(hold, line)).at(-1)?.holdId ?? null,
+        placed: 0,
+      })),
+  );
+  const reservations = holdLines.flatMap((line) => keptFor(line) ?? held.get(line) ?? []);
+  return {
+    // After a failure every hold that still holds stock stays on record, also a second one for the same line.
+    reservations: failure ? [...new Set([...kept, ...reservations])] : reservations,
+    ended,
+    unavailableLines: holdLines
+      .filter((line) => unavailable.has(line))
+      .map((line) => ({
         lineKey: line.lineKey,
         sellerAccountId: line.sellerAccountId,
         inventoryItemId: line.inventoryItemId,
@@ -470,11 +481,142 @@ export async function createCheckoutInventoryReservations(
         productSummary: line.productSummary,
         quantity: line.quantity,
         reason: "reserved-by-another-buyer",
+      })),
+    ...(failure ? { failure } : {}),
+  };
+}
+
+/** A line still to be held. `follows` is the hold its next attempt is named after, `placed` how many it has had. */
+type PendingCheckoutHold = Readonly<{ line: CheckoutHoldLine; follows: string | null; placed: number }>;
+
+function checkoutHoldRequest({ line, follows }: PendingCheckoutHold) {
+  return {
+    lineKey: line.lineKey,
+    sellerAccountId: line.sellerAccountId,
+    inventoryItemId: line.inventoryItemId,
+    quantity: line.quantity,
+    // Inventory passes over the numbers this checkout has used before.
+    reservationAttempt: follows ? 2 : 1,
+  };
+}
+
+/**
+ * Asks Inventory for many lines at a time. Every line keeps the attempt it would have on its own, so a request
+ * whose answer was lost is sent once more and returns what the first one stored. An Inventory that does not know
+ * the batch yet is asked line by line.
+ */
+async function placeCheckoutHolds(
+  request: Request,
+  sessionId: string,
+  lines: readonly PendingCheckoutHold[],
+): Promise<
+  Readonly<{
+    held: ReadonlyMap<CheckoutHoldLine, CheckoutInventoryReservation>;
+    unavailable: ReadonlySet<CheckoutHoldLine>;
+    failure?: Readonly<{ error: unknown }>;
+  }>
+> {
+  const held = new Map<CheckoutHoldLine, CheckoutInventoryReservation>();
+  const unavailable = new Set<CheckoutHoldLine>();
+  let pending = [...lines];
+  let knowsBatches = true;
+  let mayRepeat = true;
+  const mayBeHeld = new Set<PendingCheckoutHold>();
+  const fail = async (error: unknown) => {
+    const unknown = [...mayBeHeld].filter(({ line }) => !held.has(line) && !unavailable.has(line));
+    await findHoldsWithoutAnswer(request, sessionId, unknown, held);
+    return { held, unavailable, failure: { error } };
+  };
+  while (pending.length > 0) {
+    if (!knowsBatches || pending.length === 1) {
+      const next = pending.shift()!;
+      try {
+        held.set(next.line, await placeCheckoutHold(request, sessionId, next));
+      } catch (error) {
+        if (!checkoutReservationIsUnavailable(error)) return fail(error);
+        unavailable.add(next.line);
+      }
+      continue;
+    }
+
+    const asked = pending.slice(0, CHECKOUT_RESERVATIONS_PER_REQUEST);
+    let answers;
+    try {
+      answers = await createInventoryRequestApiClient(request).createCheckoutReservations({
+        checkoutSessionId: sessionId,
+        lines: asked.map((hold) => ({
+          ...checkoutHoldRequest(hold),
+          mutationAttemptId: checkoutHoldAttemptId(sessionId, hold.line, hold.follows),
+        })),
       });
+    } catch (error) {
+      if (responseLikeErrorStatus(error) === 404) {
+        knowsBatches = false;
+        continue;
+      }
+      if (!inventoryAnswerWasLost(error)) return fail(error);
+      for (const hold of asked) mayBeHeld.add(hold);
+      if (mayRepeat) {
+        mayRepeat = false;
+        continue;
+      }
+      console.error("Checkout could not confirm its stock holds with Inventory:", error);
+      return fail(checkoutStockUnconfirmed());
+    }
+
+    // The first line is always tried. Without an answer for it, asking again would never end.
+    let failure: Readonly<{ error: unknown }> | undefined =
+      answers.length !== asked.length || answers[0]?.outcome === "not-tried"
+        ? { error: checkoutStockUnconfirmed() }
+        : undefined;
+    const askAgain: PendingCheckoutHold[] = [];
+    for (const [index, hold] of asked.entries()) {
+      const answer = answers[index];
+      if (answer?.outcome === "held") {
+        const reservation = answer.reservation as CheckoutInventoryReservation;
+        if (reservationIsUsable(reservation, Date.now())) held.set(hold.line, reservation);
+        // The receipt of a hold whose time is up. The next attempt follows it.
+        else if (hold.placed + 1 < checkoutHoldPlacementLimit)
+          askAgain.push({ line: hold.line, follows: reservation.holdId, placed: hold.placed + 1 });
+        else failure ??= { error: checkoutStockUnconfirmed() };
+      } else if (answer?.outcome === "refused") {
+        if (checkoutReservationIsUnavailable(answer.error)) unavailable.add(hold.line);
+        else failure ??= { error: answer.error };
+      } else {
+        if (answer?.outcome !== "not-tried") {
+          mayBeHeld.add(hold);
+          if (!mayRepeat) failure ??= { error: checkoutStockUnconfirmed() };
+          mayRepeat = false;
+        }
+        askAgain.push(hold);
+      }
+    }
+    if (failure) return fail(failure.error);
+    pending = [...askAgain, ...pending.slice(asked.length)];
+  }
+  return { held, unavailable };
+}
+
+/** Adds what Inventory stored for these lines to `held`, so that cancelling the checkout releases it. */
+async function findHoldsWithoutAnswer(
+  request: Request,
+  sessionId: string,
+  asked: readonly PendingCheckoutHold[],
+  held: Map<CheckoutHoldLine, CheckoutInventoryReservation>,
+) {
+  for (const { line, follows } of asked) {
+    const mutationAttemptId = checkoutHoldAttemptId(sessionId, line, follows);
+    const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
+    try {
+      const receipt = await inventoryApi.getMutationAttempt(mutationAttemptId);
+      if (receipt?.family !== "hold-create") continue;
+      const hold = receipt.result as CheckoutInventoryReservation;
+      if (reservationIsUsable(hold, Date.now())) held.set(line, hold);
+    } catch {
+      // Inventory still does not answer. What it holds ends by itself.
+      return;
     }
   }
-
-  return { reservations, ended, unavailableLines };
 }
 
 /**
@@ -509,22 +651,16 @@ export async function findUnrecordedCheckoutHolds(
 async function placeCheckoutHold(
   request: Request,
   sessionId: string,
-  line: CheckoutHoldLine,
-  earlier: readonly CheckoutInventoryReservation[],
+  { line, follows: first, placed: before }: PendingCheckoutHold,
 ): Promise<CheckoutInventoryReservation> {
-  let follows = earlier.at(-1)?.holdId ?? null;
-  for (let placed = 0; placed < checkoutHoldPlacementLimit; placed += 1) {
+  let follows = first;
+  for (let placed = before; placed < checkoutHoldPlacementLimit; placed += 1) {
     const mutationAttemptId = checkoutHoldAttemptId(sessionId, line, follows);
     const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
     const reservation = (await recoverCheckoutInventoryWrite(inventoryApi, mutationAttemptId, "hold-create", () =>
       inventoryApi.createCheckoutReservation({
         checkoutSessionId: sessionId,
-        lineKey: line.lineKey,
-        sellerAccountId: line.sellerAccountId,
-        inventoryItemId: line.inventoryItemId,
-        quantity: line.quantity,
-        // Inventory passes over the numbers this checkout has used before.
-        reservationAttempt: follows ? 2 : 1,
+        ...checkoutHoldRequest({ line, follows, placed }),
       }),
     )) as CheckoutInventoryReservation;
     if (reservationIsUsable(reservation, Date.now())) return reservation;
