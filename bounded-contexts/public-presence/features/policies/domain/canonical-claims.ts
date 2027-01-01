@@ -271,7 +271,7 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
         ],
       ],
       governedTerms: [/limit or stop an agent/, /because of an agent/, /suspend an agent/, /revoke an agent/],
-      sectionTerms: [/\b(?:suspend|restrict|close|terminate|revoke)\b/],
+      sectionTerms: [/\b(?:limit|stop|suspend|restrict|close|terminate|revoke)\b/],
     },
   },
 } as const;

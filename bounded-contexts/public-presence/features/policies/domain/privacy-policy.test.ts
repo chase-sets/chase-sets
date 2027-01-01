@@ -231,6 +231,7 @@ describe("Privacy Policy candidate", () => {
           { ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${text}` },
           "the description",
         ],
+        [{ ...privacyPolicyArtifact, title: `${privacyPolicyArtifact.title}: ${text}` }, "the title"],
       ] as const) {
         expect(evaluatePrivacyReservedCharacterizations(mutant), text).toEqual([
           expect.stringContaining(`Privacy ${place} uses the reserved characterization 'service provider'`),
@@ -381,6 +382,10 @@ describe(
         expectSoleViolation(
           evaluate({ ...privacyPolicyArtifact, description: `${privacyPolicyArtifact.description}\n\n${sentence}` }),
           /operator-only subject 'catalog\.primaryWorkbench\.observationSelection\.\*' appears in the operative copy of the description/,
+        );
+        expectSoleViolation(
+          evaluate({ ...privacyPolicyArtifact, title: `${privacyPolicyArtifact.title}: ${sentence}` }),
+          /appears in the operative copy of the title/,
         );
         expectSoleViolation(
           evaluate(withSection("cookies-and-analytics", (text) => `${text} ${sentence}`)),

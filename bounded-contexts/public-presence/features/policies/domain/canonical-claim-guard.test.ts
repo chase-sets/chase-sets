@@ -2088,6 +2088,11 @@ describe("authorized-agent boundary claims", () => {
       agentAccessAndAccountSanctionClaimId,
       "We may close your account whenever an agent misbehaves.",
     ],
+    [
+      "electronic-agents-and-automated-access",
+      agentAccessAndAccountSanctionClaimId,
+      "We may limit, or stop, an agent's access for any reason.",
+    ],
   ] as const)(
     "negative control: %s refuses an added sentence that contradicts %s: %s",
     (sectionId, claimId, sentence) => {
@@ -2104,6 +2109,17 @@ describe("authorized-agent boundary claims", () => {
       }
     },
   );
+
+  it("negative control: a document's own title may not state an owner-decided claim", () => {
+    const registry = publicPolicyRegistry.map((entry) =>
+      entry.artifact.metadata.policyKey === "terms-of-service"
+        ? { ...entry, artifact: { ...entry.artifact, title: "Terms of service: we pay no interest" } }
+        : entry,
+    );
+    expect(evaluateCanonicalClaimConsistency(registry, repoRoot)).toEqual([
+      expect.objectContaining({ policyKey: "terms-of-service", sectionId: "title", claimId: "wallet-no-interest" }),
+    ]);
+  });
 
   it("negative control: a document another ruling approved, or nobody approved, may not state an owner-decided claim", () => {
     for (const ownerApprovalReference of ["todd-ruling-4388-5961082611", undefined]) {

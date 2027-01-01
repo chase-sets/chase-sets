@@ -112,6 +112,7 @@ export function evaluateCanonicalClaimConsistency(
   for (const entry of registry) {
     const policyKey = entry.artifact.metadata.policyKey;
     const texts = [
+      { id: "title", text: entry.artifact.title, declared: [] as readonly string[] },
       { id: "description", text: entry.artifact.description, declared: [] as readonly string[] },
       ...entry.artifact.sections.map((section) => ({
         id: section.id,

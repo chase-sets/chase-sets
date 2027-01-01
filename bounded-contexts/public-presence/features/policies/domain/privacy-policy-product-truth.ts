@@ -1410,9 +1410,10 @@ export const privacyReservedCharacterizations = [
   },
 ] as const;
 
-/** Everything a reader sees, without the marks: the text the notice opens with, then each section and its title. */
+/** Everything a reader sees, without the marks: the title, the text the notice opens with, then each section and its title. */
 function operativeTexts(artifact: PublicPolicyArtifact): readonly Readonly<{ place: string; text: string }>[] {
   return [
+    { place: "the title", text: policyPlainText(artifact.title) },
     { place: "the description", text: policyPlainText(artifact.description) },
     ...artifact.sections.map(({ id, title, draftText }) => ({
       place: `section '${id}'`,
