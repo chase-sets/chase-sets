@@ -133,7 +133,6 @@ describe("source observation routes: review and control-plane reads", () => {
     const services = {
       enqueueIntegrationJob: vi.fn(),
       enqueueBulkReviewJob: vi.fn(),
-      promoteObservation: vi.fn(),
       rejectObservation: vi.fn(),
       promoteCatalogMergeCandidate: vi.fn(),
       splitCatalogMergeCandidate: vi.fn(),
@@ -170,7 +169,6 @@ describe("source observation routes: review and control-plane reads", () => {
       ["/source-observations/admin/merge-candidates/cand_1/update", { method: "POST", body: "{}" }],
       ["/source-observations/admin/merge-candidates/cand_1/ignore", { method: "POST", body: "{}" }],
       ["/source-observations/admin/merge-candidates/cand_1/defer", { method: "POST", body: "{}" }],
-      ["/source-observations/obs_1/promote", { method: "POST" }],
       ["/source-observations/obs_1/reject", { method: "POST", body: "{}" }],
     ];
 
@@ -182,36 +180,12 @@ describe("source observation routes: review and control-plane reads", () => {
     }
     expect(services.enqueueIntegrationJob).not.toHaveBeenCalled();
     expect(services.enqueueBulkReviewJob).not.toHaveBeenCalled();
-    expect(services.promoteObservation).not.toHaveBeenCalled();
     expect(services.rejectObservation).not.toHaveBeenCalled();
     expect(services.promoteCatalogMergeCandidate).not.toHaveBeenCalled();
     expect(services.splitCatalogMergeCandidate).not.toHaveBeenCalled();
     expect(services.updateCatalogMergeCandidate).not.toHaveBeenCalled();
     expect(services.ignoreCatalogMergeCandidate).not.toHaveBeenCalled();
     expect(services.deferCatalogMergeCandidate).not.toHaveBeenCalled();
-  });
-
-  it("passes only an explicit boolean promote-as-draft choice to single Source Observation promotion", async () => {
-    const promoteObservation = vi.fn(async () => ({ observationId: "obs_1", catalogItemId: "cat_1" }));
-    const app = buildApp({ promoteObservation } as unknown as SourceObservationRouteServices);
-
-    for (const body of [
-      JSON.stringify({ promoteAsDraft: true }),
-      JSON.stringify({ promoteAsDraft: "true" }),
-      undefined,
-    ]) {
-      const response = await app.request("/source-observations/obs_1/promote", {
-        method: "POST",
-        ...(body ? { body, headers: { "content-type": "application/json" } } : {}),
-      });
-      expect(response.status).toBe(200);
-    }
-
-    expect(promoteObservation.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
-      expect.objectContaining({ observationId: "obs_1", promoteAsDraft: true }),
-      expect.objectContaining({ observationId: "obs_1", promoteAsDraft: false }),
-      expect.objectContaining({ observationId: "obs_1", promoteAsDraft: false }),
-    ]);
   });
 
   it("requires a reason for single Source Observation rejection", async () => {

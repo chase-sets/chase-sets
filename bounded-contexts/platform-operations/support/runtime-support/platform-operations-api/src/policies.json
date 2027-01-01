@@ -110,6 +110,18 @@
     }
   },
   {
+    "policyKey": "payments.wallet-funding-account-limits",
+    "contextName": "payments",
+    "schemaSummary": "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours.card.newAccount and .established: 0-720; absent members take their defaults",
+    "defaultValue": {
+      "maximumBalanceAmount": "2000.00",
+      "newAccountDays": 30,
+      "newAccountMaximumAmount": "100.00",
+      "newAccountRollingThirtyDayMaximumAmount": "200.00",
+      "spendWaitHours": { "card": { "newAccount": 72, "established": 0 } }
+    }
+  },
+  {
     "policyKey": "payments.card-authentication",
     "contextName": "payments",
     "schemaSummary": "payments.card-authentication/v1: closed; highPaymentAmount and highSellerExposureAmount are positive two-decimal amounts",

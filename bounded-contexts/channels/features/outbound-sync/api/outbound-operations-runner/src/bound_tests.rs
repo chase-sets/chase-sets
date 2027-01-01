@@ -1,5 +1,6 @@
 use crate::bound::{
-    Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, RECHECK, Run, end, expire, kept,
+    Claimant, Expiry, Fence, Found, Held, Member, Outcome, RAISE_HELD, RECHECK, Run, end, expire,
+    kept, proves,
 };
 use serde_json::json;
 
@@ -286,4 +287,122 @@ fn a_person_ends_a_run_of_theirs_that_still_holds_what_it_was_made_of() {
     }
     let claimed = run("manual", "claimed");
     assert!(!ends(&claimed, &held(&claimed), "claimed"));
+}
+
+/// An extension's run of one line to write and one listing that was as wanted already.
+fn uploaded(state: &str) -> Run {
+    let mut run = readback(state);
+    run.members.pop();
+    run
+}
+
+#[test]
+fn an_upload_ends_as_what_was_found_proves() {
+    let found = |is_applied, members| {
+        Some(Found {
+            is_applied,
+            members,
+        })
+    };
+    let run = uploaded("awaiting-verification");
+    // The Staged inventory holds the one that was written.
+    for (to, staged, lapsed, is) in [
+        ("staged-applied", found(true, 1), false, true),
+        ("staged-applied", found(true, 1), true, true),
+        ("staged-applied", found(true, 2), false, false),
+        ("staged-applied", found(false, 1), false, false),
+        ("application-unknown", found(false, 1), false, true),
+        ("application-unknown", found(true, 1), false, false),
+        ("applied", found(true, 1), false, false),
+        ("application-unknown", None, true, true),
+        ("application-unknown", None, false, false),
+        ("staged-applied", None, true, false),
+        ("abandoned", None, true, false),
+    ] {
+        assert_eq!(
+            proves(&run, to, staged, None, lapsed),
+            is,
+            "{to} {staged:?}"
+        );
+    }
+    assert!(!proves(&run, "applied", None, found(true, 2), false));
+    assert!(!proves(
+        &run,
+        "staged-applied",
+        found(true, 1),
+        found(true, 2),
+        false
+    ));
+    for other in [
+        Run {
+            uploaded: None,
+            ..run.clone()
+        },
+        Run {
+            whole: false,
+            ..run.clone()
+        },
+        Run {
+            claimant: claimant("manual"),
+            ..run.clone()
+        },
+        Run {
+            basis: "snapshot".into(),
+            ..run.clone()
+        },
+        uploaded("claimed"),
+        uploaded("application-unknown"),
+    ] {
+        assert!(!proves(
+            &other,
+            "staged-applied",
+            found(true, 1),
+            None,
+            false
+        ));
+    }
+}
+
+#[test]
+fn a_move_ends_as_what_is_on_sale_proves() {
+    let found = |is_applied, members| {
+        Some(Found {
+            is_applied,
+            members,
+        })
+    };
+    let run = uploaded("awaiting-live-verification");
+    // Both listings are looked for, not only the one that was written.
+    for (to, live, lapsed, is) in [
+        ("applied", found(true, 2), false, true),
+        ("applied", found(true, 1), false, false),
+        ("applied", found(false, 2), false, false),
+        ("application-unknown", found(false, 2), false, true),
+        ("application-unknown", found(true, 2), false, false),
+        ("staged-applied", found(true, 2), false, false),
+        ("application-unknown", None, true, true),
+        ("application-unknown", None, false, false),
+        ("applied", None, true, false),
+    ] {
+        assert_eq!(proves(&run, to, None, live, lapsed), is, "{to} {live:?}");
+    }
+    assert!(!proves(
+        &run,
+        "applied",
+        found(true, 1),
+        found(true, 2),
+        false
+    ));
+    for other in [
+        Run {
+            moved: false,
+            ..run.clone()
+        },
+        Run {
+            live: Some(false),
+            ..run.clone()
+        },
+    ] {
+        assert!(!proves(&other, "applied", None, found(true, 2), false));
+    }
 }
