@@ -153,6 +153,11 @@ export type Bench = Readonly<{
    * these logins.
    */
   admit: (admission?: Admission, logins?: Logins) => Promise<void>;
+  /**
+   * Puts both hosts in front anew, and what is behind the native one, as those of staging, which are told this of the
+   * secret of the connector's drill and are called by these names.
+   */
+  asStaging: (drill: string, hosts: readonly string[]) => Promise<void>;
   /** Puts both hosts in front anew, and what is behind the native one, with these settings of eBay's and no other. */
   hear: (settings?: EbaySettings) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
@@ -204,7 +209,7 @@ export async function openBench(
       ...shared,
       ...stripe?.settings,
       ...carriers?.native.settings,
-      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url }),
+      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url, EBAY_STAND_IN_ORIGIN: ebay.url }),
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
@@ -257,6 +262,7 @@ export async function openBench(
       accounts?: StripeConnectAccountsApi,
       admission?: Admission,
       logins?: Logins,
+      drill?: string,
     ) =>
       startTypeScriptApi(
         databases.urls[side],
@@ -275,6 +281,7 @@ export async function openBench(
         carriers?.[side].ports(),
         ebay && ebayPorts(heard),
         side,
+        drill,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
@@ -340,6 +347,18 @@ export async function openBench(
             FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET: companies.facebook.clientSecret,
           }),
           ...(logins.workspaces && { ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: logins.workspaces.join(" , ") }),
+        });
+        await last.close();
+      },
+      asStaging: async (drill, names) => {
+        const told = [undefined, undefined, undefined, drill] as const;
+        const next = await incumbent("typescript", handledEvents, ...told);
+        const last = behind;
+        behind = await incumbent("native", handledEvents, ...told);
+        await replace(next, {
+          DEPLOYMENT_ENVIRONMENT: "staging",
+          CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256: drill,
+          HOSTS: names.join(","),
         });
         await last.close();
       },

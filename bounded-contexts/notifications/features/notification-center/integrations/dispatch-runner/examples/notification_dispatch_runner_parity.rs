@@ -87,6 +87,11 @@ async fn probe(data: Value) -> Option<String> {
             "notifications",
             &["customer-feedback"],
         ),
+        "public-presence" => (
+            "public-presence.notification-dispatcher",
+            "public-presence",
+            &["notifications", "customer-feedback"],
+        ),
         _ => return None,
     };
     let target = Bound::new(&data, context)?;

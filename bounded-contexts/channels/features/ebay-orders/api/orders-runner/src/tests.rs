@@ -1682,11 +1682,12 @@ async fn a_shipment_ebay_does_not_take_is_told_from_one_to_send_again() {
 #[cfg(feature = "native-postgres")]
 mod job {
     use super::*;
-    use crate::postgres::{lanes::*, open::*, reads::*, *};
+    use crate::postgres::{added::*, lanes::*, open::*, reads::*, *};
     use std::time::Duration;
 
     const STORE_TS: &str = include_str!("../../../read-model/store.ts");
     const ADDED_TS: &str = include_str!("../../../read-model/added-cards.ts");
+    const ADDED_FROM_TS: &str = include_str!("../../../../ebay-listing-stock/read-model/store.ts");
     const SHIPPED_TS: &str = include_str!("../../../read-model/shipped.ts");
     const SHIPPING_TS: &str = include_str!("../../../read-model/shipping.ts");
     const RUNTIME_TS: &str = include_str!("../../runtime.ts");
@@ -1809,6 +1810,59 @@ mod job {
                 SOLD,
                 &KEEP.replace("$6::text::jsonb", "$6::jsonb"),
                 "prior && prior.status !== \"active\" ? prior.status : (order?.status ?? endedAs(lines));",
+            ],
+        );
+    }
+
+    #[test]
+    fn it_finds_sold_cards_with_the_incumbent_statements() {
+        let ask_back = "interval '86400 seconds'";
+        let flat_rules = flat(include_str!("../../../domain/orders.ts"));
+        found(
+            &flat_rules,
+            &[
+                "const minute = 60_000; const day = 24 * 60 * minute;",
+                "addedAskBackMs: day,",
+            ],
+        );
+        let stock = flat(ADDED_FROM_TS);
+        let (_, draft) = stock.split_once("export const stockDraftSql = `").unwrap();
+        let (draft, _) = draft.split_once('`').unwrap();
+        let cards = filled(
+            ADDED_TS,
+            &[
+                (
+                    "askBackSql",
+                    "const askBackSql = `interval '${ebayOrderReading.addedAskBackMs / 1000} seconds'`;",
+                    ask_back,
+                ),
+                (
+                    "stockDraftSql",
+                    "import { stockDraftSql } from \"../../ebay-listing-stock/read-model/store\";",
+                    draft,
+                ),
+            ],
+        );
+        found(
+            &cards,
+            &[
+                LINK,
+                ONLY,
+                COUNTED,
+                &format!("export const addedCardVariation = \"{ADDED}\";"),
+                "const sold = lines.filter((line) => !line.cancelled); if (!sold.length) return;",
+                "sold.map((line) => line.listingId), sold.map((line) => line.soldAt), ],",
+                "const cards = lines.filter((line) => line.variation === addedCardVariation); if (!cards.length) return new Map();",
+                "cards.map((line) => line.listingId), cards.map((line) => line.orderId), cards.map((line) => line.lineItemId), cards.map((line) => (line.cancelled ? 0 : line.quantity)), cards.map((line) => line.soldAt), ],",
+                "return lines.map((line) => (added.has(line.listingId) ? { ...line, variation: addedCardVariation } : line));",
+            ],
+        );
+        found(
+            &flat(STORE_TS),
+            &[
+                "const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line])); const observed = await nameSoldCards(db, job, [...found.values()]); await recordOriginSales( db, job.bindingId, observed.filter((line) => !line.cancelled), ); const counted = await findCountedCards(db, job, observed);",
+                "salesFrom: ( (row.variation === addedCardVariation && counted.get(row.listing_id)) || row.sales_from ).toISOString(),",
+                "managed.set(link.listingId, link.variation === addedCardVariation ? [...others, link] : [link, ...others]);",
             ],
         );
     }

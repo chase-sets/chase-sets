@@ -37,7 +37,7 @@ import {
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
 import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
-import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { isNativeJobName, loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -305,24 +305,25 @@ describe("render platform Helm values", () => {
       }
     }
   });
-  it("holds money added by card as Prepaid Balance on staging's API and worker together, and nowhere else", () => {
+  it.each([
+    ["staging", "true", buildPlatformHelmStagingValues],
+    ["production", "false", buildPlatformHelmProductionValues],
+  ])("tells %s's API and worker together whether added money is held as Prepaid Balance", (_, value, build) => {
     const setting = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
-    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const values = build({ repoRoot });
     for (const name of ["platform-api", "platform-worker"]) {
       // One entry that no override can turn into another value.
       expect(
-        staging.components[name].env.filter((entry) => entry.name === setting),
+        values.components[name].env.filter((entry) => entry.name === setting),
         name,
-      ).toEqual([{ name: setting, value: "true" }]);
-      expect(staging.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
+      ).toEqual([{ name: setting, value }]);
+      expect(values.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
     }
-    expect(staging.global?.envOverrides ?? {}).not.toHaveProperty(setting);
-    for (const [name, values] of Object.entries({
-      base: buildPlatformHelmValues({ repoRoot }),
-      production: buildPlatformHelmProductionValues({ repoRoot }),
-      preview: buildPlatformHelmPreviewValues({ repoRoot }),
-    }))
-      expect(JSON.stringify(values), name).not.toContain(setting);
+    expect(values.global?.envOverrides ?? {}).not.toHaveProperty(setting);
+  });
+  it("leaves adding money off in previews", () => {
+    for (const [name, build] of Object.entries({ buildPlatformHelmValues, buildPlatformHelmPreviewValues }))
+      expect(JSON.stringify(build({ repoRoot })), name).not.toMatch(/PREPAID_BALANCE|WALLET_FUNDING/);
   });
   it.each([
     ["staging", "production", buildPlatformHelmStagingValues],
@@ -1029,6 +1030,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const prepaidBalance = { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "false" };
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
@@ -1042,10 +1044,15 @@ describe("render platform Helm values", () => {
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
       ...productionEbayEnv,
+      prepaidBalance,
     ]);
     expect(productionApi.env).toEqual([
       ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
       ...productionEbayEnv,
+      prepaidBalance,
+      { name: "PRODUCTION_WALLET_FUNDING_APPROVED", value: "false" },
+      { name: "PRODUCTION_WALLET_FUNDING_REFERENCE", value: "" },
+      { name: "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST", value: "" },
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
@@ -1141,6 +1148,19 @@ describe("render platform Helm values", () => {
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.production.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(componentUsesDatabaseSecret({ ...baselineWorker, env: stagingWorker.env })).toBe(true);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("lets the %s worker's native host send the metrics that alerts read of its listed jobs", (_environment, build) => {
+    const { env } = build().components["platform-worker"];
+    const value = (name) => env.find((entry) => entry.name === name)?.value;
+    const jobs = value("WORKER_NATIVE_JOBS").split(",");
+    // Once native, nobody else counts what these do, and an alert on what fails would stay silent.
+    const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
+    expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
+    if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
   });
 
   it.each([
@@ -1292,6 +1312,7 @@ describe("render platform Helm values", () => {
           name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           secret: true,
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          optional: true,
         },
       ],
     });
@@ -1898,8 +1919,8 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 136,
-      "platform-bootstrap": 61,
-      "platform-worker": 133,
+      "platform-bootstrap": 63,
+      "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
@@ -2122,6 +2143,11 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
+    // Staging's applies the schemas first and looks at the seeds after, which production's does once staging has shown it.
+    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
+    expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {

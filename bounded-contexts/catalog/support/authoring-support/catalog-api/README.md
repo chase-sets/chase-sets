@@ -217,8 +217,8 @@ Thirteen more in `agents/upkeep.rs` change what a shipped item measures and what
 refresh and let it go on, propose and review which set of a provider is which, and stop or repeat work on many sets or
 merge candidates. A mapping is refused by its code, as its route names it.
 
-Five tools stay with the TypeScript API: what takes a promotion's keys from an item, and what asks a provider or plans its
-work, which are a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
+The tool that takes references from an item belongs to [the routes of promotions](../catalog-promotions-api/README.md).
+Four stay with the TypeScript API, which ask a provider or plan its work: a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 
@@ -524,6 +524,9 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 70. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
     A command reads all versions of its provider and is left to TypeScript at the same size of those.
+    The history of an observation to reject, and of a container whose contents are to be authored, is read
+    500 events at a time, and only what the answer needs of it is kept. So it may be of any length. A
+    container's page is left to the TypeScript API when 500 events in a row hold more than about 6 MB.
 71. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
     an Option, and matches the Products that have everything it names. A new size, weight, flag or way of
     stacking needs `confidence` with it, and counts up the version that Orders and Listings name.

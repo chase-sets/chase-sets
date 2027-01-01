@@ -790,7 +790,7 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
         paymentMethodCategory: "card",
         ...(saved ? { savedCheckoutInstrumentId: "sci_SYNTHETIC" } : {}),
       };
-      const quote = await payments.getCheckoutStatus({ ...input, accountId });
+      const quote = await payments.getCheckoutStatus({ buyerUserId: "usr_1", ...input, accountId });
       const response = await app.request("https://marketplace.test/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },

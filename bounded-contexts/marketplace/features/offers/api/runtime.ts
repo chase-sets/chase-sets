@@ -9,6 +9,7 @@ import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-c
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AccountId, CatalogItemId, OfferId } from "@chase-sets/primitives/typed-ids";
+import { isListedElsewhere, OutsideListingUnavailableError } from "../../../support/request-support/outside-listing";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
 import { quoteMarketplaceTerms } from "../../../support/runtime-support/fee-quotes";
 import type { MarketplaceListingTermsPreview } from "../../listings/ui/contracts";
@@ -1017,6 +1018,14 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferDomainError("Seller does not have enough active supply to accept this offer.");
       }
       const inventoryItemId = exactListing.inventoryItemId;
+      const elsewhere = await isListedElsewhere(deps, params.sellerAccountId, inventoryItemId).catch(
+        (cause: unknown) => {
+          if (!(cause instanceof OutsideListingUnavailableError)) throw cause;
+          throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
+        },
+      );
+      if (elsewhere)
+        throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
       const acceptedAt = new Date().toISOString();
       let evidenceRequirements;
       try {

@@ -145,6 +145,7 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
     assert!(beside.contains(&"tcgdex_en_a_1_poke_ball".to_owned()));
+    assert!(beside.contains(&"tcgdex_en_a_1_1st_edition".to_owned()));
     assert!(!beside.contains(&"tcgdex_en_a_1_holofoil".to_owned()));
 }
 
@@ -189,6 +190,80 @@ fn the_prints_of_a_card_are_told_apart() {
     assert_eq!(read("sv1", &json!({})), ["Standard Set*"]);
     let unknown = json!({ "variants": { "wPromo": true } });
     assert_eq!(read("sv1", &unknown), ["Unclassified Variant - W Promo*"]);
+}
+
+#[test]
+fn a_first_edition_stamp_is_a_print_of_its_own_without_its_mark() {
+    const ORDINARY: &[&str] = &["Standard Set*"];
+    const BOTH: &[&str] = &["Standard Set*", "1st Edition"];
+    let plain = json!({ "type": "normal", "size": "standard" });
+    let with = |members: Value| {
+        let mut detail = plain.clone();
+        detail
+            .as_object_mut()
+            .unwrap()
+            .extend(members.as_object().unwrap().clone());
+        detail
+    };
+    for (said, printed) in [
+        (json!({ "stamp": ["1st-edition"] }), BOTH),
+        (json!({ "stamp": ["1st edition"] }), BOTH),
+        (json!({ "stamp": [" 1st Edition "] }), BOTH),
+        (
+            json!({ "stamp": "1ST-EDITION", "subtype": "unlimited" }),
+            BOTH,
+        ),
+        (json!({ "stamp": ["1st-edition-error"] }), ORDINARY),
+        (json!({ "stamp": ["1st-movie"] }), ORDINARY),
+        (json!({ "stamp": ["1st  edition"] }), ORDINARY),
+        (json!({ "stamp": ["1st edition", "staff"] }), ORDINARY),
+        (
+            json!({ "stamp": ["1st edition"], "foil": "cosmos" }),
+            ORDINARY,
+        ),
+        (
+            json!({ "stamp": ["1st edition"], "size": "jumbo" }),
+            ORDINARY,
+        ),
+    ] {
+        let card = json!({
+            "variants": { "firstEdition": false, "normal": true },
+            "variants_detailed": [plain, with(said.clone()), with(said.clone())],
+        });
+        assert_eq!(read_in("E2", "ja", &card), printed, "{said}");
+    }
+
+    // It never takes the card's own key, whatever else TCGdex leaves out, and the ordinary print that is
+    // marked but not listed stays.
+    let stamped = json!([with(json!({ "stamp": ["1st Edition"] }))]);
+    for marks in [
+        json!({ "firstEdition": false, "normal": true }),
+        json!({ "firstEdition": true, "normal": true }),
+        Value::Null,
+    ] {
+        let card = json!({ "variants": marks, "variants_detailed": stamped });
+        assert_eq!(read_in("BW8a", "ja", &card), BOTH, "{marks}");
+    }
+    // Where it is all a card is marked as, it is the card.
+    let alone = json!({ "variants": { "firstEdition": true }, "variants_detailed": stamped });
+    assert_eq!(read_in("E1", "ja", &alone), ["1st Edition*"]);
+
+    // The editions share the card's products the same way with the mark and without it.
+    let of_both = json!({ "cardmarket": 784485, "tcgplayer": 613042 });
+    for mark in [true, false] {
+        let card = json!({
+            "variants": { "firstEdition": mark, "normal": true },
+            "variants_detailed": [
+                with(json!({ "stamp": ["1st-edition"], "thirdParty": of_both })),
+                with(json!({ "subtype": "unlimited", "thirdParty": of_both })),
+            ],
+        });
+        let prints = [
+            "Standard Set* tcgplayer product:613042",
+            "1st Edition tcgplayer product:613042:1st-edition",
+        ];
+        assert_eq!(read_in("ADV1", "ja", &card), prints, "{mark}");
+    }
 }
 
 #[test]
@@ -905,6 +980,35 @@ fn a_gallery_card_has_its_picture_under_the_main_set() {
     assert_eq!(
         told,
         (named.into(), json!([format!("{named}/high.webp")]), true)
+    );
+}
+
+#[test]
+fn a_card_that_tcgdex_has_no_picture_of_has_that_of_pokemon_tcg_data() {
+    let pictured = |image: Value| {
+        let about = json!({ "id": "ecard2", "name": "Aquapolis", "cards": [] }).to_string();
+        let card = json!({
+            "id": "ecard2-H01", "localId": "H01", "name": "Ampharos", "image": image,
+            "variants": { "normal": true, "reverse": true },
+        });
+        let set = Set::read(&about).unwrap();
+        let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+        let [first, second] = payloads.unwrap().try_into().unwrap();
+        assert!(first["imageDisclaimer"].is_null());
+        let said = second["imageDisclaimer"].as_str().unwrap();
+        let of = said.split_once(" provides one image for this").unwrap().0;
+        let [base, urls] = ["imageBaseUrl", "sourceImageUrls"].map(|of| first[of].clone());
+        (base, urls, of.to_owned())
+    };
+    // The address is that of the file itself.
+    let there = json!("https://images.pokemontcg.io/ecard2/H1_hires.png");
+    let told = (there.clone(), json!([there]), "Pokemon TCG Data".into());
+    assert_eq!(pictured(Value::Null), told);
+    let named = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
+    let urls = json!([format!("{named}/high.webp")]);
+    assert_eq!(
+        pictured(named.into()),
+        (named.into(), urls, "TCGDex".into())
     );
 }
 

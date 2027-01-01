@@ -6,6 +6,7 @@ mod address;
 pub mod agent_answers;
 pub mod agent_tools;
 mod applied;
+mod asking;
 pub mod coerce;
 mod commits;
 pub mod csv;
@@ -32,13 +33,14 @@ pub mod rows;
 pub mod sites;
 
 pub use address::{TRUSTED, nearest_address};
+pub use asking::{AskedRoute, Asker, Question, Told};
 pub use bytes::Bytes;
 pub use commits::Commits;
 pub use feed::{Feed, Next, Readers, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
     Audit, Patience, Pending, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits,
-    has_caught_up, have_reached, wait,
+    has_caught_up, have_reached, receipt_of, wait,
 };
 pub use handled::{HandledEventWaits, lists_handled_events};
 pub use limits::{Limit, Limiter, Limits};
@@ -195,12 +197,18 @@ pub struct Setting {
     pub is_needed: bool,
 }
 
+/// The handlers that were made already, by the name of their context.
+type Made = Mutex<HashMap<&'static str, Arc<dyn Answers>>>;
+
 /// What the host has for a context's handlers.
+#[derive(Clone)]
 pub struct Hosted {
     databases: HashMap<&'static str, Pool>,
     settings: HashMap<&'static str, String>,
-    shared: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    shared: Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>,
     pub limits: Arc<Limits>,
+    patience: Patience,
+    made: Arc<Made>,
 }
 
 impl Hosted {
@@ -212,8 +220,10 @@ impl Hosted {
         Self {
             databases,
             settings,
-            shared: Mutex::default(),
+            shared: Arc::default(),
             limits,
+            patience: Patience::USUAL,
+            made: Arc::default(),
         }
     }
 
@@ -564,6 +574,8 @@ enum Instead {
     Plain(Box<Box<str>>),
     /// What the TypeScript API answers.
     Relayed,
+    /// Nothing, and what is refused may be stored all the same.
+    Unconfirmed,
 }
 
 impl Answer {
@@ -608,6 +620,19 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.instead == Instead::Relayed
+    }
+
+    /// Says of a refusal that what was asked for may be stored all the same, as when a COMMIT got no answer. Its caller
+    /// is sent the same. An agent is told that the outcome is not known.
+    pub fn unconfirmed(self) -> Self {
+        Self {
+            instead: Instead::Unconfirmed,
+            ..self
+        }
+    }
+
+    pub fn is_unconfirmed(&self) -> bool {
+        self.instead == Instead::Unconfirmed
     }
 
     /// Words that are no JSON: `c.text`. Its `body` is null.

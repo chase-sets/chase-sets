@@ -22,7 +22,7 @@ const USE_CONNECTOR = "Open connections through " + CONNECTOR + ".";
 // The connector may open connections, so no rule here can judge it. Any change to it must be reviewed for TLS
 // verification, and then its SHA-256, with LF line ends, is replaced here.
 const REVIEWED_CONNECTOR = new Map([
-  [CONNECTOR_SOURCE, "67d9bc3d28f6759a811d291ff48376be1bf665135846520c0ef26d1c27aab8f7"],
+  [CONNECTOR_SOURCE, "fb9486e68e6b6e8fc2427f539e0d470e0eb374899e5e7c537e9a31be9e59b69d"],
   [CONNECTOR_MANIFEST, "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824"],
 ]);
 

@@ -21,6 +21,9 @@ const CANDIDATES: &str = include_str!("../../../domain/catalog-merge-candidate.t
 const CANDIDATE_REVIEWS: &str = include_str!("../../source-observation-merge-candidate-runtime.ts");
 const WINDOWS: &str = include_str!("../../providers/provider-send-runtime.ts");
 const ADMISSION: &str = include_str!("../../providers/provider-send-admission.ts");
+const COUNTS: &str = include_str!("../../providers/provider-option-queries.ts");
+const EVENTS: &str = include_str!("../../governance/catalog-integration-observability.ts");
+const METRICS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 
 const NOW: &str = "2026-12-24T10:00:00.000Z";
 const ACTOR: Actor<'static> = Actor {
@@ -912,7 +915,7 @@ fn the_rules_are_the_incumbent_text() {
             RETRIES,
             "\nasync function claimableJobs(",
             "\n}\n",
-            0x25a9_db3b_b4af_b325,
+            0x6d90_73c4_61df_b763,
         ),
         (
             SERIALIZED,
@@ -1099,6 +1102,42 @@ fn the_rules_are_the_incumbent_text() {
             "export async function runProviderSendJob<",
             "\n}\n",
             0x6a68_b33d_9543_740c,
+        ),
+        (
+            COUNTS,
+            "export function recordBulkReviewControlPlaneTelemetry(",
+            "\n}\n",
+            0x0dc6_95dd_3bca_6d6e,
+        ),
+        (
+            COUNTS,
+            "export function promotionScopeTelemetryRef(",
+            "\n}\n",
+            0xba5c_2234_79ef_8ba8,
+        ),
+        (
+            EVENTS,
+            "export function normalizeCatalogControlPlaneTelemetryEvent(",
+            "\n}\n",
+            0x889d_e66b_0520_b7c8,
+        ),
+        (
+            EVENTS,
+            "function safeTelemetryDimension(",
+            "\n}\n",
+            0xa54c_19bd_08fe_6296,
+        ),
+        (
+            METRICS,
+            "export function catalogIntegrationJobAttributes(",
+            "\n}\n",
+            0x6450_9de4_298f_86af,
+        ),
+        (
+            METRICS,
+            "export function catalogControlPlaneEventAttributes(",
+            "\n}\n",
+            0x5ea9_cc23_1ad5_a91d,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());

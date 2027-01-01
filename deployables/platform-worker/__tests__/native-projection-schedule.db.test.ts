@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { openSync } from "node:fs";
 import { mkdtemp, readFile, readlink, rm } from "node:fs/promises";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parseEnv } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -22,7 +23,10 @@ import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
-import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import {
+  bootstrapPlatformControlPlane,
+  createPostgresPlatformControlPlane,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
@@ -71,6 +75,9 @@ function configuration() {
   // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
   const major = process.env.NATIVE_SCHEDULE_PG_MAJOR ?? "18";
   const turns = process.env.NATIVE_SCHEDULE_TURNS ?? "one";
+  // Has the worker without Node run beside the other. It is given every part there is, so it may reach no provider.
+  const program = process.env.NATIVE_SCHEDULE_PROGRAM ?? "off";
+  const addresses = Object.values(networkInterfaces()).flatMap((found) => found ?? []);
   if ([url, marker, binary].every((value) => value === undefined)) return undefined;
   if (
     !url ||
@@ -82,11 +89,13 @@ function configuration() {
     !isAbsolute(binary) ||
     !["16", "18"].includes(major) ||
     !["one", "small", "any"].includes(turns) ||
+    !["off", "on"].includes(program) ||
+    (program === "on" && addresses.some((address) => !address.internal)) ||
     // The spec finds each worker's host, and what became of it, under /proc.
     process.platform !== "linux"
   )
     throw new Error("invalid native schedule fixture");
-  return { url, marker, binary, major: Number(major), turns };
+  return { url, marker, binary, major: Number(major), turns, program: program === "on" };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -150,13 +159,18 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       readonly id: string,
       readonly port: number,
       settings: Record<string, string>,
+      private readonly withoutNode = false,
     ) {
       this.log = join(directory, id + ".jsonl");
       this.errors = join(directory, id + ".err");
-      this.process = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+      const [program, given] = withoutNode
+        ? [binary, ["--worker"]]
+        : [process.execPath, ["--import", "tsx", "src/main.ts"]];
+      this.process = spawn(program, given, {
         cwd: join(import.meta.dirname, ".."),
         env: { ...environment, ...settings, WORKER_ID: id, PORT: String(port), LOG_FILE_PATH: this.log },
-        stdio: ["ignore", "ignore", openSync(this.errors, "a")],
+        // The worker without Node prints its lines.
+        stdio: ["ignore", withoutNode ? openSync(this.errors, "a") : "ignore", openSync(this.errors, "a")],
       });
       this.exit = new Promise((resolve) => this.process.once("exit", (code, signal) => resolve(signal ?? code ?? -1)));
       pods.push(this);
@@ -198,6 +212,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
 
     /** The host process this worker runs now. */
     async host() {
+      if (this.withoutNode) return this.process.pid!;
       const children = await readFile("/proc/" + this.process.pid + "/task/" + this.process.pid + "/children", "utf8");
       for (const pid of children.trim().split(" ").map(Number))
         if ((await readlink("/proc/" + pid + "/exe").catch(() => "")) === binary) {
@@ -672,8 +687,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   afterEach(({ task }) => {
     failed ||= task.result?.state === "fail";
   });
-  const step = (title: string, run: () => Promise<void>) =>
-    it(title, { timeout: 900_000 }, async ({ skip }) => {
+  const step = (title: string, run: () => Promise<void>, timeout = 900_000) =>
+    it(title, { timeout }, async ({ skip }) => {
       if (failed) skip();
       await run();
     });
@@ -1159,6 +1174,77 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     for (const { moves } of movers) expect(Number(moves)).toBeGreaterThanOrEqual(3);
     for (const group of groupNames) await proven(group);
     expect(await second.signal("SIGTERM")).toBe(0);
+  });
+
+  step("the wake relay tells the schedule of events without storing wakes, and stores one when it ends", async () => {
+    const group = "user-preferences";
+    const { context, checkpoint: key } = groups[group];
+    const relayed = async () =>
+      (
+        await rowsOf<{ position: string; reason: string }>(
+          pools.control!,
+          "SELECT required_position::text AS position, metadata ->> 'projectionWakeRelayCatchUpReason' AS reason FROM platform_projection_wake_intents WHERE checkpoint_key = $1 AND origin = 'relay' ORDER BY required_position",
+          [key],
+        )
+      ).map((row) => [Number(row.position), row.reason] as const);
+    const committed = () => poolOf(group).query("SELECT pg_notify('platform_event_store_commits', '{}')");
+    /** Whether the relay has passed that event, by what it logged of it. */
+    const passed = async (worker: Pod, type: string, position: number) =>
+      (await worker.lines("projection-wake-relay.fan_out." + type)).some(
+        (line) => line.sourceContextName === context && Number(line.lastGlobalPosition) >= position,
+      );
+    const relaying = (id: string, mode: "off" | "native") =>
+      pod(id, "native", {
+        WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true",
+        WORKER_NATIVE_WAKE: mode,
+        WORKER_LISTENER_DATABASE_URL_IDENTITY: environment.DATABASE_URL_IDENTITY!,
+      });
+    for (const mode of ["off", "native"] as const) {
+      const type = mode === "native" ? "scheduled" : "succeeded";
+      const worker = await relaying("relaying-" + mode, mode);
+      await until("the relay to be at work", 120_000, async () => {
+        await committed();
+        return passed(worker, type, await append(group));
+      });
+      const from = await append(group);
+      await level(group, from);
+      const took: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        const last = await append(group);
+        const since = performance.now();
+        await committed();
+        await until("the event's turn", 30_000, async () => (await checkpoint(group)).position >= last);
+        took.push(performance.now() - since);
+        // Longer than a look, so that none finds the next event as soon as it is there.
+        await sleep(700 + i * 17);
+      }
+      took.sort((one, other) => one - other);
+      note(
+        "from an event to its turn with WORKER_NATIVE_WAKE=" +
+          mode +
+          ", ms: median " +
+          Math.round(took[10]!) +
+          ", 90 percent " +
+          Math.round(took[18]!),
+      );
+      const stored = (await relayed()).filter(([position]) => position > from);
+      if (mode === "off") expect(stored.length).toBeGreaterThan(0);
+      else {
+        expect(stored).toEqual([]);
+        const { last } = await midPass(group);
+        await committed();
+        await until("the relay to pass the event", 30_000, () => passed(worker, type, last));
+        process.kill(await worker.host(), "SIGKILL");
+        const owed = await until("the wake that the relay owes", 60_000, async () =>
+          (await relayed()).find(([position]) => position >= last),
+        );
+        expect(owed).toEqual([last, "schedule-ended"]);
+        await pace(group, 0);
+        await level(group, last, 180_000);
+      }
+      await proven(group);
+      expect(await worker.signal("SIGTERM")).toBe(0);
+    }
   });
 
   step("checkpoints move only as they were read, with nothing else to see to", async () => {
@@ -1761,4 +1847,179 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     expect(await next.lines("platform-worker.runner.failed")).toEqual([]);
     expect(await next.signal("SIGTERM")).toBe(0);
   });
+
+  /** One with every part there is, in TypeScript or as the worker without Node. Its keys open nothing. */
+  const everything = async () => {
+    const cases = await readFile(join(import.meta.dirname, "../native/tests/worker_cases.json"), "utf8");
+    return (JSON.parse(cases) as { everything: { env: Record<string, string> } }).everything.env;
+  };
+  const whole = async (id: string, runtime: "node" | "native") => {
+    const settings = {
+      ...Object.fromEntries(
+        Object.entries(await everything()).filter(([key]) => !/DATABASE|^DEPLOYMENT_|^WORKER_ID$/u.test(key)),
+      ),
+      ...(Object.assign({}, ...Object.values(bindings)) as Record<string, string>),
+      CHANNELS_CREDENTIAL_KEYRING_JSON: JSON.stringify({
+        activeKeyId: "one",
+        keys: [{ keyId: "one", keyBase64: randomBytes(32).toString("base64") }],
+      }),
+      WORKER_NATIVE_JOB_SCHEDULE: "native",
+      WORKER_NATIVE_TURNS: turns,
+    };
+    const worker = new Pod(id, await freePort(), settings, runtime === "native");
+    await worker.ready();
+    await worker.host();
+    return worker;
+  };
+  const both = ["node", "native"] as const;
+  /** A worker and its host, as when its container dies. */
+  const lost = async (worker: Pod) => {
+    const host = await worker.host();
+    await worker.signal("SIGKILL");
+    if (await alive(host)) process.kill(host, "SIGKILL");
+  };
+  const applications = (group: GroupName, after: number) =>
+    rowsOf<{ owner: string; count: number }>(
+      poolOf(group),
+      "SELECT lease_owner_id AS owner, count(DISTINCT lease_fencing_token)::int AS count FROM event_subscription_applications WHERE projection_key = $1 AND global_position > $2 GROUP BY 1 ORDER BY 1",
+      [groups[group].checkpoint, after],
+    );
+  const stepWithout = (title: string, run: () => Promise<void>) => {
+    if (config?.program) step(title, run, 1_800_000);
+  };
+  const states = () =>
+    rowsOf<{ state: string; error: string | null; count: number; first: string }>(
+      pools.control!,
+      "SELECT state, last_error AS error, count(*)::int AS count, min(runner_name) AS first FROM platform_runner_statuses WHERE runner_kind = 'projection-group' GROUP BY 1, 2 ORDER BY 1, 2",
+    );
+
+  stepWithout("a worker without Node and one with it take turns, and each shows itself", async () => {
+    await alone();
+    for (const group of groupNames) await pace(group, 0);
+    const native = await whole("whole-native-1", "native");
+    // It sets up each of the two hundred other groups, which takes its turns for that long.
+    const listed = (await everything()).WORKER_NATIVE_PROJECTION_GROUPS!.split(",").length;
+    const empty = performance.now();
+    let seen: Awaited<ReturnType<typeof states>> = [];
+    const isSetUp = async () => {
+      seen = await states();
+      await sleep(900);
+      return seen.length === 1 && seen[0]!.state === "caught-up" && seen[0]!.count >= listed;
+    };
+    await until("every group to be set up", 1_200_000, isSetUp).finally(() =>
+      note("groups after " + Math.round((performance.now() - empty) / 1_000) + " s: " + JSON.stringify(seen)),
+    );
+    const node = await whole("whole-node-1", "node");
+    const before: Record<GroupName, number> = { waitlist: 0, "user-preferences": 0 };
+    for (const group of groupNames) before[group] = (await level(group, await append(group), 180_000)).position;
+    const began = performance.now();
+    for (const group of groupNames) {
+      const turnsTaken = await until("both workers to have passed " + group, 400_000, async () => {
+        for (const name of groupNames) await append(name);
+        await sleep(300);
+        const taken = await applications(group, before[group]);
+        return taken.length === 2 && taken;
+      });
+      const shares = turnsTaken.map((row) => row.owner + " " + row.count).join();
+      note(group + ", passes in " + Math.round((performance.now() - began) / 1_000) + " s: " + shares);
+      await level(group, appended[group].length, 180_000);
+      await proven(group);
+    }
+    const beats = await rowsOf<{ worker_id: string; runtime: string | null; events: number }>(
+      pools.control!,
+      "SELECT worker_id, metadata ->> 'runtime' AS runtime, jsonb_array_length(metadata -> 'consumedEventTypes') AS events FROM platform_worker_heartbeats WHERE worker_id = ANY($1) AND heartbeat_at > now() - interval '30 seconds' ORDER BY worker_id",
+      [[node.id, native.id]],
+    );
+    expect(beats.map((row) => [row.worker_id, row.runtime])).toEqual([
+      [native.id, "native"],
+      [node.id, null],
+    ]);
+    // Each can read what the other can.
+    expect(beats[0]!.events).toBe(beats[1]!.events);
+    for (const worker of [node, native]) {
+      const answer = await fetch("http://127.0.0.1:" + worker.port + "/internal/workers/status");
+      expect(answer.status, worker.id).toBe(200);
+      expect(JSON.stringify(await answer.json())).toContain(native.id);
+    }
+    // No job has begun more often than its interval allows, whichever worker ran it.
+    const early = await rowsOf<{ name: string }>(
+      pools.control!,
+      "SELECT runner_name AS name FROM platform_scheduled_runners WHERE next_run_at < last_started_at + make_interval(secs => interval_ms / 1000.0) ORDER BY 1",
+    );
+    expect(early).toEqual([]);
+    for (const worker of [node, native]) expect(await worker.signal("SIGTERM"), worker.id).toBe(0);
+    expect(
+      await rowsOf(
+        pools.control!,
+        "SELECT lease_name FROM platform_control_leases WHERE owner_id = ANY($1) AND expires_at > now()",
+        [[node.id, native.id]],
+      ),
+    ).toEqual([]);
+  });
+
+  for (const [dying, next] of [both, [...both].reverse()] as const) {
+    const names = { node: "a worker with Node", native: "one without" };
+    stepWithout(names[dying] + " dies in the middle of a pass, and " + names[next] + " goes on", async () => {
+      const first = await whole("whole-dying-" + dying, dying);
+      for (const group of groupNames) await level(group, await append(group), 180_000);
+      const { last, held } = await midPass("waitlist");
+      await lost(first);
+      const began = performance.now();
+      const second = await whole("whole-next-" + next, next);
+      await pace("waitlist", 0);
+      const over = await level("waitlist", last, 240_000);
+      note(names[next] + " is level ms after " + names[dying] + " died: " + Math.round(performance.now() - began));
+      expect(over.owner).not.toBe(held.owner_id);
+      expect(over.token).toBeGreaterThan(Number(held.fencing_token));
+      for (const group of groupNames) {
+        await level(group, await append(group));
+        await proven(group);
+      }
+      expect(await second.signal("SIGTERM")).toBe(0);
+    });
+  }
+
+  for (const [dying, next] of [both, [...both].reverse()] as const)
+    stepWithout("a rebuild that a worker (" + dying + ") began is ended by the next (" + next + ")", async () => {
+      const first = await whole("whole-rebuilding-" + dying, dying);
+      // So many that a rebuild takes several passes, whatever ran before. Run by itself, the
+      // worker first sets up each of its other groups.
+      const position = (await level("waitlist", await append("waitlist", 480), 1_200_000)).position;
+      const rows = await content("waitlist");
+      const controlPlane = createPostgresPlatformControlPlane(pools.control!);
+      await pace("waitlist", 0.05);
+      const { operationId } = await controlPlane.enqueueProjectionOperation({
+        operationKind: "rebuild-projection-group",
+        contextName: groups.waitlist.context,
+        projectionName: groups.waitlist.projection,
+      });
+      const started = await until("the rebuild to be under way", 120_000, async () => {
+        const operation = await controlPlane.getProjectionOperation(operationId);
+        const at = await checkpoint("waitlist");
+        return operation?.state === "running" && at.position > 0 && at.position < position && operation;
+      });
+      const told = async () =>
+        rowsOf<{ state: string; attempt: string; error: string | null }>(
+          pools.control!,
+          "SELECT snapshot ->> 'state' AS state, snapshot ->> 'attemptCount' AS attempt, snapshot ->> 'error' AS error FROM platform_projection_operation_events WHERE operation_id = $1 ORDER BY sequence",
+          [operationId],
+        );
+      // One that waits long for the group's turn beside all the others is given back and tried again.
+      note("the rebuild began: " + JSON.stringify(await told()));
+      await lost(first);
+      const began = performance.now();
+      const second = await whole("whole-rebuilt-" + next, next);
+      await pace("waitlist", 0);
+      const ended = await until("the rebuild to end", 400_000, async () => {
+        const operation = await controlPlane.getProjectionOperation(operationId);
+        return operation !== null && !["queued", "running"].includes(operation.state) && operation;
+      });
+      note("the rebuild ended ms after its worker died: " + Math.round(performance.now() - began));
+      note("the rebuild: " + JSON.stringify(await told()));
+      expect([ended.state, ended.attemptCount]).toEqual(["succeeded", started.attemptCount + 1]);
+      await level("waitlist", position);
+      expect(await content("waitlist")).toEqual(rows);
+      expect((await generation(groups.waitlist.context, groups.waitlist.projection))?.state).toBe("active");
+      expect(await second.signal("SIGTERM")).toBe(0);
+    });
 });

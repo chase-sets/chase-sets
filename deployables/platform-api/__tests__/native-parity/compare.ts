@@ -102,9 +102,9 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
  * hour, and fifteen to use a link. An extension comes again after a minute, has a minute and a half to read an order
  * and two minutes to read a SKU, and its turn lasts a minute longer than that. An agent may hand a buyer over for six
- * hours. A founder is one for sixty days, and a card's prices are read in full again after ninety. Money from a bank
- * account can be paid back for 180. A time that only one side puts ahead still differs, because the two may not be
- * `apart`.
+ * hours. What a seller lets us do at eBay is renewed after an hour and a half. A founder is one for sixty days, and a
+ * card's prices are read in full again after ninety. Money from a bank account can be paid back for 180. A time that
+ * only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
@@ -118,6 +118,7 @@ const ahead = [
   15 * minute,
   30 * minute,
   hour,
+  90 * minute,
   4 * hour,
   6 * hour,
   12 * hour,
@@ -314,6 +315,10 @@ const isPlace = /(?<="maxGlobalPosition":")\d+|^\d+$/gu;
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
 
+/** Whether a text holds this. Digits are not looked for within a longer number, such as the fraction of a time. */
+export const isIn = (text: string, part: string) =>
+  /^\d+$/.test(part) ? new RegExp(`(?<!\\d)${part}(?!\\d)`).test(text) : text.includes(part);
+
 /** Asks both sides the same things and remembers every difference until `settle`. */
 export class Comparison {
   readonly twins = new Twins();
@@ -450,9 +455,14 @@ export class Comparison {
   }
 
   /** The same rows, in the order the query gives them. The query's one column is the row's text. */
-  async rows(name: string, database: (side: Side) => PgQueryable, sql: string): Promise<number> {
+  async rows(
+    name: string,
+    database: (side: Side) => PgQueryable,
+    sql: string,
+    as: (row: string) => string = (row) => row,
+  ): Promise<number> {
     const [typescript, native] = await Promise.all(
-      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => row)),
+      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => as(row))),
     );
     if (typescript!.length !== native!.length) this.note(name, `${typescript!.length} rows are ${native!.length}`);
     for (const [index, row] of typescript!.entries())

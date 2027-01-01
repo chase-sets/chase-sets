@@ -73,6 +73,18 @@ pub async fn asked(
     known: &[&str],
     is_accepted: impl FnOnce(&Map<String, Value>) -> bool,
 ) -> Result<(Attempt, Value), Answer> {
+    let named = attempt(named);
+    closed_body(body, |body| {
+        named.filter(|_| closed(body, known).is_some_and(is_accepted))
+    })
+    .await
+}
+
+/// The body of a change, and what is made of one that says nothing unknown.
+pub async fn closed_body<T>(
+    body: Body,
+    read: impl FnOnce(&Value) -> Option<T>,
+) -> Result<(T, Value), Answer> {
     let refused = || {
         let code = "inventory_mutation_refused";
         Answer::error(StatusCode::BAD_REQUEST, code, REFUSED)
@@ -86,9 +98,7 @@ pub async fn asked(
         }
     })?;
     let body = coerce::parse(&body).ok_or_else(refused)?;
-    let is_accepted = closed(&body, known).is_some_and(is_accepted);
-    let named = attempt(named).filter(|_| is_accepted);
-    Ok((named.ok_or_else(refused)?, body))
+    Ok((read(&body).ok_or_else(refused)?, body))
 }
 
 /// `closedRequest`: an object that has no other fields.
@@ -98,13 +108,15 @@ pub fn closed<'a>(value: &'a Value, known: &[&str]) -> Option<&'a Map<String, Va
     fields.keys().all(is_known).then_some(fields)
 }
 
-/// Why a change was not made. Nothing of it is stored.
+/// Why a change was not made. Nothing of it is stored, but for what is unconfirmed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(Cow<'static, str>),
     /// Another change was first, or took too long.
     Overtaken(Cow<'static, str>),
+    /// Its COMMIT got no answer in time, so it may be stored.
+    Unconfirmed(Cow<'static, str>),
     /// Somebody decided something on what these streams say, which is settled first.
     Reserved(Vec<String>),
     /// It cannot be, and a message is not all the caller is told.
@@ -125,6 +137,7 @@ impl Stop {
             Self::Overtaken(message) => {
                 Ok(Answer::error(StatusCode::CONFLICT, "conflict", &message))
             }
+            Self::Unconfirmed(message) => Ok(Self::Overtaken(message).answer()?.unconfirmed()),
             Self::Told(answer) => Ok(*answer),
             Self::Failed(failed) => Err(failed),
         }
@@ -151,6 +164,9 @@ impl From<DbError> for Stop {
 impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
         match failure {
+            Failure::TimedOut(chase_sets_owner_writes::Step::Commit) => {
+                Self::Unconfirmed(failure.to_string().into())
+            }
             Failure::TimedOut(_) => Self::Overtaken(failure.to_string().into()),
             Failure::Conflict(message) => Self::Overtaken(message.into()),
             Failure::Db(error) => error.into(),
@@ -487,6 +503,23 @@ pub mod tests {
     use serde_json::json;
 
     pub const ID: &str = "6f1e0f0a-1b2c-4d3e-8f90-0a1b2c3d4e5f";
+
+    #[test]
+    fn only_a_commit_without_an_answer_leaves_a_change_unconfirmed() {
+        use chase_sets_owner_writes::Step;
+        for (step, is_unconfirmed) in [
+            (Step::Connection, false),
+            (Step::Query, false),
+            (Step::Commit, true),
+        ] {
+            let failure = Failure::TimedOut(step);
+            let words = failure.to_string();
+            let answer = Stop::from(failure).answer().unwrap();
+            assert_eq!(answer.status, StatusCode::CONFLICT);
+            assert_eq!(answer.body["error"]["message"], words);
+            assert_eq!(answer.is_unconfirmed(), is_unconfirmed);
+        }
+    }
 
     #[tokio::test]
     async fn a_change_that_says_anything_unknown_is_refused() {

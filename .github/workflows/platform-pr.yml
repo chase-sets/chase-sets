@@ -976,8 +976,6 @@ jobs:
         suite_batch: ${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 2
 
       # The webServer's sandbox Postgres (docker-compose.dev.yml) must start
       # from its digest-pinned mirror with Docker Hub unreachable (#9230).
@@ -986,27 +984,6 @@ jobs:
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
           install: true
-
-      - name: Capture responsive evidence checkout identity
-        id: responsive-evidence-checkout
-        env:
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
-        run: |
-          set -euo pipefail
-          checkout_commit="$(git rev-parse --verify 'HEAD^{commit}')"
-          checkout_tree="$(git rev-parse --verify 'HEAD^{tree}')"
-          checkout_parents="$(git show -s --diff-merges=off --format=%P HEAD)"
-          executed_base_sha="$(printf '%s\n' "$checkout_parents" | awk '{print $1}')"
-          executed_base_tree="$(git rev-parse --verify "${executed_base_sha}^{tree}")"
-          source_head_tree="$(git rev-parse --verify "${RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA}^{tree}")"
-          {
-            echo "checkout-commit=${checkout_commit}"
-            echo "checkout-tree=${checkout_tree}"
-            echo "checkout-parents=${checkout_parents}"
-            echo "executed-base-sha=${executed_base_sha}"
-            echo "executed-base-tree=${executed_base_tree}"
-            echo "source-head-tree=${source_head_tree}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Resolve Playwright Chromium cache
         id: e2e-browser-cache
@@ -1031,9 +1008,7 @@ jobs:
           OPERATOR_EVIDENCE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
           OPERATOR_EVIDENCE_JOB_INDEX: ${{ strategy.job-index }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-        run: |
-          set -o pipefail
-          pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
+        run: pnpm run test:e2e:suite "${{ matrix.suite_batch }}"
 
       - name: Publish Playwright flake report
         if: ${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
@@ -1061,31 +1036,6 @@ jobs:
           path: |
             artifacts/hosted-operator-extension/summary.json
             artifacts/hosted-operator-extension/scan.json
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Prepare successful responsive evidence
-        id: responsive-evidence
-        env:
-          RESPONSIVE_EVIDENCE_CHECKOUT_PARENTS: ${{ steps.responsive-evidence-checkout.outputs.checkout-parents }}
-          RESPONSIVE_EVIDENCE_CHECKOUT_SHA: ${{ steps.responsive-evidence-checkout.outputs.checkout-commit }}
-          RESPONSIVE_EVIDENCE_CHECKOUT_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.checkout-tree }}
-          RESPONSIVE_EVIDENCE_EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          RESPONSIVE_EVIDENCE_EXECUTED_BASE_SHA: ${{ steps.responsive-evidence-checkout.outputs.executed-base-sha }}
-          RESPONSIVE_EVIDENCE_EXECUTED_BASE_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.executed-base-tree }}
-          RESPONSIVE_EVIDENCE_JOB_INDEX: ${{ strategy.job-index }}
-          RESPONSIVE_EVIDENCE_PRODUCER_LOG: ${{ runner.temp }}/responsive-evidence-producer.log
-          RESPONSIVE_EVIDENCE_PRODUCER_OUTCOME: ${{ steps.e2e-producer.outcome }}
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
-          RESPONSIVE_EVIDENCE_SOURCE_HEAD_TREE_SHA: ${{ steps.responsive-evidence-checkout.outputs.source-head-tree }}
-        run: node ./scripts/validate-responsive-evidence-artifacts.mjs --prepare-hosted-artifact --suite-batch="${{ matrix.suite_batch }}"
-
-      - name: Upload successful responsive evidence
-        if: steps.responsive-evidence.outputs.publish == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          path: artifacts/hosted-responsive-evidence
           if-no-files-found: error
           retention-days: 14
 
@@ -1117,39 +1067,19 @@ jobs:
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.docker_image_required == 'true'
-    outputs:
-      image_digest: ${{ steps.push.outputs.image_digest }}
-      image_pushed: ${{ steps.push.outputs.image_pushed }}
     env:
-      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: chase-sets
-      PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
-      # Compiles the native hosts unoptimised, which is much faster. Such an image is never pushed.
+      # Compiles the native hosts unoptimised, which is much faster. This job only checks the image and never pushes it.
       NATIVE_HOST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-
-      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          NODE_OPTIONS: --no-deprecation
-        with:
-          version: 2.19.0
-          token: ${{ env.DIGITALOCEAN_REGISTRY_TOKEN }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         id: buildx
         continue-on-error: true
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         if: steps.buildx.outcome == 'failure'
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
@@ -1162,8 +1092,6 @@ jobs:
           restore-keys: native-hosts-checks-v1-
 
       - name: Build runtime image
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           docker buildx build \
@@ -1182,54 +1110,6 @@ jobs:
       - name: Boot smoke runtime image
         if: github.event_name == 'merge_group'
         run: node ./scripts/platform-image-boot-smoke.mjs chase-sets-platform:pr-validation
-
-      - name: Push boot-smoked merge-group image
-        id: push
-        # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
-        # it also needs optimised hosts, which come from main's cache for previews or compile here.
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != '' && env.NATIVE_HOST_OPT_LEVEL == ''
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          PLATFORM_IMAGE: chase-sets-platform:pr-validation
-        run: |
-          set -euo pipefail
-          tree_tag="tree-$(git rev-parse 'HEAD^{tree}')"
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -z "$registry_name" ]; then
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${tree_tag}"
-          docker tag "$PLATFORM_IMAGE" "$image"
-          node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-            --registry="$registry_name" \
-            --out="${RUNNER_TEMP}/merge-group-registry-gc-gate.json"
-          push_output="${RUNNER_TEMP}/merge-group-image-push.txt"
-          docker push "$image" | tee "$push_output"
-          digest="$(sed -n 's/^.*digest: \(sha256:[0-9a-f]\{64\}\).*$/\1/p' "$push_output" | tail -n 1)"
-          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-            echo "Docker push did not emit an immutable sha256 digest." >&2
-            exit 1
-          fi
-          registry_digest="$(docker buildx imagetools inspect "${image%:*}@${digest}" --format '{{.Manifest.Digest}}')"
-          if [ "$registry_digest" != "$digest" ]; then
-            echo "Registry verification returned ${registry_digest}, not the pushed digest." >&2
-            exit 1
-          fi
-          {
-            echo "image_digest=${digest}"
-            echo "image_pushed=true"
-          } >> "$GITHUB_OUTPUT"
-          echo "Pushed boot-smoked merge-group image ${image}@${digest}"
-
-      - name: Report skipped merge-group image push
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        if: github.event_name == 'merge_group' && (env.DIGITALOCEAN_REGISTRY_TOKEN == '' || env.NATIVE_HOST_OPT_LEVEL != '')
-        run: |
-          echo "This merge_group run has no registry credentials or built unoptimised hosts; build and boot smoke still validated the image."
 
   workflow-lint:
     name: Workflow Lint
@@ -1677,9 +1557,9 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # As in a release (platform-production.yml): a host whose inputs this pull request does not change comes from
-        # main, and the script waits up to 10 minutes while main still compiles it. Any other host compiles in the build.
+        # main, and the script waits up to 15 minutes while it still compiles. Any other host compiles in the build.
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}

@@ -34,6 +34,8 @@ const pools = "Node's own pools; the native host has its own limits";
 const host = "how the Node process starts the native host, which is the worker itself without Node";
 const messages = "sending text messages, which no native part does yet";
 const queries = "embedding a search query, which only the API does";
+const stored =
+  "wakes that Node's relay stores for groups of the host's schedule, which a worker without Node never needs";
 const received = "checking what Stripe sends, which only the API does";
 
 /** What only the TypeScript worker reads, and why the native one needs none of it. */
@@ -70,6 +72,7 @@ const nodeOnly = {
   WORKER_NATIVE_SCHEDULER: host,
   WORKER_NATIVE_JOB_SCHEDULE: host,
   WORKER_NATIVE_TELEMETRY: host,
+  WORKER_NATIVE_WAKE: stored,
   WORKER_DISCOVERY_HOST_BINARY: host,
   CHASE_SETS_DEV_POSTGRES_CA: host,
   STRIPE_WEBHOOK_SECRET_PREVIOUS: received,
@@ -85,7 +88,7 @@ const nodeOnly = {
 const elsewhere = [
   /^ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS$/,
   /^CATALOG_INTEGRATION_/,
-  /^CHASE_SETS_(CHECKOUT_CLOSED|PUBLIC_INDEXING)$/,
+  /^CHASE_SETS_(CHECKOUT_CLOSED|PUBLIC_INDEXING|PUBLIC_ORIGIN)$/,
   /^EBAY_ACCOUNT_DELETION_/,
   /^(FACEBOOK|GOOGLE)_SOCIAL_LOGIN_/,
   /^MALLOC_ARENA_MAX$/,

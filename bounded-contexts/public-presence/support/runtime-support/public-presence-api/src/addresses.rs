@@ -1,5 +1,6 @@
 //! How often one address may ask where a signup stands, tell what one sells, and tell what a visitor
-//! did: `createInMemoryRateLimiter` by `Call::address`. Each is counted apart. No policy changes the
+//! did, and press the button that stops the waitlist's emails: `createInMemoryRateLimiter` by
+//! `Call::address`. Each is counted apart. No policy changes the
 //! limits, and each process counts for itself.
 
 use chase_sets_api_mounts::{Limit, Limiter};
@@ -8,6 +9,8 @@ use chase_sets_api_mounts::{Limit, Limiter};
 pub const ASKED: u32 = 60;
 /// `ANALYTICS_RATE_LIMIT_MAX`
 pub const DONE: u32 = 300;
+/// Of `waitlistEmailChoiceRateLimiter`: a mail provider presses the button for many from one address.
+pub const CHOSEN: u32 = 300;
 /// `RATE_LIMIT_WINDOW_MS`, and `ANALYTICS_RATE_LIMIT_WINDOW_MS`
 pub const WINDOW_MS: i64 = 600_000;
 

@@ -303,7 +303,8 @@
     {
       "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
       "secret": true,
-      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "optional": true
     }
   ],
   "productionEbayEnv": [
@@ -327,6 +328,26 @@
     {
       "name": "EBAY_LISTING_PHOTOS_ENABLED",
       "value": "true"
+    }
+  ],
+  "productionPrepaidBalanceEnv": [
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+      "value": "false"
+    }
+  ],
+  "productionWalletFundingEnv": [
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_APPROVED",
+      "value": "false"
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_REFERENCE",
+      "value": ""
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST",
+      "value": ""
     }
   ],
   "productionEnvOverrides": {
@@ -1173,6 +1194,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_PUBLIC_ORIGIN",
+          "value": ""
+        },
+        {
           "name": "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON",
           "value": ""
         },
@@ -1882,7 +1907,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {

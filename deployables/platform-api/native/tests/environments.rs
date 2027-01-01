@@ -3,6 +3,7 @@
 //! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
+use chase_sets_auth_api::persona::VERIFIER;
 use chase_sets_platform_api::{CONTEXTS, config::Config};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
@@ -202,6 +203,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/{id}/revoke",
     "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/agreements/accept",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/consents/{id}/withdraw",
     "POST /api/identity/invitations",
@@ -241,6 +243,20 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/switching-tools/activate",
     "POST /api/marketplace/account/bulk-reprice",
     "POST /api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel",
+    "POST /api/marketplace/account/cart",
+    "POST /api/marketplace/account/cart/bulk",
+    "POST /api/marketplace/account/cart/commands",
+    "POST /api/marketplace/account/cart/readiness",
+    "POST /api/marketplace/account/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/account/cart/{lineId}/quantity",
+    "POST /api/marketplace/account/cart/{lineId}/remove",
+    "POST /api/marketplace/account/checkout-sessions",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-option",
     "POST /api/marketplace/account/economics/overrides/clear",
     "POST /api/marketplace/account/economics/overrides/clear-all",
     "POST /api/marketplace/account/economics/overrides/set",
@@ -333,6 +349,11 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/account/sales/shipments/{id}/packing/start",
     "POST /api/marketplace/account/sales/shipments/{id}/return",
     "POST /api/marketplace/account/sales/{id}/cancel",
+    "POST /api/marketplace/account/sell-list",
+    "POST /api/marketplace/account/sell-list/commands",
+    "POST /api/marketplace/account/sell-list/confirm",
+    "POST /api/marketplace/account/sell-list/readiness",
+    "POST /api/marketplace/account/sell-list/{lineId}/remove",
     "POST /api/marketplace/account/unlisted-stock",
     "POST /api/marketplace/account/unlisted-stock/confirm",
     "POST /api/marketplace/account/unlisted-stock/prices",
@@ -344,8 +365,21 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
     "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
     "POST /api/marketplace/google-shopping/sync-jobs",
+    "POST /api/marketplace/guest/cart",
+    "POST /api/marketplace/guest/cart/bulk",
+    "POST /api/marketplace/guest/cart/commands",
+    "POST /api/marketplace/guest/cart/merge-to-account",
+    "POST /api/marketplace/guest/cart/readiness",
+    "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/guest/cart/{lineId}/quantity",
+    "POST /api/marketplace/guest/cart/{lineId}/remove",
     "POST /api/marketplace/guest/listing-draft-intents",
     "POST /api/marketplace/guest/product-alert-intents",
+    "POST /api/marketplace/guest/sell-list",
+    "POST /api/marketplace/guest/sell-list/commands",
+    "POST /api/marketplace/guest/sell-list/merge-to-account",
+    "POST /api/marketplace/guest/sell-list/readiness",
+    "POST /api/marketplace/guest/sell-list/{lineId}/remove",
     "POST /api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft",
     "POST /api/marketplace/listing-evidence-policy/drafts",
     "POST /api/marketplace/listing-evidence-policy/drafts/{id}/activate",
@@ -411,6 +445,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",
+    "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
     "PUT /api/catalog/blueprints/{id}",
@@ -462,7 +497,9 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key.
+    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
+    // staging alone.
+    "POST /api/auth/staging-persona-sign-in",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -486,6 +523,8 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    // And this starts a payment after it has made the orders.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -663,6 +702,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/identity/api-keys",
             "/api/identity/api-keys/{id}",
             "/api/identity/consents",
+            "/api/identity/consents/agreements",
             "/api/identity/consents/terms-of-service",
             "/api/identity/current-actor-display",
             "/api/identity/invitations",
@@ -868,6 +908,14 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// The platform's own database, which also turns open streams on where the limiter does not keep them away.
+const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
+fn is_given_control(values: &str) -> bool {
+    let named = format!("- \"{CONTROL}\"");
+    values.lines().any(|line| line.trim() == named)
+}
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -888,22 +936,38 @@ fn charted(values: &str, name: &str) -> Option<String> {
     setting(values, name).or_else(given)
 }
 
-/// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
+/// How a host with these values starts. Every context's database has one address here, whether or not the chart gives
+/// it one, and the platform's own only where the chart does.
 fn configured(values: &str) -> Config {
+    // The chart tells it to a host that makes Auth's changes.
+    let is_named = |list: &str, one: &str| {
+        setting(values, list).is_some_and(|said| said.split(',').any(|it| it.trim() == one))
+    };
+    let has_drill = values.contains(VERIFIER)
+        && is_named("PLATFORM_API_NATIVE_CONTEXTS", "auth")
+        && !is_named("PLATFORM_API_NATIVE_EXCEPT", "auth:writes");
     let var = |name: &str| match name {
-        "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
+        "PLATFORM_API_NATIVE_CONTEXTS"
+        | "PLATFORM_API_NATIVE_EXCEPT"
+        | "REALTIME_STREAM_LIMITER" => setting(values, name),
+        CONTROL if is_given_control(values) => {
+            Some("postgresql://nobody@localhost:1/control".into())
+        }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        // Set where the connector's drill signs in, and no host starts with it that is not staging's.
+        VERIFIER => has_drill.then(|| "0".repeat(64)),
+        "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
         _ if is_control(name) => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
-        is_one.then(|| "something".to_owned())
+        (is_one && name != VERIFIER).then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
 }
@@ -959,6 +1023,12 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[test]
+fn the_connectors_drill_signs_in_in_staging_alone() {
+    let told = [STAGING, PREVIEW, PRODUCTION].map(|values| values.contains(VERIFIER));
+    assert_eq!(told, [true, false, false]);
+}
+
+#[test]
 fn a_change_is_native_in_staging_only_where_that_was_decided() {
     assert_eq!(changes(STAGING), CHANGES);
 }
@@ -978,7 +1048,9 @@ fn a_preview_makes_every_change_of_the_contexts_it_answers() {
         .filter(|change| !made.contains(change))
         .collect();
     left.sort();
-    assert_eq!(left, NOT_IN_PREVIEWS);
+    let mut kept = NOT_IN_PREVIEWS.to_vec();
+    kept.sort_unstable();
+    assert_eq!(left, kept);
 }
 
 #[test]
@@ -1014,6 +1086,16 @@ fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
+}
+
+/// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
+#[test]
+fn no_environment_follows_changes_natively() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        assert!(configured(values).streams.is_none());
+    }
+    // Only changes read it, and production makes none.
+    assert!(!is_given_control(PRODUCTION));
 }
 
 /// It tells how this process is, and whoever asks means the TypeScript API behind it.

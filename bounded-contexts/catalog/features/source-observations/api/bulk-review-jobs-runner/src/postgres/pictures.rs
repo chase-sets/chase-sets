@@ -31,6 +31,7 @@ const LARGEST: usize = 10 << 20;
 /// How long one request may take, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
 const DEADLINE: Duration = Duration::from_secs(15);
 const LATE: &str = "deadline-exceeded";
+const ENDLESS: &str = "response-too-large";
 /// What the incumbent says when a picture takes longer than it waits for one.
 const ABORTED: &str = "The operation was aborted due to timeout";
 /// `MAX_REDIRECTS`
@@ -112,6 +113,14 @@ impl Miss {
         }
     }
 
+    /// Asking again would not change it.
+    fn settled(self) -> Self {
+        Self {
+            cause: Some(Cause::Invalid),
+            ..self
+        }
+    }
+
     /// Whoever was asked did not answer, or not to the end.
     fn passing(self) -> Self {
         Self {
@@ -125,6 +134,8 @@ impl Miss {
 /// sizes in the order of `SIZES`.
 #[derive(Debug, PartialEq)]
 enum Reply {
+    /// Why it can make nothing of the picture, in its own words.
+    Refused(String),
     Held(String),
     New {
         source: Option<Vec<u8>>,
@@ -182,7 +193,13 @@ impl Studio {
             Ok(made) => made,
             Err(_) => Err(Miss::coded(LATE, None)),
         };
-        let is_tcgdex = matches!(order, Order::Fetch { way, .. } if *way == Way::Tcgdex);
+        let is_tcgdex = matches!(
+            order,
+            Order::Fetch {
+                way: Way::Tcgdex | Way::PokemonTcgData,
+                ..
+            }
+        );
         made.map(Some).or_else(|miss| {
             let (item, provider) = match order {
                 Order::Fetch { item, provider, .. } => (item, Some(provider.as_str())),
@@ -214,12 +231,19 @@ impl Studio {
                 ..
             } => {
                 let body = self.fetched(*way, provider, address).await?;
-                // One of TCGdex is kept as it came, and nothing is looked for.
+                // TCGdex's own is kept as it came. Of its cards, no picture is looked for among the held ones.
                 let is_encoded = *way == Way::Tcgdex;
-                let known = held.iter().filter(|_| !is_encoded);
+                let is_looked_for = !matches!(way, Way::Tcgdex | Way::PokemonTcgData);
+                let known = held.iter().filter(|_| is_looked_for);
                 let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
                 let (hash, mut prepared, source, sizes) =
                     match self.process(&body, is_encoded, *corner, &known).await? {
+                        Reply::Refused(_) if *way == Way::PokemonTcgData => {
+                            let words =
+                                format!("Pokemon TCG Data picture cannot be read for {address}.");
+                            return Err(Miss::told(words).settled());
+                        }
+                        Reply::Refused(words) => return Err(Miss::told(words)),
                         Reply::Held(hash) => {
                             let set = pictures::holds(held, &hash).cloned();
                             return set.ok_or_else(|| Miss::told(FAILED));
@@ -246,14 +270,15 @@ impl Studio {
                 let kept = self.bucket.get(name, KEPT).await.map_err(unkept)?;
                 let missing = "Product asset source image is not in storage.";
                 let body = kept.ok_or_else(|| Miss::told(missing))?;
-                let Reply::New {
-                    hash,
-                    prepared,
-                    sizes,
-                    ..
-                } = self.process(&body, true, *corner, &[]).await?
-                else {
-                    return Err(Miss::told(FAILED));
+                let (hash, prepared, sizes) = match self.process(&body, true, *corner, &[]).await? {
+                    Reply::New {
+                        hash,
+                        prepared,
+                        sizes,
+                        ..
+                    } => (hash, prepared, sizes),
+                    Reply::Refused(words) => return Err(Miss::told(words)),
+                    Reply::Held(_) => return Err(Miss::told(FAILED)),
                 };
                 if current["sourceHash"] != hash {
                     let words = "Stored product asset source does not match its source hash.";
@@ -311,14 +336,20 @@ impl Studio {
     async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
         match way {
             Way::Bounded => self.bounded(self.address(provider, address)?).await,
-            Way::Lorcana | Way::Tcgdex => {
+            Way::Lorcana | Way::Tcgdex | Way::PokemonTcgData => {
                 let asked = timeout(self.patience, self.asked(way, provider, address)).await;
                 let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
-                asked.map_err(|miss| match miss.code {
+                let asked = asked.map_err(|miss| match miss.code {
                     Some(LATE) => Miss {
                         words: ABORTED.into(),
                         ..miss.passing()
                     },
+                    _ => miss,
+                });
+                asked.map_err(|miss| match way {
+                    Way::PokemonTcgData if miss.cause.is_some() || miss.code == Some(ENDLESS) => {
+                        miss.settled()
+                    }
                     _ => miss,
                 })
             }
@@ -329,7 +360,7 @@ impl Studio {
         let reply = self.led(provider, address).await?;
         let status = reply.status();
         let of = match way {
-            Way::Tcgdex => "TCGdex asset",
+            Way::Tcgdex | Way::PokemonTcgData => "TCGdex asset",
             _ => "Lorcana image asset",
         };
         if !status.is_success() {
@@ -348,18 +379,22 @@ impl Studio {
         }
         let kind = kind_of(&reply);
         let is_lorcana = way == Way::Lorcana;
+        let wanted = match way {
+            Way::PokemonTcgData => "image/png",
+            _ => WEBP,
+        };
         if is_lorcana && !kind.to_lowercase().starts_with("image/") {
             let words = format!("{of} response must be an image for {address}.");
             return Err(Miss::told(words));
         }
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded("response-too-large", None),
+            Unread::Endless => Miss::coded(ENDLESS, None),
             Unread::Late => Miss::coded(LATE, None),
             Unread::Cut => Miss::told("terminated").passing(),
         })?;
         // Without a type it is taken for what it should be.
-        if !is_lorcana && !["", WEBP].contains(&kind.as_str()) {
-            let words = format!("TCGdex high quality asset must be image/webp for {address}.");
+        if !is_lorcana && !["", wanted].contains(&kind.as_str()) {
+            let words = format!("TCGdex high quality asset must be {wanted} for {address}.");
             return Err(Miss {
                 cause: Some(Cause::Invalid),
                 ..Miss::told(words)
@@ -388,7 +423,7 @@ impl Studio {
         }
         let kind = kind_of(&reply);
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded("response-too-large", None),
+            Unread::Endless => Miss::coded(ENDLESS, None),
             Unread::Late => Miss::coded(LATE, None),
             Unread::Cut => Miss::coded("transport-failed", None),
         })?;
@@ -441,7 +476,7 @@ impl Studio {
         if !status.success() || made.len() > KEPT {
             return Err(Miss::told(FAILED));
         }
-        reply(&made).ok_or_else(|| Miss::told(FAILED))?
+        reply(&made).ok_or_else(|| Miss::told(FAILED))
     }
 
     /// Uploads all of them together, and says which failed first once every one has ended.
@@ -485,19 +520,17 @@ fn unkept(fault: chase_sets_object_storage::Fault) -> Miss {
     }
 }
 
-/// What the maker said, but for the length of a source that it did not write. The outer None is
-/// for what it does not say, and the inner error is the
-/// incumbent's word for a picture that cannot be made.
-fn reply(made: &[u8]) -> Option<Result<Reply, Miss>> {
+/// What the maker said, but for the length of a source that it did not write. None is for what it
+/// does not say.
+fn reply(made: &[u8]) -> Option<Reply> {
     let at = made.iter().position(|byte| *byte == b'\n')?;
     let (line, mut rest) = (&made[..at], &made[at + 1..]);
     let line: Value = serde_json::from_slice(line).ok()?;
     if let Some(words) = text(&line, "error") {
-        let words: String = words.chars().take(LONGEST).collect();
-        return Some(Err(Miss::told(words)));
+        return Some(Reply::Refused(words.chars().take(LONGEST).collect()));
     }
     if let Some(hash) = text(&line, "held") {
-        return Some(Ok(Reply::Held(hash.into())));
+        return Some(Reply::Held(hash.into()));
     }
     let number = |of: &Value| usize::try_from(of.as_u64()?).ok();
     let side = |of: &Value| u32::try_from(of.as_u64()?).ok();
@@ -537,12 +570,12 @@ fn reply(made: &[u8]) -> Option<Result<Reply, Miss>> {
         sizes,
     };
     let hash = said("hash")?.into();
-    rest.is_empty().then_some(Ok(Reply::New {
+    rest.is_empty().then_some(Reply::New {
         source,
         hash,
         prepared,
         sizes: bodies,
-    }))
+    })
 }
 
 enum Unread {

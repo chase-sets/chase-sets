@@ -5,8 +5,7 @@ import {
   localProjectionCheckpointKey,
 } from "@chase-sets/bounded-context-runtime";
 import { buildProductMeasurePublicationHandlers } from "@chase-sets/event-core-postgres";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   createProjectionHandlerSet,
   createTransientProjectionError,
@@ -18,12 +17,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { activeByFieldStatus } from "../read-model/profile-rows";
-import {
-  fieldValuesFromUnknown,
-  listProductMeasureProfiles,
-  listResolvedProductMeasures,
-  optionApplicabilitySql,
-} from "../read-model/queries";
+import { fieldValuesFromUnknown, listProductMeasureProfiles, optionApplicabilitySql } from "../read-model/queries";
 import { nextProductMeasureSweep, saveProductMeasureSweep } from "../read-model/sweeps";
 import {
   productMeasuresAreCurrent,
@@ -85,7 +79,6 @@ export type ProductMeasureServices = Readonly<{
   ) => Promise<ProductMeasureSweepResult>;
   resolveMeasuresForCatalogItemEvent: ProjectorHandler;
   listProductMeasureProfiles: () => ReturnType<typeof listProductMeasureProfiles>;
-  listResolvedProductMeasures: (catalogItemId?: string | null) => ReturnType<typeof listResolvedProductMeasures>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -95,7 +88,6 @@ export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMe
     sweepProductMeasures: (context, options) => sweepProductMeasures(deps, context, options),
     resolveMeasuresForCatalogItemEvent: (event, context) => resolveMeasuresForCatalogItemEvent(deps, event, context),
     listProductMeasureProfiles: () => listProductMeasureProfiles(deps.db),
-    listResolvedProductMeasures: (catalogItemId) => listResolvedProductMeasures(deps.db, catalogItemId),
     projectors: [
       createProjectionHandlerSet({
         projectionName: catalogProductMeasureSubscription.projectionName,
@@ -267,7 +259,7 @@ async function resolveCatalogItemMeasures(
     return;
   }
 
-  await replaceResolvedProductMeasuresAtomically(db, catalogItemId, resolvedProducts);
+  await replaceResolvedProductMeasures(db, catalogItemId, resolvedProducts);
 }
 
 type CatalogItemResolutionState = Readonly<{
@@ -377,23 +369,6 @@ async function loadCatalogItemResolutionState(
   return result.rows[0] ?? null;
 }
 
-async function replaceResolvedProductMeasuresAtomically(
-  db: PgQueryable,
-  catalogItemId: string,
-  resolvedProducts: readonly ProductMeasureSnapshot[],
-): Promise<void> {
-  if (isPgTransactionalPool(db)) {
-    await withPgTransaction(db, (client) => replaceResolvedProductMeasures(client, catalogItemId, resolvedProducts));
-    return;
-  }
-
-  await replaceResolvedProductMeasures(db, catalogItemId, resolvedProducts);
-}
-
-function isPgTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
-  return typeof (db as { connect?: unknown }).connect === "function";
-}
-
 function resolveProductMeasures(
   item: CatalogProductRow,
   products: readonly Readonly<{
@@ -417,38 +392,23 @@ function resolveProductMeasures(
   });
 }
 
+/**
+ * Writes the item's one row, in one statement. The measures a product shares with others are stored once; a product
+ * named twice keeps its last entry. The row replaces the item's row, after waiting for one that another transaction
+ * has not committed, and carries the time of this write. A publication without products empties the item's row, and
+ * writes none for an item that has none.
+ */
 async function replaceResolvedProductMeasures(
   db: PgQueryable,
   catalogItemId: string,
   resolvedProducts: readonly ProductMeasureSnapshot[],
 ): Promise<void> {
-  await db.query(`DELETE FROM catalog_resolved_product_measures WHERE catalog_item_id = $1`, [catalogItemId]);
-  const written: ProductMeasureSnapshot[] = [];
   for (const measure of resolvedProducts) {
-    await db.query(
-      `INSERT INTO catalog_resolved_product_measures (
-         product_id,
-         catalog_item_id,
-         selected_options,
-         measure_snapshot,
-         missing_reason,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, NULL, now())
-       ON CONFLICT (product_id) DO UPDATE SET
-         catalog_item_id = EXCLUDED.catalog_item_id,
-         selected_options = EXCLUDED.selected_options,
-         measure_snapshot = EXCLUDED.measure_snapshot,
-         missing_reason = EXCLUDED.missing_reason,
-         updated_at = EXCLUDED.updated_at`,
-      [measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],
-    );
-    written.push(measure);
+    // The row would say of such a product that it has no options.
+    if (measure.selectedOptions === undefined) {
+      throw new Error(`A product of Catalog Item ${catalogItemId} has no selected options.`);
+    }
   }
-  // The same products as the item's one row, after the rows above so that whatever they refuse is refused first.
-  // The measures a product shares with others are stored once; a product named twice keeps its last entry. The
-  // row replaces the item's row, after waiting for one that another transaction has not committed, and carries
-  // the time of this write. A publication without products empties the item's row, and writes none for an item
-  // that has none.
   await db.query(
     `WITH emptied AS (
        UPDATE catalog_item_product_measures
@@ -480,7 +440,7 @@ async function replaceResolvedProductMeasures(
        measures = EXCLUDED.measures,
        products = EXCLUDED.products,
        updated_at = EXCLUDED.updated_at`,
-    [catalogItemId, JSON.stringify(written)],
+    [catalogItemId, JSON.stringify(resolvedProducts)],
   );
 }
 

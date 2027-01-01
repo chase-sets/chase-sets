@@ -462,6 +462,29 @@ async fn a_payment_is_cancelled_without_a_key_or_a_body() {
 }
 
 #[test]
+fn only_a_refusal_says_that_nothing_was_done() {
+    for (error, is_unclear) in [
+        (Error::Unreachable, true),
+        (Error::Unreadable, true),
+        (Error::Refused(302), true),
+        (Error::Refused(400), false),
+        (Error::Refused(407), false),
+        (Error::Refused(408), true),
+        (Error::Refused(409), true),
+        (Error::Refused(410), false),
+        (Error::Refused(429), false),
+        (Error::Refused(499), false),
+        (Error::Refused(500), true),
+        (Error::Refused(503), true),
+    ] {
+        assert_eq!(error.is_unclear(), is_unclear, "{error:?}");
+    }
+    let incumbent = include_str!("../../../platform-runtime/provider-failure.ts");
+    let rule = "return providerStatus < 400 || providerStatus === 408 || providerStatus === 409 || providerStatus >= 500;";
+    assert!(incumbent.contains(rule));
+}
+
+#[test]
 fn the_payment_requests_are_the_incumbent_s() {
     let gateway = include_str!("../../../stripe-payments/index.ts").replace("\r\n", "\n");
     for text in [

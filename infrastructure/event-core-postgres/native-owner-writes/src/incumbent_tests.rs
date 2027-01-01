@@ -152,6 +152,23 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0x60f7_8436_ed4a_faea,
         ),
+        // A COMMIT without an answer.
+        (
+            part(
+                TYPES,
+                "const unknownCommitOutcomes",
+                "\nconst transactionBegin",
+            ),
+            0x8783_80e0_314d_dcce,
+        ),
+        (
+            part(
+                TYPES,
+                "    const commit = await client.query(\"COMMIT\")",
+                "\n    ended = true;",
+            ),
+            0xd026_2f94_bc0e_9fbe,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()

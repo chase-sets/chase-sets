@@ -79,6 +79,8 @@ Object.assign(process.env, consentSettings);
 
 /** What a proxy says the public site is called. */
 export const proxiedHost = "shop.example.test";
+/** What a proxy says that agents called. */
+export const agentsHost = "shop.example";
 /** Where the TypeScript API that answers a request listens. */
 const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
@@ -100,7 +102,7 @@ globalThis.fetch = async (input, init) => {
     });
     return new Response(body, { status });
   }
-  const isOurs = url.host === publicHost || url.host === proxiedHost;
+  const isOurs = [publicHost, proxiedHost, agentsHost].includes(url.host);
   if (port === undefined || !isOurs || input instanceof Request) return beyond(input, init);
   // A page over TLS has the API ask itself over TLS too.
   url.protocol = "http:";
@@ -175,6 +177,8 @@ export function composeTypeScriptApi(
   ebay?: EbayPorts,
   /** Whose pictures of support cases it keeps. */
   evidence: Side = "typescript",
+  /** What it is told of the secret of the connector's drill, which only staging's is. */
+  drill?: string,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -248,6 +252,7 @@ export function composeTypeScriptApi(
       ],
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
+      stagingPersonaMagicLinkVerifierSha256: drill,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
       emailWebhookGateway: emailWebhooks,
       mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
@@ -298,6 +303,7 @@ export async function startTypeScriptApi(
   /** What it has of eBay, whose notices it then takes. */
   ebay?: EbayPorts,
   evidence?: Side,
+  drill?: string,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -310,6 +316,7 @@ export async function startTypeScriptApi(
     carrier,
     ebay,
     evidence,
+    drill,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
@@ -523,7 +530,12 @@ export async function nativeHosts(
     child.stdout.on("data", record);
     child.stderr.on("data", record);
     const ended = new Promise<void>((resolve) => {
-      child.once("exit", () => resolve());
+      child.once("exit", (code, signal) => {
+        // Nobody stopped it, so what it said last is the only trace of why.
+        if (running.has(host))
+          console.error(`the native host ended by itself (${signal ?? code}): ${host.log().slice(-3_000)}`);
+        resolve();
+      });
       child.once("error", (error) => {
         record(Buffer.from(String(error)));
         resolve();

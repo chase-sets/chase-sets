@@ -142,8 +142,12 @@ fn result(answer: Answer) -> Result<Value, Stopped> {
     }
 }
 
-/// A refusal has the words of its route, and where that has none, its code.
+/// A refusal has the words of its route, and where that has none, its code. Nobody knows whether what is
+/// unconfirmed was stored, so that failed.
 fn refusal(answer: &Answer) -> Stopped {
+    if answer.is_unconfirmed() {
+        return Failed("the end of a change was not confirmed".into()).into();
+    }
     let error = &answer.body["error"];
     let words = error["message"].as_str().or_else(|| error["code"].as_str());
     words.map_or_else(|| Failed("a refusal has no words".into()).into(), told)
@@ -226,6 +230,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
@@ -303,5 +308,7 @@ mod tests {
         assert_eq!(result(refused), Err(told("Membership not found.")));
         let silent = Answer::new(StatusCode::CONFLICT, Value::Null);
         assert!(matches!(result(silent), Err(Stopped::Failed(_))));
+        let unsure = crate::found(None, memberships::NOT_FOUND).unconfirmed();
+        assert!(matches!(result(unsure), Err(Stopped::Failed(_))));
     }
 }

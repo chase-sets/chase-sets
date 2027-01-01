@@ -2,9 +2,8 @@
 //! with `limits-policy.ts` and `account-limits.ts`, the two sums of `read-model/queries.ts`, Settlement's setting for
 //! Prepaid Balance and its wallets, and `wallet-funding-eligibility.ts` of Identity.
 //!
-//! Nobody can have agreed to the Payments Terms, because the ones that are published cannot be agreed to yet, which
-//! `incumbent_tests.rs` watches. So nobody's agreement is looked up, and terms in force refuse every account. In
-//! production terms that are not in force refuse it too.
+//! While the Payments Terms are in force, somebody has to have agreed to them for the account. While they are not,
+//! production refuses every account.
 
 use crate::{
     funding::books::{Halt, folded, rule},
@@ -19,7 +18,9 @@ use chase_sets_payments_account_limits::{
     self as account_limits, Method, Pools, created, in_force,
 };
 use chase_sets_policy_documents::{
-    Definition, consent,
+    Definition,
+    agreements::PAYMENTS,
+    consent,
     reads::{self, Policy, Wrong},
 };
 use chase_sets_projection_runner::{
@@ -34,9 +35,6 @@ pub const APPROVED: &str = "PRODUCTION_WALLET_FUNDING_APPROVED";
 pub const REFERENCE: &str = "PRODUCTION_WALLET_FUNDING_REFERENCE";
 pub const ACCOUNTS: &str = "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST";
 pub const RUNTIME: &str = "NODE_ENV";
-
-/// `identityPaymentsTermsActiveVersionPolicy`
-pub const TERMS: &str = "identity.payments-terms-active-version";
 
 const STATUS: &str = "SELECT status FROM identity_accounts WHERE account_id = $1";
 
@@ -58,6 +56,12 @@ SELECT funding_id, requested_amount::text AS amount
 FROM payments_wallet_funding_creation_reservations
 WHERE account_id = $1
   AND NOT released";
+
+/// The Payments Terms are in force, and nobody agreed to them for the account.
+pub const NOT_AGREED: &str = "funding_payments_terms_required";
+/// What an account is told with that.
+pub const AGREES_AT: &str =
+    "An account owner must agree to the Payments Terms on Your agreements before adding money.";
 
 /// Nobody can say in time what the account holds.
 pub const UNAVAILABLE: &str = "funding_balance_unavailable";
@@ -238,7 +242,15 @@ pub async fn open(sources: Sources<'_>, rules: &Rules, account: &str) -> Result<
     }
     let found = all(sources.identity, STATUS, &[Bind::Text(account)]).await?;
     // What cannot be read of the terms or of the account's age fails the request, whatever the account is.
-    let terms = consent::version(sources.identity, TERMS).await?;
+    let terms = consent::authority(sources.identity, PAYMENTS.policy).await?;
+    let has_agreed = match terms.active {
+        None => None,
+        Some(_) => {
+            let standing = PAYMENTS.standing_by(Some(&terms));
+            let agreed = PAYMENTS.acceptance_by(sources.identity, standing, account);
+            Some(agreed.await?.is_given())
+        }
+    };
     let created = created(&mut sources.asked(), account).await;
     let created = created.map_err(Halt::Failed)?;
     let status = found.first().map(|row| text(row, "status")).transpose()?;
@@ -246,8 +258,11 @@ pub async fn open(sources: Sources<'_>, rules: &Rules, account: &str) -> Result<
         status == Some("active"),
         "funding_account_not_in_good_standing",
     )?;
-    rule(terms.is_none(), "funding_payments_terms_required")?;
-    rule(!rules.is_production, "funding_payments_terms_not_active")?;
+    rule(
+        !rules.is_production || has_agreed.is_some(),
+        "funding_payments_terms_not_active",
+    )?;
+    rule(has_agreed.unwrap_or(true), NOT_AGREED)?;
     Ok(created)
 }
 
@@ -426,7 +441,10 @@ pub async fn read(sources: Sources<'_>, rules: &Rules, account: &str) -> Result<
     match available(sources, rules, account).await {
         Ok(told) => Ok(Answer::ok(told)),
         Err(Halt::Rule(reason)) => {
-            let refused = json!({ "available": false, "reason": reason });
+            let mut refused = json!({ "available": false, "reason": reason });
+            if reason == NOT_AGREED {
+                refused["message"] = AGREES_AT.into();
+            }
             Ok(Answer::ok(refused))
         }
         Err(failed) => Err(failed.into()),

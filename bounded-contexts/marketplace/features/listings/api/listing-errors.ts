@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
+import { isInternalFailure } from "@chase-sets/platform-runtime/internal-failure";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import {
   ListingItemDetailsLoadingError,
@@ -15,6 +16,7 @@ import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-pho
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
+import { OutsideListingUnavailableError } from "../../../support/request-support/outside-listing";
 import { RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   ListingPreconditionError,
@@ -52,6 +54,9 @@ export const listingChangeErrors: readonly ListingErrorCode[] = [...listingAttem
 function classifyListingError(error: unknown): ListingErrorCode | null {
   // Not a Listing refusal: the central handler answers it in its own words.
   if (error instanceof RequestBodyDomainError) throw error;
+  // The store calls a COMMIT without an answer a conflict too, but the change may be stored: only a 500 makes the
+  // seller's page look.
+  if (isInternalFailure(error)) return null;
   if (error instanceof AuthoredTextRejectedError) return authoredTextListingErrorCodes[error.code];
   if (error instanceof MarketplaceListingRequestError) {
     switch (error.code) {
@@ -80,6 +85,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "certification-number-invalid":
       case "quantity-exceeds-stock":
       case "quantity-sold":
+      case "listed-elsewhere":
       case "command-rejected":
         return error.code;
       default:
@@ -115,6 +121,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
   if (error instanceof MarketplaceListingGatePolicyError || error instanceof PlatformPolicyDomainError)
     return "listing-gate-policy-invalid";
   if (error instanceof SalesFeeExceedsPriceError) return "price-below-fee";
+  if (error instanceof OutsideListingUnavailableError) return "outside-listing-unavailable";
   if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") return "changed-meanwhile";
   if (error instanceof MarketplaceListingEvidenceIncompleteError) return "evidence-incomplete";
   if (error instanceof MarketplaceSalesFeeQuoteStaleError) return "fee-quote-stale";

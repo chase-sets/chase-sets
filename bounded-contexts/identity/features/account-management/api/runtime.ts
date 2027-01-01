@@ -452,11 +452,18 @@ async function assertNewEligibility(
     return { streamId, expectedVersion: accountHistory.length, context, events: [] } as const;
   }
   if (owner.kind === "consent") {
-    const current = await tx.projectionPredicate("identity-consent-current-state-projection", [
-      owner.state.subjectType,
-      owner.state.subjectType === "user" ? owner.state.userId : owner.state.accountId,
-      owner.state.policyKey,
-    ]);
+    const current =
+      owner.state.subjectType === "user"
+        ? await tx.projectionPredicate("identity-consent-projection", [
+            owner.state.userId,
+            owner.state.accountId,
+            owner.state.policyKey,
+          ])
+        : await tx.projectionPredicate("identity-consent-current-state-projection", [
+            owner.state.subjectType,
+            owner.state.accountId,
+            owner.state.policyKey,
+          ]);
     if (current.length !== 1) throw new Error("INDETERMINATE");
     if (current[0].consent_id !== owner.state.id) throw new Error("current-consent");
   }

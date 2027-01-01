@@ -97,23 +97,20 @@ describe("Privacy Policy candidate", () => {
     }
   });
 
-  it("is approved by the owner, not in effect, and cannot collect consent", () => {
+  it("is published with the owner's approval and eligible for separate activation", () => {
     expect(privacyPolicyArtifact.metadata).toMatchObject({
-      version: "v2",
-      publicationStatus: "approved-not-in-effect",
-      effectiveAt: null,
+      version: "v3",
+      publicationStatus: "published",
+      effectiveAt: "2027-01-03T06:00:00.000Z",
+      ownerApprovalReference: "todd-ruling-4388-8285142938",
       counselApprovalReference: null,
-      ownerApprovalReference: "todd-ruling-4388-6115402920",
       rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
     });
     expect(evaluatePublicPolicyPublicationReadiness(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toEqual({
-      ready: false,
-      errors: [
-        "Privacy Policy publication status must be published.",
-        "Privacy Policy publication requires an effective ISO timestamp.",
-      ],
+      ready: true,
+      errors: [],
     });
-    expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(false);
+    expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(true);
   });
 
   it("is non-ready for blank, whitespace-only, and missing required operative copy", () => {
@@ -473,16 +470,12 @@ describe(
         privacyProductTruthBindings.flatMap(({ factId, gaps }) =>
           (gaps ?? []).map(({ sectionId }) => `${factId}: ${sectionId}`),
         ),
-      ).toEqual([
-        "cookie-registration-consent: cookies-and-analytics",
-        "ebay-location-creation: recipients-and-disclosures",
-        "ebay-order-shipping: connected-marketplaces",
-      ]);
+      ).toEqual(["ebay-location-creation: recipients-and-disclosures", "ebay-order-shipping: connected-marketplaces"]);
 
-      const signUpDisclosed = withSection("cookies-and-analytics", (text) => `${text} The terms you agreed to.`);
+      const missingSignUp = withSection("cookies-and-analytics", (text) => text.replace("30 minutes", "one hour"));
       expectSoleViolation(
-        evaluate(signUpDisclosed),
-        /binding 'cookie-registration-consent' says section 'cookies-and-analytics' leaves out .* require the disclosure instead\./,
+        evaluate(missingSignUp),
+        /does not disclose 'chase_sets_registration_consent' .* required by binding 'cookie-registration-consent'\./,
       );
 
       const unasked = withPrivacySection("recipients-and-disclosures", (section) => ({
@@ -772,9 +765,8 @@ describe(
       ]) {
         expect(evaluatePublicPolicyPublicationReadiness(refused, requiredPrivacyPolicySubjectIds).ready).toBe(false);
       }
-      // The text that ships in this change is approved by the owner only.
-      expect(privacyPolicyArtifact.metadata.publicationStatus).toBe("approved-not-in-effect");
-      expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(false);
+      expect(privacyPolicyArtifact.metadata.publicationStatus).toBe("published");
+      expect(isConsentActivatable(privacyPolicyArtifact, requiredPrivacyPolicySubjectIds)).toBe(true);
     });
   },
   LONG_DERIVATION_MS,
@@ -810,7 +802,7 @@ function connectorPairingErrors(artifact: PublicPolicyArtifact): readonly string
 }
 
 describe("Privacy reconciliation with ratified decisions and sibling artifacts", () => {
-  it("carries the ratified rollout scope as the limit of the owner's approval", () => {
+  it("keeps the ratified rollout scope in the publication", () => {
     expect(privacyPolicyArtifact.metadata.rolloutJurisdictionsOrProductLimits).toEqual(
       termsOfServicePolicyArtifact.metadata.rolloutJurisdictionsOrProductLimits,
     );

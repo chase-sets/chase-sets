@@ -1,9 +1,11 @@
 import { listingBulkTestCommand, listingTestCommand } from "../tests/listing-attempt-test-support";
+import { lostCommitAnswer } from "../tests/lost-commit-test-support";
 import { recordedInventoryItem, type RecordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import type { AppendToStreamsIndependentResult, EventStore } from "@chase-sets/event-core/event-store";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type {
@@ -3816,6 +3818,16 @@ describe("inventory capacity recovery revision races", () => {
     f.on("marketplace.listing.paused", () => f.sellerEdit("lst_probe_b").then(() => undefined));
     await f.services.reconcileInventoryCapacity("inv_probe");
     expect(await f.activeTotal(["lst_probe_a", "lst_probe_b"])).toBeLessThanOrEqual(1);
+  });
+
+  it("does not decide a change again when nobody knows whether it was stored", async () => {
+    const f = probeFixture(1);
+    f.on("marketplace.listing.published", async () => {
+      f.setAvailable(0);
+      throw await lostCommitAnswer();
+    });
+    // Deciding again would refuse the change for want of stock, although it may be stored.
+    await expect(f.create("lst_probe_u")).rejects.toSatisfy(isPgCommitOutcomeUnknown);
   });
 
   it("PROBE-F2: a seller edit racing recovery must not strand an unblocked capacity pause with capacity available", async () => {

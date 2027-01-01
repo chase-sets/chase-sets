@@ -3,11 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_checkout, list_claims, list_confirm, list_confirmation, list_handoff, list_lines,
-    list_review, offer_match, others, payments, readiness, routes, sell_list, session_address,
-    session_cancel, session_change, session_preview, session_start, session_state, sessions,
-    support,
+    CONTEXT, agents, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state,
+    confirm::{self, offer, orders, payment, stock},
+    list_change, list_checkout, list_claims, list_confirm, list_confirmation, list_handoff,
+    list_lines, list_review, offer_match, others, payments, readiness, routes, sell_list,
+    session_address, session_cancel, session_change, session_preview, session_start, session_state,
+    sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -88,6 +89,12 @@ const BUY_NOW: &str = include_str!("../../buy-now-preparation.ts");
 const CANCELLATION: &str = include_str!("../../session-cancellation.ts");
 const CONFIRMING: &str =
     include_str!("../../../../../support/request-support/checkout-confirmation.ts");
+const BINDING: &str = include_str!("../../confirmation-binding.ts");
+const ELIGIBILITY: &str = include_str!("../../payment-start-eligibility.ts");
+const SWEEPING: &str = include_str!("../../session-cleanup.ts");
+const ECONOMICS: &str = include_str!("../../checkout-economics-runtime.ts");
+const CREDIT: &str = include_str!("../../../../../support/request-support/balance-credit.ts");
+const PROCESSING: &str = include_str!("../../../../../../../contracts/payment-processing/index.ts");
 const RESPONSES: &str = include_str!("../../../../../../../contracts/http/responses.ts");
 const CHECKOUT_CLOSED: &str =
     include_str!("../../../../../support/request-support/checkout-closed.ts");
@@ -119,8 +126,10 @@ fn hash(text: &str) -> u64 {
 /// What an agent is told of its cart, in the words it is told them now.
 #[test]
 fn an_agent_is_told_of_its_cart_in_the_same_words() {
-    use crate::agents::tools;
+    use crate::agents::{session_tools, tools};
     for words in [
+        session_tools::NO_ADDRESS,
+        session_tools::NOT_OPEN,
         tools::UNSUPPORTED,
         tools::NO_DRY_RUN,
         tools::NOTHING,
@@ -147,6 +156,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function cartUriParts(",
             "\n  const selectSavedAddress: McpToolHandler",
             0x175f_f249_70e2_9d73,
+        ),
+        (
+            CART_AGENTS,
+            "const selectSavedAddressTool",
+            "\nexport type CheckoutCartMcpServices",
+            0xaae5_bfaf_e3bf_ef13,
+        ),
+        (
+            CART_AGENTS,
+            "function shippingAddressFromSavedAddress(",
+            "\nfunction cartUriParts(",
+            0xdfe4_88e7_b1e0_9a06,
+        ),
+        (
+            CART_AGENTS,
+            "  const selectSavedAddress: McpToolHandler",
+            "\n  const readCartResource: McpResourceHandler",
+            0x6d0c_4480_54c1_3e32,
         ),
         (
             CART_AGENTS,
@@ -485,6 +512,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export function checkoutCommandAttemptFingerprint(",
             "\n}\n",
             0x55d1_ed1b_a148_7eab,
+        ),
+        (
+            HISTORY,
+            "export function checkoutOrderCartCleanupAttemptId(",
+            "\n}\n",
+            0xb2ed_4551_7ef4_54e5,
         ),
         (
             HISTORY,
@@ -1465,6 +1498,192 @@ fn the_typescript_is_the_one_this_follows() {
             0x970d_613c_a59d_b89e,
         ),
         (
+            SESSION_ROUTES,
+            "app.post(\"/checkout-sessions/:sessionId/confirm\", async (c) => {",
+            "",
+            0xe827_5f4e_4c77_f071,
+        ),
+        (
+            SESSION_ROUTES,
+            "async function recordStartedPayment(",
+            "\n}\n",
+            0xc558_f702_18b6_460a,
+        ),
+        (
+            CONFIRMING,
+            "export async function readCheckoutPaymentStartThroughPayments(",
+            "\n}\n",
+            0xa626_66d4_4e69_6d5c,
+        ),
+        (
+            SESSION_ROUTES,
+            "export function checkoutPaymentStartRefusal(",
+            "\n}\n",
+            0xac93_1183_2180_6470,
+        ),
+        (
+            SESSION_ROUTES,
+            "function errorMessage(",
+            "\n\nfunction errorCode(",
+            0x41a7_78f5_664d_cdcf,
+        ),
+        (
+            SESSION_ROUTES,
+            "const savedCheckoutInstrumentUnavailableCode",
+            "\nfunction checkoutSessionStartedResponse(",
+            0x2c2e_a255_4e98_9fd1,
+        ),
+        (
+            SESSION_ROUTES,
+            "type CommitMetadata = ",
+            "\nfunction maxCommitPosition(",
+            0x561f_95e8_ad51_7a0a,
+        ),
+        (
+            SESSION_ROUTES,
+            "function commitMetadataFromSource(",
+            "\nfunction parseShippingAddress(",
+            0x9de4_539f_3341_dc74,
+        ),
+        (
+            SESSION_ROUTES,
+            "function sessionHasCommittedCheckoutSideEffects(",
+            "\n}\n",
+            0x8484_52e9_d5b6_cf25,
+        ),
+        (
+            SESSION_ROUTES,
+            "function parseFinalAuthenticityCheckOptIn(",
+            "\n}\n",
+            0x9513_bed2_b4e6_80e7,
+        ),
+        (
+            CONFIRMING,
+            "const UNREADABLE_GUEST_CONTACT",
+            "\nexport type GuestContactBindResult",
+            0x3baa_549b_4f5b_bebe,
+        ),
+        (
+            CONFIRMING,
+            "function parseOrderIds(",
+            "\nasync function recoverCheckoutInventoryWrite<",
+            0xfcb0_c520_dc8a_7270,
+        ),
+        (
+            CONFIRMING,
+            "const checkoutHoldPlacementLimit",
+            "\nexport async function releaseCheckoutInventoryReservations(",
+            0x78af_e1e5_2ab1_6753,
+        ),
+        (
+            CONFIRMING,
+            "export async function createCheckoutPaymentThroughPayments(",
+            "",
+            0x63c2_1281_1fc2_2d61,
+        ),
+        (
+            BINDING,
+            "export type CheckoutConfirmationBinding",
+            "",
+            0x2159_b47e_2c39_8fa0,
+        ),
+        (
+            ELIGIBILITY,
+            "export type CheckoutPaymentStartRefusalCode",
+            "",
+            0x70b8_4198_64c9_d168,
+        ),
+        (
+            SWEEPING,
+            "export class OrderCartCleanupError",
+            "",
+            0x3630_51fc_b361_c185,
+        ),
+        (
+            ECONOMICS,
+            "export const unsupportedCustomerEconomicsInputKeys",
+            "",
+            0x99ff_02c7_263c_2507,
+        ),
+        (
+            CREDIT,
+            "export function normalizeRequestedBalanceCreditAmount(",
+            "\n}\n",
+            0x4885_10f7_2f87_33ab,
+        ),
+        (
+            PROCESSING,
+            "export function isPaymentConfirmationTokenId(",
+            "\n}\n",
+            0x445d_3481_1c10_b911,
+        ),
+        (
+            PREVIEW,
+            "export function checkoutHoldLines(",
+            "\n}\n",
+            0x5def_06e5_d714_906c,
+        ),
+        (
+            FULFILLMENT,
+            "export function checkoutLineHasAssignedFulfillment(",
+            "\n}\n",
+            0x2d64_2144_e241_29a2,
+        ),
+        (
+            SESSION_READ,
+            "export function assertOrderableSessionFulfillmentAssigned(",
+            "",
+            0x9774_a482_d2fc_b2ce,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    recordCheckoutReservations: async (params, context) => {",
+            "\n    lookupEntryAttempt: ",
+            0xc722_4e93_551c_3aa1,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    getConfirmationBinding: async (sessionId, accountId) => {",
+            "\n    cancelSession: ",
+            0x80c1_f75d_3c40_b0d4,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeOrderIds(",
+            "\nfunction assertSessionActive(",
+            0x0946_d2d6_d962_80d5,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function orderCartCleanupPlan(",
+            "\nexport function retainedOrderCartCleanup(",
+            0xa1fc_cd86_7b9c_7ce4,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"RecordOrdersCreated\": {",
+            "\n    case \"CancelCheckoutSession\":",
+            0x844e_0fab_f412_8917,
+        ),
+        (
+            SESSION_SIGNALS,
+            "export function recordUnsupportedCustomerEconomicsInput(",
+            "",
+            0xd33d_7df9_804c_19f7,
+        ),
+        (
+            RESPONSES,
+            "function isSourceCommitPosition(",
+            "\n}\n",
+            0x0a8d_d825_4cf0_568b,
+        ),
+        (
+            RESPONSES,
+            "export function encodeFreshWriteReceipt(",
+            "\n}\n",
+            0xbe1d_b7f1_bb49_6c5e,
+        ),
+        (
             LIST_ROUTES,
             "app.post(\"/sell-list/readiness\", async (c) => {\n    const access",
             "\n  });\n",
@@ -1930,10 +2149,6 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// What asks the payment provider.
-const NOT_CHOSEN_HERE: [&str; 1] =
-    ["/api/marketplace/account/checkout-sessions/{sessionId}/confirm"];
-
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
 fn paths(method: &str, under: &str, code: &str) -> Vec<String> {
@@ -2014,7 +2229,7 @@ fn every_read_of_a_buyer_or_a_seller_is_here() {
         }
     }
     offered.sort_unstable();
-    let mut here: Vec<&str> = of(Method::POST).chain(NOT_CHOSEN_HERE).collect();
+    let mut here: Vec<&str> = of(Method::POST).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let count = of(Method::GET).count() + of(Method::POST).count();
@@ -2224,6 +2439,50 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.checkout.session.not.found",
         session_state::NOT_FOUND,
     );
+    for (key, told) in [
+        (
+            "sessions.api.route.payment.quote.required",
+            confirm::REVIEW_QUOTE,
+        ),
+        (
+            "sessions.api.route.payment.start.pending",
+            confirm::REVIEW_AGAIN,
+        ),
+        ("sessions.api.route.confirmation.changed", confirm::ANOTHER),
+        (
+            "sessions.api.route.payment.email.verification.required",
+            confirm::UNVERIFIED,
+        ),
+        (
+            "sessions.api.route.payment.authority.required",
+            confirm::MAY_NOT_PAY,
+        ),
+        (
+            "sessions.api.route.fulfillment.preview.stale",
+            confirm::PREVIEW_STALE,
+        ),
+        (
+            "sessions.api.route.checkout.reservation.unavailable",
+            confirm::RESERVED,
+        ),
+        (
+            "sessions.ui.checkoutPage.confirmation.ambiguous.description",
+            confirm::NOT_KNOWN,
+        ),
+        (
+            "sessions.api.route.guest.contact.required",
+            confirm::NO_CONTACT,
+        ),
+    ] {
+        said(key, told);
+    }
+    for (key, told) in [
+        ("payment.details.required", confirm::NO_DETAILS),
+        ("payment.has.not.started", payment::NOT_STARTED),
+    ] {
+        let line = format!("\"checkout.routes.checkoutSession.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     said("sessions.api.route.request.failed", others::WORDLESS);
     said(
         "sessions.api.route.changed.meanwhile",
@@ -2322,6 +2581,7 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::REGROUPED),
         (SESSION_DOMAIN, session_start::TWICE),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
+        (SESSION_RUNTIME, agents::session_tools::NOT_CHOSEN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),
@@ -2344,6 +2604,33 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_change::UNCHECKED),
         (SESSION_DOMAIN, session_change::UNQUOTED),
         (SESSION_DOMAIN, session_change::OPTIMIZED_AS_ORDERED),
+        (ECONOMICS, confirm::DISCOUNTED),
+        (SESSION_ROUTES, confirm::NO_INSTRUMENTS),
+        (SWEEPING, confirm::UNSWEPT),
+        (CONFIRMING, offer::NO_ADDRESS),
+        (CONFIRMING, offer::KNOWN),
+        (SESSION_DOMAIN, offer::CANCELLED),
+        (SESSION_DOMAIN, offer::UNADDRESSED),
+        (SESSION_DOMAIN, offer::NO_OFFER),
+        (SESSION_DOMAIN, offer::ORDERED),
+        (SESSION_DOMAIN, offer::PAID),
+        (SESSION_DOMAIN, offer::UNNAMED),
+        (SWEEPING, orders::UNSWEPT),
+        (SESSION_READ, orders::CANCELLED),
+        (SESSION_DOMAIN, orders::CANCELLED),
+        (SESSION_READ, orders::EXPIRED),
+        (SESSION_DOMAIN, orders::NO_ADDRESS),
+        (SESSION_DOMAIN, orders::OFFERED),
+        (SESSION_DOMAIN, orders::UNNAMED),
+        (SESSION_DOMAIN, orders::NO_ORDERS),
+        (CONFIRMING, payment::UNKNOWN),
+        (CONFIRMING, payment::UNQUOTED),
+        (SESSION_DOMAIN, payment::CANCELLED),
+        (SESSION_DOMAIN, payment::NO_ORDERS),
+        (SESSION_DOMAIN, payment::OFFERED),
+        (SESSION_DOMAIN, stock::CANCELLED),
+        (SESSION_DOMAIN, stock::ORDERED),
+        (SESSION_DOMAIN, stock::OFFERED),
         (SUPPORT_ROUTES, support::SIGNED_OUT),
         (SUPPORT_ROUTES, support::FORBIDDEN),
         (SUPPORT_ROUTES, support::UNNAMED),

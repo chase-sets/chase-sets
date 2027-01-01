@@ -55,11 +55,12 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/password/confirm` | `password_change.rs` |
 | `POST /api/auth/passkeys/{id}/remove` | `passkey_removal.rs`, `others.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
+| `POST /api/auth/staging-persona-sign-in` | `persona.rs`, in staging alone |
 
 The host relays the rest:
 
-1. Every other write: `POST /api/auth/staging-persona-sign-in`.
-2. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
+1. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
+2. `POST /api/auth/staging-persona-sign-in` where the host is not told of the drill's secret.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -146,6 +147,40 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 7. No limit counts these requests, on either host.
 
 A sign-in is looked up for each request, so what one host ended lets nobody in at the other.
+
+## What agents read and change
+
+At `/mcp`, `agents.rs` answers these tools with what the routes do. The
+[host](../../../../../deployables/platform-api/native/README.md#what-agents-find) lets in operators of the platform and
+nobody else, answers a tool only while its route is native, and keeps the keys of the two changes.
+
+| Tool                          | Route under `/api/auth`              |
+| ----------------------------- | ------------------------------------ |
+| `auth.list-sessions`          | `/sessions`                          |
+| `auth.get-session`            | `/sessions/{id}`                     |
+| `auth.revoke-session`         | `POST /sessions/{id}/revoke`         |
+| `auth.switch-session-account` | `POST /sessions/{id}/switch-account` |
+
+1. Everybody's sign-ins are told and changed, also by an agent of an operator. At the routes an agent has only those
+   of the user it acts for.
+2. The account of a move is looked at before the sign-in is, and has to begin with `acc_`.
+3. What cannot be done is refused in words of the tools' own. A change that came second is refused too. The
+   refusal is the answer to its key, so asking again takes a new one.
+4. Ending a sign-in waits for nobody, as at its route. Ending one that was ended is answered the same.
+
+`agents/inviting.rs` answers two more, where the routes of Identity are native too: `identity.create-and-send-invitation`
+and `identity.resend-and-send-invitation`. Identity stores the invitation, and then the link is sent as
+`POST /invitations/acceptance-link/request` sends it, to the page of the invitation at the site the agent asked.
+
+1. The limits of that route count here as well, for the invitation and for the address the agent asks from.
+2. Where the link is not sent, for whatever reason, the invitation stays and the caller is told "The invitation was
+   saved, but its acceptance email could not be sent." That is the answer to its key. To have the link sent,
+   somebody finds the invitation and sends it again under another key.
+3. Auth waits up to two and a half seconds until it has read of the invitation. One it has not read of by then is
+   stored, and its link is not sent.
+4. A host that ends between the two leaves an invitation without a link. What came of its key is unknown, and the key
+   invites nobody a second time.
+5. The log says that a link was not sent, and not to whom.
 
 ## Signing in
 
@@ -330,10 +365,11 @@ the host's command `seed` does. A weak one is refused unless it is the one they 
 ## Registering by a page
 
 1. The page asks what has to be agreed to, and gets a list that Identity signed, with the time. It sends that back with
-   whether it was agreed to. The list is empty until a policy asks for it. One that Identity did not sign, that is over a
-   day old or more than 5 minutes ahead, or that names a policy, is 400 `registration_consent_not_server_minted`,
-   `registration_consent_expired` or `registration_consent_affirmation_required`, with the `reason`. Either host
-   takes what the other one signed.
+   whether it was agreed to. The list has the terms of service and the privacy policy, each once it is in force, and is
+   empty before. One that Identity did not sign is 400 `registration_consent_not_server_minted`, one that is over a day
+   old or more than 5 minutes ahead `registration_consent_expired`, and one that nobody agreed to
+   `registration_consent_affirmation_required`, with the `reason`. One that is no longer what is asked for is 400
+   `registration_consent_expired` too, with the `reason` `superseded`. Either host takes what the other one signed.
 2. A password may be left out. One that is too weak is 400 as at a change, before anything is counted. After that three
    in an hour are the last for the place they come from, whatever comes of them. The answer then is 429 `rate_limited`.
 3. Items 3 and 4 of the last section say who may, and item 4 of "Using a code" which names are refused and that nobody is
@@ -385,8 +421,8 @@ Two things differ from the TypeScript:
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
 9. Identity's events name the request's own trace. As in the TypeScript, the answer names none of them.
 10. Whoever is new may bring `registrationConsent`, what the page showed them with their answer, and it is held to item 1
-    of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while no policy asks for
-    more. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
+    of "Registering by a page". Without it, or with null, they agreed to nothing, which is enough while nothing is in
+    force. Where it is refused, nobody was registered and the same code can be used again until it is over. How often it
     was tried wrong still counts. Whoever is there already is not asked. With a link, an answer that the browser kept
     comes with the link it was given for, as `registrationConsentTokenId`. With another one it counts as none.
 
@@ -481,10 +517,11 @@ Two things differ from the TypeScript:
    sign in by email.
 5. Whoever is new is registered as in items 4 and 5 of "Using a code" and item 3 of "Using a link", with the id that the
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
-   and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. One that shows other
-   texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
-   `registration_consent_expired` before anything is stored. So is one whose `resolvedAt` is not written in a form that
-   this host reads. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
+   and that try does not count. What they agreed to comes with the attempt as `registrationConsent`. Without it, or where
+   they did not agree, it is 400 `registration_consent_affirmation_required` if something is asked for now. One that shows
+   other texts than are asked for now, or that is more than a day old or more than 5 minutes ahead, is 400
+   `registration_consent_expired`. So is one whose `resolvedAt` is not written in a form that this host reads. Nothing is
+   stored in any of these cases. Everything else about it is for Identity to say once the attempt has begun, and the same attempt goes
    on with one that counts.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
    transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is
@@ -560,6 +597,32 @@ The host differs from the TypeScript in three things:
    `authentication_required`. To Identity all other companies are one way.
 4. One that is off does not count as another way to sign in where a passkey is removed. Identity records the end of the
    way "passkey" itself where the last one is removed, which switches nothing off: a new passkey turns it on again.
+
+## The sign-in of the connector's drill
+
+`POST /api/auth/staging-persona-sign-in` gives the drill of the seller's extension a link for one of two people that
+staging's seed makes. There is no such route in any other environment.
+
+1. The setting `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256` turns it on. A host that has it does not start
+   where `DEPLOYMENT_ENVIRONMENT` is anything but `staging`, whichever contexts it answers. In staging a host that
+   answers the route does not start with a text that is no SHA-256 digest in lower case. Without the setting the host
+   starts, and leaves the route to the TypeScript API.
+2. `persona.rs` looks at both again, and is 404 where one of them is not as it has to be.
+3. What is asked comes in this order. Nothing is read or counted before the last two:
+
+   | Asked | Otherwise |
+   | --- | --- |
+   | `Origin` and `Host` are the marketplace's in staging. What a proxy says of them is not believed | 403 `origin-refused` |
+   | The bearer is the drill's secret. Its digest is compared in the same time whatever is sent | 401 `secret-refused` |
+   | `alias` is `card-vault` or `sealed-stockroom` | 403 `alias-refused` |
+   | `destination` is `marketplace`, `admin` or left out | 403 `destination-refused` |
+   | They are active, may sign in with a link and act for their account | 409 `not-ready` |
+   | 3 links for each of them and 10 for a place in ten minutes | 429 `rate_limited` |
+
+   A page of another site is refused by the host itself, 403 `forbidden`.
+4. The link lasts ten minutes, or as long as other links where that is less, and lets in once. Only its hash is kept,
+   and nobody is sent it. No answer may be kept, and neither the secret, its digest nor the link is in a failure or a log.
+5. A body over 64 KiB is 413 here.
 
 ## Database access
 
@@ -698,7 +761,8 @@ by a page, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation, and
 `AUTH_INVITATION_ACCEPT_IDENTIFIER` and `AUTH_INVITATION_ACCEPT_IP` for accepting one, and
 `AUTH_GUEST_CHECKOUT_START_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT`,
-`AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest.
+`AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest, and
+`AUTH_STAGING_PERSONA_SIGN_IN_ALIAS` and `AUTH_STAGING_PERSONA_SIGN_IN_IP` for the drill.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So
 `scripts/render-platform-helm-values.mjs` raises the host's limit from 128 to 160 MiB where the context is named. A test of the rendered values asks for that.
