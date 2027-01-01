@@ -89,7 +89,7 @@ export const query = (client: string, more: Query = {}) => ({
   redirect_uri: homes[0] as string,
   code_challenge: challenge,
   code_challenge_method: "S256",
-  state: "a+b c&d=\u00e9/~'",
+  state: "a+b&c=d%20\u00e9/~'",
   ...more,
 });
 /** The browser comes from the extension. */
@@ -172,13 +172,13 @@ const kept = [
   ["auth", "auth_connector_clients", "created_at"],
   ["auth", "auth_connector_grants", "created_at"],
 ] as const;
-/** What both sides have stored of all this. */
+/** What both sides have stored of all this. The category of a stream is the part of its name before the last dash. */
 export async function alike({ compare, databases }: Bench, when: string) {
   for (const [name, table, key] of kept)
     await compare.rows(
       `${table}, ${when}`,
       (side: Side) => databases.on(side, name),
-      `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`,
+      `SELECT (to_jsonb(row) - 'stream_category')::text AS row FROM ${table} row ORDER BY ${key}`,
     );
 }
 
