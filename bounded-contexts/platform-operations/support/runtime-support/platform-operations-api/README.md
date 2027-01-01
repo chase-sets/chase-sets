@@ -91,15 +91,15 @@ account's payouts and knows which accounts are the operator's own. `flows.rs` ho
 4. Its login needs `SELECT` on `platform_policy_documents` and `platform_policy_document_history` in the databases of
    Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Pricing, Public Presence,
    Discovery and Ordering, and what a wait for Platform Operations reads. To set a policy it also needs, in the
-   databases of Platform Operations, Payments, Settlement, Commercial Terms, Marketplace and Discovery, `SELECT` and
-   `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
-   `event_store_events_global_position_seq`.
+   databases of Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Public Presence and
+   Discovery, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on
+   `event_store_streams`, and `USAGE` on `event_store_events_global_position_seq`.
 
 Setting a policy:
 
-1. This host sets the policies whose values it can judge: those that the crates of six contexts export as `POLICIES`.
+1. This host sets the policies whose values it can judge: those that the crates of eight contexts export as `POLICIES`.
    Each judges a value by its context's own rules, those of Platform Operations in `policies.rs`, `remedy_policy.rs`
-   and `policy_values.rs`. `policy_console.rs` of the host lists the six. The TypeScript API
+   and `policy_values.rs`. `policy_console.rs` of the host lists the eight. The TypeScript API
    sets every other policy, and is sent the request before its body is read.
 2. What is from now on changes the document in force, or makes one. What is from later on is a new document, and the
    one in force ends where it begins, in one append. While the value in force cannot be read, nothing can be set for

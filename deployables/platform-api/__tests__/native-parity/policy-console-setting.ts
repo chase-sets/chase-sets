@@ -51,6 +51,17 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
   }),
   "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
   "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
+  "identity.terms-of-service-active-version": () => ({ version: " v12\n" }),
+  "public-presence.beta-waves": ({ waves: [first, second, third], operationsGates }) => ({
+    operationsGates: { ...(operationsGates as Row), maxCheckoutFailureRatePercent: " 2.5 ", ...more },
+    publicLaunchAt: "2026-09-01",
+    waves: [
+      { ...first, waveNumber: [1], inviteCount: "0x10", ...more },
+      { ...second, opensAt: "2026-08-07 02:00+02:00" },
+      { ...third, rolloutExposurePercent: "50" },
+    ],
+    ...more,
+  }),
   "settlement.clearance-window": () => ({
     baseClearanceDays: "3",
     extendedClearanceDays: [8],
@@ -180,8 +191,13 @@ function* bent(value: unknown, deep = 2): Generator<unknown> {
 
 /** What else is tried of some policies: names they do not know, and what one part may be beside another. */
 const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> = {
+  "identity.terms-of-service-active-version": (launch) => [
+    ...named(launch),
+    ...["v0", "v02", "V2", "v2.0", "v2 3", `v${"1".repeat(100)}`, ["v2"]].map((version) => ({ version })),
+  ],
   "marketplace.listing-report-auto-unlist": named,
   "platform-operations.risk-alert-thresholds": named,
+  "public-presence.beta-waves": wavesTried,
   "platform-operations.seller-compliance-cohort": () => [
     ...bent(cohort, 3),
     { ...cohort, activated: false, currencyCode: null, lookbackMonths: 11 },
@@ -193,6 +209,41 @@ const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> 
     { ...cohort, currencyCode: "\u00df" },
   ],
 };
+/** Waves and a launch in another order, and ones in a day of their own form that both hosts read. */
+function wavesTried(launch: Row) {
+  const waves = launch.waves as Row[];
+  const on = (at: number, part: Row) => ({
+    ...launch,
+    waves: waves.map((wave, n) => (n === at ? { ...wave, ...part } : wave)),
+  });
+  const gates = (part: Row) => ({ ...launch, operationsGates: { ...(launch.operationsGates as Row), ...part } });
+  return [
+    ...bent(launch, 3),
+    { ...launch, waves: waves.toReversed() },
+    { ...launch, waves: [...waves, waves[0]] },
+    on(1, { opensAt: waves[0]!.opensAt }),
+    on(1, { opensAt: waves[2]!.opensAt }),
+    on(0, { opensAt: "2026-08-07T01:00:00+01:00" }),
+    on(0, { opensAt: "2026-08-07T00:00:00.5+01:00" }),
+    on(0, { opensAt: "soon", inviteCount: 0 }),
+    on(0, { rolloutExposurePercent: 11, opensAt: 1 }),
+    on(2, { inviteCount: 100_000 }),
+    on(2, { inviteCount: 100_001 }),
+    { ...launch, publicLaunchAt: waves[2]!.opensAt },
+    gates({ maxCheckoutFailureRatePercent: 100 }),
+    gates({ maxCheckoutFailureRatePercent: 100.5 }),
+    gates({ maxCheckoutFailureRatePercent: 0.001 }),
+  ];
+}
+/**
+ * Whether a wave or the launch is on a day that JavaScript makes up of a text that is no ISO timestamp. The native host
+ * sets none of them.
+ */
+function isOnDayMadeUp(value: unknown) {
+  const { waves, publicLaunchAt } = (value ?? {}) as Row;
+  const days = [publicLaunchAt, ...(Array.isArray(waves) ? waves.map((wave) => (wave as Row | null)?.opensAt) : [])];
+  return days.some((day) => typeof day === "string" && /\d/u.test(day) && !/^\d{4}-/u.test(day));
+}
 /** Names a policy does not know. JavaScript walks those that are a place in a list before the others. */
 function named(launch: Row) {
   return [{ b: 1, a: 1 }, { b: 1, "01": 1, "12": 1, "3": 1 }, { "": 1, b: 1 }, { b: 1, "": 1 }, { constructor: 1 }].map(
@@ -216,7 +267,14 @@ export async function refusals(bench: Bench) {
     const taken = new Set<string>();
     const further = othersTried[key]?.(launch) ?? [];
     for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch), ...further].entries()) {
-      const { native } = await compare.same(`${key}: value ${n}`, 400, post(bench, key, { value, ...never }));
+      const ask = post(bench, key, { value, ...never });
+      if (key === "public-presence.beta-waves" && isOnDayMadeUp(value)) {
+        const { error } = (await compare.alone(`${key}: day ${n}`, "native", ask, "front", 400)).json<{ error: Row }>();
+        const isRight = /^(Wave [123] opensAt|Public launch) must be an ISO timestamp\.$/u.test(String(error.message));
+        compare.note(`${key}: day ${n}`, isRight ? null : String(error.message));
+        continue;
+      }
+      const { native } = await compare.same(`${key}: value ${n}`, 400, ask);
       if (native.status === 400) taken.add(String(native.json<{ error: Row }>().error.message));
     }
     compare.note(`${key}: what is said`, taken.has(unheard) && taken.size > 1 ? null : [...taken].join(" | "));
