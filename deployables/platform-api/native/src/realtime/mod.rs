@@ -30,12 +30,11 @@ pub const PUBLIC: &str = "/api/realtime/public/events";
 pub const STATUS: &str = "/internal/realtime/status";
 const TRUSTED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
-const fn rule(path: &'static str) -> Rule {
+const fn rule(path: &'static str, access: Access) -> Rule {
     Rule {
         method: Method::GET,
         path,
-        // The topics decide who may.
-        access: Access::Optional,
+        access,
         refusals: Refusals {
             signed_out: None,
             forbidden: None,
@@ -48,12 +47,10 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            rule(ACCOUNT),
-            rule(PUBLIC),
-            Rule {
-                access: Access::Open,
-                ..rule(STATUS)
-            },
+            // The topics decide who may.
+            rule(ACCOUNT, Access::Optional),
+            rule(PUBLIC, Access::Optional),
+            rule(STATUS, Access::Open),
         ],
         relayed: &[],
         projections: &[],
