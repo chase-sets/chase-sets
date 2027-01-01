@@ -154,6 +154,12 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The purchases also read what their seller confirmed, and reserve the void of a label they give back.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer;
         GRANT SELECT ON event_store_events,fulfillment_channel_fulfillment_record_tenant_resolutions TO postage_operation_target_writer`);
+  // A refund the carrier decided becomes an event of its own, and what it does to its shipment.
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_provider_events,event_store_streams TO postage_operation_target_writer;
+        GRANT SELECT,UPDATE ON fulfillment_shipment_tenant_resolutions TO postage_operation_target_writer;
+        GRANT SELECT ON fulfillment_shipment_pages TO postage_operation_target_writer;
+        GRANT INSERT ON event_store_events TO postage_operation_target_writer;
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_target_writer`);
   await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO postage_operation_wallet_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_wallet_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_wallet_writer`);
@@ -259,6 +265,7 @@ async function leased<T>(
 /** One pass of the worker's own scheduled runner: what it counts and which purchases it names, or that it failed. */
 async function incumbent(mode: Mode, { control, services }: Side, which: Job = "voids") {
   let said = "not due";
+  let checked = "";
   const named: string[] = [];
   const [name, create] =
     which === "voids"
@@ -268,7 +275,12 @@ async function incumbent(mode: Mode, { control, services }: Side, which: Job = "
     services: { fulfillment: services(mode) },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: {
-      info: (_: string, { result }: { result: object }) => void (said = Object.values(result).join(" ")),
+      info: (_: string, { type, result }: { type: string; result: Readonly<Record<string, unknown>> }) => {
+        const counted = Object.values(result).join(" ");
+        // The second half of the job, which says nothing here while it finds no refund to ask about.
+        if (type === job) checked = result.checked ? " + " + counted : "";
+        else said = counted;
+      },
       warn: (_: string, { operationId, problem, detail }: Record<string, string>) =>
         void named.push([operationId, problem, detail].filter(Boolean).join(":").replace("pop_", "")),
       error: () => {},
@@ -279,7 +291,7 @@ async function incumbent(mode: Mode, { control, services }: Side, which: Job = "
   ]);
   try {
     await leased(control, "job:" + name, "label-void-incumbent", () => runners[0]!.runOnce({} as never));
-    return [said, ...named.sort()].join(" ");
+    return [said + checked, ...named.sort()].join(" ");
   } catch (error) {
     console.info("incumbent failed: " + (error instanceof Error ? error.name : "unknown"));
     return "failed";
@@ -332,6 +344,23 @@ async function counts(db: PgQueryable) {
       .join(" UNION ALL "),
   );
 }
+// Each decision a look found, and what its shipment made of it, but for ids and times, which must be the store's own and recent.
+const decisions = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT substr(split_part(provider_event_id,':',2),5) AS id,to_jsonb(e)-ARRAY['provider_event_id','payload_hash','event_json','claim_token','claim_expires_at','occurred_at','received_at','processed_at'] AS kept,
+        event_json-ARRAY['providerEventId','occurredAt'] AS told,event_json->>'providerEventId'=provider_event_id AS same_id,
+        split_part(provider_event_id,':',3)||':'||split_part(provider_event_id,':',4)||':'||split_part(provider_event_id,':',5)=event_json->>'occurredAt' AS same_time,
+        (event_json->>'occurredAt')::timestamptz=occurred_at AS occurred,claim_token IS NULL AS free,
+        payload_hash=encode(sha256(convert_to('{"eventKind":"refund-status","occurredAt":'||(event_json->'occurredAt')::text||',"payload":{},"providerMode":"test","providerName":"easypost","providerObjectReference":'||(event_json->'providerObjectReference')::text||',"schemaVersion":1,"status":'||(event_json->'status')::text||',"statusDetail":null,"trackingIdentifier":null}','UTF8')),'hex') AS hashed
+        FROM fulfillment_postage_provider_events e WHERE provider_event_id LIKE 'refund-check:%' ORDER BY 1`,
+  );
+const shipmentFacts = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT stream_id,stream_version,event_type,tenant_id,performed_by_user_id,for_account_id,payload-ARRAY['voidedAt','resolvedAt'] AS payload
+        FROM event_store_events WHERE stream_id LIKE 'fulfillment.shipment-%' ORDER BY 1,2`,
+  );
 const schedules = (db: PgQueryable) =>
   all(
     db,
@@ -1045,6 +1074,196 @@ it.skipIf(!config)(
         await incumbent("test", theirs);
         await parity();
         console.info("h: handover and handback");
+
+        // A shipment's label whose refund the carrier took and never decided, as far as anybody told us.
+        const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
+        const party = {
+          name: "Name",
+          line1: "1 Main",
+          city: "Austin",
+          state: "TX",
+          postalCode: "78701",
+          country: "US",
+        };
+        type Accepted = Readonly<{ mode?: Mode; kind?: string; bound?: boolean; tenant?: null; refund?: null }>;
+        const accepted = async (id: string, days: number, more: Accepted = {}) => {
+          const mode = more.mode ?? "test";
+          for (const { db, services } of sides) {
+            for (const command of [
+              {
+                type: "CreateShipment",
+                shipmentId: "shp_" + id,
+                orderId: "ord_" + id,
+                buyerAccountId: "acc_buyer",
+                sellerAccountId: "acc_seller",
+                shippingOption: "standard",
+                shippingDestinationSnapshot: party,
+                shippingOriginSnapshot: party,
+                lines: [
+                  {
+                    lineId: "spl_" + id,
+                    orderLineId: "oli_" + id,
+                    catalogItemId: "cat_1",
+                    productId: "cat_1::",
+                    itemTitle: "Card",
+                    itemSubtitle: null,
+                    productSummary: null,
+                    quantity: 1,
+                  },
+                ],
+                createdAt: at(1),
+              },
+              { type: "StartShipmentPacking", startedAt: at(2) },
+              { type: "ConfirmShipmentPackingLine", lineId: "spl_" + id, confirmedAt: at(3) },
+              { type: "PrepareShipmentPackage", packageCount: 1, preparedAt: at(4) },
+              {
+                type: "AttachShipmentLabel",
+                shippingMethod: "standard",
+                carrierName: "USPS",
+                labelReference: "pl_" + id,
+                trackingIdentifier: "track_" + id,
+                postageProviderLabelId: "pl_" + id,
+                postageProviderShipmentId: "shp_" + id,
+                postageAmountCents: 463,
+                postageCurrency: "USD",
+                attachedAt: at(5),
+              },
+              {
+                type: "VoidShipmentLabel",
+                postageProviderLabelId: "pl_" + id,
+                refundStatus: "submitted",
+                refundReference: "shp_" + id,
+                voidedAt: at(6),
+              },
+            ])
+              await services("test").shipments.commandHandler({
+                streamId: "fulfillment.shipment-shp_" + id,
+                context,
+                command: command as never,
+              });
+            if (more.bound !== false)
+              await db.query(
+                `INSERT INTO fulfillment_shipment_tenant_resolutions (shipment_id,tenant_id,seller_account_id,status,reason_code,resolved_at)
+                  VALUES ($1,'tnt_test','acc_seller','resolved','authoritative-history',now()-interval '1 day')`,
+                ["shp_" + id],
+              );
+          }
+          await operation(
+            {
+              operation_key: "vop_" + id,
+              operation_id: "vop_" + id,
+              operation_kind: more.kind ?? "void-label",
+              target_key: "void_" + id,
+              provider_idempotency_key: "vop_" + id,
+              subject_kind: "shipment",
+              subject_id: "shp_" + id,
+              seller_account_id: more.tenant === null ? null : "acc_seller",
+              ...(more.tenant === null ? { tenant_id: null } : {}),
+              provider_mode: mode,
+              status: "effect-applied",
+              request_json: JSON.stringify({
+                providerShipmentId: "shp_" + id,
+                providerLabelId: "pl_" + id,
+                trackingIdentifier: "track_" + id,
+              }),
+              provider_result_json:
+                more.refund === null
+                  ? null
+                  : JSON.stringify({ refundStatus: "submitted", refundReference: "shp_" + id }),
+            },
+            days * 24 * 60,
+            undefined,
+            days * 24 * 60,
+          );
+          await aged(id, days);
+        };
+        /** As if it had been accepted this many days ago, and last asked about a day ago. */
+        const aged = async (id: string, days: number) => {
+          for (const { db } of sides)
+            await db.query(
+              `UPDATE fulfillment_postage_label_operations SET completed_at=now()-$2*interval '1 day',
+                  claim_expires_at=CASE WHEN claim_token IS NOT NULL THEN now()-interval '1 second' END WHERE operation_id=$1`,
+              ["vop_" + id, days],
+            );
+        };
+        const looks = async (tag: string) => {
+          await again(tag, "test");
+          const found = await decisions(native);
+          expect(found).toEqual(await decisions(inc));
+          for (const one of found)
+            expect(one).toMatchObject({ same_id: true, same_time: true, occurred: true, hashed: true });
+          expect(await shipmentFacts(native)).toEqual(await shipmentFacts(inc));
+        };
+        easypost.asked();
+        await accepted("young", 2);
+        await accepted("gone", 40);
+        await accepted("gone2", 39, { kind: "orphan-label-void", refund: null });
+        await accepted("nobody", 38, { tenant: null });
+        await accepted("denied2", 37);
+        await accepted("old", 36);
+        await accepted("nothing2", 35);
+        await accepted("else", 34, { mode: "production" });
+        await accepted("else2", 20, { mode: "production" });
+        await accepted("slow3", 5);
+        await accepted("early", 4);
+        // The carrier's own message comes while the look for it is under way.
+        const webhook = async () => {
+          const event = {
+            providerEventId: "evt_early",
+            providerName: "easypost",
+            providerMode: "test",
+            eventKind: "refund-status",
+            providerObjectReference: "shp_early",
+            providerShipmentId: "shp_early",
+            trackingIdentifier: "track_early",
+            status: "refunded",
+            occurredAt: at(9),
+            payload: {},
+          };
+          const { shipments } = fulfillmentModule.createServices(createProjectionAwarePool(running.db), {
+            postageWebhookGateway: { processPostageProviderWebhook: async () => event },
+          } as never) as FulfillmentServices;
+          expect((await shipments.processPostageProviderWebhook({} as never, context)).processingResult).toBe(
+            "refund-refunded",
+          );
+        };
+        easypost.says({
+          ...refunded("gone"),
+          ...refunded("gone2"),
+          ...refunded("nobody"),
+          "GET shp_denied2": [refund("denied2", "rejected")],
+          "GET shp_old": [refund("old", "submitted")],
+          "GET shp_nothing2": [refund("nothing2", null)],
+          "GET shp_slow3": [refund("slow3", "submitted")],
+          "GET shp_early": [{ ...refund("early", "refunded"), first: webhook }],
+        });
+        await looks("u-looked");
+        await looks("u-once-a-day");
+        for (const id of ["gone", "nobody", "denied2", "early"]) await aged(id, 41);
+        await looks("u-decided");
+
+        // A decision that no shipment can take, and a carrier that does not answer three times.
+        await accepted("unbound", 50, { bound: false, tenant: null });
+        for (const [i, id] of ["down1", "down2", "after"].entries()) await accepted(id, 49 - i);
+        easypost.says({
+          ...refunded("unbound"),
+          "GET shp_down1": [{ status: 500, body: refusal }],
+          "GET shp_down2": [{ body: "<html>" }],
+          ...refunded("after"),
+        });
+        await looks("u-failed");
+        await looks("u-after");
+
+        // No more than twenty are asked about in one pass.
+        for (let i = 10; i < 31; i++) await accepted("many" + i, 10);
+        easypost.says(
+          Object.fromEntries(
+            Array.from({ length: 21 }, (_, i) => ["GET shp_many" + (i + 10), [refund("many" + (i + 10), "submitted")]]),
+          ),
+        );
+        await looks("u-twenty");
+        await looks("u-last");
+        console.info("u: refunds the carrier never told us about");
 
         // Purchases whose label is stored are charged once, with what their hold reserved.
         const finishes = (tag: string, mode: Mode = "production") => again(tag, mode, "purchases");

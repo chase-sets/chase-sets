@@ -3,7 +3,9 @@
 The opt-in `native-postgres` feature runs three of the worker's scheduled jobs:
 
 - `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
-  labels. **It buys nothing.**
+  labels. **It buys nothing.** What it then does for shipments' labels is in
+  `../carrier-event-retry-runner`, which applies what a carrier tells us. So is its run,
+  `run_label_voids`.
 - `fulfillment.channel-label-purchase-reconciliation` finishes the purchases of channel
   order labels and return labels. **It buys nothing.**
 - `fulfillment.postage-operation-reconciliation` finishes the label purchases and voids
