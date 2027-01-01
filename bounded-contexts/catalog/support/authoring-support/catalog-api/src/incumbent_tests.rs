@@ -3259,7 +3259,6 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 /// What the records themselves say is compared in support/seed-support/native-first-records.test.ts.
 #[test]
 fn the_first_records_are_made_as_the_bootstrap_makes_them() {
@@ -3377,6 +3376,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
     }
 }
 
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
 fn every_route_is_here_but_the_ones_that_are_left() {
     let mut expected = registered("", "buildCatalogAuthoringApi", API);

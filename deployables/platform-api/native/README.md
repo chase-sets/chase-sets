@@ -467,25 +467,24 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
 ends, with 1 when a step fails. Nothing runs it yet.
 
-1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no event
-   of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of force,
-   or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves the policies out of
-   some environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript
-   bootstrap takes them out of force.
+1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
+   event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
+   force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
+   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
+   are: the TypeScript bootstrap takes them out of force.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
-   templates) where they are
-   missing, ends what one that was cut off had begun, and adds what this release says more of one. What an operator
-   wrote stays, but a display template becomes the release's again, and every item is then queued for its name to be
-   put together anew. It writes this release's content types and inclusion policies over those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a draft,
-   or whose key another record has, and names it. It makes the profiles of product measures that were never made, and
-   writes the row of each anew from its events.
-   Each record is one append at the version that was read, where the TypeScript bootstrap makes one for each event. It
-   leaves the read models to the worker: it neither runs the projections nor tries a blocked stream again, which the
-   TypeScript bootstrap does for reference types.
+   templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
+   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
+   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
+   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
+   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
+   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
+   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
+   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.

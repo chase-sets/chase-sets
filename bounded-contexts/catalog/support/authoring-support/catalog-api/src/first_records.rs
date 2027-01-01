@@ -185,7 +185,8 @@ async fn one(
         return Ok(false);
     }
     if first.one == TEMPLATE {
-        // Before the template changes, so that a run that is cut off here leaves no item with its old name.
+        // As the TypeScript bootstrap does, but before the change. An item the worker takes in between keeps its old
+        // name until the projection of items queues them all once more, which it does for each template's event.
         name_again(db).await?;
     }
     let version = history.last().map_or(0, |event| event.version);
