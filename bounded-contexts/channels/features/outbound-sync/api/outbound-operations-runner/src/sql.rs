@@ -408,3 +408,41 @@ pub const RATE_SUCCEEDED: &str = r#"UPDATE channel_provider_rate_state
 pub const SETTLEMENT_RECEIPT: &str = r#"INSERT INTO channel_outbound_reservation_settlements
        (reservation_id,claimant,outcomes,run_settlement,settled_at)
      VALUES ($1,$2::jsonb,$3::jsonb,$4::jsonb,$5)"#;
+/// `lockReservedLiveExports`: the exports of a reservation that are still asked for.
+pub const RESERVED_EXPORTS: &str = r#"SELECT operation_id, connection_id, operation_kind, export_id, schedule_generation, payload,
+  payload_digest, status, revision, attempt_id, claim_generation, claimant_kind, claim_owner_id,
+  reservation_id, claimed_until, outcome, enqueued_at FROM channel_live_export_operations
+    WHERE reservation_id = $1 AND status = 'in-flight' ORDER BY operation_id FOR UPDATE"#;
+/// `settleLiveExportMember`: every answer ends it.
+pub const EXPORT_ENDED: &str = r#"UPDATE channel_live_export_operations
+    SET status = $6, revision = revision + 1, outcome = $7::jsonb, terminal_at = $8, claimed_until = NULL
+    WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2 AND attempt_id = $3
+      AND claim_generation = $4 AND reservation_id = $5"#;
+/// `lockReservedTrackingWriteBacks`: its write-backs that are still under way.
+pub const RESERVED_WRITE_BACKS: &str = r#"SELECT operation_id,connection_id,tenant_id,seller_account_id,package_id,record_id,external_order_reference,operation_kind,payload,payload_digest,status,
+  revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,outcome,enqueued_at FROM channel_tracking_writeback_operations
+     WHERE reservation_id=$1 AND status='in-flight' ORDER BY operation_id FOR UPDATE"#;
+/// `settleTrackingWriteBack` of one that was not tried: it waits again, behind the others.
+pub const WRITE_BACK_RELEASED: &str = r#"UPDATE channel_tracking_writeback_operations
+          SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,
+              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL,
+              enqueued_at=GREATEST(enqueued_at,$6::timestamptz)
+        WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
+          AND claim_generation=$4 AND reservation_id=$5"#;
+/// `settleTrackingWriteBack` of any other.
+pub const WRITE_BACK_ENDED: &str = r#"UPDATE channel_tracking_writeback_operations
+       SET status=$6,revision=revision+1,outcome=$7::jsonb,terminal_at=$8,claimed_until=NULL
+     WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
+       AND claim_generation=$4 AND reservation_id=$5"#;
+/// Whether the reservation has an order pull or a run, which no report here ends.
+pub const RESERVED_ELSEWHERE: &str = "SELECT EXISTS (SELECT 1 FROM channel_order_pull_operations WHERE reservation_id=$1 AND status='in-flight')
+       OR EXISTS (SELECT 1 FROM channel_sync_runs WHERE reservation_id=$1) AS held";
+/// `sessionRecoveredDuring`: the extension's sign-in came back while it held the reservation.
+pub const SESSION_RECOVERED: &str = r#"SELECT 1 FROM channel_connector_pairings
+     WHERE connection_id=$1 AND state='paired' AND $2 = ANY(session_recovered_reservations)"#;
+/// When a hold was told of, at the revision it left.
+pub const HOLD_STAMPED: &str = "UPDATE channel_outbound_operations SET staged_hold_at = $2, staged_hold_revision = revision WHERE operation_id = $1";
+/// Whether the operation may block its lane: nothing else does.
+pub const LANE_TAKES: &str = "SELECT 1 FROM channel_outbound_lanes
+     WHERE connection_id = $1 AND channel_listing_id = $2
+       AND (blocked_operation_id IS NULL OR blocked_operation_id = $3)";

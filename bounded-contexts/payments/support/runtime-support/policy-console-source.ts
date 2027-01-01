@@ -5,6 +5,7 @@ import {
   type PolicyConsoleWritePort,
 } from "@chase-sets/platform-policy/runtime";
 import { cardAuthenticationPolicy } from "../../features/payments/domain/card-authentication-policy";
+import { walletFundingAccountLimitsPolicy } from "../../features/wallet-funding/api/account-limits-policy";
 import { walletFundingLimitsPolicy } from "../../features/wallet-funding/api/limits-policy";
 
 export function createPaymentsPolicyConsoleSource(
@@ -15,7 +16,7 @@ export function createPaymentsPolicyConsoleSource(
   return {
     contextName: "payments",
     db,
-    definitions: [walletFundingLimitsPolicy, cardAuthenticationPolicy],
+    definitions: [walletFundingLimitsPolicy, walletFundingAccountLimitsPolicy, cardAuthenticationPolicy],
     write: lazyPolicyConsoleWritePort(getPolicies),
   };
 }

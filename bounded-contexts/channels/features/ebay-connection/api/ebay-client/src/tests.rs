@@ -223,6 +223,24 @@ async fn every_call_as_a_seller_names_its_language() {
     assert!(flat(FETCH_TS).contains(rule));
 }
 
+/// eBay's limit counts for a move whatever comes with it. Any other answer has to be JSON.
+#[tokio::test]
+async fn a_limit_on_moves_needs_no_answer_that_can_be_read() {
+    for (what, status, expected) in [
+        (Listings::Move, 429, Some((429, Value::Null))),
+        (Listings::Move, 400, None),
+        (Listings::Search, 429, None),
+    ] {
+        let (ebay, listener) = stand_in().await;
+        let replies = [Some((status, "slow down"))];
+        let (said, _) = tokio::join!(
+            ebay.listings(what, "t", "{}".to_owned()),
+            answer(listener, &replies)
+        );
+        assert_eq!(said, expected, "{what:?} {status}");
+    }
+}
+
 #[tokio::test]
 async fn a_grant_is_revoked_with_the_incumbent_request_and_tries() {
     let said = |status| Some((status, "{}"));

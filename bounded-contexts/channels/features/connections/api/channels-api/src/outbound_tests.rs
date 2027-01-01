@@ -31,6 +31,8 @@ fn nothing_it_is_built_from_speaks_http() {
             "base64",
             "bytes",
             "chase-sets-api-mounts",
+            // What a client is given, and who belongs to an account.
+            "chase-sets-auth-request-actor",
             "chase-sets-channels-connection-health-runner",
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
@@ -39,15 +41,21 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-ebay",
             // How a link to a TCGplayer listing is read.
             "chase-sets-channels-live-export-snapshot-runner",
+            // How an order is read that is to be packed, and what of it is a sale.
+            "chase-sets-channels-observation-retry-runner",
             // Without what asks eBay, which its `runs` leaves out.
             "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",
+            "chase-sets-channels-tcgplayer-order-runner",
             "chase-sets-event-store",
+            // Keeps what a SKU is.
+            "chase-sets-inventory-channel-sku-rematch-runner",
             "chase-sets-marketplace-inbound-clamp-releaser",
             // They write what is given them, by the connections the host opened.
             "chase-sets-owner-writes",
             "chase-sets-policy-documents",
             "chase-sets-projection-runner",
+            "getrandom",
             // The names of headers and statuses alone.
             "http",
             "serde_json",
@@ -55,6 +63,8 @@ fn nothing_it_is_built_from_speaks_http() {
             // Threads to read a file on, and how a value is written into a statement.
             "tokio",
             "tokio-postgres",
+            // How an address to return to is read.
+            "url",
         ]
     );
     let locked: Vec<_> = LOCK
@@ -102,10 +112,11 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         let mut source = source;
         for runner in [
             "chase_sets_channels_outbound_operations_runner",
+            "chase_sets_inventory_channel_sku_rematch_runner",
             "chase_sets_marketplace_inbound_clamp_releaser",
             "chase_sets_projection_runner",
         ] {
-            for used in ["{", "reserve::{", "Handler;"] {
+            for used in ["{", "reserve::{", "record::{", "Handler;"] {
                 source = source.replace(&format!("use {runner}::postgres::{used}"), "");
             }
         }
@@ -127,8 +138,10 @@ fn no_route_opens_a_connection_or_starts_a_program() {
             addresses.extend(source.matches(scheme).map(|_| name.as_str()));
         }
     }
-    // The link to the seller's own portal, which an answer tells.
-    assert_eq!(addresses, ["sales.rs"]);
+    addresses.sort_unstable();
+    // Where the browser returns to in the seller's extension, and the link to the seller's own portal.
+    // An answer tells them, and nothing here calls them.
+    assert_eq!(addresses, ["grants.rs", "grants.rs", "sales.rs"]);
     let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
     assert_eq!(sales.matches("PORTAL").count(), 3);
     assert_eq!(sales.matches("const SITE: &str = PORTAL;").count(), 1);

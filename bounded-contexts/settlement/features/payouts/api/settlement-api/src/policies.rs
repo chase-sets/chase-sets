@@ -2,7 +2,7 @@
 //! `payouts/api/payout-bounds-policy-route.ts`.
 
 use crate::{NAME, rules::Rules};
-use chase_sets_api_mounts::Answer;
+use chase_sets_api_mounts::{Answer, coerce};
 use chase_sets_event_store::Pool;
 use chase_sets_policy_documents::{
     self as documents, Definition, Maker, Stop,
@@ -110,7 +110,43 @@ pub static GOVERNED: &[Governed] = &[
         source: NAME,
         decode: |value| decoded(Rules::Controls, value),
     },
+    Governed {
+        key: "settlement.account-linkage-flags",
+        source: NAME,
+        decode: linkage,
+    },
 ];
+
+/// `decodeAccountLinkageFlagPolicyValue`: from how many accounts on a shared payment method or address is flagged.
+fn linkage(stored: &Value) -> Result<Value, Stop> {
+    let Some(stored) = stored.as_object() else {
+        return Err(Stop::refused(
+            "Account-linkage flag policy value must be an object.",
+        ));
+    };
+    let least = stored.get("minimumClusterSize");
+    let least = least.map_or(Some(f64::NAN), coerce::number);
+    let least = least.ok_or_else(|| Stop::refused(NO_TEXT))?;
+    if least.fract() != 0.0 || !(2.0..=1000.0).contains(&least) {
+        return Err(Stop::refused(
+            "Account-linkage minimum cluster size must be between 2 and 1000.",
+        ));
+    }
+    let is_on = |name| stored.get(name).and_then(Value::as_bool);
+    let (Some(method), Some(address)) = (
+        is_on("sharedInstrumentEnabled"),
+        is_on("sharedAddressEnabled"),
+    ) else {
+        return Err(Stop::refused(
+            "Account-linkage per-signal enablement values must be booleans.",
+        ));
+    };
+    Ok(json!({
+        "minimumClusterSize": least,
+        "sharedInstrumentEnabled": method,
+        "sharedAddressEnabled": address,
+    }))
+}
 
 /// `POST` of a policy without an id, and `PUT` of the document that has one.
 pub async fn change(
@@ -287,6 +323,53 @@ mod tests {
             ),
         ] {
             assert_eq!(stored(Policy::Bounds, &body), Err(message.into()), "{body}");
+        }
+    }
+
+    #[test]
+    fn what_is_flagged_of_linked_accounts_is_read_as_in_javascript() {
+        let value = |least: Value, method: Value, address: Value| {
+            json!({
+                "minimumClusterSize": least,
+                "sharedInstrumentEnabled": method,
+                "sharedAddressEnabled": address,
+                "more": 1,
+            })
+        };
+        let (yes, no) = (json!(true), json!(false));
+        for (least, read) in [
+            (json!(2), 2.0),
+            (json!(" 0x10 "), 16.0),
+            (json!(["1e3"]), 1000.0),
+        ] {
+            let told = linkage(&value(least, no.clone(), yes.clone()));
+            let mut right = value(json!(read), no.clone(), yes.clone());
+            right.as_object_mut().unwrap().remove("more");
+            assert_eq!(told, Ok(right));
+        }
+
+        let size = "Account-linkage minimum cluster size must be between 2 and 1000.";
+        let signal = "Account-linkage per-signal enablement values must be booleans.";
+        let no_object = "Account-linkage flag policy value must be an object.";
+        let none = || json!(null);
+        for (odd, message) in [
+            (none(), no_object),
+            (json!([]), no_object),
+            (json!("text"), no_object),
+            (json!({}), size),
+            (value(none(), yes.clone(), yes.clone()), size),
+            (value(json!(1), none(), yes.clone()), size),
+            (value(json!(1001), yes.clone(), yes.clone()), size),
+            (value(json!(2.5), yes.clone(), yes.clone()), size),
+            (value(json!("x"), yes.clone(), yes.clone()), size),
+            (
+                value(json!({ "toString": 1 }), none(), yes.clone()),
+                NO_TEXT,
+            ),
+            (value(json!(2), none(), yes.clone()), signal),
+            (value(json!(2), yes.clone(), json!("true")), signal),
+        ] {
+            assert_eq!(linkage(&odd), Err(Stop::refused(message)), "{odd}");
         }
     }
 

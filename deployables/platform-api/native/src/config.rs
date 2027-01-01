@@ -33,7 +33,7 @@ use chase_sets_stripe::{
 };
 use corten::http::Method;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     num::NonZeroU32,
     time::Duration,
@@ -81,6 +81,19 @@ const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
 ];
+/// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
+/// API makes all of its changes, this host starts without them.
+const READ_BY_CHANGES: &[(&str, &[&str])] = &[(
+    chase_sets_checkout_api::NAME,
+    chase_sets_checkout_api::READ_BY_CHANGES,
+)];
+
+/// What only the changes of this context read, as [`READ_BY_CHANGES`] has it.
+fn read_by_changes(context: &str) -> &'static [&'static str] {
+    let named = READ_BY_CHANGES.iter().find(|(name, _)| *name == context);
+    named.map_or(&[], |(_, databases)| databases)
+}
+
 /// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
 /// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
 const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
@@ -113,13 +126,14 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 12] = [
+const NO_DATABASE: [&str; 13] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
+    chase_sets_channels_api::connector::NAME,
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
@@ -137,6 +151,8 @@ const CONTROLLED: [&str; 2] = [
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
     pub urls: BTreeMap<&'static str, String>,
+    /// Those that only changes read which the TypeScript API makes. Their handlers are made all the same.
+    pub left_out: BTreeSet<&'static str>,
     pub limits: Limits,
 }
 
@@ -145,6 +161,7 @@ impl fmt::Debug for Databases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Databases")
             .field("contexts", &self.urls.keys())
+            .field("left_out", &self.left_out)
             .field("limits", &self.limits)
             .finish()
     }
@@ -473,23 +490,33 @@ impl Config {
         }
 
         let mut urls = BTreeMap::new();
+        let mut left_out = BTreeSet::new();
         if !ownership.contexts().is_empty() {
             if set(HOSTS).is_none() {
                 return Err(ConfigRefused::MissingHosts);
             }
             let shared = set("DATABASE_URL");
-            let read = ownership
-                .contexts()
-                .iter()
-                .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
+            let mut read = Vec::new();
+            for context in ownership.contexts() {
+                let name = context.mount.name;
+                let unread = if ownership.makes_changes(name) {
+                    &[]
+                } else {
+                    read_by_changes(name)
+                };
+                left_out.extend(unread);
+                read.extend(context.reads.iter().filter(|one| !unread.contains(one)));
                 // Some read the databases of others, and the rest have none.
-                .filter(|name| !NO_DATABASE.contains(name));
-            for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
+                read.extend((!NO_DATABASE.contains(&name)).then_some(name));
+            }
+            read.extend([AUTH, IDENTITY, PLATFORM_OPERATIONS]);
+            left_out.retain(|name| !read.contains(name));
+            for context in read {
                 let own = database_setting(context);
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
-                urls.insert(*context, verified(url));
+                urls.insert(context, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -542,7 +569,11 @@ impl Config {
             upstream,
             ownership,
             handed_back,
-            databases: Databases { urls, limits },
+            databases: Databases {
+                urls,
+                left_out,
+                limits,
+            },
             settings,
             patience,
             room,
@@ -1003,11 +1034,78 @@ mod tests {
             beside,
             [
                 (CATALOG_PROVIDERS, "catalog"),
+                (chase_sets_channels_api::connector::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
                 (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
             ]
         );
+    }
+
+    /// How a host starts that answers Checkout, with every database but Pricing's.
+    fn without_pricing(except: &'static str) -> Result<Config, ConfigRefused> {
+        let asked = |setting: &str| {
+            let told = match setting {
+                CONTEXTS => "checkout",
+                EXCEPT => except,
+                "DATABASE_URL" | "DATABASE_URL_PRICING" => return None,
+                _ if setting.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+            };
+            Some(told.to_owned())
+        };
+        Config::from(asked, crate::CONTEXTS)
+    }
+
+    #[test]
+    fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
+        let config = without_pricing("checkout:writes").unwrap();
+        assert!(!config.databases.urls.contains_key("pricing"));
+        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+
+        // All of them, and all but one.
+        for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
+            assert_eq!(
+                without_pricing(except).unwrap_err(),
+                ConfigRefused::MissingDatabase("DATABASE_URL_PRICING".into()),
+                "{except}"
+            );
+        }
+    }
+
+    /// Another context reads the same database whether or not it makes changes.
+    #[test]
+    fn a_database_that_another_context_reads_is_opened_all_the_same() {
+        let asked = |setting: &str| {
+            let told = match setting {
+                CONTEXTS => "checkout,collections",
+                EXCEPT => "checkout:writes,collections:writes",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
+            };
+            Some(told.to_owned())
+        };
+        let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
+        assert!(databases.urls.contains_key("pricing"));
+        assert!(databases.left_out.is_empty());
+    }
+
+    #[test]
+    fn what_only_changes_read_is_named_by_its_context_and_waited_for_by_none() {
+        for (name, databases) in READ_BY_CHANGES {
+            let context = crate::CONTEXTS.iter().find(|one| one.mount.name == *name);
+            let context = context.unwrap();
+            let subscriptions = context.mount.projections.iter();
+            let sources: Vec<_> = subscriptions
+                .flat_map(|projection| projection.subscriptions)
+                .map(|one| one.source)
+                .collect();
+            for database in *databases {
+                assert!(context.reads.contains(database), "{name} and {database}");
+                assert!(!sources.contains(database), "{name} waits for {database}");
+            }
+        }
     }
 
     #[test]

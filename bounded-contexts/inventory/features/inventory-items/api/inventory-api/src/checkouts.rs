@@ -280,7 +280,16 @@ pub async fn reserve(dbs: [&Pool; 2], checkout: &Pool, call: Call) -> Result<Ans
             UNAVAILABLE,
             NOT_KEPT_TEXT,
         )),
-        Err(stop) => declined(stop, "validation_failed", NOT_KEPT_TEXT),
+        Err(stop) => unkept(stop),
+    }
+}
+
+/// Only what Inventory itself refuses is told as refused. Where another change was first or took too long, the stock
+/// may be kept all the same.
+fn unkept(stop: Stop) -> Result<Answer, Failed> {
+    match stop {
+        Stop::Overtaken(why) => Err(Failed(why.into())),
+        stop => declined(stop, "validation_failed", NOT_KEPT_TEXT),
     }
 }
 
@@ -759,6 +768,15 @@ mod tests {
         }
         let failed = Failed("the server closed the connection".into());
         assert!(declined(Stop::Failed(failed), NOT_RELEASED, NOT_RELEASED_TEXT).is_err());
+
+        for stop in [Stop::refused(DIFFERENT), Stop::Reserved(vec![])] {
+            let answer = unkept(stop).unwrap();
+            assert_eq!(answer.status, StatusCode::CONFLICT);
+            assert_eq!(answer.body["error"]["message"], NOT_KEPT_TEXT);
+        }
+        for why in [mutations::OVERTAKEN, mutations::TIMED_OUT] {
+            assert!(unkept(Stop::Overtaken(why.into())).is_err());
+        }
         assert_eq!(
             missing(NOT_FOUND).body,
             json!({ "error": { "code": NOT_FOUND } })
