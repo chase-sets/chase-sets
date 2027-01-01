@@ -1808,8 +1808,13 @@ fn a_party_can_do_the_same() {
             "" => "/".to_owned(),
             path => path.replace('{', ":").replace('}', ""),
         };
-        // A party that decides a case itself is refused by the rules, and leaves no attempt.
-        if path == "/:id/resolve" {
+        // A party that decides a case itself is refused by the rules, and leaves no attempt. Photos that come
+        // before their case belong to one, and have a handler of their own.
+        let others = [
+            "/:id/resolve",
+            "/participant-attempts/:attemptId/attachments",
+        ];
+        if others.contains(&&*path) {
             continue;
         }
         let (_, name) = paths.iter().find(|(known, _)| *known == path).unwrap();
