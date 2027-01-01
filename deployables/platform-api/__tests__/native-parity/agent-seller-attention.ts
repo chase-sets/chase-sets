@@ -130,19 +130,23 @@ export async function relayed(bench: Bench) {
   const { fixture, compare, restart } = bench;
   // More is read for who signed in than for an agent, who may not see every source.
   const agent = await agentOf(bench, [id("usr", 4), accounts[picker]], ...scopes);
-  const asks = async (name: string, isLeft: boolean) => {
+  const asks = async (name: string, isLeft: boolean, before = async () => {}) => {
     const how = isLeft ? { relayed: true } : {};
     const ask = (headers: Readonly<Record<string, string>>) => call(getQueue, { accountId: accounts[picker] }, headers);
+    await before();
     await same(compare, `${name}, for an agent`, 200, ask(agent), how);
+    await before();
     return content(await same(compare, name, 200, ask(fixture.callers[picker].headers), how)) as Row | undefined;
   };
-  await everywhere(
-    bench,
-    `UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary = NULL
-     WHERE channel_fulfillment_record_id = $1`,
-    [recordOf("observed")],
-  );
-  await asks("an order that is not prepared", true);
+  // Whoever asks the TypeScript API has it prepared.
+  const unprepared = () =>
+    everywhere(
+      bench,
+      `UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary = NULL
+       WHERE channel_fulfillment_record_id = $1`,
+      [recordOf("observed")],
+    );
+  await asks("an order that is not prepared", true, unprepared);
   const queue = await asks("once it is prepared", false);
   is(bench, "what is told once it is prepared", Object.keys(queue ?? {}).includes("items"), true);
   await restart({ EASYPOST_API_KEY: "" });
