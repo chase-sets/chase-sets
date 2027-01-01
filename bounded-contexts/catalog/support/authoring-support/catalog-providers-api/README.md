@@ -272,7 +272,9 @@ Agents of who operates the platform call four tools at `POST /mcp`
 4. `catalog.create-scopes-from-proposals` is refused by a code. What became of each proposal is in the answer.
 
 A call that its route would hand over goes to the TypeScript API before its key is used. To know that of a
-confirmation, its sets are read twice. Where the routes are handed over whole, as below, the tools are not offered here.
+confirmation, its sets are read twice. If they change in between so that only the TypeScript API can plan them, nothing is
+stored, and the call ends like one whose outcome is unknown. Where the routes are handed over whole, as below, the tools are
+not offered here.
 
 ## When the TypeScript API answers
 
@@ -285,7 +287,8 @@ These routes are handed over whole, and nothing is asked here, unless all of thi
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
 `NATIVE_CATALOG_PROVIDERS_BASE_URL` is the same for TCGdex and the other providers that cost nothing: what would be
-asked at `https://host/path` is asked at `<address>/host/path`. With any other address the routes are handed over.
+asked at `https://host/path` is asked at `<address>/host/path`. With any other address the routes are handed over. So are
+the connections to providers, where there is a key.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set. `CHASE_SETS_TRUST_FORWARDED_HEADERS` has to be the same

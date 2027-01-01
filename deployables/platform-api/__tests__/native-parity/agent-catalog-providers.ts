@@ -16,7 +16,7 @@ import {
 import { forget, sameKeys } from "./agent-kept-keys";
 import { during, minted, throughMemberships } from "./agent-operators";
 import { atOnce, type Bench } from "./bench";
-import { accounts } from "./callers";
+import { accounts, id } from "./callers";
 import { propose } from "./catalog-acceptance";
 import { confirms, prepare } from "./catalog-batch-confirms";
 import { chosen, record } from "./catalog-batch-previews";
@@ -117,6 +117,14 @@ async function carry(bench: Bench, name: string, tool: Tool, given: Row, come: C
   return answers;
 }
 
+/** Lets the `operator` operate the platform, which every phase but the first needs. */
+async function seated(bench: Bench) {
+  const { rows: seats } = await bench.databases
+    .on("native", "identity")
+    .query("SELECT FROM event_store_events WHERE stream_id = $1", [`identity.membership-${id("mbr", 1)}`]);
+  if (seats.length === 0) await granted(bench, 1, "platform-admin", accounts.owner);
+}
+
 /** Whoever does not operate the platform is told nothing of what these do. */
 export const everybody = withScrydex(async (bench, scrydex) => {
   const it = confirms(bench, scrydex);
@@ -130,11 +138,11 @@ export const everybody = withScrydex(async (bench, scrydex) => {
     }
   it.asks("who may not", { typescript: 0, native: 0 });
   await sameKept(bench, "what was kept of every caller", 30);
-  await granted(bench, 1, "platform-admin", accounts.owner);
 });
 
 /** What is refused before a provider is asked. */
 export const misfits = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   scrydex.answer(well);
   await it.start();
@@ -180,6 +188,7 @@ export const misfits = withScrydex(async (bench, scrydex) => {
 
 /** Batches that an operator's agent looks at and confirms. */
 export const batched = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   const { add, both, looked, gone } = it;
   scrydex.answer(well);
@@ -240,6 +249,7 @@ export const batched = withScrydex(async (bench, scrydex) => {
 
 /** Providers that an operator's agent has read now. */
 export const providersRead = withProviders(async (bench, { asked: askedOf, says }, _free, world) => {
+  await seated(bench);
   const run = async (name: string, providerKey: string, come?: Come, isAsked = true) => {
     const answers = await carry(bench, name, refresh, { providerKey }, come);
     askedOf(name, isAsked, come?.isLeft || come?.door === "back");
@@ -263,6 +273,7 @@ export const providersRead = withProviders(async (bench, { asked: askedOf, says 
 
 /** Sets that an operator's agent makes of proposals. */
 export const sets = withTcgdex(async (bench, { both, sets: askedOf }, tcgdex) => {
+  await seated(bench);
   tcgdex.answer((path) => {
     const own = path.slice(path.lastIndexOf("/") + 1);
     return reply({ id: own, releaseDate: "2022-02-02", tcgOnline: `AG-${own}` });
@@ -296,6 +307,7 @@ export const sets = withTcgdex(async (bench, { both, sets: askedOf }, tcgdex) =>
 
 /** Without what Scrydex is asked with, the TypeScript API answers it all. */
 export const unset = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   scrydex.answer(well);
   await it.start({ SCRYDEX_API_KEY: "" });
@@ -312,6 +324,7 @@ export const unset = withScrydex(async (bench, scrydex) => {
 
 /** Where the Catalog fails, nobody knows what came of the change, and its key stays used. */
 export const failures = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   scrydex.answer(well);
   await prepare(it);
@@ -337,6 +350,7 @@ export const failures = withScrydex(async (bench, scrydex) => {
 
 /** One key starts one batch, however many ask at once. */
 export const crowds = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   scrydex.answer(well);
   await prepare(it);
@@ -358,6 +372,7 @@ export const crowds = withScrydex(async (bench, scrydex) => {
 
 /** Whoever operates the platform, for as long as Identity says so. */
 export const operating = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
   const it = confirms(bench, scrydex);
   scrydex.answer(well);
   await it.start();
