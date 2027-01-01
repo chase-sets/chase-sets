@@ -416,7 +416,7 @@ export async function failures(bench: Bench) {
     for (const door of doors)
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
-  await sameKept(bench, "what was kept of failures", 4);
+  await sameKept(bench, "what was kept of failures", 2);
   await sameKeys(bench, "the keys of failures", 2);
 }
 

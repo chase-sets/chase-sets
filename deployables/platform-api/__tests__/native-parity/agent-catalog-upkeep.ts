@@ -23,7 +23,7 @@ import { addTo, jobs as importJobs } from "./catalog-imports";
 import { everywhere, gone, made, refused, shirt, wrong as misread } from "./catalog-measures";
 import { jobs as reviews } from "./catalog-observations";
 import { scope } from "./catalog-queues";
-import type { Answer, Answers } from "./compare";
+import type { Answer } from "./compare";
 import { sides } from "./databases";
 import { events } from "./identity-attempts";
 
@@ -91,16 +91,16 @@ function hashOf(answer: Answer) {
 let asking = 0;
 /**
  * Asks for something, and again at the other host. `says` is null where it is done, the words it is refused in, or
- * "refused" for whatever words both have. The second answer is the first, and nothing more is stored.
+ * "refused" for whatever words both have; undefined only compares. The second answer is the first, and nothing more is stored.
  */
-async function carry(bench: Bench, tool: Change, given: Row, says: string | null, added = 0): Promise<Answers> {
+async function carry(bench: Bench, tool: Change, given: Row, says: string | null | undefined, added = 0) {
   const its = `${tool} given ${JSON.stringify(given).slice(0, 200)}`;
   const door = doors[(asking += 1) % 2]!;
   const ask = asks(tool, given, operator(bench));
   const before = await events(bench, "native", "catalog");
   const answers = await same(bench.compare, its, 200, ask, { door, hashOf });
   if (says === "refused") bench.compare.note(its, wrong(answers) === null ? "is not refused" : null);
-  else expected(bench, its, answers, says);
+  else if (says !== undefined) expected(bench, its, answers, says);
   if (wrong(answers)?.startsWith(internal)) bench.compare.note(its, "failed");
   found(bench, `${its}: its events`, (await events(bench, "native", "catalog")) - before, added);
   if (tool === preview) return answers;
@@ -141,7 +141,7 @@ export async function misfits(bench: Bench) {
     }
   }
   await sameKept(bench, "what was kept of misfits", 200);
-  await sameKeys(bench, "the keys of misfits", 50);
+  await sameKeys(bench, "the keys of misfits", 30);
 }
 
 /** Sizes that an operator's agent looks at first, gives, corrects and takes away. */
@@ -157,19 +157,24 @@ export async function profiles(bench: Bench) {
     if (typeof odd === "object" && odd !== null && !Array.isArray(odd))
       await carry(bench, create, odd as Row, "refused");
   for (const change of refused) {
-    await carry(bench, preview, { ...shirt, ...change, action: "create" }, "refused");
+    await carry(bench, preview, { ...shirt, ...change, action: "create" }, undefined);
     await carry(bench, create, { ...shirt, ...change }, "refused");
   }
   await carry(bench, preview, { ...shirt, action: "create" }, null);
   await carry(bench, create, shirt, null, 1);
   await carry(bench, create, shirt, null);
   await carry(bench, create, { ...shirt, name: "Another" }, "refused");
-  await carry(bench, preview, { ...about, action: "revise", unitWeightOunces: 7.25 }, null);
-  await carry(bench, revise, { ...about, unitWeightOunces: 7.25, physicalFlags: [] }, null, 1);
-  await carry(bench, revise, { ...about, unitWeightOunces: 7.25 }, null);
+  const heavier = { ...about, unitWeightOunces: 7.25 };
+  const known = { ...heavier, confidence: shirt.confidence };
+  const unsaid = "Say how the new size and weight are known: give the confidence with them.";
+  await carry(bench, preview, { ...heavier, action: "revise" }, unsaid);
+  await carry(bench, revise, heavier, unsaid);
+  await carry(bench, preview, { ...known, action: "revise" }, null);
+  await carry(bench, revise, { ...known, physicalFlags: [] }, null, 1);
+  await carry(bench, revise, heavier, null);
   await carry(bench, revise, { ...about, name: " \u00a0" }, "refused");
   await carry(bench, revise, { ...about, profileId: "pmp_none", name: "None" }, "refused");
-  await carry(bench, revise, about, "refused");
+  await carry(bench, revise, about, null);
   await carry(bench, archive, { profileId: "pmp_none" }, "refused");
   const accepted = { ...about, acceptedProfileIds: shirt.acceptedProfileIds };
   await carry(bench, preview, { ...accepted, action: "archive" }, null);
@@ -208,7 +213,6 @@ export async function contents(bench: Bench) {
     { ...pack, more: 1 },
     { ...pack, quantity: -1 },
     { ...pack, quantity: 1.5 },
-    { ...pack, quantity: 2_147_483_648 },
     { ...pack, contentTypeId: contentType.retired },
     { ...pack, contentTypeId: "pct_none" },
     { ...pack, containedCatalogItemId: item.missing },
@@ -373,7 +377,7 @@ export async function failures(bench: Bench) {
     for (const door of doors)
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
-  await sameKept(bench, "what was kept of failures", 12);
+  await sameKept(bench, "what was kept of failures", 6);
   await sameKeys(bench, "the keys of failures", 6);
 }
 

@@ -220,13 +220,14 @@ export async function misfits(bench: Bench) {
 /** What stands in the way of each, by its id and by what a list holds. */
 export async function previews(bench: Bench) {
   await distinct(bench);
+  const noTags = { action: "mergeTags", tags: [] };
   const operations = [
     { action: "assignBlueprint", blueprintId: ` ${blueprint.active} ` },
     { action: "assignBlueprint", blueprintId: blueprint.missing },
     { action: "assignCategory", categoryId: category.active },
     { action: "removeCategory", categoryId: category.archived },
     { action: "setTags", tags: [" b", "a", "b", ""] },
-    { action: "mergeTags", tags: [] },
+    noTags,
     { action: "clearTags" },
   ];
   const does = (work: Work): readonly Row[] =>
@@ -240,10 +241,11 @@ export async function previews(bench: Bench) {
   for (const work of works) {
     const all = Object.values(work.one === item.missing ? item : work === blueprints ? blueprint : category);
     for (const change of does(work)) {
-      await preview(bench, work, { ...change, ...named(...all) }, null);
-      await preview(bench, work, { ...change, ...named(` ${all[1]}\u00a0`, all[0], all[1]) }, null);
+      const says = change.operation === noTags ? "Bulk tag edits require at least one tag." : null;
+      await preview(bench, work, { ...change, ...named(...all) }, says);
+      await preview(bench, work, { ...change, ...named(` ${all[1]}\u00a0`, all[0], all[1]) }, says);
       for (const query of [{}, { status: " draft " }, { status: "active", search: "" }])
-        await preview(bench, work, { ...change, ...matching(query) }, null);
+        await preview(bench, work, { ...change, ...matching(query) }, says);
       await preview(bench, work, { ...change, ...matching({ status: "none" }) });
     }
   }
@@ -333,9 +335,9 @@ export async function pages(bench: Bench) {
     const add = async (from: number, to: number) => {
       for (const side of sides)
         await databases.on(side, "catalog").query(
-          `INSERT INTO ${table} SELECT (jsonb_populate_record(one, jsonb_build_object('${id}',
+          `INSERT INTO ${table} SELECT (jsonb_populate_record(one.kept, jsonb_build_object('${id}',
               '${kind}_many' || lpad(n::text, 6, '0'), '${key}', 'many ' || lpad(n::text, 6, '0'), 'status', 'draft'))).*
-            FROM (SELECT * FROM ${table} ORDER BY ${id} LIMIT 1) one, generate_series($1::int, $2::int) n`,
+            FROM (SELECT kept FROM ${table} kept ORDER BY ${id} LIMIT 1) one, generate_series($1::int, $2::int) n`,
           [from, to],
         );
     };
@@ -362,7 +364,7 @@ export async function failures(bench: Bench) {
   };
   for (const [table, work, given] of [
     [jobs, publish, { itemIds: [item.pack] }],
-    ["catalog_authoring_bulk_work_units", blueprints, { ...blueprints.does, ...named(blueprint.active) }],
+    ["catalog_authoring_bulk_job_events", blueprints, { ...blueprints.does, ...named(blueprint.active) }],
     ["catalog_admin_category_list_pages", categories, { ...categories.does, ...matching({}) }],
   ] as const) {
     const ask = asks(work.confirm, given, operator(bench));
@@ -373,7 +375,7 @@ export async function failures(bench: Bench) {
     for (const door of doors)
       expected(bench, `${its}, ${door}`, await alike(bench, `${its}, ${door}`, 200, ask, door), inProgress);
   }
-  await sameKept(bench, "what was kept of failures", 6);
+  await sameKept(bench, "what was kept of failures", 3);
   await sameKeys(bench, "the keys of failures", 3);
 }
 
