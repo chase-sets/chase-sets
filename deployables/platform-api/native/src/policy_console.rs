@@ -26,7 +26,7 @@ mod tests {
     use super::*;
     use chase_sets_platform_operations_api::policy_console::POLICIES;
     use chase_sets_projection_runner::js;
-    use std::collections::HashSet;
+    use std::{collections::HashSet, fs, path::Path};
 
     /// What a policy holds at launch is such a policy, and is written as it is read, so a key that stood beside the
     /// rules of another would be seen here.
@@ -42,5 +42,26 @@ mod tests {
             assert!(keys.insert(policy.key), "{} is named twice", policy.key);
         }
         assert_eq!(keys.len(), 15);
+    }
+
+    /// A read after a change waits for what the receipt names, which is what the context's own runtime names.
+    #[test]
+    fn a_change_is_told_to_be_of_the_source_that_the_typescript_names() {
+        let contexts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bounded-contexts");
+        for governed in GOVERNED.into_iter().flatten() {
+            let mut policies = POLICIES.iter();
+            let policy = policies.find(|policy| policy.key == governed.key).unwrap();
+            let support = contexts.join(policy.context).join("support/runtime-support");
+            let files = ["services.ts", "policy-runtime.ts"];
+            let source: String = files
+                .iter()
+                .filter_map(|file| fs::read_to_string(support.join(file)).ok())
+                .collect();
+            assert!(source.contains("PolicyRuntime("), "{}", policy.context);
+            let named = source.split("commitSourceContextName: \"").nth(1);
+            let named = named.and_then(|named| named.split('"').next());
+            let named = named.unwrap_or(chase_sets_policy_documents::SOURCE);
+            assert_eq!(governed.source, named, "{}", policy.key);
+        }
     }
 }

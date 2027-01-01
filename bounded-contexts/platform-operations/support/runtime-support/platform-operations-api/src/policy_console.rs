@@ -9,7 +9,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Failed, Hosted, Mount, Refusals, Rule, Waits, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{
     Definition, Maker,
     governed::{self, Governed},
@@ -252,6 +252,7 @@ impl Console {
     /// Sets a policy now or from later on. The TypeScript API sets one whose values cannot be judged here, and
     /// answers what this host cannot read or no database can store.
     async fn revise(&self, policy: &Policy, call: Call) -> Result<Answer, Failed> {
+        changes_only_databases();
         let Some(governed) = self.governed.get(policy.key) else {
             return Ok(Answer::relayed());
         };

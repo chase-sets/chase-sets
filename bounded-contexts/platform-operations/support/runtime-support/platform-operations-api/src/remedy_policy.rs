@@ -426,7 +426,8 @@ mod tests {
 
     #[test]
     fn a_policy_is_written_down_as_javascript_has_read_it() {
-        assert_eq!(judged(&launch()), Ok(launch()));
+        let at_launch = judged(&launch()).map(|value| js::stringify(&value));
+        assert_eq!(at_launch, Ok(js::stringify(&launch())));
         let mut stored = launch();
         stored["note"] = json!(1);
         stored["eligibleReasonCodes"] = json!([" a ", 7, "a"]);

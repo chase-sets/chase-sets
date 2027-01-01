@@ -36,7 +36,7 @@ pub const POLICY: Definition = Definition {
 /// As an operator sets it at the policy console, which puts no version in force.
 pub const GOVERNED: Governed = Governed {
     key: KEY,
-    source: SOURCE,
+    source: NAME,
     decode: |value| {
         let fields = value.as_object().filter(|fields| fields.len() == 1);
         let version = fields.and_then(|fields| fields.get("approvedConsentVersion"));
