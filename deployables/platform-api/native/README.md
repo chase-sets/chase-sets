@@ -551,25 +551,44 @@ and `server/discover` are answered.
 changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
+`chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
+bootstrap Job runs it only where a setting asks for it, and no environment does. See
+[going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
+
 ## What every bootstrap makes sure of
 
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
 ends, with 1 when a step fails. Nothing runs it yet.
 
-1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no event
-   of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of force,
-   or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap leaves the policies out of
-   some environments. Commercial Terms' three schedules of an earlier release stay as they are: the TypeScript
-   bootstrap takes them out of force.
-2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
+1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
+   event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
+   force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
+   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
+   are: the TypeScript bootstrap takes them out of force.
+2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
+   What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
+   deprecated, and the run tells it with the line the
+   [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
+   Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
+   templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
+   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
+   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
+   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
+   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
+   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
+   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
+   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
+   sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
+   no worker needs them, it writes neither.
+4. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
    `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
    make; one without the other is a problem.
-3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
+5. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
 
-It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement and Public Presence, and changes
-nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-What the Catalog begins with, its integration profiles and the profiles of product measures, is still made by the
-TypeScript bootstrap alone.
+It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
+changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
+Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Before the TypeScript API goes
@@ -577,8 +596,8 @@ TypeScript bootstrap alone.
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. What the bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under `catalog-integration-bootstrap`): its
-   integration profiles and the profiles of product measures. A new environment has none without it.
+2. The fill of item measures (`fillItemProductMeasuresAtBootstrap`), as long as an environment can have items that
+   a release before the item rows wrote.
 
 ## Database access
 
