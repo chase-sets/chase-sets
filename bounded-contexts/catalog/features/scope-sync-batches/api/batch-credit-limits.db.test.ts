@@ -615,6 +615,34 @@ const periodUnknown =
       expect(await confirm(["op1"], 2)).not.toBe(cancelled);
     });
 
+    it("asks Scrydex for nothing that the operator did not confirm", async () => {
+      const batchId = await confirm(["op1"], 9);
+      await pool.query(
+        `UPDATE catalog_provider_scope_mappings AS mapping
+         SET set_id=other.set_id,set_name=other.set_name,disposition=other.disposition,disposition_reason=other.disposition_reason
+         FROM catalog_provider_scope_mappings AS other
+         WHERE mapping.scope_record_id='op1' AND other.scope_record_id='op1' AND other.mapping_id<>mapping.mapping_id`,
+      );
+      await turn();
+      expect(await imports()).toEqual([]);
+      expect((await standing(batchId)).op1).toEqual([
+        "failed",
+        "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.",
+      ]);
+    });
+
+    it("asks for no page once its batch is cancelled, also when the import itself was not", async () => {
+      const batchId = await confirm(["op1"], 9);
+      await turn();
+      await cancelRows(pool, batchId);
+      await services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "import", claimTtlMs: 30_000 });
+      expect(otherRequests).toEqual([]);
+      const { rows } = await pool.query<{ result: unknown }>(
+        "SELECT result FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import'",
+      );
+      expect(JSON.stringify(rows)).toContain("The batch of this import was cancelled.");
+    });
+
     it.each([true, false])(
       "holds the set while an import of a cancelled batch goes on (linked: %s)",
       async (linked) => {

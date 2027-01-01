@@ -26,9 +26,9 @@ mod paid;
 pub mod planned;
 mod requests;
 mod start;
-#[cfg(test)]
-pub(crate) use paid::ASKED_ALREADY;
 use paid::Purse;
+#[cfg(test)]
+pub(crate) use paid::{ASKED_ALREADY, NOT_CONFIRMED};
 use start::{Start, Started, at, start};
 
 const CATALOG: &str = "catalog";

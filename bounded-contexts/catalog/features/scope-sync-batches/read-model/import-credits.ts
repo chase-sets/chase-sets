@@ -6,8 +6,10 @@ import { lockCountHeadroom, type CountStore } from "./count-store";
 type BatchImport = Readonly<{ batchId: string; scopeRecordId: string; attempt?: number; syncRunId: string }>;
 
 const notImporting = "This batch no longer imports the set.";
+const notConfirmed = "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.";
 
 type PlannedUnit = Readonly<{ unitKey: string; estimate: { estimatedRequestCount: number | null } }>;
+type ConfirmedUnit = PlannedUnit & Readonly<{ selected?: boolean }>;
 
 /**
  * What the imports at Scrydex took or may take: those of batch `$1`, and those since `$2` that no other batch's limit
@@ -95,6 +97,9 @@ export function storeBatchImport<T>(
       [input.syncRunId, input.unit.unitKey],
     );
     if (asked.rows.length > 0) throw new Error("This run already asked Scrydex for the set. Retry the set.");
+    // The set is planned again when it starts. Other batches are kept off only what the operator confirmed here.
+    const confirmed = batch.confirmed.filter((unit) => unit.unitKey === input.unit.unitKey && unit.selected === true);
+    if (confirmed.length === 0) throw new Error(notConfirmed);
     const month = await counts.importCredits(tx);
     const { rows } = await tx.query<{ own: string; open: string; own_unknown: string; open_unknown: string }>(
       importsSql,
@@ -103,9 +108,7 @@ export function storeBatchImport<T>(
     const took = rows[0]!;
     const known = (requests: string, unknown: string) => (Number(unknown) === 0 ? Number(requests) : null);
     const open = known(took.open, took.open_unknown);
-    const planned = [input.unit, ...batch.confirmed.filter((unit) => unit.unitKey === input.unit.unitKey)].flatMap(
-      (unit) => unit.estimate.estimatedRequestCount ?? [],
-    );
+    const planned = [input.unit, ...confirmed].flatMap((unit) => unit.estimate.estimatedRequestCount ?? []);
     const refusal = batchImportRefusal({
       needs: planned.length > 0 ? Math.max(...planned) : null,
       limit: batch.limit,
@@ -128,13 +131,27 @@ export function storeBatchImport<T>(
 }
 
 /**
+ * Whether the batch that a run imports for was cancelled. Cancelling a batch cancels its imports too; this stops one
+ * that the cancel could not reach.
+ */
+export async function isBatchOfRunCancelled(db: PgQueryable, syncRunId: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS run
+     JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = run.payload->>'batchId'
+     WHERE run.job_id = $1 AND run.job_kind = 'catalog-sync-scope' AND batch.status = 'cancelled'`,
+    [syncRunId],
+  );
+  return rows.length > 0;
+}
+
+/**
  * A worker that stalled may come back after its set was cancelled and started again, or after another worker took its
  * claim over and linked a run. The set is then no longer its to import.
  */
 async function readBatch(db: PgQueryable, input: BatchImport) {
   const { rows } = await db.query<{
     scrydex_limit: string | null;
-    confirmed: readonly PlannedUnit[] | null;
+    confirmed: readonly ConfirmedUnit[] | null;
     is_importing: boolean;
   }>(
     `SELECT batch.budget->'creditedProviderRequestLimits'->>'scrydex' AS scrydex_limit,

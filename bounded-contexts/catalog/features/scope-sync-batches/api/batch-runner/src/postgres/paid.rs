@@ -266,6 +266,8 @@ const ASKED: &str = "SELECT 1 FROM catalog_source_observation_integration_durabl
      WHERE job_kind = 'import' AND payload->>'syncRunId' = $1 AND payload->'scope'->>'ingestionUnitKey' = $2
      LIMIT 1";
 pub(crate) const ASKED_ALREADY: &str = "This run already asked Scrydex for the set. Retry the set.";
+pub(crate) const NOT_CONFIRMED: &str =
+    "The set's sources changed after this batch was confirmed. Confirm a new batch to ask Scrydex.";
 
 /// Why `run` may not ask for an import of `unit`, as the scope is planned now, if so: `storeBatchImport`.
 /// This transaction has the ledger, and the scope with its batch, so they stand as they were read.
@@ -279,6 +281,13 @@ pub(super) async fn refusal(
     let key = unit["unitKey"].as_str().unwrap_or_default();
     if !handler.rows(ASKED, &[&run, &key]).await?.is_empty() {
         return Ok(Some(ASKED_ALREADY.into()));
+    }
+    // Other batches are kept off only what the operator confirmed here.
+    let confirmed = purse.confirmed.as_array().into_iter().flatten();
+    let is_confirmed = |one: &&Value| one["unitKey"] == unit["unitKey"] && one["selected"] == true;
+    let confirmed: Vec<_> = confirmed.filter(is_confirmed).collect();
+    if confirmed.is_empty() {
+        return Ok(Some(NOT_CONFIRMED.into()));
     }
     let slot = slot(&settings.environment);
     let credits = read_import_credits(&mut Books(handler), &slot, millis()).await;
@@ -296,10 +305,8 @@ pub(super) async fn refusal(
     let limit = purse.budget["creditedProviderRequestLimits"][PROVIDER].as_f64();
     let limit = limit.unwrap_or(0.0) as u64;
     let requests = |of: &Value| of["estimate"]["estimatedRequestCount"].as_u64();
-    let confirmed = purse.confirmed.as_array().into_iter().flatten();
-    let confirmed = confirmed.filter(|one| one["unitKey"] == unit["unitKey"]);
     let import = Import {
-        needs: requests(unit).max(confirmed.filter_map(requests).max()),
+        needs: requests(unit).max(confirmed.into_iter().filter_map(requests).max()),
         limit,
         asked: took(own, own_unknown)?,
         // The ledger holds the whole limit of the batch. Of that only what it asked for counts here.

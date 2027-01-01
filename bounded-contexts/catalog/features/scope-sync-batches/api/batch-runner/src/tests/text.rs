@@ -388,13 +388,13 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "export function storeBatchImport<T>(",
             "\n}\n",
-            0x5cfe_5668_445c_8b8f,
+            0xe90a_27b7_25b2_5dc8,
         ),
         (
             IMPORTS,
             "async function readBatch(",
             "\n}\n",
-            0x9d06_f13e_9056_5fa5,
+            0x2ffa_ab5d_997c_d708,
         ),
         (
             RUNS,
@@ -420,8 +420,9 @@ fn the_rules_are_the_incumbent_text() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_words_are_the_incumbents() {
-    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_FOUND};
+    use crate::postgres::{ASKED_ALREADY, CANCELLED, NOT_CONFIRMED, NOT_FOUND};
     assert!(IMPORTS.contains(&format!("throw new Error({ASKED_ALREADY:?})")));
+    assert!(IMPORTS.contains(&format!("const notConfirmed = {NOT_CONFIRMED:?};")));
     assert!(CONTRACTS.contains(&format!(
         "OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE = {CANCELLED:?};"
     )));
