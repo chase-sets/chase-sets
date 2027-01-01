@@ -150,11 +150,15 @@ they refuse.
    with the new one.
 2. An id whose payment was started answers with that payment, before the limits or the account are looked at. It has to
    be for the same account, amount, currency, card and quote, or it is 400 `funding_identity_conflict`.
-3. The amount counts against the limit of 30 days from the moment it is reserved. All of an account take turns for
-   that, so requests at once stay within the limit together. It no longer counts once it is sure that no payment came
-   of it.
+3. From the moment it is reserved the amount counts against the limit of 30 days, and against the most an account may
+   hold of added money, beside what its wallet has left of it. A new account has lower limits for one payment and for 30
+   days. All of an account take turns for the reservation, so requests at once stay within the limits together. It no
+   longer counts once it is sure that no payment came of it.
 4. Only the request that recorded first that it would asks Stripe to create the payment, under the key
-   `payments:wallet-funding:<id>:create`. When Stripe does not confirm it, the answer is 201 with the outcome
+   `payments:wallet-funding:<id>:create`. Before that it looks at the wallet once more, because money may have come back
+   to it. When the amount does not fit any more, the payment ends and Stripe is not asked. So it does, with 400
+   `funding_balance_unavailable`, when the wallet or the reservations cannot be read within five seconds, when the
+   reservation is gone, and when the request recorded more than a minute ago that it would ask. When Stripe does not confirm it, the answer is 201 with the outcome
    `reconciliation-required`, and the reconciliation finds out. Nothing here asks Stripe to create it again.
 5. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
    the account may still pay. When Stripe does not answer, the state is `unknown`.

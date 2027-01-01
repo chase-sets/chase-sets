@@ -25,7 +25,7 @@ use chase_sets_projection_runner::{
     time::{self, Parsed},
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 pub const PREPAID: &str = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
 pub const APPROVED: &str = "PRODUCTION_WALLET_FUNDING_APPROVED";
@@ -52,6 +52,11 @@ SELECT funding_id, requested_amount::text AS amount
 FROM payments_wallet_funding_creation_reservations
 WHERE account_id = $1
   AND NOT released";
+
+/// Nobody can say in time what the account holds.
+pub const UNAVAILABLE: &str = "funding_balance_unavailable";
+/// The longest a request waits to learn that (`BALANCE_DEADLINE_MS`).
+const LOOKS_FOR: Duration = Duration::from_secs(5);
 
 pub const INVALID: &str = "funding_limits_invalid";
 pub const NO_CURRENCY: &str = "funding_currency_not_allowed";
@@ -246,6 +251,22 @@ pub async fn held(settlement: &Pool, account: &str) -> Result<Held, Halt> {
     Ok(lots.map(|(id, left)| (id.to_owned(), left)).collect())
 }
 
+/// `lookAtBalance`: looks at what an account holds, for the payment `id` where there is one. A look that fails or takes
+/// too long is logged and refuses the request.
+pub async fn look<T>(
+    id: Option<&str>,
+    looked: impl Future<Output = Result<T, Halt>>,
+) -> Result<T, Halt> {
+    let why = match tokio::time::timeout(LOOKS_FOR, looked).await {
+        Ok(Ok(told)) => return Ok(told),
+        Ok(Err(Halt::Rule(rule))) => return Err(Halt::Rule(rule)),
+        Ok(Err(failed)) => Failed::from(failed).0,
+        Err(_) => "no answer in time".into(),
+    };
+    tracing::warn!(%why, funding_id = id, "What an account holds could not be read, so it cannot add funds now.");
+    Err(Halt::Rule(UNAVAILABLE))
+}
+
 /// What one more payment must fit under, with the wallet as it was when the request looked (`allowanceFor`).
 pub struct Allowance {
     /// A new account's own where those are lower.
@@ -277,7 +298,7 @@ impl Allowance {
         let Parsed::Ms(at) = time::parse(&now()) else {
             return Err(unread().into());
         };
-        let held = held(settlement, account).await?;
+        let held = look(None, held(settlement, account)).await?;
         Ok(Self::at(at, created, own, bounds, held))
     }
 
@@ -310,7 +331,7 @@ impl Allowance {
             return Ok(Err(Halt::Rule(NONE_LEFT)));
         }
         let room = room(db, account, &self.held, self.most_held, None).await?;
-        Ok(rule(cents <= room, NO_ROOM))
+        Ok(rule(room.is_some_and(|room| cents <= room), NO_ROOM))
     }
 
     /// `WalletFundingAvailability`, of an account with `left` in the window and `room` in its wallet.
@@ -361,24 +382,27 @@ async fn left(db: &mut Session, account: &str, bounds: &Bounds) -> Result<i64, D
 
 /// `walletFundingBalanceRoom`: how much more the account can add before it holds `most`, in cents. A payment that was
 /// started and not ended counts in full until the wallet lists it, and then as what is left of it. `held` has to be
-/// read before this is: a funding credited in between counts too much then, and never too little. `except` is the one
-/// that asks.
+/// read before this is: a funding credited in between counts too much then, and never too little. The payment `own`,
+/// which asks, is not counted but has to be there: without it there is no answer, because it has ended.
 pub async fn room(
     db: &mut Session,
     account: &str,
     held: &Held,
     most: i64,
-    except: Option<&str>,
-) -> Result<i64, DbError> {
+    own: Option<&str>,
+) -> Result<Option<i64>, DbError> {
     let mut counted: i64 = held.values().sum();
+    let mut is_there = own.is_none();
     for row in db.query(STARTED, &[(&account, Type::TEXT)]).await? {
         let id: String = column(&row, 0)?;
         let amount: String = column(&row, 1)?;
-        if !held.contains_key(&id) && except != Some(&*id) {
+        if own == Some(&*id) {
+            is_there = true;
+        } else if !held.contains_key(&id) {
             counted += money::stored(&amount)?;
         }
     }
-    Ok((most - counted).max(0))
+    Ok(is_there.then_some((most - counted).max(0)))
 }
 
 /// `GET /account/wallet-fundings/availability`
@@ -403,7 +427,7 @@ async fn available(sources: Sources<'_>, rules: &Rules, account: &str) -> Result
     let mut db = sources.payments.session().await?;
     let left = left(&mut db, account, &allowance.bounds).await?;
     let room = room(&mut db, account, &allowance.held, allowance.most_held, None).await?;
-    Ok(allowance.told(left, room)?)
+    Ok(allowance.told(left, room.ok_or_else(unread)?)?)
 }
 
 #[cfg(test)]

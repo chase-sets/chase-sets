@@ -10,7 +10,7 @@ use super::{
     listed, requested, whole,
 };
 use crate::{
-    availability::{self, Allowance, Created, Rules, Sources},
+    availability::{self, Allowance, Created, Rules, Sources, UNAVAILABLE},
     fees, methods,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed, money};
@@ -22,7 +22,10 @@ use chase_sets_payments_wallet_funding_outcome_runner::{
     asked::{NewRefund, Wrong},
     refund::{NO_AUTHORITY, Next, REFUSED_BY_AUTHORITY},
 };
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use chase_sets_settlement_fulfillment_source_runner::wallet::refund::Refund;
 use chase_sets_stripe::{
     Stripe,
@@ -32,7 +35,6 @@ use chase_sets_stripe::{
 };
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 const FAILED: &str = "funding_request_failed";
 const NOT_REFUNDED: &str = "refund_request_failed";
@@ -43,14 +45,13 @@ const NO_AMOUNT: &str = "validation_failed";
 const FUNDING: &str = "wfp";
 const REFUND: &str = "wfr";
 
-/// Nobody can say in time what the account holds, or whether another of its payments is counted right now.
-const UNAVAILABLE: &str = "funding_balance_unavailable";
 /// The longest one statement of a start, or its wait for the account's turn, may take.
 const LIMIT: &str =
     "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)";
 const MOST: &str = "5000ms";
-/// The longest a start waits for its second look at the wallet.
-const LOOKS_FOR: Duration = Duration::from_secs(5);
+/// How old a claim may be when Stripe is asked for its payment (`CLAIM_SEND_LIMIT_MS`). That is far less than the day
+/// after which one that Stripe knows nothing of is ended, so none is asked for that has ended.
+const FRESH: i64 = 60_000;
 /// Whoever creates payments of one account waits for its turn here, so that together they stay within its limit.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const RESERVED: &str = "\
@@ -87,6 +88,14 @@ fn slow(error: DbError) -> Halt {
         DbError::Refused(code) if code == "55P03" || code == "57014" => Halt::Rule(UNAVAILABLE),
         error => error.into(),
     }
+}
+
+fn is_fresh(claimed_at: &str, at: &str) -> bool {
+    let (Parsed::Ms(claimed_at), Parsed::Ms(at)) = (time::parse(claimed_at), time::parse(at))
+    else {
+        return false;
+    };
+    at - claimed_at <= FRESH
 }
 
 /// `Boolean(value)`
@@ -279,11 +288,14 @@ impl Till<'_> {
         let offer = offer.as_object().cloned().unwrap_or_default();
         books.record(|it| it.offer(offer.clone())).await?;
         self.reserve(id, &amount, cents, &allowance).await?;
-        let (claimed, is_new) = books.record(|it| it.claim_creation(&now())).await?;
+        let claimed_at = now();
+        let (claimed, is_new) = books.record(|it| it.claim_creation(&claimed_at)).await?;
         if !is_new {
             return self.started(id, claimed).await.told(id, None);
         }
-        if let Err(halt) = self.still_fits(id, cents, allowance.most_held).await {
+        // That it is fresh is seen last, with nothing waited for between this and Stripe.
+        let fits = self.still_fits(id, cents, allowance.most_held).await;
+        if let Err(halt) = fits.and_then(|()| rule(is_fresh(&claimed_at, &now()), UNAVAILABLE)) {
             // Only whoever claimed a creation asks Stripe for it. This one did and never will.
             books.record(|it| it.never_asked(&now())).await?;
             return Err(halt);
@@ -376,15 +388,16 @@ impl Till<'_> {
 
     /// `requireReservedFundingStillFits`: money may have come back to the wallet since the request first looked. Every
     /// start looks here after its own amount is counted, so of two that do not fit together the later look sees both.
-    /// No connection to Payments is held while the wallet is read.
+    /// One whose amount is not counted any more has ended. No connection to Payments is held while the wallet is read.
     async fn still_fits(&self, id: &str, cents: i64, most: i64) -> Result<(), Halt> {
         let account = self.account();
-        let held = availability::held(self.settlement, account);
-        let held = tokio::time::timeout(LOOKS_FOR, held).await;
-        let held = held.map_err(|_| Halt::Rule(UNAVAILABLE))??;
-        let mut db = self.payments.session().await?;
-        let room = availability::room(&mut db, account, &held, most, Some(id)).await?;
-        rule(cents <= room, availability::NO_ROOM)
+        let room = availability::look(Some(id), async {
+            let held = availability::held(self.settlement, account).await?;
+            let mut db = self.payments.session().await?;
+            let room = availability::room(&mut db, account, &held, most, Some(id)).await?;
+            room.ok_or(Halt::Rule(UNAVAILABLE))
+        });
+        rule(cents <= room.await?, availability::NO_ROOM)
     }
 
     /// Has Stripe create the payment. After any failure it may be there or not.
@@ -730,6 +743,18 @@ mod tests {
     use super::*;
 
     const ID: &str = "wfp_01H00000000000000000000001";
+
+    #[test]
+    fn a_claim_is_fresh_for_a_minute() {
+        let claimed_at = "2027-01-01T00:00:00.000Z";
+        for (at, is) in [
+            (claimed_at, true),
+            ("2027-01-01T00:01:00.000Z", true),
+            ("2027-01-01T00:01:00.001Z", false),
+        ] {
+            assert_eq!(is_fresh(claimed_at, at), is, "{at}");
+        }
+    }
 
     #[test]
     fn a_request_without_an_id_only_asks_for_a_quote() {

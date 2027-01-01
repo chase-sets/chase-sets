@@ -58,6 +58,7 @@ const ADJUSTMENT_QUERIES: &str = include_str!(
     "../../../../../../settlement/features/wallets/read-model/wallet-adjustment-queries.ts"
 );
 const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
+const FUNDING_HOLDINGS: &str = include_str!("../../../../wallet-funding/api/prepaid-holdings.ts");
 const FUNDING_ACCOUNTS: &str =
     include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
 const PREPAID_SETTING: &str =
@@ -1293,7 +1294,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  const currentLimits = async () =>",
             "\n  async function eligible(",
-            0x7029_d229_5523_250d,
+            0x7d80_53d6_d4cc_abcf,
         ),
         (
             FUNDING_RUNTIME,
@@ -1311,19 +1312,19 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_QUERIES,
             "const RESERVATION_TIMEOUT ",
             "export async function walletFundingRemainingAmount(",
-            0x75ab_65ff_5a1b_d3a9,
+            0xf4cf_00ec_46a0_9e8d,
         ),
         (
             FUNDING_QUERIES,
             "export async function walletFundingBalanceRoom(",
             "export async function walletFundingStartTimes(",
-            0xf29b_fb30_a9ed_3983,
+            0xf668_8d16_6f3b_4171,
         ),
         (
             FUNDING_QUERIES,
             "export async function reserveWalletFundingCreation(",
             "const RETURNED_MONEY_CHECK_DAYS ",
-            0x7c47_eefd_8258_e0b8,
+            0xe00a_2ac3_83bb_79d1,
         ),
         (
             SPEND_WAIT,
@@ -1473,7 +1474,19 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async create(",
             "\n    },\n",
-            0xc530_0234_d114_952c,
+            0x72b5_48c4_21ba_9c73,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "const CLAIM_SEND_LIMIT_MS ",
+            "\n",
+            0xee13_d77c_ac25_a43b,
+        ),
+        (
+            FUNDING_HOLDINGS,
+            "const BALANCE_DEADLINE_MS ",
+            "\n}\n",
+            0xa7d4_e289_a6fc_6565,
         ),
         (
             FUNDING_RUNTIME,
