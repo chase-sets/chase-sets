@@ -1218,6 +1218,14 @@ describe("committed existing offer links", () => {
     expect(await find([{ product: null, variation: sku, certificate: null }])).toMatchObject([
       { itemId: "raw", condition: "NEW_OTHER" },
     ]);
+    // One that names the step as eBay's category for cards of no game does is compared as the same step.
+    await db.query(
+      "UPDATE channels_channel_mappings SET target_key=$1 WHERE connection_id='connection-without-mappings'",
+      [JSON.stringify(["USED_VERY_GOOD", ["40001", "400011"]])],
+    );
+    expect(await find([{ product: null, variation: sku, certificate: null }])).toMatchObject([
+      { itemId: "raw", condition: JSON.stringify(["USED_VERY_GOOD", ["40001", "400015"]]) },
+    ]);
   });
   it("reserves listing census calls before a check starts and keeps the last results when the budget is spent", async () => {
     const db = f.db();

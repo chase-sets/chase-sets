@@ -95,6 +95,23 @@ export function ebayConditionKey({ condition, descriptors }: EbayCondition) {
   return stated.length ? JSON.stringify([condition, ...stated.sort()]) : condition;
 }
 
+// The same value for a condition a seller's mapping names. Text that is no such value stays as it is.
+export function ebayMappedConditionKey(target: string) {
+  if (!target.startsWith("[")) return target;
+  let stated: unknown;
+  try {
+    stated = JSON.parse(target);
+  } catch {
+    return target;
+  }
+  const [condition, ...descriptors] = stated as unknown[];
+  const isPair = (entry: unknown): entry is [string, string] =>
+    Array.isArray(entry) && entry.length === 2 && entry.every((part) => typeof part === "string");
+  return typeof condition === "string" && descriptors.length > 0 && descriptors.every(isPair)
+    ? ebayConditionKey({ condition, descriptors })
+    : target;
+}
+
 // The same value for a card listing that states only its descriptors, which eBay
 // allows with one condition each. Null when it states none.
 export function ebayCardConditionKey(descriptors: EbayCondition["descriptors"]) {

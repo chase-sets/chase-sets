@@ -244,7 +244,9 @@ describe("a card or sticker of no game", () => {
       },
       certificate: "12345678",
     });
-    expect(ready(sticker()).aspects).toEqual({ "Card Name": ["Pikachu"], "Card Number": ["25"] });
+    // Its number is optional, so nothing is taken from its name for one.
+    for (const name of ["Apollo 11", "Queen of Hearts Q"])
+      expect(ready(sticker({ itemTitle: text(name) })).aspects).toEqual({ "Card Name": [name] });
     expect(ready(sticker({}, [{ categoryId: categories.collectibleCards, gameName: null }])).categoryId).toBe("183050");
   });
 

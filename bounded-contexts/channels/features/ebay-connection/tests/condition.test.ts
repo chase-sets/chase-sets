@@ -5,6 +5,7 @@ import {
   ebayCertificate,
   ebayCondition,
   ebayConditionKey,
+  ebayMappedConditionKey,
   ebayOtherCardCondition,
   identifyingCertificate,
 } from "../domain/condition";
@@ -76,6 +77,22 @@ describe("the eBay condition a product is sold in", () => {
       [["40001", "400012"]],
       [["40001", "400013"]],
     ]);
+  });
+  it("compares a condition a seller's mapping names like any other, and leaves other text alone", () => {
+    const excellent = ebayConditionKey(ebayCondition(raw(condition.optionIds.excellent), false)!);
+    for (const step of ["400011", "400015"])
+      expect(ebayMappedConditionKey(JSON.stringify(["USED_VERY_GOOD", ["40001", step]]))).toBe(excellent);
+    for (const other of [
+      "NEW_OTHER",
+      "400011",
+      "[",
+      "[]",
+      "[1]",
+      '["NEW"]',
+      '["A",["40001"]]',
+      '["A",["40001",400011]]',
+    ])
+      expect(ebayMappedConditionKey(other)).toBe(other);
   });
   it("keeps the grader and grade of a card of no game, but for a grader eBay lists for games only", () => {
     const { psa, bgs, cgc, sgc, tag, ace } = gradingCompany.optionIds;

@@ -176,11 +176,14 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
         .filter(Boolean)
         .map((line) => `<p>${escapeHtml(line)}</p>`)
         .join(""),
-      aspects: {
-        ...(ofNoGame ? {} : { Game: games }),
-        "Card Name": [shorten([cardName!], maximumAspect)],
-        ...(cardNumber ? { "Card Number": [shorten([cardNumber], maximumAspect)] } : {}),
-      },
+      // A card of no game may have no number, or a name that ends in one, as "Apollo 11": its title doesn't say which.
+      aspects: ofNoGame
+        ? { "Card Name": [shorten([name], maximumAspect)] }
+        : {
+            Game: games,
+            "Card Name": [shorten([cardName!], maximumAspect)],
+            ...(cardNumber ? { "Card Number": [shorten([cardNumber], maximumAspect)] } : {}),
+          },
       condition,
       certificate: certificate && certificate.length <= maximumCertificate ? certificate : null,
       categoryId: ofNoGame ? otherCards : singleCards,
