@@ -137,11 +137,11 @@ pub async fn by_id(db: &mut Session, id: &str) -> Result<Option<Grant>, Failed> 
 }
 
 /// `resolveToken`: the grant an access token stands for now.
-pub async fn by_access(auth: &Pool, token: &str) -> Result<Option<Grant>, Failed> {
+pub async fn by_access(auth: &mut Session, token: &str) -> Result<Option<Grant>, Failed> {
     if !token.starts_with("cc_at_") {
         return Ok(None);
     }
-    let grant = one(&mut auth.session().await?, BY_ACCESS, &hashed(token)).await?;
+    let grant = one(auth, BY_ACCESS, &hashed(token)).await?;
     let now = now_ms()?;
     match grant {
         Some(grant) if grant.is_valid(now)? && grant.lasts("access_expires_at", now)? => {

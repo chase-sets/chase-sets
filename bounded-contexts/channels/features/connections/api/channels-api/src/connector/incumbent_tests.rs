@@ -1,7 +1,7 @@
 //! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
-use super::{AUDIT, AUTH, CONTEXT, grants, pairings};
+use super::{AUDIT, AUTH, CONTEXT, basis, grants, pairings, policy};
 use crate::incumbent_tests::{hash, part};
 use chase_sets_api_mounts::Access;
 use http::Method;
@@ -13,6 +13,16 @@ const AUDITS: &str = include_str!("../../../../../connector-feed/read-model/audi
 const LIVENESS: &str = include_str!("../../../../../connector-feed/read-model/liveness.ts");
 const HOLDS: &str = include_str!("../../../../../outbound-sync/api/staged-holds.ts");
 const IDENTITY: &str = include_str!("../../../../../connector-client/domain/identity.ts");
+const PACE_ROUTES: &str =
+    include_str!("../../../../../connector-feed/api/staged-import-dispatch-policy-routes.ts");
+const PACER: &str =
+    include_str!("../../../../../connector-feed/api/staged-import-dispatch-policy.ts");
+const PACES: &str =
+    include_str!("../../../../../connector-feed/domain/staged-import-dispatch-policy.ts");
+const BASES: &str = include_str!("../../../../../connector-feed/api/staged-live-basis.ts");
+const BASIS: &str = include_str!("../../../../../connector-feed/domain/staged-live-basis.ts");
+const UPLOADS: &str = include_str!("../../../../../tcgplayer-csv/read-model/queries.ts");
+const SELLERS: &str = include_str!("../../../../../tcgplayer-orders/read-model/seller-binding.ts");
 const INDEX: &str = include_str!("../../../../../../index.ts");
 const GRANTS: &str =
     include_str!("../../../../../../../auth/support/ucp-support/connector-oauth.ts");
@@ -176,6 +186,102 @@ fn the_typescript_is_the_one_this_follows() {
             whole,
             0xf89a_dea6_6147_2c7d,
         ),
+        (
+            FEED,
+            "async function verifyCredential(",
+            inner,
+            0xfd58_ec17_a9bc_bb97,
+        ),
+        (
+            FEED,
+            "async function withAuthority<T>(",
+            inner,
+            0xb0ce_2b65_47c2_3e00,
+        ),
+        (
+            FEED,
+            "async withGrantAuthority<T>(",
+            "\n    },\n",
+            0x96be_bae3_4a6b_0e3c,
+        ),
+        (
+            PACE_ROUTES,
+            "export function createStagedImportDispatchPolicyRoutes(",
+            whole,
+            0x6e3b_6b04_76c0_ec2a,
+        ),
+        (
+            PACER,
+            "export const stagedImportDispatchBases = [",
+            "\n",
+            0x6577_059f_16b4_79db,
+        ),
+        (
+            PACER,
+            "export function createStagedImportDispatchPolicyReader(",
+            whole,
+            0x0caf_92f3_2bbf_7356,
+        ),
+        (
+            PACER,
+            "export async function resolveStagedImportDispatchPolicy(",
+            whole,
+            0x70be_c2e2_3e39_5ff6,
+        ),
+        (
+            PACES,
+            "export function decodeStagedImportDispatchPolicy(",
+            whole,
+            0x27cf_67fb_6082_c48a,
+        ),
+        (
+            PACES,
+            "export function decodeStagedImportDispatchPolicyResponse(",
+            whole,
+            0xffb1_c223_4e8c_9f8f,
+        ),
+        (
+            BASES,
+            "export async function readStagedLiveBasis(",
+            whole,
+            0x5259_d063_3fe2_36b7,
+        ),
+        (
+            BASIS,
+            "export function stagedLeftoversOf(",
+            whole,
+            0xbb23_71f0_812c_64b7,
+        ),
+        (
+            BASIS,
+            "export function stagedLiveSnapshotFresh(",
+            whole,
+            0x769c_d555_eedf_0825,
+        ),
+        (
+            BASIS,
+            "export function resolveStagedLiveBasis(",
+            whole,
+            0xe694_52c7_d7e3_d137,
+        ),
+        (
+            BASIS,
+            "export function decodeStagedLiveBasis(",
+            whole,
+            0x83a7_bdbe_4cc4_aa0a,
+        ),
+        (
+            UPLOADS,
+            "export async function readStagedUploads(",
+            whole,
+            0x7b83_296e_2d9c_af07,
+        ),
+        (
+            SELLERS,
+            "export async function readTcgplayerSellerBinding(",
+            whole,
+            0x2b6f_aecb_b808_6a3e,
+        ),
     ];
     for (source, from, to, pin) in pins {
         let found = hash(&part(source, from, to));
@@ -201,6 +307,15 @@ fn a_statement_is_the_typescript_ones() {
         (pairings::PAIR, FEED),
         (pairings::RETRY, HOLDS),
         (pairings::REMEMBER, HOLDS),
+        (policy::LOCK, PACER),
+        (policy::LAST, PACER),
+        (policy::HOLDS, PACER),
+        (policy::MEMBERS, PACER),
+        (policy::SELLER, SELLERS),
+        (basis::EXPORT, BASES),
+        (basis::LIVE, BASES),
+        (basis::MOVED, BASES),
+        (basis::UPLOADED, UPLOADS),
     ];
     for (statement, source) in statements {
         let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
@@ -239,6 +354,50 @@ fn an_extension_is_sent_back_where_the_typescript_sends_it() {
         .step_by(2)
         .map(|operation| format!("channel-connector:{operation}"));
     assert_eq!(scopes.collect::<Vec<_>>().join(" "), grants::SCOPES);
+}
+
+/// What an extension waits, and what it has room for.
+#[test]
+fn a_bound_is_the_typescript_ones() {
+    let seconds = |ms: i64| (ms / 1000).to_string();
+    for (source, name, is) in [
+        (
+            PACES,
+            "stagedImportDispatchPolicyKey",
+            format!("\"{}\"", policy::PACE.key),
+        ),
+        (
+            PACES,
+            "stagedImportDispatchApplicability",
+            format!("\"{}\"", policy::APPLIES),
+        ),
+        (PACES, "stagedImportMaxBatchRows", policy::MOST.to_string()),
+        (
+            BASIS,
+            "stagedLiveBasisMaxAgeSeconds",
+            seconds(basis::OLDEST_MS),
+        ),
+        (
+            BASIS,
+            "stagedLiveBasisFutureSkewSeconds",
+            seconds(basis::AHEAD_MS),
+        ),
+        (BASIS, "maxReferenceColumns", basis::COLUMNS.to_string()),
+        (
+            BASIS,
+            "stagedLiveBasisMaxEncodedBytes",
+            basis::LARGEST.to_string(),
+        ),
+        (
+            BASIS,
+            "stagedLeftoverMaxUploads",
+            basis::UPLOADS.to_string(),
+        ),
+    ] {
+        let said = part(source, &format!("const {name} = "), ";\n");
+        let (_, said) = said.split_once(" = ").unwrap();
+        assert_eq!(said.replace('_', ""), is, "{name}");
+    }
 }
 
 /// Every request is noted, so none is refused before its handler.

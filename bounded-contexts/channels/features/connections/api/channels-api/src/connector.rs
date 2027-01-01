@@ -5,10 +5,12 @@
 //! Every answer is one the extension knows. It deletes its access when it reads that this is no good, so only a
 //! token that lets nobody in is told so, and a database that does not answer is `unavailable`.
 
+mod basis;
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
 mod pairings;
+mod policy;
 mod said;
 
 use crate::{
@@ -41,6 +43,7 @@ const REGISTER: &str = "/channel-connector/oauth/register";
 const AUTHORIZE: &str = "/channel-connector/oauth/authorize";
 const TOKEN: &str = "/channel-connector/oauth/token";
 const REVOKE: &str = "/channel-connector/oauth/revoke";
+const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
 /// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
 /// renewed, so one is waited for nearly as long.
@@ -83,6 +86,7 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, AUTHORIZE, Access::Optional, Waits::None),
             rule(Method::POST, TOKEN, Access::Open, Waits::None),
             rule(Method::POST, REVOKE, Access::Open, Waits::None),
+            rule(Method::GET, PACE, Access::Open, Waits::None),
         ],
         // It is refused, which no handler of a `GET` can tell from one.
         relayed: &[Relayed {
@@ -182,7 +186,7 @@ impl From<Unresolved> for Refusal {
 }
 
 /// Commits what was done, or rolls back what was not.
-async fn finish<T>(mut db: Session, done: Result<T, Refusal>) -> Result<T, Refusal> {
+async fn finish<T, E: From<DbError>>(mut db: Session, done: Result<T, E>) -> Result<T, E> {
     match done {
         Ok(done) => {
             db.commit().await?;
@@ -268,6 +272,14 @@ impl Connector {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let mut identity = Identity::default();
+        if rule.path == PACE {
+            let authorization = call.header("authorization");
+            let (answer, reason) = self
+                .pace(authorization.as_deref(), call.query.raw(), &mut identity)
+                .await;
+            let noted = self.note(noted(rule), &identity, reason).await;
+            return Ok(noted.map_or_else(|_| policy::unavailable().0, |()| answer));
+        }
         let acting = acting.as_ref();
         let told = match rule.path {
             AUTHORIZE => {
@@ -408,6 +420,7 @@ fn noted(rule: &Rule) -> &'static str {
         REGISTER => "register",
         AUTHORIZE => "authorize",
         TOKEN => "token",
+        PACE => "tcgplayer-staged-import-dispatch-policy",
         _ => "revoke",
     }
 }

@@ -3,7 +3,7 @@
 
 mod attempt;
 mod bind;
-mod compose;
+pub mod compose;
 mod composition;
 mod download;
 mod end;

@@ -61,7 +61,7 @@ const CUTOVER: &str = "SELECT status FROM inventory_switch_cutover_baselines WHE
 const WAITING: &str = "SELECT count(*) AS waiting FROM (SELECT 1 FROM channel_outbound_operations \
     WHERE connection_id=$1 AND status='pending' LIMIT $2::bigint) AS waiting";
 /// The documents in force at a time, whose bounds are as exact as a JavaScript date.
-const POLICIES: &str = "SELECT DISTINCT ON (policy_key) policy_key,value,document_id,effective_from,effective_until \
+pub const POLICIES: &str = "SELECT DISTINCT ON (policy_key) policy_key,value,document_id,effective_from,effective_until \
     FROM platform_policy_documents WHERE policy_key=ANY($1::text[]) AND status='active' \
     AND isfinite(effective_from) AND date_trunc('milliseconds',effective_from)<=$2::timestamptz \
     AND (effective_until IS NULL OR isfinite(effective_until) \
@@ -69,12 +69,12 @@ const POLICIES: &str = "SELECT DISTINCT ON (policy_key) policy_key,value,documen
     ORDER BY policy_key,effective_from DESC,updated_at DESC,document_id DESC";
 
 /// A policy whose value is one whole number.
-struct Dial {
-    key: &'static str,
-    name: &'static str,
-    launch: i64,
-    least: i64,
-    most: i64,
+pub struct Dial {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub launch: i64,
+    pub least: i64,
+    pub most: i64,
 }
 
 /// `tcgplayerManualClaimLeasePolicy`
@@ -86,7 +86,7 @@ const LEASE: Dial = Dial {
     most: 7_200_000,
 };
 /// `tcgplayerStagedImportPolicy`
-const BATCH: Dial = Dial {
+pub const BATCH: Dial = Dial {
     key: "channels.tcgplayer-staged-import",
     name: "maxRowsPerBatch",
     launch: 500,
@@ -96,7 +96,7 @@ const BATCH: Dial = Dial {
 
 impl Dial {
     /// What it is with these documents in force, and the one that says so.
-    fn read<'r>(&self, found: &'r [Row]) -> Result<(i64, Option<&'r Row>), Failed> {
+    pub fn read<'r>(&self, found: &'r [Row]) -> Result<(i64, Option<&'r Row>), Failed> {
         let is_this = |row: &&Row| row.get("policy_key").is_some_and(|key| key == self.key);
         let Some(row) = found.iter().find(is_this) else {
             return Ok((self.launch, None));
@@ -105,7 +105,7 @@ impl Dial {
         let value = value.filter(|value| value.len() == 1);
         let number = value.and_then(|value| safe(value.get(self.name)?.as_f64()?));
         let number = number.filter(|number| (self.least..=self.most).contains(number));
-        let unread = || Failed("a policy of syncs by hand cannot be read".into());
+        let unread = || Failed("a policy of syncs cannot be read".into());
         Ok((number.ok_or_else(unread)?, Some(row)))
     }
 }

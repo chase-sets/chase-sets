@@ -193,9 +193,9 @@ impl DerefMut for Beside<'_> {
 }
 
 /// A connection nobody else changes before the transaction ends (`transact`).
-struct Held {
-    db: Session,
-    standing: connections::Standing,
+pub struct Held {
+    pub db: Session,
+    pub standing: connections::Standing,
 }
 
 impl Connector {
@@ -206,7 +206,7 @@ impl Connector {
         Ok(Beside::Own(Box::new(self.auth.session().await?)))
     }
 
-    async fn hold(&self, which: Which<'_>) -> Result<Held, Refusal> {
+    pub async fn hold(&self, which: Which<'_>) -> Result<Held, Refusal> {
         plain(which.account)?;
         plain(which.id)?;
         let mut db = self.db.session().await?;
@@ -283,6 +283,31 @@ impl Connector {
         let of = grant.binding()?;
         let mut auth = self.beside(&mut held.db).await?;
         Ok(Some(is_member(&mut auth, of.user, of.account).await?))
+    }
+
+    /// `withAuthority` for work of an extension, whose token stood for this grant before the connection was held. It
+    /// has to do so still, as the one of the last pairing, and who paired it has to be of the account.
+    pub async fn let_in(
+        &self,
+        held: &mut Held,
+        which: Which<'_>,
+        (token, grant): (&str, &Grant),
+        identity: &mut Identity,
+    ) -> Result<(), Refusal> {
+        let current = {
+            let mut auth = self.beside(&mut held.db).await?;
+            grants::by_access(&mut auth, token).await?
+        };
+        let live = self.live(held, which).await?;
+        let (current, live) = current.zip(live).ok_or(Refusal::InvalidCredential)?;
+        let (of, before) = (live.binding()?, grant.binding()?);
+        if current.id()? != live.id()? || of.pairing != before.pairing {
+            return Err(Refusal::InvalidCredential);
+        }
+        identity.is(which.id, Some(of.pairing));
+        let mut auth = self.beside(&mut held.db).await?;
+        let is_one = is_member(&mut auth, of.user, of.account).await?;
+        is_one.then_some(()).ok_or(Refusal::NotAllowed)
     }
 
     /// `sellerAllowed`. Who asks acts for this account and may change its connections.
@@ -572,7 +597,7 @@ impl Connector {
 
     /// `revoke`: an extension gives its access up. Only a token that lets nobody in is told to be none.
     pub async fn revoke(&self, token: &str, identity: &mut Identity) -> Result<(), Refusal> {
-        let grant = grants::by_access(&self.auth, token).await?;
+        let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
         let of = grant.binding()?;
         let which = Which {
