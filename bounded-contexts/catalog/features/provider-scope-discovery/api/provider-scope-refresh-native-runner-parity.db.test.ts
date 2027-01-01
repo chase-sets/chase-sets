@@ -855,6 +855,40 @@ it.skipIf(!config)(
         providers.says(revised);
         await due("ygoprodeck");
         await both("c-renamed");
+        // A set code alone is certain only where one set of the provider has it and has every word of our name.
+        for (const [id, name, code] of [
+          ["gold", "Gold Rares", "GLD"],
+          ["battles", "Battles of Legend", "BOL"],
+          ["tin", "Tin", "TIN"],
+        ])
+          await onBoth(
+            `INSERT INTO catalog_scope_records (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,
+              reference_record_key,name,lifecycle_status,official_set_code,language_editions)
+              VALUES ($1,'yugioh','set','set',$1,'key_'||$1,$2,'active',$3,'[]')`,
+            [id, name, code],
+          );
+        const coded = (...sets: readonly (readonly [name: string, code: string])[]): World => ({
+          ...revised,
+          [lists.ygoprodeck]: {
+            body: JSON.stringify(sets.map(([set_name, set_code]) => ({ set_name, set_code, num_of_cards: 9 }))),
+          },
+        });
+        // The two with one code are not stored in one batch.
+        const first = [
+          ["Premium Gold", "GLD"],
+          ["Battle of Legends: Part One", "BOL"],
+          ["Tin 2004", "TIN"],
+          ...Array.from({ length: 30 }, (_, n) => [`Filler ${n}`, `FIL${n}`] as const),
+          ["Tin 2005", "tin"],
+        ] as const;
+        providers.says(coded(...first));
+        await due("ygoprodeck");
+        await both("c-codes");
+        // Only the new one is matched, beside one that did not change.
+        providers.says(coded(...first, ["Premium Gold Rare", "GLD"]));
+        await due("ygoprodeck");
+        await both("c-codes-again");
+        providers.says(revised);
         console.info("c: decisions and changes");
 
         // Everything a provider may answer but its list. The options stored earlier are not taken for a new list.

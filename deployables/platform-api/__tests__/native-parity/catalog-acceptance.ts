@@ -378,28 +378,41 @@ export async function repointed(bench: Bench) {
     },
   });
   const from = "proposed-scope-called";
-  const about = { scopeRecordId: from, coordinates: { setId: "called", setName: "Called" } };
-  await call("in a profile", { ...about, providerKey: "scryfall", unitKey: cards, confidence: "exact" });
-  await call("in a profile, accepted", { ...about, providerKey: "mtgjson", unitKey: prices, autoAccept: true });
-  await call("in the evidence", { ...about, providerKey: "told", unitKey: "evidence" });
+  const coordinates = { setId: "called", setName: "Called" };
+  // An operator can't name one that is only proposed, so these are a provider's.
+  const calls = async (providerKey: string, unitKey: string, more: JsonObject = {}, isAccepted = false) => {
+    const its = mappingId(from, providerKey, unitKey);
+    await told(bench, `catalog.provider-scope-mapping-${its}`, [
+      [
+        "catalog.provider-scope-mapping.proposed",
+        observed(from, unitKey, { mappingId: its, providerKey, coordinates, ...more }),
+      ],
+      ...(isAccepted ? [accepted] : []),
+    ]);
+  };
+  await change("a provider's name: one that is only proposed", 400, ["POST", "/provider-scope-mappings/propose"], {
+    scopeRecordId: from,
+    providerKey: "scryfall",
+    unitKey: cards,
+    coordinates,
+    autoAccept: true,
+  });
+  await calls("scryfall", cards, { confidence: "exact" });
+  await calls("mtgjson", prices, {}, true);
+  await calls("told", "evidence");
   for (const unitKey of ["rejected", "revoked", "kept", "kept and decided", "ours", "ours, but over", "several"])
-    await call(unitKey, { ...about, providerKey: "Zz", unitKey, autoAccept: unitKey === "revoked" });
+    await calls("zz", unitKey, {}, unitKey === "revoked");
   await decide("reject", mappingId(from, "zz", "rejected"));
   await decide("revoke", mappingId(from, "zz", "revoked"));
-  await call("one the set has", { ...about, scopeRecordId: target, providerKey: "zz", unitKey: "kept" });
+  await call("one the set has", { coordinates, scopeRecordId: target, providerKey: "zz", unitKey: "kept" });
   await call("one the set has and that is accepted", {
-    ...about,
+    coordinates,
     scopeRecordId: target,
     providerKey: "zz",
     unitKey: "kept and decided",
     autoAccept: true,
   });
-  await call("a price guide's, written with blanks", {
-    ...about,
-    providerKey: "tcgplayer",
-    unitKey: "names",
-    coordinates: { setName: " Called " },
-  });
+  await calls("tcgplayer", "names", { coordinates: { setName: "Called" } });
 
   const proposed = (scopeRecordId: string, unitKey: string, more: JsonObject) =>
     told(bench, `catalog.provider-scope-mapping-${mappingId(scopeRecordId, "zz", unitKey)}`, [
@@ -416,12 +429,12 @@ export async function repointed(bench: Bench) {
     await proposed(from, "several", { coordinates: { setId }, evidence: { label, of: setId } });
   await bench.sync();
   // Not shown when it is accepted.
-  await call("in the evidence, not shown", { ...about, providerKey: "\u00c5", unitKey: "no name" });
+  await calls("\u00e5", "no name");
 
   await accept("what providers call it", 200, proposalId, onto(target));
   await compare.same("what providers call sets", 200, at("/provider-scope-mappings/inbox?limit=1000", admin));
   await accept("what providers call it, again", 200, proposalId, onto(target), { door: "back" });
-  await call("it has a name again", { ...about, providerKey: "late", unitKey: "late" });
+  await calls("late", "late");
   await accept("what providers call it since", 200, proposalId, onto(target), { door: "back" });
   await bench.sync();
   await accept("what providers call it since, once it is shown", 200, proposalId, onto(target));
@@ -431,6 +444,11 @@ export async function repointed(bench: Bench) {
   await bench.sync();
   await compare.same("what providers call sets, after it all", 200, at("/provider-scope-mappings/inbox", admin));
 }
+
+const accepted: readonly [string, JsonObject] = [
+  "catalog.provider-scope-mapping.accepted",
+  { reviewStatus: "accepted", actor: "system", reason: null, policyVersion: "provider-scope-mapping-v1" },
+];
 
 export const observed = (scopeRecordId: string, unitKey: string, more: JsonObject): JsonObject => ({
   mappingId: mappingId(scopeRecordId, "zz", unitKey),
@@ -479,15 +497,10 @@ export async function overtaken(bench: Bench) {
 
   const called = await propose(bench, "overtaken");
   const from = "proposed-scope-overtaken";
-  await changing(bench)("a name to overtake", 201, ["POST", "/provider-scope-mappings/propose"], {
-    scopeRecordId: from,
-    providerKey: "zz",
-    unitKey: "cards",
-    coordinates: { setId: "called" },
-  });
+  const streamId = `catalog.provider-scope-mapping-${mappingId(from, "zz", "cards")}`;
+  await told(bench, streamId, [["catalog.provider-scope-mapping.proposed", observed(from, "cards", {})]]);
   await bench.sync();
   // The first look at it is too old by the time it is retired. The second finds what the first did.
-  const streamId = `catalog.provider-scope-mapping-${mappingId(from, "zz", "cards")}`;
   await inTurn(
     bench,
     "a name that is accepted meanwhile",
