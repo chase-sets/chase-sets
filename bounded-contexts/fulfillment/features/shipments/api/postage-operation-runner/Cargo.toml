@@ -28,7 +28,3 @@ tokio = { version = "1", features = ["time"], optional = true }
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 url = "2"
-
-[[example]]
-name = "fulfillment_postage_operation_runner_parity"
-required-features = ["native-postgres"]

@@ -104,6 +104,8 @@ const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
 const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
 const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
 const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const LABELS: &str =
+    include_str!("../../../../wallets/integrations/fulfillment-source/label-postage-policy.ts");
 const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
@@ -685,7 +687,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             PAYOUT_LIFECYCLE,
             "    async previewPayoutRequest(",
-            "\n    async requestPayout(",
+            "\n    async markPayoutInTransit(",
             0x7df8_d42b_0785_940e,
         ),
         (
@@ -698,31 +700,31 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
             "\nfunction payoutReadinessIsStale(",
-            0xb121_6e1c_448c_1336,
+            0xd708_3706_8cbf_9271,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "  async function replayReservedPayout(",
+            "  async function loadStoredPayout(",
             "\n  }\n",
-            0x9dff_2128_24c3_a8f1,
+            0x1a81_b102_62e2_2ef3,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  async function commitPayoutRequest(",
             "\n  }\n",
-            0xde66_ad2a_a5b0_542e,
+            0x1e82_7824_ecf3_737a,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "    async requestPayout(",
-            "\n    async markPayoutInTransit(",
-            0xb3e1_43c3_3439_e8ce,
+            "  async function makePayout(",
+            "\n  }\n",
+            0x74f2_e870_661f_b8bf,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  const requestPayout: PayoutServices[",
             "\n  };\n",
-            0xf49a_1c33_edc6_23a5,
+            0x4cfb_83e9_bad7_bf28,
         ),
         (
             PAYOUT_COMMIT,
@@ -740,7 +742,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "  async function settleUnansweredAppend(",
             "\n  }\n",
-            0x102d_d402_762e_11c6,
+            0x6fbb_a289_46e5_2cc3,
         ),
         (
             PAYOUT_ROUTES,
@@ -1625,6 +1627,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    enqueue: async (input) => {",
             "\n    },\n",
             0x98e5_1529_830d_8456,
+        ),
+        (
+            LABELS,
+            "export async function activateMarketplaceLabelPostage(",
+            "\n}\n",
+            0x15bc_fae3_2ea0_b01b,
         ),
     ];
     let changed: Vec<String> = pins
