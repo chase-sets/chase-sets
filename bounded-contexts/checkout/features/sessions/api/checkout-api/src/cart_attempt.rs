@@ -242,7 +242,7 @@ fn torn(commands: &[Command], told: &[Outcome]) -> Option<HashMap<usize, Refused
         Command::Count { line, .. } | Command::Choose { line, .. } => {
             Some((index, line.as_str(), done.as_ref().err()))
         }
-        Command::Add(_) | Command::Remove { .. } => None,
+        Command::Add(_) | Command::Remove { .. } | Command::CheckOut => None,
     });
     let changes: Vec<_> = changes.collect();
     let mut first = HashMap::new();
@@ -759,7 +759,7 @@ mod tests {
                 .into_iter()
                 .map(|(command, why)| {
                     let done = Done {
-                        line: String::new(),
+                        line: None,
                         status: "",
                         cart: None,
                     };
