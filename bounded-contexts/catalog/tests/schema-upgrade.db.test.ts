@@ -860,6 +860,26 @@ describeDb("catalog schema upgrades", () => {
       INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id) VALUES ('prd_old', 'itm_old');`);
     await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
 
+    // While a session reads the table, the drop waits no longer than the bootstrap's own limit. A limit of five
+    // seconds would outlast the retry budget in the first attempt.
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT 1 FROM catalog_resolved_product_measures");
+      await expect(
+        bootstrapContextDatabase(catalogModule, pool, {
+          lockTimeoutMs: 100,
+          lockTimeoutRetryBudgetMs: 4_500,
+          lockTimeoutRetryBaseDelayMs: 1,
+          lockTimeoutRetryJitterMs: 0,
+        }),
+      ).rejects.toThrow(/lock_timeout for (?:[2-9]|\d{2,}) attempts/);
+      expect(await relations()).toContain("catalog_resolved_product_measures");
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+
     await bootstrapContextDatabase(catalogModule, pool);
     expect(await relations()).toEqual(freshRelations);
     expect(await constraints()).toEqual(freshConstraints);
