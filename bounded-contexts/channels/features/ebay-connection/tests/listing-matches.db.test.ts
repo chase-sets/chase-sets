@@ -805,7 +805,8 @@ describe("committed existing offer links", () => {
     expect(await finishListingCheck(db, jobs)).toBeGreaterThan(0);
     expect(moves()).toBe(1);
     expect(await jobs.listingMatches(target)).toMatchObject({
-      adoption: { moved: 0, refused: [], left: [{ title: "Seller Hub Dragonite" }], unclear: [] },
+      adoption: { moved: 0, refused: [], left: [], unclear: [{ title: "Seller Hub Dragonite" }] },
+      legacy: { adoptable: 0, rows: [{ blocker: "move-open" }] },
     });
 
     // eBay has the item but answers that it has no offer: the check completes and the copy stays held.
@@ -865,7 +866,7 @@ describe("committed existing offer links", () => {
         return reference;
       };
       const post = vi.fn<EbayPost>(async (url, _token, body) => {
-        if (url === listingSearchUrl(grant())) return censusPage(ids.filter((id) => !gone.has(id)).map(searched));
+        if (url === listingSearchUrl(grant())) return censusPage(ids.filter((id) => !(moved.has(id) && gone.has(id))).map(searched));
         const listings = (body as { requests: { listingId: string }[] }).requests.map(({ listingId }) => listingId);
         requests.push(listings);
         return ebay.answer(requests.length, listings);
