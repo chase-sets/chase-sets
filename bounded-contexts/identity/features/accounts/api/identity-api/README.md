@@ -1,9 +1,9 @@
 # Identity API
 
-Twenty reads: what a caller is shown as, how they want pages shown, what they agreed to, their account, its
+Twenty-one reads: what a caller is shown as, how they want pages shown, what they agreed to, their account, its
 shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the keys
 programs sign in with, who has access to what, how many founder numbers are taken, whether a caller agreed to
-the terms of service, and whether an account may do something beyond its role. Beside them sixteen changes, and
+the terms of service, which texts they have to agree to now, and whether an account may do something beyond its role. Beside them sixteen changes, and
 what came of each: a person's own name, the names of an account, an address it adds or changes, the one it
 usually has things sent to, one it gives up, an invitation that is made, sent again or cancelled, a member's
 role, a membership that is revoked or reinstated, a consent that is taken back, and a key a program signs in with
@@ -37,6 +37,7 @@ tables and write the same events and receipts, so requests may be split between 
 | `GET /api/identity/access-hub/users/{userId}/account` | `hub.rs` |
 | `GET /api/public/identity/founders-cohort` | `cohort.rs` |
 | `GET /api/identity/consents/terms-of-service` | `activation.rs` |
+| `GET /api/identity/consents/agreements` | `agreements.rs` |
 | `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}` | `capabilities.rs` |
 | `PUT /api/identity/users/{id}` | `changes.rs`, and without `Idempotency-Key` `user_commands.rs` |
 | `PUT /api/identity/accounts/{id}` | `changes.rs`, and without one `account_commands.rs` |
@@ -73,6 +74,7 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/invitations/{id}/decline` | `invitations.rs` |
 | `PUT /api/identity/preferences` | `preference_changes.rs` |
 | `POST /api/identity/consents/terms-of-service/accept` | `activation.rs` |
+| `POST /api/identity/consents/agreements/accept` | `agreements.rs` |
 | `POST /api/identity/admin/consents/{policyKey}/activate` | `activation.rs` |
 | `POST /api/identity/admin/consents/{policyKey}/deactivate` | `activation.rs` |
 | `POST /api/identity/account-capabilities/grant` | `capabilities.rs` |
@@ -428,18 +430,42 @@ nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters
 A consent text is put in force by whoever has `platform-policy.manage` and signed in no more than 15 minutes ago.
 The four texts are the terms of service, the privacy policy, the seller agreement and the payments terms.
 
-1. No text is published yet that somebody can agree to. So `activate` is 409 `publication_not_activatable` for every
-   request that is whole, agreeing to the terms of service is 409 `terms_of_service_not_active`, and
-   `GET /consents/terms-of-service` names no version that is required. A test fails when one of the four can be agreed
-   to: both changes have to be written here first.
+1. What is published of each text is in `agreements.rs` of the policy documents: its version, its fingerprint, whether
+   somebody can agree to it, and from when on. `activate` is 409 `publication_not_activatable` where nobody can, then
+   `publication_not_yet_effective` before that time, and then `publication_version_mismatch` or
+   `publication_fingerprint_mismatch` for a request that names another one. Nothing else here asks for that time.
+   What is put in force is the version of the policy document that the request names. The same version again stores
+   nothing and is told the same.
 2. `deactivate` takes a text out of force with an event at the version it decided on, and tells the whole of its
    authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
    changed meanwhile `activation_concurrency_conflict`.
-3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
+3. Neither a guest nor the system agrees to anything. That is 403 `consent_shared_principal_forbidden` for the terms of
+   service, and 403 `agreement_forbidden` at `/consents/agreements/accept`.
 4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
    `history_too_long`. Nothing is stored then.
 5. At the policy console an operator sets `identity.terms-of-service-active-version`, which names a version and puts
    no text in force. `POLICIES` has the rule for it.
+
+## Agreeing to a text
+
+Somebody has to agree to a text once its published version is in force, and not before. Until then
+`GET /consents/agreements` leaves it out and `GET /consents/terms-of-service` names no version.
+
+1. A person agrees to the terms of service and the privacy policy for themselves. Whoever has `accounts.manage` agrees to
+   the seller agreement and the payments terms for their account. An agent and a guest get 403 `agreement_forbidden`.
+2. `POST /consents/agreements/accept` names the text, the version, the fingerprint and the `revision` that were shown, and
+   says `accepted`: `true`. Without the text or that word it is 400 `agreement_required`. Where one of the others is not
+   what is in force now it is 409 `agreement_changed`. `revision` is the id the consent gets. It is made of whom it is for,
+   the text and what they agreed to last, so a page that is sent twice is stored once.
+3. It is 201 when it is stored and 200 when it was before. The consent is stored only while the text is still in force in
+   that version, in one transaction. That is tried twice.
+4. What a person agreed to counts for the terms of service only in the account they did it in. `otherAccount` says that
+   they did it in another one.
+5. Where a version is in force that is not the published one, or the history of a text cannot be read, nobody can say
+   what is asked for: 503 `agreements_unavailable`, for all of them.
+6. `POST /consents/terms-of-service/accept` is for that one text. It is 409 `terms_of_service_not_active` where none is in
+   force, and 409 `agreement_changed` unless the version and the fingerprint are those that were shown. It answers as the
+   read does.
 
 ## What an account may do beyond its role
 
@@ -532,11 +558,15 @@ Auth keeps of it.
 9. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
    look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.
-10. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
-   page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
+10. Whoever registers agrees to the terms of service and the privacy policy, each once it is in force. The consents are
+   stored with the person, in the same transaction, and only while the same versions are in force as when they were
+   asked for. A claim keeps what was agreed to, so that what is missing can be made up for. Where something has to be
+   agreed to and was not, it is `registration_consent_affirmation_required`. Another list than the one that is asked for
+   now is `registration_consent_superseded`. Whoever registers by a page sends the list back that
+   `registration_consent.rs` signed for it, an empty one too: with HMAC-SHA256, by the key of the
    setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
    API makes it. Auth's routes hand both over. It is compared with every key we have,
-   in the same time. A list that names a policy all the same registers nobody.
+   in the same time.
 11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
 12. What somebody is reached by, whether it was confirmed and when, and whether they proved any of it themselves, is

@@ -204,7 +204,7 @@ fn asking<'a>(
 }
 
 /// `GET /consents/agreements`
-pub async fn all(db: &Pool, call: &Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
+pub async fn all(db: &Pool, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
     let Some((caller, acting)) = asking(call.caller.as_ref(), acting)? else {
         return Ok(uncached(signed_out()));
     };

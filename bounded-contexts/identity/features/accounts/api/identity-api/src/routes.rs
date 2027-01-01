@@ -347,7 +347,7 @@ impl Routes {
             WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
             TERMS => return activation::terms(&self.db, call.signed_in()?).await,
-            AGREEMENTS => return agreements::all(&self.db, &call, acting.as_ref()).await,
+            AGREEMENTS => return agreements::all(&self.db, call, acting.as_ref()).await,
             AGREE => return agreements::agree(&self.db, call, acting.as_ref()).await,
             ACCEPT => {
                 let caller = call.signed_in()?.clone();

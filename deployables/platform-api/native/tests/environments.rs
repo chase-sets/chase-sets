@@ -202,6 +202,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/{id}/revoke",
     "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/agreements/accept",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/consents/{id}/withdraw",
     "POST /api/identity/invitations",

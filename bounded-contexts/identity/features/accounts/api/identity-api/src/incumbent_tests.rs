@@ -3,12 +3,13 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, api_keys,
-    attempts::Action, capabilities, cohort, consents, fences, hub, invitations, memberships,
-    owners, preference_changes, preferences, registering, registration_consent, reports,
-    user_commands, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, agreements,
+    api_keys, attempts::Action, capabilities, cohort, consents, fences, hub, invitations,
+    memberships, owners, preference_changes, preferences, registering, registration_consent,
+    reports, user_commands, users,
 };
 use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
+use chase_sets_policy_documents::agreements::{REGISTRATION as ASKED, TEXTS};
 use http::Method;
 use serde_json::Value;
 
@@ -49,12 +50,6 @@ const REGISTRATION: &str =
     include_str!("../../../../../support/runtime-support/registration-operation.ts");
 const LIFECYCLE: &str = include_str!("../../../../../support/request-support/lifecycle-events.ts");
 const BUNDLES: &str = include_str!("../../../../consents/domain/consent-bundle.ts");
-const TERMS: &str = include_str!(
-    "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
-);
-const PRIVACY: &str = include_str!(
-    "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
-);
 const ACCOUNT_AGENTS: &str = include_str!("../../mcp.ts");
 const USER_AGENTS: &str = include_str!("../../../../users/api/mcp.ts");
 const KEY_AGENTS: &str = include_str!("../../../../api-keys/api/mcp.ts");
@@ -89,6 +84,8 @@ const CONSENT_SCHEMA: &str = include_str!("../../../../consents/read-model/schem
 const ACTIVATION_ROUTES: &str =
     include_str!("../../../../consents/api/consent-activation-route.ts");
 const TERMS_ROUTES: &str = include_str!("../../../../consents/api/terms-route.ts");
+const AGREEMENT_ROUTES: &str = include_str!("../../../../consents/api/agreements-route.ts");
+const CONSENT_RUNTIME: &str = include_str!("../../../../consents/api/runtime.ts");
 const COHORT_DOMAIN: &str = include_str!("../../../../founders-cohort/domain/domain.ts");
 const COHORT_QUERIES: &str = include_str!("../../../../founders-cohort/read-model/queries.ts");
 const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.ts");
@@ -2279,6 +2276,31 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xa752_e2d4_ca7a_9e5a,
         ),
+        (AGREEMENT_ROUTES, "async function agreements(", "", 0x1),
+        (
+            CONSENT_RUNTIME,
+            "export function agreementScope(",
+            "\ntype SubjectInput",
+            0x558d_2ef5_91d0_f8dd,
+        ),
+        (
+            CONSENT_RUNTIME,
+            "  const record = async (",
+            "\n  return {\n    commandHandler,",
+            0xab4f_73f6_22bf_14e0,
+        ),
+        (
+            CONSENT_RUNTIME,
+            "    recordAgreement: (input) => {",
+            "\n    getConsent:",
+            0xcd57_f730_9d3a_78f9,
+        ),
+        (
+            CONSENT_QUERIES,
+            "export async function listSubjectExactCurrentConsents(",
+            "\n}\n",
+            0x0c9e_9170_c336_f36b,
+        ),
         (
             TERMS_ACCEPTANCE,
             "export async function resolveTermsAcceptanceStatus(",
@@ -2348,7 +2370,7 @@ const LEFT: [&str; 20] = [
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 13] = [
+const PARTS: [(&str, &str); 14] = [
     ("accountProfileReportRoutes", REPORT_ROUTES),
     ("accessHubRoutes", HUB_ROUTES),
     ("accountRoutes", ACCOUNT_ROUTES),
@@ -2358,6 +2380,7 @@ const PARTS: [(&str, &str); 13] = [
     ("invitationRoutes", INVITATION_ROUTES),
     ("apiKeyRoutes", KEY_ROUTES),
     ("consentRoutes", CONSENT_ROUTES),
+    ("agreementRoutes", AGREEMENT_ROUTES),
     ("consentActivationRoutes", ACTIVATION_ROUTES),
     ("accountCapabilityRoutes", CAPABILITY_ROUTES),
     ("termsOfServiceConsentRoutes", TERMS_ROUTES),
@@ -2745,40 +2768,57 @@ fn a_caller_reads_the_same_words() {
     assert!(roles.contains(&known), "{roles}");
 }
 
-/// `activation.rs` puts no text in force and takes nobody's consent to one, because nobody can agree to those that
-/// are published. Once they can agree to one, do both as `consent-activation-route.ts` and `terms-route.ts` do.
+/// Which texts there are and which are agreed to for whom. That each is the one that is published is for the policy
+/// documents' own tests.
 #[test]
-fn nobody_can_agree_to_a_text_that_is_published() {
-    let published = [
-        include_str!(
-            "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
-        ),
-        include_str!(
-            "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
-        ),
-        include_str!(
-            "../../../../../../../contracts/public-docs/generated/seller-agreement-publication.ts"
-        ),
-        include_str!(
-            "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
-        ),
-    ];
+fn the_same_texts_are_agreed_to_for_the_same() {
     let known = part(
         CONSENT_POLICIES,
         "export const IDENTITY_CONSENT_POLICY_KEYS = [",
         "] as const",
     );
-    for (text, publication) in activation::TEXTS.into_iter().zip(published) {
-        assert!(publication.contains(&format!("\"{text}\"")), "{text}");
-        assert_eq!(
-            publication.matches("consentActivatable: false").count(),
-            1,
-            "{text}"
-        );
-        let corpus = format!("\"{text}\": publicPolicyPublicationRecords[\"{text}\"]");
-        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{text}");
+    assert_eq!(known.matches(",\n").count(), TEXTS.len());
+    for text in TEXTS {
+        let key = text.key;
+        assert!(known.contains(&format!("\"{key}\"")), "{key}");
+        let corpus = format!("\"{key}\": publicPolicyPublicationRecords[\"{key}\"]");
+        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{key}");
     }
-    assert_eq!(known.matches(",\n").count(), activation::TEXTS.len());
+    let bundles = ["registration", "\"seller-onboarding\""];
+    for (bundle, (sort, texts)) in bundles.iter().zip(agreements::BUNDLES) {
+        let bundle = part(
+            BUNDLES,
+            &format!("  {bundle}: Object.freeze({{"),
+            "\n  }),\n",
+        );
+        let members = texts.map(|text| format!("\"{}\"", text.key)).join(", ");
+        for line in [
+            format!("    subjectScope: \"{sort}\","),
+            format!("    members: Object.freeze([{members}] as const),"),
+        ] {
+            assert_eq!(bundle.matches(&line).count(), 1, "{line}");
+        }
+    }
+}
+
+/// Whoever agrees is refused in the same words.
+#[test]
+fn an_agreement_is_refused_in_the_same_words() {
+    for (_, code, why) in [
+        agreements::CHANGED,
+        agreements::FORBIDDEN,
+        agreements::UNAVAILABLE,
+        agreements::REQUIRED,
+    ] {
+        for told in [format!("code: \"{code}\""), format!("message: \"{why}\"")] {
+            assert_eq!(AGREEMENT_ROUTES.matches(&told).count(), 1, "{told}");
+        }
+    }
+    for (code, why) in [activation::NOT_A_PERSON, activation::OTHER_TEXT] {
+        for told in [format!("code: \"{code}\""), format!("message: \"{why}\"")] {
+            assert_eq!(TERMS_ROUTES.matches(&told).count(), 1, "{told}");
+        }
+    }
 }
 
 /// The one thing an account may be given beyond its role, which it does not have until then.
@@ -2791,10 +2831,9 @@ fn what_an_account_is_given_is_declared() {
     assert_eq!(one.unwrap()["defaultValue"], false);
 }
 
-/// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
-/// that, `registering.rs` has to ask for it, and so does `is_out_of_date` in Auth's `accepting.rs`.
+/// Somebody new is told why they are not registered, and is asked for the texts of the bundle for that, in its order.
 #[test]
-fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
+fn a_registration_is_refused_in_the_same_words() {
     for told in [
         registering::NO_CONTACT,
         registering::OTHER_CONSENT,
@@ -2807,12 +2846,7 @@ fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
         registering::TAKEN
     );
     assert_eq!(WORDS.matches(&line).count(), 1);
-    let asked = part(BUNDLES, "  registration: Object.freeze({", "\n  }),\n");
-    let members = "members: Object.freeze([\"terms-of-service\", \"privacy-policy\"] as const),";
-    assert_eq!(asked.matches(members).count(), 1);
-    for published in [TERMS, PRIVACY] {
-        assert_eq!(published.matches("  consentActivatable: false,").count(), 1);
-    }
+    assert_eq!(agreements::BUNDLES[0], (consents::FOR_USER, ASKED));
 }
 
 /// What a page sends back is refused in the same words.

@@ -367,12 +367,11 @@ fn the_texts_are_the_published_ones() {
         let schema = format!("CONSENT_POLICY_SCHEMA_SUMMARY = \"{}\";", definition.schema);
         assert_eq!(ACTIVE.matches(&schema).count(), 1);
     }
-    let registration = agreements::REGISTRATION.map(|text| format!("\"{}\"", text.key));
-    let registration = format!(
-        "members: Object.freeze([{}] as const)",
-        registration.join(", ")
-    );
-    assert_eq!(BUNDLES.matches(&registration).count(), 1);
+    for bundle in [agreements::REGISTRATION, agreements::ONBOARDING] {
+        let members = bundle.map(|text| format!("\"{}\"", text.key)).join(", ");
+        let members = format!("members: Object.freeze([{members}] as const)");
+        assert_eq!(BUNDLES.matches(&members).count(), 1);
+    }
 }
 
 #[test]

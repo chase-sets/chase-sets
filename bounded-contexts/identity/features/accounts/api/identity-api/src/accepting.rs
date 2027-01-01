@@ -387,7 +387,8 @@ async fn store(commands: &Commands<'_>, attempt: &Attempt<'_>, found: &Found) ->
         })
         .collect();
     let scope = changes::account_scope(&commands.context.tenant_id, attempt.account);
-    let stored = registering::store_with(commands.db, &[scope], true, &writes);
+    let scopes = [scope];
+    let stored = registering::store_with(commands.db, &scopes, true, &writes);
     stored.await.map(drop)
 }
 
