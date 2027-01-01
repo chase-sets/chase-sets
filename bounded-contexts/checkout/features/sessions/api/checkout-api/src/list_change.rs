@@ -359,14 +359,14 @@ async fn execute(seller: &Buyer<'_>, write: &Write, hash: &str) -> Result<(Value
             events: &decided.events,
         };
         if let Some(told) = seller.stored(&asked, &[change], result).await? {
-            return Ok((told, is_gone));
+            return Ok((told.result, is_gone));
         }
     }
     let mut result = asked.answer("failed-safe");
     result["reason"] = "cart-changed".into();
     let told = seller.stored(&asked, &[], result).await?;
     let told = told.ok_or_else(|| Failed::from(StoreError::Conflict))?;
-    Ok((told, false))
+    Ok((told.result, false))
 }
 
 /// A list as it was read, and as the commands so far leave it.

@@ -211,8 +211,11 @@ again, to either host, goes on from there and does nothing twice.
    Where somebody else has the stock it is 409 `checkout_reservation_unavailable`, with the lines. Holds that were
    made for an earlier quote and that nobody heard of are asked for before the new quote takes its place.
 5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,
-   Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of the cart lines
-   to take out, and those lines go next. If that fails it is 400, and sending it again goes on with the carts.
+   Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of what leaves the
+   carts: the copies of each line that Ordering says its orders hold. The others stay, and so does everything where
+   Ordering does not say. Then each line leaves the buyer's cart, those the buyer has claimed and the one the buyer
+   had before signing in, all in one append. If that fails it is 400, and sending it again goes on with the carts.
+   A line that lost to other changes of the carts is tried under a new name then, and leaves them once.
 6. If the orders were there already, Payments is asked first whether it has a payment for this checkout, which an
    earlier confirmation may not have heard of. If it has, that one is stored on the checkout and told as confirmed,
    and no other is started. It may still be unpaid or declined, which its own page tells.

@@ -346,18 +346,31 @@ impl State {
         fits.then_some(true).ok_or_else(|| invalid(INVALID_PLAN))
     }
 
-    /// What is still to be taken out of the carts: each cart with the lines, if that was not done yet. Only of
-    /// a session whose plan was found to fit ([`State::retained`]).
-    pub fn unswept(&self) -> Option<(Vec<&str>, Vec<&str>)> {
+    /// What is still to be taken out of the carts, if that was not done yet: the carts, and each line with the
+    /// copies of it that were ordered. Only of a session whose plan was found to fit ([`State::retained`]).
+    pub fn unswept(&self) -> Option<Unswept<'_>> {
         let cleanup = self.0.get(CLEANUP)?;
-        let texts = |name: &str| {
-            let list = cleanup["plan"][name].as_array();
-            list.map(|list| list.iter().filter_map(Value::as_str).collect())
+        if cleanup["status"] == "complete" {
+            return None;
+        }
+        let plan = &cleanup["plan"];
+        let all = |name: &str| plan[name].as_array().into_iter().flatten();
+        let session = self.0.get("lines").and_then(Value::as_array);
+        // A line that was ordered whole was ordered as often as the session has it.
+        let asked = |id: &Value| {
+            let line = session?
+                .iter()
+                .rev()
+                .find(|line| line["cartLineId"] == *id)?;
+            Some((id.as_str()?, &line["quantity"]))
         };
-        let is_swept = cleanup["status"] == "complete";
-        texts("sourceOwnerKeys")
-            .zip(texts("lineIds"))
-            .filter(|_| !is_swept)
+        let whole = all("lineIds").filter_map(asked);
+        let partly = all("partlyOrderedLines");
+        let partly = partly.filter_map(|one| Some((one["lineId"].as_str()?, &one["quantity"])));
+        Some(Unswept {
+            carts: all("sourceOwnerKeys").filter_map(Value::as_str).collect(),
+            lines: whole.chain(partly).collect(),
+        })
     }
 
     /// `leftOutCartLines`: writes the cart lines that the orders do not hold in full, where there are any.
@@ -411,6 +424,14 @@ impl State {
         self.tell_left_out(&mut row)?;
         Ok(row)
     }
+}
+
+/// What an ordered cart still has to lose.
+#[derive(Debug)]
+pub struct Unswept<'a> {
+    pub carts: Vec<&'a str>,
+    /// Each line, and how many copies of it were ordered.
+    pub lines: Vec<(&'a str, &'a Value)>,
 }
 
 /// Each column of a session's page, and what a session calls it.

@@ -6,7 +6,7 @@
 
 use super::{Confirming, Halt, listed, step, stock};
 use crate::{
-    Row, attempts, cart,
+    Row, attempts,
     cart_attempt::{self, Buyer},
     cart_commands::{self, Command, Write},
     cart_state::event,
@@ -14,7 +14,7 @@ use crate::{
     receipts::{Receipts, is_position},
     session_change::INVALID,
     session_preview,
-    session_state::{State, Stop},
+    session_state::{State, Stop, Unswept},
     sessions,
 };
 use chase_sets_api_mounts::{Failed, Question, Told, coerce};
@@ -27,8 +27,6 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 const SWEEP: &str = "cart.session-cleanup";
-/// The whole cart, for a session from before its lines had names.
-const WHOLE: &str = "checkout";
 pub(crate) const UNSWEPT: &str = "Order cart cleanup could not be confirmed.";
 pub(crate) const CANCELLED: &str = "Cancelled checkout sessions cannot create orders.";
 pub(crate) const EXPIRED: &str = "This checkout handoff has expired. Start a new checkout.";
@@ -43,8 +41,9 @@ const IS_EXPIRED: &str = "checkout_expired";
 /// What Ordering made, as a session is told of it.
 pub struct Made<'a> {
     pub orders: Vec<String>,
-    /// The lines there was stock for. Only those leave the carts.
-    pub lines: Vec<Value>,
+    /// Each line they hold, and how many copies of it. None where Ordering does not say, and then the carts stay
+    /// as they are.
+    pub lines: Option<Vec<Value>>,
     /// Where Ordering stored them.
     pub positions: Vec<Value>,
     pub hash: String,
@@ -84,7 +83,7 @@ impl Confirming<'_> {
     }
 
     /// `findCheckoutOrdersThroughOrdering`: the orders an earlier confirmation made and never heard of.
-    pub(super) async fn earlier_orders(&self, session: &Row) -> Result<Vec<String>, Halt> {
+    pub(super) async fn earlier_orders(&self, session: &Row) -> Result<Told, Halt> {
         let asked = session_preview::request(session, None, None);
         let source = asked["sourceType"].as_str().unwrap_or_default();
         let question = Question {
@@ -94,8 +93,7 @@ impl Confirming<'_> {
             ],
             ..Question::default()
         };
-        let told = self.others.orders.ask(&self.asker, question).await?;
-        named(&succeeded(told)?.body)
+        succeeded(self.others.orders.ask(&self.asker, question).await?)
     }
 
     /// `createCheckoutOrdersThroughOrdering`, for the preview the holds were placed for.
@@ -133,26 +131,13 @@ impl Confirming<'_> {
         }
         self.is_ready(&state).await?;
         let decide = |state: &State| decided(state, made, &now());
-        let (session, stored) = match self.who.change(decide).await {
-            Ok(changed) => changed,
-            // It can have been stored and its answer lost, so what is told is what is there.
-            Err(stop) => {
-                let mut known = Receipts::default();
-                if let Ok((_, there)) = self.stored().await {
-                    known = there;
-                }
-                return Err(self.unfinished(stop.into(), known));
+        // It can have been stored and its answer lost, so what is told is what is there.
+        if let Err(stop) = self.who.change(decide).await {
+            let mut known = Receipts::default();
+            if let Ok((_, there)) = self.stored().await {
+                known = there;
             }
-        };
-        let has_names = listed(&session, "lines")
-            .iter()
-            .any(|line| crate::session_state::says(line.get("cartLineId")));
-        let is_cart = session
-            .get("source_type")
-            .is_some_and(|from| from == sessions::CART);
-        if is_cart && !has_names && made.lines.is_empty() && !stored.is_empty() {
-            self.take_out(self.who.buyer, WHOLE).await?;
-            return Ok((session, Receipts::of_stored(&stored)));
+            return Err(self.unfinished(stop.into(), known));
         }
         self.sweep().await
     }
@@ -176,20 +161,14 @@ impl Confirming<'_> {
     async fn swept(&self, known: &mut Receipts) -> Result<Row, Halt> {
         let (state, there) = self.stored().await?;
         *known = there;
-        let Some((carts, lines)) = state.unswept() else {
+        let Some(Unswept { carts, lines }) = state.unswept() else {
             return Ok(state.row()?);
         };
-        // Taking a line out as the account takes it out of every cart it has claimed too, and nobody may change
-        // a claimed cart under its old name. One that somebody else has claimed is refused, and that is told.
-        let claimed = cart::claimed(self.who.db, self.who.buyer).await?;
-        for cart in carts
-            .iter()
-            .filter(|cart| !claimed.iter().any(|claimed| claimed == *cart))
-        {
-            for line in &lines {
-                // Each reads the cart anew, and a cart can have 250 lines.
-                step(self.take_out(cart, line)).await?;
-            }
+        // A line leaves the buyer's cart, those the buyer has claimed and the one it came from at once. One of
+        // them that somebody else has claimed is refused, and that is told.
+        for (line, copies) in lines {
+            // Each reads the carts anew, and a cart can have 250 lines.
+            step(self.take_out(&carts, line, copies)).await?;
         }
         let decide = |state: &State| completed(state, &now());
         let (session, _) = self.who.change(decide).await?;
@@ -197,42 +176,45 @@ impl Confirming<'_> {
         Ok(session)
     }
 
-    /// `applyOrderCartCleanupAttempt`: one line, or the whole cart. The same change however often it is asked.
-    async fn take_out(&self, cart: &str, target: &str) -> Result<(), Halt> {
+    /// `applyOrderCartCleanupAttempt`: the ordered copies of one line. The same change however often it is asked.
+    async fn take_out(&self, carts: &[&str], line: &str, copies: &Value) -> Result<(), Halt> {
         let who = &self.who;
-        let (command, said) = match target {
-            WHOLE => (Command::CheckOut, json!({ "type": "checkout" })),
-            line => {
-                let line = line.to_owned();
-                (
-                    Command::Remove { line },
-                    json!({ "type": "remove", "lineId": target }),
-                )
-            }
+        let command = Command::TakeOut {
+            line: line.to_owned(),
+            copies: copies.as_f64().unwrap_or(f64::NAN),
+            carts: carts.iter().map(|cart| (*cart).to_owned()).collect(),
         };
         let write = Write {
             kind: SWEEP,
-            target: target.to_owned(),
+            target: line.to_owned(),
             commands: vec![command],
         };
         let buyer = Buyer {
             db: who.db,
             commits: who.commits,
             context: who.context,
-            owner: cart,
-            is_guest: cart.starts_with(attempts::ANONYMOUS),
+            owner: who.buyer,
+            is_guest: who.buyer.starts_with(attempts::ANONYMOUS),
         };
+        let said = json!({ "type": "remove", "lineId": line, "quantity": copies, "sourceOwnerKeys": carts });
         let hash = cart_attempt::hash(&json!({ "commands": [said] }));
-        let id = attempt(who.session, cart, target);
-        let told = buyer
-            .execute(&write, &id, &hash)
-            .await
-            .map_err(|stop| match stop {
+        // One that lost to other changes of the carts is recorded as such for good, and changed nothing. Whoever
+        // asks again goes on to the next name, so the copies still leave the carts once.
+        let mut retry = 0;
+        let told = loop {
+            let id = attempt(who.session, who.buyer, line, retry);
+            let told = buyer.execute(&write, &id, &hash).await;
+            let told = told.map_err(|stop| match stop {
                 cart_commands::Stop::Failed(failed) => Halt::Failed(failed),
                 cart_commands::Stop::Refused(code, message) => {
                     Halt::from(Stop::refused(code, message))
                 }
             })?;
+            if !(told.is_replayed && told.result["ownerStatus"] == "failed-safe") {
+                break told.result;
+            }
+            retry += 1;
+        };
         let is_committed = told["ownerStatus"] == "committed";
         let line = Some(&told["vector"][0]).filter(|line| is_committed && !line.is_null());
         if line.is_some_and(|line| line["outcome"] == "succeeded") {
@@ -301,8 +283,8 @@ fn is_assigned(line: &Value) -> bool {
 }
 
 /// `checkoutOrderCartCleanupAttemptId`
-fn attempt(session: &str, cart: &str, target: &str) -> String {
-    let of = format!("checkout-order-cart-cleanup/v1\n{session}\n{cart}\n{target}");
+fn attempt(session: &str, owner: &str, line: &str, retry: usize) -> String {
+    let of = format!("checkout-order-cart-cleanup/v2\n{session}\n{owner}\n{line}\n{retry}");
     base64url(&Sha256::digest(of))
 }
 
@@ -339,6 +321,17 @@ pub(super) fn named(told: &Value) -> Result<Vec<String>, Halt> {
     Ok(orders)
 }
 
+/// `parseOrderedLines`: the lines the orders hold. None where Ordering does not say, and then nothing counts as
+/// ordered.
+pub(super) fn ordered(told: &Value) -> Option<Vec<Value>> {
+    let lines = told["orderedLines"].as_array()?;
+    let is_whole = |copies: f64| copies > 0.0 && copies.fract() == 0.0;
+    let is_read = |line: &Value| {
+        line["lineKey"].is_string() && line["quantity"].as_f64().is_some_and(is_whole)
+    };
+    lines.iter().all(is_read).then(|| lines.clone())
+}
+
 /// `RecordOrdersCreated` of `decideCheckoutSession`
 fn decided(state: &State, made: &Made<'_>, at: &str) -> Result<Option<NewEvent>, Stop> {
     let is_from = |from: &str| state.get("sourceType").is_some_and(|said| said == from);
@@ -364,8 +357,8 @@ fn decided(state: &State, made: &Made<'_>, at: &str) -> Result<Option<NewEvent>,
         return Err(Stop::refused(INVALID, NO_ORDERS));
     }
     let mut data = json!({ "sessionId": state.get("sessionId"), "orderIds": orders });
-    if let Some(plan) = plan(state, &made.lines)?.filter(|_| is_from(sessions::CART)) {
-        data["orderCartCleanupPlan"] = plan;
+    if let Some(ordered) = made.lines.as_ref().filter(|_| is_from(sessions::CART)) {
+        data["orderCartCleanupPlan"] = plan(state, ordered)?;
     }
     data["orderWriteCommitPositions"] = made.positions.iter().filter_map(position).collect();
     for (name, text) in [
@@ -382,23 +375,36 @@ fn decided(state: &State, made: &Made<'_>, at: &str) -> Result<Option<NewEvent>,
     Ok(Some(event("checkout.session.orders-created", data)))
 }
 
-/// `orderCartCleanupPlan`: what leaves which carts. None where neither the session nor Ordering names a line.
-fn plan(state: &State, fulfilled: &[Value]) -> Result<Option<Value>, Stop> {
-    let mut lines: Vec<&Value> = Vec::new();
+/// `orderCartCleanupPlan`: what leaves which carts. A line the orders hold in full is named, and of one they hold
+/// in part it is said how many copies.
+fn plan(state: &State, ordered: &[Value]) -> Result<Value, Stop> {
+    let mut whole: Vec<&Value> = Vec::new();
+    let mut partly: Vec<Value> = Vec::new();
     for line in state.list("lines")? {
         let id = line.get("cartLineId");
-        lines.extend(id.filter(|id| crate::session_state::says(Some(id)) && !lines.contains(id)));
+        let Some(id) = id.filter(|id| crate::session_state::says(Some(id))) else {
+            continue;
+        };
+        let held = ordered.iter().rev().find(|held| held["lineKey"] == *id);
+        let Some(held) = held.map(|held| &held["quantity"]) else {
+            continue;
+        };
+        if held.as_f64() >= line["quantity"].as_f64() {
+            if !whole.contains(&id) {
+                whole.push(id);
+            }
+        } else if !partly.iter().any(|one| one["lineId"] == *id) {
+            partly.push(json!({ "lineId": id, "quantity": held }));
+        }
     }
-    if lines.is_empty() && fulfilled.is_empty() {
-        return Ok(None);
-    }
-    lines.retain(|line| fulfilled.is_empty() || fulfilled.contains(line));
     let buyer = state.get("buyerAccountId").and_then(Value::as_str);
     let mut carts: Vec<&str> = buyer.into_iter().collect();
     carts.extend(state.presented().filter(|cart| Some(*cart) != buyer));
-    Ok(Some(
-        json!({ "buyerAccountId": buyer, "sourceOwnerKeys": carts, "lineIds": lines }),
-    ))
+    let mut plan = json!({ "buyerAccountId": buyer, "sourceOwnerKeys": carts, "lineIds": whole });
+    if !partly.is_empty() {
+        plan["partlyOrderedLines"] = partly.into();
+    }
+    Ok(plan)
 }
 
 /// `normalizeCommitPositions`
@@ -445,7 +451,7 @@ mod tests {
         let position = |name: &str, position: &str, events: Value| json!({ "sourceContextName": name, "maxGlobalPosition": position, "eventIds": events });
         Made {
             orders: vec![" ord_1 ".into()],
-            lines: lines.as_array().unwrap().clone(),
+            lines: lines.as_array().cloned(),
             positions: vec![
                 position("ordering", "9", json!(["evt_1", "evt_1", " "])),
                 position("ordering", "09", json!(["evt_1"])),
@@ -468,13 +474,22 @@ mod tests {
     #[test]
     fn orders_are_recorded_with_what_leaves_the_carts() {
         let id = json!("cli_1");
-        let lines = json!([{ "cartLineId": id }, { "cartLineId": "cli_2" }]);
+        let lines = json!([
+            { "cartLineId": id, "quantity": 2 }, { "cartLineId": "cli_2", "quantity": 3 },
+            { "cartLineId": "cli_3", "quantity": 1 }, { "cartLineId": null, "quantity": 1 },
+        ]);
         let state = session_with("cart", lines, &[sent()]);
-        let event = decided(&state, &made(json!([id])), "T9").unwrap().unwrap();
+        let ordered =
+            json!([{ "lineKey": "cli_2", "quantity": 2 }, { "lineKey": id, "quantity": 2 }]);
+        let event = decided(&state, &made(ordered), "T9").unwrap().unwrap();
         assert_eq!(event.kind, "checkout.session.orders-created");
         let data = event.payload;
         assert_eq!(data["orderIds"], json!(["ord_1"]));
         assert_eq!(data["orderCartCleanupPlan"]["lineIds"], json!([id]));
+        assert_eq!(
+            data["orderCartCleanupPlan"]["partlyOrderedLines"],
+            json!([{ "lineId": "cli_2", "quantity": 2 }])
+        );
         assert_eq!(
             data["orderCartCleanupPlan"]["buyerAccountId"],
             data["orderCartCleanupPlan"]["sourceOwnerKeys"][0]
@@ -488,17 +503,22 @@ mod tests {
             (&json!("h"), &json!(true))
         );
         assert!(data.get("fulfillmentPreviewRevision").is_none());
-        // Nothing leaves a cart that there was no stock for.
-        let event = decided(&state, &made(json!(["other"])), "T9")
-            .unwrap()
-            .unwrap();
-        assert_eq!(event.payload["orderCartCleanupPlan"]["lineIds"], json!([]));
+        // Nothing leaves a cart that is in no order, and where nobody says what is, nothing is planned.
+        for lines in [json!([]), json!([{ "lineKey": "other", "quantity": 1 }])] {
+            let event = decided(&state, &made(lines), "T9").unwrap().unwrap();
+            let plan = &event.payload["orderCartCleanupPlan"];
+            assert_eq!(plan["lineIds"], json!([]));
+            assert!(plan.get("partlyOrderedLines").is_none());
+        }
+        let event = decided(&state, &made(Value::Null), "T9").unwrap().unwrap();
+        assert!(event.payload.get("orderCartCleanupPlan").is_none());
 
         let mut after = state;
         after
             .take("checkout.session.orders-created", data.as_object().unwrap())
             .unwrap();
-        assert_eq!(after.unswept().map(|(_, lines)| lines.len()), Some(1));
+        let unswept = after.unswept().unwrap();
+        assert_eq!(unswept.lines, [("cli_1", &json!(2)), ("cli_2", &json!(2))]);
         assert!(decided(&after, &made(json!([])), "T9").unwrap().is_none());
         let event = completed(&after, "T10").unwrap().unwrap();
         assert_eq!(
@@ -513,7 +533,11 @@ mod tests {
 
     #[test]
     fn what_was_bought_at_once_leaves_no_cart() {
-        let event = decided(&session("buy-now", &[sent()]), &made(json!(["l_1"])), "T9");
+        let event = decided(
+            &session("buy-now", &[sent()]),
+            &made(json!([{ "lineKey": "l_1", "quantity": 1 }])),
+            "T9",
+        );
         assert!(
             event
                 .unwrap()
@@ -576,8 +600,27 @@ mod tests {
         ] {
             assert_eq!(base64url(bytes), text);
         }
-        let id = attempt("chk_1", "acc_1", "cli_1");
+        let id = attempt("chk_1", "acc_1", "cli_1", 0);
         assert!(id.len() == 43 && attempts::is_attempt(&id));
-        assert_ne!(id, attempt("chk_1", "acc_1", WHOLE));
+        assert_ne!(id, attempt("chk_1", "acc_1", "cli_1", 1));
+    }
+
+    #[test]
+    fn what_is_ordered_is_known_only_where_all_of_it_can_be_read() {
+        let line = |key: Value, copies: Value| json!({ "lineKey": key, "quantity": copies });
+        let told = |lines: Value| ordered(&json!({ "orderedLines": lines }));
+        let good = line(json!("cli_1"), json!(2));
+        assert_eq!(told(json!([good])), Some(vec![good.clone()]));
+        assert_eq!(told(json!([])), Some(Vec::new()));
+        assert_eq!(ordered(&json!({ "orderIds": [] })), None);
+        for odd in [
+            Value::Null,
+            line(json!(1), json!(1)),
+            line(json!("cli_2"), json!(0)),
+            line(json!("cli_2"), json!(1.5)),
+            line(json!("cli_2"), json!("1")),
+        ] {
+            assert_eq!(told(json!([good, odd])), None);
+        }
     }
 }

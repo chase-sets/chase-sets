@@ -490,6 +490,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             HISTORY,
+            "export function checkoutOrderCartCleanupAttemptId(",
+            "\n}\n",
+            0xb2ed_4551_7ef4_54e5,
+        ),
+        (
+            HISTORY,
             "export function checkoutCommandAttemptStreamId(",
             "\n}\n",
             0x9dbd_8bd0_3b5a_c950,
@@ -1434,7 +1440,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/confirm\", async (c) => {",
             "",
-            0xd95d_9082_b3dc_ff22,
+            0xe827_5f4e_4c77_f071,
         ),
         (
             SESSION_ROUTES,
@@ -1500,7 +1506,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "function parseOrderIds(",
             "\nasync function recoverCheckoutInventoryWrite<",
-            0x813f_2e59_409d_8428,
+            0x1639_485a_6cad_34e4,
         ),
         (
             CONFIRMING,
@@ -1530,7 +1536,7 @@ fn the_typescript_is_the_one_this_follows() {
             SWEEPING,
             "export class OrderCartCleanupError",
             "",
-            0x9a36_01ba_acf5_ba2a,
+            0x3630_51fc_b361_c185,
         ),
         (
             ECONOMICS,
@@ -1566,7 +1572,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_READ,
             "export function assertOrderableSessionFulfillmentAssigned(",
             "",
-            0x4e2e_d6ad_cfb9_cb6f,
+            0x9774_a482_d2fc_b2ce,
         ),
         (
             SESSION_RUNTIME,
@@ -1590,13 +1596,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_DOMAIN,
             "function orderCartCleanupPlan(",
             "\nexport function retainedOrderCartCleanup(",
-            0x5152_b189_ec78_fde5,
+            0xa1fc_cd86_7b9c_7ce4,
         ),
         (
             SESSION_DOMAIN,
             "    case \"RecordOrdersCreated\": {",
             "\n    case \"CancelCheckoutSession\":",
-            0xad1b_3376_02bf_d646,
+            0x844e_0fab_f412_8917,
         ),
         (
             SESSION_SIGNALS,

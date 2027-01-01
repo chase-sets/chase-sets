@@ -2,6 +2,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { Bench, Subject } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { expected } from "./checkout-cart-changes";
+import { added, noted } from "./checkout-cart-fixtures";
 import {
   checkoutConfirms,
   confirm,
@@ -16,7 +17,7 @@ import {
 } from "./checkout-confirms";
 import { begin, judge, type Begun } from "./checkout-entry";
 import { fill } from "./checkout-entry-fixtures";
-import type { ContextUrls } from "./databases";
+import { sides, type ContextUrls } from "./databases";
 import { composeTypeScriptApi, patience } from "./hosts";
 import { contextOf, event } from "./inventory-stock";
 import { measure, origin } from "./ordering-checkout-fixtures";
@@ -163,6 +164,18 @@ const line = (at: number): Row => ({
   updated_at: ago(hour + at * 1_000),
 });
 
+/** As the cart has them, so that each has to be taken out of it. */
+const inCart = (at: number) =>
+  added(accounts.stranger, at, "sold", {
+    catalogItemId: known(at).catalog_catalog_item_id,
+    productId: known(at).product_id,
+    itemTitle: names.title,
+    itemSubtitle: names.subtitle,
+    selectedOptions,
+    productSummary: summary,
+    quantity: 1,
+  });
+
 /** A cart of all of them is started, told its fee, ordered and paid. */
 export const from = (sellers: (typeof crowds)[number]) => async (bench: Bench) => {
   const { compare, databases } = bench;
@@ -170,11 +183,17 @@ export const from = (sellers: (typeof crowds)[number]) => async (bench: Bench) =
   await ready(bench);
   says(bench);
   await level(bench);
-  await fill(
-    bench,
-    accounts.stranger,
-    Array.from({ length: most }, (_, n) => line(numberOf(sellers, n))),
-  );
+  const all = Array.from({ length: most }, (_, n) => numberOf(sellers, n));
+  for (const side of sides) {
+    const db = databases.on(side, "checkout");
+    const { rows } = await db.query<{ version: number }>(
+      "SELECT coalesce(max(stream_version), 0)::int AS version FROM event_store_events WHERE stream_id = $1",
+      [`checkout.cart-${accounts.stranger}`],
+    );
+    await noted(db, accounts.stranger, all.map(inCart), rows[0]!.version);
+  }
+  await bench.sync();
+  await fill(bench, accounts.stranger, all.map(line));
   const source = await judge(bench, "stranger", {});
   const { typescript } = await compare.same(`${name}, begun`, 201, begin(bench, { source }, "stranger"));
   const opened = typescript.json<Begun>().session_id;

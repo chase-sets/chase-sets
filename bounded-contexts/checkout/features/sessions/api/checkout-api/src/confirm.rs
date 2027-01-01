@@ -353,23 +353,23 @@ impl Confirming<'_> {
             return Ok((session, None));
         }
         let hash = asked.order_hash(&ready);
-        let made = |orders, preview: &Value, positions| Made {
-            orders,
-            lines: preview["readyLineKeys"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-            positions,
-            hash: hash.clone(),
-            revision: asked.revision,
-            is_acknowledged: asked.is_acknowledged,
+        let made = |told: &Value, positions| {
+            Ok::<_, Halt>(Made {
+                orders: orders::named(told)?,
+                lines: orders::ordered(told),
+                positions,
+                hash: hash.clone(),
+                revision: asked.revision,
+                is_acknowledged: asked.is_acknowledged,
+            })
         };
         if orders::has_holds(&ready) {
             // An earlier confirmation got this far. If its orders were made and nobody heard of it, they have
             // taken the stock, and a new preview would call it gone.
             let earlier = self.earlier_orders(&ready).await?;
-            if !earlier.is_empty() {
-                let made = made(earlier, &quote, Vec::new());
+            let made = made(&earlier.body, Vec::new())?;
+            drop(earlier);
+            if !made.orders.is_empty() {
                 let (session, there) = step(self.record_orders(&made)).await?;
                 run.receipts.add(&there);
                 return Ok((session, None));
@@ -427,7 +427,7 @@ impl Confirming<'_> {
         let written = Receipts::heard(&told);
         run.receipts.add(&written);
         let positions = written.from("ordering").positions();
-        let made = made(orders::named(&told.body)?, &next, positions);
+        let made = made(&told.body, positions)?;
         drop((ready, next, told));
         let (session, there) = step(self.record_orders(&made)).await?;
         run.receipts.add(&there);

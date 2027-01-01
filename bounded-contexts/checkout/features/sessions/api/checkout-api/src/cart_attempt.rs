@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     rows::{Bind, all},
 };
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, create_id, now, read_stream,
+    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, create_id, read_stream,
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -61,12 +61,17 @@ impl Buyer<'_> {
     async fn attempt(&self, way: Way, body: &Value, line: &str) -> Result<Value, Stop> {
         let write = way.write(body, line)?;
         let id = body.get("attemptId").and_then(Value::as_str);
-        self.execute(&write, id.unwrap_or_default(), &hash(body))
-            .await
+        let id = id.unwrap_or_default();
+        Ok(self.execute(&write, id, &hash(body)).await?.result)
     }
 
     /// `executeCartAttempt`: `hash` is that of all that was asked.
-    pub(crate) async fn execute(&self, write: &Write, id: &str, hash: &str) -> Result<Value, Stop> {
+    pub(crate) async fn execute(
+        &self,
+        write: &Write,
+        id: &str,
+        hash: &str,
+    ) -> Result<Settled, Stop> {
         if !(is_attempt(id) && is_target(&write.target)) {
             let code = "checkout_attempt_required";
             return Err(Stop::Refused(code, NO_ATTEMPT.into()));
@@ -75,7 +80,7 @@ impl Buyer<'_> {
             return Err(Stop::Refused("cart_attempt_too_large", TOO_MANY.into()));
         }
         let asked = Asked::named(self.owner, write.kind, &write.target, hash, id);
-        if let Some(told) = asked.known(self.db).await? {
+        if let Some(told) = self.replayed(&asked).await? {
             return Ok(told);
         }
         for _ in 0..=DECIDED_AGAIN {
@@ -100,7 +105,7 @@ impl Buyer<'_> {
         asked: &Asked<'_>,
         changes: &[Change<'_>],
         mut result: Value,
-    ) -> Result<Option<Value>, Failed> {
+    ) -> Result<Option<Settled>, Failed> {
         let completed = [asked.completed(&result)];
         let attempt = asked.stream();
         // What was read and stays as it is must still be what it was.
@@ -133,11 +138,23 @@ impl Buyer<'_> {
                 if let Some(event) = stored.last().and_then(|events| events.first()) {
                     result["commitReceipt"] = receipt(event);
                 }
-                Ok(Some(result))
+                Ok(Some(Settled {
+                    result,
+                    is_replayed: false,
+                }))
             }
-            Err(StoreError::Conflict) => asked.known(self.db).await,
+            Err(StoreError::Conflict) => self.replayed(asked).await,
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// What was told of the attempt before, if anything was.
+    async fn replayed(&self, asked: &Asked<'_>) -> Result<Option<Settled>, Failed> {
+        let known = asked.known(self.db).await?;
+        Ok(known.map(|result| Settled {
+            result,
+            is_replayed: true,
+        }))
     }
 
     /// `decideWholeLines`: decided once more for as long as a line has one of its changes and not the other.
@@ -168,10 +185,22 @@ impl Buyer<'_> {
             db: self.db,
             owner: self.owner,
             read: Vec::new(),
+            own: 0,
             holders: None,
             claimed: None,
         };
-        carts.at(self.owner).await?;
+        // A line only moves from the other carts into the own one, so they are read first. The own one can have
+        // no events yet, and then nothing guards what was read of it: a line that moves after this read
+        // conflicts on the cart it was in.
+        for command in &write.commands {
+            if let Command::TakeOut { carts: others, .. } = command {
+                let all = [carts.claimed().await?, others.as_slice()].concat();
+                for other in all.iter().filter(|other| *other != self.owner) {
+                    carts.at(other).await?;
+                }
+            }
+        }
+        carts.own = carts.at(self.owner).await?;
         let mut told = Vec::new();
         for (index, command) in write.commands.iter().enumerate() {
             if let Some(why) = refused.get(&index) {
@@ -180,8 +209,12 @@ impl Buyer<'_> {
             }
             let done = match command {
                 Command::Add(add) => self.add(&mut carts, add).await?,
-                Command::Remove { line } => carts.remove(line).await?,
-                Command::CheckOut => carts.check_out(),
+                Command::Remove { line } => carts.remove(line, None, &[]).await?,
+                Command::TakeOut {
+                    line,
+                    copies,
+                    carts: others,
+                } => carts.remove(line, Some(*copies), others).await?,
                 Command::Count { line, quantity } => {
                     let at = carts.holding(line).await?;
                     let event = carts.read[at].state.count(self.owner, line, *quantity);
@@ -218,18 +251,19 @@ impl Buyer<'_> {
             Ok(new) => new,
             Err(refused) => return Ok(Err(refused)),
         };
-        let state = &carts.read[OWN].state;
+        let own = carts.own;
+        let state = &carts.read[own].state;
         if let Some(line) = state.lines.iter().find(|line| is_same(line, &new)) {
             let id = line.id.clone();
             let event = state.count(self.owner, &id, line.quantity + new.quantity);
-            return Ok(carts.apply(OWN, &id, "merged", event));
+            return Ok(carts.apply(own, &id, "merged", event));
         }
         if self.is_guest && state.lines.len() >= MOST_GUEST_LINES {
             return Err(Stop::full());
         }
         let id = new.id.clone();
         let event = state.add(self.owner, new);
-        Ok(carts.apply(OWN, &id, "added", event))
+        Ok(carts.apply(own, &id, "added", event))
     }
 }
 
@@ -241,7 +275,7 @@ fn torn(commands: &[Command], told: &[Outcome]) -> Option<HashMap<usize, Refused
         Command::Count { line, .. } | Command::Choose { line, .. } => {
             Some((index, line.as_str(), done.as_ref().err()))
         }
-        Command::Add(_) | Command::Remove { .. } | Command::CheckOut => None,
+        Command::Add(_) | Command::Remove { .. } | Command::TakeOut { .. } => None,
     });
     let changes: Vec<_> = changes.collect();
     let mut first = HashMap::new();
@@ -269,8 +303,11 @@ pub(crate) struct Change<'a> {
     pub events: &'a [NewEvent],
 }
 
-/// The own cart is read first.
-const OWN: usize = 0;
+/// What came of an attempt, and whether an earlier request had it stored: `CheckoutCartAttemptOutcome`.
+pub(crate) struct Settled {
+    pub result: Value,
+    pub is_replayed: bool,
+}
 
 /// A cart as it was read, and as the commands so far leave it.
 pub(crate) struct Cart {
@@ -294,6 +331,8 @@ struct Carts<'a> {
     db: &'a Pool,
     owner: &'a str,
     read: Vec<Cart>,
+    /// The owner's own among them.
+    own: usize,
     /// The cart each line is in, as the owner sees them. It only says where to look.
     holders: Option<HashMap<String, String>>,
     /// The carts the table of claims has for the owner.
@@ -334,42 +373,47 @@ impl Carts<'_> {
         })
     }
 
-    /// Out of every cart of the owner. One that is in none is removed already.
-    /// Taking only some copies out, and out of other carts too, is asked by the cleanup after an order alone,
-    /// which the TypeScript does.
-    async fn remove(&mut self, line: &str) -> Result<Outcome, Failed> {
+    /// The carts the owner may have claimed.
+    async fn claimed(&mut self) -> Result<&[String], Failed> {
         if self.claimed.is_none() {
             self.claimed = Some(cart::claimed(self.db, self.owner).await?);
         }
-        let claimed = self.claimed.clone().unwrap_or_default();
-        let mut first = None;
-        for owner in std::iter::once(self.owner.to_owned()).chain(claimed) {
-            let at = self.at(&owner).await?;
-            match self.read[at].state.remove(self.owner, line) {
-                Ok(event) => {
-                    self.read[at].take(event);
-                    first = first.or(Some(at));
-                }
+        Ok(self.claimed.as_deref().unwrap_or_default())
+    }
+
+    /// Out of every cart of the owner, and out of these others: as many copies, or the whole line where none are
+    /// named or it has no more. One that is in no cart is removed already.
+    async fn remove(
+        &mut self,
+        line: &str,
+        copies: Option<f64>,
+        others: &[String],
+    ) -> Result<Outcome, Failed> {
+        let mut carts = vec![self.owner.to_owned()];
+        for cart in self.claimed().await?.iter().chain(others) {
+            if !carts.contains(cart) {
+                carts.push(cart.clone());
+            }
+        }
+        let mut changes = Vec::new();
+        for cart in &carts {
+            let at = self.at(cart).await?;
+            let is_other = others.contains(cart);
+            match self.read[at].without(self.owner, line, copies, is_other) {
+                Ok(event) => changes.push((at, event)),
                 Err(refused) if refused == NO_LINE => {}
                 Err(refused) => return Ok(Err(refused)),
             }
+        }
+        let first = changes.first().map(|(at, _)| *at);
+        for (at, event) in changes {
+            self.read[at].take(event);
         }
         Ok(Ok(Done {
             line: Some(line.to_owned()),
             status: "removed",
             cart: first,
         }))
-    }
-
-    /// The own cart, with all that is in it.
-    fn check_out(&mut self) -> Outcome {
-        let event = self.read[OWN].state.check_out(&now())?;
-        self.read[OWN].take(event);
-        Ok(Done {
-            line: None,
-            status: "checked-out",
-            cart: Some(OWN),
-        })
     }
 }
 
@@ -396,6 +440,29 @@ impl Cart {
             stream: &self.stream,
             version: self.version,
             events: &self.events,
+        }
+    }
+
+    /// Takes copies of a line out. One of the other carts that nobody has claimed is still its own owner's.
+    fn without(
+        &self,
+        owner: &str,
+        line: &str,
+        copies: Option<f64>,
+        is_other: bool,
+    ) -> Result<NewEvent, Refused> {
+        let is_claimed = self.state.claimed_by.as_deref() == Some(owner);
+        let acting = match is_other && !is_claimed {
+            true => &self.owner,
+            false => owner,
+        };
+        let held = self.state.lines.iter().find(|held| held.id == line);
+        let kept = held
+            .zip(copies)
+            .map(|(held, copies)| held.quantity - copies);
+        match kept.filter(|kept| *kept > 0.0) {
+            Some(kept) => self.state.count(acting, line, kept),
+            None => self.state.remove(acting, line),
         }
     }
 

@@ -1,9 +1,10 @@
 import { atOnce, type Bench, type Subject } from "./bench";
-import { accounts, insert, refusal, type CallerName } from "./callers";
+import { accounts, id, insert, refusal, type CallerName } from "./callers";
 import { carrierKey, type Script } from "./carrier";
 import { count, expected, post, times } from "./checkout-cart-changes";
+import { added, claimed, noted, type Fact } from "./checkout-cart-fixtures";
 import { begin, bought, judge, mixed, sessions, type Begun } from "./checkout-entry";
-import { card, fill, seedCheckoutEntry, type Ware } from "./checkout-entry-fixtures";
+import { card, cartLine, fill, product, seedCheckoutEntry, type Ware } from "./checkout-entry-fixtures";
 import { attemptId, sessionId } from "./checkout-fixtures";
 import { checkout } from "./checkout-subject";
 import { strike, type Caught } from "./collections-failures";
@@ -601,15 +602,164 @@ export async function relayed(bench: Bench) {
   await same(bench, name);
 }
 
+const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+  for (const side of sides) await databases.on(side, "checkout").query(sql, [...values]);
+};
+/** Does this while neither side's Checkout can store an event of this kind. */
+async function unstorable<T>(bench: Bench, kind: string, task: () => Promise<T>): Promise<T> {
+  await everywhere(
+    bench,
+    `CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
+      CREATE TRIGGER parity_fails BEFORE INSERT ON event_store_events FOR EACH ROW
+        WHEN (NEW.event_type = '${kind}') EXECUTE FUNCTION parity_fails()`,
+  );
+  try {
+    return await task();
+  } finally {
+    await everywhere(bench, "DROP TRIGGER parity_fails ON event_store_events; DROP FUNCTION parity_fails()");
+  }
+}
+
+/** Stores what happened to a cart on both sides, after all it has. */
+async function happens({ databases }: Bench, owner: string, facts: readonly Fact[]) {
+  for (const side of sides) {
+    const db = databases.on(side, "checkout");
+    const sql = "SELECT coalesce(max(stream_version), 0)::int AS version FROM event_store_events WHERE stream_id = $1";
+    const { rows } = await db.query<{ version: number }>(sql, [`checkout.cart-${owner}`]);
+    await noted(db, owner, facts, rows[0]!.version);
+  }
+}
+
+/** The copies an order holds leave the carts they came from once, whatever became of the carts since, and the others
+ * stay. The cart is one of an account with the one its buyer had before. */
+export async function carts(bench: Bench) {
+  const { compare, databases, at } = bench;
+  await ready(bench);
+  says(bench);
+  stripeOf(bench).answers([], makes());
+  const owner = accounts.stranger;
+  const line = { removed: "checkout.cart.line-removed", counted: "checkout.cart.line-quantity-set" };
+  const noOrders = "checkout.session.orders-created";
+  type Cart = Readonly<{ lines: readonly [string, string, string]; before: string; opened: string }>;
+  /** What Ordering says its orders hold: how many of each line, or nothing. */
+  const hold =
+    (copies: readonly number[] | null) =>
+    async (_: string, { lines, opened }: Cart) => {
+      const held = copies?.flatMap((quantity, n) => (quantity ? [{ lineKey: lines[n], quantity }] : []));
+      for (const side of sides)
+        await databases
+          .on(side, "ordering")
+          .query("UPDATE ordering_order_source_claims SET ordered_lines = $1::jsonb WHERE source_reference_id = $2", [
+            held ? JSON.stringify(held) : null,
+            opened,
+          ]);
+    };
+  const claimedBy =
+    (account: string) =>
+    async (_: string, { before }: Cart) => {
+      await happens(bench, before, [claimed(before, account)]);
+      await everywhere(bench, "INSERT INTO checkout_cart_claims (source_owner_key, account_id) VALUES ($1, $2)", [
+        before,
+        account,
+      ]);
+    };
+  const inCart = (cart: string, n: number, quantity: number): Fact =>
+    added(cart, n, "sold", {
+      catalogItemId: card("other"),
+      productId: product("other"),
+      itemTitle: "Card other",
+      quantity,
+    });
+  const quantities = [3, 2, 1] as const;
+  for (const [n, [name, fails, then, status, left, stayed]] of (
+    [
+      ["an order that was not noted", noOrders, async () => {}, 409, [0, 0, 0], []],
+      ["an order that holds a part", noOrders, hold([1, 0, 1]), 409, [2, null, 0], [0, 1]],
+      ["an order that holds nothing of the cart", noOrders, hold([]), 409, [null, null, null], [0, 1, 2]],
+      ["an order nobody knows the lines of", noOrders, hold(null), 409, [null, null, null], null],
+      [
+        "a cart that got more since",
+        line.removed,
+        (_: string, { lines }: Cart) =>
+          happens(bench, owner, [["checkout.cart.line-quantity-set", { lineId: lines[0], quantity: 5 }]]),
+        409,
+        [2, 0, 0],
+        [],
+      ],
+      ["a cart its buyer has claimed since", line.removed, claimedBy(owner), 409, [0, 0, 0], []],
+      ["a cart another has claimed since", line.removed, claimedBy(accounts.recovery), 400, [null, null, null], []],
+      [
+        "a line that was lost to other changes",
+        "checkout.session.cart-cleanup-completed",
+        async (_: string, { lines }: Cart) => {
+          await everywhere(
+            bench,
+            `UPDATE event_store_events SET payload = (payload - 'vector')
+                || '{"ownerStatus":"failed-safe","reason":"cart-changed"}'
+              WHERE event_type = 'checkout.command-attempt.completed' AND payload->>'target' = $1`,
+            [lines[0]],
+          );
+          await happens(bench, owner, [inCart(owner, 640 + 7 * 10, 3)]);
+        },
+        409,
+        [0, null, null],
+        [],
+      ],
+    ] as const
+  ).entries()) {
+    const at3 = 640 + n * 10;
+    const lines = [id("cli", at3), id("cli", at3 + 1), id("cli", at3 + 2)] as const;
+    const before = `anon_parity-before-${n}`;
+    await happens(bench, owner, [inCart(owner, at3, quantities[0]), inCart(owner, at3 + 1, quantities[1])]);
+    await happens(bench, before, [inCart(before, at3 + 2, quantities[2])]);
+    await bench.sync();
+    await fill(bench, owner, [
+      cartLine(owner, at3, "other", quantities[0]),
+      cartLine(owner, at3 + 1, "other", quantities[1]),
+    ]);
+    await fill(bench, before, [cartLine(before, at3 + 2, "other", quantities[2])]);
+    const beside = { "x-checkout-anonymous-cart-id": before };
+    const source = await judge(bench, "stranger", {}, beside);
+    const begun = await compare.same(`${name}, begun`, 201, begin(bench, { source }, "stranger", beside));
+    const opened = begun.typescript.json<Begun>().session_id;
+    await bench.sync();
+    await level(bench);
+
+    const ask = confirm(bench, opened, usual, "stranger");
+    await unstorable(bench, fails, () =>
+      working(bench, () => compare.same(`${name}, as it cannot be finished`, 400, ask)),
+    );
+    await then(name, { lines, before, opened });
+    await level(bench);
+    const native = databases.on("native", "checkout");
+    const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
+    const { last } = (await native.query<{ last: string }>(sql)).rows[0]!;
+    for (const door of ["front", "back"] as const)
+      await working(bench, () => compare.same(`${name}, ${door}`, status, ask, { door }));
+    await same(bench, name);
+
+    const { rows } = await native.query<{ line: string; kept: number }>(
+      `SELECT payload->>'lineId' AS line, coalesce((payload->>'quantity')::int, 0) AS kept FROM event_store_events
+        WHERE global_position > $1 AND event_type = ANY ($2) ORDER BY global_position`,
+      [last, Object.values(line)],
+    );
+    expected(bench, `${name}, how often a cart changed`, rows.length, left.filter((kept) => kept !== null).length);
+    const kept = lines.map((id) => rows.find((row) => row.line === id)?.kept ?? null);
+    expected(bench, `${name}, what is left of each line`, JSON.stringify(kept), JSON.stringify(left));
+    const told = await compare.same(`${name}, the checkout`, 200, at(`${sessions}/${opened}`, "stranger"));
+    const { cart_line_ids_left_out: out } = told.native.json<Readonly<{ cart_line_ids_left_out?: unknown }>>();
+    const right = stayed?.length ? stayed.map((n) => lines[n]) : undefined;
+    expected(bench, `${name}, what is told to have stayed`, JSON.stringify(out), JSON.stringify(right));
+    await compare.same(`${name}, the cart`, 200, at("/account/cart", "stranger", { headers: beside }));
+  }
+}
+
 /** A payment starts and Checkout cannot note it, at either side. Whoever confirms again is told of that payment. */
 export async function unnoted(bench: Bench) {
-  const { compare, databases } = bench;
+  const { compare } = bench;
   await ready(bench);
   says(bench);
   const { confirmationTokenId } = newCard();
-  const everywhere = async (sql: string) => {
-    for (const side of sides) await databases.on(side, "checkout").query(sql);
-  };
   for (const [name, more, status, answers] of [
     ["a page that is not noted", {}, 500, makes()],
     ["a card that is not noted", { confirmationTokenId }, 409, withCard()],
@@ -621,12 +771,9 @@ export async function unnoted(bench: Bench) {
     const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early), ...more };
     stripeOf(bench).answers([], answers);
     const ask = confirm(bench, opened, body);
-    await everywhere(`
-      CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
-      CREATE TRIGGER parity_fails BEFORE INSERT ON event_store_events FOR EACH ROW
-        WHEN (NEW.event_type = 'checkout.session.payment-started') EXECUTE FUNCTION parity_fails()`);
-    await working(bench, () => compare.same(name, status, ask));
-    await everywhere("DROP TRIGGER parity_fails ON event_store_events; DROP FUNCTION parity_fails()");
+    await unstorable(bench, "checkout.session.payment-started", () =>
+      working(bench, () => compare.same(name, status, ask)),
+    );
     expected(bench, name, payments(bench).length, 1);
     // Another card changes nothing of a payment that is there.
     const other = confirm(bench, opened, { ...body, confirmationTokenId: "ctoken_another" });

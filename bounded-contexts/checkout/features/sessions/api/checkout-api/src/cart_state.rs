@@ -18,8 +18,6 @@ const LOCKED: &str = "locked-listing";
 pub const NOT_YOURS: &str = "Cart is owned by a different account.";
 pub const NO_LINE: &str = "Cart line not found.";
 pub const LINE_TAKEN: &str = "Cart line has already been added.";
-pub const UNSTARTED: &str = "Cart has not been initialized.";
-pub const EMPTY: &str = "Cart must contain at least one line.";
 
 /// Why a change is refused, in the words its sender reads.
 pub type Refused = String;
@@ -268,18 +266,6 @@ impl State {
     pub fn remove(&self, acting: &str, line: &str) -> Result<NewEvent, Refused> {
         self.held(acting, line)?;
         Ok(event(REMOVED, json!({ "lineId": line })))
-    }
-
-    /// `CheckoutCart`, for whoever the cart is.
-    pub fn check_out(&self, at: &str) -> Result<NewEvent, Refused> {
-        let Some(owner) = &self.filled_by else {
-            return Err(UNSTARTED.into());
-        };
-        if self.lines.is_empty() {
-            return Err(EMPTY.into());
-        }
-        let data = json!({ "buyerAccountId": owner, "checkedOutAt": at });
-        Ok(event(CHECKED_OUT, data))
     }
 }
 
