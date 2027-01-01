@@ -323,6 +323,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           providerProfileVersion,
           catalogMapping,
           observedAt: input.observation.observed_at,
+          sourcePayload: input.observation.source_payload,
           productAssetSource: input.productAssetSource,
           context: input.context,
           promoteAsDraft: input.promoteAsDraft === true,
@@ -341,6 +342,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           providerProfileVersion,
           catalogMapping,
           observedAt: input.observation.observed_at,
+          sourcePayload: input.observation.source_payload,
           productAssetSource: input.productAssetSource,
           context: input.context,
           promoteAsDraft: input.promoteAsDraft === true,
@@ -623,6 +625,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       providerProfileVersion,
       catalogMapping,
       observedAt: input.observation.observed_at,
+      sourcePayload: input.observation.source_payload,
       context: input.context,
     });
 

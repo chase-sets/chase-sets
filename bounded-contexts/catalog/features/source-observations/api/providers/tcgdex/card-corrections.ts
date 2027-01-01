@@ -123,16 +123,26 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
 const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
 
 /**
- * Gallery sets TCGdex lists as sets of their own, with no picture on any card, and where it keeps
- * their pictures: under the main set the gallery was packed with.
+ * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
+ * under the main set it was packed with. Those of the promos and of the Japanese sets are in the set's own folder,
+ * for some numbers only: TCGdex answers 404 for the others, and such a card is promoted without a picture. The
+ * address has the card's own language, so a set that also exists in Chinese never shows a Japanese card.
  */
-const galleryPictureFolders: ReadonlyMap<string, string> = new Map([
+const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh4.5sv", "swsh/swsh4.5"],
   ["swsh9tg", "swsh/swsh9"],
   ["swsh10tg", "swsh/swsh10"],
   ["swsh11tg", "swsh/swsh11"],
   ["swsh12tg", "swsh/swsh12"],
   ["swsh12.5gg", "swsh/swsh12.5"],
+  ["svp", "sv/svp"],
+  ["mep", "me/mep"],
+  ["S8b", "S/S8b"],
+  ["SM12a", "SM/SM12a"],
+  ["S12a", "S/S12a"],
+  ["SM8b", "SM/SM8b"],
+  ["SV5M", "SV/SV5M"],
+  ["SV8", "SV/SV8"],
 ]);
 
 /** The mark a card gets when nothing tells which finish it was printed in, and the key of its variant. */
@@ -437,8 +447,25 @@ export function tcgdexCardPicture(
   languageCode: string,
 ): string | null {
   if (card.image) return card.image;
-  const folder = galleryPictureFolders.get(setId);
+  const folder = unnamedPictureFolders.get(setId);
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
+}
+
+/** Whether `tcgdexCardPicture` may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
+export function mayBeUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined): boolean {
+  return [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`));
+}
+
+/** Whether Catalog worked this address out because the record names no picture. Then there may be none. */
+export function isUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined, sourcePayload: unknown): boolean {
+  return (
+    mayBeUnnamedTcgdexPicture(imageBaseUrl) &&
+    typeof sourcePayload === "object" &&
+    sourcePayload !== null &&
+    // What is not a card as TCGdex sends one says nothing.
+    "localId" in sourcePayload &&
+    !(sourcePayload as { image?: unknown }).image
+  );
 }
 
 const finishes = ["normal", "holo", "reverse"] as const;

@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x86f7_025f_644e_f5bb,
+            0x8a99_8582_85a6_0ebc,
         ),
         (
             READINESS,
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xb8f7_80e9_e84e_fe6b,
+            0x09f6_b16c_50eb_8452,
         ),
         (
             DOMAIN,
@@ -463,13 +463,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x8401_b8b1_0817_853a,
+            0x0641_500c_5d59_e8ba,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x7cd0_a84b_02d4_fe44,
+            0xfd09_745d_c5f6_5845,
         ),
         (
             REGISTRY,
