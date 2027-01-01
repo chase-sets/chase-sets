@@ -2298,7 +2298,7 @@ describe("platform Kubernetes deployment", () => {
       done("before"),
       problem,
       done("after"),
-      `${warning}1 problems. The first: ${problem.replace("%", "%25")}`,
+      `${warning}1 problems. The first: ${problem.replaceAll("%", "%25")}`,
     ]);
 
     const missing = `${warning}the log of proof-chase-sets-platform-platform-bootstrap has no finished look`;
