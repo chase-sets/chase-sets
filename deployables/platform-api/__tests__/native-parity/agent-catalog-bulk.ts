@@ -332,14 +332,17 @@ export async function pages(bench: Bench) {
   for (const work of [blueprints, categories] as const) {
     const [table, id, key] = listOf(work);
     const kind = work.one.slice(0, 3);
+    // What is listed of a Category goes with the Category.
+    const filled = work === categories ? ["catalog_categories", table] : [table];
     const add = async (from: number, to: number) => {
       for (const side of sides)
-        await databases.on(side, "catalog").query(
-          `INSERT INTO ${table} SELECT (jsonb_populate_record(one.kept, jsonb_build_object('${id}',
-              '${kind}_many' || lpad(n::text, 6, '0'), '${key}', 'many ' || lpad(n::text, 6, '0'), 'status', 'draft'))).*
-            FROM (SELECT kept FROM ${table} kept ORDER BY ${id} LIMIT 1) one, generate_series($1::int, $2::int) n`,
-          [from, to],
-        );
+        for (const into of filled)
+          await databases.on(side, "catalog").query(
+            `INSERT INTO ${into} SELECT (jsonb_populate_record(one.kept, jsonb_build_object('${id}',
+                '${kind}_many' || lpad(n::text, 6, '0'), '${key}', 'many ' || lpad(n::text, 6, '0'), 'status', 'draft'))).*
+              FROM (SELECT kept FROM ${into} kept ORDER BY ${id} LIMIT 1) one, generate_series($1::int, $2::int) n`,
+            [from, to],
+          );
     };
     const many = { ...work.does, ...matching({ search: "many 0" }) };
     await add(1, 1_001);
@@ -351,7 +354,7 @@ export async function pages(bench: Bench) {
     await preview(bench, work, many, words);
     await confirm(bench, work, many, words);
     for (const side of sides)
-      await databases.on(side, "catalog").query(`DELETE FROM ${table} WHERE ${id} LIKE '${kind}\\_many%'`);
+      await databases.on(side, "catalog").query(`DELETE FROM ${filled[0]} WHERE ${id} LIKE '${kind}\\_many%'`);
   }
   await sameKept(bench, "what was kept of many", 8);
   await sameKeys(bench, "the keys of many", 4);
