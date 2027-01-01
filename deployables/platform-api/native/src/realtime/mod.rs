@@ -4,7 +4,7 @@
 //! It belongs to no context. It reads the patches five of them keep, where this host has their databases,
 //! and leaves a page that needs another to the TypeScript API.
 
-mod address;
+pub mod address;
 mod cursor;
 #[cfg(test)]
 mod incumbent_tests;

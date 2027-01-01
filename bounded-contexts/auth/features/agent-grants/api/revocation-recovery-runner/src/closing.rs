@@ -5,9 +5,38 @@ use crate::{
     epoch::{self, Consumer, Entry, Guard, Journal, Source},
 };
 use chase_sets_projection_runner::postgres::{Error, Handler, steps::Steps};
+use std::future::Future;
 
 /// The one store that can be asked to close a key.
 pub const MARKETPLACE: &str = "marketplace";
+
+/// Where the steps that end something run: in a job's pass, or for a request.
+pub trait Runs {
+    /// One transaction on `context`, committed only when its work succeeds. After an error it may have
+    /// been committed all the same, so the work must be safe to repeat.
+    fn on<T>(
+        &mut self,
+        context: &'static str,
+        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
+    ) -> impl Future<Output = Result<T, Error>>;
+
+    /// Whether there is time for another step.
+    fn has_time(&self) -> bool;
+}
+
+impl Runs for Steps<'_> {
+    async fn on<T>(
+        &mut self,
+        context: &'static str,
+        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        Steps::on(self, context, work).await
+    }
+
+    fn has_time(&self) -> bool {
+        self.elapsed() < crate::postgres::ENDING
+    }
+}
 
 /// The store that owns a key.
 #[derive(Debug, Clone, Copy)]
@@ -35,12 +64,12 @@ const CONSUMER: &str = "consumer";
 
 /// Has every store that reads the key close it (`driveClosure`). One that cannot be reached leaves it
 /// closing, and the answer is false. `may` is asked before each of them.
-pub async fn close<E: From<Error>>(
-    steps: &mut Steps<'_>,
+pub async fn close<S: Runs, E: From<Error>>(
+    steps: &mut S,
     home: Home,
     key: &str,
     closing: &Source,
-    may: impl Fn(&Steps<'_>) -> Result<(), E>,
+    may: impl Fn(&S) -> Result<(), E>,
 ) -> Result<bool, E> {
     let guard = closing.guard();
     for consumer in closing.pending() {

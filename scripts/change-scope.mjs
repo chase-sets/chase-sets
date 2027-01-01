@@ -251,6 +251,42 @@ const contextMetadataRoutePatterns = [
   /^infrastructure\/platform-runtime\/source-context-wake-registry\/[^/]+\.ts$/,
   /^docs\/architecture\/push-first-projection-migration\.md$/,
 ];
+// Files a workspace's unit tests read from outside its dependencies, where those tests are too slow to run for every
+// change. scripts/repository-wide-tests.mjs lists the ones that do run every time.
+const foreignTestInputPatterns = new Map([
+  [
+    "bounded-contexts/marketplace",
+    [
+      /^bounded-contexts\/checkout\/(?:features\/sell-list\/api\/marketplace-handoff|support\/request-support\/checkout-confirmation)\.ts$/,
+      /^deployables\/platform-api\/__tests__\/listing-channel-activation-composition\.db\.test\.ts$/,
+      /^scripts\/check-structure\/marketplace-attempt-callers\.mjs$/,
+    ],
+  ],
+  ["bounded-contexts/payments", [/^scripts\/provider-object-disposition\//]],
+  [
+    "deployables/platform-api",
+    [/^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/],
+  ],
+  [
+    "deployables/platform-worker",
+    [
+      boundedContextManifest,
+      /^bounded-contexts\/[^/]+\/tests\/worker-graph\.contract\.json$/,
+      /^bounded-contexts\/discovery\/features\/item-detail\/read-model\/item-detail-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/discovery\/features\/google-shopping-operations\/read-model\/feed-row-projection-backend\/src\/apply\.rs$/,
+    ],
+  ],
+  ["deployables/tcgplayer-connector-extension", [/^scripts\/(?:workspace-source-aliases|lib\/repo)\.mjs$/]],
+  [
+    "infrastructure/observability",
+    [
+      /^infrastructure\/digitalocean\/observability\//,
+      /^infrastructure\/helm\/platform\/templates\/observability-/,
+      /^deployables\/platform-worker\/src\/main\.ts$/,
+      /^bounded-contexts\/checkout\/features\/sessions\/api\/checkout-observability-contract\.ts$/,
+    ],
+  ],
+]);
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
@@ -294,6 +330,9 @@ const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$
 // Shared test configuration can affect verification without changing the
 // shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
+// What decides which unit tests may read which files: a weaker list or guard must face every unit test. This file decides
+// it too, but it changes too often to run them all each time.
+const repositoryReadGuardPatterns = [/^scripts\/(?:repository-wide-tests|lib\/repository-read-(?:guard|scope))\.mjs$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/db-test-groups.mjs",
   "scripts/run-workspaces.mjs",
@@ -582,6 +621,12 @@ export function classifyChanges({
       );
     }
 
+    for (const { root, dirName, name } of workspaces) {
+      if (matchesAny(filePath, foreignTestInputPatterns.get(`${root}/${dirName}`) ?? [])) {
+        directlyTestOnlyAffectedWorkspaces.add(name);
+      }
+    }
+
     // A native host input rebuilds the platform image even where the workspace excludes Rust.
     nativeHostChanged ||= matchesAny(filePath, nativeHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
@@ -746,6 +791,13 @@ export function classifyChanges({
   if (publicPresenceWorkspace && normalizedFiles.length > 0 && !(dbTestsRequired && affectedWorkspaceSet.size === 0)) {
     directlyTestOnlyAffectedWorkspaces.add(publicPresenceWorkspace);
     affectedWorkspaceSet.add(publicPresenceWorkspace);
+  }
+  // Added after the DB decision too, because the guard leaves DB tests out.
+  if (normalizedFiles.some((filePath) => matchesAny(filePath, repositoryReadGuardPatterns))) {
+    for (const { name } of workspaces) {
+      directlyTestOnlyAffectedWorkspaces.add(name);
+      affectedWorkspaceSet.add(name);
+    }
   }
   const affectedWorkspaces = workspaces
     .map((workspace) => workspace.name)

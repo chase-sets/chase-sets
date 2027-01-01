@@ -72,7 +72,7 @@ impl Basis {
         let now = now();
         let mut session = from.ordering.session().await?;
         let clocks = Clocks::read(&mut session, &now).await?;
-        let supply = Supply::load(&mut session, &asked, buyer, &holds).await?;
+        let supply = Supply::load(&from.ordering, session, &asked, buyer, &holds).await?;
         Ok(Self {
             postage: Postage {
                 option: asked.option,
@@ -124,7 +124,7 @@ impl Basis {
     /// `applyTaxToPlan`, which adds nothing.
     pub fn taxed(&self, plan: &Plan) -> Result<(), Stop> {
         if self.needs_tax_quotes && !plan.drafts.is_empty() {
-            return Err(Stop::refused(NO_TAX));
+            return Err(Stop::threw(NO_TAX));
         }
         Ok(())
     }
@@ -134,12 +134,12 @@ impl Basis {
         let [draft] = &plan.drafts[..] else {
             return Ok(None);
         };
-        let policy = self.check.as_ref().map_err(|told| Stop::refused(told))?;
+        let policy = self.check.as_ref().map_err(|told| Stop::threw(told))?;
         Quote::of(draft.quote.subtotal, policy, &self.now).map(Some)
     }
 
     pub fn preview(&self) -> Result<Value, Stop> {
-        let Triage { ready, unavailable } = triage(&self.supply, &self.asked.lines)?;
+        let Triage { ready, unavailable } = triage(&self.supply, &self.asked)?;
         if ready.is_empty() {
             return Ok(self.told(&Told {
                 ready: Vec::new(),
@@ -518,6 +518,6 @@ pub mod tests {
         let line = json!([{ "productId": "p", "quantity": 1 }]);
         let mut basis = basis(&json!({ "lines": line }), &[json!({})], Vec::new());
         basis.needs_tax_quotes = true;
-        assert_eq!(basis.preview(), Err(Stop::refused(NO_TAX)));
+        assert_eq!(basis.preview(), Err(Stop::threw(NO_TAX)));
     }
 }

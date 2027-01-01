@@ -2,7 +2,7 @@
 //! as `fetchPinnedClientIdMetadata` does. What goes wrong never carries an address, a body or the
 //! secret.
 use crate::{EVENT_TYPE, Fault, ID, SIGNATURE, destination::Reach, signature};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Request,
     body::Bytes,
@@ -40,6 +40,44 @@ pub struct Webhook<'a> {
     pub id: &'a str,
     pub event_type: &'a str,
     pub body: &'a str,
+}
+
+/// Why there is nothing from an address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unread {
+    /// It is not one to ask, or its host has no address that is.
+    Refused,
+    /// There was no answer in time, or it was no success. A redirect is none.
+    Unreachable,
+    /// There is more than was asked for.
+    TooLong,
+}
+
+/// A host that may be asked, found once.
+pub struct Reached {
+    sender: Sender,
+    url: Url,
+    addresses: Vec<SocketAddr>,
+    until: Instant,
+}
+
+impl Reached {
+    /// What is there, asked for once at the most and in what is left of the time.
+    pub async fn read(self, most: usize) -> Result<Bytes, Unread> {
+        let (sender, url, until) = (&self.sender, &self.url, self.until);
+        let request = asking(Request::get(target(url)), url)
+            .header(ACCEPT, "application/json")
+            .body(Full::default());
+        let request = request.map_err(|_| Unread::Refused)?;
+        let connection = sender.open(url, &self.addresses, until).await;
+        let connection = connection.ok_or(Unread::Unreachable)?;
+        let answer = exchange(connection, request, Some(most), until).await;
+        let (status, body) = answer.ok_or(Unread::Unreachable)?;
+        match body {
+            Some(body) if (200..300).contains(&status) => body,
+            _ => Err(Unread::Unreachable),
+        }
+    }
 }
 
 /// Sends webhooks as far as it reaches.
@@ -119,6 +157,11 @@ impl Sender {
         }
     }
 
+    /// Whether an address is of a form that `find` takes. What its host stands for is not looked up.
+    pub fn allows(&self, url: &Url) -> bool {
+        self.reach.allows(url)
+    }
+
     /// Reads what is at an address, once at the most and in no more than `limit`. None where it does
     /// not reach, for an answer that is no success, a redirect among them, and for one of more than
     /// `most` bytes.
@@ -128,20 +171,32 @@ impl Sender {
         limit: Duration,
         most: usize,
     ) -> impl Future<Output = Option<Bytes>> + Send + use<> {
+        let found = self.find(url, limit);
+        async move { found.await.ok()?.read(most).await.ok() }
+    }
+
+    /// The host of an address that `read` may ask, for whoever has to know why not or decides in between.
+    /// What it takes is part of `limit`.
+    pub fn find(
+        &self,
+        url: &str,
+        limit: Duration,
+    ) -> impl Future<Output = Result<Reached, Unread>> + Send + use<> {
         let url = Url::parse(url).ok();
         let url = url.filter(|url| self.reach.allows(url));
         let sender = self.clone();
         async move {
             let until = Instant::now() + limit;
-            let url = url?;
+            let url = url.ok_or(Unread::Refused)?;
             let found = timeout_at(until, sender.addresses(&url)).await;
-            let addresses = found.ok()??;
-            let request = asking(Request::get(target(&url)), &url)
-                .header(ACCEPT, "application/json")
-                .body(Full::default());
-            let connection = sender.open(&url, &addresses, until).await?;
-            let (status, body) = exchange(connection, request.ok()?, Some(most), until).await?;
-            body.filter(|_| (200..300).contains(&status))
+            let found = found.map_err(|_| Unread::Unreachable)?;
+            let addresses = found.ok_or(Unread::Refused)?;
+            Ok(Reached {
+                sender,
+                url,
+                addresses,
+                until,
+            })
         }
     }
 
@@ -234,13 +289,13 @@ async fn connect(addresses: &[SocketAddr], until: Instant) -> Option<TcpStream> 
 }
 
 /// One request over a connection of its own, which ends with it: the status of its answer, and the body
-/// where `most` says how long it may be and it is no longer.
+/// where `most` says how long it may be.
 async fn exchange(
     connection: Connection,
     request: Request<Full<Bytes>>,
     most: Option<usize>,
     until: Instant,
-) -> Option<(u16, Option<Bytes>)> {
+) -> Option<(u16, Option<Result<Bytes, Unread>>)> {
     let answered = async {
         let (mut sender, connection) = http1::handshake(TokioIo::new(connection)).await?;
         let mut driven = JoinSet::new();
@@ -248,10 +303,15 @@ async fn exchange(
         let answer = sender.send_request(request).await?;
         let status = answer.status().as_u16();
         let body = match most {
-            Some(most) => Limited::new(answer.into_body(), most).collect().await.ok(),
+            Some(most) => Some(Limited::new(answer.into_body(), most).collect().await),
             None => None,
         };
-        Ok::<_, hyper::Error>((status, body.map(|body| body.to_bytes())))
+        let body = body.map(|body| match body {
+            Ok(body) => Ok(body.to_bytes()),
+            Err(error) if error.is::<LengthLimitError>() => Err(Unread::TooLong),
+            Err(_) => Err(Unread::Unreachable),
+        });
+        Ok::<_, hyper::Error>((status, body))
     };
     let answer = timeout_at(until, answered).await.ok()?.ok()?;
     (answer.0 >= 200).then_some(answer)

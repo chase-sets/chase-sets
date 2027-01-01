@@ -6,7 +6,7 @@ use std::future::Future;
 
 use catalog_scope_sync_count_quote::{
     CountAccountSlot, CountLedgerWriteError, CountUsageObservationAttempt,
-    ScrydexCountUsageObservation, UsageLedgerTransaction, retain_count_capture_usage_observation,
+    ScrydexCountUsageObservation, UsageLedgerTransaction, retain_usage_observation,
 };
 use serde_json::{
     json,
@@ -128,7 +128,7 @@ where
     }
     let entry = LedgerEntry::from_snapshot(snapshot).ok_or(ScrydexUsageLedgerError::Refused)?;
     let tx = open().await.map_err(ScrydexUsageLedgerError::Open)?;
-    retain_count_capture_usage_observation(tx, slot, &entry.observation())
+    retain_usage_observation(tx, slot, &entry.observation())
         .await
         .map_err(ScrydexUsageLedgerError::Ledger)
 }

@@ -9,7 +9,7 @@ describe("marketplace sales fee schedule policy", () => {
   it("declares the single ratified launch schedule", () => {
     expect(MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE).toEqual({
       label: "Standard seller terms",
-      marketplaceSalesFeePercentageBps: 500,
+      marketplaceSalesFeePercentageBps: 299,
       marketplaceSalesFeeFixedAmount: "0.00",
       marketplaceSalesFeeCapAmount: "25.00",
       shippingAllowancePercentageBps: 500,
@@ -17,9 +17,10 @@ describe("marketplace sales fee schedule policy", () => {
   });
 
   it.each([
-    ["5.00", "0.25"],
-    ["100.00", "5.00"],
-    ["500.00", "25.00"],
+    ["0.02", "0.01"],
+    ["5.00", "0.15"],
+    ["100.00", "2.99"],
+    ["836.12", "25.00"],
     ["1000.00", "25.00"],
   ])("quotes %s at %s", (basisAmount, expectedFee) => {
     expect(quoteMarketplaceSalesFee(basisAmount, MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE)).toBe(expectedFee);

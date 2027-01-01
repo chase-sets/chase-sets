@@ -23,6 +23,14 @@ impl Sites {
         }
     }
 
+    /// Whether the request says which address its caller has: `resolveClientAddress` of the same file.
+    pub fn tells_address(self, call: &Call) -> bool {
+        let is_there = |text: &str| !js::trim(text).is_empty();
+        let forwarded = call.header("x-forwarded-for").unwrap_or_default();
+        let real = call.header("x-real-ip").unwrap_or_default();
+        self.trusts_proxy && (forwarded.split(',').any(is_there) || is_there(&real))
+    }
+
     /// The site's origin as text, and not yet looked at.
     pub fn public(self, call: &Call) -> String {
         let forwarded = |name| {

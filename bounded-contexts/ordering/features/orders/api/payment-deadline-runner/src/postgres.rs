@@ -7,6 +7,11 @@ use crate::{CANCELLED, Refused, cancel};
 use chase_sets_payments_payment_outcome_runner::postgres::{
     BeforeDeadline, Unverified, reconcile_order_payment_before_deadline,
 };
+use chase_sets_payments_refund_effect_runner::{
+    Stop,
+    payment::{self, Payment},
+};
+use chase_sets_projection_runner::Fact;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
@@ -14,6 +19,7 @@ use chase_sets_projection_runner::postgres::{
     job::{Schedule, Write},
     steps::{Completion, Fault, Steps, Tally, run_steps_fenced},
 };
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     num::NonZeroU32,
@@ -22,12 +28,18 @@ use std::{
 };
 
 mod lost_disputes;
+mod refunded;
 #[cfg(test)]
 pub(crate) use lost_disputes::{CANDIDATE, KEPT, LOST, SETTLE_MS, UNCLEAR};
 pub use lost_disputes::{LostDisputes, from, is_utc_time, run_lost_disputes};
+#[cfg(test)]
+pub(crate) use refunded::{
+    CANDIDATE as REFUNDED_ORDER, LIST as REFUNDED_ORDERS, SETTLE_MS as REFUND_SETTLE_MS,
+};
+pub use refunded::{RefundedOrders, run_refunded_orders};
 
 const ORDERING: &str = "ordering";
-/// The context both jobs open beyond their own, for the payments.
+/// The context each job opens beyond its own, for the payments.
 pub const FURTHER: &[&str] = &["payments"];
 
 /// The incumbent's `limit`.
@@ -123,6 +135,27 @@ pub(crate) const GIVE_BACK: &str = "UPDATE ordering_listing_purchase_limit_usage
              updated_at = now()
          WHERE buyer_account_id = $1
            AND listing_id = $2";
+
+/// The id of the order after which a job over a list of them goes on in its next pass, unless
+/// the last one came to the end. A worker that starts begins with the first.
+struct After(Mutex<Option<String>>);
+
+impl After {
+    const fn none() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, order: Option<&str>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = order.map(str::to_owned);
+    }
+}
 
 /// The deadline of an order, as the database writes it, and its id: its place in the list.
 type Place = (String, String);
@@ -373,6 +406,38 @@ async fn give_up(
         events: vec![(CANCELLED, payload)],
     };
     handler.append_as_system(vec![write]).await.map(Ok)
+}
+
+/// `cancelOrderAndReleaseLimits`: cancels the order `id` as `decide` says of its complete
+/// history, and gives back what it took of its listings' purchase limits. Whether it did.
+async fn cancel_order(
+    handler: &mut Handler<'_>,
+    id: &str,
+    buyer: &str,
+    decide: impl FnOnce(&[Fact]) -> Result<Option<Value>, Refused>,
+) -> Result<bool, Error> {
+    release_limits(handler, id, buyer).await?;
+    let stream = format!("ordering.order-{id}");
+    let history = handler.target_stream(&stream).await?;
+    let Some(payload) = decide(&history).map_err(|Refused| Error::Handler)? else {
+        return Ok(false);
+    };
+    let write = Write {
+        stream,
+        length: history.len(),
+        events: vec![(CANCELLED, payload)],
+    };
+    handler.append_as_system(vec![write]).await
+}
+
+/// The payment `id` as Payments' own facts leave it. None for one nobody has heard of.
+async fn payment_of(handler: &mut Handler<'_>, id: &str) -> Result<Option<Payment>, Error> {
+    let history = handler.target_stream(&payment::stream(id)).await?;
+    payment::fold(&history).map_err(unreadable)
+}
+
+fn unreadable(_: Stop) -> Error {
+    Error::Handler
 }
 
 /// Gives back what `order` took of the purchase limits of its listings for `buyer`.

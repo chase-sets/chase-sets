@@ -121,16 +121,36 @@ pub async fn is_operator(
     caller: &Caller,
     membership_id: &str,
 ) -> Result<Option<bool>, Failed> {
+    let denied = denies_operator(db, caller, membership_id).await?;
+    Ok((denied != Some(UNKNOWN)).then_some(denied.is_none()))
+}
+
+/// The one of `OperatorAuthorityDenialReason` that is no answer: nobody could say.
+pub const UNKNOWN: &str = "authority-unavailable";
+
+/// `OperatorAuthorityDenialReason`: why this caller does not operate the platform. None where they do.
+pub async fn denies_operator(
+    db: &Pool,
+    caller: &Caller,
+    membership_id: &str,
+) -> Result<Option<&'static str>, Failed> {
     if membership_id.is_empty() {
-        return Ok(Some(false));
+        return Ok(Some("no-membership"));
     }
     let told = membership(db, membership_id).await?;
-    Ok(told.id.is_some().then(|| {
-        told.user_id.as_ref() == Some(&caller.user_id)
-            && told.account_id.as_ref() == Some(&caller.account_id)
-            && told.is_active
-            && told.role_key.as_deref() == Some(PLATFORM_ADMIN)
-    }))
+    let is_theirs = told.user_id.as_ref() == Some(&caller.user_id)
+        && told.account_id.as_ref() == Some(&caller.account_id);
+    Ok(if told.id.is_none() {
+        Some(UNKNOWN)
+    } else if !is_theirs {
+        Some("membership-mismatch")
+    } else if !told.is_active {
+        Some("inactive")
+    } else if told.role_key.as_deref() != Some(PLATFORM_ADMIN) {
+        Some("not-platform-admin")
+    } else {
+        None
+    })
 }
 
 fn membership_of(events: &[Stored]) -> Result<Membership, Failed> {

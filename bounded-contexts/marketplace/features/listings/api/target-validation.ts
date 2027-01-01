@@ -33,6 +33,10 @@ export const acceptListingTargetPriceSchema = mutation.extend({
     }),
   ]),
 });
+/** What the API accepts: a seller's own decision. A price that Pricing evaluated is accepted in-process only. */
+export const acceptSellerTargetPriceSchema = acceptListingTargetPriceSchema.extend({
+  decision: z.strictObject({ kind: z.literal("seller-reference") }),
+});
 export const activateListingForChannelSchema = mutation.extend({
   connectionId: identity,
   expectedTargetPriceRevision: revision.positive(),

@@ -17,14 +17,16 @@ export type Reply = Readonly<{
   status?: number;
   /** Text goes as it is, anything else as JSON. */
   body?: unknown;
+  /** What it says besides, such as the name it gives the request. */
+  headers?: Readonly<Record<string, string>>;
   /** Milliseconds until it is said. */
   after?: number;
   /** The connection ends halfway through the body, or before anything is said. */
   ends?: "early" | "unsaid";
 }>;
 
-/** One answer for everything, or what is said to a request for a path. */
-type Always = Reply | ((path: string) => Reply);
+/** One answer for everything, or what is said to a request for a path with this body. */
+type Always = Reply | ((path: string, body: string, side: Side) => Reply);
 
 type Asked = Readonly<{ method: string; path: string; headers: readonly string[]; body: string }>;
 
@@ -41,17 +43,18 @@ const ofTheClient = new Set([
   "user-agent",
 ]);
 
-async function standIn() {
+async function standIn(side: Side) {
   const asked: Asked[] = [];
   let next: Reply[] = [];
   let always: Always | undefined;
-  const say = (response: ServerResponse, { status = 200, body = "", ends }: Reply) => {
+  const say = (response: ServerResponse, { status = 200, body = "", headers = {}, ends }: Reply) => {
     if (ends === "unsaid") return response.destroy();
     const text = typeof body === "string" ? body : JSON.stringify(body);
     const more = ends === "early" ? 10 : 0;
     response.writeHead(status, {
       "content-type": "application/json",
       "content-length": String(Buffer.byteLength(text) + more),
+      ...headers,
     });
     if (more === 0) return response.end(text);
     return response.write(text, () => response.destroy());
@@ -65,13 +68,9 @@ async function standIn() {
         const name = request.rawHeaders[at]!.toLowerCase();
         if (!ofTheClient.has(name)) headers.push(`${name}: ${request.rawHeaders[at + 1]}`);
       }
-      asked.push({
-        method: request.method ?? "",
-        path: request.url ?? "",
-        headers: headers.sort(),
-        body: Buffer.concat(chunks).toString("latin1"),
-      });
-      const usual = typeof always === "function" ? always(request.url ?? "") : always;
+      const [path, body] = [request.url ?? "", Buffer.concat(chunks).toString("latin1")];
+      asked.push({ method: request.method ?? "", path, headers: headers.sort(), body });
+      const usual = typeof always === "function" ? always(path, body, side) : always;
       const reply = next.shift() ?? usual ?? { ends: "unsaid" };
       if (reply.after === undefined) say(response, reply);
       else setTimeout(() => say(response, reply), reply.after);
@@ -139,8 +138,8 @@ export async function startStripe(): Promise<StripeStandIns> {
       const [one, other] = sides.map((side) => {
         const all = asked()[side].map((request) => {
           const text = JSON.stringify(request);
-          // An id behind an escaped colon looks like the end of a longer word.
-          return twins ? text.replaceAll("%3A", "%3A ") : text;
+          // An id behind an escaped colon or slash looks like the end of a longer word.
+          return twins ? text.replaceAll(/%(?:3A|2F)/gu, "$& ") : text;
         });
         return isUnordered ? all.sort() : all;
       }) as [string[], string[]];

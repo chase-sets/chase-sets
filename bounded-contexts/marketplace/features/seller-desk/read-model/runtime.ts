@@ -6,8 +6,8 @@ import {
   type SellerAttentionSourceId,
 } from "@chase-sets/seller-attention-queue";
 
-/** Sources the caller may not read, each with the reason the queue gives for leaving it out. */
-export type WithheldSellerAttentionSources = ReadonlyMap<SellerAttentionSourceId, string>;
+/** Sources the caller may not read. */
+export type WithheldSellerAttentionSources = ReadonlySet<SellerAttentionSourceId>;
 
 export type SellerAttentionQueuePort = Readonly<{
   /** Withheld sources are never loaded: the queue reports them as unavailable. */
@@ -21,12 +21,20 @@ export function createSellerAttentionQueueRuntime(sources: readonly SellerAttent
   return {
     loadQueue: (context, withheld) =>
       aggregateSellerAttentionQueue(
-        sources.map((source) => withholdSource(source, withheld?.get(source.id))),
+        sources.map((source) => (withheld?.has(source.id) ? withhold(source) : source)),
         context,
+        (source, error) => {
+          if (withheld?.has(source)) return;
+          console.warn("[marketplace] a source of the seller attention queue could not be read", {
+            source,
+            accountId: context.accountId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        },
       ),
   };
 }
 
-function withholdSource(source: SellerAttentionSource, reason: string | undefined): SellerAttentionSource {
-  return reason === undefined ? source : { id: source.id, load: () => Promise.reject(new Error(reason)) };
+function withhold({ id }: SellerAttentionSource): SellerAttentionSource {
+  return { id, load: () => Promise.reject(new Error("withheld")) };
 }
