@@ -24,6 +24,7 @@ import {
   e2eSuites,
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
+import { dbTestsOfHelper } from "./lib/db-test-helper-scope.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
 import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
@@ -393,6 +394,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./e2e-suites.mjs",
     "./lib/repo.mjs",
     "./lib/risk-policy-v1.mjs",
+    "./lib/db-test-helper-scope.mjs",
     "./lib/discovery-suggestion-parity-scope.mjs",
     "./lib/platform-pr-db-scope.mjs",
   ]) {
@@ -1094,6 +1096,46 @@ describe("change-scope", () => {
     });
     expect(sweep.dbTestsRequired).toBe(true);
     expect(sweep.affectedWorkspaces).toEqual([]);
+  });
+
+  it.each([
+    ["deployables/platform-api/__tests__/catalog-seed-test-support.ts", ["@chase-sets/app-platform-api"]],
+    ["bounded-contexts/inventory/features/import-batches/tests/source-floor-fixture.ts", ["@chase-sets/inventory"]],
+    // Only a DB test of the platform API uses this one, through a package export.
+    [
+      "bounded-contexts/auth/features/sessions/tests/listing-activation-test-support.ts",
+      ["@chase-sets/app-platform-api", "@chase-sets/auth"],
+    ],
+  ])("runs the DB tests that use the helper %s", (changedFile, testedWorkspaces) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.dbTestsRequired).toBe(true);
+    // The DB jobs follow from this list. Every change adds Public Presence.
+    expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName]);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
+  it.each([
+    // One DB test and about a hundred others use it.
+    "deployables/platform-api/__tests__/native-parity/hosts.ts",
+    // No DB test uses it.
+    "deployables/tcgplayer-connector-extension/tests/connector-loop-support.ts",
+  ])("selects no DB tests for the helper %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.unitTestsRequired).toBe(true);
+  });
+
+  it("follows a changed helper through other helpers to its tests", () => {
+    const importers = new Map([
+      ["a/tests/rows", new Set(["a/tests/database.ts", "a/rows.test.ts"])],
+      ["a/tests/database", new Set(["a/one.db.test.ts", "b/two.db.test.ts", "a/tests/rows.ts"])],
+      ["a/tests/shared", new Set(["a/one.db.test.ts", "a/rows.test.ts"])],
+    ]);
+    expect(dbTestsOfHelper("a/tests/rows.ts", importers)).toEqual(["a/one.db.test.ts", "b/two.db.test.ts"]);
+    expect(dbTestsOfHelper("a/tests/shared.ts", importers)).toEqual([]);
+    expect(dbTestsOfHelper("a/tests/unused.ts", importers)).toEqual([]);
   });
 
   it.each([
@@ -1861,11 +1903,12 @@ describe("change-scope", () => {
     expect(deployableTestScope.e2eSuiteIds).toEqual([]);
 
     const deployableTestSupportScope = classifyChanges({
-      baseDir,
+      // It reads which tests use the helper, so the folder has to exist.
+      baseDir: repoRoot,
       changedFiles: ["deployables/admin-web/app/routes/test-support/http.ts"],
       workspaces: [
         {
-          ...workspace(baseDir, "deployables", "admin-web", "@test/admin-web"),
+          ...workspace(repoRoot, "deployables", "admin-web", "@test/admin-web"),
           packageJson: {
             name: "@test/admin-web",
             dependencies: {},

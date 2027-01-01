@@ -1,0 +1,49 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { normalizePath } from "./repo.mjs";
+
+const withoutExtension = (file) => file.replace(/\.[cm]?[jt]sx?$/, "");
+
+/** Maps each file, without its code extension, to the files that name it in a relative path or a package export. */
+export function readTestImporters(baseDir, workspaces) {
+  const exported = new Map();
+  for (const { dir, packageJson } of workspaces) {
+    for (const [name, file] of Object.entries(packageJson.exports ?? {})) {
+      if (typeof file !== "string") continue;
+      exported.set(
+        path.posix.join(packageJson.name, name),
+        normalizePath(path.relative(baseDir, path.join(dir, file))),
+      );
+    }
+  }
+  const pattern = '"(\\.\\.?|@chase-sets)/[^"]+"';
+  const output = execFileSync("git", ["grep", "-zoE", "--full-name", pattern, "--", "*.ts", "*.tsx"], {
+    cwd: baseDir,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const importers = new Map();
+  for (const line of output.split("\n").filter(Boolean)) {
+    const [file, quoted] = line.split("\0");
+    const name = quoted.slice(1, -1);
+    const target = withoutExtension(
+      name.startsWith(".") ? path.posix.join(path.posix.dirname(file), name) : (exported.get(name) ?? name),
+    );
+    importers.set(target, (importers.get(target) ?? new Set()).add(file));
+  }
+  return importers;
+}
+
+/**
+ * Returns the DB tests that use a changed test helper, when more DB tests than other tests use it. The unit
+ * tests already cover the rest: one DB test uses the native API comparison's helpers and about a hundred others do.
+ */
+export function dbTestsOfHelper(helper, importers) {
+  const found = new Set([helper]);
+  for (const file of found) {
+    for (const importer of importers.get(withoutExtension(file)) ?? []) found.add(importer);
+  }
+  const tests = [...found].filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
+  const dbTests = tests.filter((file) => /\.db\.test\.tsx?$/.test(file));
+  return dbTests.length * 2 > tests.length ? dbTests : [];
+}

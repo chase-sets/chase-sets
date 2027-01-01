@@ -13,6 +13,7 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
+import { dbTestsOfHelper, readTestImporters } from "./lib/db-test-helper-scope.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
   platformPrChangeDoesNotAffectDb,
@@ -544,6 +545,7 @@ export function classifyChanges({
   const directlyRuntimeAffectedWorkspaces = new Set();
   const directlyTestOnlyAffectedWorkspaces = new Set();
   const testOnlyFilesByWorkspace = new Map();
+  const changedTestHelpers = [];
   let workflowChanged = false;
   let terraformChanged = false;
   let previewDeployTerraformChanged = false;
@@ -643,6 +645,7 @@ export function classifyChanges({
         const existing = testOnlyFilesByWorkspace.get(workspace.name) ?? [];
         existing.push(filePath);
         testOnlyFilesByWorkspace.set(workspace.name, existing);
+        if (!/\.(?:(?:test|spec)\.[cm]?[jt]sx?|mdx?)$/.test(filePath)) changedTestHelpers.push(filePath);
       } else {
         directlyRuntimeAffectedWorkspaces.add(workspace.name);
       }
@@ -670,6 +673,14 @@ export function classifyChanges({
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
+  }
+
+  if (changedTestHelpers.length > 0) {
+    const importers = readTestImporters(baseDir, workspaces);
+    for (const test of changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers))) {
+      const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
+      addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
+    }
   }
 
   if (rootTestConfigChanged) {
