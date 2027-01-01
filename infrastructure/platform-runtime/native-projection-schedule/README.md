@@ -69,7 +69,7 @@ Every 30 s or so the host tells the worker that it goes on looking at every cont
 
 ## Told Of An Event
 
-The schedule looks at each context once a second. Whoever knows earlier that an event was stored can say so (`Looks::look_now`), and the schedule then reads at once where that source ends and queues the groups that the event is for. Nothing depends on being told: what is not told is found at the next look. Appends wait for that read, so it comes at most every 100 ms, and after one that took long only after five times as long, though never later than the next look would. The TypeScript worker says so from its wake relay with `WORKER_NATIVE_WAKE=native`.
+The schedule looks at each context once a second. Whoever knows earlier that an event was stored can say so (`Looks::look_now`), and the schedule then reads at once where that source ends and queues the groups that the event is for. Nothing depends on being told: what is not told is found at the next look. Appends wait for that read, so it comes at most every 100 ms, and after one that took long only after five times as long, though never later than the next look would. A group whose last turn left nothing to do is then asked at once and not only after the second that it otherwise rests. One that failed, or that another worker has, waits as before, and checkpoints that only move past events nobody handles are moved with the next look. The TypeScript worker says so from its wake relay with `WORKER_NATIVE_WAKE=native`.
 
 ## Time Limits
 
