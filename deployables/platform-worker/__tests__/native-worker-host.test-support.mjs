@@ -1,36 +1,31 @@
 #!/usr/bin/env node
 // What the TypeScript worker gives its native host, as cases that a worker without Node is held to:
-// deployables/platform-worker/native/src/projections/worker_cases.json.
+// deployables/platform-worker/native/tests/worker_cases.json.
 //
-//   node --import tsx ./scripts/native-worker-host.mjs           report; exit 1 when something does not hold
-//   node --import tsx ./scripts/native-worker-host.mjs --write   write the file
+//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-host.test-support.mjs           report; exit 1 when something does not hold
+//   node --import tsx ./deployables/platform-worker/__tests__/native-worker-host.test-support.mjs --write   write the file
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { channelsServicesMembers } from "../bounded-contexts/channels/support/runtime-support/services.ts";
-import { collectNotificationOutboxContextNames } from "../bounded-contexts/notifications/server.ts";
-import { createTaxQuoteHostPort } from "../bounded-contexts/ordering/server.ts";
-import { createSupportEvidenceCleanupHostPort } from "../bounded-contexts/platform-operations/server.ts";
-import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../deployables/platform-worker/src/config.ts";
-import { workerContextRegistry } from "../deployables/platform-worker/src/context-registry.ts";
-import { startDiscoveryCategoryNative } from "../deployables/platform-worker/src/discovery-category-host.ts";
-import { nativeHostParts } from "../deployables/platform-worker/src/native-host-parts.ts";
-import {
-  composedNativeJobs,
-  NATIVE_JOBS,
-  nativeJobIncumbent,
-  nativeJobSchedules,
-} from "../deployables/platform-worker/src/native-jobs.ts";
-import { NATIVE_SHARED_GROUPS } from "../deployables/platform-worker/src/native-shared-groups.ts";
-import { createPlatformWorkerJobComposition } from "../deployables/platform-worker/src/worker-job-composition.ts";
-import { repoRoot } from "./lib/repo.mjs";
+import { channelsServicesMembers } from "../../../bounded-contexts/channels/support/runtime-support/services.ts";
+import { collectNotificationOutboxContextNames } from "../../../bounded-contexts/notifications/server.ts";
+import { createTaxQuoteHostPort } from "../../../bounded-contexts/ordering/server.ts";
+import { createSupportEvidenceCleanupHostPort } from "../../../bounded-contexts/platform-operations/server.ts";
+import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../src/config.ts";
+import { workerContextRegistry } from "../src/context-registry.ts";
+import { startDiscoveryCategoryNative } from "../src/discovery-category-host.ts";
+import { nativeHostParts } from "../src/native-host-parts.ts";
+import { composedNativeJobs, NATIVE_JOBS, nativeJobIncumbent, nativeJobSchedules } from "../src/native-jobs.ts";
+import { NATIVE_SHARED_GROUPS } from "../src/native-shared-groups.ts";
+import { createPlatformWorkerJobComposition } from "../src/worker-job-composition.ts";
+import { repoRoot } from "../../../scripts/lib/repo.mjs";
 
-const casesPath = path.join(repoRoot, "deployables/platform-worker/native/src/projections/worker_cases.json");
+const casesPath = path.join(repoRoot, "deployables/platform-worker/native/tests/worker_cases.json");
 /** Which variables there are is what the reader of the settings is held to. */
 const settings = JSON.parse(
-  readFileSync(path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/cases.json"), "utf8"),
+  readFileSync(path.join(repoRoot, "infrastructure/platform-runtime/native-worker-settings/tests/cases.json"), "utf8"),
 );
 const contexts = getPlatformWorkerContextsForRuntimeProfile("public");
 const silent = { info() {}, warn() {}, error() {} };
@@ -199,7 +194,7 @@ const token = (context) => context.replaceAll("-", "_").toUpperCase();
 const role = (context) => `${context.replaceAll("-", "_")}_app`;
 const urls = (prefix, url) =>
   Object.fromEntries([...contexts].map((context) => [`${prefix}_${token(context)}`, url(context)]));
-const pooled = (context) => `postgresql://${role(context)}:a@pool.example:25061/${context}-pool?sslmode=require`;
+const pooled = (context) => `postgresql://${role(context)}:a@pool.example:25061/${context}-pool?sslmode=verify-full`;
 const direct = (context) => `postgresql://${role(context)}:a@db.example:25060/${context.replaceAll("-", "_")}`;
 const deployed = {
   DEPLOYMENT_ENVIRONMENT: "staging",

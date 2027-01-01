@@ -9,29 +9,29 @@ What holds a secret has no `Debug`.
 
 ## Kept in step
 
-`cases.json` holds 172 environments with what the TypeScript worker makes of each: its settings, or the words of its
+`tests/cases.json` holds 172 environments with what the TypeScript worker makes of each: its settings, or the words of its
 refusal. Among them are the rendered variables of production, staging and preview, with made-up secrets and one group
 and one job in place of the long lists.
 
 - `scripts/native-worker-settings.test.mjs` runs the TypeScript reader and fails when the file is out of date.
 - The crate's tests hold `Settings::read` to the file, value by value and word by word.
 - Both record which variables are asked for. A variable that only one side reads fails one of the two, unless
-  `nodeOnly` in `scripts/native-worker-settings.mjs` names it with the reason. So does a variable that a deployed worker
+  `nodeOnly` in `deployables/platform-worker/__tests__/native-worker-settings.test-support.mjs` names it with the reason. So does a variable that a deployed worker
   is given and nobody knows.
 
 After a change to `config.ts` or to a deployed value:
 
 ```sh
-node --import tsx ./scripts/native-worker-settings.mjs --write
+node --import tsx ./deployables/platform-worker/__tests__/native-worker-settings.test-support.mjs --write
 cargo test --locked --manifest-path infrastructure/platform-runtime/native-worker-settings/Cargo.toml
 ```
 
 ## What the host is given
 
 `deployables/platform-worker/native/src/projections/worker.rs` makes the variables of the native host from these settings,
-as `native-host-parts.ts` and `discovery-category-host.ts` do for the TypeScript worker. `worker_cases.json` beside it
+as `native-host-parts.ts` and `discovery-category-host.ts` do for the TypeScript worker. `worker_cases.json` in its `tests`
 holds what that worker gives its host, or keeps from it and why, with everything switched on and in 47 changed
-environments. `scripts/native-worker-host.mjs` writes it, and its test fails when it is out of date.
+environments. `deployables/platform-worker/__tests__/native-worker-host.test-support.mjs` writes it, and its test fails when it is out of date.
 
 Where the TypeScript worker keeps a part and runs it itself, this one has nobody to leave it to: it does not start, and
 names each part with the reason. A list with a group or job that it does not know is refused in the same way.

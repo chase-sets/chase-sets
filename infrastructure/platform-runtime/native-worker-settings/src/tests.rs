@@ -1,4 +1,4 @@
-//! `cases.json` holds what the TypeScript worker makes of each environment.
+//! `tests/cases.json` holds what the TypeScript worker makes of each environment.
 //! `scripts/native-worker-settings.test.mjs` keeps it so.
 
 use super::*;
@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use std::{cell::RefCell, collections::BTreeSet};
 
 fn file() -> Value {
-    serde_json::from_str(include_str!("../cases.json")).expect("the cases")
+    serde_json::from_str(include_str!("../tests/cases.json")).expect("the cases")
 }
 
 /// Everything the settings say, each under one flat name. A field that is added has to be told here.

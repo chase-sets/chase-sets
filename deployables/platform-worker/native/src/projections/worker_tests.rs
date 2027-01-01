@@ -11,7 +11,7 @@ const SOCKETS: &str = "/run/worker";
 type Texts = BTreeMap<String, String>;
 
 pub(crate) fn file() -> Value {
-    serde_json::from_str(include_str!("worker_cases.json")).expect("the cases")
+    serde_json::from_str(include_str!("../../tests/worker_cases.json")).expect("the cases")
 }
 
 fn texts(value: &Value) -> Texts {
