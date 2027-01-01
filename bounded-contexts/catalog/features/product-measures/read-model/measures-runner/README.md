@@ -33,6 +33,20 @@ one, row by row, as the incumbent's does. Values are sent as node-postgres would
 itself, a number or boolean through `String`, undefined and null as NULL. The
 plan is `replacement` in `src/lib.rs`.
 
+The replacement ends, as the incumbent's does, with the item's one row in
+`catalog_item_product_measures`, written from the same products, sent once
+more as `JSON.stringify` of the list. The row holds each different measure
+once, without its product's id and selected options, and for each product id
+the place of its measure and its selected options; a product named twice
+keeps its last entry. The statement writes over the row the item has, after
+waiting for one another transaction has not committed, and gives it the time
+of the write and not of the transaction: the fill of the item rows replaces a
+row only from product rows later than the row. For that reason a list
+without products empties the item's row and does not remove it; an item
+without a row gets none. The statement runs after the product rows, so
+whatever those refuse is refused first, and both tables change in the fact's
+one transaction. Every reader still uses the product rows.
+
 The incumbent's throws quarantine the stream on both sides: a part or
 completion the shared staging refuses (identity, shape, digest or a
 conflicting staged part), `products` that `for...of` cannot iterate, and a
@@ -60,12 +74,22 @@ context also writes the table directly; this port does not change that path.
 - When a stalling bind and a PostgreSQL rejection meet in one fact, the
   native runner stalls where the incumbent would quarantine.
 
+## What the item row does not repeat
+
+The item row names a product by the text of its `productId` in the payload.
+For an object `productId`, which only the incumbent applies, that text is
+PostgreSQL's and not the `JSON.stringify` text of the product row. A product
+id that a later fact moves to another item leaves the first item's row as it
+was. Catalog's resolver writes neither: a product id is a string that starts
+with its item's id.
+
 ## Evidence and cutover
 
 `measures-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent on separate schemas of one disposable database over the same
-stored facts. It compares the resolved measures (their `now()` time by its
-relation to the write), the staged parts, the checkpoint, ledger and
+stored facts. It compares the resolved measures and each item's one row
+(their time by its relation to the write, and the item row's to its product
+rows'), the staged parts, the checkpoint, ledger and
 quarantine on both sides, and checks where the native checkpoint stops. The
 scenarios cover a resolved publication, a multi-part publication and its
 completion, a republication that drops a product, an unfinished staged part,

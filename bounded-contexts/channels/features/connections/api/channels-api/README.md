@@ -69,6 +69,10 @@ it does not. Whoever may not connect a channel is told of none either way.
 A read the TypeScript gains fails that test until it is added here or there. What the seller's extension asks for work,
 reports and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
+answer that the route of one connection gives.
+
 ## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection
