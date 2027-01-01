@@ -35,6 +35,7 @@ import {
   TCGPLAYER_MTG_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
   TCGPLAYER_MTG_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
   TCGPLAYER_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+  TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
 } from "../provider-adapters/tcgplayer";
 import { createTcgdexProviderAdapter } from "./tcgdex/adapter";
 
@@ -278,6 +279,35 @@ describe("Pokemon mapping language coordinates", () => {
     expect(planImport).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["ja", ["tcgdex"]],
+    ["en", ["tcgdex", "tcgplayer"]],
+  ])("a %s set asks for English sealed products only where its language fits", async (languageCode, providers) => {
+    const profile = requireProfile("tcgdex", "pokemon-tcg");
+    const unitKey = unitKeyForCatalogProviderProfileVersion(profile);
+    const tcgplayer = realTcgplayerAdapter();
+    const preview = await previewCatalogSyncProviderParticipation({
+      scope: { ...pokemonBaseSetScope(), productForm: null, providerParticipation: undefined, languageCode },
+      acceptedScopeMappings: [
+        tcgdexBaseSetMapping(unitKey, { languageCode }),
+        acceptedMapping({
+          scopeRecordId: BASE_SET_SCOPE_RECORD_ID,
+          providerKey: "tcgplayer",
+          unitKey: TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+          setName: "Base Set",
+          languageCode: "en",
+          sealedCoordinates: { productLineId: 3, setNameId: 604, searchName: "Base Set" },
+        }),
+      ],
+      providerProfileVersions: catalogProviderIntegrationProfileVersions,
+      providerAdapterRegistry: new ProviderAdapterRegistry([
+        fakeAdapter("tcgdex", fakePlanImport(1)),
+        tcgplayer.adapter,
+      ]),
+    });
+    expect(preview.units.map(({ providerKey }) => providerKey).sort()).toEqual(providers);
+    expect(preview.startAllowed).toBe(true);
+  });
   it("uses a mapping language when the Pokemon scope language is blank", async () => {
     const profile = requireProfile("tcgdex", "pokemon-tcg");
     const unitKey = unitKeyForCatalogProviderProfileVersion(profile);
@@ -647,6 +677,8 @@ describe("the card unit a set's own page is offered", () => {
       isMapped?: boolean;
       isStopped?: boolean;
       language?: string;
+      chosen?: readonly string[];
+      productForm?: string;
     }>,
   ) {
     const planImport = vi.fn(fakePlanImport(1));
@@ -655,9 +687,13 @@ describe("the card unit a set's own page is offered", () => {
       scope: {
         scopeVersion: "catalog-sync-scope-v2",
         productDomain: "one-piece",
+        ...(input.productForm ? { productForm: input.productForm } : {}),
         languageCode: input.language ?? "en",
         reference: { kind: "set", scopeRecordId },
-        providerParticipation: { selectedUnitKeys: [chosenUnitKey], excludedUnitKeys: input.excluded ?? [] },
+        providerParticipation: {
+          selectedUnitKeys: input.chosen ?? [chosenUnitKey],
+          excludedUnitKeys: input.excluded ?? [],
+        },
       },
       acceptedScopeMappings: [
         ...[chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY].map((unitKey) =>
@@ -705,6 +741,18 @@ describe("the card unit a set's own page is offered", () => {
     ["the mapping is of another language", { language: "ja" }],
   ])("is left out when %s", async (_case, input) => {
     expect((await planned(input)).unitKeys).toEqual([chosenUnitKey]);
+  });
+
+  it("stands beside card and sealed units of a page that names no form, and all of them can start", async () => {
+    const chosen = [chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY];
+    const { preview, unitKeys } = await planned({ chosen });
+    expect(unitKeys).toEqual([...chosen, cardUnitKey].sort());
+    expect(preview.units.map(({ eligibility }) => eligibility)).toEqual(["eligible", "eligible", "eligible"]);
+    expect(preview.startAllowed).toBe(true);
+
+    const sealedOnly = await planned({ chosen, productForm: "sealed-product" });
+    expect(sealedOnly.unitKeys).toEqual([...chosen].sort());
+    expect(sealedOnly.preview.startAllowed).toBe(false);
   });
 
   it("is never a unit the sync waits for", async () => {

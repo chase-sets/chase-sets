@@ -331,12 +331,10 @@ export async function previewCatalogSyncProviderParticipation(input: {
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
         // A mapping of another language than the page's names no set for it.
-        (isOffered(unitKey)
-          ? Boolean(
-              acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
-                ?.sealedCoordinates,
-            )
-          : acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates))
+        Boolean(
+          acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
+            ?.sealedCoordinates,
+        )
       );
     if (catalogSetNamesProductLineId(unitKey) !== null)
       return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
