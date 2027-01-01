@@ -2,16 +2,23 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { askPrometheus, lists, nativeApi, typescriptApi } from "./prometheus-questions.mjs";
+import {
+  askPrometheus,
+  lists,
+  nativeApi,
+  nativeWorker,
+  typescriptApi,
+  typescriptWorker,
+} from "./prometheus-questions.mjs";
 
 const token = "a-token-nobody-may-see";
 const { questions } = lists["api-hosts"];
 
 /** Prometheus as a function from the question's place in the list to its rows. */
-async function asked(answer, environment = "staging") {
+async function asked(answer, environment = "staging", list = "api-hosts") {
   const seen = [];
   const lines = await askPrometheus({
-    list: "api-hosts",
+    list,
     environment,
     token,
     fetchImpl: async (url, init) => {
@@ -83,6 +90,35 @@ describe("questions to Prometheus", () => {
     expect(quiet.marked).toEqual([]);
   });
 
+  it("reads how long reactions held the append lock at either host of the worker", async () => {
+    const of = (answer) => asked(answer, "staging", "worker-hosts");
+    const { lines, seen } = await of((place) =>
+      place === 1
+        ? [[{ service_name: nativeWorker, outcome: "committed", projection: "hidden" }, 12]]
+        : [from(nativeWorker, 4.4), from(typescriptWorker, 2)],
+    );
+    const name = "chase_sets_event_store_append_advisory_lock_hold_duration_ms_milliseconds";
+    expect(lines).toEqual([
+      "How long reactions held the append lock at the worker's two hosts, pods of the last hour, in staging:",
+      `Series of holds (${name}_count): platform-worker 2, platform-worker-native 4.`,
+      `Holds by outcome since each pod started (${name}_count): platform-worker-native committed 12.`,
+      `Milliseconds that 95 percent of holds stayed under (${name}_bucket): platform-worker 2, platform-worker-native 4.`,
+    ]);
+    for (const { url } of seen) {
+      const query = url.searchParams.get("query");
+      expect(query).toContain(
+        '{service_name=~"platform-worker|platform-worker-native",deployment_environment="staging",holder_kind="reaction"}[1h]',
+      );
+    }
+    const { marked } = await of(() => [from(typescriptWorker)]);
+    expect(marked).toEqual([expect.stringMatching(/^::warning::platform-worker-native has none/u)]);
+    const alert = readFileSync(
+      resolve("infrastructure/observability/stack/grafana/provisioning/alerting/platform-worker-wake-alerts.yml"),
+      "utf8",
+    );
+    expect(alert).toContain(`${name}_bucket{holder_kind="reaction"}`);
+  });
+
   it("prints no label value that is not short and plain", async () => {
     const { lines } = await asked(() => [
       [{ service_name: "::error::injected\nline", status_class: "x".repeat(61) }, 1],
@@ -125,6 +161,8 @@ describe("questions to Prometheus", () => {
   it("asks for the name the native host reports by", () => {
     const main = readFileSync(resolve("deployables/platform-api/native/src/main.rs"), "utf8");
     expect(main).toContain(`chase_sets_observability::init("${nativeApi}"`);
+    const worker = readFileSync(resolve("deployables/platform-worker/native/src/projections/telemetry.rs"), "utf8");
+    expect(worker).toContain(`const SERVICE: &str = "${nativeWorker}";`);
   });
 
   it("is started by hand, on main, with nothing to fill in but two choices", () => {

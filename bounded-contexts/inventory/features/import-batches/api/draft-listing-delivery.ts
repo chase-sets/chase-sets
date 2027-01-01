@@ -27,8 +27,14 @@ export type InventoryDraftListingDeliveryResult = Readonly<
 const ATTEMPTS_WHEN_REJECTED = 8;
 /** Marketplace couldn't be reached or wasn't ready: about three days of tries, hourly after the first hour. */
 const ATTEMPTS_WHEN_UNAVAILABLE = 84;
+/**
+ * Marketplace has no shipping measure of the product yet. A new card's measure follows its publication, and a product
+ * can wait for its details much longer: about three months of tries, daily after the first day.
+ */
+const ATTEMPTS_WHEN_UNMEASURED = 100;
 const CLAIM_TTL_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60 * 1_000;
+const MAX_UNMEASURED_BACKOFF_MS = 24 * MAX_BACKOFF_MS;
 
 export const inventoryDraftListingOutboxSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_import_draft_listing_outbox (
@@ -78,7 +84,7 @@ export async function enqueueInventoryDraftListingMessage(
   );
 }
 
-function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAttempts: number }> {
+function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAttempts: number; maxBackoffMs: number }> {
   const candidate = error as { code?: unknown; diagnostic?: unknown } | null;
   const code = inventoryDraftListingErrorCodes.includes(candidate?.code as InventoryDraftListingErrorCode)
     ? (candidate?.code as InventoryDraftListingErrorCode)
@@ -86,6 +92,7 @@ function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAtte
   const diagnostic = inventoryDraftListingUnavailableDiagnostics.includes(candidate?.diagnostic as never)
     ? String(candidate?.diagnostic)
     : "unexpected-failure";
+  const unmeasured = diagnostic === "shipping-measure-pending";
   return {
     code: `${code}:${diagnostic}`,
     maxAttempts:
@@ -93,12 +100,15 @@ function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAtte
         ? 1
         : diagnostic === "listing-rejected"
           ? ATTEMPTS_WHEN_REJECTED
-          : ATTEMPTS_WHEN_UNAVAILABLE,
+          : unmeasured
+            ? ATTEMPTS_WHEN_UNMEASURED
+            : ATTEMPTS_WHEN_UNAVAILABLE,
+    maxBackoffMs: unmeasured ? MAX_UNMEASURED_BACKOFF_MS : MAX_BACKOFF_MS,
   };
 }
 
-function retryDelayMs(attempts: number): number {
-  return Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** Math.max(0, attempts - 1));
+function retryDelayMs(attempts: number, maxBackoffMs: number): number {
+  return Math.min(maxBackoffMs, 1_000 * 2 ** Math.max(0, attempts - 1));
 }
 
 export async function processNextInventoryDraftListingDelivery(
@@ -156,7 +166,7 @@ export async function processNextInventoryDraftListingDelivery(
              ELSE now() + ($5::text || ' milliseconds')::interval END,
            claimed_until = NULL, claim_token = NULL, updated_at = now()
        WHERE message_id = $1 AND state = 'sending' AND claim_token = $2`,
-      [row.message_id, claimToken, terminal, classified.code, retryDelayMs(attempts)],
+      [row.message_id, claimToken, terminal, classified.code, retryDelayMs(attempts, classified.maxBackoffMs)],
     );
     if (Number(update.rowCount ?? 0) !== 1) return { outcome: "lost", messageId: row.message_id, attempts };
     return {
