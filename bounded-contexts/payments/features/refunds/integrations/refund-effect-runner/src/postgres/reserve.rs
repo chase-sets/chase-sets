@@ -1,7 +1,7 @@
 //! Reserves the refund a decision asks for (`prepareRefund`, and `issueRefund` without its call
 //! to Stripe): the payment's hold on the amount, the request, and the operation that
 //! `payments.reconciliation` submits.
-use super::{Halt, first, lock, run, with};
+use super::{Halt, first, lock, run, submission, with};
 use crate::{
     Data, Event, Refusal, Stop, cents, money, optional,
     payment::{self, Completed, Payment},
@@ -255,6 +255,7 @@ pub async fn reserve(
         let buyer = text(&page, "buyer_account_id")?;
         let values = [&*key, terms.processor, buyer, ask.payment, reference];
         run(handler, &with(ENQUEUE, values)).await?;
+        submission::reserved();
         return Ok(Outcome::Reserved(amount));
     }
     let operation = first(handler, &with(OPERATION, [&key])).await?;
