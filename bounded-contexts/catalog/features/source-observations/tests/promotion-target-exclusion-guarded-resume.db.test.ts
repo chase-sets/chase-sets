@@ -749,12 +749,12 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
 
     it.each([
-      // The plan and the Item are one commit, the second. Before it nothing is stored, so the retry plans again.
-      ["a first promotion", "this", "before", 2, 1],
-      ["a first promotion", "this", "after", 2, 0],
-      ["a refresh", "this", "before", 2, 1],
+      // The plan and the Item are one commit. Before it nothing is stored, so the retry plans again.
+      ["a first promotion", "this", "before", 1, 1],
+      ["a first promotion", "this", "after", 1, 0],
+      ["a refresh", "this", "before", 1, 1],
       // The Item already holds that plan, so this is a further refresh.
-      ["a refresh", "this", "after", 2, 1],
+      ["a refresh", "this", "after", 1, 1],
       // A plan stored before its Item resumes as it is.
       ["a first promotion", "an earlier", "after", 2, 0],
       ["a refresh", "an earlier", "after", 2, 0],
