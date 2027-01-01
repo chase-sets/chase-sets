@@ -160,6 +160,8 @@ pub struct MoneyScreen {
     pub summary: PayoutSummary,
     pub quick_amounts: QuickAmounts,
     pub adjustment: Option<WalletAdjustment>,
+    /// Payments' answer to whether the account can add money, with its limits.
+    pub funding: Option<crate::api::FundingAvailability>,
     pub may: May,
     pub said: Said,
 }
@@ -217,13 +219,13 @@ async fn render(
             None => Ok(None),
         }
     };
-    let (wallet, entries, summary, quick_amounts, adjustment, add_funds) = tokio::join!(
+    let (wallet, entries, summary, quick_amounts, adjustment, funding) = tokio::join!(
         caller.balances(),
         caller.wallet_entries(),
         caller.payouts(),
         caller.payout_quick_amounts(),
         adjustment,
-        crate::add_funds::offered(config, headers, &viewer.actor),
+        crate::add_funds::standing(config, headers, &viewer.actor),
     );
     let read = (|| Ok::<_, ApiError>((wallet?, entries?, summary?, quick_amounts?, adjustment?)))();
     let (wallet, entries, summary, quick_amounts, adjustment) = match read {
@@ -236,10 +238,10 @@ async fn render(
         setup: actor.can(PAYOUTS_SETUP),
         reconcile: actor.can(PAYOUTS_RECONCILE),
         sales: actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
-        add_funds,
+        add_funds: funding.as_ref().is_some_and(|funding| funding.available),
         withdraw: crate::add_funds::may(actor),
     };
-    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
+    let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, funding, may, said };
     let t: MoneyMsg = req.t();
     let view = html! { <views::MoneyPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {

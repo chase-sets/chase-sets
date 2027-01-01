@@ -66,7 +66,8 @@ const LIMIT: Duration = Duration::from_secs(4);
 
 /// The target transaction waits idle while a handler reads elsewhere. One
 /// statement on it restarts that wait, so each context's reads are measured
-/// against the idle limit alone rather than together.
+/// against the idle limit alone rather than together, also those that failed: a
+/// handler may go on without what they would have said.
 const ALIVE: &str = "SELECT 1";
 
 /// A read-only session on another context, for one handler's reads.
@@ -97,12 +98,14 @@ impl Handler<'_> {
             session.read_only().await?;
             read(&Reader(session)).await
         };
-        let value = tokio::time::timeout(self.wait(LIMIT), work)
-            .await
-            .map_err(|_| Error::Source)?
-            .map_err(|_| Error::Source)?;
-        self.rows(ALIVE, &[]).await?;
-        Ok(value)
+        let read = tokio::time::timeout(self.wait(LIMIT), work).await;
+        self.still_alive().await?;
+        read.map_err(|_| Error::Source)?.map_err(|_| Error::Source)
+    }
+
+    /// Restarts the target transaction's idle wait after a read elsewhere.
+    pub(super) async fn still_alive(&self) -> Result<(), Error> {
+        self.rows(ALIVE, &[]).await.map(drop)
     }
 }
 

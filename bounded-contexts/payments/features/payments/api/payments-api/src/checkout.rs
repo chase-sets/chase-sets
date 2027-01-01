@@ -10,9 +10,10 @@ use chase_sets_api_mounts::{
     Answer, Failed, Query, money,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Pool, read_stream};
+use chase_sets_event_store::{Pool, now, read_stream};
+use chase_sets_payments_account_limits::Pools;
 use chase_sets_projection_runner::js;
-use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
+use chase_sets_settlement_fulfillment_source_runner::wallet::{Rule, Wallet, stream};
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -74,6 +75,7 @@ fn refused(message: impl Into<String>) -> Stop {
 pub struct Checkout<'a> {
     pub payments: &'a Pool,
     pub settlement: &'a Pool,
+    pub identity: &'a Pool,
     pub terms: &'a Pool,
     pub account: &'a str,
 }
@@ -235,7 +237,8 @@ impl Checkout<'_> {
         Ok(cents("available")? > cents("held")?)
     }
 
-    /// Of a wallet that holds money added by card, only its events say what is set aside.
+    /// Of a wallet that holds money added by card, only its events say what is set aside, and only Payments and
+    /// Identity when the money stops waiting. Where they cannot say, all of it waits.
     async fn has_prepaid(&self) -> Result<bool, Failed> {
         let mut db = self.settlement.session().await?;
         let mut wallet = Wallet::default();
@@ -244,7 +247,16 @@ impl Checkout<'_> {
                 .apply(&event.kind, &event.payload)
                 .map_err(|_| Failed("a wallet's events could not be read".into()))?;
         }
-        Ok(money::cents(&wallet.spendable()).ok_or_else(unread)? > 0)
+        drop(db);
+        let mut waits = Pools {
+            payments: self.payments,
+            identity: self.identity,
+        };
+        let warn = |line: &str| tracing::warn!("{line}");
+        let (at, fundings) = (now(), wallet.fundings());
+        let rule = Rule::asked(&mut waits, self.account, &at, &fundings, warn).await;
+        let spendable = wallet.spendable(&rule);
+        Ok(money::cents(&spendable).ok_or_else(unread)? > 0)
     }
 }
 

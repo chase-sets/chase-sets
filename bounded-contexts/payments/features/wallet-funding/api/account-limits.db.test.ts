@@ -1,0 +1,113 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { module as paymentsModule } from "../../../index";
+import {
+  checkoutProcessingFeePolicyResolverFor,
+  quotedCheckoutProcessingFeePolicyValue,
+} from "../../../tests/test-support/checkout-processing-fee-policy";
+import type { WalletFundingId } from "../domain/domain";
+import type { PrepaidHolding } from "./prepaid-holdings";
+import { createWalletFundingRuntime } from "./runtime";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required for wallet-funding account limits DB proof.");
+const context: EventStoreContext = {
+  tenantId: "tnt_identity",
+  audit: { performedByUserId: "usr_synthetic", forAccountId: "acc_synthetic" },
+};
+const ESTABLISHED = "2020-01-01T00:00:00.000Z";
+
+describe("wallet-funding limits when several payments start at the same moment", () => {
+  let pools: Readonly<Record<"payments", PgTransactionalPool>>;
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl, ["payments"], "wallet_funding_account_limits");
+    await ensureMultiContextTestDatabases(databaseUrl, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(paymentsModule, pools.payments);
+  });
+  afterAll(async () => {
+    await closeMultiContextTestPools(pools);
+  });
+
+  function runtime(options: Readonly<{ createdAt: string; holdings: readonly PrepaidHolding[] }>) {
+    return createWalletFundingRuntime({
+      eventStore: createPostgresEventStore({ pool: pools.payments }),
+      pool: pools.payments,
+      processorGateway: {
+        ...createFakePaymentProcessorGateway(),
+        createPaymentSession: async (input) => ({
+          processorName: "stripe",
+          processorPaymentKind: "payment-intent",
+          processorPaymentReference: `pi_synthetic_${input.paymentId}`,
+          processorClientSecret: null,
+          processorRedirectUrl: null,
+          processorStatus: "requires_confirmation",
+        }),
+      },
+      environment: { DEPLOYMENT_ENVIRONMENT: "test" },
+      prepaidBalanceSwitch: { acceptsFunding: () => true },
+      prepaidHoldings: { read: async () => options.holdings },
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({ goodStanding: true, accountCreatedAt: options.createdAt, paymentsTerms: "not-active" }),
+      },
+      checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
+        quotedCheckoutProcessingFeePolicyValue,
+      ),
+    });
+  }
+
+  /** Quotes every payment first, when each one still fits, then starts them all at once. */
+  async function startTogether(funding: ReturnType<typeof runtime>, count: number, requestedAmount: string) {
+    const inputs = [];
+    for (let index = 0; index < count; index += 1) {
+      const input = {
+        fundingId: `wfp_together_${index}` as WalletFundingId,
+        accountId: "acc_synthetic" as const,
+        requestedAmount,
+        currencyCode: "usd" as const,
+        paymentMethodCategory: "card" as const,
+      };
+      const quoted = await funding.create(input, context);
+      if (quoted.outcome !== "quoted") throw new Error("The first answer must be a quote.");
+      inputs.push({ ...input, quoteFingerprint: quoted.quote.quote_fingerprint });
+    }
+    const results = await Promise.allSettled(inputs.map((input) => funding.create(input, context)));
+    return {
+      started: results.filter((result) => result.status === "fulfilled" && result.value.outcome === "created").length,
+      refusals: results.flatMap((result) => (result.status === "rejected" ? [result.reason.code] : [])),
+    };
+  }
+
+  it("lets through only what still fits under the cap", async () => {
+    const funding = runtime({
+      createdAt: ESTABLISHED,
+      holdings: [{ fundingId: "wfp_held", remainingAmount: "1975.00" }],
+    });
+    expect(await startTogether(funding, 5, "10.00")).toEqual({
+      started: 2,
+      refusals: Array.from({ length: 3 }, () => "funding_balance_limit_exceeded"),
+    });
+    expect(await funding.availability("acc_synthetic")).toMatchObject({ balanceRemainingAmount: "5.00" });
+  });
+
+  it("lets a new account start no more than its own thirty-day limit", async () => {
+    const funding = runtime({ createdAt: new Date().toISOString(), holdings: [] });
+    expect(await startTogether(funding, 4, "100.00")).toEqual({
+      started: 2,
+      refusals: Array.from({ length: 2 }, () => "funding_rolling_limit_exceeded"),
+    });
+  });
+});

@@ -24,6 +24,12 @@ impl Wallet {
         self.added.lots.iter().map(|lot| lot.left).sum()
     }
 
+    /// Each funding it was credited with and what is left of it, in cents, one with nothing left included
+    /// (`createPrepaidHoldingsReader`).
+    pub fn added_lots(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.added.lots.iter().map(|lot| (&*lot.funding, lot.left))
+    }
+
     /// `unfinished` of `api/account-wallet-reader.ts`: a payment, a refund to a card or a lost dispute has money
     /// set aside.
     pub fn is_unfinished(&self) -> bool {

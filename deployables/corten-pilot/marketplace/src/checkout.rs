@@ -1304,7 +1304,7 @@ async fn render(
     };
     let funds = async {
         let open = !offer && !guest && !expired && session.payment_id.is_none();
-        open && crate::add_funds::offered(config, headers, actor).await
+        open && crate::add_funds::may(actor) && crate::add_funds::pays_now(config, headers).await
     };
     // Only while there is nothing but the review: an order says what it was placed with.
     let printings =

@@ -517,12 +517,27 @@ describe("EasyPost postage adapter", () => {
       const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: fetch as never });
       const ask = () =>
         provider.voidLabel({ providerShipmentId: "shp_1", providerLabelId: "pl_1", trackingIdentifier: "9400" });
-      return { calls, ask };
+      const look = () => provider.readUspsShipmentRefund!({ providerShipmentId: "shp_1" });
+      return { calls, ask, look };
     }
     const read = "GET /v2/shipments/shp_1";
     const post = "POST /v2/shipments/shp_1/refund";
     const refused = (status: number, code = "SHIPMENT.REFUND.UNAVAILABLE") =>
       Response.json({ error: { code, message: "No refund for 1 Example Street" } }, { status });
+
+    it.each([
+      ["refunded", { status: "refunded", refundReference: "shp_1" }],
+      ["submitted", { status: "submitted", refundReference: "shp_1" }],
+      ["not_applicable", { status: "rejected", refundReference: "shp_1" }],
+      [null, null],
+    ])("whose refund is %s is only read when somebody looks", async (refund_status, refund) => {
+      const { calls, look } = voiding(
+        () => refused(500),
+        () => Response.json({ id: "shp_1", refund_status }),
+      );
+      await expect(look()).resolves.toEqual(refund);
+      expect(calls).toEqual([read]);
+    });
 
     it("is refused when EasyPost turns it down and no refund stands", async () => {
       const { calls, ask } = voiding(() => refused(422));

@@ -48,6 +48,10 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
+            0x468a_1ec2_11f3_dc91,
+        ),
+        (
             part(
                 APP,
                 "  app.onError(errorHandler);",
