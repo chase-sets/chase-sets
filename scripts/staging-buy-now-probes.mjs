@@ -16,7 +16,8 @@ function noBuyableItem(env) {
   return (
     `Staging has no item for ${item} that can be bought. This usually means that the test item is sold out, not that ` +
     "the release is broken. Run platform-staging-representative-commerce-state.yml with the confirmation " +
-    '"seed staging commerce", then run the failed job again. If that changes nothing, look at the Discovery projections.'
+    '"seed staging commerce", then dispatch Platform Deploy for main or wait for the next merge. ' +
+    "If the item is still missing, look at the Discovery projections."
   );
 }
 
