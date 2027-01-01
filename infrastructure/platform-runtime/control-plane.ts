@@ -1132,8 +1132,9 @@ export function createPostgresPlatformControlPlane(
         [input.workerId, input.workerKind, JSON.stringify(input.metadata ?? {})],
       );
     },
-    // A job has a lease of another name in each runtime, and the numbers of the two do not compare. So
-    // a row that its last holder has left for two minutes takes the next one's, whatever its number.
+    // The native host's asker of a job has a lease of its own, `native-job:<name>`, whose numbers do
+    // not compare with those of the TypeScript runner's. So a row that its last holder has left for two
+    // minutes takes the next one's, whatever its number.
     recordRunnerStatus: async (input) => {
       await db.query(
         `INSERT INTO platform_runner_statuses (
