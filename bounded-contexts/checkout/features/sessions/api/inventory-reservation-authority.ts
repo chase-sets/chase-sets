@@ -23,7 +23,10 @@ export function createCheckoutInventoryReservationAuthority(pool: PgTransactiona
   const eventStore = createPostgresEventStore({ pool });
   return async (input: Readonly<{ checkoutSessionId: string; context: EventStoreContext }>) => {
     const { audit, tenantId } = input.context;
-    const lines: Pick<CheckoutSessionState["checkoutReservations"][number], "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity">[] = [];
+    const lines: Pick<
+      CheckoutSessionState["checkoutReservations"][number],
+      "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity"
+    >[] = [];
     let state: CheckoutSessionState = initialCheckoutSessionState;
     let version = 0;
     let isOwn = Boolean(audit.performedByUserId);

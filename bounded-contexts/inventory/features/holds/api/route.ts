@@ -279,10 +279,9 @@ export function inventoryCheckoutReservationRoutes(
         status: 409,
         body: {
           error: {
-            code:
-              error.message.includes("available quantity")
-                ? "checkout_reservation_unavailable"
-                : "validation_failed",
+            code: error.message.includes("available quantity")
+              ? "checkout_reservation_unavailable"
+              : "validation_failed",
             message: t("inventory.checkoutReservation.unavailable"),
           },
         },

@@ -440,7 +440,7 @@ export async function createCheckoutInventoryReservations(
       .filter((line) => !keptFor(line))
       .map((line) => ({
         line,
-        follows: session.checkout_reservations.findLast((hold) => holdsLineStock(hold, line))?.holdId ?? null,
+        follows: session.checkout_reservations.filter((hold) => holdsLineStock(hold, line)).at(-1)?.holdId ?? null,
         placed: 0,
       })),
   );
