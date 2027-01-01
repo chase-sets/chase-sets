@@ -22,6 +22,8 @@ use tokio::time::timeout;
 use tokio_postgres::types::{FromSql, ToSql, Type};
 use tokio_postgres::{Client, Row};
 
+pub mod operations;
+
 /// What the read of a whole context may take, with the wait for its connection. The server
 /// gets the same limit for each statement: one whose caller has gone would otherwise run or
 /// wait on there, for as long as it takes, with every lock it has.
