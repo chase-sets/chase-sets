@@ -26,6 +26,7 @@ mod dimensions;
 mod discoveries;
 mod fields;
 pub mod first_profiles;
+pub mod first_records;
 mod held;
 mod impact;
 mod import_changes;

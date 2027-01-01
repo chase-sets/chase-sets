@@ -475,8 +475,15 @@ ends, with 1 when a step fails. Nothing runs it yet.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the
-   [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. It makes the profiles of product
-   measures that were never made, and writes the row of each anew from its events.
+   [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
+   Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints and Categories) where they are
+   missing, ends what one that was cut off had begun, and adds what this release says more of one. What an operator
+   wrote stays. It stops at a record that is out of use, that differs from what it begins with while it is a draft,
+   or whose key another record has, and names it. It makes the profiles of product measures that were never made, and
+   writes the row of each anew from its events.
+   Each record is one append at the version that was read, where the TypeScript bootstrap makes one for each event. It
+   leaves the read models to the worker: it neither runs the projections nor tries a blocked stream again, which the
+   TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.
@@ -487,8 +494,7 @@ ends, with 1 when a step fails. Nothing runs it yet.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-What else the Catalog begins with is still made by the TypeScript bootstrap alone: its dimensions, fields, reference
-data, components, blueprints, categories, display templates and content types.
+The Catalog's first display templates and content types are still made by the TypeScript bootstrap alone.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Before the TypeScript API goes
@@ -497,9 +503,8 @@ Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. The rest of what each bootstrap makes sure of in the Catalog (`seedCatalogDatabase` under
-   `catalog-integration-bootstrap`): its authoring records, display templates and content types, and the fill
-   of item measures. A new environment has none of it otherwise, and a release can
-   change display templates and content types.
+   `catalog-integration-bootstrap`): its display templates and content types, and the fill of item measures. A new
+   environment has none of it otherwise, and a release can change display templates and content types.
 
 ## Database access
 

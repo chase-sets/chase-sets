@@ -10,6 +10,7 @@ import {
   seedCatalogProviderIntegrationProfileVersions,
   seededProductMeasureProfiles,
   seedProductMeasureProfiles,
+  seedTcgdexCatalogIntegrationProfile,
 } from "@chase-sets/catalog/server";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformAdminIdentity, type IdentityServices } from "@chase-sets/identity/server";
@@ -447,6 +448,8 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     const ended = (await profilesOf("native"))[0]?.filter((row) => row.profile_version === "2020.01.01");
     expect(ended?.length).toBeGreaterThan(3);
     expect(ended?.every((row) => row.lifecycle === "deprecated" && !row.active)).toBe(true);
+    // Only what is stored again says since when it is active, which the next run does for what this one made.
+    await loadProfiles();
     const before = await profilesOf("native");
     await loadProfiles();
     expect(await profilesOf("native")).toEqual(before);
@@ -573,6 +576,203 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     const { rows } = await makeMeasures(0);
     expect(rows.find((row) => row.profile_id === "pmp_seed_pokemon_raw_single")?.status).toBe("archived");
     expect(rows.find((row) => row.profile_id === "pmp_seed_magic_raw_single")).toBeUndefined();
+  });
+
+  const own = "^catalog\\.(dimension|field|reference-type|reference-record|alias|component|blueprint|category)-";
+  const recordsOf = async (side: Side) => {
+    const { rows } = await databases.on(side, "catalog").query(
+      `SELECT stream_id, stream_version::integer AS version, event_type, payload FROM event_store_events
+        WHERE stream_id ~ $1 ORDER BY stream_id COLLATE "C", stream_version`,
+      [own],
+    );
+    return rows;
+  };
+  async function typescriptRecords(side: Side) {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await seedTcgdexCatalogIntegrationProfile(databases.on(side, "catalog") as never);
+    } finally {
+      log.mockRestore();
+    }
+  }
+  /** Both bootstraps, each on its own side, and how many records the native one wrote to. */
+  async function makeRecords(changed: number) {
+    await typescriptRecords("typescript");
+    const { isFine, output } = await command({});
+    expect(output).toContain(`[seed] ${changed} of the Catalog's first records made or changed`);
+    expect(isFine).toBe(true);
+    const all = await recordsOf("native");
+    expect(all).toEqual(await recordsOf("typescript"));
+    return all;
+  }
+  async function changeRecords(sql: string, binds: unknown[] = []) {
+    for (const side of sides) await databases.on(side, "catalog").query(sql, binds);
+  }
+  /** Leaves a stream as it was after so many events. */
+  async function cutOff(stream: string, version: number) {
+    await changeRecords("DELETE FROM event_store_events WHERE stream_id = $1 AND stream_version > $2", [
+      stream,
+      version,
+    ]);
+    await changeRecords("UPDATE event_store_streams SET current_version = $2 WHERE stream_id = $1", [stream, version]);
+  }
+
+  it("makes the Catalog's first records once, with the events TypeScript makes them with", async () => {
+    await changeRecords("TRUNCATE event_store_streams CASCADE");
+    const made = await makeRecords(142);
+    expect(made.length).toBeGreaterThan(300);
+    expect(await makeRecords(0)).toEqual(made);
+    // Each finds what the other has made.
+    await typescriptRecords("native");
+    expect(await recordsOf("native")).toEqual(made);
+  });
+
+  it("goes on with records a bootstrap had begun, and adds what a release says more of one", async () => {
+    for (const [stream, version] of [
+      ["catalog.dimension-dim_seed_condition", 3],
+      ["catalog.field-fld_seed_card_number", 1],
+      ["catalog.component-cmp_seed_single_card_product_resolution", 2],
+      ["catalog.category-ctg_seed_pokemon_tcg", 1],
+    ] as const) {
+      await cutOff(stream, version);
+    }
+    const drafts = await databases.on("native", "catalog").query<{ stream_id: string }>(
+      `SELECT stream_id FROM event_store_events WHERE event_type = 'catalog.blueprint.dimensions-set'
+        ORDER BY stream_id LIMIT 2`,
+    );
+    const [draft, eased] = drafts.rows.map(({ stream_id }) => stream_id) as [string, string];
+    await cutOff(draft, 2);
+    await changeRecords(
+      `UPDATE event_store_events SET payload = replace(payload::text, '"required": false', '"required": true')::jsonb
+        WHERE stream_id = $1 AND event_type = 'catalog.blueprint.fields-set'`,
+      [eased],
+    );
+    // Before its events said how a want for an option is satisfied, and with a name that is a plain text.
+    await changeRecords(
+      `UPDATE event_store_events SET payload = jsonb_set(payload - 'optionMatching', '{name}', '"Their Form"')
+        WHERE event_type = 'catalog.dimension.created' AND payload->>'optionMatching' = 'or-better'`,
+    );
+    await changeRecords(
+      `UPDATE event_store_events SET payload = jsonb_set(payload, '{attributeKeys}', '["their-own", "set-code"]')
+        WHERE event_type = 'catalog.reference-type.created'`,
+    );
+    await changeRecords(
+      `UPDATE event_store_events SET payload = jsonb_set(payload, '{attributes}',
+          (payload->'attributes') - 'abbreviation' || '{"tcgdex-set-id": "sv8.5", "Zeta": [1.50, null], "alpha": "Theirs"}')
+        WHERE event_type = 'catalog.reference-record.created' AND payload->>'typeKey' = 'expansion'`,
+    );
+    // Proposed for another reason, and refused.
+    await changeRecords(
+      `UPDATE event_store_events SET payload = payload || '{"reviewStatus": "rejected", "evidence": {}}'
+        WHERE event_type = 'catalog.alias.proposed' AND payload->>'aliasText' = 'D23'`,
+    );
+    await typescriptRecords("typescript");
+    const { isFine, output } = await command({});
+    expect(isFine).toBe(true);
+    const after = await recordsOf("native");
+    expect(after).toEqual(await recordsOf("typescript"));
+    const count = Number(/\[seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
+    expect(count).toBeGreaterThan(20);
+    expect(count).toBeLessThan(142);
+    expect(await makeRecords(0)).toEqual(after);
+  });
+
+  it("takes the known duplicate of a record out of use, unless something rests on it", async () => {
+    const [canonical, duplicate] = ["ref_seed_expansion_surging_sparks", "ref_tcgdex_expansion_sv08"];
+    const [from, to] = [canonical, duplicate].map((id) => `catalog.reference-record-${id}`);
+    for (const side of sides) {
+      const services = api[side].runtime.services.catalog as {
+        referenceData: { referenceRecordCommandHandler: (input: unknown) => Promise<unknown> };
+      };
+      const context = { tenantId: "tnt_1", audit: { performedByUserId: "usr_1", forAccountId: "acc_1" } };
+      const {
+        rows: [row],
+      } = await databases.on(side, "catalog").query<{ attributes: unknown }>(
+        `SELECT payload->'attributes' AS attributes FROM event_store_events WHERE stream_id = $1
+          AND payload ? 'attributes' ORDER BY stream_version DESC LIMIT 1`,
+        [from],
+      );
+      for (const sent of [
+        {
+          type: "CreateReferenceRecord",
+          referenceRecordId: duplicate,
+          typeKey: "expansion",
+          key: "sv08",
+          name: { defaultLocale: "en", values: { en: "Surging Sparks" } },
+          attributes: row?.attributes,
+        },
+        { type: "PublishReferenceRecord" },
+      ]) {
+        await services.referenceData.referenceRecordCommandHandler({ streamId: to, command: sent, context });
+      }
+      // Somebody accepted a provider's name for it.
+      await databases.on(side, "catalog").query(
+        `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
+            VALUES ('catalog.provider-scope-mapping-1', 2, now())`,
+      );
+      await databases.on(side, "catalog").query(
+        `INSERT INTO event_store_events SELECT (jsonb_populate_record(event, jsonb_build_object(
+            'event_id', gen_random_uuid(), 'stream_id', 'catalog.provider-scope-mapping-1',
+            'stream_version', version, 'event_type', 'catalog.provider-scope-mapping.' || kind,
+            'global_position', nextval('event_store_events_global_position_seq'),
+            'payload', jsonb_build_object('scopeRecordId', $2::text, 'reviewStatus', kind)))).*
+          FROM event_store_events AS event, (VALUES (1, 'proposed'), (2, 'accepted')) AS made (version, kind)
+          WHERE event.stream_id = $1 AND event.stream_version = 1`,
+        [from, duplicate],
+      );
+    }
+    await expect(typescriptRecords("typescript")).rejects.toThrow("still owns 1 accepted");
+    const refused = await command({});
+    expect(refused.isFine).toBe(false);
+    expect(refused.output).toContain(`the Catalog's first records: ${duplicate}: still has 1 accepted mappings`);
+    await changeRecords(
+      `UPDATE event_store_events SET payload = payload || '{"reviewStatus": "revoked"}'
+        WHERE stream_id = 'catalog.provider-scope-mapping-1' AND stream_version = 2`,
+    );
+    const ended = (await makeRecords(1)).filter((event) => (event as { stream_id: string }).stream_id === to);
+    expect(ended.map((event) => (event as { event_type: string }).event_type).at(-1)).toBe(
+      "catalog.reference-record.deprecated",
+    );
+    await makeRecords(0);
+  });
+
+  it("stops at a record that is no longer in use, or whose key another has", async () => {
+    const component = "catalog.component-cmp_seed_single_card_identity";
+    for (const [kind, told] of [
+      ["catalog.component.deprecated", "is no longer in use"],
+      ["catalog.component.archived", "is no longer in use"],
+    ] as const) {
+      await changeRecords("UPDATE event_store_events SET event_type = $2 WHERE stream_id = $1 AND stream_version = 8", [
+        component,
+        kind,
+      ]);
+      await expect(typescriptRecords("typescript")).rejects.toThrow("terminal status");
+      const refused = await command({});
+      expect(refused.isFine).toBe(false);
+      expect(refused.output).toContain(`${component}: Component single-card-identity ${told}`);
+    }
+    await changeRecords("UPDATE event_store_events SET event_type = $2 WHERE stream_id = $1 AND stream_version = 8", [
+      component,
+      "catalog.component.activated",
+    ]);
+    const field = "catalog.field-fld_seed_card_number";
+    await changeRecords("DELETE FROM event_store_streams WHERE stream_id = $1", [field]);
+    await changeRecords(
+      `UPDATE event_store_events SET payload = jsonb_set(payload, '{key}', '"card-number"')
+        WHERE event_type = 'catalog.field.created' AND payload->>'key' = 'rarity'`,
+    );
+    const before = await recordsOf("native");
+    await expect(typescriptRecords("typescript")).rejects.toThrow("but found id");
+    const refused = await command({});
+    expect(refused.isFine).toBe(false);
+    expect(refused.output).toContain("Field card-number has its key from another record");
+    expect(await recordsOf("native")).toEqual(before);
+    await changeRecords(
+      `UPDATE event_store_events SET payload = jsonb_set(payload, '{key}', '"rarity"')
+        WHERE event_type = 'catalog.field.created' AND payload->>'fieldId' <> 'fld_seed_card_number'
+          AND payload->>'key' = 'card-number'`,
+    );
+    await makeRecords(1);
   });
 
   it("is made once, with the same events and a password both can check", async () => {

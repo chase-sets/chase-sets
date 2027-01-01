@@ -199,6 +199,17 @@ const QUEUE_DRAFTS: &str =
     include_str!("../../../../features/attention-queue/read-model/missing-field-queries.ts");
 const QUEUE_ASIDE: &str =
     include_str!("../../../../features/attention-queue/read-model/dismissal-queries.ts");
+const DIMENSION_SEED: &str = include_str!("../../../../features/dimensions/api/seed.ts");
+const FIELD_SEED: &str = include_str!("../../../../features/fields/api/seed.ts");
+const REFERENCE_SEED: &str = include_str!("../../../../features/reference-data/api/seed.ts");
+const COMPONENT_SEED: &str = include_str!("../../../../features/components/api/seed.ts");
+const BLUEPRINT_SEED: &str = include_str!("../../../../features/blueprints/api/seed.ts");
+const CATEGORY_SEED: &str = include_str!("../../../../features/categories/api/seed.ts");
+const SEEDS: &str = include_str!("../../../../support/authoring-support/seed.ts");
+const SEED_STATE: &str = include_str!("../../../../support/seed-support/aggregate-state.ts");
+const SHARED_SEED_STATE: &str = include_str!(
+    "../../../../../../infrastructure/bounded-context-runtime/seed-aggregate-state.ts"
+);
 const SEED_IDS: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
@@ -3245,6 +3256,99 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
 }
 
 /// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// What the records themselves say is compared in support/seed-support/native-first-records.test.ts.
+#[test]
+fn the_first_records_are_made_as_the_bootstrap_makes_them() {
+    for (source, from, to, expected) in [
+        (
+            DIMENSION_SEED,
+            "export async function seedDimensions(",
+            "",
+            0x6cb8_585e_4291_750f,
+        ),
+        (
+            FIELD_SEED,
+            "export async function seedFields(",
+            "\nfunction l10n(",
+            0xec55_94f0_3f15_89a0,
+        ),
+        (
+            REFERENCE_SEED,
+            "export async function seedReferenceData(",
+            "\n}\n",
+            0x784b_4b95_8577_b27b,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function createReferenceType(",
+            "\nfunction staticReferenceIds(",
+            0x5c81_0690_4789_9b5a,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function reconcileReferenceType(",
+            "/** A seeded Pokemon expansion",
+            0x9ba5_a24a_06df_231f,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function seedOnePieceReferenceAliases(",
+            "",
+            0x1d2f_156c_2c5d_4401,
+        ),
+        (
+            COMPONENT_SEED,
+            "export async function seedComponents(",
+            "\nexport async function seedMagicComponents(",
+            0x7950_4843_be31_f1e5,
+        ),
+        (
+            COMPONENT_SEED,
+            "async function componentExists(",
+            "",
+            0xd387_8839_c1aa_3a72,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "export async function seedBlueprints(",
+            "\nexport async function seedMagicBlueprints(",
+            0x114a_ac06_c258_7adc,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "async function blueprintExists(",
+            "",
+            0x3689_fec9_c99a_6065,
+        ),
+        (
+            CATEGORY_SEED,
+            "async function seedCategoryDefinitions(",
+            "",
+            0x9ac1_99a8_f597_1d44,
+        ),
+        (
+            SEEDS,
+            "export async function seedTcgdexCatalogIntegrationProfile(",
+            "\n}\n",
+            0x17ac_8c39_01c0_3cd1,
+        ),
+        (
+            SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "",
+            0x6fc2_0844_7d40_d319,
+        ),
+        (
+            SHARED_SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "export async function countSeedStreamEvents(",
+            0xb35d_cc65_866d_a211,
+        ),
+    ] {
+        assert_eq!(hash(&part(source, from, to)), expected, "{from}");
+    }
+}
+
 #[test]
 fn every_route_is_here_but_the_ones_that_are_left() {
     let mut expected = registered("", "buildCatalogAuthoringApi", API);
