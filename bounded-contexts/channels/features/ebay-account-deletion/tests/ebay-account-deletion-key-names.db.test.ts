@@ -32,14 +32,17 @@ describe("ebay-account-deletion-key-names", () => {
     await db().query("DELETE FROM channels_ebay_notification_key_names");
     const names = createEbayNotificationKeyNames(db(), "production");
     for (let i = 1; i <= 8; i++) await names.keep(`key-${i}`);
-    const updated = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const other = withPgTransaction(db(), async (tx) => {
-      await createEbayNotificationKeyNames(tx, "production").keep("key-1");
-      updated.resolve();
-      await release.promise;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let other: Promise<void> | undefined;
+    await new Promise<void>((updated, failed) => {
+      other = withPgTransaction(db(), async (tx) => {
+        await createEbayNotificationKeyNames(tx, "production").keep("key-1");
+        updated();
+        await released;
+      });
+      other.catch(failed);
     });
-    await updated.promise;
     const keeping = names.keep("key-9");
     try {
       await expect
@@ -51,7 +54,7 @@ describe("ebay-account-deletion-key-names", () => {
         })
         .toBe(1);
     } finally {
-      release.resolve();
+      release();
       await Promise.all([other, keeping]);
     }
     const kept = await names.read();
