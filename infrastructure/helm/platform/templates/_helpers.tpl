@@ -265,8 +265,8 @@ affinity:
 {{- end }}
 {{- end }}
 {{- with .neverBeside }}
-{{- if not $.component.priorityClass }}
-{{- fail "nodePlacement.neverBeside needs a priorityClass below the components it names" }}
+{{- if ge (int (dig "value" 0 ($.component.priorityClass | default dict))) 0 }}
+{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}
 {{- end }}
   podAntiAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:

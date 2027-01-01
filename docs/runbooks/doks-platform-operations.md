@@ -20,13 +20,13 @@ Staging has a separate `runtime-xl` node pool for migrations that need more memo
 
 ## Production's Two Runtime Nodes
 
-`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has the lower priority of the two. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
+`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has a lower priority than every other pod, so any pod that has no other place may push it out. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
 
-A worker that is `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" therefore means that a node is missing or cordoned. Restore the node; do not lower the requests. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
+During a release the worker may be `Pending` for some minutes while an API pod stands on each node. A worker that stays `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" means that a node is missing or cordoned, or that the other pods on its node now request more than before. Compare `kubectl describe node` for both nodes, and restore the missing one; do not lower the requests to get past it. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
 
 A change to the worker's Deployment outside a release stops the old pod before it starts the new one, because a second worker would need the API's node.
 
-To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, so another value needs another name.
+To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, and the chart names the class after the component, so another value also needs another name in `templates/priority-class.yaml` and `_helpers.tpl`.
 
 ## Preview Node Pool
 

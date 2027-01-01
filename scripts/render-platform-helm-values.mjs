@@ -1534,8 +1534,8 @@ const productionNodePlacement = {
       preemptionPolicy: "Never",
       description: "Gives way to the platform's pods that answer requests.",
     },
-    // A second worker beside the first would need the API's node, so the old one goes first.
-    strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } },
+    // A second worker beside the first would need the API's node, so the old one ends first.
+    strategy: { type: "Recreate" },
   },
 };
 

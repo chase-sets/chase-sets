@@ -2193,9 +2193,20 @@ spec:
     });
     const servingMillicores = serving.reduce((total, requests) => total + millicores(requests.cpu), 0);
     const servingMemory = serving.reduce((total, requests) => total + mebibytes(requests.memory), 0);
-    // What the add-ons request on a node that carries all of them: 1552Mi and 997m.
-    expect(1900 - servingMillicores).toBeGreaterThanOrEqual(997);
-    expect(3074892 / 1024 - servingMemory).toBeGreaterThanOrEqual(1552);
+    // What the add-ons request on a node that carries all of them.
+    const addOns = { millicores: 997, memory: 1552 };
+    expect(1900 - servingMillicores).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - servingMemory).toBeGreaterThanOrEqual(addOns.memory);
+
+    // The worker's node may carry all of them and the Corten apps too, just not the API.
+    const api = production.components["platform-api"];
+    const besideApi = [api.resources.requests, ...(api.native?.resources ? [api.native.resources.requests] : [])];
+    const withWorker = (total, of, key) =>
+      total -
+      besideApi.reduce((sum, requests) => sum + of(requests[key]), 0) +
+      of(expectedRequests["platform-worker"][key]);
+    expect(1900 - withWorker(servingMillicores, millicores, "cpu")).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - withWorker(servingMemory, mebibytes, "memory")).toBeGreaterThanOrEqual(addOns.memory);
 
     // The deploy reads the generated overlay, not this builder.
     const [generated] = readChartFiles(["values.production.yaml"]);
@@ -2234,7 +2245,7 @@ spec:
       description: "Gives way to the platform's pods that answer requests.",
     });
     // With two nodes and the API on one, a second worker beside the first would never start.
-    expect(worker.strategy).toEqual({ type: "RollingUpdate", rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } });
+    expect(worker.strategy).toEqual({ type: "Recreate" });
 
     // Only production's. A PriorityClass belongs to the whole cluster, which previews share with each other.
     for (const values of [
@@ -2251,7 +2262,7 @@ spec:
     const [helperTemplate, priorityClass] = readChartFiles(["templates/_helpers.tpl", "templates/priority-class.yaml"]);
     expect(helperTemplate).toContain('{{- include "chase-sets-platform.nodePlacement" . }}');
     expect(helperTemplate).toContain(
-      '{{- fail "nodePlacement.neverBeside needs a priorityClass below the components it names" }}',
+      '{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}',
     );
     expect(helperTemplate).toContain("requiredDuringSchedulingIgnoredDuringExecution:");
     expect(priorityClass).toContain("kind: PriorityClass");
