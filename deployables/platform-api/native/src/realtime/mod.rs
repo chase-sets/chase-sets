@@ -20,7 +20,7 @@ use chase_sets_api_mounts::{
 use corten::http::{Method, StatusCode};
 use signals::{Opened, PATCH, REQUIRED, Signals};
 use std::{sync::Arc, time::Duration};
-use stores::{BATCH, Listening, Store};
+use stores::{BATCH, Heads, Listening, Store};
 use tokio::time::Instant;
 
 pub const NAME: &str = "realtime";
@@ -228,6 +228,8 @@ struct Reading {
 struct Batch {
     /// Where the stream is afterwards.
     at: Vec<At>,
+    /// What each store's topics told last, where that is known.
+    heads: Vec<Option<Arc<Heads>>>,
     expired: Vec<&'static str>,
     /// By place, in the order they are told.
     patches: Vec<(usize, i64)>,
@@ -251,7 +253,7 @@ impl Reading {
         let told = match self.read().await {
             Ok(batch) => {
                 is_cut = batch.is_cut;
-                self.lags(&batch).await;
+                self.lags(&batch);
                 self.tell(batch).await
             }
             Err(failed) => Err(failed),
@@ -282,6 +284,7 @@ impl Reading {
     async fn read(&self) -> Result<Batch, Failed> {
         let mut batch = Batch {
             at: self.places.iter().map(|place| place.at).collect(),
+            heads: Vec::new(),
             expired: Vec::new(),
             patches: Vec::new(),
             texts: Vec::new(),
@@ -291,9 +294,13 @@ impl Reading {
         let mut room = MOST;
         for (index, (place, at)) in self.places.iter().zip(&mut batch.at).enumerate() {
             let Listening { store, topics } = &place.listening;
-            if !at.is_owed {
+            if at.is_owed {
+                batch.heads.push(store.known());
+            } else {
                 let heads = store.heads().await?;
-                if !at.is_due(heads.newest(topics), heads.pruned) {
+                let is_due = at.is_due(heads.newest(topics), heads.pruned);
+                batch.heads.push(Some(heads));
+                if !is_due {
                     continue;
                 }
             }
@@ -379,12 +386,11 @@ impl Reading {
         Ok(told)
     }
 
-    /// How far each topic is ahead of what was just read, as the last question of its store has it.
-    async fn lags(&self, batch: &Batch) {
-        for (place, at) in self.places.iter().zip(&batch.at) {
+    /// How far each topic was ahead of what was just read, when that read began.
+    fn lags(&self, batch: &Batch) {
+        for ((place, at), heads) in self.places.iter().zip(&batch.at).zip(&batch.heads) {
             let Listening { store, topics } = &place.listening;
-            // Why it does not answer is logged there.
-            let Ok(heads) = store.heads().await else {
+            let Some(heads) = heads else {
                 continue;
             };
             for topic in topics.iter() {
