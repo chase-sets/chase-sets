@@ -1247,9 +1247,9 @@ describe("Catalog primary workbench surface routes", () => {
       ),
     );
 
-    // The planner names the units: a selection made before it ran would hide the others.
     expect(previewCatalogSyncScope.mock.calls[0]![0]).toMatchObject({
-      scope: { providerParticipation: { requiredUnitKeys: [], selectedUnitKeys: [], excludedUnitKeys: [] } },
+      offerExtensionCards: true,
+      scope: { providerParticipation: { selectedUnitKeys: [TCGDEX_UNIT] } },
     });
     expect(list).toHaveBeenCalledWith(preview);
     expect(

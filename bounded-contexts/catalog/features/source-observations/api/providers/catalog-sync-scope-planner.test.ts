@@ -635,6 +635,79 @@ describe("server-unplannable provider units", () => {
   });
 });
 
+describe("the card unit a set's own page is offered", () => {
+  const scopeRecordId = "scope_synthetic_one_piece_op01";
+  const cardUnitKey = TCGPLAYER_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY;
+  const chosenUnitKey = SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY;
+
+  async function planned(
+    input: Readonly<{ offer?: boolean; excluded?: readonly string[]; isMapped?: boolean; isStopped?: boolean }>,
+  ) {
+    const planImport = vi.fn(fakePlanImport(1));
+    const tcgplayer = realTcgplayerAdapter();
+    const preview = await previewCatalogSyncProviderParticipation({
+      scope: {
+        scopeVersion: "catalog-sync-scope-v2",
+        productDomain: "one-piece",
+        reference: { kind: "set", scopeRecordId },
+        providerParticipation: { selectedUnitKeys: [chosenUnitKey], excludedUnitKeys: input.excluded ?? [] },
+      },
+      acceptedScopeMappings: [
+        ...[chosenUnitKey, SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY].map((unitKey) =>
+          acceptedMapping({ scopeRecordId, providerKey: "scrydex", unitKey, setName: "OP01" }),
+        ),
+        acceptedMapping({
+          scopeRecordId,
+          providerKey: "tcgplayer",
+          unitKey: cardUnitKey,
+          setName: "Romance Dawn",
+          sealedCoordinates:
+            input.isMapped === false ? null : { productLineId: 68, setNameId: 3188, searchName: "Romance Dawn" },
+        }),
+      ],
+      providerProfileVersions: catalogProviderIntegrationProfileVersions,
+      providerAdapterRegistry: new ProviderAdapterRegistry([fakeAdapter("scrydex", planImport), tcgplayer.adapter]),
+      ...(input.isStopped
+        ? {
+            includeOperationalGates: true,
+            rolloutControlPolicy: createCatalogIntegrationRolloutControlPolicy({ disabledImports: ["tcgplayer"] }),
+          }
+        : {}),
+      offerExtensionCards: input.offer ?? true,
+    });
+    expectNoAdapterCalls(tcgplayer.calls);
+    return { preview, unitKeys: preview.units.map(({ unitKey }) => unitKey).sort(), planImport };
+  }
+
+  it("stands beside the chosen units and asks no other provider", async () => {
+    const { preview, unitKeys, planImport } = await planned({});
+    expect(unitKeys).toEqual([chosenUnitKey, cardUnitKey].sort());
+    expect(planImport.mock.calls.map(([input]) => input.unitKey)).toEqual([chosenUnitKey]);
+    expect(preview.units.find(({ unitKey }) => unitKey === cardUnitKey)).toMatchObject({
+      requirement: "optional",
+      eligibility: "eligible",
+      childExecutionScope: { execution: "extension-sealed-products", setId: "3188" },
+    });
+  });
+
+  it.each([
+    ["nobody asks for it", { offer: false }],
+    ["the scope excludes it", { excluded: [cardUnitKey] }],
+    ["its set is not known", { isMapped: false }],
+  ])("is left out when %s", async (_case, input) => {
+    expect((await planned(input)).unitKeys).toEqual([chosenUnitKey]);
+  });
+
+  it("is never a unit the sync waits for", async () => {
+    const { preview } = await planned({ isStopped: true });
+    expect(preview.units.find(({ unitKey }) => unitKey === cardUnitKey)).toMatchObject({
+      requirement: "optional",
+      eligibility: "ineligible",
+    });
+    expect(preview.startAllowed).toBe(true);
+  });
+});
+
 describe("Catalog sync scope planner", () => {
   it("plans a mapped set unit once using its active profile rather than superseded versions", async () => {
     const active = activeProfile("ygojson", "yugioh-set-reference-data");

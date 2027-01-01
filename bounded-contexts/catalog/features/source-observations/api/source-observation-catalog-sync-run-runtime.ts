@@ -197,6 +197,7 @@ export function createCatalogScopeSyncStateRuntime({
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }): Promise<CatalogSyncProviderParticipationPreview> {
     void input.context;
@@ -223,6 +224,7 @@ export function createCatalogScopeSyncStateRuntime({
       providerAdapterRegistry,
       rolloutControlPolicy,
       includeOperationalGates: input.includeOperationalGates,
+      offerExtensionCards: input.offerExtensionCards,
     });
   }
 
