@@ -76,6 +76,14 @@ impl State {
     }
 }
 
+impl Standing {
+    /// What a check of this setup stands on, after the last one that was committed (`State::fence`).
+    pub fn fence(&self, credential: &Credential, scan: Option<i64>) -> Result<String, Error> {
+        let row = &credential.envelope.row_id;
+        fence(&self.scope, row, self.connection, self.census, scan)
+    }
+}
+
 pub(crate) fn fence(
     scope: &Scope,
     credential: &str,

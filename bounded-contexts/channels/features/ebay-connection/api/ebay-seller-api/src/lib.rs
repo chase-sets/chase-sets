@@ -6,6 +6,7 @@ mod connection;
 mod incumbent_tests;
 mod labels;
 mod listings;
+mod matches;
 mod photos;
 mod sales;
 mod settings;
@@ -51,6 +52,7 @@ const DECLINED: &str = "/api/channels/ebay/declined";
 const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
+const MATCHES: &str = "/api/channels/ebay/connections/{id}/listing-matches";
 const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
 const STOCK: &str = "/api/channels/ebay/connections/{id}/listing-stock";
 const PHOTOS: &str = "/api/channels/ebay/connections/{id}/listing-photos";
@@ -87,12 +89,14 @@ pub static CONTEXT: Context = Context {
         rules: &[
             rule(Method::GET, CONSENT, VIEW, Waits::All),
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
+            rule(Method::GET, MATCHES, VIEW, Waits::All),
             rule(Method::GET, LISTINGS, VIEW, Waits::All),
             rule(Method::GET, STOCK, VIEW, Waits::All),
             rule(Method::GET, PHOTOS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
+            rule(Method::POST, MATCHES, MANAGE, Waits::None),
             rule(Method::POST, LISTINGS, MANAGE, Waits::None),
             rule(Method::POST, STOCK, MANAGE, Waits::None),
             rule(Method::POST, PHOTOS, MANAGE, Waits::None),
@@ -186,6 +190,7 @@ impl Sellers {
         let told = match (rule.path, &rule.method) {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
+            (MATCHES, &Method::GET) if caller.may(MANAGE) => matches::shown(self, of).await?,
             (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
             (STOCK, &Method::GET) if caller.may(MANAGE) => stock::shown(self, of).await?,
             (PHOTOS, &Method::GET) if caller.may(MANAGE) => {
@@ -198,6 +203,15 @@ impl Sellers {
             (LABELS, &Method::POST) => {
                 let sent = sent(call.body).await?;
                 labels::changed(self, of, &caller, &sent).await?
+            }
+            (MATCHES, &Method::POST) => {
+                let by = By {
+                    caller: &caller,
+                    trace: call.trace,
+                    commits: &call.commits,
+                };
+                let sent = sent(call.body).await?;
+                matches::changed(self, of, &by, &sent).await?
             }
             (LISTINGS, &Method::POST) => {
                 let sent = sent(call.body).await?;
@@ -246,6 +260,13 @@ impl By<'_> {
     /// `authorityOf`
     fn authority(&self) -> Value {
         json!({ "tenantId": self.caller.tenant_id, "userId": self.caller.user_id })
+    }
+
+    /// What the worker's events will say of who asked.
+    fn context(&self, account: &str) -> Value {
+        let user = &self.caller.user_id;
+        let audit = json!({ "performedByUserId": user, "forAccountId": account });
+        json!({ "tenantId": self.caller.tenant_id, "audit": audit })
     }
 }
 

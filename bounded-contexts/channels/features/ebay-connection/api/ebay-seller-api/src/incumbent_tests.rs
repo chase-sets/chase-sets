@@ -4,6 +4,9 @@
 use crate::{connection, labels, listings, photos, sales, signing_in, stock};
 
 const ROUTE: &str = include_str!("../../route.ts");
+const MATCHES: &str = include_str!("../../listing-matches.ts");
+const MATCH_RULES: &str = include_str!("../../../domain/listing-matches.ts");
+const LEGACY: &str = include_str!("../../../domain/legacy-listings.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const OAUTH: &str = include_str!("../../../domain/oauth.ts");
 const SETTINGS: &str = include_str!("../../../domain/configuration.ts");
@@ -172,6 +175,42 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/connections/:id/new-listings\"",
             "  app.get(\"/connections/:id/listing-labels\"",
             0x43a9_2ef8_019b_e925,
+        ),
+        (
+            ROUTE,
+            "  app.get(\"/connections/:id/listing-matches\"",
+            "  app.get(\"/connections/:id/new-listings\"",
+            0x20c4_50a4_eb21_2b6f,
+        ),
+        (
+            MATCHES,
+            "export async function readEbayMatchState(",
+            "\n}\n",
+            0x961f_e6ee_300c_cdaa,
+        ),
+        (
+            MATCHES,
+            "  async function listingMatches(",
+            "  async function processListingCheck(",
+            0xb9e4_b65e_516e_dddb,
+        ),
+        (
+            MATCH_RULES,
+            "function token(",
+            "\n}\n",
+            0xdb55_8eb3_f730_559d,
+        ),
+        (
+            MATCH_RULES,
+            "export function parseMatchCommand(",
+            "\n}\n",
+            0xba08_3818_515c_3421,
+        ),
+        (
+            LEGACY,
+            "export const maximumAdoptions = ",
+            "\n",
+            0x68c8_8633_23a7_fbda,
         ),
         (NEW, "const shownItems = ", "\n", 0x6159_f8a2_2f30_414c),
         (NEW, "function parseWanted(", "\n}\n", 0xefce_0106_4fcb_dbe2),
