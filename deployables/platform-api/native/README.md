@@ -499,7 +499,9 @@ to the other with the cursor it has. These differ:
 4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
 5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
 6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
-   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
+   intervals, the number of full batches and of topics.
+7. Its metrics are written, but for the three of its wakes and of the reads its streams share. Of its log lines,
+   those of each batch and of topics that were put in order are not, and none names the caller's account.
 
 ## What a caller sees
 

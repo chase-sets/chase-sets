@@ -200,7 +200,12 @@ impl Streams {
     pub async fn open(&self, context: &str, feed: Feed, reader: Reader) -> Response {
         let grant = match self.admit(&self.tasks, feed.key, self.limits).await {
             Ok(Some(held)) => held.grant,
-            Ok(None) => return errors::response(feed.full),
+            Ok(None) => {
+                if let Some(tell) = feed.on_full {
+                    tell();
+                }
+                return errors::response(feed.full);
+            }
             Err(Uncounted) => return errors::response(feed.uncounted),
         };
         let reading = Reading {
