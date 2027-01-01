@@ -682,8 +682,12 @@ it.skipIf(!config)(
             catalogItemId: "ci_3",
             products: [product("ci_3", null)],
           } as JsonObject);
-        const heavier = (unitWeightOunces: number) => many.map((each) => ({ ...each, unitWeightOunces }));
-        await publish("ci_2", heavier(0.08));
+        const publishInParts = async (unitWeightOunces: number) => {
+          const { parts, completion } = await syntheticPublication(many(unitWeightOunces) as never, 1, "ci_2", 49);
+          expect(parts).toHaveLength(4);
+          for (const { type, data } of [...parts, completion]) await appendTo(stream("ci_2"), type, data as JsonObject);
+        };
+        await publishInParts(0.06);
         note("p-cut", await probe());
         await ts();
         await parity();
@@ -701,7 +705,7 @@ it.skipIf(!config)(
             "INSERT INTO event_projection_measure_publication_parts (checkpoint_key,stream_id,stream_version,payload) VALUES ($1,$2,$3,'{}')",
             [key, stream("ci_2"), second],
           );
-        await publish("ci_2", heavier(0.09));
+        await publishInParts(0.09);
         await publish("ci_1", [product("ci_1", "o1")]);
         note("p-conflict", await probe());
         await ts();
