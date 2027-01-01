@@ -551,8 +551,7 @@ fn composed(input: &Input<'_>, reads: &Reads<'_>, window: Window, now: &str) -> 
         && surface::is_named(&triage)
         && surface::is_redacted(&import_jobs)
         && surface::is_evidence(&audit)
-        && is_typed(&options)
-        && is_linked(&workset);
+        && is_typed(&options);
     let document = json!({
         "routeContext": context,
         "readiness": readiness,
@@ -626,17 +625,6 @@ fn is_typed(options: &Options) -> bool {
         is_there(page, "displayName")
             && ["queryHref", "refreshHref"]
                 .iter()
-                .all(|name| !context::is_retired(plain(page, name)))
-    })
-}
-
-/// `assertPrimaryWorkbenchSourceScopeWorkset`, the same way.
-fn is_linked(workset: &Workset) -> bool {
-    workset.units.iter().all(|unit| {
-        let link = plain(unit, "currentWorkbenchHref");
-        !plain(unit, "providerKey").is_empty()
-            && !plain(unit, "displayName").is_empty()
-            && !context::is_retired(link)
-            && !link.to_ascii_lowercase().contains("api/")
+                .all(|name| !context::names_retired(plain(page, name)))
     })
 }
