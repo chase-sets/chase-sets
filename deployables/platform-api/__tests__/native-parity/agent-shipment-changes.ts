@@ -467,7 +467,39 @@ export async function labels(bench: Bench) {
   await tells(bench, "a void, again", ask(bench, giveBack, n, given), voids, false);
   await tells(bench, "a void as the next step", ask(bench, advance, n, given), voids, true);
   askedFor(bench, "a void, again", []);
-  await sameKept(bench, "what was kept of labels", 50);
+  await bothWays(bench);
+  await sameKept(bench, "what was kept of labels", 54);
+}
+
+/** One key buys one label of this size and sender, by the tool and by its route, whichever comes first. */
+async function bothWays(bench: Bench) {
+  const words = { lengthInches: "packageLengthInches", widthInches: "packageWidthInches" } as const;
+  const more = { heightInches: "packageHeightInches", weightOunces: "packageWeightOunces" } as const;
+  const names = Object.entries({ ...words, ...more }) as readonly (readonly [keyof typeof size, string])[];
+  const sizes = Object.fromEntries(names.map(([name, field]) => [field, size[name]]));
+  for (const first of ["tool", "route"]) {
+    const n = await shipment(bench, "awaiting-label");
+    const sender = shop(n, { street2: "Apt 2", phone: "5551234567" });
+    const from = Object.entries(sender).map(([name, value]) => [
+      `sender${name[0]!.toUpperCase()}${name.slice(1)}`,
+      value,
+    ]);
+    const idempotencyKey = next();
+    const given = { idempotencyKey, sender, package: size, overrideReason: " It moved " };
+    const body = { ...Object.fromEntries(from), ...sizes, overrideReason: "It moved" };
+    const label = { trackingIdentifier: `9400${n}` };
+    const routed = async (name: string) => {
+      await bench.compare.same(name, 200, step(bench, n, "label/purchase", idempotencyKey, body));
+      await align(bench);
+    };
+    if (first === "route") await routed("a label by its route");
+    await tells(bench, `a label by the ${first} first`, ask(bench, buy, n, given), label, first === "tool");
+    if (first === "tool") await routed("the same label by its route");
+    askedFor(bench, `a label by the ${first} first`, all);
+    const other = { ...given, package: { ...size, lengthInches: 8 } };
+    await tells(bench, `another size by the key of the ${first}`, ask(bench, buy, n, other), null, false);
+    askedFor(bench, `another size by the key of the ${first}`, []);
+  }
 }
 
 /** The buyer's bank disputes the payment before a step, or after it. */
@@ -583,6 +615,11 @@ export async function deaths(bench: Bench) {
     await tells(bench, `the next step after a death at ${name}`, what, start, !isStored);
     await tells(bench, `the next step after a death at ${name}, again`, what, start, false);
   }
+  // Here the step was chosen and not yet done.
+  const at = ask(bench, advance, await shipment(bench, "awaiting-package"));
+  await dies(bench, ["the commit of the choice", held.committing(chosen), true], at, 200);
+  await tells(bench, "the next step after a death at the commit of the choice", at, start, true);
+  await tells(bench, "the next step after a death at the commit of the choice, again", at, start, false);
   const what = ask(bench, advance, await shipment(bench, "awaiting-package"));
   await leaves(bench, held.inserted(receipt), what, 3);
   await align(bench);
