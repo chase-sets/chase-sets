@@ -51,6 +51,7 @@ import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import type { EbayPorts } from "./ebay-notices";
 import { pictureSettings, pictureStorage } from "./pictures";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
@@ -162,6 +163,7 @@ export function composeTypeScriptApi(
   registrationAdmission?: Admission,
   logins: Logins = {},
   carrier?: CarrierPorts,
+  ebay?: EbayPorts,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -240,6 +242,7 @@ export function composeTypeScriptApi(
         ...(urls.control ? { db: pools.control } : {}),
       }),
       ...(carrier ? { ...carrier, addressVerificationProvider: carrier.postageLabelProvider } : {}),
+      ...ebay,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -278,6 +281,8 @@ export async function startTypeScriptApi(
   /** Where it keeps what agents called. */
   callsKept?: CallsKept,
   carrier?: CarrierPorts,
+  /** What it has of eBay, whose notices it then takes. */
+  ebay?: EbayPorts,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -288,6 +293,7 @@ export async function startTypeScriptApi(
     registrationAdmission,
     logins,
     carrier,
+    ebay,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();

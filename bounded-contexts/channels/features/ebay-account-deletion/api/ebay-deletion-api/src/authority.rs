@@ -103,15 +103,32 @@ impl<T: Clone> Flights<T> {
         ask: impl Future<Output = Result<T, Fault>>,
     ) -> Result<T, Fault> {
         let flight = locked(&self.0).entry(name.to_owned()).or_default().clone();
-        let told = flight.get_or_init(|| ask).await.clone();
-        let mut flights = locked(&self.0);
-        if flights
-            .get(name)
-            .is_some_and(|now| Arc::ptr_eq(now, &flight))
-        {
-            flights.remove(name);
+        let waiting = Waiting {
+            flights: self,
+            name,
+            flight,
+        };
+        waiting.flight.get_or_init(|| ask).await.clone()
+    }
+}
+
+/// One that waits. The last to leave, or whoever is told, takes the name away, also where a request was given up.
+struct Waiting<'a, T> {
+    flights: &'a Flights<T>,
+    name: &'a str,
+    flight: Flight<T>,
+}
+
+impl<T> Drop for Waiting<'_, T> {
+    fn drop(&mut self) {
+        let mut flights = locked(&self.flights.0);
+        let is_own = flights
+            .get(self.name)
+            .is_some_and(|now| Arc::ptr_eq(now, &self.flight));
+        // The map has one and this has one.
+        if is_own && (self.flight.initialized() || Arc::strong_count(&self.flight) <= 2) {
+            flights.remove(self.name);
         }
-        told
     }
 }
 
@@ -466,6 +483,25 @@ mod tests {
         let mut later = Asked::default();
         assert!(ebay.of("k", &mut later).await.is_some());
         assert_eq!(later, Asked::default());
+        assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_given_up_leaves_nothing_behind() {
+        let (ebay, _, keys) = ebay(200, 200).await;
+        let mut asked = [Asked::default(); 2];
+        let [first, second] = &mut asked;
+        let short = Duration::from_millis(5);
+        assert!(timeout(short, ebay.of("k", first)).await.is_err());
+        assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
+        // Another that waits asks in its place.
+        let mut third = Asked::default();
+        let (gone, told) = tokio::join!(
+            timeout(short, ebay.of("k", second)),
+            ebay.of("k", &mut third)
+        );
+        assert!(gone.is_err() && told.is_some());
+        assert_eq!(keys.load(Ordering::SeqCst), 1);
         assert!(locked(&ebay.flights.0).is_empty() && locked(&ebay.tokens.0).is_empty());
     }
 
