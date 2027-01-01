@@ -98,7 +98,7 @@ fn the_typescript_is_the_one_this_follows() {
             TELEMETRY,
             "export function recordUcpOperationCompleted(",
             "\n}\n",
-            0x2e90_e9e1_d7ed_9639,
+            0x3ffa_91c2_a848_c8af,
         ),
         (
             MAIN,

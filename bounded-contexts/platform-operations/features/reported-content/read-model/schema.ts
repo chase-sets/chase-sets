@@ -85,6 +85,7 @@ export const reportedContentResponseSchemaMigrations: readonly BcSchemaMigration
         after = page.rows.at(-1)!.owner_key;
       }
     },
+    emptyDatabaseStatements: [],
   },
   {
     migrationId: "20261115_reported_content_response_index",

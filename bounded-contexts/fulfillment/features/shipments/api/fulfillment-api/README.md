@@ -470,6 +470,19 @@ that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STOR
 in production: give this host that bucket under the names above. No environment gives it a bucket today, so all
 three are still relayed.
 
+## What Checkout asks
+
+Before a Sell List is confirmed Checkout asks whether the seller ships as they saved it, and which labels they can make:
+`Setups::resolved`. Both answers are of one read, so of one revision of the setup. For an account that is active and
+saved its setup before Fulfillment knew that, shipping is turned on first, as it is when the account opens its settings.
+
+A guest's Sell List becomes that of an account when its seller signs in. Checkout's native route asks
+`for_checkout.rs` to end the guest's setup first, as the TypeScript does in its own process. It is one event of
+the setup, stored under the same lock as every other change of it. For the same account it is stored once, and
+another account is refused. Checkout asks here even where the environment does not name `fulfillment`. It needs
+`SELECT` on `fulfillment_account_pages`, `event_store_events` and `event_store_streams`, `INSERT` on the last
+two, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,

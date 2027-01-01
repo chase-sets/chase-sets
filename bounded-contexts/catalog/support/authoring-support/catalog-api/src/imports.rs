@@ -54,6 +54,11 @@ const OPEN: &str = concat!(
 );
 /// How many of them are told. One more is read, to say whether that is all.
 const MOST: usize = 50;
+const RECENT: &str = concat!(
+    "SELECT ",
+    told_columns!(),
+    " FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = ANY($1::text[]) AND event_context->>'tenantId' = $2 AND event_context->'audit'->>'forAccountId' = $3 AND event_context->'audit'->>'performedByUserId' = $4 ORDER BY updated_at DESC, created_at DESC, job_id ASC LIMIT 50"
+);
 const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
     "catalog_source_observation_integration_durable_jobs",
     "catalog_source_observation_integration_job_events"
@@ -100,16 +105,19 @@ pub async fn one(db: Pool, id: String, caller: Caller) -> Result<Option<Value>, 
     rows.first().map_or(Ok(None), |row| told(row, &caller))
 }
 
-/// The first jobs of these kinds that the caller has open, the oldest first, and whether there are
-/// more.
-async fn open(db: &Pool, kinds: &[&str], caller: &Caller) -> Result<(Vec<Value>, bool), Failed> {
-    let binds = [
+fn theirs<'a>(kinds: &'a [&'a str], caller: &'a Caller) -> [Bind<'a>; 4] {
+    [
         Bind::Texts(kinds),
         Bind::Text(&caller.tenant_id),
         Bind::Text(&caller.account_id),
         Bind::Text(&caller.user_id),
-    ];
-    let rows = rows::all(db, OPEN, &binds).await?;
+    ]
+}
+
+/// The first jobs of these kinds that the caller has open, the oldest first, and whether there are
+/// more.
+async fn open(db: &Pool, kinds: &[&str], caller: &Caller) -> Result<(Vec<Value>, bool), Failed> {
+    let rows = rows::all(db, OPEN, &theirs(kinds, caller)).await?;
     let mut items = Vec::new();
     for row in rows.iter().take(MOST) {
         items.extend(told(row, caller)?);
@@ -134,6 +142,18 @@ pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
         "count": items.len(),
         "completeness": completeness,
     }))
+}
+
+/// The caller's last imports, whatever became of them, the one that changed last first.
+pub async fn recent(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let binds = theirs(&VISIBLE, caller);
+    let rows = rows::all(db, RECENT, &binds).await?;
+    let told = rows.iter().map(|row| told(row, caller));
+    Ok(told
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect())
 }
 
 /// Where an import of the caller's stands, as it goes on.

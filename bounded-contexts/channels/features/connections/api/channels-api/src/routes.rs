@@ -20,8 +20,11 @@ use http::Method;
 use std::sync::Arc;
 
 const CONNECTIONS: &str = "/api/channels/connections";
+const PROVIDERS: &str = "/api/channels/connections/providers";
 const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
+const ACTIVATE: &str = "/api/channels/connections/{id}/activate";
+const DISCONNECT: &str = "/api/channels/connections/{id}/disconnect";
 const PAUSE: &str = "/api/channels/connections/{id}/pause";
 const RESUME: &str = "/api/channels/connections/{id}/resume";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
@@ -67,6 +70,8 @@ pub(crate) const SETTLEMENT: &str = "settlement";
 /// Which of a channel's two environments a new connection is to.
 const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 const NODE: &str = "NODE_ENV";
+/// To which of its environments eBay sellers can sign in at the TypeScript API, or `off`.
+const EBAY: &str = "NATIVE_EBAY_ENVIRONMENT";
 
 const fn setting(name: &'static str) -> Setting {
     Setting {
@@ -122,6 +127,7 @@ pub static CONTEXT: Context = Context {
         name: NAME,
         rules: &[
             read(CONNECTIONS, Waits::All),
+            read(PROVIDERS, Waits::On(&["channel-connection-projection"])),
             read(HOLDS, Waits::All),
             read(CONNECTION, Waits::On(&["channel-connection-projection"])),
             read(ATTENTION, Waits::All),
@@ -139,6 +145,8 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["channel-connection-projection", "tcgplayer-csv-projection"]),
             ),
             change(Method::POST, CONNECTIONS),
+            change(Method::POST, ACTIVATE),
+            change(Method::POST, DISCONNECT),
             change(Method::POST, PAUSE),
             change(Method::POST, RESUME),
             change(Method::POST, RESOLVE),
@@ -162,19 +170,11 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, VERIFY),
             change(Method::POST, LISTINGS),
         ],
-        // `/connections/{id}` would take it for a connection.
-        relayed: &[
-            Relayed {
-                method: Method::GET,
-                path: "/api/channels/connections/providers",
-                asked: None,
-            },
-            Relayed {
-                method: Method::POST,
-                path: INGEST,
-                asked: Some(Asked::Larger(manual::LARGEST)),
-            },
-        ],
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: INGEST,
+            asked: Some(Asked::Larger(manual::LARGEST)),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "channel-connection-projection": "channels" "v1";
@@ -202,7 +202,7 @@ pub static CONTEXT: Context = Context {
         ORDERING,
         SETTLEMENT,
     ],
-    settings: &[setting(DEPLOYMENT), setting(NODE)],
+    settings: &[setting(DEPLOYMENT), setting(NODE), setting(EBAY)],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -212,6 +212,7 @@ struct Routes {
     /// Who holds the grants that rest on a connection.
     marketplace: Pool,
     environment: Option<&'static str>,
+    ebay: Option<String>,
     books: Books,
 }
 
@@ -222,6 +223,7 @@ impl Routes {
             auth: hosted.database(AUTH),
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
+            ebay: hosted.setting(EBAY).map(str::to_owned),
             books: Books::of(hosted),
         }
     }
@@ -263,12 +265,13 @@ impl Routes {
         };
         let listing = call.params.get("channelListingId");
         match rule.path {
-            CONNECTIONS | PAUSE | RESUME => {
+            CONNECTIONS | ACTIVATE | DISCONNECT | PAUSE | RESUME => {
                 let changing = Changing {
                     fence: Fence {
                         db,
                         marketplace: &self.marketplace,
                     },
+                    auth: &self.auth,
                     inventory: &self.books.inventory,
                     which: Which {
                         id: call.params.get("id"),
@@ -278,6 +281,8 @@ impl Routes {
                     commits: &call.commits,
                 };
                 Ok(match rule.path {
+                    ACTIVATE => changing.activate(body).await,
+                    DISCONNECT => changing.disconnect(body).await,
                     PAUSE => changing.pause(body).await,
                     RESUME => changing.resume(body).await,
                     _ => changing.connect(body, self.environment).await,
@@ -334,6 +339,16 @@ impl Routes {
         let named = |name| call.params.get(name);
         match rule.path {
             CONNECTIONS => connections::list(db, account, query).await,
+            PROVIDERS => {
+                let may_connect = caller.may("channels.manage");
+                let ebay = self.ebay.as_deref();
+                Ok(connections::providers(
+                    query,
+                    may_connect,
+                    self.environment,
+                    ebay,
+                ))
+            }
             HOLDS => holds::sellers(db, account, query).await,
             CONNECTION => Ok(connections::committed(db, account, named("id")).await),
             ATTENTION => attention::open(db, account, named("connectionId"), query).await,
@@ -390,10 +405,11 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE | RESUME | LISTINGS | COMPOSE => {
+            DISCONNECT | PAUSE | RESUME | LISTINGS | COMPOSE => {
                 return asked(rule, id, query, permissions, String::new()).await;
             }
             CONNECTIONS => json!({ "providerKey": "tcgplayer" }),
+            ACTIVATE => json!({ "storageLocationIds": ["loc_1"] }),
             RESOLVE => json!({
                 "reasonCode": "drift",
                 "generation": 1,
@@ -529,7 +545,7 @@ mod tests {
             let failed = match rule.path {
                 KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-                CONNECTION | PAUSE | RESUME => {
+                CONNECTION | ACTIVATE | DISCONNECT | PAUSE | RESUME => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal-error")
                 }
                 CONNECTIONS if rule.method != Method::GET => {
@@ -537,6 +553,11 @@ mod tests {
                 }
                 _ if rule.method != Method::GET => {
                     assert!(told.is_err(), "{} {}", rule.method, rule.path);
+                    continue;
+                }
+                PROVIDERS => {
+                    // It asks no database.
+                    assert_eq!(told.unwrap().status, StatusCode::OK);
                     continue;
                 }
                 DRIFT => {
@@ -562,6 +583,8 @@ mod tests {
         for (path, id, query, code) in [
             (CONNECTIONS, "", "limit=0", "invalid-page"),
             (CONNECTIONS, "", "cursor=abc", "invalid-page"),
+            (PROVIDERS, "", "a=1", "invalid-request"),
+            (PROVIDERS, "", "=1", "invalid-request"),
             (HOLDS, "", "a=1", "invalid_request"),
             (HOLDS, "", "=1", "invalid_request"),
             (CONNECTION, long.as_str(), "", "invalid-request"),
@@ -588,7 +611,7 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             // These are what says nothing.
             if rule.method == Method::GET
-                || matches!(rule.path, PAUSE | RESUME | LISTINGS | COMPOSE)
+                || matches!(rule.path, DISCONNECT | PAUSE | RESUME | LISTINGS | COMPOSE)
             {
                 continue;
             }
@@ -598,7 +621,7 @@ mod tests {
                     SETTINGS | MESSAGE | MAPPING => "invalid_input",
                     KEEP | RESTORE | DIFFERENCES => "invalid-command",
                     HISTORY => "invalid-history-file",
-                    CONNECTIONS => "invalid-request",
+                    CONNECTIONS | ACTIVATE => "invalid-request",
                     RESOLVE if ["", "{"].contains(&body) => "invalid-attention-contract",
                     RESOLVE => "invalid-health-contract",
                     _ => "invalid-input",
@@ -613,7 +636,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 19);
+        assert_eq!(changes, 20);
     }
 
     #[tokio::test]
@@ -627,7 +650,7 @@ mod tests {
             ("chn_1", "{}", StatusCode::BAD_REQUEST),
             (long.as_str(), "", StatusCode::BAD_REQUEST),
         ];
-        for path in [PAUSE, RESUME] {
+        for path in [DISCONNECT, PAUSE, RESUME] {
             for (id, body, status) in cases {
                 let told = asked(rule(path), id, "", &ALL, body.into()).await.unwrap();
                 assert_eq!(told.status, status, "{path} {id} {body:?}");

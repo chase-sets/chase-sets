@@ -10,18 +10,23 @@ import {
 } from "@chase-sets/marketplace/server";
 import {
   createPostgresOwnerStreamReservationStore,
+  findRequestTerminalInTransaction,
   openRequestTerminalInTransaction,
+  releaseSettledReservations,
   withConfigurationEpochTransaction,
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import {
   reservationIdentity,
+  sameRequestTerminalBinding,
   type RequestTerminalBinding,
   type ReserveOwnerStreamInput,
 } from "@chase-sets/event-core/owner-stream-reservation";
 import { ListingRequestConflictError } from "@chase-sets/marketplace/server";
 import type { readListingPricingAuthority } from "@chase-sets/pricing/server";
+
+const activationPurpose = "listing-channel-activation";
 
 export function createPlatformListingTargetAuthority(
   input: Readonly<{
@@ -107,10 +112,10 @@ export function createPlatformListingTargetAuthority(
       : {}),
     async recoverRequest(request) {
       const identity = await consumer.initialize();
-      const values = await Promise.all(
-        ["allocation", "item"].map((kind) => terminals.getReservation(`${request.requestId}:${kind}`)),
-      );
-      if (values.every((value) => value === undefined)) return;
+      // Inventory stores both at once. Read in this order, the first is only missing when neither was there yet.
+      const item = await terminals.getReservation(`${request.requestId}:item`);
+      if (!item) return;
+      const values = [await terminals.getReservation(`${request.requestId}:allocation`), item];
       if (values.some((value) => !value || value.commandFingerprint !== request.commandFingerprint))
         throw new ListingRequestConflictError();
       const reservations = values.flatMap((value) =>
@@ -131,8 +136,8 @@ export function createPlatformListingTargetAuthority(
           : [],
       );
       const prior = await withConfigurationEpochTransaction(input.marketplace, (db: PgQueryable) =>
-        db.query<{ binding: RequestTerminalBinding }>(
-          "SELECT binding FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
+        db.query<{ binding: RequestTerminalBinding; status: string }>(
+          "SELECT binding, status FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
           [identity.storeId, request.requestId],
         ),
       );
@@ -150,6 +155,9 @@ export function createPlatformListingTargetAuthority(
         reservationIdentity(binding.reservations) !== reservationIdentity(reservations)
       )
         throw new ListingRequestConflictError();
+      // Another send of this request may be on its way. This one goes on under the same terminal, which only one of
+      // them can commit, and never ends it for the other.
+      if (prior.rows[0]?.status === "OPEN") return;
       await terminals.abortRequestTerminal(binding);
       throw new Error(
         "Prior Listing preparation was settled through its original terminal; use a new command identity.",
@@ -246,7 +254,7 @@ export function createPlatformListingTargetAuthority(
       const reservation = {
         reservationId: request.requestId,
         operationId: request.requestId,
-        purpose: "listing-channel-activation",
+        purpose: activationPurpose,
         consumer: { ...identity, requestId: request.requestId },
         target,
         commandFingerprint: request.commandFingerprint,
@@ -270,11 +278,7 @@ export function createPlatformListingTargetAuthority(
       // The request takes its terminal before Inventory reserves anything. A reservation whose terminal is bound
       // to something else could never be ended, and would hold up every later change of the item's stock.
       const terminal = await withConfigurationEpochTransaction(input.marketplace, async (db: PgQueryable) => {
-        const found = await db.query<{ binding: RequestTerminalBinding; status: string }>(
-          "SELECT binding, status FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2",
-          [identity.storeId, request.requestId],
-        );
-        const prior = found.rows[0];
+        const prior = await findRequestTerminalInTransaction(db, identity.storeId, request.requestId);
         const binding: RequestTerminalBinding = {
           consumerStoreId: identity.storeId,
           consumerIncarnation: identity.incarnation,
@@ -282,24 +286,31 @@ export function createPlatformListingTargetAuthority(
           commandFingerprint: request.commandFingerprint,
           target,
           reservations: manifest,
-          preparationDeadline: prior?.binding.preparationDeadline ?? new Date(Date.now() + 60000).toISOString(),
+          preparationDeadline: prior?.preparationDeadline ?? new Date(Date.now() + 60000).toISOString(),
         };
-        if (prior && (prior.status !== "OPEN" || reservationIdentity(prior.binding) !== reservationIdentity(binding)))
+        if (prior && (prior.status !== "OPEN" || !sameRequestTerminalBinding(prior, binding)))
           throw new ListingRequestConflictError();
         await openRequestTerminalInTransaction(db, binding);
         return binding;
       });
-      let reservations: readonly ReserveOwnerStreamInput[];
-      try {
-        reservations = await stock.prepare(captured, reservation, context);
-        if (reservationIdentity(reservations) !== reservationIdentity(manifest))
-          throw new Error("Inventory preparation differs from the declared manifest.");
-        const opened = await terminals.openRequestTerminal(terminal);
-        if (opened.status !== "OPEN") throw new Error("Listing request is already terminal.");
-      } catch (error) {
-        await terminals.abortRequestTerminal(terminal);
-        throw error;
-      }
+      // What finished activations of this item reserved ends here: Inventory and Marketplace share no transaction, so
+      // the next activation settles it from their terminals. When that fails, Inventory's own bound still holds.
+      await releaseSettledReservations(
+        { ownerPool: input.inventory, consumerPool: input.marketplace },
+        {
+          resourceKey: manifest[0]!.resourceKey,
+          purpose: activationPurpose,
+          consumerStoreId: identity.storeId,
+          exceptRequestId: request.requestId,
+        },
+      ).catch(() => undefined);
+      // A failure leaves the terminal open: another send of this request may still commit it. A change of the stock
+      // ends it, and so does the item's next activation once its preparation deadline has passed.
+      const reservations: readonly ReserveOwnerStreamInput[] = await stock.prepare(captured, reservation, context);
+      if (reservationIdentity(reservations) !== reservationIdentity(manifest))
+        throw new Error("Inventory preparation differs from the declared manifest.");
+      const opened = await terminals.openRequestTerminal(terminal);
+      if (opened.status !== "OPEN") throw new Error("Listing request is already terminal.");
       return {
         terminal,
         reservations,

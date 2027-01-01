@@ -32,6 +32,8 @@ const LANCZOS3: c_int = 5;
 const SEQUENTIAL: c_int = 1;
 /// `VIPS_FAIL_ON_WARNING`
 const ON_WARNING: c_int = 3;
+/// `VIPS_FOREIGN_SUBSAMPLE_ON`
+const SUBSAMPLED: c_int = 1;
 /// `VIPS_INTENT_PERCEPTUAL`
 const PERCEPTUAL: c_int = 0;
 const NO: c_int = 0;
@@ -108,6 +110,7 @@ api! {
     vips_cast: fn(Object, *mut Object, c_int, ...) -> c_int;
     vips_premultiply: fn(Object, *mut Object, ...) -> c_int;
     vips_unpremultiply: fn(Object, *mut Object, ...) -> c_int;
+    vips_flatten: fn(Object, *mut Object, ...) -> c_int;
     vips_resize: fn(Object, *mut Object, c_double, ...) -> c_int;
     vips_colourspace: fn(Object, *mut Object, c_int, ...) -> c_int;
     vips_icc_transform: fn(Object, *mut Object, *const c_char, ...) -> c_int;
@@ -121,6 +124,7 @@ api! {
     vips_array_double_new: fn(*const c_double, c_int) -> *mut c_void;
     vips_area_unref: fn(*mut c_void);
     vips_webpsave_buffer: fn(Object, *mut *mut c_void, *mut usize, ...) -> c_int;
+    vips_jpegsave_buffer: fn(Object, *mut *mut c_void, *mut usize, ...) -> c_int;
     vips_image_write_to_memory: fn(Object, *mut usize) -> *mut c_void;
     g_object_unref: fn(*mut c_void);
     g_free: fn(*mut c_void);
@@ -149,6 +153,9 @@ pub enum Output {
         effort: i32,
         lossless: bool,
     },
+    Jpeg {
+        quality: i32,
+    },
 }
 
 /// One pipeline of sharp.
@@ -158,6 +165,8 @@ pub struct Asked {
     pub upright: bool,
     /// Cuts a ground away, or without one the ground of the first pixel.
     pub trim: Option<Option<[f64; 4]>>,
+    /// Puts it on a ground of this color where it lets something through. For eight bits to a band.
+    pub flatten: Option<[f64; 3]>,
     pub ensure_alpha: bool,
     /// No wider and no higher than this, and never made larger.
     pub width: Option<i32>,
@@ -481,7 +490,13 @@ impl Api {
             }
         }
         let shrink = image.shrink(height, bounds);
-        image = image.in_working_space()?.resized(shrink)?;
+        image = image.in_working_space()?;
+        if let Some(ground) = asked.flatten
+            && image.has_alpha()
+        {
+            image = image.flattened(&ground)?;
+        }
+        image = image.resized(shrink)?;
         image = image.turned(angle, mirrored)?;
         if asked.ensure_alpha && !image.has_alpha() {
             let most = unsafe { (self.vips_interpretation_max_alpha)(image.space()) };
@@ -694,6 +709,15 @@ impl<'a> Image<'a> {
         Ok([left, top, width, height])
     }
 
+    fn flattened(&self, ground: &[f64]) -> Result<Self, String> {
+        self.then(|image, out| unsafe {
+            let of = (self.api.vips_array_double_new)(ground.as_ptr(), count(ground.len()));
+            let code = (self.api.vips_flatten)(image, out, c"background".as_ptr(), of, END);
+            (self.api.vips_area_unref)(of);
+            code
+        })
+    }
+
     fn first_pixel(&self) -> Result<Vec<f64>, String> {
         let corner = self.cut([0, 0, 1, 1])?;
         let (mut at, mut len) = (null_mut(), 0);
@@ -812,6 +836,42 @@ impl<'a> Image<'a> {
                         NO,
                         c"alpha_q".as_ptr(),
                         100 as c_int,
+                        END,
+                    )
+                };
+                if code != 0 {
+                    return Err(self.api.error());
+                }
+                Made {
+                    api: self.api,
+                    data,
+                }
+            }
+            Output::Jpeg { quality } => {
+                let mut data = null_mut();
+                let code = unsafe {
+                    (self.api.vips_jpegsave_buffer)(
+                        self.at,
+                        &raw mut data,
+                        &raw mut len,
+                        c"keep".as_ptr(),
+                        NO,
+                        c"Q".as_ptr(),
+                        quality,
+                        c"interlace".as_ptr(),
+                        NO,
+                        c"subsample_mode".as_ptr(),
+                        SUBSAMPLED,
+                        c"trellis_quant".as_ptr(),
+                        NO,
+                        c"quant_table".as_ptr(),
+                        0 as c_int,
+                        c"overshoot_deringing".as_ptr(),
+                        NO,
+                        c"optimize_scans".as_ptr(),
+                        NO,
+                        c"optimize_coding".as_ptr(),
+                        YES,
                         END,
                     )
                 };

@@ -11,6 +11,7 @@ import {
   assertCatalogPrimaryWorkbenchActionState,
   isSafePrimaryWorkbenchReturnPath,
   assertPrimaryWorkbenchBlockers,
+  namesRetiredPrimaryWorkbenchRoute,
 } from "./primary-workbench-shared-contracts";
 
 export const catalogPrimaryWorkbenchContractVersion = "catalog-primary-workbench-v2" as const;
@@ -313,8 +314,7 @@ export function validatePrimaryWorkbenchRouteContext(context: CatalogPrimaryWork
   }
   if (
     context.returnPath &&
-    (!isSafePrimaryWorkbenchReturnPath(context.returnPath) ||
-      /legacy|compat|raw-json|god-page/i.test(context.returnPath))
+    (!isSafePrimaryWorkbenchReturnPath(context.returnPath) || namesRetiredPrimaryWorkbenchRoute(context.returnPath))
   ) {
     throw new Error("Primary workbench returnPath must be a safe rebuilt Catalog admin path.");
   }
@@ -442,10 +442,10 @@ export function assertPrimaryWorkbenchSourceOptions(
     if ((page.state === "live" || page.state === "cached" || page.state === "stale") && !page.cache.cacheKey) {
       throw new Error("Primary workbench source option cached/live pages must include the cache key.");
     }
-    if (!page.queryHref || /raw-json|legacy|compat/i.test(page.queryHref)) {
+    if (!page.queryHref || namesRetiredPrimaryWorkbenchRoute(page.queryHref)) {
       throw new Error("Primary workbench source option query links must stay on typed option routes.");
     }
-    if (page.refreshHref && /raw-json|legacy|compat/i.test(page.refreshHref)) {
+    if (page.refreshHref && namesRetiredPrimaryWorkbenchRoute(page.refreshHref)) {
       throw new Error("Primary workbench source option refresh links must stay on typed option routes.");
     }
   }
