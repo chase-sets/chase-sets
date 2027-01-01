@@ -150,17 +150,19 @@ impl Doc {
         }
     }
 
-    /// Whether a document still in counsel review stays out of search (`noindexWhilePending`):
-    /// all but the terms, the privacy notice and the founders' terms, which a visitor must be able
-    /// to find while their page says they are not yet effective.
-    fn hidden_while_pending(self) -> bool {
-        !matches!(self, Doc::Terms | Doc::Privacy | Doc::Founders)
+    /// The sitemap and the page's robots tag share this rule. Three texts can be found even while pending.
+    fn indexable(self) -> bool {
+        matches!(self, Doc::Terms | Doc::Privacy | Doc::Founders) || self.policy().effective_at.is_some()
     }
 
     /// The terms have their own words (`copyProfile="terms-of-service"`).
     pub fn is_terms(self) -> bool {
         self == Doc::Terms
     }
+}
+
+pub(crate) fn indexed() -> impl Iterator<Item = String> {
+    Doc::ALL.into_iter().filter(|doc| doc.indexable()).map(|doc| doc.policy().href.clone())
 }
 
 /// Whether `path` is one of these pages: the shell's footer links them here.
@@ -220,7 +222,7 @@ fn render(req: &Req, config: &Shared, doc: Doc, promos: &[crate::presence::Promo
     });
     let head = html! {
         <meta name="description" content={description}>
-        if published.is_none() && doc.hidden_while_pending() {
+        if !doc.indexable() {
             <meta name="robots" content="noindex, nofollow">
         }
         <meta name="chase-sets:policy-key" content={&policy.key}>
@@ -249,7 +251,7 @@ fn render(req: &Req, config: &Shared, doc: Doc, promos: &[crate::presence::Promo
     let web = crate::app::public_web();
     req.page(html! {
         <HomeLayout req={req} t={home} p={p} promos={promos} web={web} title={title} head={head}>
-            <views::PolicyPage t={t} doc={doc} policy={policy} />
+            <views::PolicyPage t={t} doc={doc} policy={policy} now={(config.now)()} />
         </HomeLayout>
     })
 }

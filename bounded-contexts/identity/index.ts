@@ -21,6 +21,7 @@ import { identitySchemaSql } from "./support/runtime-support/schema";
 import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { identityUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { identityAccountSchemaMigrations } from "./features/accounts/read-model/schema";
+import { identityConsentSchemaMigrations } from "./features/consents/read-model/schema";
 import { identityAgentGrantRevocationSchemaMigrations } from "./features/agent-grants/read-model/schema";
 import { inspectIdentitySeedState, seedIdentityDatabase } from "./support/runtime-support/seed";
 import { buildFounderClaimReactionHandlers } from "./features/founders-cohort/integrations/marketplace/founder-claim-reaction";
@@ -35,6 +36,7 @@ export const module = defineBoundedContextModule<IdentityServices, PgTransaction
     ...identityAccountSchemaMigrations,
     ...identityUnloggedProjectionSchemaMigrations,
     ...identityAgentGrantRevocationSchemaMigrations,
+    ...identityConsentSchemaMigrations,
     ...platformPolicySchemaMigrations,
   ],
   retentionExemptions: identityRetentionExemptions,

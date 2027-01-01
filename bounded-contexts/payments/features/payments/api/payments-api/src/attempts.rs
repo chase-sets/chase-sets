@@ -36,6 +36,8 @@ pub enum Change<'a> {
     /// Saves another method, on a page that is left for this address afterwards.
     Setup {
         return_url: &'a str,
+        /// Whether the page is Stripe's own.
+        is_hosted: bool,
     },
     Default {
         method: &'a str,
@@ -107,7 +109,13 @@ impl<'a> Attempt<'a> {
         let of = |parts: Value| digest(&js::stringify(&parts));
         let kind = change.kind();
         let (shown, return_url) = match change {
-            Change::Setup { return_url } => (Some("embedded"), Some(return_url)),
+            Change::Setup {
+                return_url,
+                is_hosted,
+            } => (
+                Some(if is_hosted { "hosted" } else { "embedded" }),
+                Some(return_url),
+            ),
             _ => (None, None),
         };
         let named = change.method();
@@ -302,7 +310,10 @@ mod tests {
         for other in [
             Change::Default { method: "sci_2" },
             Change::Remove { method: "sci_1" },
-            Change::Setup { return_url },
+            Change::Setup {
+                return_url,
+                is_hosted: false,
+            },
         ] {
             let other = of(None, other);
             assert_eq!(other.come(&whole), Err(Unlike::Another));
@@ -313,7 +324,13 @@ mod tests {
     #[test]
     fn a_setup_is_named_when_it_is_begun() {
         let return_url = "https://shop.example/account/payment-methods";
-        let setup = of(None, Change::Setup { return_url });
+        let setup = of(
+            None,
+            Change::Setup {
+                return_url,
+                is_hosted: false,
+            },
+        );
         assert_eq!(setup.fingerprint, SETUPS);
         let whole = history(&setup);
         assert_eq!(setup.come(&whole[..1]), Ok(Come::Begun("scs_1".into())));

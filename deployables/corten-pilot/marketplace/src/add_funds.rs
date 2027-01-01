@@ -54,6 +54,7 @@ const USD: Currency = Currency::new("USD");
 #[derive(Clone, Debug, Default, Fields, Route, Serialize)]
 #[route(query)]
 pub struct Place {
+    pub after_write: Option<String>,
     pub amount: Option<String>,
     pub need: Option<String>,
     pub labels: Option<String>,
@@ -117,11 +118,40 @@ impl Place {
         Return { labels: self.labels.clone(), checkout: self.checkout.clone() }
     }
 
+    /// Carry the shortfall and the way back, not an amount already chosen for payment.
+    pub fn review_agreement(&self) -> String {
+        let need = self.need.as_deref().unwrap_or_default();
+        let action = if let Some(id) = &self.labels {
+            format!("funds:labels:{id}:{need}")
+        } else if let Some(id) = &self.checkout {
+            format!("funds:checkout:{id}:{need}")
+        } else {
+            "funds".to_owned()
+        };
+        crate::consents::review(&action)
+    }
+
+    pub fn after_agreement(action: &str) -> Option<Self> {
+        if action == "funds" {
+            return Some(Self::default());
+        }
+        let (kind, rest) = action.strip_prefix("funds:")?.split_once(':')?;
+        let (id, need) = rest.split_once(':')?;
+        let place = Self {
+            labels: (kind == "labels").then(|| id.to_owned()),
+            checkout: (kind == "checkout").then(|| id.to_owned()),
+            need: Some(need.to_owned()),
+            ..Self::default()
+        }
+        .read();
+        (place.labels.is_some() || place.checkout.is_some()).then_some(place)
+    }
+
     /// The address as this page uses it: only what it understands.
     fn read(self) -> Place {
         let Return { labels, checkout } = Return::new(self.labels, self.checkout);
         let need = self.need.filter(|need| cents(need).is_some_and(|c| c > 0) && (labels.is_some() || checkout.is_some()));
-        Place { amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
+        Place { after_write: self.after_write, amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
     }
 }
 
@@ -198,6 +228,7 @@ pub enum Step {
         why: String,
         again: bool,
         support: bool,
+        review: bool,
         posted: bool,
     },
 }
@@ -230,7 +261,7 @@ fn closed(p: Pilot, code: Option<&str>, posted: bool) -> Step {
         Some("funding_balance_limit_exceeded") => (p.add_funds_full(), false, false),
         _ => (p.add_funds_unchecked(), true, false),
     };
-    Step::Closed { why: why.to_owned(), again, support, posted }
+    Step::Closed { why: why.to_owned(), again, support, review: code == Some("funding_payments_terms_required"), posted }
 }
 
 fn limits(availability: &FundingAvailability) -> Option<Limits> {
@@ -288,7 +319,8 @@ async fn render(
     refused: Option<Refused>,
 ) -> HtmlResult {
     let p: Pilot = req.t();
-    let caller = config.platform.caller(headers, config.proto, None);
+    let receipt = platform::receipt::Receipt::from_param(place.after_write.as_deref());
+    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let posted = refused.is_some();
     let asked = caller.funding_availability(PAGE_WAIT).await;
     let standing = asked.as_ref().ok().cloned();

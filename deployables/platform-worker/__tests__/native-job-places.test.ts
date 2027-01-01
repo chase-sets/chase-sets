@@ -205,10 +205,11 @@ describe("what a lane of durable work asks before it takes the host", () => {
         .replace(/ \)/gu, ")");
     const claim = host("durable_job_work_units");
     expect(claim).toContain(
-      "WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now() - (LEAST($3::numeric," +
-        " $2::numeric * power(2::numeric, LEAST(attempt_count - 1, 10)))::integer::text || ' milliseconds')::interval",
+      "AND (job.status = 'queued' OR NOT EXISTS ( SELECT 1 FROM {units} AS waiting WHERE waiting.job_id = job.job_id" +
+        " AND waiting.state = 'queued' AND waiting.attempt_count > 0 AND waiting.updated_at > now() -" +
+        " (LEAST($3::numeric, $2::numeric * power(2::numeric, LEAST(waiting.attempt_count - 1, 10)))" +
+        "::integer::text || ' milliseconds')::interval))",
     );
-    expect(claim).toContain("AND (job.status = 'queued' OR waiting.job_id IS NULL)");
     expect(host("durable_job_acquire")).toContain("fn default() -> Self { Self::new(10, 1_000, 60_000) }");
   });
 

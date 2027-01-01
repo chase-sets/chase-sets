@@ -17,7 +17,7 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
     Limiter, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
-    sites::{Sites, TRUSTS_PROXY},
+    sites::{MARKETPLACE, Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_public_gallery::{
@@ -39,7 +39,7 @@ const METHODS: &str = "/api/marketplace/account/payment-methods";
 const PAYMENTS: &str = "/api/marketplace/account/payments";
 const RECOVER: &str = "/api/marketplace/account/checkout/recover";
 const PAYMENT: &str = "/api/marketplace/account/payments/{id}";
-const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
+pub(crate) const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const CHECK: &str = "/api/marketplace/account/wallet-fundings/{fundingId}/check";
@@ -48,8 +48,8 @@ const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/d
 const REMOVE: &str = "/api/marketplace/account/payment-methods/{instrumentId}/remove";
 const REFRESH: &str = "/api/marketplace/account/payment-methods/reconcile";
 /// Where the setup of another method begins.
-const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
-const SETUP_OVER: &str =
+pub(crate) const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
+pub(crate) const SETUP_OVER: &str =
     "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
 
 /// Where an operator puts a refund that was set aside back in line.
@@ -89,7 +89,7 @@ pub const MODE: &str = "/api/marketplace/payment-provider-mode";
 /// Whether an account can add to its balance now.
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
 
-const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
+pub(crate) const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Whether nobody may check out yet.
 const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
 pub(crate) const TERMS: &str = "commercial-terms";
@@ -117,13 +117,13 @@ const UNTOLD: Refusals = Refusals {
     forbidden: None,
 };
 
-const fn of_fundings(path: &'static str) -> Rule {
+const fn of_fundings(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: BUYER,
         refusals: UNTOLD,
-        waits: Waits::All,
+        waits,
     }
 }
 
@@ -166,11 +166,20 @@ const BUYER: Access = Access::Permission("orders.view");
 pub(crate) const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", GUEST]);
 const GUEST: &str = "guest-checkout.manage";
 
-/// Each source a projection reads, with the version its checkpoint carries.
+/// What a person agreed to in an account, as Identity's database says it.
+pub(crate) const AGREED: &str = "identity-consent-projection";
+/// Where each agreement stands now, one row for an account.
+pub(crate) const AGREED_LAST: &str = "identity-consent-current-state-projection";
+/// What an account is, and whether it may be used.
+pub(crate) const ACCOUNTS: &str = "identity-account-projection";
+
+/// Each source a projection reads, with the version its checkpoint carries. One of another context names that.
 macro_rules! projections {
-    ($($name:literal: $($source:literal $version:literal),+;)+) => {
+    (@) => { NAME };
+    (@ $context:ident) => { $context };
+    ($($name:literal $(in $context:ident)?: $($source:literal $version:literal),+;)+) => {
         &[$(Projection {
-            context: NAME,
+            context: projections!(@ $($context)?),
             name: $name,
             subscriptions: &[$(Subscription {
                 source: $source,
@@ -186,15 +195,22 @@ pub static CONTEXT: Context = Context {
         rules: &[
             read(ORDER_INPUTS, BUYER_OR_GUEST, Waits::All),
             read(USABLE_METHODS, BUYER_OR_GUEST, Waits::All),
-            // The TypeScript API waits for what buyers agreed to as well, which `checkout.rs` does not
-            // read.
+            // A buyer who just agreed to the Terms of Service is told what that changes.
             read(
                 STATUS,
                 BUYER_OR_GUEST,
-                Waits::On(&["payments-order-input-projection"]),
+                Waits::On(&["payments-order-input-projection", AGREED]),
             ),
-            read(PREVIEW, BUYER_OR_GUEST, Waits::All),
-            read(RECOVERY, BUYER_OR_GUEST, Waits::All),
+            read(PREVIEW, BUYER_OR_GUEST, Waits::On(&[AGREED])),
+            read(
+                RECOVERY,
+                BUYER_OR_GUEST,
+                Waits::On(&[
+                    "payments-order-input-projection",
+                    "payments-payment-projection",
+                    AGREED,
+                ]),
+            ),
             read(START, BUYER_OR_GUEST, Waits::All),
             read(FEES, BUYER_OR_GUEST, Waits::All),
             read(METHODS, BUYER, Waits::All),
@@ -204,9 +220,13 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["payments-payment-projection"]),
             ),
             read(TIMELINE, BUYER_OR_GUEST, Waits::All),
-            of_fundings(FUNDINGS),
-            of_fundings(AVAILABILITY),
-            of_fundings(FUNDING),
+            of_fundings(FUNDINGS, Waits::All),
+            // So is one who just agreed to the Payments Terms.
+            of_fundings(
+                AVAILABILITY,
+                Waits::On(&["payments-wallet-funding-projection", ACCOUNTS, AGREED_LAST]),
+            ),
+            of_fundings(FUNDING, Waits::All),
             Rule {
                 method: Method::GET,
                 path: MODE,
@@ -242,6 +262,9 @@ pub static CONTEXT: Context = Context {
         relayed: &[ASKED_OF_STRIPE],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
+            "identity-account-projection" in IDENTITY: "identity" "v1";
+            "identity-consent-projection" in IDENTITY: "identity" "v1";
+            "identity-consent-current-state-projection" in IDENTITY: "identity" "v1";
             "payments-payment-projection": "payments" "v1";
             "payments-payment-transactional-email-projection": "payments" "v1";
             "payments-refund-projection": "payments" "v1";
@@ -288,6 +311,7 @@ pub static CONTEXT: Context = Context {
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_WINDOW_MS"),
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_DISABLED"),
         TRUSTS_PROXY,
+        MARKETPLACE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -349,7 +373,10 @@ impl Answers for Routes {
                 DEFAULT => chosen::choose(db, call, acting).await,
                 REMOVE => removed::remove(db, stripe()?, call, acting).await,
                 REFRESH => refreshed::refresh(db, stripe()?, call).await,
-                SETUPS => self.desk()?.begin(call, acting).await,
+                SETUPS => {
+                    let key = self.publishable_key.as_deref();
+                    self.desk()?.begin(call, acting, self.sites, key).await
+                }
                 SETUP_OVER => self.desk()?.finish(call).await,
                 RESUME => resumed::resume(db, stripe()?, call).await,
                 CHECK | REFUNDS => self.fund(rule, call, acting).await,
@@ -371,8 +398,6 @@ impl Routes {
         Ok(Desk {
             db: &self.payments,
             stripe: stripe()?,
-            sites: self.sites,
-            publishable_key: self.publishable_key.as_deref(),
         })
     }
 
@@ -424,6 +449,7 @@ impl Routes {
         changes_only_databases();
         let caller = call.signed_in()?;
         let is_guest = caller.may(GUEST);
+        let user = caller.user_id.clone();
         let keys = [format!("account:{}", caller.account_id), call.address()];
         for ((surface, limiter), key) in self.starts.iter().zip(keys) {
             if let Some(seconds) = limiter.limited_as_made(&key) {
@@ -443,6 +469,8 @@ impl Routes {
         }
         let starter = Starter {
             db: &self.payments,
+            identity: &self.identity,
+            user: &user,
             terms: &self.terms,
             stripe: stripe()?,
             declines: self.declines,
@@ -487,13 +515,15 @@ impl Routes {
 
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.payments;
-        let account = &call.signed_in()?.account_id;
+        let caller = call.signed_in()?;
+        let account = &caller.account_id;
         let id = call.params.get("id");
         let checkout = Checkout {
             payments: db,
             settlement: &self.settlement,
             identity: &self.identity,
             terms: &self.terms,
+            user: &caller.user_id,
             account,
         };
         match rule.path {
@@ -527,7 +557,7 @@ impl Routes {
 }
 
 /// The account a request that asks Stripe is here for.
-fn stripe() -> Result<&'static Stripe, Failed> {
+pub(crate) fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
 }
 

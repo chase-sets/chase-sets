@@ -298,7 +298,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         paymentMethodCategory,
         requestedBalanceCreditAmount,
       };
-      const quote = await services.getCheckoutStatus(intent);
+      const quote = await services.getCheckoutStatus({ ...intent, buyerUserId: "usr_1" });
       expect(quote.wallet_credit.applied_amount).toBe(requestedBalanceCreditAmount);
       return {
         ...intent,
@@ -2150,11 +2150,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const request = await input("0.00");
       const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
       await projectPayment(id);
-      const open = await services.getCheckoutRecoveryOptions(request);
+      const open = await services.getCheckoutRecoveryOptions({ ...request, buyerUserId: "usr_1" });
       expect(open.recommended_action).toBe("use-existing-payment");
       await decline(services, id);
       await projectPayment(id);
-      const ended = await services.getCheckoutRecoveryOptions(request);
+      const ended = await services.getCheckoutRecoveryOptions({ ...request, buyerUserId: "usr_1" });
       expect(ended).toMatchObject({ can_recover: true, recommended_action: "start-payment" });
       expect(ended.recovery_reference_id).not.toBe(open.recovery_reference_id);
     });

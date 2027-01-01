@@ -1,7 +1,7 @@
 //! Who changes wallets and what waits for them.
 
 use crate::{memberships, wallet};
-use chase_sets_api_mounts::{Call, Caller, Failed};
+use chase_sets_api_mounts::{Call, Caller, Commits, Failed};
 use chase_sets_event_store::{Pool, Trace};
 use chase_sets_policy_documents::Maker;
 use chase_sets_settlement_fulfillment_source_runner::wallet::Wallet;
@@ -48,14 +48,31 @@ fn context(caller: &Caller, trace: Option<&Trace>) -> Value {
 impl Operator {
     pub fn of(call: &Call, db: Pool, identity: Pool) -> Result<Self, Failed> {
         let caller = call.signed_in()?;
-        Ok(Self {
+        let (trace, commits) = (call.trace.clone(), call.commits.clone());
+        Ok(Self::new(caller, trace, commits, db, identity))
+    }
+
+    /// One whose agent acts for them. As in `createActorEventStoreContext`, what it stores has no trace, and it is
+    /// told of no commit.
+    pub fn through_an_agent(caller: &Caller, db: Pool, identity: Pool) -> Self {
+        Self::new(caller, None, Commits::default(), db, identity)
+    }
+
+    fn new(
+        caller: &Caller,
+        trace: Option<Trace>,
+        commits: Commits,
+        db: Pool,
+        identity: Pool,
+    ) -> Self {
+        Self {
             db,
             identity,
             user: caller.user_id.clone(),
             account: caller.account_id.clone(),
-            maker: Maker::new(caller, call.trace.clone(), call.commits.clone()),
-            context: context(caller, call.trace.as_ref()),
-        })
+            context: context(caller, trace.as_ref()),
+            maker: Maker::new(caller, trace, commits),
+        }
     }
 
     /// Every account they belong to, or none while that cannot be told.

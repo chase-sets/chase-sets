@@ -2131,6 +2131,35 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         expect(fixture.item().id).toBeNull();
       });
 
+      it.each<[string, () => Promise<Response>]>([
+        ["has no file", async () => new Response(null, { status: 404 })],
+        ["is unavailable", async () => new Response(null, { status: 503 })],
+        ["is gone", () => Promise.reject(new TypeError("fetch failed"))],
+        ["sends a page as a PNG", async () => new Response("<p>", { headers: { "content-type": "image/png" } })],
+      ])("is left out when pokemon-tcg-data's host %s, and stored as WebP later", async (_what, answer) => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const elsewhere = "https://images.pokemontcg.io/smp/SM170_hires.png";
+        const fixture = await arrange([recorded(elsewhere)]);
+        fixture.fetcher.mockImplementationOnce(answer);
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+        expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
+
+        const png = await sharp({ create: { width: 630, height: 880, channels: 3, background: "#884422" } })
+          .png()
+          .toBuffer();
+        fixture.fetcher.mockResolvedValueOnce(
+          new Response(new Uint8Array(png), { headers: { "content-type": "image/png" } }),
+        );
+        await expect(fixture.apply("job_synthetic_elsewhere")).resolves.toMatchObject({ status: "promoted" });
+        expect(fixture.item().productAssetSets).toMatchObject([
+          { sourcePolicy: { sourceUrlHost: "images.pokemontcg.io", sourceContentType: "image/webp" } },
+        ]);
+        expect(fixture.fetcher.mock.calls.map((call: readonly unknown[]) => String(call[0]))).toEqual([
+          elsewhere,
+          elsewhere,
+        ]);
+      });
+
       it("gives way to a picture a later record names", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const fixture = await arrange([recorded(promo)]);

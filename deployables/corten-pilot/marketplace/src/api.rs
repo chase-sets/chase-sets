@@ -6336,22 +6336,57 @@ pub struct Consent {
     pub is_current: bool,
 }
 
+/// An active document and the exact decision Identity will accept for this viewer.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agreement {
+    pub policy_key: String,
+    pub version: String,
+    pub content_fingerprint: String,
+    pub revision: String,
+    pub accepted: bool,
+    pub can_accept: bool,
+    pub other_account: bool,
+}
+
 /// The user's consent history (Identity's `consents`), as the signed-in user. A withdrawal is an
 /// account-management attempt, as the address book's writes are.
 pub trait ConsentCalls {
+    async fn agreements(&self) -> Result<Vec<Agreement>, ApiError>;
+    async fn agree(&self, form: &crate::consents::ConsentInput) -> Result<Option<Receipt>, ApiError>;
     /// The user's consents, newest first, as marketplace's loader asks (the first 50). Identity
     /// lists only the signed-in user's own, whatever the query names.
     async fn consents(&self, user: &str, account: &str) -> Result<Vec<Consent>, ApiError>;
     /// Withdraw `consent` as `attempt`.
     async fn withdraw_consent(&self, consent: &str, attempt: &str) -> Result<AccountAnswer, ApiError>;
-    /// Accept the current Terms of Service (`POST /consents/terms-of-service/accept`, which reads the
-    /// version in effect itself), as marketplace's Start payment does. The receipt of Identity's
-    /// write, or `None` when the answer does not confirm one: Identity did not say the terms are
-    /// accepted, or wrote nothing (they already were).
-    async fn accept_terms(&self) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl ConsentCalls for Caller<'_> {
+    async fn agreements(&self) -> Result<Vec<Agreement>, ApiError> {
+        #[derive(Deserialize)]
+        struct Active {
+            agreements: Vec<Agreement>,
+        }
+        let active: Active = self.read("/api/identity/consents/agreements", IDENTITY).await?;
+        Ok(active.agreements)
+    }
+
+    async fn agree(&self, form: &crate::consents::ConsentInput) -> Result<Option<Receipt>, ApiError> {
+        #[derive(Deserialize)]
+        struct Accepted {
+            accepted: bool,
+        }
+        let req = self
+            .request(Method::POST, "/api/identity/consents/agreements/accept", IDENTITY)
+            .json(&serde_json::json!({"policyKey":form.policy_key,"version":form.version,
+                "contentFingerprint":form.fingerprint,"revision":form.revision,"accepted":form.agree == "yes"}));
+        let (answer, receipt) = self.write::<Accepted>(req).await?;
+        if !answer.accepted || receipt.as_ref().is_some_and(|r| !r.has_source(IDENTITY)) {
+            return Err(ApiError::Status { status: StatusCode::BAD_GATEWAY, code: None, message: String::new() });
+        }
+        Ok(receipt)
+    }
+
     async fn consents(&self, user: &str, account: &str) -> Result<Vec<Consent>, ApiError> {
         let path = format!("/api/identity/consents?limit=50&offset=0&userId={}&accountId={}", segment(user), segment(account));
         let list: TeamList<Consent> = self.read(&path, IDENTITY).await?;
@@ -6369,16 +6404,6 @@ impl ConsentCalls for Caller<'_> {
         let (status, receipt) = (res.status().as_u16(), Receipt::from_response(res.headers()));
         let text = res.text().await?;
         AccountAnswer::read(status, &text, receipt)
-    }
-    async fn accept_terms(&self) -> Result<Option<Receipt>, ApiError> {
-        #[derive(Deserialize)]
-        struct Status {
-            #[serde(default)]
-            accepted: bool,
-        }
-        let req = self.request(Method::POST, "/api/identity/consents/terms-of-service/accept", IDENTITY);
-        let (status, receipt) = self.write::<Status>(req).await?;
-        Ok(receipt.filter(|receipt| status.accepted && receipt.has_source(IDENTITY)))
     }
 }
 

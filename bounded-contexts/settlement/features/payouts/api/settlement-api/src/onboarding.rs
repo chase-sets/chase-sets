@@ -21,9 +21,11 @@ use chase_sets_stripe::{
     Error,
     accounts::AccountsApi,
     onboarding::{Component, Session},
+    payments::Hidden,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const UNAVAILABLE: &str = "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.";
 const CHANGED: &str = "Payout setup changed while refreshing. Please restart payout setup.";
@@ -66,6 +68,11 @@ impl Asked {
         })
     }
 
+    /// What an agent says for a seller, which is all that is known of them.
+    pub fn by_an_agent(email: Option<String>, known: Option<String>) -> Self {
+        Self { email, known }
+    }
+
     fn known(&self) -> Option<&str> {
         let known = self.known.as_deref().map(js::trim);
         known.filter(|known| !known.is_empty())
@@ -73,11 +80,11 @@ impl Asked {
 }
 
 /// `sellerSetupError`: what a seller hears of whatever they cannot mend.
-fn untold(trouble: Trouble) -> Stop {
-    refused(match trouble {
+pub fn words(trouble: &Trouble) -> &'static str {
+    match trouble {
         Trouble::Moved => CHANGED,
         _ => UNAVAILABLE,
-    })
+    }
 }
 
 /// The key of something that is asked of Stripe about an account.
@@ -190,6 +197,23 @@ impl Books<'_> {
     }
 }
 
+/// Where Stripe's own page goes on to, and what keeps it one page however often it is asked for.
+pub struct Onward<'a> {
+    /// When the seller is done.
+    pub back: &'a str,
+    /// When the page is opened too late.
+    pub again: &'a str,
+    pub key: &'a str,
+}
+
+/// Stripe's own page for a payout account.
+pub struct Opened {
+    pub reference: String,
+    pub url: Hidden,
+    pub expires_at: Value,
+    pub readiness: Readiness,
+}
+
 /// Somebody who has Stripe's forms shown to them.
 pub struct Applicant<'a> {
     pub seller: Seller<'a>,
@@ -270,8 +294,76 @@ impl Applicant<'_> {
 
     /// `POST /payout-setup/refresh`
     pub async fn refresh(&self, asked: &Asked) -> Result<Answer, Stop> {
-        let told = self.seller.counted(self.refreshed(asked).await);
-        Ok(Answer::ok(told.map_err(untold)?.decided()))
+        let readiness = self.looked_at(asked).await;
+        let readiness = readiness.map_err(|trouble| refused(words(&trouble)))?;
+        Ok(Answer::ok(readiness.decided()))
+    }
+
+    /// How the payout account is now.
+    pub async fn looked_at(&self, asked: &Asked) -> Result<Readiness, Trouble> {
+        self.seller.counted(self.refreshed(asked).await)
+    }
+
+    /// `createHostedPayoutSetupLink`: Stripe's own page, for whoever cannot be shown a form here.
+    pub async fn open_page(&self, asked: &Asked, onward: &Onward<'_>) -> Result<Opened, Trouble> {
+        let account = Some(self.seller.account);
+        let opened = self.opened(asked.email.as_deref(), onward).await;
+        match &opened {
+            Ok(opened) => {
+                let status = opened.readiness.get("status").as_str();
+                Signal::PageShown.record_with(account, None, status);
+            }
+            Err(trouble) => Signal::PageNotShown.record(account, Some(&trouble.category())),
+        }
+        opened
+    }
+
+    async fn opened(&self, email: Option<&str>, onward: &Onward<'_>) -> Result<Opened, Trouble> {
+        let Seller { account, books } = &self.seller;
+        let own = own(books.db, account).await?;
+        let question = Question {
+            account,
+            recorded: own.named_account(),
+            email,
+            is_exact: false,
+        };
+        let first = books.record(question, None).await?;
+        let reference = &*first.told.reference;
+
+        // A caller's own key never goes to Stripe, which has one set of them for every seller.
+        let digest = Sha256::digest(onward.key);
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let key = self.key(&format!(":hosted-setup:{digest}"));
+        if let Some(email) = email.map(js::trim).filter(|email| !email.is_empty()) {
+            let key = format!("{key}:contact-email");
+            books
+                .stripe
+                .set_contact_email(reference, email, &key)
+                .await?;
+        }
+        let mut told = books.look(reference).await?;
+        if told.owner.as_ref().is_some_and(|owner| owner != account) {
+            return Err(Trouble::Owner);
+        }
+        let link = books
+            .stripe
+            .link(reference, onward.back, onward.again, &key);
+        let link = link.await?;
+        let expires_at = account::expiry(&link.expires_at);
+        let expires_at = expires_at.map_err(|_| Trouble::Stripe(Error::Unreadable))?;
+        is_sellers(&told, account, Some(reference))?;
+        told.reference = reference.to_owned();
+        let question = Question {
+            recorded: Some(reference),
+            ..question
+        };
+        let known = Some((first.version, told));
+        Ok(Opened {
+            reference: reference.to_owned(),
+            url: link.url,
+            expires_at: json!(expires_at),
+            readiness: books.record(question, known).await?.readiness,
+        })
     }
 
     async fn refreshed(&self, asked: &Asked) -> Result<Readiness, Trouble> {
