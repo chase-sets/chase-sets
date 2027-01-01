@@ -400,7 +400,6 @@ export const browserE2ePlatformAdminEnv = Object.freeze({
 // The same read settings as staging.
 const browserE2eReadConsistencyEnv = Object.freeze({
   READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
-  READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED: "true",
 });
 
 export const browserE2eProductionIngressEnv = Object.freeze({
