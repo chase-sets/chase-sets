@@ -533,9 +533,12 @@ describe("the listing census budget", () => {
       for (; allowed("scan", checks, checks * cost); checks++)
         for (const last of [cost, most]) {
           const calls = checks * cost + last;
-          expect([cost, checks, allowed("adopt", checks + 1, calls), allowed("manage", checks + 2, calls + last)]).toEqual(
-            [cost, checks, true, true],
-          );
+          expect([
+            cost,
+            checks,
+            allowed("adopt", checks + 1, calls),
+            allowed("manage", checks + 2, calls + last),
+          ]).toEqual([cost, checks, true, true]);
         }
       // The day's number is there at any cost.
       expect(checks).toBeGreaterThanOrEqual(22);
