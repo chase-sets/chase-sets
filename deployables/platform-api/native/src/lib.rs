@@ -16,6 +16,7 @@ mod native;
 mod observe;
 pub mod ownership;
 pub mod policy_console;
+pub mod preview_databases;
 mod realtime;
 pub mod relay;
 pub mod release_start;

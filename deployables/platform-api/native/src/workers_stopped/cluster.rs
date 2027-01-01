@@ -15,6 +15,7 @@ const OWNER: &str = "chase-sets.com/quiesce-owner";
 const BEFORE: &str = "chase-sets.com/replicas-before-quiesce";
 
 /// A question that was not answered as it should be. Its words are safe to tell.
+#[derive(Debug)]
 pub struct Refused {
     what: String,
     status: Option<StatusCode>,
@@ -221,8 +222,9 @@ impl Cluster {
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
             .collect();
+        let labels = labels.join(",");
         let path = ["api", "v1", "namespaces", &self.namespace, "pods"];
-        let answer = self.ask(Method::GET, &path, Some(&labels.join(",")), None);
+        let answer = self.ask(Method::GET, &path, Some(&labels), None);
         let pods = answer.await?["items"].as_array().map(Vec::len);
         pods.ok_or_else(|| Refused {
             what: "the list of pods".into(),

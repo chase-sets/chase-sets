@@ -11,6 +11,7 @@ const AGENT_ANSWERS: &str =
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
+const PREVIEW: &str = include_str!("../../src/preview-postgres.ts");
 const QUIESCE: &str =
     include_str!("../../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs");
 const WAKES: &str =
@@ -49,6 +50,7 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (PREVIEW.replace('\r', ""), 0xa082_da8b_8348_b01c),
         (
             part(QUIESCE, "export function parseQuiesceOptions(", "\n}\n"),
             0x49ef_8bf9_348a_464d,
