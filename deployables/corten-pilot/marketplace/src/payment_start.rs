@@ -38,9 +38,7 @@ use platform::{money::cents, receipt::Receipt};
 use serde::Serialize;
 
 use crate::{
-    api::{
-        ApiError, CheckoutSessions as _, ConsentCalls as _, PaymentCalls as _, PaymentOrder, PaymentPreview, ReasonDetail, Wallet,
-    },
+    api::{ApiError, CheckoutSessions as _, PaymentCalls as _, PaymentOrder, PaymentPreview, ReasonDetail, Wallet},
     app::{ORDERS_MANAGE, Shared, read_failed, url},
     auth::{PaymentBuyer, Viewer},
     email_verification::{self, Purpose},
@@ -338,8 +336,7 @@ async fn page_quote(
 /// it, and the payment's page, read after it. A refusal is the page again with why. A quote that
 /// withholds the wallet the buyer chose to use, for the terms or anything else, or applies none
 /// of it, starts nothing: the page again says why, so a wallet request is never charged in full
-/// outside the wallet without the buyer choosing that. Accept Terms of Service posts here too
-/// (`accept_terms`).
+/// outside the wallet without the buyer choosing that. A form drawn before the change can only open the current agreement.
 pub(crate) async fn start(
     req: Req,
     Caller(PaymentBuyer(viewer)): Caller<PaymentBuyer>,
@@ -359,7 +356,8 @@ pub(crate) async fn start(
     }
     let receipt = Receipt::from_param(route.place.after_write.as_deref());
     if form.intent == ACCEPT_TERMS {
-        return accept_terms(&req, &viewer, &config, &headers, ids, receipt.as_ref()).await;
+        let place = crate::consents::Place { back: Some(format!("payment:{}", ids.join(","))), ..Default::default() };
+        return req.redirect(&url::Consents { place });
     }
     let (orders, wallet, totals) = match orders_and_wallet(&config, &headers, &ids).await {
         Ok(read) => read,
@@ -435,56 +433,6 @@ pub(crate) async fn start(
         after_write,
     };
     again(&req, &viewer, &config, &headers, receipt.as_ref(), screen).await
-}
-
-/// Accept Terms of Service (marketplace's `accept-terms` intent): Identity records the buyer's
-/// acceptance of the current terms, once, and the page is read again after Identity's write. An
-/// answer that does not confirm Identity's write (none of its receipt's sources is Identity's) is
-/// the page again with the orders, saying so; the wallet stays withheld.
-async fn accept_terms(
-    req: &Req,
-    viewer: &Viewer,
-    config: &Shared,
-    headers: &HeaderMap,
-    ids: Vec<String>,
-    receipt: Option<&Receipt>,
-) -> HtmlResult {
-    let t: PaymentStartMsg = req.t();
-    match config.platform.caller(headers, config.proto, None).accept_terms().await {
-        Ok(Some(accepted)) => {
-            let place = StartPlace { order_ids: Some(ids.join(",")), after_write: Some(accepted.param()) };
-            return req.redirect(&url::BuyerPaymentNew { place });
-        }
-        Ok(None) => tracing::warn!("Identity did not confirm accepting the Terms of Service"),
-        Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {
-            return read_failed(req, Some(viewer), error, None);
-        }
-        Err(error) => tracing::warn!("accepting the Terms of Service failed: {error}"),
-    }
-    let (orders, wallet, totals) = match orders_and_wallet(config, headers, &ids).await {
-        Ok(read) => read,
-        Err(read) => return read_answer(req, viewer, read),
-    };
-    let chosen = StartForm {
-        order_ids: ids.join(","),
-        payment_method_category: "card".to_owned(),
-        balance_credit_mode: "none".to_owned(),
-        ..StartForm::default()
-    };
-    let screen = StartScreen {
-        order_ids: ids,
-        orders,
-        wallet,
-        quote: PaymentPreview::default(),
-        totals,
-        chosen,
-        error: Some(t.terms_accept_failed().to_owned()),
-        held: None,
-        pending: false,
-        review_terms: false,
-        after_write: receipt.map(Receipt::param),
-    };
-    again(req, viewer, config, headers, receipt, screen).await
 }
 
 /// `screen` again after a post that started nothing, quoted as the page quotes it (by card, with

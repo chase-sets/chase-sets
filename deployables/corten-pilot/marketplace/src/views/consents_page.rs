@@ -5,6 +5,7 @@ use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
     ui::{
+        alert::AlertVariant,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         checkbox::Checkbox,
         empty_state::EmptyState,
@@ -51,6 +52,12 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a View
         ),
         _ => None,
     };
+    let needs_review = screen.agreements.iter().any(|item| !item.accepted);
+    let result = if screen.agreed {
+        Some((AlertVariant::Success, p.account_pages_agreements_saved()))
+    } else {
+        outcome(&screen.said, t, screen.refused)
+    };
     html! {
         <AccountHeader
             p={p}
@@ -60,23 +67,36 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a View
         />
         <LastWrite
             p={p}
-            outcome={outcome(&screen.said, t, screen.refused)}
+            outcome={result}
             again={again}
             pending={screen.pending.then(|| p.account_pages_agreements_pending())}
         />
-        if screen.agreements.iter().any(|item| !item.accepted) {
+        if screen.review_unavailable {
+            <p role="alert">{p.account_pages_agreements_unavailable()}</p>
+        } else if needs_review {
             <RecordList id="review-agreements" title={p.account_pages_agreements_review()} about={None}>
                 for item in screen.agreements.iter().filter(|item| !item.accepted) {
                     <Review t={t} p={p} item={item} back={screen.back.as_deref()} />
                 }
             </RecordList>
         }
-        if screen.consents.is_empty() && screen.agreements.is_empty() && !screen.pending {
-            <EmptyState title={p.account_pages_agreements_none()}>{()}</EmptyState>
+        if screen.consents.is_empty() && !needs_review && !screen.pending && !screen.review_unavailable {
+            <EmptyState
+                title={if screen.agreements.is_empty() {p.account_pages_agreements_none()} else {p.account_pages_agreements_complete()}}
+            >
+                {()}
+            </EmptyState>
         } else if !screen.consents.is_empty() {
             <RecordList id="agreements" title={p.account_pages_agreements_list()} about={None}>
                 for consent in &screen.consents {
-                    <AgreementCard t={t} p={p} clock={clock} consent={consent} said={&screen.said} />
+                    <AgreementCard
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        consent={consent}
+                        screen={screen}
+                        account={&viewer.actor.account_id}
+                    />
                 }
             </RecordList>
         }
@@ -122,7 +142,9 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
                         </RecordActions>
                     </form>
                 } else {
-                    <p>{p.account_pages_agreements_owner()}</p>
+                    <p>
+                        {if matches!(item.policy_key.as_str(), "seller-agreement"|"payments-terms") {p.account_pages_agreements_owner()} else {p.account_pages_agreements_person()}}
+                    </p>
                 }
             }
         </RecordCard>
@@ -132,13 +154,22 @@ fn Review<'a>(t: ConsentsMsg, p: Pilot, item: &'a Agreement, back: Option<&'a st
 /// An agreement: the policy, whether it is in force, was withdrawn or was replaced by a later one,
 /// when, and which version; the current policy to read, and Withdraw while it is in force.
 #[component]
-fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consent, said: &'a Said) -> impl Render {
+fn AgreementCard<'a>(
+    t: ConsentsMsg,
+    p: Pilot,
+    clock: Clock,
+    consent: &'a Consent,
+    screen: &'a ConsentsScreen,
+    account: &'a str,
+) -> impl Render {
     let f = ConsentInput::FIELDS;
     let id = consent.consent_id.as_str();
     let (name, href) = policy(t, p, &consent.policy_key);
     let withdrawn = consent.status == "withdrawn";
     let in_force = consent.status == "recorded" && consent.is_current;
+    let elsewhere = consent.subject_type == "user" && consent.account_id.as_deref().is_some_and(|id| id != account);
     let (tone, status) = match consent.status.as_str() {
+        "recorded" if in_force && elsewhere => (BadgeTone::Neutral, p.account_pages_agreements_elsewhere().to_owned()),
         "recorded" if in_force => (BadgeTone::Success, p.account_pages_agreements_agreed().to_owned()),
         "recorded" => (BadgeTone::Neutral, p.account_pages_agreements_replaced().to_owned()),
         "withdrawn" => (BadgeTone::Neutral, p.account_pages_agreements_withdrawn().to_owned()),
@@ -169,11 +200,11 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consen
                 if let Some(href) = &href {
                     <a class={outline()} href={href}>{p.account_pages_agreements_read()}</a>
                 }
-                if in_force {
+                if in_force && !elsewhere {
                     <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />
                 }
             </RecordActions>
-            if in_force {
+            if in_force && !elsewhere {
                 <ConfirmDialog
                     p={p}
                     id={&dialog}
@@ -181,7 +212,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consen
                     text={p.account_pages_agreements_withdraw_text()}
                     action={url::Consents::default()}
                     confirm={p.account_pages_agreements_withdraw()}
-                    held={said.holds(AccountAction::Withdraw, Some(id))}
+                    held={screen.said.holds(AccountAction::Withdraw, Some(id))}
                 >
                     <input type="hidden" name={f.intent} value="withdraw">
                     <input type="hidden" name={f.consent_id} value={id}>

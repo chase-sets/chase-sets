@@ -54,6 +54,7 @@ const USD: Currency = Currency::new("USD");
 #[derive(Clone, Debug, Default, Fields, Route, Serialize)]
 #[route(query)]
 pub struct Place {
+    pub after_write: Option<String>,
     pub amount: Option<String>,
     pub need: Option<String>,
     pub labels: Option<String>,
@@ -121,7 +122,7 @@ impl Place {
     fn read(self) -> Place {
         let Return { labels, checkout } = Return::new(self.labels, self.checkout);
         let need = self.need.filter(|need| cents(need).is_some_and(|c| c > 0) && (labels.is_some() || checkout.is_some()));
-        Place { amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
+        Place { after_write: self.after_write, amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
     }
 }
 
@@ -289,7 +290,8 @@ async fn render(
     refused: Option<Refused>,
 ) -> HtmlResult {
     let p: Pilot = req.t();
-    let caller = config.platform.caller(headers, config.proto, None);
+    let receipt = platform::receipt::Receipt::from_param(place.after_write.as_deref());
+    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let posted = refused.is_some();
     let asked = caller.funding_availability(PAGE_WAIT).await;
     let standing = asked.as_ref().ok().cloned();

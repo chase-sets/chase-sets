@@ -40,6 +40,7 @@ use crate::{
 pub struct Place {
     pub after_write: Option<String>,
     pub saved: Option<String>,
+    pub agreed: Option<String>,
     pub check: Option<String>,
     pub target: Option<String>,
     pub back: Option<String>,
@@ -81,6 +82,8 @@ pub struct ConsentInput {
 pub struct ConsentsScreen {
     pub consents: Vec<Consent>,
     pub agreements: Vec<Agreement>,
+    pub review_unavailable: bool,
+    pub agreed: bool,
     pub back: Option<String>,
     pub pending: bool,
     pub said: Said,
@@ -153,16 +156,21 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let (agreements, pending) = if pending {
-        (Vec::new(), true)
+    let (agreements, pending, review_unavailable) = if pending {
+        (Vec::new(), true, false)
     } else {
         match caller.agreements().await {
-            Ok(agreements) => (agreements, false),
-            Err(error) if receipt.is_some() && error.catching_up() => (Vec::new(), true),
-            Err(error) => return read_failed(req, Some(viewer), error, None),
+            Ok(agreements) => (agreements, false, false),
+            Err(error) if receipt.is_some() && error.catching_up() => (Vec::new(), true, false),
+            Err(error) => {
+                tracing::warn!("agreements for review could not be read: {error}");
+                (Vec::new(), false, true)
+            }
         }
     };
-    let screen = ConsentsScreen { consents, agreements, back: place.back.clone(), pending, said, refused };
+    let agreed = agreements.iter().any(|item| item.accepted && place.agreed.as_deref() == Some(item.policy_key.as_str()));
+    let screen =
+        ConsentsScreen { consents, agreements, agreed, review_unavailable, back: place.back.clone(), pending, said, refused };
     let (t, p): (ConsentsMsg, Pilot) = (req.t(), req.t());
     let head = html! {
         if pending {
@@ -212,7 +220,15 @@ pub(crate) async fn write(
             }
             Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
             Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
-                return refuse(p.account_pages_agreements_owner()).await;
+                return refuse(match error.code() {
+                    Some("agreement_guest") => p.account_pages_agreements_guest(),
+                    Some("agreement_agent") => p.account_pages_agreements_agent(),
+                    _ if matches!(input.policy_key.as_str(), "seller-agreement" | "payments-terms") => {
+                        p.account_pages_agreements_owner()
+                    }
+                    _ => p.account_pages_agreements_person(),
+                })
+                .await;
             }
             Err(_) => return refuse(p.account_pages_agreements_unconfirmed()).await,
         };
@@ -225,21 +241,28 @@ pub(crate) async fn write(
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         };
         match (input.policy_key.as_str(), back) {
-            ("payments-terms", "funds") => return req.redirect(&url::AddFunds::default()),
-            ("seller-agreement", "sell-list") => return req.redirect(&url::SellList::default()),
-            ("seller-agreement", "desk") => return req.redirect(&url::DeskOffers::default()),
+            ("payments-terms", "funds") => {
+                return req.redirect(&url::AddFunds { place: crate::add_funds::Place { after_write, ..Default::default() } });
+            }
+            ("seller-agreement", "sell-list") => {
+                return req.redirect(&url::SellList { place: crate::sell_list::Place { after_write, ..Default::default() } });
+            }
+            ("seller-agreement", "desk") => {
+                return req.redirect(&url::DeskOffers { place: crate::sell_list::Place { after_write, ..Default::default() } });
+            }
             ("terms-of-service", back) => {
                 if let Some(ids) = back.strip_prefix("payment:").filter(|v| v.split(',').all(|id| valid(id, "ord_"))) {
                     let place = crate::payment_start::StartPlace { order_ids: Some(ids.to_owned()), after_write };
                     return req.redirect(&url::BuyerPaymentNew { place });
                 }
                 if let Some(id) = back.strip_prefix("checkout:").filter(|id| valid(id, "chk_")) {
-                    return req.redirect(&url::BuyCheckout { id, place: Default::default() });
+                    return req
+                        .redirect(&url::BuyCheckout { id, place: crate::checkout::Place { after_write, ..Default::default() } });
                 }
             }
             _ => {}
         }
-        return req.redirect(&url::Consents { place: Place { after_write, ..here } });
+        return req.redirect(&url::Consents { place: Place { after_write, agreed: Some(input.policy_key), ..here } });
     }
     if input.intent != "withdraw" {
         return refuse(t.route_unknown_action()).await;
