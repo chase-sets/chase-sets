@@ -66,6 +66,9 @@ describeDb("payout requests with one key on two servers", () => {
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>> | undefined;
   let gateway: ReturnType<typeof createFakeMoneyMovementGateway>;
   const sent: string[] = [];
+  const paidOut: string[] = [];
+  /** The provider does what it is asked, and its answer to this is lost. */
+  let lostAnswer: "transfer" | "payout" | null = null;
 
   beforeAll(async () => {
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "payout_sequences");
@@ -78,12 +81,22 @@ describeDb("payout requests with one key on two servers", () => {
     await resetMultiContextTestSchemas({ settlement: pool });
     await pool.query(settlementModule.schemaSql);
     sent.length = 0;
+    paidOut.length = 0;
+    lostAnswer = null;
     const fake = createFakeMoneyMovementGateway();
     gateway = {
       ...fake,
       transferPlatformBalanceToConnectedAccount: async (input) => {
         sent.push(input.payoutId);
-        return fake.transferPlatformBalanceToConnectedAccount(input);
+        const transfer = await fake.transferPlatformBalanceToConnectedAccount(input);
+        if (lostAnswer === "transfer") throw Object.assign(new Error("Timed out."), { code: "timeout" });
+        return transfer;
+      },
+      createConnectedAccountPayout: async (input) => {
+        paidOut.push(input.payoutId);
+        const payout = await fake.createConnectedAccountPayout(input);
+        if (lostAnswer === "payout") throw Object.assign(new Error("Timed out."), { code: "timeout" });
+        return payout;
       },
     };
     await walletRuntime().postEntry(
@@ -226,6 +239,7 @@ describeDb("payout requests with one key on two servers", () => {
     expect(events.map((event) => event.event_type)).not.toContain("settlement.payout.failed");
     expect(await debits()).toEqual([`${payoutId} debit 0.29`, `${payoutId} debit 12.21`]);
     expect(sent).toEqual([payoutId]);
+    expect(paidOut).toEqual([payoutId]);
     expect(await keyed()).toBe(payoutId);
   }
 
@@ -248,7 +262,7 @@ describeDb("payout requests with one key on two servers", () => {
     await expectPaidOnce(payoutId);
   });
 
-  it("stores nothing for a stopped request whose repeat was refused, and pays a later duplicate once", async () => {
+  it("stores nothing for a stopped request whose repeat was refused, and pays a duplicate that takes the key afterwards", async () => {
     const beforeAppend = stop();
     const first = ask(server({ beforeAppend }));
     await reached(beforeAppend, first);
@@ -263,6 +277,21 @@ describeDb("payout requests with one key on two servers", () => {
 
     const later = (await ask(server())) as unknown as { payoutId: string };
     await expectPaidOnce(later.payoutId);
+  });
+
+  it("pays a duplicate that waited for the key while the first request was refused", async () => {
+    const holdingKey = stop();
+    const first = ask(server({ refuses: () => true, holdingKey }));
+    const refusing = await reached(holdingKey, first);
+    const refusedId = (await keyed())!;
+
+    const duplicate = ask(server());
+    await waitForBlockedBackend(refusing).finally(holdingKey.goOn);
+
+    expect(await first).toEqual(new SettlementDomainError(REFUSED));
+    const { payoutId } = (await duplicate) as unknown as { payoutId: string };
+    expect(payoutId).not.toBe(refusedId);
+    await expectPaidOnce(payoutId);
   });
 
   it("answers a refused request with the payout its repeat was storing", async () => {
@@ -300,6 +329,27 @@ describeDb("payout requests with one key on two servers", () => {
     ]);
     await expectPaidOnce(payoutId);
   });
+
+  it.each(["transfer", "payout"] as const)(
+    "does not send again when the provider's answer to the repeat's %s was lost",
+    async (lost) => {
+      const beforeAppend = stop();
+      const first = ask(server({ beforeAppend }));
+      await reached(beforeAppend, first);
+      const payoutId = (await keyed())!;
+
+      lostAnswer = lost;
+      expect(await ask(server())).toMatchObject({ payoutId, payout: { status: "requested" } });
+      lostAnswer = null;
+
+      beforeAppend.goOn();
+      expect(await first).toMatchObject({ payoutId, payout: { status: "requested" } });
+      expect(await ask(server())).toMatchObject({ payoutId });
+      expect(sent).toEqual([payoutId]);
+      expect(paidOut).toEqual(lost === "payout" ? [payoutId] : []);
+      expect(await debits()).toEqual([`${payoutId} debit 0.29`, `${payoutId} debit 12.21`]);
+    },
+  );
 
   it("does not refuse a repeat that arrives while the first request is still being checked", async () => {
     const duringChecks = stop();

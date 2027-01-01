@@ -4729,6 +4729,42 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
     });
 
+    it.each(["transferPlatformBalanceToConnectedAccount", "createConnectedAccountPayout"] as const)(
+      "does not repeat what reconciliation sent when the answer to %s was lost",
+      async (lost) => {
+        const provider = createFakeMoneyMovementGateway();
+        const harness = createRelocationHarness({
+          gateway: {
+            ...provider,
+            [lost]: async (input: never) => {
+              await provider[lost](input);
+              throw Object.assign(new Error("Provider request timed out."), { code: "timeout" });
+            },
+          },
+          payoutRows: () =>
+            harness
+              .readAllEvents()
+              .filter((event) => event.eventType === "settlement.payout.requested")
+              .map((event) => relocationPayoutRow(event.streamId.replace("settlement.payout-", ""), requestedRow)),
+          afterPayoutCommitted: async () => {
+            await harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+          },
+        });
+        await seedAvailableWallet(harness.wallets);
+        harness.takeEffects();
+
+        const { payoutId, payout } = await harness.payouts.requestPayout(
+          { accountId: "acc_seller" as never, amount: "12.50" },
+          context,
+        );
+
+        expect(payout.status).toBe("requested");
+        const asked = sends(harness.takeEffects(payoutId));
+        expect(asked).toHaveLength(lost === "createConnectedAccountPayout" ? 2 : 1);
+        expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+      },
+    );
+
     it("asks for review when a failed payout may already have been paid out", async () => {
       let payoutRow: Record<string, unknown> | null = null;
       const harness = createRelocationHarness({

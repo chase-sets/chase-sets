@@ -35,6 +35,7 @@ import {
   reservePayoutRequestIdempotency,
   getAccountPayoutRiskSummary,
   listSettlementProviderIdempotencyKeys,
+  listSettlementProviderOperationsForPayout,
   listPayouts,
   listPayoutSummaryRows,
   recordSettlementProviderIdempotencyKey,
@@ -94,6 +95,9 @@ function normalizePayoutIdempotencyKey(value: string | null | undefined): string
   }
   return trimmed;
 }
+
+/** What is recorded before the provider is asked to move a payout's money. */
+const PAYOUT_SENDING_OPERATIONS: readonly string[] = ["platform-transfer-create", "connected-account-payout-create"];
 
 /** How often, and for how long in all, a request asks whether the payout it tried to store is there. */
 const UNANSWERED_APPEND_LOOKS = 5;
@@ -724,6 +728,12 @@ export function createPayoutRequestLifecycle(
         );
         return { payoutId, version: closed.version, payout: closed.payout };
       }
+      // Whoever asks the provider records it first, while holding the payout. What another caller asked for may
+      // have been done without an answer, so reconciliation looks it up at the provider before anything is sent.
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, payoutId);
+      if (operations.some((operation) => PAYOUT_SENDING_OPERATIONS.includes(operation.operation_kind))) {
+        return { payoutId, version: current.version, payout: requirePayoutSnapshot(current.state, current.version) };
+      }
 
       const transferIdempotencyKey = `settlement:payout:${payoutId}:transfer`;
       const transferOperationKey = `payout:${payoutId}:transfer`;
@@ -987,8 +997,9 @@ export function createPayoutRequestLifecycle(
    *
    * The key is taken before anything that can change is checked. A request that finds it taken and its payout not
    * stored carries on with that payout's ID, so however many requests share a key they can store one payout. Any of
-   * them may be refused, and the refusal first gives the key back: after that none of them can store the payout, and
-   * a duplicate that arrives later is a new request and may be paid.
+   * them may be refused, and the refusal first gives the key back: after that none of them can store that payout. A
+   * duplicate that takes the key afterwards is a new request and may be paid. That includes one that was already
+   * waiting for the key, so it can be paid right after another caller was told that the request was refused.
    */
   const requestPayout: PayoutServices["requestPayout"] = async (params, context) => {
     const { accountId } = params;
