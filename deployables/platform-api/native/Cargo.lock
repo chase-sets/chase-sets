@@ -758,6 +758,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-listing-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-photos-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-orders-runner"
 version = "0.1.0"
 dependencies = [
@@ -1165,9 +1212,12 @@ dependencies = [
  "chase-sets-channels-api",
  "chase-sets-channels-ebay",
  "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-photos-runner",
+ "chase-sets-channels-ebay-listing-stock-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-api",
  "chase-sets-marketplace-listing-photos",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-projection-runner",
@@ -1328,6 +1378,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-current-item",
+ "chase-sets-inventory-draft-listing-message",
  "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
@@ -1566,9 +1617,13 @@ dependencies = [
 name = "chase-sets-marketplace-listing-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-marketplace-offer-runner",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -1619,8 +1674,12 @@ dependencies = [
 name = "chase-sets-marketplace-offer-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]

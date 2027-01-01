@@ -1,7 +1,7 @@
 //! The custom labels a seller lets Chase Sets give their eBay listings (`listingLabels` of
 //! `ebay-listing-labels/api/runtime.ts`). Asking eBay is the worker's.
 
-use crate::{Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, within};
+use crate::{Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, token, within};
 use chase_sets_api_mounts::Caller;
 use chase_sets_channels_ebay_listing_check_runner::Refusal;
 use chase_sets_projection_runner::postgres::{Error, Handler, row::node_row};
@@ -48,11 +48,6 @@ fn wanted(sent: &Value, user: &str) -> Option<Wanted> {
         return (intent == "read").then_some(Wanted::Read);
     }
     let [intent, proof, listings] = closed(sent, ["intent", "proof", "listings"])?;
-    let token = |value: &Value| {
-        let is_digit = |it: u8| matches!(it, b'0'..=b'9' | b'a'..=b'f');
-        let value = value.as_str()?;
-        (value.len() == 64 && value.bytes().all(is_digit)).then(|| value.to_owned())
-    };
     let named = listings
         .as_array()
         .filter(|all| (1..=MOST).contains(&all.len()))?;

@@ -10,6 +10,7 @@ use chase_sets_channels_ebay_listing_check_runner::{
 };
 use chase_sets_channels_ebay_listing_label_runner::labels::{Skipped, skip};
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::LazyLock,
@@ -19,6 +20,8 @@ use std::{
 /// they ask for.
 pub const READS_PER_DAY: i32 = 6;
 
+const FORM: &str = "dim_seed_form";
+const GRADED: &str = "chc_seed_form_graded";
 const COMPANY: &str = "dim_seed_grading_company";
 const GRADE: &str = "dim_seed_grade";
 
@@ -46,6 +49,12 @@ pub(crate) const GRADES: [(&str, &str); 13] = [
     ("chc_seed_grade_good_2", "Good 2"),
     ("chc_seed_grade_poor_1", "Poor 1"),
 ];
+
+/// What the Catalog's own options say of a slab (`slabOptions`).
+pub fn slab_options(company: &str, grade: &str) -> [Value; 3] {
+    [(FORM, GRADED), (COMPANY, company), (GRADE, grade)]
+        .map(|(dimension, option)| json!({ "dimensionId": dimension, "optionId": option }))
+}
 
 /// `SlabGrade`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

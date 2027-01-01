@@ -14,6 +14,8 @@ pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 /// The keys sellers' credentials are sealed with. A secret.
 pub const KEYRING: &str = "CHANNELS_CREDENTIAL_KEYRING_JSON";
 pub const LABELS: &str = "EBAY_LISTING_LABELS_ENABLED";
+pub const STOCK: &str = "EBAY_LISTING_STOCK_ENABLED";
+pub const PHOTOS: &str = "EBAY_LISTING_PHOTOS_ENABLED";
 
 pub struct Settings {
     pub(crate) custody: Custody,
@@ -26,6 +28,10 @@ pub(crate) struct Rest {
     pub ru_name: String,
     /// Whether sellers give their listings labels here.
     pub has_labels: bool,
+    /// Whether they make stock of the graded cards they have on eBay.
+    pub has_stock: bool,
+    /// Whether the photos of those come along.
+    pub has_photos: bool,
 }
 
 impl Settings {
@@ -53,6 +59,8 @@ impl Settings {
             rest: Rest {
                 ru_name: ru_name.unwrap_or_default().to_owned(),
                 has_labels: is_on(LABELS)?,
+                has_stock: is_on(STOCK)?,
+                has_photos: is_on(PHOTOS)?,
             },
         })
     }
@@ -108,6 +116,8 @@ mod tests {
             ),
             (vec![(PRODUCTION, "maybe")], Err(PRODUCTION)),
             (vec![(LABELS, "maybe")], Err(LABELS)),
+            (vec![(STOCK, "maybe")], Err(STOCK)),
+            (vec![(PHOTOS, "maybe")], Err(PHOTOS)),
             (vec![(KEYRING, "{}")], Err(KEYRING)),
         ] {
             assert_eq!(told(&more), expected, "{more:?}");

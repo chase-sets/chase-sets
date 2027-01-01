@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
+name = "adler32furious"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50728490b66730cd4c31f60e94bcc7e28cbbecd088a0896fa4356eae549dbcaf"
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -306,6 +318,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-listing-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-photos-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-orders-runner"
 version = "0.1.0"
 dependencies = [
@@ -428,9 +487,12 @@ dependencies = [
  "chase-sets-channels-api",
  "chase-sets-channels-ebay",
  "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-photos-runner",
+ "chase-sets-channels-ebay-listing-stock-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-api",
  "chase-sets-marketplace-listing-photos",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-projection-runner",
@@ -461,6 +523,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
+ "chase-sets-inventory-current-item",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-inventory-import-batch-jobs-runner",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-owner-writes",
+ "chase-sets-platform-runtime",
+ "chase-sets-product-selection",
+ "chase-sets-projection-runner",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "chase-sets-inventory-channel-sale-recorder"
 version = "0.1.0"
 dependencies = [
@@ -480,6 +568,45 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-rematch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-current-item"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-draft-listing-message"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-inventory-import-batch-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -564,26 +691,37 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
+ "futures-util",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
 name = "chase-sets-marketplace-listing-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-marketplace-offer-runner",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
 name = "chase-sets-marketplace-offer-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -593,6 +731,19 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -625,6 +776,14 @@ dependencies = [
  "http",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-product-selection"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "serde_json",
 ]
 
 [[package]]
@@ -702,6 +861,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -801,6 +969,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -817,6 +995,18 @@ name = "flagset"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
+
+[[package]]
+name = "flate2"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+ "sirocco",
+ "zlib-rs",
+]
 
 [[package]]
 name = "foldhash"
@@ -1305,6 +1495,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
 name = "mio"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1775,10 +1975,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
 name = "siphasher"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
+
+[[package]]
+name = "sirocco"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
+dependencies = [
+ "adler32furious",
+ "crc32fast",
+]
 
 [[package]]
 name = "slab"
@@ -1975,6 +2201,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
@@ -2630,6 +2857,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

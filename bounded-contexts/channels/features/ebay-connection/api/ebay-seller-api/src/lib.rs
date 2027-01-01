@@ -9,6 +9,7 @@ mod listings;
 mod sales;
 mod settings;
 mod signing_in;
+mod stock;
 
 pub use settings::Settings;
 
@@ -28,6 +29,7 @@ use chase_sets_channels_ebay_listing_check_runner::{
     },
 };
 use chase_sets_event_store::{Client, Pool, room::changes_only_databases};
+use chase_sets_inventory_api::for_ebay::Slabs;
 use chase_sets_marketplace_public_gallery::{self as gallery, Base};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
@@ -38,8 +40,10 @@ use std::sync::Arc;
 /// The mount. Its rows are in the database of Channels.
 pub const NAME: &str = "ebay-sellers";
 const CHANNELS: &str = "channels";
+/// What a seller has in stock.
+const INVENTORY: &str = Slabs::READS[0];
 /// Where a seller's listings have their photos.
-const MARKETPLACE: &str = "marketplace";
+const MARKETPLACE: &str = Slabs::READS[1];
 
 const CONSENT: &str = "/api/channels/ebay/consent";
 const DECLINED: &str = "/api/channels/ebay/declined";
@@ -47,9 +51,12 @@ const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
 const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
+const STOCK: &str = "/api/channels/ebay/connections/{id}/listing-stock";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
+/// What bringing a card along takes besides.
+const STOCKS: [&str; 2] = ["inventory.manage", "listings.manage"];
 
 /// A refusal of everything under `/api/channels` says no more than its code, twice.
 const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
@@ -79,16 +86,18 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, CONSENT, VIEW, Waits::All),
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
             rule(Method::GET, LISTINGS, VIEW, Waits::All),
+            rule(Method::GET, STOCK, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
             rule(Method::POST, LISTINGS, MANAGE, Waits::None),
+            rule(Method::POST, STOCK, MANAGE, Waits::None),
             rule(Method::POST, LABELS, MANAGE, Waits::None),
         ],
         relayed: &[],
         projections: chase_sets_channels_api::PROJECTIONS,
     },
-    reads: &[CHANNELS, MARKETPLACE],
+    reads: &[CHANNELS, INVENTORY, MARKETPLACE],
     settings: &[
         optional(settings::CLIENT_ID),
         optional(settings::CLIENT_SECRET),
@@ -97,6 +106,8 @@ pub static CONTEXT: Context = Context {
         optional(settings::ENVIRONMENT),
         optional(settings::KEYRING),
         optional(settings::LABELS),
+        optional(settings::STOCK),
+        optional(settings::PHOTOS),
         optional(gallery::PROFILE),
         optional(gallery::PHOTO_BASE),
         optional(gallery::PHOTO_STORAGE),
@@ -129,6 +140,8 @@ struct Sellers {
     marketplace: Pool,
     /// Where photos are served from. Without it no listing has one.
     photos: Option<Base>,
+    /// The graded cards in stock.
+    slabs: Slabs,
     custody: Arc<Custody>,
     settings: settings::Rest,
 }
@@ -143,6 +156,7 @@ impl Sellers {
             channels: hosted.database(CHANNELS),
             marketplace: hosted.database(MARKETPLACE),
             photos: Base::configured(|name| hosted.setting(name)),
+            slabs: Slabs::new(hosted),
             custody: Arc::new(settings.custody),
             settings: settings.rest,
         }
@@ -169,6 +183,7 @@ impl Sellers {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
             (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
+            (STOCK, &Method::GET) if caller.may(MANAGE) => stock::shown(self, of).await?,
             (CHECKED, _) if caller.may(sales::VIEW) && caller.may(sales::MANAGE) => {
                 let sent = sent(call.body).await?;
                 sales::checked(self, of, &sent).await?
@@ -180,6 +195,15 @@ impl Sellers {
             (LISTINGS, &Method::POST) => {
                 let sent = sent(call.body).await?;
                 listings::changed(self, of, &caller, &sent).await?
+            }
+            (STOCK, &Method::POST) if STOCKS.iter().all(|may| caller.may(may)) => {
+                let by = stock::By {
+                    caller: &caller,
+                    trace: call.trace,
+                    commits: &call.commits,
+                };
+                let sent = sent(call.body).await?;
+                stock::changed(self, of, &by, &sent).await?
             }
             (DECLINED, _) => {
                 let sent = sent(call.body).await?;
@@ -213,6 +237,13 @@ fn closed<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Option<[&'a
     let value = value.as_object().filter(|value| value.len() == N)?;
     let found: Option<Vec<_>> = names.iter().map(|name| value.get(*name)).collect();
     found?.try_into().ok()
+}
+
+/// The digest something a seller was shown goes by.
+fn token(value: &Value) -> Option<String> {
+    let is_digit = |it: u8| matches!(it, b'0'..=b'9' | b'a'..=b'f');
+    let value = value.as_str()?;
+    (value.len() == 64 && value.bytes().all(is_digit)).then(|| value.to_owned())
 }
 
 /// What a transaction comes to, or the code of its refusal.

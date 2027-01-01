@@ -58,7 +58,7 @@ pub(crate) struct Here {
 }
 
 /// Company and certificate, however each is written (`slabIdentity`).
-fn identity(company: &str, certificate: &str) -> (String, Option<String>) {
+pub fn identity(company: &str, certificate: &str) -> (String, Option<String>) {
     (
         js::trim(company).to_uppercase(),
         condition::certificate(Some(certificate)),
@@ -99,7 +99,7 @@ fn get<'a, T: FromSql<'a>>(row: &'a Row, name: &str) -> Result<T, Error> {
 
 /// The drafts found by their slab for a seller, by eBay listing (`matchedCards`). How old the
 /// list is does not count for photos that were asked for.
-pub(crate) async fn read(
+pub async fn read(
     handler: &Handler<'_>,
     (account, connection): (&str, &str),
 ) -> Result<HashMap<String, String>, Error> {

@@ -1,7 +1,7 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connection, labels, listings, sales, signing_in};
+use crate::{connection, labels, listings, sales, signing_in, stock};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
@@ -15,6 +15,10 @@ const SALES: &str = include_str!("../../../../ebay-orders/read-model/store.ts");
 const LABELS: &str = include_str!("../../../../ebay-listing-labels/api/runtime.ts");
 const LABEL_RULES: &str = include_str!("../../../../ebay-listing-labels/domain/listing-labels.ts");
 const LABEL_RUNS: &str = include_str!("../../../../ebay-listing-labels/read-model/store.ts");
+const STOCK: &str = include_str!("../../../../ebay-listing-stock/api/runtime.ts");
+const STOCK_RULES: &str = include_str!("../../../../ebay-listing-stock/domain/listing-stock.ts");
+const STOCK_ROWS: &str = include_str!("../../../../ebay-listing-stock/read-model/store.ts");
+const PHOTO_ROWS: &str = include_str!("../../../../ebay-listing-photos/read-model/store.ts");
 const NEW: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
 const NEW_ROWS: &str = include_str!("../../../../ebay-publication/read-model/new-listings.ts");
 const CONFIG: &str = include_str!("../../../../../../../deployables/platform-api/src/config.ts");
@@ -177,10 +181,71 @@ fn the_typescript_is_the_one_this_follows() {
         (NEW, "function needsSetup(", "\n}\n", 0x2788_dd66_e596_9c05),
         (NEW, "function present(", "", 0x4d39_a041_6bcc_9820),
         (
+            ROUTE,
+            "  app.get(\"/connections/:id/listing-stock\"",
+            "  app.get(\"/connections/:id/listing-photos\"",
+            0x45a0_8fc7_7e02_fae0,
+        ),
+        (STOCK, "const addMs = ", "\n", 0x9c3e_b5ba_dbdd_91ba),
+        (
+            STOCK,
+            "  async function listingStock(",
+            "  /** Reads the list that waits longest.",
+            0x8ef8_22af_d415_e001,
+        ),
+        (
+            STOCK_RULES,
+            "export const maximumStockListings = ",
+            "\n",
+            0xf412_d0a4_1f5c_c810,
+        ),
+        (
+            STOCK_RULES,
+            "export const shownStockListings = ",
+            "\n",
+            0x9c7b_bc7e_21b1_3efe,
+        ),
+        (
+            STOCK_RULES,
+            "export const stockListSeconds = ",
+            "\n",
+            0xcd47_45b0_f1c1_5c92,
+        ),
+        (
+            STOCK_RULES,
+            "const shownTitles = ",
+            "/** ",
+            0x4ccb_5ae8_6926_649e,
+        ),
+        (
+            STOCK_RULES,
+            "export const slabIdentity = ",
+            "export type StockPick",
+            0xe3de_7841_d59f_3f02,
+        ),
+        (
+            STOCK_RULES,
+            "const token = (value: unknown)",
+            "export const stockStatuses",
+            0x7656_9efa_e894_e966,
+        ),
+        (
+            STOCK_ROWS,
+            "export async function settleStockRow(",
+            "\n}\n",
+            0xad60_b9c7_1fe1_d630,
+        ),
+        (
+            PHOTO_ROWS,
+            "export async function requestPhotosWithCards(",
+            "\n}\n",
+            0x6d6f_8076_0ce6_bab2,
+        ),
+        (
             CONFIG,
             "    ebayOAuthConfiguration: parseEbayOAuthConfiguration(",
-            "    ebayListingStockEnabled: ",
-            0x1479_f2a6_7231_0002,
+            "    receiptLookupActor: ",
+            0xb501_1346_4017_571e,
         ),
     ];
     for (source, from, to, expected) in pins {
@@ -201,6 +266,18 @@ fn the_statements_are_the_typescripts() {
             "${line}",
             "connection_id=$1 AND account_id=$2 AND order_id=$3 AND line_item_id=$4 AND checked_at IS NULL",
         );
+    let drafts = part(STOCK_ROWS, "`CASE WHEN", "`;");
+    let stock_rows = STOCK_ROWS
+        .replace('\r', "")
+        .replace("${stockDraftSql}", drafts.trim_start_matches('`'));
+    let cards = part(
+        PHOTO_ROWS,
+        "`SELECT listing_id FROM channels_ebay_listing_stock",
+        "`;",
+    );
+    let photos = PHOTO_ROWS
+        .replace('\r', "")
+        .replace("${cards}", cards.trim_start_matches('`'));
     // The TypeScript leaves the type of its lowest price to the server.
     let without = listings::WITHOUT.replace("$5::bigint", "$5");
     for (source, statements) in [
@@ -224,6 +301,18 @@ fn the_statements_are_the_typescripts() {
                 labels::CONFIRM,
             ],
         ),
+        (
+            stock_rows.as_str(),
+            &[
+                stock::RUN,
+                stock::ASK,
+                stock::DROP,
+                stock::ROWS,
+                stock::PICK,
+                stock::SETTLE,
+            ],
+        ),
+        (photos.as_str(), &[stock::NO_PHOTOS, stock::PHOTOS]),
         (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
         (RUNTIME, &[connection::ALLOWED, signing_in::CONSUME]),
         (RENEWALS, &[connection::STOPPED]),

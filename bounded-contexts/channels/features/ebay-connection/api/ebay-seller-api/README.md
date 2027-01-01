@@ -12,9 +12,11 @@ in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answering all o
 | `POST /connections/{id}/orders/checked`       | Takes the seller's answer about one line of an order               | `channels.manage`, `orders.view`, `orders.manage`           |
 | `GET /connections/{id}/listing-labels`        | Shows the custom labels and the list to confirm                    | `channels.view`, `channels.manage`                          |
 | `POST /connections/{id}/listing-labels`       | Asks for a list, or confirms listings of it                        | `channels.manage`                                           |
+| `GET /connections/{id}/new-listings`          | Tells which listings can go to eBay, which wait and what is wrong  | `channels.view`                                             |
+| `POST /connections/{id}/new-listings`         | Asks for listings to be put on eBay                                | `channels.manage`                                           |
 
 These stay with the TypeScript API: `start` and `callback`, which sign a seller in, and `listing-matches`,
-`new-listings`, `listing-stock`, `listing-photos` and `setup` of a connection.
+`listing-stock`, `listing-photos` and `setup` of a connection.
 
 It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumbent_tests.rs` pins.
 
@@ -25,12 +27,19 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    changes nothing, and the sales are told as they are.
 3. **Labels.** A list is confirmed by its proof and by the keys of its listings, 1 to 200 of them. Once it is gone the
    answer is `generation-conflict`. Reading the listings and sending the labels are the worker's.
-4. **Credentials.** The labels need the seller's credential to open and to be current. Nothing of it is told or logged.
-5. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
+4. **New listings.** Each listing with a photo is judged by what the worker judges it by before it lists it
+   ([`listing-check-runner`](../listing-check-runner/README.md)), so a listing shown as ready is one it would send.
+   Nothing can be asked for before the seller's listings at eBay are matched and their shipping is set up, and what was
+   asked for before goes on waiting. A seller asks for all that are ready, for all that eBay refused, or for 1 to 100 by
+   name. One that can't be sent is left out, and with none left the answer is `generation-conflict`. At most 5,000
+   listings are looked at, and the first 100 of each group are told with the number of all.
+5. **Credentials.** The labels and the new listings need the seller's credential to open and to be current. Nothing of it is told or logged.
+6. Refusals are 409 with a code. A failure is 409 `unavailable`, and its cause is logged.
 
 ## Where it differs
 
-A body that this host reads no JSON in goes on to the TypeScript API as it came, before anything is stored.
+A body that this host reads no JSON in goes on to the TypeScript API as it came, before anything is stored. So does a
+request whose connection id is no valid escape or holds a `%00`.
 
 ## Settings
 
@@ -46,6 +55,10 @@ All of them are the TypeScript API's.
 | `CHANNELS_CREDENTIAL_KEYRING_JSON`   | The keys that open credentials, a secret                                         |
 | `EBAY_LISTING_LABELS_ENABLED`        | Whether sellers give labels here                                                 |
 
+Where a listing's photos are is read from the same settings as
+[Marketplace's](../../../../../marketplace/features/listings/api/marketplace-api/README.md#settings). Without them no
+listing has one.
+
 The host does not start with one that cannot be used. Without eBay's three values the connection is still shown, with
 `authorizationAvailable` false.
 
@@ -55,11 +68,18 @@ In the database of Channels the login needs, besides what every wait needs:
   `channels_ebay_disconnect_records`, `channels_ebay_credential_refresh`, `channels_connection_credentials`,
   `channels_ebay_seller_setup`, `channels_ebay_sale_links`, `channels_ebay_order_lines`, `channels_ebay_order_reads`,
   `channels_listing_publication_facts`, `channels_ebay_label_runs` and `channels_ebay_listing_labels`.
+- For the new listings, `SELECT` on `channels_ebay_listing_checks`, `channels_ebay_setup_cycles`,
+  `channels_connection_publication_settings`, `channels_inventory_item_facts`, `channels_inventory_hold_facts`,
+  `channels_inventory_allocation_facts`, `channels_seller_availability_facts`, `channels_catalog_item_category_facts`,
+  `channels_catalog_category_facts`, `channels_external_product_reference_facts` and `platform_policy_documents`, and
+  `SELECT, INSERT, UPDATE` on `channels_ebay_new_listings`.
 - `UPDATE` on `event_store_streams` and `channels_ebay_seller_bindings`, whose rows are locked.
 - `SELECT, UPDATE` on `channels_ebay_oauth_attempts`, `UPDATE` on `channels_ebay_order_lines`,
   `channels_ebay_order_reads` and `channels_ebay_sale_links`, and `INSERT, UPDATE` on `channels_ebay_label_runs`.
 - What [asking a seller about an order](../../../order-fulfillment-observations/integrations/observation-retry-runner/README.md)
   needs of its attention rows.
+
+In the database of Marketplace it needs `SELECT` on `marketplace_listing_pages`.
 
 ## Proof
 

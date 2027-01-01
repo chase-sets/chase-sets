@@ -12,11 +12,16 @@ chase-sets-channels-api = { path = "../../../connections/api/channels-api" }
 chase-sets-channels-ebay = { path = "../ebay-client", features = ["native-postgres"] }
 # What a seller chose for eBay and lets Chase Sets do there.
 chase-sets-channels-ebay-listing-check-runner = { path = "../listing-check-runner", features = ["native-postgres"] }
+# The list of graded cards the worker made, and whether a card is a draft here.
+chase-sets-channels-ebay-listing-photos-runner = { path = "../../../ebay-listing-photos/api/listing-photos-runner", features = ["native-postgres"] }
+chase-sets-channels-ebay-listing-stock-runner = { path = "../../../ebay-listing-stock/api/listing-stock-runner", features = ["native-postgres"] }
 # When a listing is compared with eBay after a sale.
 chase-sets-channels-ebay-orders-runner = { path = "../../../ebay-orders/api/orders-runner", features = ["native-postgres"] }
 # How a seller is asked about an order.
 chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner", features = ["native-postgres"] }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+# Makes an item of a graded card.
+chase-sets-inventory-api = { path = "../../../../../inventory/features/inventory-items/api/inventory-api" }
 # The photos another marketplace can show, and where they are served from.
 chase-sets-marketplace-listing-photos = { path = "../../../../../marketplace/features/listings/api/native-listing-photos", features = ["elsewhere"] }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }

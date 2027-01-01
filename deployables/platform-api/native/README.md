@@ -202,8 +202,8 @@ a context taken out takes its exceptions with it.
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels and Auth, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
-   reads those of eight contexts, nor `ebay-account-deletion` and `ebay-sellers`, which have that of Channels. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
-   `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
+   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
+   those of Channels and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for

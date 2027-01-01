@@ -104,8 +104,9 @@ pub(crate) fn finished<'a>(
     })
 }
 
-/// The cards of [`LISTED`], or None without a check that says.
-async fn listed(handler: &Handler<'_>, binding: &str) -> Result<Option<Vec<Slab>>, Error> {
+/// The graded cards the seller's last check saw for sale on eBay, or None without a check that says
+/// (`readListedSlabs`).
+pub async fn listed(handler: &Handler<'_>, binding: &str) -> Result<Option<Vec<Slab>>, Error> {
     let rows = handler.rows(LISTED, &[&binding]).await?;
     let slabs: Option<Value> = match rows.first() {
         Some(row) => get(row, "listed")?,
