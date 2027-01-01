@@ -213,8 +213,9 @@ export const NATIVE_JOBS = Object.freeze({
   // confirmed it, puts it on sale.
   "marketplace.unlisted-stock-work": Object.freeze({
     targetContextName: "marketplace",
-    // The prices, the fees, the names of a seller's own market, and a seller Commercial Terms does not have yet.
-    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity"] as const),
+    // The prices, the fees, the names of a seller's own market, a seller Commercial Terms does not have yet, and the
+    // items that may still sell in an eBay listing.
+    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity", "channels"] as const),
     intervalMs: 1_000,
     pendingSql:
       "SELECT 1 FROM marketplace_unlisted_stock_reviews" +

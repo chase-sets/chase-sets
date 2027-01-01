@@ -147,7 +147,7 @@ describe("the Build and push platform image step", () => {
       name: "Look for native hosts main compiled",
       id: "native_hosts",
       "continue-on-error": true,
-      "timeout-minutes": 13,
+      "timeout-minutes": 18,
       env: { GITHUB_TOKEN: "${{ github.token }}", RELEASE_COMMIT: "${{ github.sha }}" },
       run: "node ./scripts/native-release-hosts.mjs reuse .",
     });

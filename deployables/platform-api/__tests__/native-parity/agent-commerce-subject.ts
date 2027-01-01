@@ -138,13 +138,14 @@ const addresses = {
   pricing: [],
   fulfillment: [],
   settlement: [],
+  channels: [],
 };
 
 /** What agents read of the catalog is Discovery's, and what their platforms said is the platform's own. */
 export const agentCommerce: Subject = {
   ...discovery,
   mount: "agent-commerce",
-  others: [...discovery.others, "commercial-terms", "pricing", "fulfillment", "settlement"],
+  others: [...discovery.others, "commercial-terms", "pricing", "fulfillment", "settlement", "channels"],
   grants: { ...addresses, ...discovery.grants, control: profileGrants },
   hasStreams: false,
   seed: async (urls) => {
@@ -170,7 +171,7 @@ const orderGrant = `SELECT ON ordering_order_pages, ordering_order_line_pages, o
 export const agentOrders: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery", "pricing"],
+  others: [...ordering.others, "discovery", "pricing", "channels"],
   grants: {
     ...addresses,
     ordering: [orderGrant],
@@ -202,7 +203,7 @@ export const bought = {
 export const agentCheckouts: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery", "pricing"],
+  others: [...ordering.others, "discovery", "pricing", "channels"],
   grants: {
     ...addresses,
     ordering: [
