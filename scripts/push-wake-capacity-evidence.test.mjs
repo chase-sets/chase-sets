@@ -153,7 +153,7 @@ describe("push wake capacity evidence", () => {
         headroom: 25,
         upgradeTriggerHeadroom: 6,
         allowance: null,
-        additionalDirectListenerContextsAtCurrentTier: 5,
+        additionalDirectListenerContextsAtCurrentTier: 4,
         additionalDirectListenerContextsBeforeUpgradeTrigger: 0,
       },
     });

@@ -417,7 +417,9 @@ describe("staging aggregate direct backend envelope", () => {
       rolling: 75,
       bootstrap: 84,
     });
-    expect(() => enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 })).toThrow('"rolling":77');
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 })).toThrow(
+      '"rolling":77',
+    );
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
         expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("cannot be budgeted");
