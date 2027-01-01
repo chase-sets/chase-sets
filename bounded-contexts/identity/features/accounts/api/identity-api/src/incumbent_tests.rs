@@ -1830,7 +1830,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_FENCES,
             "async function enforceLegacyEligibility(",
             "",
-            0x26fa_f773_ee88_b001,
+            0xb7be_6a73_e03e_994a,
         ),
         (
             MEMBERSHIP_ROUTES,
@@ -2286,7 +2286,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGREEMENT_ROUTES,
             "async function agreements(",
             "",
-            0xb5f0_1f20_e75c_7db1,
+            0x8a0a_e95e_e05f_0df3,
         ),
         (
             CONSENT_RUNTIME,
@@ -2322,7 +2322,7 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ACCEPTANCE,
             "export async function resolveTermsAcceptanceStatus(",
             "",
-            0xa68c_3511_fd45_5f79,
+            0xb1e1_9140_be7d_5fa9,
         ),
         (
             ACTIVATION_ROUTES,

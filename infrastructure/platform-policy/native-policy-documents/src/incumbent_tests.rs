@@ -312,7 +312,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACCEPTANCE,
             "export async function resolveConsentPolicyAcceptanceStatusAgainstPublication(",
             FUNCTION,
-            0xd598_f7b4_1a02_f529,
+            0x76e5_e116_f794_a9f1,
         ),
         (
             CONSENTS,

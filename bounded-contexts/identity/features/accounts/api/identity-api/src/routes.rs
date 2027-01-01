@@ -191,8 +191,19 @@ pub static CONTEXT: Context = Context {
             read(HUB_USER, VIEW, Waits::All),
             read(COHORT, Access::SignedIn, Waits::All),
             read(ATTEMPTS, Access::SignedIn, Waits::All),
-            read(AGREEMENTS, Access::Optional, Waits::All),
-            read(TERMS, Access::SignedIn, Waits::All),
+            read(
+                AGREEMENTS,
+                Access::Optional,
+                Waits::On(&[
+                    "identity-consent-projection",
+                    "identity-consent-current-state-projection",
+                ]),
+            ),
+            read(
+                TERMS,
+                Access::SignedIn,
+                Waits::On(&["identity-consent-projection"]),
+            ),
             read(CAPABILITY, Access::SignedIn, Waits::All),
             command(Method::PUT, USER, SECURITY),
             command(Method::POST, INVITATIONS, INVITE),

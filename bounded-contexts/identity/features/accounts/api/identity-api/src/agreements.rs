@@ -17,9 +17,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Append, Context, Expected, Pool, now, read_stream};
-use chase_sets_policy_documents::agreements::{
-    Guard, ONBOARDING, REGISTRATION, Standing, Text,
-};
+use chase_sets_policy_documents::agreements::{Guard, ONBOARDING, REGISTRATION, Standing, Text};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
