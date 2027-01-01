@@ -45,8 +45,7 @@ version. When it is asked again, and what is believed of its answer:
   recorded as rejected (`local-preflight`), its orders are free and its wallet credit goes back. Stripe is asked
   nothing. One that is marked may have been paid, so it is only looked for and never ended for want of an answer.
 - **A payment whose creation is unknown is asked for again first**, with the recorded key:
-  within 15 minutes of the first time, while no evidence window is open, and only if the
-  request written from the record has the digest that was recorded. Stripe then answers with
+  within 15 minutes of the first time, and only if the request written from the record has the digest that was recorded. Stripe then answers with
   the payment it made the first time, if it made one. A request that Stripe refuses as it is
   (400) is never sent again.
 - **The request for a saved method names the types that method can have**, by the category recorded
@@ -82,7 +81,6 @@ version. When it is asked again, and what is believed of its answer:
   Stripe's code. Stripe's message is not kept.
 - A refund for a fraud warning (`early-fraud-refund`) ends when Stripe has it, whatever its
   status there. What becomes of it reaches Payments through Stripe's report.
-- Refunds and detached methods go on while an evidence window is open.
 - **Amount and currency must match.** Nothing is recorded of a payment for which Stripe
   collected something else (`capture-mismatch`), or that it cancelled and names with another
   amount or currency (`cancellation-mismatch`). A cancellation that names no amount counts. Such
@@ -177,8 +175,7 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
 - SELECT, INSERT and UPDATE on `event_store_streams`
 
 The Settlement role needs SELECT on `settlement_wallet_spend_holds` and the same on the two
-event store tables. The control role needs SELECT on `evidence_window` besides what every
-scheduled job needs.
+event store tables. The control role needs what every scheduled job needs.
 
 Before the cutover, look for pending `dispute-evidence-submit` operations and for payments
 whose amount or currency differs at Stripe: a person has to settle both. Confirm also that

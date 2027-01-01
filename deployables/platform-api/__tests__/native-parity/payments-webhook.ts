@@ -290,7 +290,7 @@ const reservationOf = (n: number, change: Row = {}): Row => {
   return {
     payment_id: own.payment,
     buyer_account_id: own.account,
-    order_set_key: own.order,
+    order_set_key: JSON.stringify([own.order]),
     order_ids: [own.order],
     source_context: "checkout",
     source_reference_id: session(n),
@@ -360,7 +360,7 @@ export const sessionOf = (n: number, change: Row = {}): Row => ({
 export const askedFor = (n: number, change: Row = {}): Reply => ({ body: intentOf(n, change) });
 
 /** Who sent a delivery is known by how it is signed and by nothing else. */
-export const signatures = (bench: Bench) => signaturesOf(bench, delivery, "unknown-event");
+export const signatures = (bench: Bench) => signaturesOf(bench, delivery, "handler-failure");
 
 /** What nobody takes in, or does not say about what it is. */
 export async function unread(bench: Bench) {

@@ -29,6 +29,7 @@ import type { CheckoutApiEnv } from "../../checkout/api";
 import { createAccountCheckoutSessionRoutes } from "../../checkout/features/sessions/api/route";
 import type { CheckoutSessionServices } from "../../checkout/features/sessions/api/runtime";
 import type { CheckoutSessionRow } from "../../checkout/features/sessions/read-model/queries";
+import { PaymentsApiError } from "../client";
 import { module as paymentsModule } from "../index";
 import {
   claimPaymentCreations,
@@ -2330,7 +2331,13 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const paymentInput = await input();
       payThroughPayments.mockImplementation(async (...args: unknown[]) => {
         const inline = args[11] as typeof newCard;
-        return services.createAccountPayment({ ...paymentInput, ...inline }, context);
+        try {
+          return await services.createAccountPayment({ ...paymentInput, ...inline }, context);
+        } catch (error) {
+          // Checkout hears of it from the Payments API, whose route answers 409.
+          const { code, message } = error as Error & { code?: string };
+          throw code === "payment_start_ambiguous" ? new PaymentsApiError(409, { error: { code, message } }) : error;
+        }
       });
       const row: CheckoutSessionRow = {
         session_id: source.sourceReferenceId,

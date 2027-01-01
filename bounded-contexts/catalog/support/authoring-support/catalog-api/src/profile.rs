@@ -229,6 +229,14 @@ impl Selector {
         }
     }
 
+    /// By what somebody already knows of the version.
+    pub fn named(profile_key: Option<&str>, unit_key: Option<&str>) -> Self {
+        Self {
+            profile: lowered(profile_key.unwrap_or_default()),
+            unit: lowered(unit_key.unwrap_or_default()),
+        }
+    }
+
     fn takes(&self, version: &Version) -> bool {
         (self.profile.is_empty() || lowered(&version.profile_key) == self.profile)
             && (self.unit.is_empty() || lowered(&version.unit.key) == self.unit)

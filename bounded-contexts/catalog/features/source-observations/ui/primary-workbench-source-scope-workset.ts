@@ -11,6 +11,7 @@ import type {
   CatalogProviderProfileVersionReview,
   SourceObservationIntegrationScope,
 } from "./contracts";
+import { assertPrimaryWorkbenchSourceScopeWorkset } from "../api/admin/primary-workbench-import-sync-contracts";
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";
 import { catalogPrimaryWorkbenchHref } from "./primary-workbench-route-context";
 import {
@@ -61,13 +62,16 @@ type SourceScopeSelection = Readonly<{
   scope: CatalogPrimaryWorkbenchScopeContext;
 }>;
 
+type SourceScopeUnitRow = CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"]["units"][number];
+
 export function sourceScopeWorksetFor(
   input: SourceScopeWorksetInput,
 ): CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"] {
   const selectedScope = selectedSourceScope(input);
-  const units = sourceScopeCandidates(input)
+  const rows = sourceScopeCandidates(input)
     .filter((candidate) => candidateIsRelevantToSelection(candidate, selectedScope, input.scopes, input.routeContext))
     .map((candidate) => sourceScopeUnitRow(candidate, selectedScope, input));
+  const units = usableUnitRows(rows, selectedScope);
   const summary = {
     unitCount: units.length,
     readyUnitCount: units.filter((unit) => unit.state !== "blocked").length,
@@ -78,12 +82,50 @@ export function sourceScopeWorksetFor(
   };
 
   return {
-    status: sourceScopeWorksetStatus(units, selectedScope),
+    status: units.length < rows.length ? "degraded" : sourceScopeWorksetStatus(units, selectedScope),
     generatedAt: input.generatedAt,
     selectedScope,
     summary,
     units,
   };
+}
+
+// One provider's row that breaks the contract is left out and logged, so the
+// scope's other rows and its candidate actions stay usable. The workset then
+// reads as degraded.
+function usableUnitRows(
+  rows: readonly SourceScopeUnitRow[],
+  selectedScope: SourceScopeSelection,
+): readonly SourceScopeUnitRow[] {
+  const units: SourceScopeUnitRow[] = [];
+  for (const row of rows) {
+    const candidate = [...units, row];
+    try {
+      assertPrimaryWorkbenchSourceScopeWorkset({
+        status: "ready",
+        generatedAt: "",
+        selectedScope,
+        summary: {
+          unitCount: candidate.length,
+          readyUnitCount: 0,
+          blockedUnitCount: 0,
+          activeImportCount: 0,
+          changedObservationCount: 0,
+          promotedObservationCount: 0,
+        },
+        units: candidate,
+      });
+    } catch (error) {
+      console.warn("[catalog] A provider row was left out of the workbench", {
+        providerKey: row.providerKey,
+        unitKey: row.unitKey,
+        reason: error instanceof Error ? error.message : "unknown",
+      });
+      continue;
+    }
+    units.push(row);
+  }
+  return units;
 }
 
 function sourceScopeWorksetStatus(

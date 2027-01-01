@@ -35,7 +35,7 @@ pub const HOLDS: &str =
 pub const REFERENCED: &str = "{count} Source Observations still reference this profile version.";
 
 /// What would be touched: how much of it, and the first of each.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Touched {
     items: i64,
     item_ids: Vec<Value>,
@@ -318,37 +318,66 @@ pub async fn lifecycle(
     }
     let named = Named::of_path(params, query)?;
     let version = named.stored(db).await?;
-    let (counts, samples) = of_version(&version.provider, &version.version);
-    let counts = observations::select(db, &counts).await?;
-    let counts = counts.first().ok_or_else(unread)?;
-    let touched = Touched::read(db, &samples).await?;
-    let (active, _) = racing(db, caller, &version.provider).await?;
-    let mut told = begun(&version)?;
-    told.insert("operation".into(), operation.into());
-    for (name, column) in [
-        ("referencedObservationCount", "referenced"),
-        ("sourceProfileReferenceCount", "source"),
-        ("promotionProfileReferenceCount", "promotion"),
-    ] {
-        told.insert(name.into(), counts[column].clone());
+    let rests = Use::read(db, caller, &version).await?;
+    Ok(Answer::ok(rests.told(&version, operation)?))
+}
+
+/// What rests on a version, whatever is to be done to it.
+pub struct Use {
+    counts: Value,
+    touched: Touched,
+    active: i64,
+}
+
+impl Use {
+    pub async fn read(db: &Pool, caller: &Caller, version: &Version) -> Result<Self, Failed> {
+        let (counts, samples) = of_version(&version.provider, &version.version);
+        let mut counts = observations::select(db, &counts).await?;
+        if counts.is_empty() {
+            return Err(unread());
+        }
+        let touched = Touched::read(db, &samples).await?;
+        let (active, _) = racing(db, caller, &version.provider).await?;
+        Ok(Self {
+            counts: counts.swap_remove(0),
+            touched,
+            active,
+        })
     }
-    touched.told(&mut told);
-    let referenced = given(counts, "referenced")?.and_then(Value::as_i64);
-    let referenced = referenced.ok_or_else(unread)?;
-    let mut blockers = Vec::new();
-    if active > 0 {
-        let of = ("profile-lifecycle-active-jobs", "error", "jobs.active");
-        blockers.push(diagnostic(&version, of, (HOLDS, active)));
+
+    pub fn told(&self, version: &Version, operation: &str) -> Result<Value, Failed> {
+        let Self {
+            counts,
+            touched,
+            active,
+        } = self;
+        let mut told = begun(version)?;
+        told.insert("operation".into(), operation.into());
+        for (name, column) in [
+            ("referencedObservationCount", "referenced"),
+            ("sourceProfileReferenceCount", "source"),
+            ("promotionProfileReferenceCount", "promotion"),
+        ] {
+            told.insert(name.into(), counts[column].clone());
+        }
+        touched.clone().told(&mut told);
+        let referenced = given(counts, "referenced")?.and_then(Value::as_i64);
+        let referenced = referenced.ok_or_else(unread)?;
+        let mut blockers = Vec::new();
+        if *active > 0 {
+            let of = ("profile-lifecycle-active-jobs", "error", "jobs.active");
+            blockers.push(diagnostic(version, of, (HOLDS, *active)));
+        }
+        if operation == "retire" && referenced > 0 {
+            let code = "profile-retirement-referenced-observations";
+            let of = (code, "error", "profileVersion.references");
+            blockers.push(diagnostic(version, of, (REFERENCED, referenced)));
+        }
+        told.insert("impactedJobCount".into(), (*active).into());
+        told.insert("allowed".into(), blockers.is_empty().into());
+        told.insert("blockers".into(), blockers.into());
+        Ok(told.into())
     }
-    if operation == "retire" && referenced > 0 {
-        let code = "profile-retirement-referenced-observations";
-        let of = (code, "error", "profileVersion.references");
-        blockers.push(diagnostic(&version, of, (REFERENCED, referenced)));
-    }
-    told.insert("impactedJobCount".into(), active.into());
-    told.insert("allowed".into(), blockers.is_empty().into());
-    told.insert("blockers".into(), blockers.into());
-    Ok(Answer::ok(told.into()))
 }
 
 #[cfg(test)]

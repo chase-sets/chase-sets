@@ -192,10 +192,11 @@ a context taken out takes its exceptions with it.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
-   `operator-session` and `catalog-promotions`, which read the Catalog's, and `agent-authorizations`,
-   which has the platform's besides those of Auth, Identity and Marketplace, are no contexts either. Every
-   connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
-   uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
+   `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's, and
+   `agent-authorizations`, which has the platform's besides those of Auth, Identity and Marketplace, are no
+   contexts either. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address
+   the TypeScript API uses in plaintext is reached over TLS, with the authority the chart mounts for that
+   release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
    `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
@@ -239,7 +240,9 @@ a context taken out takes its exceptions with it.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
    between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
-   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods. Only with the key and both
+   secrets, and with a `DEPLOYMENT_ENVIRONMENT` the TypeScript API knows, does this host say how the platform is set up
+   with Stripe (`GET /api/marketplace/payment-provider-mode`).
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
