@@ -195,7 +195,7 @@ async function start(): Promise<Ebay> {
   const outside = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const wanted = new URL(input instanceof Request ? input.url : input);
-    if (!wanted.hostname.endsWith("ebay.com")) return outside(input, init);
+    if (!wanted.hostname.endsWith(".ebay.com")) return outside(input, init);
     return outside(`${url}${wanted.pathname}${wanted.search}`, init);
   };
   return { url, asked, say: (token) => void (said = token) };
