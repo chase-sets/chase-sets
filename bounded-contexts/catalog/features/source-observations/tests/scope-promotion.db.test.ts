@@ -203,8 +203,11 @@ describeDb("how far the promotion of a scope is", () => {
     );
   }
 
-  /** An import that read the card's record at `minute`, and found it changed or the same. */
-  async function imported(id: string, minute: number, found: "changed" | "refreshed" = "changed") {
+  /**
+   * An import that read the card's record at `minute`. One that found it changed stores `recorded` again while the
+   * record was never promoted by itself, which is how a set's promotion leaves it, else `changed`.
+   */
+  async function imported(id: string, minute: number, found: "recorded" | "changed" | "refreshed" = "changed") {
     const stream = `catalog.source-observation-${id}`;
     const { rows } = await pool.query<{ version: string }>(
       `INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ($1, 1, now())
@@ -226,7 +229,7 @@ describeDb("how far the promotion of a scope is", () => {
 
   it("counts the promoted cards an import changed, until a promotion has finished", async () => {
     await card("before");
-    await imported("before", 1);
+    await imported("before", 1, "recorded");
     const first = await queue(2, "ref_set");
     await become(first, "completed", { completed: 227 });
     await queue(9, "ref_other");
@@ -239,7 +242,9 @@ describeDb("how far the promotion of a scope is", () => {
     await card("not_applied", { applied: false });
     await card("ready", { status: "ready", applied: false });
     await card("elsewhere", { scopeRecordId: "ref_other" });
-    for (const id of ["newer", "changed_back", "not_applied", "ready", "elsewhere"]) await imported(id, 3);
+    for (const id of ["newer", "not_applied", "ready", "elsewhere"]) await imported(id, 3);
+    await imported("changed_back", 1, "recorded");
+    await imported("changed_back", 3, "recorded");
     await imported("same", 3, "refreshed");
     expect(await newerCards()).toBe(2);
 
@@ -269,9 +274,9 @@ describeDb("how far the promotion of a scope is", () => {
       for (const [id, status] of Object.entries(outcomes))
         await pool.query(
           `INSERT INTO catalog_source_observation_bulk_review_work_units (job_id, unit_id, payload, state, result, created_at, updated_at)
-           VALUES ($1, $2, '{}', 'completed', $3::jsonb, now(), now())
+           VALUES ($1, $2, '{}', $4, $3::jsonb, now(), now())
            ON CONFLICT (job_id, unit_id) DO UPDATE SET state = excluded.state, result = excluded.result`,
-          [jobId, id, JSON.stringify({ candidateId: id, status })],
+          [jobId, id, JSON.stringify({ candidateId: id, status }), status === "failed" ? "failed" : "completed"],
         );
       await become(jobId, "completed", { completed: 3 });
     };
@@ -285,6 +290,12 @@ describeDb("how far the promotion of a scope is", () => {
     await card("differs", { differs: true });
     await card("same");
     expect((await read("ref_set")).body).toEqual({ promotion: null, newerCards: 1 });
+
+    // A promotion of before the cutover only approved cards.
+    const legacy = await queue(5, "ref_set");
+    await pool.query(`UPDATE ${jobs} SET job_kind = 'merge-candidate-promote' WHERE job_id = $1`, [legacy]);
+    await become(legacy, "completed", { completed: 2 });
+    expect(await newerCards()).toBe(1);
   });
 
   it("reads a promotion stored under the kind of earlier releases", async () => {
