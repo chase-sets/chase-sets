@@ -20,7 +20,7 @@ A member with a blocked stream stops the members after it, as the incumbent's
 group does.
 
 The worker's native host runs it as group `notice-facts` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it; nothing does by default, so the
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it, as staging's does. Elsewhere the
 TypeScript incumbent keeps running. The pass, its recovery and the operator's
 blocked-stream retry go through the shared projection runner. The tests pin the
 mappers, the intents, the handler registration, the case directory, the link
