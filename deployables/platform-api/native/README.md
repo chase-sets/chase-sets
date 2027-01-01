@@ -292,7 +292,14 @@ a context taken out takes its exceptions with it.
    the same names, with its defaults. Where `DEPLOYMENT_ENVIRONMENT` is `production` it serves no folder. A path with an
    escape, or with a part that begins with a point, is left to the TypeScript API. Nothing here writes such files yet: the
    native routes that take pictures need a bucket.
-18. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+18. `MARKETPLACE_LISTING_PHOTO_S3_*` with `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`, which are the TypeScript API's
+   settings of the same names, and `NATIVE_LISTING_PICTURE_MAKER` with `NATIVE_LISTING_PICTURE_LIBRARY`. Without a
+   bucket the host leaves the photos of support cases and the pictures a facility takes of a parcel to the TypeScript
+   API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
+   `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
+   in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
+   `fulfillment` is, unless they are handed back.
+19. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
