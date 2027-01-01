@@ -27,6 +27,10 @@ const CHECK_LIMIT: Duration = Duration::from_secs(10);
 
 pub struct Guard<'a, L: Leases, D> {
     pub admission: Admission<'a, L>,
+    /// Those of the jobs that run beside the host's other work, for what the host's own
+    /// schedule asks for. Where the worker asks for such a job, it has taken them.
+    pub long: Admission<'a, L>,
+    pub deliveries: Admission<'a, L>,
     pub reach: Reach<D>,
     pub told: Told,
 }
@@ -64,8 +68,19 @@ pub struct Guarded<'g, 'a, L: Leases, D> {
     pub asker: String,
     /// Every context it opens a session on.
     pub uses: Vec<&'static str>,
-    /// Runs beside the host's other work, under an admission the worker takes for it.
-    pub apart: bool,
+}
+
+/// What lets a service work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admits {
+    /// Its turn among the host's groups and shorter jobs.
+    Turns,
+    /// One at a time beside those: a job that is long or waits on a server outside our databases.
+    Long,
+    /// One at a time beside both: a job that delivers what somebody waits for.
+    Deliveries,
+    /// The worker, which holds one of the last two for it.
+    Worker,
 }
 
 impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
@@ -74,7 +89,7 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
         &self,
         work: impl Future<Output = Result<Option<T>, Error>>,
     ) -> Result<Option<T>, Error> {
-        self.run(work, |guard, done, took| {
+        self.run(Admits::Turns, work, |guard, done, took| {
             let Some(group) = self.group else { return };
             let (outcome, processed) = match done {
                 Ok(Some(done)) => ("applied", done.processed()),
@@ -92,17 +107,27 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
         &self,
         work: impl Future<Output = Result<Option<T>, Error>>,
     ) -> Result<Option<T>, Error> {
-        self.run(work, |_, _, _| {}).await
+        self.run(Admits::Turns, work, |_, _, _| {}).await
+    }
+
+    /// One pass of a job, which nobody is told of here.
+    pub async fn job<T>(
+        &self,
+        admits: Admits,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+    ) -> Result<Option<T>, Error> {
+        self.run(admits, work, |_, _, _| {}).await
     }
 
     async fn run<T>(
         &self,
+        admits: Admits,
         work: impl Future<Output = Result<Option<T>, Error>>,
         ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
     ) -> Result<Option<T>, Error> {
         let began = Instant::now();
         let stopped = Cell::new(false);
-        let done = self.admitted(work, ended, &stopped).await;
+        let done = self.admitted(admits, work, ended, &stopped).await;
         match &done {
             // The host stops before its turn came: nothing of it was cut off.
             Err(_) if stopped.get() => {}
@@ -117,6 +142,7 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
     /// when nothing ran because the host ends.
     async fn admitted<T>(
         &self,
+        admits: Admits,
         work: impl Future<Output = Result<Option<T>, Error>>,
         ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
         stopped: &Cell<bool>,
@@ -142,10 +168,13 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
             ended(guard, &done, began.elapsed());
             done
         };
-        if self.apart {
-            return work.await;
-        }
-        match guard.admission.pass(&self.asker, work).await {
+        let admission = match admits {
+            Admits::Turns => &guard.admission,
+            Admits::Long => &guard.long,
+            Admits::Deliveries => &guard.deliveries,
+            Admits::Worker => return work.await,
+        };
+        match admission.pass(&self.asker, work).await {
             Admitted::Ran(done) => done,
             Admitted::Elsewhere => Ok(None),
             // Nothing ran: a failure like any other.
