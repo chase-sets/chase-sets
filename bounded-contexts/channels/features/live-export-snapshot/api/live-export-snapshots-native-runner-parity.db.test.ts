@@ -253,7 +253,7 @@ type Compared = Readonly<{ uncounted?: readonly string[] }>;
 /**
  * Everything a side holds, by its database and table, so a pass that wrote anywhere else would show.
  * An event is named by its place in its stream, because each runtime mints its own ids, and a time of
- * this run only as one. The fixture's own times are older than the run.
+ * this run only as one, also a hundred years early. The fixture's own times are older than the run.
  */
 async function kept(side: Side, since: number, { uncounted = [] }: Compared = {}) {
   const found = new Map<string, string[]>();
@@ -269,8 +269,10 @@ async function kept(side: Side, since: number, { uncounted = [] }: Compared = {}
       row
         .replace(/\bevt_[0-9A-HJKMNP-TV-Z]{26}\b/gu, (id) => named.get(id) ?? id)
         .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu, (at) => {
-          const time = Date.parse(at);
-          return time >= since - 400_000 && time <= Date.now() + 300_000 ? "recent" : at;
+          const recent = (time: number) => time >= since - 400_000 && time <= Date.now() + 300_000;
+          const later = new Date(at);
+          later.setUTCFullYear(later.getUTCFullYear() + 100);
+          return recent(Date.parse(at)) ? "recent" : recent(later.getTime()) ? "recent, ahead" : at;
         });
     const tables = await all(
       db,
@@ -2260,6 +2262,84 @@ it.skipIf(!config)(
         await paused();
         await evened();
         console.info("y: large exports");
+
+        // SKUs in stock are due before the sold-out ones, from the export that first has them in stock.
+        await retired(
+          ...["whole", "part", "taken", "moved", "refused", "newer", "stolen"].map((store) => "y-" + store),
+        );
+        await connected("z");
+        await connected("z-other");
+        /** How each SKU a store lists waits, how often it was tried and when exactly it is due. */
+        const waiting = async (store: string) => {
+          const rows = await all(
+            native.stock,
+            `SELECT sku_id AS sku,concat_ws(' ',sku_id,CASE WHEN ignored THEN 'ignored' WHEN state<>'matching' THEN state WHEN facts IS NOT NULL THEN 'answered' END,
+                CASE WHEN next_attempt_at>now() THEN 'waits' WHEN next_attempt_at<now()-interval '50 years' THEN 'ahead' ELSE 'due' END,
+                nullif(attempts,0),'revision '||revision) AS is,next_attempt_at::text AS at FROM inventory_channel_sku_links
+              WHERE account_id=$1 ORDER BY length(sku_id),sku_id`,
+            [accountOf(store)],
+          );
+          return { told: rows.map(({ is }) => String(is)).join(", "), exactly: rows.map(({ at }) => String(at)) };
+        };
+        const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => String(from + n));
+        /** An export in which one SKU has two rows, of which the second alone has a quantity. */
+        const twice = (capturedAt: string, sku: string, ...listed: Listed[]) => {
+          const sentOnce = live(capturedAt, ...listed, { sku, quantity: "0" }, { sku: sku + "0", quantity: "3" });
+          const [none, some] = sentOnce.parsed.rows.slice(-2);
+          const columns = { ...none!.referenceColumns, "Total Quantity": "3" };
+          const second = {
+            ...some!,
+            externalKey: none!.externalKey,
+            conditionText: "Another",
+            referenceColumns: columns,
+          };
+          return { ...sentOnce, parsed: { ...sentOnce.parsed, rows: [...sentOnce.parsed.rows.slice(0, -1), second] } };
+        };
+        const soldOut = range(2611, 2618).map((sku) => ({ sku, quantity: "0" }));
+        await sent(
+          "z",
+          "first",
+          twice(ago(9), "2603", { sku: "2601" }, { sku: "2602", quantity: "0", waiting: "4" }, ...soldOut),
+        );
+        await sent("z-other", "first", live(ago(9), { sku: "2602", quantity: "0" }, { sku: "2615", quantity: "0" }));
+        await again("z-first");
+        note("z-first-reads", (await waiting("z")).told, (await waiting("z-other")).told);
+        // One comes into stock and another sells out, which alone never makes it wait longer.
+        const restocked = [{ sku: "2601", quantity: "0" }, { sku: "2602" }, ...soldOut];
+        await sent("z", "restocked", twice(ago(8), "2603", ...restocked));
+        await again("z-restocked");
+        const before = await waiting("z");
+        note("z-restocked-reads", before.told);
+        await sent("z", "same", twice(ago(7), "2603", ...restocked));
+        await again("z-same");
+        expect(await waiting("z")).toEqual(before);
+        // One that is being read, waits for its retry, was answered, is ignored or was tried too often stays where it is.
+        const stands = (sku: string, set: string) =>
+          inStock(`UPDATE inventory_channel_sku_links SET ${set} WHERE account_id=$1 AND sku_id=$2`, [
+            accountOf("z"),
+            sku,
+          ]);
+        await stands("2611", `claim_generation=1,attempts=1,next_attempt_at='${ago(-2)}'`);
+        await stands("2612", `attempts=2,next_attempt_at='${ago(-3)}'`);
+        await stands("2613", `facts='{"productId":"1","printing":"Normal"}'`);
+        await stands("2614", "ignored=true");
+        await stands("2615", `attempts=3,next_attempt_at='${ago(1)}'`);
+        await stands("2616", `attempts=7,next_attempt_at='${ago(1)}'`);
+        await stands("2617", `attempts=8,next_attempt_at='${ago(1)}'`);
+        await placed("z", "2618", "card-z");
+        await sent("z", "all", live(ago(6), ...range(2611, 2618).map((sku) => ({ sku }))));
+        await again("z-all");
+        note("z-all-reads", (await waiting("z")).told, (await waiting("z-other")).told);
+        // One whose evidence changed is opened again, and is due by its stock.
+        await sent(
+          "z",
+          "renamed",
+          live(ago(5), { sku: "2617", name: "Renamed" }, { sku: "2616", name: "Renamed", quantity: "0" }),
+        );
+        await again("z-renamed");
+        note("z-renamed-reads", (await waiting("z")).told);
+        await retired("z", "z-other");
+        console.info("z: SKUs in stock");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -2506,4 +2586,13 @@ const RECEIPTS: readonly string[] = [
   "y-cleared=ran 1 1 1 | processed 1 | ",
   "y-cleared-reads=235 replaced failed 2500 rows, 236 queued 1 rows | 1 of 1, 2500 of 2500 | 1:2500+2:2500+3:1 noted 0 read 236",
   "y-stolen=lease lost | ran 2 2 0 | processed 1 | 237 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 237",
+  "z-first=?",
+  "z-first-reads=2601 ahead revision 1, 2602 due revision 1, 2603 ahead revision 1, 2611 due revision 1, 2612 due revision 1, 2613 due revision 1, 2614 due revision 1, 2615 due revision 1, 2616 due revision 1, 2617 due revision 1, 2618 due revision 1 | 2602 due revision 1, 2615 due revision 1",
+  "z-restocked=?",
+  "z-restocked-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 due revision 1, 2612 due revision 1, 2613 due revision 1, 2614 due revision 1, 2615 due revision 1, 2616 due revision 1, 2617 due revision 1, 2618 due revision 1",
+  "z-same=?",
+  "z-all=?",
+  "z-all-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 waits 1 revision 1, 2612 waits 2 revision 1, 2613 answered due revision 1, 2614 ignored due revision 1, 2615 ahead 3 revision 1, 2616 ahead 7 revision 1, 2617 due 8 revision 1, 2618 matched due revision 1 | 2602 due revision 1, 2615 due revision 1",
+  "z-renamed=?",
+  "z-renamed-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 waits 1 revision 1, 2612 waits 2 revision 1, 2613 answered due revision 1, 2614 ignored due revision 1, 2615 ahead 3 revision 1, 2616 due revision 2, 2617 ahead revision 2, 2618 matched due revision 1",
 ];
