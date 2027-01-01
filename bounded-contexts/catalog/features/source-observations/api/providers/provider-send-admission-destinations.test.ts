@@ -152,6 +152,7 @@ describe("Catalog armed destination admission", () => {
       "http://synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
       "https://synthetic-lorcana.invalid:8443/lorcana/v1/cards?page=2",
       "https://synthetic-user:synthetic-password@synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
+      "blob:https://synthetic-lorcana.invalid/lorcana/v1/cards?page=2",
       "https://",
     ])("does not ask %s for the next page", async (nextPage) => {
       const { debit, fetch, run } = unarmed(nextPage);

@@ -2236,7 +2236,10 @@ function hasScrydexExpansionIdentity(expansion: ScrydexOnePieceExpansion): boole
 }
 
 function isScrydexMissingExpansionDetailError(error: unknown): boolean {
-  return error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed";
+  // A redirect says nothing of whether Scrydex knows the set.
+  return (
+    error instanceof ScrydexTransportError && error.diagnosticCode === "provider-request-failed" && error.status >= 400
+  );
 }
 
 function scrydexExpansionMatchesSelectedValue(expansion: ScrydexOnePieceExpansion, selectedValue: string): boolean {
@@ -2586,7 +2589,13 @@ function absoluteScrydexUrl(
 ): string {
   const base = new URL(`${scrydexBaseUrl(options, productDomain).replace(/\/$/, "")}/`);
   const resolved = URL.parse(value, base);
-  if (!resolved || resolved.origin !== base.origin || resolved.username || resolved.password) {
+  if (
+    !resolved ||
+    resolved.protocol !== base.protocol ||
+    resolved.origin !== base.origin ||
+    resolved.username ||
+    resolved.password
+  ) {
     if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
       throw new ProviderSendStoppedError("unknown-request");
     }
