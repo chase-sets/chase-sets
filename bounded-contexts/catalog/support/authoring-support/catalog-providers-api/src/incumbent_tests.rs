@@ -48,6 +48,7 @@ const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
 const BATCH_PLANNER: &str = batches!("api/planner.ts");
 const BATCH: &str = batches!("domain/batch.ts");
 const QUOTES: &str = batches!("api/count-acquisition.ts");
+const PERIODS: &str = batches!("domain/scrydex-billing-period.ts");
 const COUNTS: &str =
     include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
 
@@ -549,6 +550,85 @@ fn the_typescript_is_the_one_this_follows() {
             "export function scrydexCountQuery(",
             "\n}\n",
             0xc2e4_a644_996f_67b5,
+        ),
+        // A quote that is paid for.
+        (
+            BATCH_ROUTES,
+            "  app.post(\"/counts/acquire\"",
+            "\n  });\n",
+            0x0071_2102_ceac_fbb8,
+        ),
+        (
+            BATCH_COUNTS,
+            "  const engine = createCountAcquisition({",
+            "  const owner = (context: EventStoreContext) =>",
+            0x94b7_8352_2036_29b4,
+        ),
+        (
+            BATCH_COUNTS,
+            "    acquireCounts: async ({",
+            "    getCountQuote: async (input: {",
+            0x21c8_0e5a_7606_adb9,
+        ),
+        (
+            QUOTES,
+            "  async function acquire(",
+            "",
+            0xb370_9245_d532_a2eb,
+        ),
+        (
+            COUNTS,
+            "  async function approve(",
+            "  async function allocationConflict(",
+            0x4722_0d91_5ebc_39c6,
+        ),
+        (
+            BATCH_COUNTS,
+            "function stagingPeriod(",
+            "\n}\n",
+            0x3aa2_871a_9af0_358e,
+        ),
+        (
+            COUNTS,
+            "  async function periodAdmission(",
+            "\n  }\n",
+            0xd60d_9403_ee81_85f7,
+        ),
+        (
+            COUNTS,
+            "  async function claim(",
+            "  async function quoteState(",
+            0xf0de_da41_a70a_90b4,
+        ),
+        (
+            SPEND,
+            "export class CountPeriodCapRefused extends Error {",
+            "\n}\n",
+            0x0e8a_a192_aba7_c775,
+        ),
+        (
+            PERIODS,
+            "export const scrydexPeriodReserveSchema = z",
+            "\n  .strict();\n",
+            0x275a_564e_9036_14fb,
+        ),
+        (
+            SCRYDEX,
+            "export async function acquireScrydexPageOneCount(",
+            "\n}\n",
+            0xbf2b_2aa3_cfb4_b7e0,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexUrl(",
+            "\n}\n",
+            0xeb13_8492_3979_830f,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBaseUrl(",
+            "\n}\n",
+            0xe50a_c103_a23c_20b6,
         ),
         // A batch.
         (
