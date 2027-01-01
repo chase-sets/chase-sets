@@ -404,6 +404,16 @@ export async function crowds(bench: Bench) {
       await native("one under a limit", asks(bench, "complete", { of: open1 })),
       wanted,
     );
+  for (const act of ["begin", "say"] as const)
+    for (const wanted of [unpaid, unpaid, "error,agent_grant_rate_limited"]) {
+      const of = act === "begin" ? undefined : open1;
+      expected(
+        bench,
+        `${act} under a limit of two`,
+        await native(`${act} under a limit`, asks(bench, act, { of })),
+        wanted,
+      );
+    }
   for (const _ of [1, 2, 3])
     expected(
       bench,

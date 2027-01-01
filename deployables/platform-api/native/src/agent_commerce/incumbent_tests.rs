@@ -182,7 +182,7 @@ fn the_typescript_is_the_one_this_follows() {
             TELEMETRY,
             "export function recordUcpSignedWriteRejected(",
             "\nexport function publicPresenceWaitlistAnalyticsAttributes(",
-            0x5c65_a1e0_6769_0715,
+            0x0d88_f314_3723_5ed9,
         ),
         (
             TELEMETRY,
@@ -242,7 +242,7 @@ fn the_typescript_is_the_one_this_follows() {
             UCP,
             "export function createUcpMcpRoutes(",
             "\nfunction resolveUcpContext(",
-            0x6dfa_d8b8_b762_ed40,
+            0x4f5f_a4ac_90eb_739b,
         ),
         (
             MAIN,

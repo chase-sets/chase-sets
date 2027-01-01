@@ -473,16 +473,19 @@ impl AgentCommerce {
             is_signed: signed::is_tried(&sent_as),
             ..asked
         };
+        let not_done = |code, words: &str| {
+            let told = error(Message::error(code, words));
+            Ok(reply.tool(tool, told))
+        };
         if !is_an_end(name) {
+            if [CREATE, UPDATE].contains(&name) && self.is_too_often(name, caller, acting) {
+                return not_done(TOO_MANY_WRITES, TOO_OFTEN);
+            }
             let told = self.at_once(asked, &platform).await?;
             return Ok(reply.tool(tool, told));
         }
 
         let unsigned = |words| Ok(reply.error(INVALID_PARAMS, words));
-        let not_done = |code, words: &str| {
-            let told = error(Message::error(code, words));
-            Ok(reply.tool(tool, told))
-        };
         if let Some(words) = signed::lacks(&sent_as) {
             return match lets_in(name, asked.is_signed, caller, acting) {
                 Some(Ok(())) => {

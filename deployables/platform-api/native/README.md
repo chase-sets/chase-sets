@@ -471,7 +471,8 @@ and `server/discover` are answered.
 3. **What is signed.** Only `complete_checkout` and `cancel_checkout` have to be. They pass points 2 to 5 of
    [How agents that shop change a checkout](#how-agents-that-shop-change-a-checkout), and what is compared under a key is
    the tool and its arguments. `create_checkout` and `update_checkout` are not signed, and their answers are not kept. The
-   key names the attempt of a checkout that is begun, so the same key finds the same checkout.
+   key names the attempt of a checkout that is begun, so the same key finds the same checkout. Both are counted among
+   the changes of a grant, together with the same request under `/ucp/v1`.
 4. **How many run at once.** A call takes a place among those of [point 11](#configuration), counted together with
    `/mcp` and with the TypeScript API. One that finds none is told `tool_call_limited`, and `ucp.mcp.tool_call.limited` is
    logged. The place is taken after the key and given back at the end.
