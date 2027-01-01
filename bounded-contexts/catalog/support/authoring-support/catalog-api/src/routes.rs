@@ -14,8 +14,8 @@ use crate::{
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Hosted, Mount,
+    Params, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_projection_runner::js;
@@ -370,19 +370,24 @@ pub static CONTEXT: Context = Context {
     reads: &[MARKETPLACE],
     settings: &[setting(DEPLOYMENT), setting(NODE)],
     answers: |hosted| {
-        let set = |name| {
-            let value = js::trim(hosted.setting(name)?);
-            (!value.is_empty()).then(|| value.to_owned())
-        };
         Arc::new(Routes {
-            environment: set(DEPLOYMENT)
-                .or_else(|| set(NODE))
-                .unwrap_or_else(|| "runtime".into()),
+            environment: environment(hosted),
             catalog: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
         })
     },
 };
+
+/// The name of this environment in the keys that the API and the workers lock by.
+pub(crate) fn environment(hosted: &Hosted) -> String {
+    let set = |name| {
+        let value = js::trim(hosted.setting(name)?);
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    set(DEPLOYMENT)
+        .or_else(|| set(NODE))
+        .unwrap_or_else(|| "runtime".into())
+}
 
 struct Routes {
     /// Whose ledger of paid requests a change of a batch takes its turn by.
@@ -701,7 +706,7 @@ async fn said(body: Body) -> Result<Value, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Commits, Hosted, Limits, Query};
+    use chase_sets_api_mounts::{Commits, Limits, Query};
     use http::HeaderMap;
     use serde_json::json;
     use std::{collections::HashMap, time::Duration};

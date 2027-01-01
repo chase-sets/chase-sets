@@ -1,10 +1,11 @@
 //! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
 //! items, display templates, reference data and product contents with, those they decide about other
 //! names and mappings with, those they give products their sizes with, and those they follow the
-//! Catalog's sets and bulk changes with, for the platform API's native host. README.md lists them and
-//! the database access they need.
+//! Catalog's sets and bulk changes with, for the platform API's native host, and what their agents read
+//! of all that. README.md lists them and the database access they need.
 
 mod acceptance;
+pub mod agents;
 mod aliases;
 mod attention;
 mod attention_queue;

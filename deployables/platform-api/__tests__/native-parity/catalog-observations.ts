@@ -428,7 +428,7 @@ const cancelled = {
 const promoted = { requested: 4, promoted: 2, skipped: 1, failed: 1, outcomes: [{ observationId: "a", n: 1.5 }] };
 
 /** The jobs of either family, with what each caller is told of them. */
-const jobs: readonly (readonly [status: number, outcome: number, row: Row])[] = [
+export const jobs: readonly (readonly [status: number, outcome: number, row: Row])[] = [
   [200, 202, work("open", 1, { started_at: after(2) })],
   [
     200,

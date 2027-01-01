@@ -397,7 +397,8 @@ pub async fn preview([db, pricing]: [&Pool; 2], call: Call) -> Result<Answer, Fa
     }
 }
 
-async fn worked_out(db: &Pool, pricing: &Pool, body: &Value) -> Result<Value, Stop> {
+/// `previewIntakeCost`, of a body that may be of any shape.
+pub async fn worked_out(db: &Pool, pricing: &Pool, body: &Value) -> Result<Value, Stop> {
     let body = closed(body, &PREVIEW).ok_or(Stop::refused(NOT_CLOSED))?;
     let asked = lines(body.get("lines"), &LINE[..3]).map_err(Stop::refused)?;
     let cost = Shared::read(body.get("cost").unwrap_or(&Value::Null)).map_err(Stop::refused)?;

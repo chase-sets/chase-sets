@@ -313,6 +313,21 @@ async fn failed_jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer
     }
 }
 
+/// The jobs about joined sayings of a set: those under way, and then those that failed.
+pub async fn jobs_of(db: &Pool, query: &Query, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let mut items = Vec::new();
+    for mut told in [
+        listed_jobs(db, query, caller).await?,
+        failed_jobs(db, query, caller).await?,
+    ] {
+        let Value::Array(jobs) = told.body["items"].take() else {
+            return Err(rows::unread());
+        };
+        items.extend(jobs);
+    }
+    Ok(items)
+}
+
 const FAMILIES: [ReadStage; 2] = [ReadStage::Observation, ReadStage::MergeCandidate];
 
 /// A stored job as its caller sees it, when it is theirs.

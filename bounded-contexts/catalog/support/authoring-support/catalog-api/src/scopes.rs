@@ -141,7 +141,8 @@ fn readiness(row: &Row) -> &'static str {
     }
 }
 
-pub async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
+/// A page of the records, without what a list can be held to.
+pub async fn records(db: &Pool, query: &Query) -> Result<Value, Failed> {
     let held = filter(query, true);
     let (only, mut binds) = (held.sql(), held.binds());
     let count = format!("SELECT COUNT(*)::integer AS total FROM catalog_scope_records{only}");
@@ -157,6 +158,18 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
         at + 2
     );
     let records = rows::all(db, &page, &binds).await?;
+    let now = dates::now();
+    let items: Vec<Value> = records.iter().map(|row| told(row, now)).collect();
+    Ok(json!({
+        "generatedAt": time::iso(now),
+        "items": items,
+        "total": total,
+        "count": items.len(),
+    }))
+}
+
+pub async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
+    let mut page = records(db, query).await?;
     // The languages there are to choose from, whichever one is chosen.
     let held = filter(query, false);
     let editions = format!(
@@ -168,15 +181,8 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
         .iter()
         .map(|row| &row["language_edition"])
         .collect();
-    let now = dates::now();
-    let items: Vec<Value> = records.iter().map(|row| told(row, now)).collect();
-    Ok(json!({
-        "generatedAt": time::iso(now),
-        "items": items,
-        "total": total,
-        "count": items.len(),
-        "facets": { "languageEditions": editions },
-    }))
+    page["facets"] = json!({ "languageEditions": editions });
+    Ok(page)
 }
 
 async fn row(db: &Pool, id: &str) -> Result<Option<Row>, Failed> {

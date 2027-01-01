@@ -13,6 +13,7 @@ describe("staging-proof-credit-environment config to composed route", () => {
     const memory = createInMemoryEventStore();
     const store = vi.spyOn(postgres, "createPostgresEventStore").mockReturnValue({
       ...memory.eventStore,
+      readAllPage: async (input) => ({ events: await memory.eventStore.readAll(input), cut: false }),
       appendToStreamInTransaction: async () => {
         throw new Error("Synthetic console test does not use transaction-local appends.");
       },

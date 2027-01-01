@@ -14,6 +14,7 @@ fn entry(kind: &str, payload: Value) -> Entry {
         kind: kind.into(),
         payload,
         corrects: None,
+        at: None,
     }
 }
 

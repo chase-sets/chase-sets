@@ -11,7 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -205,6 +205,7 @@ struct Loaded {
 pub struct Limits {
     platform_operations: Pool,
     loaded: tokio::sync::Mutex<Loaded>,
+    shared: Mutex<HashMap<&'static str, Arc<Limiter>>>,
 }
 
 impl Limits {
@@ -212,7 +213,16 @@ impl Limits {
         Self {
             platform_operations,
             loaded: tokio::sync::Mutex::default(),
+            shared: Mutex::default(),
         }
+    }
+
+    /// The one limiter of a surface in this host, made when it is first asked for. Two contexts that take the
+    /// same step for a caller count it together.
+    pub fn limiter(&self, surface: &'static str, compiled: Limit) -> Arc<Limiter> {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let made = || Arc::new(Limiter::new(surface, compiled));
+        shared.entry(surface).or_insert_with(made).clone()
     }
 
     async fn current(&self, surface: &str, compiled: Limit) -> Limit {
@@ -565,9 +575,8 @@ mod tests {
     }
 
     /// Nothing listens there, so every read fails.
-    #[tokio::test]
-    async fn a_policy_that_cannot_be_read_leaves_the_compiled_rule() {
-        let limits = Limits::new(Pool::new(
+    fn unread() -> Limits {
+        Limits::new(Pool::new(
             "postgresql://nobody@localhost:1/none",
             chase_sets_event_store::Limits {
                 connections: 1,
@@ -575,7 +584,24 @@ mod tests {
                 wait: Duration::from_millis(50),
                 idle_transaction: None,
             },
-        ));
+        ))
+    }
+
+    #[tokio::test]
+    async fn two_who_take_the_same_step_count_it_together() {
+        let limits = unread();
+        let [first, second] = [(); 2].map(|()| limits.limiter("offer.accept", COMPILED));
+        let another = limits.limiter("offer.make", COMPILED);
+        for limiter in [&first, &second, &another, &another] {
+            assert_eq!(limiter.limited_as_made("a"), None);
+        }
+        assert!(first.limited_as_made("a").is_some());
+        assert!(second.limited_as_made("a").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_policy_that_cannot_be_read_leaves_the_compiled_rule() {
+        let limits = unread();
         let limiter = Limiter::new("lists.capture", COMPILED);
         for _ in 0..2 {
             assert_eq!(limiter.limited(&limits, "a").await, None);
