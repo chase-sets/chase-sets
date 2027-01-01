@@ -24,7 +24,8 @@ database. The file has to come from the same commit as the program that reads it
 4. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
 5. A session that a killed bootstrap left at work in a database is waited for, as is a locked table. The TypeScript
-   bootstrap does not wait for it by name. It meets that session's locks, and tries again when it can't have one in time.
+   bootstrap waits for the same sessions, and holds the same lock while it works, so either may come after the other.
+   Not in the control plane's database: TypeScript takes no lock there.
 6. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
    valid.
 7. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
@@ -74,9 +75,11 @@ ledger the file does not have. It goes on after a database that cannot be read.
 
 1. It has 300 seconds in all, and 120 for another bootstrap's lock or for one database that others are in the way of.
 2. The TypeScript bootstrap then goes over every database as before. It finds nothing to do, or does what is missing.
-   A program that fails, hangs or is missing is therefore no reason for the Job to fail, and the log names the problem.
-3. Its last line names every migration it applied. The deployment repeats that line, and warns when there is a problem.
-   Its other lines stay in the Job's log.
+   A program that fails, hangs or is missing does not end the Job, and the log names the problem. But the time it took is
+   gone from the Job's 780 seconds. A migration that needs more than 300 is cut off and begun again by TypeScript with
+   what is left, so such a release needs the setting off.
+3. At its end it names the migrations it applied, at most 20 for each database. The deployment repeats that line, cut at 500
+   characters, and warns when there is a problem. Its other lines stay in the Job's log.
 4. Taking the setting away is the whole way back.
 
 ## What is different from the TypeScript

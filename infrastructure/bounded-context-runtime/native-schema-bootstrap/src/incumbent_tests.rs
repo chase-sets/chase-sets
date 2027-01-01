@@ -38,7 +38,7 @@ fn the_typescript_is_the_one_this_follows() {
             &schema,
             "export async function applyContextSchema(",
             "\nfunction schemaBootstrapLockTimeoutSetting(",
-            0xc08a_8933_9709_4047,
+            0x9d08_de58_10a6_4fa4,
         ),
         (
             &schema,

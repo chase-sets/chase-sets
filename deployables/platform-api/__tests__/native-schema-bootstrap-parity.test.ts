@@ -763,6 +763,12 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       await handedOver("collections", held, waits);
     });
 
+    it("waits for a table that is being made", async () => {
+      // It comes before the held one in the same text, so the statement has made it and nobody else can see it yet.
+      await only("collections").db.query("DROP TABLE event_projection_measure_publication_parts");
+      await handedOver("collections", held, waits);
+    });
+
     it("waits for an index that is being built", async () => {
       for (const { name, id, index } of building) {
         const { db } = only(name);
