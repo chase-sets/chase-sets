@@ -407,7 +407,7 @@ A **Consent Bundle** is the ordered set of consent policies one surface asks a s
 
 A bundle has a **declared member** list and a **derived requirement** list, and they are different things. A declared member is a consent policy the surface is *allowed* to require. A derived requirement is a member bound to the exact version a [[Consent Activation Authority]] says is active right now, plus where that version is readable.
 
-Today the Consent Bundle is a domain and read-side capability: it resolves bundles, answers per-policy and per-bundle acceptance, and backs the Terms of Service acceptance gate. Consent recording is bound to a resolved bundle: Terms of Service acceptance records the exact version its resolved member requires, and atomic registration records the ordered requirements a [[Registration Consent Resolution]] carries, each guarded by the authorities it read. The registration surface does not yet render an affirmation of a non-empty requirement set, so registration fails closed rather than record an agreement nobody was shown.
+The Consent Bundle resolves bundles, answers per-policy and per-bundle acceptance, and backs the Terms of Service acceptance gate. Terms of Service acceptance records the exact version its resolved member requires. The registration page shows the ordered requirements a [[Registration Consent Resolution]] carries. Registration records the person's agreement to those versions atomically, guarded by every authority it read. A changed requirement sends the person back to review the new terms.
 
 Notes:
 
@@ -417,7 +417,7 @@ Notes:
 - **A publication-ineligible member is not asked about.** No authority is read for it, so an inert member is distinguishable from a live one in the read trace.
 - **A guard is retained for every authority actually read**, including a member observed inactive, because "inactive when read" is a fact a later append has to be able to guard against.
 - **One unresolvable member makes the whole bundle unresolved.** A version that contradicts its publication, or an authority that cannot be validated, yields no requirement list at all rather than a shorter one.
-- **An empty requirement set is a value, not a disabled mode.** The shipped corpus derives two empty ordered sets, and resolution still ran.
+- **An empty requirement set is a value, not a disabled mode.** Before activation the published texts yield no requirements, but resolution still reads and guards their authorities.
 - **Bundle acceptance is subject-exact and aggregate.** It is decided for exactly one subject at exactly one scope, and satisfaction requires the current state of each required member to be recorded at the exact required version. Another user of the same account, an account-scoped fact standing in for a user-scoped one, a withdrawn or superseded record, and a legacy `terms` fact never satisfy a bundle.
 
 ### Registration

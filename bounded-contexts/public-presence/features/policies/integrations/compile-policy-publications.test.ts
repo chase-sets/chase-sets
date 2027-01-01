@@ -412,7 +412,9 @@ describe("public policy corpus compiler", () => {
         before?.match(/contentFingerprint: "sha256:[a-f0-9]{64}"/)?.[0],
       );
       expect(withoutFingerprint(after), relativePath).toBe(withoutFingerprint(before));
-      expect(after, relativePath).toContain(`consentActivatable: ${relativePath !== "authenticity-service-terms-publication.ts"}`);
+      expect(after, relativePath).toContain(
+        `consentActivatable: ${relativePath !== "authenticity-service-terms-publication.ts"}`,
+      );
     }
 
     for (const relativePath of [
@@ -635,16 +637,21 @@ describe("public policy corpus compiler", () => {
     // Re-derived for Terms v2: the text says what the product does, and the owner approved it.
     // Re-derived for Terms v3: the rewritten text the owner approved, in numbered clauses.
     // Re-derived for the review note that US bank debits need a policy change. The clauses are unchanged.
+    // Re-derived after recording the active copyright agent registration and the effective date.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:5070cdb7ecd63c4db27228804d2ae3d171918bca8df4d3257208aa64f76fd496");
+    ).toBe("sha256:5c29112521d6eca3c14a15b57b92e719acfc84ef13824ee1baf409513677fdf3");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
       expect(fingerprint(module.content), module.relativePath).not.toBe(fingerprint(before));
       const terms = module.relativePath === "terms-of-service-publication.ts";
-      expect(module.content, module.relativePath).toContain(terms ? 'publicationStatus: "published"' : 'publicationStatus: "approved-not-in-effect"');
-      expect(module.content, module.relativePath).toContain(terms ? 'effectiveAt: "2027-01-03T06:00:00.000Z"' : "effectiveAt: null");
+      expect(module.content, module.relativePath).toContain(
+        terms ? 'publicationStatus: "published"' : 'publicationStatus: "approved-not-in-effect"',
+      );
+      expect(module.content, module.relativePath).toContain(
+        terms ? 'effectiveAt: "2027-01-03T06:00:00.000Z"' : "effectiveAt: null",
+      );
       expect(module.content, module.relativePath).toContain("counselApprovalReference: null");
       expect(module.content, module.relativePath).toContain(`consentActivatable: ${terms}`);
     }

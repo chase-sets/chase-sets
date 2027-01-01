@@ -146,8 +146,12 @@ describe("public policy registry", () => {
     ).toEqual(ownerApprovedVersions);
     for (const { artifact, requiredSubjectIds } of publicPolicyRegistry) {
       expect(artifact.metadata.counselApprovalReference, artifact.metadata.policyKey).toBeNull();
-      const published = ["terms-of-service", "privacy-policy", "payments-terms", "seller-agreement"].includes(artifact.metadata.policyKey);
-      expect(artifact.metadata.effectiveAt, artifact.metadata.policyKey).toBe(published ? "2027-01-03T06:00:00.000Z" : null);
+      const published = ["terms-of-service", "privacy-policy", "payments-terms", "seller-agreement"].includes(
+        artifact.metadata.policyKey,
+      );
+      expect(artifact.metadata.effectiveAt, artifact.metadata.policyKey).toBe(
+        published ? "2027-01-03T06:00:00.000Z" : null,
+      );
       expect(isConsentActivatable(artifact, requiredSubjectIds), artifact.metadata.policyKey).toBe(published);
       if (ownerApprovedVersions[artifact.metadata.policyKey] === undefined) continue;
       const visible = [

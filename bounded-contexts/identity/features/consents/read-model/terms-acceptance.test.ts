@@ -5,10 +5,11 @@ import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
   activeSnapshot,
   deactivatedSnapshot,
+  inactiveAuthorityReader,
   recordingAuthorityReader,
   registeredNeverActivatedSnapshot,
 } from "../../../tests/consent-activation-authority-fixtures";
-import type { ConsentActivationAuthorityReader } from "../domain/consent-bundle";
+import { identityConsentPolicyPublications, type ConsentActivationAuthorityReader } from "../domain/consent-bundle";
 import { identityConsentActiveVersionPolicies } from "../domain/terms-of-service-policy";
 import { resolveTermsAcceptanceStatus, resolvePaymentsTermsAcceptanceStatus } from "./terms-acceptance";
 
@@ -68,7 +69,7 @@ function recordedTermsRow(policyVersion: string, status: "recorded" | "withdrawn
 
 describe("resolveTermsAcceptanceStatus", () => {
   it("fails closed when no consent fact exists for the subject", async () => {
-    const status = await resolveTermsAcceptanceStatus(fakeDb([]), recordingAuthorityReader({}), {
+    const status = await resolveTermsAcceptanceStatus(fakeDb([]), inactiveAuthorityReader(), {
       userId: "usr_1",
       accountId: "acc_1",
     });
@@ -83,7 +84,7 @@ describe("resolveTermsAcceptanceStatus", () => {
   });
 
   it("keeps the exact host output field set", async () => {
-    const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), recordingAuthorityReader({}), {
+    const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), inactiveAuthorityReader(), {
       userId: "usr_1",
     });
 
@@ -96,20 +97,13 @@ describe("resolveTermsAcceptanceStatus", () => {
     ]);
   });
 
-  it.each([
-    { name: "an unreadable authority", version: "v1" },
-    { name: "a superseded recorded version", version: "v1" },
-  ])("never reports acceptance for $name at the shipped corpus", async ({ version }) => {
-    const status = await resolveTermsAcceptanceStatus(
-      fakeDb([recordedTermsRow(version)]),
-      recordingAuthorityReader({}),
-      { userId: "usr_1" },
-    );
+  it("does not count an earlier recorded version for the activated Terms", async () => {
+    const authority = recordingAuthorityReader({
+      [TERMS_ACTIVE_VERSION_POLICY_KEY]: () => activeSnapshot(TERMS_ACTIVE_VERSION_POLICY_KEY, "v3"),
+    });
+    const status = await resolveTermsAcceptanceStatus(fakeDb([recordedTermsRow("v1")]), authority, { userId: "usr_1" });
 
-    expect(status.accepted).toBe(false);
-    expect(status.requiredVersion).toBe("");
-    // Consent history stays readable even though it cannot satisfy anything.
-    expect(status.acceptedVersion).toBe(version);
+    expect(status).toMatchObject({ accepted: false, requiredVersion: "v3", acceptedVersion: "v1" });
   });
 
   it("reads no authority at all while the Terms publication is not consent-activatable", async () => {
@@ -117,7 +111,12 @@ describe("resolveTermsAcceptanceStatus", () => {
       [TERMS_ACTIVE_VERSION_POLICY_KEY]: () => activeSnapshot(TERMS_ACTIVE_VERSION_POLICY_KEY, "v1"),
     });
 
-    await resolveTermsAcceptanceStatus(fakeDb([]), authority, { userId: "usr_1" });
+    await resolveTermsAcceptanceStatus(
+      fakeDb([]),
+      authority,
+      { userId: "usr_1" },
+      { ...identityConsentPolicyPublications["terms-of-service"], consentActivatable: false },
+    );
 
     expect(authority.reads).toEqual([]);
   });
@@ -152,7 +151,7 @@ describe("resolveTermsAcceptanceStatus", () => {
   it("queries the shipped user-or-account host disjunction unchanged", async () => {
     const db = fakeDb([]);
 
-    await resolveTermsAcceptanceStatus(db, recordingAuthorityReader({}), { userId: "usr_1", accountId: "acc_1" });
+    await resolveTermsAcceptanceStatus(db, inactiveAuthorityReader(), { userId: "usr_1", accountId: "acc_1" });
 
     const [sql, values] = vi.mocked(db.query).mock.calls[0] as [string, readonly unknown[]];
     expect(sql).toContain("(user_id = $2 OR account_id = $3)");
@@ -167,7 +166,7 @@ describe("the cached policy resolver is unreachable from the acceptance gate", (
     });
     const runtime = {
       resolvePolicy,
-      consentActivation: recordingAuthorityReader({}),
+      consentActivation: inactiveAuthorityReader(),
     } as unknown as Pick<PolicyRuntime, "resolvePolicy" | "consentActivation">;
 
     const status = await resolveTermsAcceptanceStatus(fakeDb([]), runtime.consentActivation, { userId: "usr_1" });
@@ -181,16 +180,14 @@ describe("the cached policy resolver is unreachable from the acceptance gate", (
       resolvePolicy: vi.fn(async () => ({ value: { version: "v2" } })),
     };
 
-    const status = await resolveTermsAcceptanceStatus(
-      fakeDb([recordedTermsRow("v2")]),
-      // @ts-expect-error the authority reader has no resolvePolicy member, so a cached resolver cannot stand in for it.
-      cachedOnly,
-      { userId: "usr_1" },
-    );
-
-    // Even forced through at runtime, the cached value never becomes a required
-    // version: the publication is ineligible and no read is attempted.
-    expect(status).toMatchObject({ requiredVersion: "", accepted: false });
+    await expect(
+      resolveTermsAcceptanceStatus(
+        fakeDb([recordedTermsRow("v2")]),
+        // @ts-expect-error the authority reader has no resolvePolicy member, so a cached resolver cannot stand in for it.
+        cachedOnly,
+        { userId: "usr_1" },
+      ),
+    ).rejects.toThrow(TypeError);
     expect(cachedOnly.resolvePolicy).not.toHaveBeenCalled();
   });
 });

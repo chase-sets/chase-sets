@@ -46,7 +46,9 @@ describe.each(textKeys)("policy text: %s", (key) => {
   const published = key !== "agent-connector-terms";
 
   it("records only the approvals and publication dates given", () => {
-    expect(artifact.metadata.ownerApprovalReference).toBe(key === "privacy-policy" ? "todd-ruling-4388-8285142938" : "todd-ruling-4388-6115402920");
+    expect(artifact.metadata.ownerApprovalReference).toBe(
+      key === "privacy-policy" ? "todd-ruling-4388-8285142938" : "todd-ruling-4388-6115402920",
+    );
     expect(artifact.metadata).toMatchObject({
       version: textVersions[key],
       publicationStatus: published ? "published" : "approved-not-in-effect",
@@ -55,9 +57,7 @@ describe.each(textKeys)("policy text: %s", (key) => {
       launchRequired: true,
     });
     expect(artifact.sections.map(({ id }) => id)).toEqual(requiredSubjectIds);
-    expect(new Set(artifact.sections.map(({ reviewStatus }) => reviewStatus))).toEqual(
-      new Set(["owner-approved"]),
-    );
+    expect(new Set(artifact.sections.map(({ reviewStatus }) => reviewStatus))).toEqual(new Set(["owner-approved"]));
     expect(validatePublicPolicyArtifactStructure(artifact)).toEqual([]);
     for (const { id, text } of visibleTexts(key)) {
       expect(text, id).not.toMatch(

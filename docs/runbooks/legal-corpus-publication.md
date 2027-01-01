@@ -20,10 +20,10 @@ An automatic charge text (Offer payments, automatic fills) is not part of this c
 
 Set `published` and a valid UTC `effectiveAt` in its own release, just before the activation window, because the page states that date as the effective date as soon as it deploys. Do this only when all of these hold:
 
-1. The sign-up pages show the server's registration bundle and send the person's own agreement (#6119). Activating Terms or Privacy before that refuses every new registration.
+1. Verify sign-up shows the server's registration bundle and sends the person's own agreement. Verify that existing accounts can also review and accept the displayed versions before turning on a requirement that would otherwise block them.
 2. The native Auth, Identity and Payments hosts ask for the consent as the TypeScript hosts do. Their tests fail on `consentActivatable: true` until they do; port the rule, never edit the expectation alone.
 3. The version is one nobody has a recorded consent for that they gave to another text. Acceptance matches the exact version, so an earlier version's consents never count for a later one. `v1` of the Terms, and of any other document that has recorded consents, must not be activated.
-4. Before activating Terms or Privacy, the approved Privacy Policy must disclose the sign-up agreement cookie (`chase_sets_registration_consent`) and its 30-minute lifetime.
+4. Verify the published Privacy Policy includes the approved “Signing up” row disclosing the sign-up agreement cookie (`chase_sets_registration_consent`) and its 30-minute lifetime before activating Terms or Privacy.
 
 Before activation, capture the exact source/compiled fingerprint, deployed commit/image, canonical rendered metadata and effective posture at the public route. Confirm serving builds converge; do not activate against pending, stale, mixed or withdrawn content. Structural readiness is not approval or an activation decision. If activation does not follow, go back to `approved-not-in-effect` without a date in the next release, so the page does not claim an effect the text does not have.
 

@@ -1000,31 +1000,31 @@ async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
 }
 
 #[tokio::test]
-async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
+async fn a_policy_page_draws_its_document_and_distinguishes_published_and_pending_texts() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site.get("/terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("<title>Terms | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/terms""#), "{page}");
-    // The terms are indexable before they take effect; their posture is in the metadata.
+    // The effective date in the metadata must agree with the one on the page.
     assert!(!page.contains("noindex"), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-key" content="terms-of-service""#), "{page}");
-    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
-    assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
-    assert!(page.contains(r#"data-policy-publication-status="not-in-effect" data-policy-effective-at="""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="published""#), "{page}");
+    assert!(page.contains(r#"<meta name="chase-sets:policy-effective-at" content="2027-01-03T06:00:00.000Z""#), "{page}");
+    assert!(page.contains(r#"data-policy-publication-status="published""#), "{page}");
+    assert!(page.contains(r#"data-policy-effective-at="2027-01-03T06:00:00.000Z""#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(page.contains(">Chase Sets Terms of Service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.
-    assert!(page.contains("This version isn&#39;t in effect yet"), "{page}");
-    assert!(page.contains("It applies to you only once it takes effect and, if it is a contract, you accept it."), "{page}");
-    assert!(page.contains(r#"role="alert""#), "{page}");
+    assert!(!page.contains("This version isn&#39;t in effect yet"), "{page}");
     assert!(page.contains(r#"type="button" hidden"#) && page.contains(">Print terms</button>"), "{page}");
     assert!(
         page.contains("/scripts/home.js") && !page.contains("policy_page"),
         "Print's handlers are in the shell's script: {page}"
     );
-    assert!(page.contains("Version v3") && page.contains("Not in effect yet") && page.contains("Locale en"), "{page}");
+    assert!(page.contains("Version v3") && page.contains("Locale en"), "{page}");
+    assert!(page.contains("Effective date: 2027-01-03T06:00:00.000Z"), "{page}");
     // The contents link each section, whose heading carries the id; an approved section has no badge.
     assert!(page.contains(r##"<a href="#wallet-and-payouts">10. Your wallet and payouts</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-and-payouts""#), "{page}");
@@ -1043,13 +1043,28 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     assert!(page.contains(r#"<li><a href="/help">"#), "{page}");
     assert!(page.contains(r#"<li><a href="/contact">"#), "{page}");
 
-    // Another approved document: also not in effect, and out of search until it is.
-    let (status, _, page) = site.get("/seller-agreement", None).await;
+    for (path, version) in [("/seller-agreement", "v2"), ("/privacy", "v3"), ("/payments-terms", "v3")] {
+        let (status, _, page) = site.get(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains("noindex"), "{path}: {page}");
+        assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="published""#), "{page}");
+        assert!(page.contains(&format!("Version {version}")), "{page}");
+        if path == "/seller-agreement" {
+            assert!(page.contains("Chase Sets Seller Agreement"), "{page}");
+        }
+        assert!(page.contains("Effective date: 2027-01-03T06:00:00.000Z"), "{page}");
+        assert!(!page.contains("Not in effect yet") && page.contains(">Print document</button>"), "{page}");
+    }
+
+    // Approval alone gives the agent terms no date or search listing.
+    let (status, _, page) = site.get("/agent-terms", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<meta name="robots" content="noindex, nofollow""#), "{page}");
     assert!(page.contains(r#"<meta name="chase-sets:policy-publication-status" content="not-in-effect""#), "{page}");
     assert!(page.contains("This version isn&#39;t in effect yet") && page.contains("Version v2"), "{page}");
-    assert!(page.contains(">Print document</button>") && page.contains("Chase Sets Seller Agreement"), "{page}");
+    assert!(!page.contains("chase-sets:policy-effective-at"), "{page}");
+    assert!(page.contains("It applies to you only once it takes effect and, if it is a contract, you accept it."), "{page}");
+    assert!(page.contains(r#"role="alert""#), "{page}");
 
     // A draft nobody approved says so.
     let (status, _, page) = site.get("/authenticity-terms", None).await;
@@ -1062,6 +1077,7 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     let (_, _, page) = site.get("/privacy", None).await;
     assert!(page.contains(r#"<th scope="col" role="columnheader">Purpose</th>"#), "{page}");
     assert!(page.contains(r#"<th scope="row" role="rowheader">Signing in</th>"#), "{page}");
+    assert!(page.contains(r#"<th scope="row" role="rowheader">Signing up</th>"#), "{page}");
     assert!(page.contains(r#"aria-hidden="true">What is stored</span>"#), "{page}");
     assert!(!page.contains("noindex"), "{page}");
 
@@ -1111,10 +1127,12 @@ async fn the_sitemap_lists_the_home_page_and_the_public_policy_pages_first() {
         "https://chasesets.com/terms",
         "https://chasesets.com/privacy",
         "https://chasesets.com/founders",
+        "https://chasesets.com/seller-agreement",
+        "https://chasesets.com/payments-terms",
     ] {
         assert!(sitemap.contains(&format!("<loc>{loc}</loc>")), "{loc}: {sitemap}");
     }
-    assert!(!sitemap.contains("/seller-agreement"), "a document out of search is not in the sitemap: {sitemap}");
+    assert!(!sitemap.contains("/agent-terms") && !sitemap.contains("/authenticity-terms"), "{sitemap}");
     for loc in
         ["https://chasesets.com/help", "https://chasesets.com/help/selling", "https://chasesets.com/help/selling/getting-paid"]
     {

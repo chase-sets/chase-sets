@@ -5,6 +5,7 @@ import { publicPolicyHrefsByKey, type PublicPolicyPublicationRecord } from "@cha
 import {
   activeSnapshot,
   deactivatedSnapshot,
+  inactiveAuthorityReader,
   recordingAuthorityReader,
   registeredNeverActivatedSnapshot,
 } from "../../../tests/consent-activation-authority-fixtures";
@@ -72,7 +73,7 @@ function fakeDb(rows: readonly Record<string, unknown>[]) {
 describe("the current version of each policy text", () => {
   it.each([
     ["terms-of-service", "v3", ["v1", "v2"]],
-    ["privacy-policy", "v2", ["v1"]],
+    ["privacy-policy", "v3", ["v1", "v2"]],
     ["seller-agreement", "v2", ["v1"]],
     ["payments-terms", "v3", ["v1", "v2"]],
   ] as const)(
@@ -80,9 +81,9 @@ describe("the current version of each policy text", () => {
     (key, current, old) => {
       expect(identityConsentPolicyPublications[key]).toMatchObject({
         version: current,
-        publicationStatus: "approved-not-in-effect",
-        effectiveAt: null,
-        consentActivatable: false,
+        publicationStatus: "published",
+        effectiveAt: "2027-01-03T06:00:00.000Z",
+        consentActivatable: true,
       });
       const outcome = { kind: "required", policyKey: key, requirement: requirement(key, current) } as const;
       const satisfied = (policyVersion: string) =>
@@ -246,7 +247,7 @@ describe("consent bundle acceptance reads the declared subject scope exactly", (
     "queries $bundleKey with subject type $subjectType and its declared members",
     async ({ bundleKey, subjectType, members }) => {
       const db = fakeDb([]);
-      const authority = recordingAuthorityReader({});
+      const authority = inactiveAuthorityReader();
 
       await resolveConsentBundleAcceptance(db, authority, { bundleKey, subjectId: "sub_1" });
 
@@ -262,7 +263,7 @@ describe("consent bundle acceptance reads the declared subject scope exactly", (
 
   it("still issues the subject-exact read when the corpus derives no requirement", async () => {
     const db = fakeDb([]);
-    const authority = recordingAuthorityReader({});
+    const authority = inactiveAuthorityReader();
 
     const acceptance = await resolveConsentBundleAcceptance(db, authority, {
       bundleKey: "registration",
@@ -404,7 +405,8 @@ describe("per-policy acceptance fails closed from one validated authority read",
   it("performs no authority read for a publication-ineligible policy", async () => {
     const authority = recordingAuthorityReader({});
 
-    const status = await resolveConsentPolicyAcceptanceStatus(fakeDb([]), authority, {
+    const status = await resolveConsentPolicyAcceptanceStatusAgainstPublication(fakeDb([]), authority, {
+      publication: { ...identityConsentPolicyPublications["terms-of-service"], consentActivatable: false },
       policyKey: "terms-of-service",
       subject: { userId: "usr_1", accountId: "acc_1" },
     });
@@ -475,7 +477,7 @@ describe("per-policy acceptance fails closed from one validated authority read",
 
   it("uses the shipped user-or-account host query rather than a subject-exact read", async () => {
     const db = fakeDb([]);
-    const authority = recordingAuthorityReader({});
+    const authority = inactiveAuthorityReader();
 
     await resolveConsentPolicyAcceptanceStatus(db, authority, {
       policyKey: "terms-of-service",
