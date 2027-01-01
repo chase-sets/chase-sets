@@ -40,6 +40,7 @@ const dockerfile = readFileSync("Dockerfile", "utf8").replaceAll("\r\n", "\n");
 const repository = "chase-sets/chase-sets";
 const commit = "a".repeat(40);
 const producer = "b".repeat(40);
+const mainHead = "e".repeat(40);
 const digest = "d".repeat(64);
 const buildId = `src-${"1".repeat(40)}`;
 const linux = process.platform === "linux";
@@ -299,6 +300,10 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
       [commit, [producer]],
       [producer, []],
     ],
+    mainHistory: [
+      [mainHead, [producer]],
+      [producer, []],
+    ],
     page: 100,
     jobs: [
       { name: compileJobName("api-host", digest), status: "completed", conclusion: "success" },
@@ -317,11 +322,13 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
         return {
           workflow_runs: (answers.runs ?? []).filter(({ event }) => path.includes(`event=${event}&`)),
         };
-      if (path.includes("...main?")) return answers.main;
+      if (path === "git/ref/heads/main") return { object: { sha: mainHead } };
+      if (path.includes(`...${mainHead}?`)) return answers.main;
       if (path.startsWith("compare/")) return answers.comparison;
       if (path.startsWith("commits?")) {
-        const from = answers.history.findIndex(([sha]) => path === `commits?sha=${sha}&per_page=100`);
-        return answers.history
+        const history = path.includes(mainHead) ? answers.mainHistory : answers.history;
+        const from = history.findIndex(([sha]) => path === `commits?sha=${sha}&per_page=100`);
+        return history
           .slice(from, from + answers.page)
           .map(([sha, parents]) => ({ sha, parents: parents.map((parent) => ({ sha: parent })) }));
       }
@@ -360,7 +367,7 @@ describe("finding main's artifact", () => {
     for (const main of [merged, { ...merged, status: "identical" }]) {
       const api = github(inGroup(main));
       expect(await findArtifact(api, wanted)).toMatchObject({ id: 7, runId: 70 });
-      expect(api.calls).toContain(`compare/${producer}...main?per_page=1`);
+      expect(api.calls).toContain(`compare/${producer}...${mainHead}?per_page=1`);
     }
     // Also when the commit that asks contains the group's commit, or is it.
     const didNotMerge = "was made for a merge group that did not merge";
@@ -375,7 +382,7 @@ describe("finding main's artifact", () => {
 
   describe("of a merge group, in the release's history", () => {
     const sha = (number) => number.toString(16).padStart(40, "0");
-    const reads = (api) => api.calls.filter((path) => path.startsWith("commits?"));
+    const reads = (api) => api.calls.filter((path) => path.startsWith("commits?") && !path.includes(mainHead));
     const find = (history, page = 100) => {
       const api = github((answers) => {
         inGroup(merged)(answers);
@@ -399,6 +406,20 @@ describe("finding main's artifact", () => {
       ]);
       await expect(found).rejects.toThrow("not in this release's own line of commits");
       expect(reads(api)).toHaveLength(1);
+    });
+
+    it("refuses one that main only has through another parent, also when the release is that commit", async () => {
+      const api = github((answers) => {
+        inGroup(merged)(answers);
+        answers.mainHistory = [
+          [mainHead, [sha(1), producer]],
+          [producer, [sha(2)]],
+          [sha(1), [sha(2)]],
+          [sha(2), []],
+        ];
+      });
+      for (const release of [commit, producer])
+        await expect(findArtifact(api, { ...wanted, commit: release })).rejects.toThrow("did not merge");
     });
 
     it("finds the commit past a merge and on a later page", async () => {

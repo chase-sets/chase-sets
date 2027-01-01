@@ -204,7 +204,7 @@ export function githubApi({ token, repository, base = "https://api.github.com", 
   };
 }
 
-/** Whether `commit`, a commit or main itself, contains the commit `sha`. */
+/** Whether the commit `commit` contains the commit `sha`, through any parent. */
 async function contains(api, commit, sha) {
   if (sha === commit) return true;
   const { status, merge_base_commit: base } = await api.json(`compare/${sha}...${commit}?per_page=1`);
@@ -239,9 +239,13 @@ async function distrustRun(api, run, { repository, commit }) {
   if (run.run_attempt !== 1) return "came from a run that was started again";
   if (!/^[0-9a-f]{40}$/.test(run.head_sha ?? "")) return "names no commit";
   if (!(await contains(api, commit, run.head_sha))) return "was made from a commit that is not part of this release";
-  // A merge group's commit becomes main's own when the group merges. A pull request can contain one that never did.
-  if (queued && !(await contains(api, "main", run.head_sha))) return "was made for a merge group that did not merge";
-  if (queued && !(await descendsFrom(api, commit, run.head_sha)))
+  if (!queued) return undefined;
+  // A merge group's commit becomes main's own when the group merges. A pull request can contain one that never did, and
+  // so can main if it ever takes a commit with a second parent.
+  const { object: main } = await api.json("git/ref/heads/main");
+  if (!(await contains(api, main.sha, run.head_sha)) || !(await descendsFrom(api, main.sha, run.head_sha)))
+    return "was made for a merge group that did not merge";
+  if (!(await descendsFrom(api, commit, run.head_sha)))
     return "was made for a merge group that is not in this release's own line of commits";
   return undefined;
 }
