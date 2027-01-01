@@ -146,8 +146,11 @@ guarded, not rewritten; there is no global historical-binding scan.
 
 Each key is bound once, in the append that writes the Item: when the Item is
 created, when a later promotion brings another key, or by the first repair that
-finds the key unbound. The bindings that create an Item also carry the plan's
-fingerprint and events.
+finds the key unbound. When a record promoted on its own creates an Item, its
+bindings also carry the plan's fingerprint and events, because the record is
+marked only after that append and a retry reads them. A candidate keeps its plan
+in its own stream, and its completion is in the same append, so its bindings
+carry neither. Those of earlier releases do.
 
 The Item events of a record promoted on its own name it in their metadata
 (`promotedFromObservationId`). When it is promoted again, an Item event is left

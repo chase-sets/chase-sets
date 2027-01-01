@@ -312,7 +312,7 @@ fn a_plan_goes_on_after_what_it_wrote() {
 }
 
 #[test]
-fn only_the_plan_that_makes_an_item_is_bound_with_its_keys() {
+fn only_a_plan_that_nothing_keeps_is_bound_with_the_keys_of_a_new_item() {
     let mut store = Store::default();
     store.record("o", "1", "card-1");
     let snapshot = snapshot(&["o"], "card-1");
@@ -331,6 +331,20 @@ fn only_the_plan_that_makes_an_item_is_bound_with_its_keys() {
             .iter()
             .all(|of| of.get("execution").is_none())
     );
+    // A candidate keeps the plan that makes the Item, so the keys it binds do not say it again.
+    let kept = Write {
+        stream: "catalog.merge-candidate-c".into(),
+        expected: 3,
+        events: Vec::new(),
+    };
+    let mut session = held(&store, wanted(&snapshot));
+    let writes = session
+        .apply(plan(&id, &all, &hash), Some(kept.clone()))
+        .unwrap();
+    let bound = bindings(&writes);
+    assert!(bound.len() == 3 && bound.iter().all(|of| of.get("execution").is_none()));
+    assert!(writes.contains(&kept));
+
     store.store(&without);
     let mut session = held(&store, wanted(&snapshot));
     let writes = session.apply(plan(&id, &all, &hash), None).unwrap();
