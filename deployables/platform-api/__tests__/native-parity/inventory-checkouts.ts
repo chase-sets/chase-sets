@@ -449,6 +449,7 @@ export async function kept(bench: Bench) {
     await compare.same(`several again at the ${door}`, 200, batch, { door, relayed: true });
   must(bench, "several again, what is stored", await count(bench), before);
   await keep(bench, "the second of several", reserve(bench, second, { attempt: handedOn }), { as: heldAs(second) });
+  await bench.sync();
   const released = `"status":"released"`;
   await told(bench, "the second of several, let go", 200, letGo(bench, heldAs(second), of(second)), released);
 
