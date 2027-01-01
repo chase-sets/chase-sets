@@ -874,7 +874,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
-            "payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
+            "agreements_old"|"agreements_down"|"agreements_complete"|"payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
             | "terms_broken" | "terms_stuck" | "withheld_small" | "withheld_ten" | "withheld_rich" | "eligible_rich" | "held_rich" | "wallet_empty"
             | "wallet_unread" | "wallet_garbled" | "wallet_frozen" => actor(&["accounts.view", "payouts.view", "orders.view", "orders.manage"]),
             // Saved payment methods: `card_reader` may only see them, `card_none` has none.
@@ -976,9 +976,6 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return Json(json!({ "userId": "usr_1", "locale": "en", "timeZone": zone })).into_response();
     }
     if let Some(answer) = team_api(session, &method, &uri, &headers, &body) {
-        return answer;
-    }
-    if let Some(answer) = terms_api(session, &method, &uri) {
         return answer;
     }
     if let Some(answer) = consents_api(session, &method, &uri, &headers, &body) {
@@ -27586,9 +27583,11 @@ const BALANCE_CANT_PAY: &str =
     "You can’t pay with your balance yet Pay by card or bank account instead. Your balance stays as it is.";
 
 /// Identity's Terms of Service acceptance calls the stand-in received.
+const TERMS_REVIEW: &str = "intent=agree&policy_key=terms-of-service&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back=payment%3Aord_pay&agree=yes";
+
 fn terms_accepts(pilot: &Pilot) -> usize {
     let calls = pilot.stand.calls.lock().unwrap();
-    calls.iter().filter(|c| c.method == Method::POST && c.path == "/api/identity/consents/terms-of-service/accept").count()
+    calls.iter().filter(|c| c.method == Method::POST && c.path == "/api/identity/consents/agreements/accept").count()
 }
 
 #[tokio::test]
@@ -27604,10 +27603,12 @@ async fn a_buyer_whose_wallet_awaits_the_terms_accepts_them_and_then_pays_from_t
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
     assert!(!page.contains("Refresh wallet status"), "{page}");
 
-    // A page drawn before posts the acceptance: Identity records it, once, and the page is read
-    // again after its write.
-    let (status, headers, html) =
+    // A stale payment form may only open the review, never accept or start payment.
+    let (_, headers, _) =
         pilot.send(post("/account/payments/new", "payer", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/consents?back=payment"));
+    assert_eq!(terms_accepts(&pilot), 0);
+    let (status, headers, html) = pilot.send(post(CONSENTS, "payer", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert!(to.starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="), "{to}");
@@ -27869,14 +27870,13 @@ async fn an_acceptance_identity_does_not_confirm_keeps_the_orders_and_the_wallet
     let pilot = Pilot::new().await;
     // No terms in effect to accept, an answer with no write, and a receipt that is not Identity's.
     for (n, session) in ["terms_inactive", "terms_unconfirmed", "terms_elsewhere"].into_iter().enumerate() {
-        let (status, _, html) =
-            pilot.send(post("/account/payments/new", session, "order_ids=ord_pay&intent=accept-terms", false)).await;
+        let (status, _, html) = pilot.send(post(CONSENTS, session, TERMS_REVIEW, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
         let page = text(&html);
-        assert!(
-            page.contains("Terms acceptance could not be confirmed. Review the Terms or continue without wallet balance."),
-            "{session}: {page}"
-        );
+        assert!(page.contains("confirm your agreement. Check the list below before trying again."), "{session}: {page}");
+        let (_, _, payment) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
+        let html = payment;
+        let page = text(&html);
         assert!(page.contains("Purchase ord_pay") && page.contains("Total due $638.83"), "{session}: {page}");
         assert!(page.contains(BALANCE_CANT_PAY), "{session}: {page}");
         assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{session}: {html}");
@@ -27893,21 +27893,18 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("/account/consents?back=payment"), "no document to accept: {html}");
     // Identity fails: the page again, withheld, saying so in its own words and not Identity's.
-    let (status, _, html) =
-        pilot.send(post("/account/payments/new", "terms_broken", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, _, html) = pilot.send(post(CONSENTS, "terms_broken", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
-    assert!(
-        page.contains("Terms acceptance could not be confirmed. Review the Terms or continue without wallet balance."),
-        "{page}"
-    );
+    assert!(page.contains("confirm your agreement. Check the list below before trying again."), "{page}");
     assert!(!html.contains("upstream-secret-marker") && !html.contains("upstream detail"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("terms_broken"))).await;
+    let page = text(&html);
     assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     // Identity records the acceptance but Payments' quote after it still withholds the wallet:
     // the page says so, offers no wallet, and starts nothing.
-    let (status, headers, _) =
-        pilot.send(post("/account/payments/new", "terms_stuck", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, headers, _) = pilot.send(post(CONSENTS, "terms_stuck", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (status, _, html) = pilot.send(get(&to, Some("terms_stuck"))).await;
@@ -27925,8 +27922,7 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
 #[tokio::test]
 async fn while_the_read_after_accepting_catches_up_the_wallet_stays_withheld_with_a_refresh() {
     let pilot = Pilot::new().await;
-    let (status, headers, _) =
-        pilot.send(post("/account/payments/new", "terms_late", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, headers, _) = pilot.send(post(CONSENTS, "terms_late", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (status, _, html) = pilot.send(get(&to, Some("terms_late"))).await;
@@ -29194,10 +29190,10 @@ const CONSENTS: &str = "/account/consents";
 /// are `indeterminate`); the old Privacy Policy is refused as superseded.
 /// Identity's Terms of Service acceptance, as each `terms_` buyer's answers: `payer`'s is
 /// Identity's write at 51, `terms_late`'s at 52 (which Payments' quote has not caught up with),
-/// `terms_inactive` has no terms in effect to accept, `terms_unconfirmed`'s says accepted with no
-/// write (they already were), and `terms_elsewhere`'s receipt is not Identity's.
+/// `terms_inactive` has no terms in effect to accept, `terms_unconfirmed`'s does not confirm a
+/// write, and `terms_elsewhere`'s receipt is not Identity's.
 fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
-    if *method != Method::POST || uri.path() != "/api/identity/consents/terms-of-service/accept" {
+    if *method != Method::POST || uri.path() != "/api/identity/consents/agreements/accept" {
         return None;
     }
     let status = json!({ "accepted": true, "requiredVersion": "2026-05-01", "acceptedVersion": "2026-05-01" });
@@ -29207,7 +29203,7 @@ fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
         "terms_stuck" => committed(StatusCode::CREATED, "identity", "53", status),
         "terms_broken" => (StatusCode::INTERNAL_SERVER_ERROR, "upstream detail upstream-secret-marker").into_response(),
         "terms_elsewhere" => committed(StatusCode::CREATED, "settlement", "51", status),
-        "terms_unconfirmed" => Json(status).into_response(),
+        "terms_unconfirmed" => Json(json!({"accepted":false})).into_response(),
         "terms_inactive" => {
             refusal(StatusCode::CONFLICT, "terms_of_service_not_active", "No Terms of Service version is active.")
         }
@@ -29234,11 +29230,20 @@ fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
     }
     let rest = path.strip_prefix("/api/identity/consents")?;
     if rest == "/agreements" && *method == Method::GET {
+        if session == "agreements_old" {
+            return Some(StatusCode::NOT_FOUND.into_response());
+        }
+        if session == "agreements_down" {
+            return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        }
         let mut agreements = Vec::new();
+        if session == "agreements_complete" {
+            agreements.push(json!({"policyKey":"seller-agreement","version":"v2","contentFingerprint":"sha256:shown","revision":"cns_revision","accepted":true,"canAccept":false,"otherAccount":false}));
+        }
         if session == "payer" {
             for key in ["terms-of-service", "privacy-policy", "seller-agreement", "payments-terms"] {
                 agreements.push(json!({"policyKey":key,"version":"v3","contentFingerprint":"sha256:shown","revision":"cns_revision",
-                    "otherAccount":key=="terms-of-service","canAccept":key!="seller-agreement","accepted":key=="privacy-policy"}));
+                    "otherAccount":key=="terms-of-service","canAccept":key!="seller-agreement","accepted":key=="privacy-policy" || waits_for_source(headers,"identity")}));
             }
         }
         return Some(Json(json!({"agreements":agreements})).into_response());
@@ -29248,6 +29253,9 @@ fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         assert_eq!(data["accepted"], true);
         assert_eq!(data["revision"], "cns_revision");
         assert_eq!(data["contentFingerprint"], "sha256:shown");
+        if session.starts_with("terms_") {
+            return terms_api(session, method, uri);
+        }
         return Some(if data["version"] == "v3" {
             committed(StatusCode::CREATED, "identity", "51", json!({"accepted":true}))
         } else {
@@ -29273,9 +29281,10 @@ fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             "projection_freshness_timeout",
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         ),
+        ("GET", "") if session == "agreements_complete" => Json(json!({"items":[],"total":0,"count":0})).into_response(),
         ("GET", "") => {
             let items = [
-                consent("cns_terms", "user", "usr_seller", None, "terms-of-service", "2026-05-01", None, true),
+                consent("cns_terms", "user", "usr_seller", Some("acc_seller"), "terms-of-service", "2026-05-01", None, true),
                 consent("cns_seller", "account", "usr_seller", Some("acc_seller"), "seller-agreement", "2026-06-01", None, true),
                 consent(
                     "cns_privacy_old",
@@ -29287,7 +29296,11 @@ fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
                     Some("2026-10-05T15:00:00.000Z"),
                     false,
                 ),
-                consent("cns_odd", "user", "usr_seller", None, "beta-terms", "1.0", None, false),
+                if session == "payer" {
+                    consent("cns_elsewhere", "user", "usr_seller", Some("acc_elsewhere"), "privacy-policy", "v3", None, true)
+                } else {
+                    consent("cns_odd", "user", "usr_seller", None, "beta-terms", "1.0", None, false)
+                },
             ];
             Json(json!({ "items": items, "total": 4, "count": 4 })).into_response()
         }
@@ -29328,7 +29341,15 @@ async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_p
     assert!(main.contains("You agreed on another account") && main.contains("Ask an account owner"), "{main}");
     assert!(main.contains(r#"href="http://localhost:7754/payments-terms""#), "{main}");
     assert_eq!(main.matches(r#"name="agree""#).count(), 2, "{main}");
-    assert!(!main.contains(" checked") && main.contains(r#"name="back" value="payment:ord_pay""#), "{main}");
+    assert!(
+        main.split("<input ")
+            .skip(1)
+            .map(|tag| tag.split('>').next().unwrap())
+            .filter(|tag| tag.contains(r#"name="agree""#))
+            .all(|tag| !tag.contains(" checked") && tag.contains("required"))
+    );
+    assert!(main.contains(r#"name="back" value="payment:ord_pay""#), "{main}");
+    assert!(main.contains("Agreed in another account") && !main.contains("withdraw-consent-dialog-cns_elsewhere"));
     let data = "intent=agree&policy_key=terms-of-service&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back=payment%3Aord_pay";
     let (status, _, _) = pilot.send(post(CONSENTS, "payer", data, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -29340,10 +29361,44 @@ async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_p
     let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="));
+    for (key, back) in [
+        ("payments-terms", "funds"),
+        ("terms-of-service", "checkout%3Achk_pay"),
+        ("seller-agreement", "sell-list"),
+        ("seller-agreement", "desk"),
+    ] {
+        let form = data.replace("terms-of-service", key).replace("payment%3Aord_pay", back);
+        let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &form, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        let params = query(to);
+        let receipt = params.get("afterWrite").or_else(|| params.get("after_write")).unwrap();
+        assert!(!to.starts_with(CONSENTS) && receipt.contains("identity"), "{to}");
+    }
+    let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("&back=payment%3Aord_pay", ""), false)).await;
+    let (_, _, saved) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("payer"))).await;
+    assert!(saved.contains("Your agreement was saved.") && saved.contains("autofocus"), "{saved}");
     for back in ["https%3A%2F%2Fevil.example", "checkout%3Achk_%2F..%2Fbad", "payment%3Aord_x%26next%3Devil"] {
         let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("payment%3Aord_pay", back), false)).await;
         assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/consents?after_write="));
     }
+}
+
+#[tokio::test]
+async fn agreement_review_keeps_history_when_only_the_review_fails() {
+    let pilot = Pilot::new().await;
+    for session in ["agreements_old", "agreements_down"] {
+        let (status, _, html) = pilot.send(get(CONSENTS, Some(session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("show agreements to review right now."), "{html}");
+        assert!(
+            html.contains("withdraw-consent-dialog-cns_terms")
+                && !html.contains("policies yet.")
+                && !html.contains(r#"name="agree""#)
+        );
+    }
+    let (_, _, html) = pilot.send(get(CONSENTS, Some("agreements_complete"))).await;
+    assert!(text(&html).contains("nothing you need to agree to right now."), "{html}");
 }
 
 #[tokio::test]

@@ -716,6 +716,33 @@ describe("payments routes", () => {
     await expect(status.json()).resolves.toEqual(refusal);
   });
 
+  it.each([
+    ["agent", "usr_grantor", "acc_granted"],
+    ["guest", "usr_guest_checkout", "acc_guest"],
+  ])("uses the %s's authenticated identity for credit, not query fields", async (kind, userId, accountId) => {
+    const services = createServices();
+    const app = buildAccountApp({
+      services,
+      actor: {
+        sessionId: "ses_checkout",
+        tenantId: "tnt_identity",
+        userId,
+        accountId,
+        membershipId: "mbr_1",
+        ...(kind === "guest"
+          ? { roleKey: "guest-buyer", permissions: ["guest-checkout.manage"] }
+          : { roleKey: "owner", permissions: ["orders.view"], agentGrant: { grantId: "grant_1" } }),
+      } as never,
+    });
+    const response = await app.request(
+      "/account/checkout/status?orderId=ord_1&buyerUserId=usr_fake&accountId=acc_fake",
+    );
+    expect(response.status).toBe(200);
+    expect(services.getCheckoutStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ buyerUserId: userId, accountId }),
+    );
+  });
+
   it("passes checkout source metadata into account payment creation", async () => {
     const services = createServices();
     const app = buildAccountApp({
