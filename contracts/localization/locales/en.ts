@@ -4077,7 +4077,7 @@ export const englishTranslations = {
   "channels.ebay.sales.done": "Done",
   "channels.ebay.sales.explain": "When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
   "channels.ebay.sales.failed": "We couldn’t save that. Try again.",
-  "channels.ebay.sales.inCheck": "This sold while your listings were being checked, so your stock may not include it yet.",
+  "channels.ebay.sales.inCheck": "We can’t tell whether your stock already includes this sale. Only a sale we take out of stock can be packed and shipped here. An item with none left stays at zero.",
   "channels.ebay.sales.notRead": "Not checked yet",
   "channels.ebay.sales.order": "Order {number}",
   "channels.ebay.sales.problem": "We couldn’t read your latest eBay orders. We’ll keep trying.",

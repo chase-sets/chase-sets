@@ -92,6 +92,14 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
  WHERE cancellation_untold`,
     ],
   },
+  {
+    migrationId: "20270102_channels_ebay_added_card_orders",
+    description: "Read the last month of eBay orders once more for cards that were added from eBay.",
+    statements: [
+      // Empty until the first monthly re-read that knows those cards has ended.
+      `ALTER TABLE channels_ebay_order_reads ADD COLUMN IF NOT EXISTS added_cards_read_at timestamptz`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [
@@ -113,7 +121,7 @@ export const ebayOrderRetentionExemptions: readonly BcRetentionExemption[] = [
     tableName: "channels_ebay_sale_links",
     owner: "channels",
     reason:
-      "One row per managed eBay listing says which orders sold Chase Sets stock. Managing the listing again replaces it and disconnecting clears it.",
+      "One row per managed eBay listing, or listing a card was added from and that sold, says which orders sold Chase Sets stock. Managing the listing again replaces it and disconnecting clears it.",
   },
   {
     tableName: "channels_ebay_order_reads",
