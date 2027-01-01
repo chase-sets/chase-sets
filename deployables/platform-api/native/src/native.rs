@@ -466,12 +466,6 @@ fn is_for_agents(path: &str) -> bool {
     first.is_some_and(|first| ["mcp", "ucp"].contains(&first))
 }
 
-/// Whether only agents ask here, whoever signed them in: `createAgentAnswerMiddleware`.
-fn is_for_agents(path: &str) -> bool {
-    let first = path.split('/').nth(1);
-    first.is_some_and(|first| ["mcp", "ucp"].contains(&first))
-}
-
 /// Says nothing but [`HandedOver`].
 fn handed_over(how: HandedOver) -> Response {
     let mut response = Response::new(Body::empty());
@@ -775,16 +769,6 @@ mod tests {
         assert!(Native::new(&config).0.contexts.contains_key("checkout"));
         let opened = pools(&config)["pricing"].session().await;
         assert!(matches!(opened, Err(DbError::Unavailable)));
-    }
-
-    #[test]
-    fn all_of_mcp_and_ucp_is_for_agents() {
-        for path in ["/mcp", "/mcp/registry", "/ucp/v1/checkout-sessions/{id}"] {
-            assert!(is_for_agents(path), "{path}");
-        }
-        for path in ["/api/mcp", "/mcps", "/.well-known/ucp", "/"] {
-            assert!(!is_for_agents(path), "{path}");
-        }
     }
 
     #[test]
