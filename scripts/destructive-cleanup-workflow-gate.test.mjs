@@ -192,19 +192,19 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   const marker = readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8");
   expect(registrySource).toContain("timeout-minutes: 135");
   assertWriterSet(production, ["Build release image", "Push release image", "Build and push Corten pilot image"]);
-  assertWriterSet(pullRequest, ["Push boot-smoked merge-group image", "Build and push platform image"]);
+  assertWriterSet(pullRequest, ["Build and push platform image"]);
   for (const source of [production, pullRequest]) {
     const blocks = workflowRunBlocks(source);
     const createBlocks = blocks.filter(({ text }) => /doctl\s+registry\s+create\b/.test(text));
     const inspectBlocks = blocks.filter(({ text }) => /docker\s+buildx\s+imagetools\s+inspect\b/.test(text));
     // The release and preview image scripts have the only others.
-    expect(createBlocks.length > 0).toBe(source === pullRequest);
-    expect(inspectBlocks.length).toBeGreaterThan(0);
-    for (const block of [...createBlocks, ...inspectBlocks]) {
+    expect(createBlocks).toEqual([]);
+    expect(inspectBlocks.length > 0).toBe(source === production);
+    for (const block of inspectBlocks) {
       const nonWriterCommands = block.text
         .replace(/\\\r?\n/g, " ")
         .split(/\r?\n/)
-        .filter((command) => /doctl\s+registry\s+create\b|docker\s+buildx\s+imagetools\s+inspect\b/.test(command));
+        .filter((command) => /docker\s+buildx\s+imagetools\s+inspect\b/.test(command));
       for (const text of nonWriterCommands) expect(writerBlock({ text })).toBe(false);
       if (!writerBlock(block)) expect(writerStepNames(source)).not.toContain(block.name);
     }
@@ -219,7 +219,6 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
     cortenPilotWriter,
   ];
   const pullRequestWriters = [
-    { name: "Push boot-smoked merge-group image", writer: lineContaining(/docker push "\$image"/) },
     {
       name: "Build and push platform image",
       writer: (lines) => lines.indexOf(previewImageCommand),
@@ -249,7 +248,6 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
     "build-release-image.mjs",
     "production-release-marker.mjs",
   ]);
-  expect(pullRequest).toContain("doctl registry create");
   expect(marker).toContain("assertRegistryWritable");
   expect(marker).toContain("registry-gc-read-only");
 
@@ -334,8 +332,7 @@ it.each([
 
 it("rejects the F1 split-out mutant and binds a separate deploy-production probe as extra diagnostics", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-  const pullRequest = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
-  for (const source of [production, pullRequest]) assertGateOutputs(source);
+  assertGateOutputs(production);
   const splitOutMutant = production.replace(
     "--out=artifacts/release-health/registry-gc-probe.json",
     "--out artifacts/release-health/registry-gc-probe.json",

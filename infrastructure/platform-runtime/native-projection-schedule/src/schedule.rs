@@ -196,8 +196,28 @@ pub trait Store {
     ) -> Result<Advance, Failure>;
 }
 
+/// What the schedule is told of its sources between its own looks.
+#[derive(Default)]
+pub struct Looks {
+    asked: RefCell<BTreeSet<String>>,
+    told: Notify,
+}
+
+impl Looks {
+    /// An event has been stored in `source`, so the schedule reads at once where that ends. One
+    /// that feeds no group is passed over, and what is told while no schedule runs is forgotten.
+    pub fn look_now(&self, source: &str) {
+        let mut asked = self.asked.borrow_mut();
+        if !asked.contains(source) {
+            asked.insert(source.to_owned());
+        }
+        self.told.notify_one();
+    }
+}
+
 /// Schedules the groups until `stop`, then ends once the turn under way has. `gates`: one
 /// for each group.
+#[allow(clippy::too_many_arguments)]
 pub async fn schedule<H: Host>(
     groups: &[Scheduled],
     gates: &[&Gate],
@@ -205,15 +225,27 @@ pub async fn schedule<H: Host>(
     host: &H,
     poll: Duration,
     beside: Beside,
+    looks: &Looks,
     stop: impl Future<Output = ()>,
 ) {
-    Schedule::new(groups, gates, databases, host, poll, beside)
-        .run(stop)
-        .await;
+    // Its first look reads every source anyway.
+    looks.asked.take();
+    let schedule = Schedule::new(groups, gates, databases, host, poll, beside);
+    tokio::select! {
+        // The schedule's own end is the only one.
+        biased;
+        () = schedule.run(stop) => {}
+        () = schedule.told(looks) => {}
+    }
 }
 
 /// A look at a context costs one read, so it comes no more often.
 const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+/// The least between two reads of a source's end that it was told to read at once, and how many
+/// times as long as the last read took. Whoever appends waits for such a read, so the longer it
+/// takes the less often it comes, but never less often than without being told.
+const EARLY_INTERVAL: Duration = Duration::from_millis(100);
+const EARLY_REST: u32 = 5;
 /// How long a context is left alone after a read that failed.
 const PAUSE: Duration = Duration::from_secs(5);
 /// How long a fenced read waits for the appends under way: twice as long after each try in
@@ -280,6 +312,10 @@ struct Track {
     /// Waits for its turn, or has it.
     queued: bool,
     due: Option<Instant>,
+    /// It is not due yet only because its last turn left nothing to do.
+    quiet: bool,
+    /// Somebody has told of an event in one of its sources since its last turn began.
+    told_of: bool,
     /// Where the checkpoints that it awaits were when its turn began. Kept until the next one
     /// if an event waited.
     waited: Option<Vec<Awaited>>,
@@ -307,8 +343,25 @@ struct Track {
     held_open: Option<HeldOpen>,
     /// What the last status told of the group's health.
     told: Option<Health>,
+    /// And of how far its checkpoints were.
+    told_to: Vec<Option<i64>>,
     /// Its checkpoints may be past the readiness that is recorded of them.
     unready: bool,
+}
+
+impl Track {
+    /// Whether an event that was told of ends the time in which the group is left alone. The
+    /// time after a failure, or beside another worker's pass, goes on.
+    fn ends_rest(&self) -> bool {
+        self.quiet && self.told_of
+    }
+
+    /// Whether the group is further than was last told, and nowhere behind that.
+    fn went_on(&self, stored: &Stored) -> bool {
+        let mut told = stored.members.iter().zip(&self.told_to);
+        told.clone().any(|(member, told)| member.position > *told)
+            && told.all(|(member, told)| member.position >= *told)
+    }
 }
 
 /// A checkpoint of another group: its source, and how far it was as last read, if it was. One that
@@ -355,6 +408,8 @@ struct Watched {
     recent: RefCell<Option<Recent>>,
     /// Told when the head, or what came before it, is to be read again.
     moved: Notify,
+    /// An event was stored since the head was last read, as somebody has told.
+    told: Cell<bool>,
     /// Since when its appends have kept every fenced read waiting in vain. Meanwhile the
     /// head it had holds.
     crowded: Cell<Option<Instant>>,
@@ -371,7 +426,8 @@ impl Watched {
     /// The fenced read waits for appends under way, so a quiet source is never asked.
     fn behind(&self) -> bool {
         !self.feeds.is_empty()
-            && (self.headless.borrow().is_some()
+            && (self.told.get()
+                || self.headless.borrow().is_some()
                 || self.crowded.get().is_some()
                 || self.head.get().is_none_or(|head| head < self.taken.get()))
     }
@@ -540,6 +596,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.wants = None;
         }
         track.due = Some(Instant::now() + Duration::from_millis(wait));
+        track.quiet = ended == Ended::Quiet && track.held_open.is_none();
         track.queued = false;
         if matches!(ended, Ended::Moved) {
             track.slow = took >= LONG_TURN;
@@ -556,9 +613,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         if wait == 0 {
             self.enqueue(i, &mut track);
         }
-        if track.waited.is_some() {
+        if track.waited.is_some() || track.ends_rest() {
             drop(track);
-            // What the event waits for may have been done during the turn.
+            // What the event waits for may have been done during the turn, or the turn began
+            // before the event that was told of had been read.
             self.consider(i);
         }
         self.beside.notify_one();
@@ -755,7 +813,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                     self.consider(i);
                 }
                 // Another worker has it, and may do the same.
-                Some(Advance::Contended) => track.due = Some(Instant::now() + self.poll),
+                Some(Advance::Contended) => {
+                    track.due = Some(Instant::now() + self.poll);
+                    track.quiet = false;
+                }
                 Some(Advance::Refused) | None => self.enqueue(i, &mut track),
             }
         }
@@ -945,7 +1006,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             for (i, stored) in at.groups.iter().zip(at.rows.borrow().iter()) {
                 let mut track = self.tracks[*i].borrow_mut();
                 let told = track.told.as_ref();
-                if told.is_some_and(|told| *told != Health::of(stored)) {
+                // Another worker may have moved it. A look that began before a turn here ended
+                // may bring older rows than that turn has told of.
+                if told.is_some_and(|told| *told != Health::of(stored) || track.went_on(stored)) {
                     self.tell(*i, &mut track, stored);
                 }
             }
@@ -962,17 +1025,32 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     /// Reads a source's fenced head once its sequence has gone past the last one, beside
     /// the reads of its rows: it can wait as long as an append takes.
     async fn follow(&self, name: &'static str, at: &Watched) {
+        let mut early = Instant::now();
         loop {
             at.moved.notified().await;
+            if at.told.get() {
+                sleep_until(early).await;
+            }
             while at.behind() || at.unscanned() {
-                let read = match at.behind() {
-                    true => self.read_head(name).await,
-                    false => Ok(()),
+                let began = Instant::now();
+                let (told, read) = match at.behind() {
+                    true => (at.told.replace(false), self.read_head(name).await),
+                    false => (false, Ok(())),
                 };
+                let rest = (began.elapsed() * EARLY_REST).clamp(EARLY_INTERVAL, LOOK_INTERVAL);
+                early = Instant::now() + rest;
                 if at.unscanned() {
                     self.scan(name, at).await;
                 }
                 for i in &at.feeds {
+                    if told {
+                        // To move a checkpoint past events that nobody handles can wait for the
+                        // next look, or every such read would bring a write for each group.
+                        if matches!(self.ahead(*i), Ahead::Ignored(_)) {
+                            continue;
+                        }
+                        self.tracks[*i].borrow_mut().told_of = true;
+                    }
                     self.consider(*i);
                 }
                 match (read, at.crowded.get()) {
@@ -980,6 +1058,19 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                     // Whoever else needs the connection, or the pool's only one, has it.
                     (Ok(()), Some(_)) => sleep(at.patience()).await,
                     (Ok(()), None) => break,
+                }
+            }
+        }
+    }
+
+    /// Has the sources read at once that it is told of. Never ends by itself.
+    async fn told(&self, looks: &Looks) {
+        loop {
+            looks.told.notified().await;
+            for source in looks.asked.take() {
+                if let Some(at) = self.contexts.get(source.as_str()) {
+                    at.told.set(!at.feeds.is_empty());
+                    at.moved.notify_one();
                 }
             }
         }
@@ -1134,7 +1225,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.due = None;
         }
         let early = track.due.is_some_and(|due| Instant::now() < due);
-        if early && !self.waited_enough(i, track) {
+        if early && !track.ends_rest() && !self.waited_enough(i, track) {
             return;
         }
         if self.unread(group).is_none() {
@@ -1167,7 +1258,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 return;
             }
         }
-        track.early = early;
+        // Not one that an event brings that was told of: that may turn out to wait.
+        track.early = early && !track.ends_rest();
         self.enqueue(i, track);
     }
 
@@ -1289,6 +1381,11 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     fn tell(&self, i: usize, track: &mut Track, stored: &Stored) -> Value {
         let status = self.status(i, stored);
         track.told = Some(Health::of(stored));
+        track.told_to = stored
+            .members
+            .iter()
+            .map(|member| member.position)
+            .collect();
         self.host.report(Event::Status {
             group: i,
             status: status.clone(),
@@ -1316,6 +1413,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             return Ended::Contended { recovering: false };
         };
         let group = &self.groups[i].group;
+        self.tracks[i].borrow_mut().told_of = false;
         self.tracks[i].borrow_mut().waited = Some(self.awaited(i));
         // Asking a context that does not answer again would keep every other group waiting.
         if self.tracks[i].borrow().recovering.is_some() {
