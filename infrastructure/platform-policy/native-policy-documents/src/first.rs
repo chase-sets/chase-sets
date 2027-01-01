@@ -41,7 +41,7 @@ impl From<Author> for Caller {
 }
 
 /// Makes each document of whose policy nothing is stored, and says how many it made. One that was taken out of force
-/// since stays out.
+/// since, or was only drafted, stays out.
 pub async fn make_sure(db: &Pool, all: &[First], author: Author) -> Result<usize, Failed> {
     let maker = Maker::new(&author.into(), None, Commits::default());
     let mut made = 0;
