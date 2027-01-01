@@ -267,7 +267,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 6. A file that takes longer than the host gives a request is answered 503. Its work goes on, and the same
    attempt is then told the job it made. There is never a second one.
 7. What this host has [no room for](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)
-   is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB, a
+   is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB
+   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)), a
    file of more than 100,000 rows, and a row of more than 2,000 columns or 256 KiB. A request of more than
    about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
    file of eBay above about 9,000, and any of them while other requests hold the rest.
@@ -540,7 +541,7 @@ For its changes it also needs:
     takes to read, and keep a connection.
 29. The ids of the items an export has are held until its end and count towards the memory of all answers. A
     seller with more than 1 MiB of them, about 33,000 items, or of different selections of options gets the file
-    from the TypeScript API. PostgreSQL adds up both before it sends either.
+    from the TypeScript API. PostgreSQL adds up both before it sends either. A host with more memory holds more.
 
 ## Proof
 
