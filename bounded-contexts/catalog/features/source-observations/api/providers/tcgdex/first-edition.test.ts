@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tcgdexCardVariants } from "./card-variants";
+import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./card-variants";
 import { importJapaneseCard, japaneseCards } from "./first-edition.test-support";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
@@ -23,7 +23,7 @@ describe("the 1st Edition of a Japanese card", () => {
         [`tcgdex_ja_${record}`, id, "Standard Set"],
         [`tcgdex_ja_${record}_1st_edition`, `${id}:1st-edition`, "1st Edition"],
       ]);
-      // What is recorded of the ordinary print stays as TCGdex marks the card.
+      // Both keep TCGdex's own marks.
       expect(observations[0]?.normalized.variants).toEqual(japaneseCards[id].variants);
     },
   );
@@ -51,6 +51,18 @@ describe("the 1st Edition of a Japanese card", () => {
     const details = [{ ...plain, stamp: ["1st Edition"] }];
     expect(labels({ variants: normal, variants_detailed: details })).toEqual(["Standard Set*", "1st Edition"]);
     expect(labels({ variants_detailed: details })).toEqual(["Standard Set*", "1st Edition"]);
+  });
+
+  it.each([true, false])("shares the card's products the same way whether the mark is %s", (firstEdition) => {
+    const source = japaneseCards["ADV1-001"];
+    const card = { ...source, variants: { ...source.variants, firstEdition } };
+    const cardVariants = tcgdexCardVariants(profile, card);
+    const references = tcgdexCardReferencesByVariant({ profile, card, cardVariants, languageCode: "ja" });
+    // Cardmarket does not tell the editions apart, so its product names neither.
+    expect([...references]).toEqual([
+      ["standard", [{ providerKey: "tcgplayer", externalKey: "product:613042" }]],
+      ["1st-edition", [{ providerKey: "tcgplayer", externalKey: "product:613042:1st-edition" }]],
+    ]);
   });
 
   it("keeps both prints of a card TCGdex details only with the stamp", () => {
