@@ -261,6 +261,15 @@ describeDb("making a corrected card's draft again", () => {
     expect(files.size).toBe(4 * 7);
   });
 
+  it("is finished without photos whose files are gone", async () => {
+    await list("inv_old", "lst_first");
+    await drafts.withdrawListings(old, context);
+    files.clear();
+    const made = await drafts.remakeDraft(corrected, context);
+    expect(made).toEqual({ listingId: expect.any(String), unfinished: false });
+    expect(await drafts.readListing(corrected)).toEqual(made);
+  });
+
   it("makes the old draft again for a seller who stopped before the card moved", async () => {
     await list("inv_old", "lst_first");
     await drafts.withdrawListings(old, context);

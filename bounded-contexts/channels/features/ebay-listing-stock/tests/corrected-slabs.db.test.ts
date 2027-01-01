@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { fixture, owner } from "../../ebay-connection/tests/db-support";
+import { createEbayCardOriginAuthority } from "../../ebay-card-origins/api/runtime";
 import { createSlabCorrectionChannelPort } from "../read-model/corrected-slabs";
 
 const f = fixture("corrected_slabs");
@@ -20,20 +21,38 @@ describe("where else a graded card is for sale", () => {
        ON CONFLICT (listing_id) DO UPDATE SET listing_status=$2`,
       [listingId, status, accountId],
     );
-  const link = (publishState: string, change: { external?: string | null; intent?: string | null } = {}) =>
+  const link = (publishState: string, change: { external?: string | null; pushed?: number | null } = {}) =>
     query(
       `INSERT INTO channels_channel_listing_links (connection_id,listing_id,channel_listing_id,external_listing_id,
-         last_desired_intent,publish_state,updated_at,last_stream_version)
+         last_pushed_quantity,publish_state,updated_at,last_stream_version)
        VALUES ($1,'lst_old','chl_old',$2,$3,$4,now(),1)
-       ON CONFLICT (connection_id,listing_id) DO UPDATE SET external_listing_id=$2,last_desired_intent=$3,publish_state=$4`,
+       ON CONFLICT (connection_id,listing_id) DO UPDATE SET external_listing_id=$2,last_pushed_quantity=$3,publish_state=$4`,
       [
         connectionId,
         change.external === undefined ? ebayListing : change.external,
-        change.intent === undefined ? "delist" : change.intent,
+        change.pushed === undefined ? 1 : change.pushed,
         publishState,
       ],
     );
   const managed = async () => (await port().readChannels(card)).managed;
+  const added = (listingId: string, accountId: string, itemId: string) =>
+    query(
+      `INSERT INTO channels_ebay_listing_stock (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
+         storage_location_id,status,item_id,draft_id,position) VALUES ($1,$2,$3,'{}','cat_1','opt_1','loc_1','added',$4,'lst_old',1)`,
+      [connectionId, listingId, accountId, itemId],
+    );
+  const saleLink = (variation: string) =>
+    query(
+      `INSERT INTO channels_ebay_sale_links (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,
+         counted_from,sales_from) VALUES ($1,$2,$3,$4,'lst_old','inv_old',now(),now())`,
+      [connectionId, ebayListing, variation, owner],
+    );
+  const rows = async (sql: string) => (await query(sql)).rows.map((row) => Object.values(row));
+  const move = (...earlierItemIds: string[]) =>
+    port().moveAddedListing({ accountId: owner, itemId: "inv_new", earlierItemIds });
+  const prepare = () => port().prepareItem({ accountId: owner, fromItemId: "inv_old", toItemId: "inv_new" });
+  const mayGoOnSale = (inventoryItemId: string) =>
+    createEbayCardOriginAuthority(f.db()).mayGoOnSale({ accountId: owner, inventoryItemId });
 
   beforeEach(async () => {
     await query("TRUNCATE channels_listing_publication_facts,channels_channel_listing_links,channel_outbound_lanes");
@@ -113,20 +132,10 @@ describe("where else a graded card is for sale", () => {
   });
 
   it("gives the seller's own eBay listing to the corrected item, again without harm, and leaves others alone", async () => {
-    const added = (listingId: string, accountId: string, itemId: string) =>
-      query(
-        `INSERT INTO channels_ebay_listing_stock (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
-           storage_location_id,status,item_id,draft_id,position) VALUES ($1,$2,$3,'{}','cat_1','opt_1','loc_1','added',$4,'lst_old',1)`,
-        [connectionId, listingId, accountId, itemId],
-      );
     await added(ebayListing, owner, "inv_old");
     await added("110000000002", owner, "inv_other");
     await added("110000000003", "acc_other", "inv_old");
-    await query(
-      `INSERT INTO channels_ebay_sale_links (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,
-         counted_from,sales_from) VALUES ($1,$2,'added',$3,'lst_old','inv_old',now(),now())`,
-      [connectionId, ebayListing, owner],
-    );
+    await saleLink("added");
     for (const listingId of [ebayListing, "110000000002"])
       await query(
         `INSERT INTO channels_ebay_listing_photos (connection_id,listing_id,account_id,authority,status)
@@ -135,10 +144,11 @@ describe("where else a graded card is for sale", () => {
       );
     expect(await port().readChannels(card)).toMatchObject({ ownListing: true, managed: false });
 
-    const move = { accountId: owner, fromItemId: "inv_old", toItemId: "inv_new" };
-    await port().moveAddedListing(move);
-    await port().moveAddedListing(move);
-    const rows = async (sql: string) => (await query(sql)).rows.map((row) => Object.values(row));
+    const past = { accountId: owner, earlierItemIds: ["inv_between", "inv_old"] };
+    expect(await port().readEarlierItems(past)).toEqual({ behind: true, listed: false });
+    for (let time = 0; time < 2; time += 1)
+      expect(await move("inv_between", "inv_old")).toEqual({ behind: false, listed: false });
+    expect(await port().readEarlierItems(past)).toEqual({ behind: false, listed: false });
     expect(await rows("SELECT listing_id,item_id FROM channels_ebay_listing_stock ORDER BY listing_id")).toEqual([
       [ebayListing, "inv_new"],
       ["110000000002", "inv_other"],
@@ -148,5 +158,74 @@ describe("where else a graded card is for sale", () => {
     expect(await rows("SELECT listing_id FROM channels_ebay_listing_photos")).toEqual([["110000000002"]]);
     expect(await port().readChannels(card)).toMatchObject({ ownListing: false });
     expect(await port().readChannels({ ...card, itemId: "inv_new" })).toMatchObject({ ownListing: true });
+  });
+
+  it("waits for a new eBay listing whose link is not known yet, and only tells of one never changed from here", async () => {
+    await saleLink("sku");
+    expect(await port().readChannels(card)).toMatchObject({ managed: true, listed: true });
+    // A withdrawal does not end this one. It ends once its item is empty, so the card moves first.
+    await link("blocked", { pushed: null });
+    expect(await port().readChannels(card)).toMatchObject({ managed: false, listed: true });
+    expect(await move("inv_old")).toEqual({ behind: false, listed: true });
+    await link("delisted", { pushed: null });
+    expect(await move("inv_old")).toEqual({ behind: false, listed: false });
+    await link("blocked", { pushed: null });
+    await query("UPDATE channels_ebay_sale_links SET ended_at=now()");
+    expect(await port().readChannels(card)).toMatchObject({ managed: false, listed: false });
+  });
+
+  it("leaves an eBay listing that Chase Sets came to manage with the item it sold", async () => {
+    await added(ebayListing, owner, "inv_old");
+    await saleLink("sku");
+    await link("delisted");
+    expect(await port().readChannels(card)).toMatchObject({ managed: false, listed: false, ownListing: false });
+    await prepare();
+    await move("inv_old");
+    expect(await rows("SELECT item_id FROM channels_ebay_listing_stock")).toEqual([["inv_old"]]);
+    expect(await mayGoOnSale("inv_new")).toBe(true);
+  });
+
+  it("keeps the new item off sale like the old one from before it exists", async () => {
+    await query(
+      `INSERT INTO channels_ebay_seller_bindings (binding_id,account_id,environment,subject_fingerprint,current_connection_id,
+         capabilities,created_at,updated_at) VALUES ('ebs_shop',$1,'sandbox','seller',$2,'[]',now(),now())`,
+      [owner, connectionId],
+    );
+    await added(ebayListing, owner, "inv_old");
+    expect(await mayGoOnSale("inv_new")).toBe(true);
+    for (let time = 0; time < 2; time += 1) await prepare();
+    expect(await mayGoOnSale("inv_new")).toBe(false);
+    expect(await rows("SELECT item_id,external_listing_id FROM channels_ebay_card_origins ORDER BY item_id")).toEqual([
+      ["inv_new", ebayListing],
+      ["inv_old", ebayListing],
+    ]);
+    // The seller said the card is still there, and that answer stays.
+    await query("DELETE FROM channels_ebay_card_origins WHERE item_id='inv_new'");
+    await query(
+      "UPDATE channels_ebay_card_origins SET missing_at=now(),confirmed_at=now(),hold_ids=ARRAY[gen_random_uuid()]",
+    );
+    await prepare();
+    expect(await mayGoOnSale("inv_new")).toBe(true);
+    expect(await rows("SELECT cardinality(hold_ids) FROM channels_ebay_card_origins WHERE item_id='inv_new'")).toEqual([
+      [0],
+    ]);
+  });
+
+  it("leaves a sale that is being recorded with the item it began with", async () => {
+    await added(ebayListing, owner, "inv_old");
+    await saleLink("added");
+    await query(
+      `INSERT INTO channels_ebay_order_lines (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,
+         quantity,unit_price_amount,sold_at,state) VALUES ($1,'order','line',$2,$3,'added',1,'10.00',now(),'pending')`,
+      [connectionId, owner, ebayListing],
+    );
+    for (const state of ["pending", "recording", "unmapped"]) {
+      await query("UPDATE channels_ebay_order_lines SET state=$1", [state]);
+      expect(await move("inv_old")).toEqual({ behind: true, listed: false });
+      expect(await rows("SELECT inventory_item_id FROM channels_ebay_sale_links")).toEqual([["inv_old"]]);
+    }
+    await query("UPDATE channels_ebay_order_lines SET state='recorded'");
+    expect(await move("inv_old")).toEqual({ behind: false, listed: false });
+    expect(await rows("SELECT inventory_item_id FROM channels_ebay_sale_links")).toEqual([["inv_new"]]);
   });
 });

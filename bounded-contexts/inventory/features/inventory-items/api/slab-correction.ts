@@ -11,7 +11,8 @@ import type { InventoryCatalogItemServices } from "../integrations/catalog/runti
 import { slabChoices, type SlabChoice } from "../integrations/catalog/slab-choices";
 import { findCertifiedSlabs, namesOneCard } from "../read-model/certified-slabs";
 import { applyItemEvents, CertificateInUseError } from "./certificate-claim";
-import { readReceiptHistory } from "./receipt-history";
+import { correctedItemOf, maximumCorrectedItems } from "./corrected-item";
+import { correctionStream, readReceiptHistory } from "./receipt-history";
 
 type Item = Readonly<{ accountId: string; itemId: string }>;
 
@@ -40,12 +41,31 @@ export type CardListing = Readonly<{
 /** Channels' side: where else the card is for sale. */
 export type SlabCorrectionChannels = Readonly<{
   readChannels: (item: Item & Readonly<{ withdrawnListingIds: readonly string[] }>) => Promise<CardChannels>;
-  /** An eBay listing this card was added from sells the corrected item from now on. */
-  moveAddedListing: (move: Readonly<{ accountId: string; fromItemId: string; toItemId: string }>) => Promise<void>;
+  /**
+   * What keeps the card off sale because of the eBay listing it was added from also counts for the item it is about to
+   * become. Comes before that item exists, so the item never goes without it.
+   */
+  prepareItem: (move: Readonly<{ accountId: string; fromItemId: string; toItemId: string }>) => Promise<void>;
+  /** What is left on a channel of the items the card was before. */
+  readEarlierItems: (card: CardPast) => Promise<CardChannelsPast>;
+  /** An eBay listing this card was added from sells the corrected item from now on, unless a sale of it is open. */
+  moveAddedListing: (card: CardPast) => Promise<CardChannelsPast>;
+}>;
+type CardPast = Item & Readonly<{ earlierItemIds: readonly string[] }>;
+export type CardChannelsPast = Readonly<{
+  /** The eBay listing it was added from still names an earlier item. */
+  behind: boolean;
+  /** An eBay listing Chase Sets manages for an earlier item is still up. */
+  listed: boolean;
 }>;
 export type CardChannels = Readonly<{
   /** Chase Sets put it for sale there and has not seen it go off sale yet. */
   managed: boolean;
+  /**
+   * An eBay listing Chase Sets manages is up, whether or not it was ever changed from here. One that never was stays up
+   * until the item it sells is empty, so the card does not wait for it and its new draft does.
+   */
+  listed: boolean;
   /** Channels knows that each of these listings is withdrawn, so nothing puts them on sale there any more. */
   knowsWithdrawn: boolean;
   /** It was added from the seller's own eBay listing, which Chase Sets does not change. */
@@ -96,9 +116,16 @@ export type SlabCorrectionServices = Readonly<{
 }>;
 
 const maximumAppends = 3;
-const maximumEarlierItems = 20;
 const streamOf = (itemId: string) => `inventory.item-${itemId}`;
 const nothingListed: CardListing = { listingId: null, unfinished: false };
+const nothingLeft: CardChannelsPast = { behind: false, listed: false };
+/** As numbers are compared in stock: without spaces, a leading # or a difference of case. */
+const sameNumber = (one: string, other: string) => {
+  const [left, right] = [one, other].map((number) =>
+    number.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, ""),
+  );
+  return left === right;
+};
 
 export function createSlabCorrectionServices(
   deps: Readonly<{
@@ -115,20 +142,18 @@ export function createSlabCorrectionServices(
     const events = await readCompleteStream(deps.eventStore, { streamId: streamOf(itemId) });
     const state = applyItemEvents(events);
     if (state.id !== itemId || state.accountId !== accountId) return null;
-    const moved = events.filter(({ eventType }) => eventType === "inventory.item.adjusted").at(-1)?.payload;
     return {
       events,
       state,
-      earlierItemId: idOf(events[0]!, "correctedFromItemId"),
-      // A card that came back to this item since then can be corrected again.
-      laterItemId: state.totalQuantity === 0 && moved ? idOf({ payload: moved }, "correctedToItemId") : null,
+      earlierItemId: correctedFrom(events[0]!),
+      laterItemId: correctedItemOf(events),
     };
   }
   type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 
   async function earlierItems(accountId: string, item: Loaded) {
     const found: string[] = [];
-    for (let next = item.earlierItemId; next && found.length < maximumEarlierItems; ) {
+    for (let next = item.earlierItemId; next && found.length < maximumCorrectedItems; ) {
       found.push(next);
       next = (await load({ accountId, itemId: next }))?.earlierItemId ?? null;
     }
@@ -194,8 +219,8 @@ export function createSlabCorrectionServices(
     if (
       !certificationNumber ||
       !namesOneCard(certificationNumber) ||
-      (state.gradedCard?.certificationNumber === certificationNumber &&
-        state.gradedCard.gradingCompany === gradingCompany)
+      (sameNumber(state.gradedCard?.certificationNumber ?? "", certificationNumber) &&
+        state.gradedCard?.gradingCompany === gradingCompany)
     )
       return true;
     const known = await findCertifiedSlabs(deps.db, { accountId, certificationNumbers: [certificationNumber] });
@@ -203,7 +228,12 @@ export function createSlabCorrectionServices(
   }
 
   /** One card leaves the item and comes into a new one, together or not at all. Storing it checks the certificate. */
-  async function move(item: Item, slab: Slab, context: EventStoreContext): Promise<string | SlabCorrectionRefusal> {
+  async function move(
+    item: Item,
+    slab: Slab,
+    itemId: InventoryItemId,
+    context: EventStoreContext,
+  ): Promise<string | SlabCorrectionRefusal> {
     const loaded = await load(item);
     if (!loaded) return "none-in-stock";
     if (loaded.laterItemId) return loaded.laterItemId;
@@ -212,12 +242,11 @@ export function createSlabCorrectionServices(
     if (state.totalQuantity !== 1) return state.totalQuantity ? "several" : "none-in-stock";
     if (held > 0) return "held";
 
-    const { current } = await readReceiptHistory(deps.eventStore, item.itemId, item.accountId);
+    const { current, correctionVersion } = await readReceiptHistory(deps.eventStore, item.itemId, item.accountId);
     const carried = carriedReceipt(
       events,
       new Map([...current.values()].map((cost) => [cost.receiptId, cost.receipt])),
     );
-    const itemId = createId("inv") as InventoryItemId;
     const { gradingCompany, grade, certificationNumber } = slab.gradedCard;
     const [left] = decideInventoryItem(state, {
       type: "AdjustInventoryItemQuantity",
@@ -256,14 +285,18 @@ export function createSlabCorrectionServices(
         events: stored(created!, { correctedFromItemId: item.itemId }),
         context,
       },
+      // No event: a cost changed since it was read stops the move, which then carries the new one.
+      { streamId: correctionStream(item.itemId), expectedVersion: correctionVersion, events: [], context },
     ]);
     return itemId;
   }
 
   async function moveOnce(item: Item, slab: Slab, context: EventStoreContext) {
+    const itemId = createId("inv") as InventoryItemId;
+    await channels.prepareItem({ accountId: item.accountId, fromItemId: item.itemId, toItemId: itemId });
     for (let attempt = 1; ; attempt += 1)
       try {
-        return await deps.transaction(context, () => move(item, slab, context));
+        return await deps.transaction(context, () => move(item, slab, itemId, context));
       } catch (error) {
         // The same correction sent twice at once finds its own number in use by the item it just made.
         if (error instanceof CertificateInUseError) return (await load(item))?.laterItemId ?? "certificate";
@@ -275,11 +308,14 @@ export function createSlabCorrectionServices(
   /** The card is moved whatever happens here, and every step can be asked for again. */
   async function follow(accountId: string, itemId: string, context: EventStoreContext): Promise<CardListing> {
     const loaded = await load({ accountId, itemId });
-    if (!loaded) return nothingListed;
-    const earlierItemIds = await earlierItems(accountId, loaded);
-    if (loaded.earlierItemId)
-      await channels.moveAddedListing({ accountId, fromItemId: loaded.earlierItemId, toItemId: itemId });
-    return listings.remakeDraft({ accountId, itemId, earlierItemIds }, context);
+    // Corrected again since: what is left belongs to the later item.
+    if (!loaded || loaded.laterItemId) return nothingListed;
+    const card = { accountId, itemId, earlierItemIds: await earlierItems(accountId, loaded) };
+    const past = card.earlierItemIds.length ? await channels.moveAddedListing(card) : nothingLeft;
+    // The new draft could put the card on eBay beside a listing that is still up there.
+    if (past.listed) return { ...(await listings.readListing(card)), unfinished: true };
+    const listing = await listings.remakeDraft(card, context);
+    return { ...listing, unfinished: listing.unfinished || past.behind };
   }
 
   async function corrected(
@@ -304,10 +340,10 @@ export function createSlabCorrectionServices(
       if (!loaded?.state.gradedCard) return null;
       const { catalogItemId, productId, gradedCard } = loaded.state;
       const card = await deps.catalogItems.getCatalogItem(catalogItemId!);
-      const listing = await listings.readListing({
-        ...item,
-        earlierItemIds: await earlierItems(item.accountId, loaded),
-      });
+      const past = { ...item, earlierItemIds: await earlierItems(item.accountId, loaded) };
+      const listing = await listings.readListing(past);
+      const left = past.earlierItemIds.length ? await channels.readEarlierItems(past) : nothingLeft;
+      const now = await channels.readChannels({ ...item, withdrawnListingIds: [] });
       return {
         title: card?.title ?? null,
         subtitle: card?.subtitle ?? null,
@@ -324,8 +360,11 @@ export function createSlabCorrectionServices(
         refusal: await refusalOf(item, loaded, context),
         earlierItemId: loaded.earlierItemId,
         laterItemId: loaded.laterItemId,
-        listing: loaded.state.totalQuantity > 0 ? listing : { ...listing, unfinished: false },
-        channels: await channels.readChannels({ ...item, withdrawnListingIds: [] }),
+        listing: {
+          ...listing,
+          unfinished: loaded.state.totalQuantity > 0 && (listing.unfinished || left.behind || left.listed),
+        },
+        channels: { ...now, managed: now.managed || now.listed },
       };
     },
 
@@ -369,9 +408,8 @@ export function createSlabCorrectionServices(
   };
 }
 
-function idOf({ payload }: Readonly<{ payload: StoredEvent["payload"] }>, key: string): string | null {
-  const value = (payload as Readonly<Record<string, unknown>>)[key];
-  return typeof value === "string" ? value : null;
+function correctedFrom({ payload }: StoredEvent): string | null {
+  return typeof payload.correctedFromItemId === "string" ? payload.correctedFromItemId : null;
 }
 
 const isConcurrencyConflict = (error: unknown) =>

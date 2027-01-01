@@ -140,7 +140,10 @@ pub(crate) async fn write(
         let request = caller.request(Method::POST, &format!("{}/draft", path(id)), "inventory").json(&serde_json::json!({}));
         match caller.write::<Listing>(request).await {
             Ok((listing, _)) if !listing.unfinished => {
-                return req.redirect_with_notice(&url::CorrectCard { id }, p.correct_card_draft_made());
+                // A card without a listing before has no draft to check now.
+                let notice =
+                    if listing.listing_id.is_some() { p.correct_card_draft_made() } else { p.correct_card_done() };
+                return req.redirect_with_notice(&url::CorrectCard { id }, notice);
             }
             Ok(_) => {
                 answer.errors.add_form(p.correct_card_draft_unfinished());

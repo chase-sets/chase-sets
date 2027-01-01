@@ -7,7 +7,7 @@ import { assert } from "../../../support/runtime-support/common";
 import { normalizeInventoryAdjustmentNote } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import { receiptFact, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 
-const correctionStream = (itemId: string) => `inventory.receipt-cost-${itemId}`;
+export const correctionStream = (itemId: string) => `inventory.receipt-cost-${itemId}`;
 
 export async function readReceiptHistory(store: EventStore, itemId: string, accountId: string) {
   // Read corrections first: every referenced stock event must already exist.

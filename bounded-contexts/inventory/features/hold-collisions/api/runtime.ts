@@ -61,6 +61,7 @@ import {
   type InventoryHoldCollisionPlan,
   type InventoryHoldCollisionRecordedEvent,
 } from "../domain/domain";
+import { readCorrectedItemId } from "../../inventory-items/api/corrected-item";
 import { buildInventoryHoldCollisionProjectionHandlers } from "../read-model/projection";
 import { InventoryOfflineSaleUnconfirmedError, offlineSaleUnconfirmed } from "./offline-sale-outcome";
 
@@ -223,13 +224,17 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
       try {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           try {
-            const item = await itemRepository.load(`inventory.item-${params.itemId}`);
-            if (item.state.id !== params.itemId || item.state.accountId !== params.accountId) {
+            // A channel can report a sale after the card it sold was corrected. The card is then the later item.
+            const itemId = externalChannelSale
+              ? await readCorrectedItemId(deps.eventStore, params.itemId)
+              : params.itemId;
+            const item = await itemRepository.load(`inventory.item-${itemId}`);
+            if (item.state.id !== itemId || item.state.accountId !== params.accountId) {
               throw new InventoryDomainError("Inventory item not found.");
             }
             validateInventoryItemStockHistory({
-              events: await readCompleteStream(deps.eventStore, { streamId: `inventory.item-${params.itemId}` }),
-              itemId: params.itemId,
+              events: await readCompleteStream(deps.eventStore, { streamId: `inventory.item-${itemId}` }),
+              itemId,
               accountId: params.accountId,
               tenantId: context.tenantId,
               version: item.version,
@@ -247,7 +252,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
               throw new InventoryDomainError("Inventory quantity cannot fall below zero.");
             }
 
-            const activeHolds = await loadActiveHolds(deps, params, context);
+            const activeHolds = await loadActiveHolds(deps, { accountId: params.accountId, itemId }, context);
             const retainedHeldQuantity = activeHolds.reduce((total, hold) => total + hold.quantity, 0);
             if (!Number.isSafeInteger(retainedHeldQuantity) || retainedHeldQuantity > item.state.totalQuantity)
               throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
@@ -302,7 +307,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
               ...(itemEvents.length > 0
                 ? [
                     {
-                      streamId: `inventory.item-${params.itemId}`,
+                      streamId: `inventory.item-${itemId}`,
                       expectedVersion: item.version,
                       events: itemEvents.map((event) => {
                         const encoded = itemCodec.encode(event);
@@ -357,7 +362,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
                 type: "RecordInventoryHoldCollision",
                 collisionId,
                 accountId: params.accountId,
-                itemId: params.itemId,
+                itemId,
                 storageLocationId: item.state.storageLocationId!,
                 reason: params.reason,
                 recordedAt,
@@ -396,12 +401,12 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
             if (itemEvents.length === 0) {
               const authorityEvents = decideInventoryItem(item.state, {
                 type: "ClaimInventoryStockAuthority",
-                authorityRef: collision ? `collision:${params.itemId}` : `reduction:${params.itemId}`,
+                authorityRef: collision ? `collision:${itemId}` : `reduction:${itemId}`,
                 operation: "stock-reduction",
                 quantity: params.requestedQuantity,
               });
               appends.unshift({
-                streamId: `inventory.item-${params.itemId}`,
+                streamId: `inventory.item-${itemId}`,
                 expectedVersion: item.version,
                 events: authorityEvents.map((event) => itemCodec.encode(event)),
                 context,
@@ -433,9 +438,9 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
             claimOwned = false;
             const stored = results.flatMap((result) => result.storedEvents);
             recordCommittedEvents(stored);
-            const itemStored = results.find((result) => result.streamId === `inventory.item-${params.itemId}`);
+            const itemStored = results.find((result) => result.streamId === `inventory.item-${itemId}`);
             const result: InventoryHoldCollisionResult = {
-              itemId: params.itemId,
+              itemId,
               version: itemStored?.storedEvents.at(-1)?.streamVersion ?? item.version,
               requestedQuantity: params.requestedQuantity,
               appliedQuantity,

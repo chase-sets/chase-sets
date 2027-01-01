@@ -110,6 +110,17 @@ export function createReplacementDraftServices(
     };
   }
 
+  /** False once the source's files are gone, because asking again then brings nothing. */
+  async function canBringPhotos(source: MarketplaceListingState) {
+    for (const { assetSet } of activeListingPhotos(source.evidence)) {
+      const files = [assetSet.source, ...assetSet.variants].map(({ storageKey }) =>
+        deps.photoStorage?.getObject(storageKey),
+      );
+      if ((await Promise.all(files)).every(Boolean)) return true;
+    }
+    return false;
+  }
+
   async function bringPhotos(listingId: string, source: MarketplaceListingState, context: EventStoreContext) {
     const photos: MarketplaceListingPhoto[] = [];
     for (const photo of activeListingPhotos(source.evidence)) {
@@ -130,7 +141,10 @@ export function createReplacementDraftServices(
       const { open, source } = await look(card);
       if (!open) return { listingId: null, unfinished: source !== undefined };
       const made = source !== undefined && open.listingId === draftOf(card.itemId, source);
-      return { listingId: open.listingId, unfinished: made && lacksPhotos(open, source) };
+      return {
+        listingId: open.listingId,
+        unfinished: made && lacksPhotos(open, source) && (await canBringPhotos(source)),
+      };
     },
 
     withdrawListings: async ({ accountId, itemId }, context) => {

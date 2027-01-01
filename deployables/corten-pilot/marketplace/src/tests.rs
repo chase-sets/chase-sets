@@ -23374,7 +23374,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/items/inv_slab_")?;
     let (case, step) = path.split_once("/slab-correction")?;
     if method == Method::POST && step == "/draft" {
-        return Some(Json(json!({ "listingId": "lst_new", "unfinished": case == "photoless" })).into_response());
+        return Some(Json(json!({ "listingId": (case != "unlisted").then_some("lst_new"), "unfinished": case == "photoless" })).into_response());
     }
     if method == Method::POST {
         let sent: Value = serde_json::from_str(body).unwrap();
@@ -23397,7 +23397,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "choices": [choice("9.5"), choice("10")],
             "refusal": match case { "old" => Some("already-corrected"), "held" => Some("held"), _ => None },
             "earlierItemId": (case == "new").then_some("inv_slab_old"), "laterItemId": later,
-            "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless") },
+            "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless" | "unlisted") },
             "channels": { "managed": case == "managed", "knowsWithdrawn": true, "ownListing": case == "new" },
         }))
         .into_response(),
@@ -23489,6 +23489,11 @@ async fn a_correction_that_stopped_makes_its_draft_again() {
     let (status, headers, _) = pilot.send(post(path, "slab_lister", "intent=draft", false)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
     assert!(pilot.writes()[0].path.ends_with("/inv_slab_stopped/slab-correction/draft"));
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+draft+is+ready"), "{headers:?}");
+    // A card that had no listing gets no draft.
+    let (_, headers, _) =
+        pilot.send(post("/account/inventory/items/inv_slab_unlisted/correct", "slab_lister", "intent=draft", false)).await;
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+card+is+corrected"), "{headers:?}");
     let (status, _, html) =
         pilot.send(post("/account/inventory/items/inv_slab_photoless/correct", "slab_lister", "intent=draft", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
