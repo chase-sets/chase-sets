@@ -93,7 +93,11 @@ pub static CONTEXT: Context = Context {
             relayed(Method::GET, COUNT, Some(Asked::Header("authorization"))),
             relayed(Method::POST, LOOKUP, Some(Asked::NoHeader("cookie"))),
             relayed(Method::GET, COUNT, Some(Asked::NoHeader("cookie"))),
-            relayed(Method::POST, LOOKUP, Some(Asked::Larger(Most::fixed(staff::LARGEST)))),
+            relayed(
+                Method::POST,
+                LOOKUP,
+                Some(Asked::Larger(Most::fixed(staff::LARGEST))),
+            ),
         ],
         projections: chase_sets_channels_api::PROJECTIONS,
     },
