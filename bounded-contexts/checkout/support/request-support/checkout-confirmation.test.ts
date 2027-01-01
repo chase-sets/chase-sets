@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
@@ -226,6 +226,33 @@ describe("checkout confirmation request support", () => {
     );
     expect(attemptIds).toHaveLength(2);
     expect(new Set(attemptIds).size).toBe(1);
+  });
+
+  it("looks a release up after a 500, and calls a hold released only when Inventory says so", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const reservation = checkoutHold();
+    const session = checkoutSessionForReservationTests({ checkout_reservations: [reservation] });
+    const release = () => releaseCheckoutInventoryReservations(new Request("https://checkout.test"), session);
+    const answers = (status: number) =>
+      mockReleaseCheckoutReservation.mockRejectedValue(
+        Object.assign(new Error(`API error ${status}`), { status, body: { error: { code: "said" } } }),
+      );
+
+    answers(500);
+    mockReadAttempt.mockResolvedValueOnce({
+      family: "hold-release",
+      result: { ...reservation, status: "released" },
+    });
+    await expect(release()).resolves.toMatchObject([{ holdId: reservation.holdId, status: "released" }]);
+
+    mockReadAttempt.mockResolvedValueOnce(null);
+    await expect(release()).rejects.toThrow("Try again in a moment.");
+    expect(mockReadAttempt).toHaveBeenCalledTimes(2);
+
+    answers(409);
+    await expect(release()).rejects.toMatchObject({ status: 409 });
+    expect(mockReadAttempt).toHaveBeenCalledTimes(2);
   });
 
   afterEach(() => {

@@ -148,7 +148,7 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 14] = [
+const NO_DATABASE: [&str; 15] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -157,6 +157,7 @@ const NO_DATABASE: [&str; 14] = [
     CATALOG_PROVIDERS,
     chase_sets_channels_api::connector::NAME,
     chase_sets_ebay_deletion_api::NAME,
+    chase_sets_ebay_seller_api::NAME,
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
@@ -572,6 +573,8 @@ impl Config {
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         chase_sets_ebay_deletion_api::Settings::read(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        chase_sets_ebay_seller_api::Settings::read(|name| settings.get(name).map(String::as_str))
+            .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         Most::read(|name| settings.get(name).map(String::as_str))
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
@@ -604,6 +607,7 @@ impl Config {
                     ))?
             }
         };
+        ownership.has_room(room);
         Ok(Self {
             upstream,
             ownership,
@@ -1127,6 +1131,7 @@ mod tests {
                 (CATALOG_PROVIDERS, "catalog"),
                 (chase_sets_channels_api::connector::NAME, "channels"),
                 (chase_sets_ebay_deletion_api::NAME, "channels"),
+                (chase_sets_ebay_seller_api::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
                 (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),
