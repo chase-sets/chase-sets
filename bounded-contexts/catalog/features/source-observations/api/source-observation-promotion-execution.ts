@@ -130,6 +130,7 @@ export async function createCatalogDraftFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
   const picture = pictureToPlan(input, "create", await preparePromotionPicture(input));
   const setReferenceId =
@@ -223,6 +224,7 @@ export async function refreshCatalogItemFromObservation(input: {
       profile: input.providerProfile,
       mapping: input.catalogMapping,
       normalized: input.normalized,
+      chosenReferenceRecordId: targetReferenceRecordId,
     });
   const { targetSession } = input;
   const picture: PicturePlanned =
@@ -484,11 +486,7 @@ async function executeCatalogItemPromotionCommandPlan(input: {
   }
 
   if (!input.targetSession) throw new Error("promotion-target-exclusion-required");
-  await executeCatalogItemPromotionCommands({
-    targetSession: input.targetSession,
-    plan: input.plan.plan,
-    context: input.context,
-  });
+  await input.targetSession.applyPlan(input.plan.plan, input.context);
 
   if (input.plan.plan.productContents) {
     if (!input.productContents) {
@@ -507,13 +505,12 @@ async function executeCatalogItemPromotionCommandPlan(input: {
 }
 
 /**
- * Every promotion writer's item-command boundary. The bound session folds the
- * complete target stream and its recorded executions, so a resumed plan in any
- * mode runs only the commands its exact suffix has not committed. Those commit
- * together under one check of every guarded stream, so an interruption leaves
- * all of them or none. Earlier releases committed each command on its own; a
- * plan they left half-applied resumes the same way. Unrelated or partial
- * suffixes refuse inside `preparePlan`.
+ * Resumes a candidate's plan that an earlier release stored before it wrote the
+ * Item. The bound session folds the complete target stream and its recorded
+ * executions, so only the commands its exact suffix has not committed run. Those
+ * commit together under one check of every guarded stream, so an interruption
+ * leaves all of them or none. Unrelated or partial suffixes refuse inside
+ * `preparePlan`. A new plan is bound and applied at once by `applyPlan`.
  */
 export async function executeCatalogItemPromotionCommands(input: {
   targetSession: PromotionTargetSession;

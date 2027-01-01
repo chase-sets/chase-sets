@@ -65,6 +65,7 @@ import {
   requireSourceObservationMappingContract,
 } from "./source-observation-promotion-execution";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
+import { stepwisePromotionSession } from "../tests/stepwise-promotion-session";
 import { tcgdexPokemonCardSourceObservationMappingContract } from "./tcgdex-executable-mapping-contract";
 
 export const AT = "2026-10-11T00:00:00.000Z";
@@ -289,7 +290,7 @@ export async function made(
         async acquire(request: Parameters<typeof exclusion.acquire>[0]) {
           const session = await exclusion.acquire(request);
           if (held) throw lost();
-          return {
+          const stopping = {
             ...session,
             preparePlan: (made: PromotionTargetPlan) => session.preparePlan(plan ?? made),
             async applyCommands(...[made, context]: Parameters<typeof session.applyCommands>) {
@@ -301,6 +302,7 @@ export async function made(
               throw lost();
             },
           };
+          return stepwisePromotionSession(stopping, eventStore);
         },
       },
     } as unknown as CatalogRuntimeDeps;
