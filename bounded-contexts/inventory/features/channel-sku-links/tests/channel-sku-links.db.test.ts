@@ -531,7 +531,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       await stock({ [retry]: 1 });
       const due = (await stored()).find((row) => row.sku_id === retry)!;
       expect(due).toMatchObject({ attempts: 3, revision: "1" });
-      expect(due.next_attempt_at).toEqual(new Date("1926-12-14T12:08:00.000Z");
+      expect(due.next_attempt_at).toEqual(new Date("1926-12-14T12:08:00.000Z"));
       expect((await readInTurn())[0]).toBe(retry);
     });
 
