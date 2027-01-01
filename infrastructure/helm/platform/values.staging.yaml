@@ -675,6 +675,8 @@ components:
         value: ""
       - name: "CHASE_SETS_IMPLEMENTATION_SHA"
         value: ""
+      - name: "CHASE_SETS_PUBLIC_ORIGIN"
+        value: ""
       - name: "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON"
         value: ""
       - name: "BOOTSTRAP_DATABASE_URL_SETTLEMENT"

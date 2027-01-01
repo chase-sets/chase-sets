@@ -753,6 +753,9 @@ export function categoryHostEnvironment(
       env[sharedGroupWakesVariable(name)] = commitWakes(NATIVE_SHARED_GROUPS[name].targetContextName) ? "on" : "off";
     }
   }
+  // The public site waitlist emails link to, as the group here reads it too.
+  const publicOrigin = inherited.CHASE_SETS_PUBLIC_ORIGIN;
+  if (groups.includes("waitlist-email") && publicOrigin !== undefined) env.CHASE_SETS_PUBLIC_ORIGIN = publicOrigin;
   scheduledJobs(jobs);
   for (const { name, intervalMs, recipients, from, socket: path } of jobs) {
     if (!commitWakes) refused();

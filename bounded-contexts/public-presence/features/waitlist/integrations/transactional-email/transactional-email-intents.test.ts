@@ -1,14 +1,69 @@
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it } from "vitest";
 import {
+  isCommercialWaitlistTemplate,
   mapFoundersWindowOpenedToAdmissionEmail,
+  mapWaitlistAdmissionToTransactionalEmail,
   mapWaitlistNurtureEmail,
   mapWaitlistSignupRecordedToNurtureEmails,
 } from "./transactional-email-intents";
 
+const footer = {
+  publicOrigin: "https://public.example.test",
+  linkKey: "ab".repeat(32),
+  postalAddress: "1 Example Street, Testville",
+};
+
 describe("waitlist nurture email intents", () => {
+  it("gives every email a way to stop them that does not name its reader, and our postal address", () => {
+    const input = { ...footer, email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
+    const messages = [
+      ...mapWaitlistSignupRecordedToNurtureEmails({ ...input, recordedAt: "2026-07-12T12:00:00.000Z" }).map(
+        ({ message }) => message,
+      ),
+      mapWaitlistAdmissionToTransactionalEmail({ ...input, waveNumber: 1 }),
+      mapFoundersWindowOpenedToAdmissionEmail({
+        ...input,
+        accountId: "acc_collector" as AccountId,
+        betaAccessStartedAt: "2026-07-31T12:00:00.000Z",
+        foundersWindowEndsAt: "2026-09-29T12:00:00.000Z",
+        missingCohortFields: [],
+      }),
+    ];
+    expect(messages).toHaveLength(6);
+    for (const { templateId, templateData } of messages) {
+      expect(templateData.unsubscribeLink).toBe(`https://public.example.test/unsubscribe?key=${footer.linkKey}`);
+      expect(templateData.postalAddress).toBe(footer.postalAddress);
+      expect(isCommercialWaitlistTemplate(templateId)).toBe(true);
+    }
+    expect(isCommercialWaitlistTemplate("order_confirmed")).toBe(false);
+  });
+
+  it("links to the public site it is given and to no other", () => {
+    const input = { ...footer, email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
+    for (const { message } of mapWaitlistSignupRecordedToNurtureEmails({
+      ...input,
+      recordedAt: "2026-07-12T12:00:00.000Z",
+    })) {
+      expect(JSON.stringify(message)).not.toContain("https://chasesets.com");
+      expect(message.templateData.referralLink).toMatch(/^https:\/\/public\.example\.test\/\?ref=wls_collector&/);
+    }
+  });
+
+  it("links the beta invitation to the page that creates the account", () => {
+    const message = mapWaitlistAdmissionToTransactionalEmail({
+      ...footer,
+      email: "collector@example.com",
+      signupId: "wls_collector",
+      waveNumber: 2,
+      correlationId: "req_123",
+    });
+    expect(message.templateData.detailsLink).toBe("https://marketplace.chasesets.com/register");
+  });
+
   it.each(["welcome", "wave-approaching"] as const)("keeps the %s email free of launch dates", (step) => {
     const message = mapWaitlistNurtureEmail(step, {
+      ...footer,
       email: "collector@example.com",
       signupId: "wls_collector",
       correlationId: "req_123",
@@ -24,6 +79,7 @@ describe("waitlist nurture email intents", () => {
     "keeps the %s email free of open-signup and Founders benefit promises",
     (step) => {
       const message = mapWaitlistNurtureEmail(step, {
+        ...footer,
         email: "collector@example.com",
         signupId: "wls_collector",
         correlationId: "req_123",
@@ -36,7 +92,7 @@ describe("waitlist nurture email intents", () => {
   );
 
   it("describes the Founders offer as a draft before admission", () => {
-    const input = { email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
+    const input = { ...footer, email: "collector@example.com", signupId: "wls_collector", correlationId: "req_123" };
     const welcome = mapWaitlistNurtureEmail("welcome", input);
     const feeLock = mapWaitlistNurtureEmail("fee-lock", input);
 
@@ -47,6 +103,7 @@ describe("waitlist nurture email intents", () => {
 
   it("schedules the four signup-age touches from the recorded fact", () => {
     const deliveries = mapWaitlistSignupRecordedToNurtureEmails({
+      ...footer,
       email: "collector@example.com",
       signupId: "wls_collector",
       recordedAt: "2026-07-12T12:00:00.000Z",
@@ -78,6 +135,7 @@ describe("waitlist nurture email intents", () => {
 
   it("keeps unshipped demo and market-data claims truth-gated", () => {
     const deliveries = mapWaitlistSignupRecordedToNurtureEmails({
+      ...footer,
       email: "collector@example.com",
       signupId: "wls_collector",
       recordedAt: "2026-07-12T12:00:00.000Z",
@@ -93,6 +151,7 @@ describe("waitlist nurture email intents", () => {
 
   it("uses missing cohort fields as the admission email's one ask", () => {
     const message = mapFoundersWindowOpenedToAdmissionEmail({
+      ...footer,
       email: "seller@example.com",
       signupId: "wls_seller",
       accountId: "acc_seller" as AccountId,
@@ -116,6 +175,7 @@ describe("waitlist nurture email intents", () => {
 
   it("links a complete admission profile to the real first-listing route", () => {
     const message = mapFoundersWindowOpenedToAdmissionEmail({
+      ...footer,
       email: "collector@example.com",
       signupId: "wls_collector",
       accountId: "acc_collector" as AccountId,

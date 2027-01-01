@@ -34,7 +34,8 @@ export type SesEmailGatewayOptions = Readonly<{
   sourceArn?: string | null;
   maxAttempts?: number;
   templateRenderer: TransactionalEmailTemplateRenderer;
-  sendRequest: (input: SesSendEmailRequest) => Promise<SesSendEmailResponse>;
+  /** With `once` the request may reach SES at most one time, whatever becomes of it. */
+  sendRequest: (input: SesSendEmailRequest, options?: Readonly<{ once?: boolean }>) => Promise<SesSendEmailResponse>;
   onAttempt?: (event: { messageType: string; attempt: number; correlationId: string }) => void;
   onResult?: (event: { messageType: string; success: boolean; error?: string | null }) => void;
   now?: () => Date;
@@ -155,10 +156,19 @@ function sleep(ms: number) {
 }
 
 export function createSesSendRequest(options: SesSendRequestOptions) {
-  const client = options.client ?? new SESv2Client({ ...options.clientConfig, region: options.region });
+  const clientFor = (own: SESv2ClientConfig) =>
+    options.client ?? new SESv2Client({ ...options.clientConfig, ...own, region: options.region });
+  const client = clientFor({});
+  // The client tries a failed request again by itself, and only a client of its own can be told not to.
+  const singleAttemptClient = clientFor({ maxAttempts: 1 });
 
-  return async (input: SesSendEmailRequest): Promise<SesSendEmailResponse> => {
-    const response = await client.send(new SendEmailCommand(toAwsSendEmailCommandInput(input)));
+  return async (
+    input: SesSendEmailRequest,
+    { once = false }: Readonly<{ once?: boolean }> = {},
+  ): Promise<SesSendEmailResponse> => {
+    const response = await (once ? singleAttemptClient : client).send(
+      new SendEmailCommand(toAwsSendEmailCommandInput(input)),
+    );
     if (!response.MessageId) {
       throw new Error("SES did not return a message id.");
     }
@@ -491,6 +501,13 @@ export function createSesTransactionalEmailGateway(options: SesEmailGatewayOptio
               { Name: "X-ChaseSets-Template-Version", Value: String(message.templateVersion) },
               { Name: "X-ChaseSets-Idempotency-Key", Value: message.idempotencyKey },
               { Name: "X-ChaseSets-Correlation-Id", Value: message.correlationId },
+              // One-click unsubscribe (RFC 8058).
+              ...(rendered.unsubscribeUrl
+                ? [
+                    { Name: "List-Unsubscribe", Value: `<${rendered.unsubscribeUrl}>` },
+                    { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+                  ]
+                : []),
             ],
           },
         },
@@ -503,13 +520,17 @@ export function createSesTransactionalEmailGateway(options: SesEmailGatewayOptio
         ...(sourceArn ? { FromEmailAddressIdentityArn: sourceArn } : {}),
       };
 
+      // Its reader can stop commercial email at any time, and whether they did is asked only before this call. So
+      // it gets one request, and the outbox asks again before the next.
+      const once = rendered.unsubscribeUrl !== undefined;
+      const attempts = once ? 1 : maxAttempts;
       let attempt = 0;
       let lastError: ProviderAdapterError | null = null;
-      while (attempt < maxAttempts) {
+      while (attempt < attempts) {
         attempt += 1;
         options.onAttempt?.({ messageType: message.messageType, attempt, correlationId: message.correlationId });
         try {
-          const response = await options.sendRequest(input);
+          const response = await (once ? options.sendRequest(input, { once }) : options.sendRequest(input));
           options.onResult?.({ messageType: message.messageType, success: true });
           return {
             providerName: "amazon-ses",
@@ -520,7 +541,7 @@ export function createSesTransactionalEmailGateway(options: SesEmailGatewayOptio
         } catch (error) {
           lastError = mapError(error);
           options.onResult?.({ messageType: message.messageType, success: false, error: lastError.message });
-          if (attempt >= maxAttempts) throw lastError;
+          if (attempt >= attempts) throw lastError;
           await sleep(attempt * 25);
         }
       }
