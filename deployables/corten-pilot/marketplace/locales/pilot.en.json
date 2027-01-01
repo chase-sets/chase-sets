@@ -502,7 +502,7 @@
   "ebay_move": {
     "nothing": "Nothing was moved.",
     "none": "Nothing was moved. Choose at least one listing.",
-    "too_many": "Nothing was moved. You chose {count} listings, and only 25 can move at a time. Clear some and try again.",
+    "over_limit": "Nothing was moved. You chose {count} listings, and only 25 can move at a time. Clear some and try again.",
     "wait_seller": "You’ve used your eBay checks for now, and a move takes one. You can move listings after {time}.",
     "wait_all": "Chase Sets has reached the number of requests it can make to eBay for now. You can move listings after {time}."
   },

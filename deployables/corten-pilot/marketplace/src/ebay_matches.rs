@@ -242,7 +242,7 @@ async fn render(
         let problem = match choices.len() {
             _ if !moving => None,
             0 => Some(p.ebay_move_none().to_owned()),
-            count if count > MOST_MOVED => Some(p.ebay_move_too_many(count).to_string()),
+            count if count > MOST_MOVED => Some(p.ebay_move_over_limit(count).to_string()),
             _ if form.confirm_move != "yes" => Some(t.ebay_matches_legacy_unconfirmed().to_owned()),
             _ => None,
         };
