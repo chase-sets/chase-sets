@@ -136,7 +136,8 @@ anything is stored.
    both keep them in the same rows.
 7. All that an end does is one transaction, with the limits and the lock of the names of sets. Where it fails the answer
    is 503 `custody-unavailable`, or `source-observations-unavailable` where what is stored does not fit together or the
-   links were not written, and the extension may send it again. The parts' products are dropped once the request is closed; their digests stay.
+   links were not written, and the extension may send it again. The parts' products are dropped once the request is
+   closed; their digests stay.
 8. Which characters are not shown, and which are letters in a card's name, is as the Unicode tables this host is built
    with say. Node has its own, so of a character that is new in one of them the two may think differently.
 

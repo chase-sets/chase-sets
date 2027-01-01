@@ -412,6 +412,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
+    "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
     "PUT /api/catalog/blueprints/{id}",
     "PUT /api/catalog/blueprints/{id}/dimensions",
