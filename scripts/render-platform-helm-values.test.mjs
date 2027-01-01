@@ -905,7 +905,7 @@ describe("render platform Helm values", () => {
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,label-postage,order-dispatch",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -941,18 +941,14 @@ describe("render platform Helm values", () => {
       "magic-link-email",
       "cancel-refund",
       "support-refund",
-      "hold-release",
       "payment-source",
-      "funding-source",
       "coverage-reserve",
       "coverage-recover",
       "desired-state",
       "order-reserve",
       "channel-sold",
-      "label-postage",
       "case-delivery",
       "notice-facts",
-      "order-dispatch",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1073,8 +1069,11 @@ describe("render platform Helm values", () => {
       "channels-drift-reconciliation",
       "job:inventory.import-batch-jobs.lane-1",
       "retention-sweeps",
+      "job:pricing.recommendation-jobs.lane-1",
+      "marketplace.unlisted-stock-work",
+      "channels-live-export-snapshots",
     ]);
-    expect(new Set(doksProductionNativeJobs).size).toBe(36);
+    expect(new Set(doksProductionNativeJobs).size).toBe(39);
     expect(doksStagingNativeJobs).toEqual([
       ...doksProductionNativeJobs,
       "auth.notification-dispatcher",
@@ -1087,10 +1086,7 @@ describe("render platform Helm values", () => {
       "platform-operations.notification-dispatcher",
       "public-presence.notification-dispatcher",
       "settlement.notification-dispatcher",
-      "job:pricing.recommendation-jobs.lane-1",
       "job:pricing.bulk-reprice-jobs.lane-1",
-      "marketplace.unlisted-stock-work",
-      "channels-live-export-snapshots",
       "channels-tcgplayer-orders",
       "inventory.checkout-hold-expiry",
       "catalog.product-measure-sweep",

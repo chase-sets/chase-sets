@@ -471,6 +471,12 @@ export const doksProductionNativeProjectionGroups = [
   "quantity-claims",
   // Pricing's own copy of the platform policies.
   "policy-pricing",
+  // The holds a support case ends, what added funds and the postage of labels do to a wallet, and what takes an order's
+  // units out of the seller's stock once its shipment has left.
+  "hold-release",
+  "funding-source",
+  "label-postage",
+  "order-dispatch",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -503,27 +509,22 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   // Sign-in emails.
   "magic-link-email",
-  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // Refunds, what payments do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
   "cancel-refund",
   "support-refund",
-  "hold-release",
   "payment-source",
-  "funding-source",
   "coverage-reserve",
   "coverage-recover",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
   // The stock an order asks for.
   "order-reserve",
-  // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
+  // The typed quantity a channel sale takes, and what became of the reports on feedback cases.
   "channel-sold",
-  "label-postage",
   "case-delivery",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
-  // What takes an order's units out of the seller's stock once its shipment has left.
-  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -568,10 +569,14 @@ export const doksProductionNativeJobs = [
   "channels-drift-reconciliation",
   "job:inventory.import-batch-jobs.lane-1",
   "retention-sweeps",
+  // What a seller is recommended, the listings made of stock that is not on sale yet, and sellers' Live exports.
+  // No recommendation job may be open when its lane moves: the other runtime starts it over.
+  "job:pricing.recommendation-jobs.lane-1",
+  "marketplace.unlisted-stock-work",
+  "channels-live-export-snapshots",
 ];
-// Staging also hands the host the dispatchers that send each context's email, the rest of the work that sellers and
-// operators start, sellers' Live exports, and five that finish what a request, a reader or a provider's message left
-// open.
+// Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
+// five that finish what a request, a reader or a provider's message left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -584,10 +589,7 @@ export const doksStagingNativeJobs = [
   "platform-operations.notification-dispatcher",
   "public-presence.notification-dispatcher",
   "settlement.notification-dispatcher",
-  "job:pricing.recommendation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
-  "marketplace.unlisted-stock-work",
-  "channels-live-export-snapshots",
   "channels-tcgplayer-orders",
   "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
