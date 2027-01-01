@@ -663,9 +663,20 @@ describeDb("applies a migration data step atomically", () => {
       ALTER TABLE event_subscription_applications DROP COLUMN lease_fencing_token;
       CREATE INDEX event_store_events_stream_idx ON event_store_events (stream_id, stream_version);
       CREATE INDEX event_store_events_global_idx ON event_store_events (global_position);
-      CREATE INDEX event_store_events_type_idx ON event_store_events (event_type)`);
+      CREATE INDEX event_store_events_type_idx ON event_store_events (event_type);
+      CREATE INDEX event_store_events_tenant_global_idx ON event_store_events (tenant_id, global_position);
+      CREATE INDEX event_store_events_tenant_type_global_idx
+        ON event_store_events (tenant_id, event_type, global_position);
+      CREATE INDEX event_store_events_context_category_type_global_idx
+        ON event_store_events (stream_context_name, stream_category, event_type, global_position);
+      CREATE INDEX event_store_events_context_category_global_idx
+        ON event_store_events (stream_context_name, stream_category, global_position)`);
     await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = ANY($1)`, [
-      ["20261228_event_store_table_upgrades", "20261228_event_store_redundant_indexes"],
+      [
+        "20261228_event_store_table_upgrades",
+        "20261228_event_store_redundant_indexes",
+        "20270101_event_store_unneeded_indexes",
+      ],
     ]);
 
     await bootstrap([], pool);
@@ -686,17 +697,15 @@ describeDb("applies a migration data step atomically", () => {
       "event_subscription_checkpoints.lease_owner_id",
     ]);
     const indexes = await pool.query<{ name: string }>(
-      "SELECT indexname AS name FROM pg_indexes WHERE tablename = 'event_store_events' AND indexname = ANY($1)",
-      [
-        [
-          "event_store_events_stream_idx",
-          "event_store_events_global_idx",
-          "event_store_events_type_idx",
-          "event_store_events_type_global_idx",
-        ],
-      ],
+      "SELECT indexname AS name FROM pg_indexes WHERE tablename = 'event_store_events' ORDER BY 1",
     );
-    expect(indexes.rows).toEqual([{ name: "event_store_events_type_global_idx" }]);
+    expect(indexes.rows.map((row) => row.name)).toEqual([
+      "event_store_events_event_id_key",
+      "event_store_events_pkey",
+      "event_store_events_stream_prefix_global_idx",
+      "event_store_events_stream_version_uk",
+      "event_store_events_type_global_idx",
+    ]);
     expect((await pool.query("SELECT event_id FROM event_store_events")).rows).toEqual([{ event_id: "evt_1" }]);
     expect(
       second.forwarded.filter((entry) => /ALTER (TABLE|SEQUENCE)|(CREATE|DROP) INDEX CONC/.test(entry.sql)),

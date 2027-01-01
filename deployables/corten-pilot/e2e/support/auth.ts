@@ -132,7 +132,8 @@ export async function signInThroughMarketplaceForm(
 export async function resolveRegistrationConsentSubmission(page: Page, origin: string) {
   const response = await page.request.get(`${origin}/api/auth/registration-consent`);
   expect(response.status(), "registration consent resolution should be readable anonymously").toBe(200);
-  return { resolution: await response.json(), affirmed: false };
+  const resolution = await response.json();
+  return { resolution, affirmed: resolution.requirements.length > 0 };
 }
 
 export async function registerSyntheticAccount(

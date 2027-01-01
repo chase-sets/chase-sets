@@ -21,6 +21,7 @@ import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { listCardVariants } from "./card-variant";
+import { createDiscoverySearchEmbeddingEnrichment } from "./embedding-enrichment";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
@@ -38,6 +39,7 @@ import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
 import { installDiscoverySuggestionReaderView } from "./suggestion-reader-view";
 import { suggestDiscoveryItems } from "./suggestions";
+import { searchEmbeddingWaitingSql } from "./waiting-embeddings";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -2102,6 +2104,89 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       { name: "discovery_search_items_dimension_list_key_idx", definition: "btree (dimension_list_key)" },
     ]);
     expect(await search()).toEqual(expected);
+  }, 120_000);
+
+  it("finds the items that wait for an embedding by index, also after a rebuild", async () => {
+    const MODEL = "voyage-4-lite";
+    const AT = "2026-12-31T00:00:00.000Z";
+    const put = async (id: string, status: string, model: string | null, at: string | null) => {
+      await filterPool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = $1", [id]);
+      await filterPool.query(
+        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, embedding_model, embedding_updated_at)
+         VALUES ($1, $1, $1, $2, $3, $4)`,
+        [id, status, model, at],
+      );
+    };
+    const isWaiting = async () => (await filterPool.query(searchEmbeddingWaitingSql, [MODEL])).rows.length > 0;
+    const enrichment = createDiscoverySearchEmbeddingEnrichment({
+      db: filterPool,
+      provider: {
+        model: MODEL,
+        dimensions: 1_024,
+        embed: () => Promise.reject(new Error("An estimate asks no provider.")),
+      },
+    });
+    const isSelected = async () => (await enrichment.estimateBackfillPage()).itemCount > 0;
+    const indexes = async () =>
+      (
+        await filterPool.query<{ name: string; definition: string }>(
+          `SELECT indexrelid::regclass::text AS name, substring(pg_get_indexdef(indexrelid) FROM ' USING (.*) WHERE ') AS definition
+           FROM pg_index
+           WHERE indrelid = 'discovery_search_items'::regclass AND indisvalid
+             AND pg_get_indexdef(indexrelid) ~ 'btree .embedding_'
+           ORDER BY 2`,
+        )
+      ).rows;
+    const both = ["btree (embedding_model)", "btree (embedding_updated_at)"];
+
+    await filterPool.query("DELETE FROM discovery_search_items");
+    expect([await isWaiting(), await isSelected()], "no items").toEqual([false, false]);
+    for (const id of ["done-1", "done-2"]) await put(id, "active", MODEL, AT);
+    for (const status of ["active", "draft"])
+      for (const model of [MODEL, "voyage-3", "voyage-5", null])
+        for (const at of [AT, null]) {
+          await put("item", status, model, at);
+          const expected = status === "active" && (model !== MODEL || at === null);
+          expect([await isWaiting(), await isSelected()], [status, model, at].join()).toEqual([expected, expected]);
+        }
+
+    // Of a few rows either index tells as cheaply what waits.
+    await filterPool.query(
+      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, embedding_model, embedding_updated_at)
+       SELECT 'done-' || n, 'done-' || n, 'done-' || n, 'active', $1, $2 FROM generate_series(3, 2000) n`,
+      [MODEL, AT],
+    );
+    await filterPool.query("ANALYZE discovery_search_items");
+    const plan = async () =>
+      withPgTransaction(filterPool, async (db) => {
+        await db.query("SET LOCAL enable_seqscan = off");
+        await db.query("SET LOCAL enable_bitmapscan = off");
+        const { rows } = await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${searchEmbeddingWaitingSql}`, [MODEL]);
+        return rows.map((row) => row["QUERY PLAN"]).join("\n");
+      });
+    const reads = (text: string, name: string) => text.split(`using ${name} on`).length - 1;
+    const built = await indexes();
+    expect(built.map(({ definition }) => definition)).toEqual(both);
+    const [byModel, byTime] = built.map(({ name }) => name);
+    expect([reads(await plan(), byModel!), reads(await plan(), byTime!)]).toEqual([3, 1]);
+
+    await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
+    const carried = await indexes();
+    expect(carried.map(({ definition }) => definition)).toEqual(both);
+
+    // As for the dimension list key: a table swapped in without one of them is refused, and repaired next time.
+    const migration = discoverySearchSchemaMigrations.find(
+      ({ migrationId }) => migrationId === "20261231_discovery_search_waiting_embedding_indexes",
+    )!;
+    for (const { name } of carried) {
+      await filterPool.query(`DROP INDEX ${name}`);
+      await expect(filterPool.query(migration.statements.at(-1)!)).rejects.toMatchObject({ code: "55P03" });
+    }
+    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      migration.migrationId,
+    ]);
+    await bootstrapContextDatabase(discoveryModule, filterPool);
+    expect((await indexes()).map(({ definition }) => definition)).toEqual(both);
   }, 120_000);
 });
 
