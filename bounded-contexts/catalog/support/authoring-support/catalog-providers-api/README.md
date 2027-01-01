@@ -209,9 +209,10 @@ it. Each becomes a Scope Record as
 [the route of one proposal](../catalog-api/README.md) makes one, one after the other. The rules are in
 `creation.rs` of that crate, and what is asked of TCGdex is in `sets.rs` here.
 
-1. TCGdex's list of sets says neither when a set came out nor what its code is. So `GET https://api.tcgdex.net/v2/...` is
-   asked about each proposed Pokemon set that it was seen as, before any is made. It needs no key and costs nothing. Five are
-   asked about at once, each for at most 8 seconds and 1 MiB, and none later than 10 seconds after the request.
+1. TCGdex's list of sets says neither when a set came out nor what its code is. So `GET https://api.tcgdex.net/v2/...`
+   is asked about each proposed Pokemon set that it was seen as, before any is made. It needs no key and costs
+   nothing. Five are asked about at once, each for at most 8 seconds and 1 MiB, and none later than 10 seconds after
+   the request.
 2. What the operator sent goes first, then what the proposal has, then what TCGdex says.
 3. A set of the Pokemon TCG Pocket app was never printed and is refused. So is one about which TCGdex gives no usable
    answer, or may not be asked by the rollout controls or for want of one version in force.
@@ -223,9 +224,10 @@ it. Each becomes a Scope Record as
    mapped it, it was matched by its date, its names differ, its set differs, or another set is called the same.
 6. While somebody else makes sets, the answer is 409 `scope_record_proposal_creation_busy`, if nothing was done yet.
 
-**What a provider lists, asked for now.** An operator has one provider asked which series and sets there are. The worker
-does the same on a schedule, and [its lane](../../../features/provider-scope-discovery/api/provider-scope-refresh-runner/README.md)
-has the rules: what is asked, what of it is kept and what is proposed.
+**What a provider lists, asked for now.** An operator has one provider asked which series and sets there are. The
+worker does the same on a schedule, and
+[its lane](../../../features/provider-scope-discovery/api/provider-scope-refresh-runner/README.md) has the rules: what is
+asked, what of it is kept and what is proposed.
 
 1. Lorcast, Scryfall, TCGdex and YGOPRODeck are asked here. They cost nothing and list their sets by themselves.
    LorcanaJSON, MTGJSON and YGOJSON have one file with all they know, for which this host has no room. They and every
@@ -249,9 +251,9 @@ These routes are handed over whole, and nothing is asked here, unless all of thi
 3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
 4. Every setting of the rollout controls means something.
 
-`NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of
-Scrydex. `NATIVE_CATALOG_PROVIDERS_BASE_URL` is the same for TCGdex and the other providers that cost nothing: what would be asked at `https://host/path` is asked at
-`<address>/host/path`. With any other address the routes are handed over.
+`NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
+`NATIVE_CATALOG_PROVIDERS_BASE_URL` is the same for TCGdex and the other providers that cost nothing: what would be
+asked at `https://host/path` is asked at `<address>/host/path`. With any other address the routes are handed over.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
 API has it. One that is missing is told as one that nobody set. `CHASE_SETS_TRUST_FORWARDED_HEADERS` has to be the same
