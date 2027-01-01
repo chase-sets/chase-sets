@@ -86,7 +86,6 @@ describe("where else a graded card is for sale", () => {
        ON CONFLICT (binding_id) DO UPDATE SET state=EXCLUDED.state,deadline_at=EXCLUDED.deadline_at`,
       [owner, connectionId, change.state ?? "complete", minutes],
     );
-    scan = { connectionId, legacy: change.legacy ?? "complete", heldItems: held };
     const streamId = "channels.ebay-listing-scan-ebs_shop";
     const store = createPostgresEventStore({ pool: f.db() });
     await store.appendToStream({
@@ -96,10 +95,14 @@ describe("where else a graded card is for sale", () => {
         tenantId: "tnt_shop" as never,
         audit: { performedByUserId: "usr_shop" as never, forAccountId: owner as never },
       },
-      events: [{ eventType: "channels.ebay-listing-scan.completed", payload: scan }],
+      events: [
+        {
+          eventType: "channels.ebay-listing-scan.completed",
+          payload: { connectionId, legacy: change.legacy ?? "complete", heldItems: [...held] },
+        },
+      ],
     });
   };
-  let scan: Record<string, unknown>;
 
   beforeEach(async () => {
     await query(`TRUNCATE channels_listing_publication_facts,channels_channel_listing_links,channel_outbound_lanes,channel_outbound_operations,
@@ -145,8 +148,9 @@ describe("where else a graded card is for sale", () => {
       query(
         `INSERT INTO channel_outbound_operations (operation_id,connection_id,channel_listing_id,listing_id,operation_kind,
            listing_revision,source_desired_state_sequence,payload,payload_digest,status,revision,next_attempt_at,source_event_id,
-           source_stream_id,source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at)
-         VALUES ('op_1',$1,'chl_' || $1,'lst_old',$2,1,1,'{}',repeat('a',64),$3,1,now(),'evt_1','s',1,1,repeat('b',64),now(),now())
+           source_stream_id,source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at,
+           attempt_id,claimant_kind,claim_owner_id,claimed_until)
+         VALUES ('op_1',$1,'chl_' || $1,'lst_old',$2,1,1,'{}',repeat('a',64),$3,1,now(),'evt_1','s',1,1,repeat('b',64),now(),now(),'att_1','inline','worker',now())
          ON CONFLICT (operation_id) DO UPDATE SET operation_kind=$2,status=$3`,
         [connectionId, kind, status],
       );
