@@ -5,11 +5,14 @@ use crate::{
     Refused,
     authored::{Command, Events, Kind, Written, events, paths},
     command::Event,
-    dates, must, order, sent,
+    dates,
+    first_records::{Begun, First},
+    must, order, sent,
     table::{Table, escaped},
     text,
 };
 use chase_sets_catalog_set_keys::claimed;
+use chase_sets_event_store::Stored;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -148,6 +151,62 @@ pub fn record_created(id: &str, body: &Value) -> Result<Event, Refused> {
 
 fn created<K: Kind>(id: &str, body: &Value) -> Result<Event, Refused> {
     Command::Create(id.to_owned(), K::sent(body)?).decide(None)
+}
+
+impl Begun for Written<ReferenceType> {
+    /// `reconcileReferenceType`: the attributes its records may have by now.
+    fn lacking(&self, first: &First, _: &[Stored]) -> Result<Option<Event>, Refused> {
+        let texts = |list: Option<&Value>| {
+            let list = list.and_then(Value::as_array).into_iter().flatten();
+            let texts = list.filter_map(Value::as_str).map(str::to_owned);
+            texts.collect::<Vec<_>>()
+        };
+        let mut keys = texts(self.said("attributeKeys"));
+        let count = keys.len();
+        for key in texts(Some(first.said("attributeKeys"))) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        if keys.len() == count {
+            return Ok(None);
+        }
+        let about = ReferenceType::sent(&json!({
+            "key": first.key,
+            "name": self.said("name"),
+            "description": self.said("description"),
+            "attributeKeys": keys,
+        }))?;
+        Command::Revise(about).decide(Some(self)).map(Some)
+    }
+}
+
+impl Begun for Written<ReferenceRecord> {
+    /// `reconcileExistingReferenceRecord`: the attributes it lacks, and those that still are as an earlier release
+    /// wrote them. Any other value stays.
+    fn lacking(&self, first: &First, _: &[Stored]) -> Result<Option<Event>, Refused> {
+        let kept = self.said("attributes").and_then(Value::as_object);
+        let mut kept = kept.cloned().unwrap_or_default();
+        let before = kept.clone();
+        for (name, value) in first.said("attributes").as_object().into_iter().flatten() {
+            let now = before.get(name);
+            if now.is_none() || now == first.superseded.get(name) {
+                kept.insert(name.clone(), value.clone());
+            }
+        }
+        if kept == before {
+            return Ok(None);
+        }
+        let about = ReferenceRecord::sent(&json!({
+            "typeKey": first.said("typeKey"),
+            "key": first.key,
+            "name": self.said("name"),
+            "description": self.said("description"),
+            "attributes": kept,
+            "relationships": self.said("relationships"),
+        }))?;
+        Command::Revise(about).decide(Some(self)).map(Some)
+    }
 }
 
 /// How one record relates to another.

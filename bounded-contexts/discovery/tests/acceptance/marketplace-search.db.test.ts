@@ -24,7 +24,6 @@ import {
   type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildDiscoveryApi } from "../../api";
 import {
@@ -36,10 +35,7 @@ import { createDiscoveryServices } from "../../support/runtime-support/services"
 import { buildDiscoveryMarketProjectionHandlers } from "../../support/market-support/projection";
 import { nativeHostReferenceRunner } from "../../features/search/tests/native-host-reference-test-support";
 import { module as discoveryModule } from "../..";
-import {
-  populateDiscoverySearchIdentityTerms,
-  verifyDiscoverySearchIdentityTerms,
-} from "../../support/runtime-support/search-identity-terms-population";
+import { verifyDiscoverySearchIdentityTerms } from "./search-identity-terms.test-support";
 import {
   searchDiscoveryItems,
   searchDiscoveryItemsByNaturalKey,
@@ -2054,45 +2050,16 @@ describe("marketplace search", () => {
       return result;
     };
     const before = await snapshot();
-    const controlPlane = {
-      ...createPostgresPlatformControlPlane(pools.discovery),
-      acquireLease: async (input: { leaseName: string; ownerId: string }) => ({
-        ...input,
-        fencingToken: "1",
-        expiresAt: "2099-01-01T00:00:00Z",
-      }),
-      renewLease: async () => true,
-      releaseLease: async () => undefined,
-    };
-    const input = {
-      pool: pools.discovery,
-      controlPlane,
-      ownerId: "synthetic-host",
-      environment: "local" as const,
-      writerSha: "a".repeat(40),
-      authorization: "hosted-synthetic-test",
-    };
     await expect(
-      populateDiscoverySearchIdentityTerms({
-        ...input,
-        rebuildOptions: {
-          onShadowReady: async () => {
-            throw new Error("interrupt before paired cutover");
-          },
+      rebuildSearchIndex({
+        onShadowReady: async () => {
+          throw new Error("interrupt before paired cutover");
         },
       }),
     ).rejects.toThrow("interrupt before paired cutover");
     expect(await snapshot()).toEqual(before);
-    await expect(
-      populateDiscoverySearchIdentityTerms({
-        ...input,
-        controlPlane: { ...controlPlane, renewLease: async () => false },
-      }),
-    ).rejects.toThrow("before population commit");
-    expect(await snapshot()).toEqual(before);
-    const receipt = await populateDiscoverySearchIdentityTerms(input);
-    expect(receipt.checkpointsAfter).toEqual(receipt.checkpointsBefore);
-    expect(receipt.verification.setEquality).toBe(true);
+    await rebuildSearchIndex();
+    const verification = await verifyDiscoverySearchIdentityTerms(pools.discovery);
     const terms = await pools.discovery.query(
       `SELECT catalog_item_id, term FROM discovery_search_item_identity_terms ORDER BY catalog_item_id, term`,
     );
@@ -2131,7 +2098,7 @@ describe("marketplace search", () => {
       WHERE indrelid = 'discovery_search_item_identity_terms'::regclass AND indisvalid`);
     expect(pairedIndexes.rows.map((row) => row.indexdef).join("\n")).toContain("USING gin (term gin_trgm_ops)");
     await rebuildSearchIndex();
-    expect(await verifyDiscoverySearchIdentityTerms(pools.discovery)).toEqual(receipt.verification);
+    expect(await verifyDiscoverySearchIdentityTerms(pools.discovery)).toEqual(verification);
   });
 
   it("a rejected stale refresh cannot restore withdrawn identity terms", async () => {

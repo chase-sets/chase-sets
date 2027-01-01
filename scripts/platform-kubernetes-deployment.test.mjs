@@ -2305,6 +2305,19 @@ describe("platform Kubernetes deployment", () => {
     expect(await told({ stdout: done("before") })).toEqual([done("before"), `${missing} after the bootstrap.`]);
     expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
     expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
+
+    const applied = "[native-schema-apply] done after 900 ms. New migrations: cards (a, b).";
+    expect(await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after")].join("\n") })).toEqual([
+      done("before"),
+      applied,
+      done("after"),
+    ]);
+    const stopped = "[native-schema-apply] problem: cards has no database address.";
+    expect(await told({ stdout: `${mark} off.\n${stopped}\n` })).toEqual([
+      `${mark} off.`,
+      stopped,
+      `${warning}1 problems. The first: ${stopped}`,
+    ]);
   });
 
   it("deploys with Helm and waits for every runtime deployment", async () => {

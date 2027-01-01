@@ -256,6 +256,7 @@ dependencies = [
  "chase-sets-object-storage",
  "chase-sets-payments-account-limits",
  "chase-sets-projection-runner",
+ "chase-sets-support-evidence-pictures",
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
@@ -542,11 +543,11 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2",
- "tokio",
 ]
 
 [[package]]
@@ -863,6 +864,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1018,6 +1027,17 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-pictures"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-object-storage",
+ "chase-sets-picture-maker",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
