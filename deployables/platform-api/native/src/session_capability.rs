@@ -10,7 +10,8 @@ use serde::Serialize;
 /// The argument that asks for this in place of the host.
 pub const COMMAND: &str = "report-session-generation-capability";
 /// `SESSION_GENERATION_CAPABILITY_VERSION`. It stands for what `chase_sets_auth_request_actor` refuses and for what
-/// `chase_sets_auth_api` stores a start against, so it is raised only after both follow. Their own`n/// `incumbent_tests.rs` hold the TypeScript of those checks and starts.
+/// `chase_sets_auth_api` stores a start against, so it is raised only after both follow. Their own
+/// `incumbent_tests.rs` hold the TypeScript of those checks and starts.
 const VERSION: u8 = 1;
 /// The database whose migrations are told.
 const AUTH: &str = "auth";
