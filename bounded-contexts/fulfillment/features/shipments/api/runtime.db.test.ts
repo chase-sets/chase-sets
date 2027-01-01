@@ -2220,6 +2220,12 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         warned.mockRestore();
         expect(JSON.stringify(rows)).not.toContain("Example Street");
 
+        // The request that failed holds its claim for a minute.
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET claim_expires_at = now() - interval '1 second' WHERE operation_id = $1`,
+          [rows[0]!.operation_id],
+        );
         expect(await reconcile(rows[0]!.operation_id)).toMatchObject({ outcome: "effect-applied" });
         expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "submitted" } });
       });
