@@ -788,15 +788,17 @@ describe("render platform Helm values", () => {
       "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS",
       "WORKER_WAKE_MAX_CONCURRENT_RUNNERS",
     ];
+    // The group that sends listing changes has one slot and no setting.
     const totalRunnerConcurrency = runnerGroupEnvNames.reduce((total, name) => {
       const value = envValue(name);
       expect(value, `${name} must be rendered explicitly for the worker`).toBeDefined();
       return total + Number(value);
-    }, 0);
+    }, 1);
     const poolMax = Number(envValue("DATABASE_POOL_MAX"));
 
-    expect(totalRunnerConcurrency).toBe(8);
-    expect(totalRunnerConcurrency).toBeLessThanOrEqual(poolMax);
+    expect(totalRunnerConcurrency).toBe(9);
+    // One more is spare for a second slot of the job group.
+    expect(poolMax).toBe(10);
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("2");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("1");
     expect(envValue("CHANNELS_OUTBOUND_OPERATION_LANE_COUNT")).toBe("1");
@@ -951,6 +953,8 @@ describe("render platform Helm values", () => {
       "channel-sold",
       "label-postage",
       "case-delivery",
+      "notice-facts",
+      "order-dispatch",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1091,8 +1095,12 @@ describe("render platform Helm values", () => {
       "job:inventory.import-batch-jobs.lane-1",
       "channels-live-export-snapshots",
       "retention-sweeps",
+      "inventory.checkout-hold-expiry",
+      "catalog.product-measure-sweep",
+      "auth.session-closure-recovery",
+      "fulfillment.carrier-event-retry",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(50);
+    expect(new Set(doksStagingNativeJobs).size).toBe(54);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1114,10 +1122,10 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers, the retention sweeps and the group `case-delivery` open Notifications' database, so handing
+    // Only the dispatchers, the retention sweeps and these two groups open Notifications' database, so handing
     // back any other job leaves the groups' host as it was.
     const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
-    const elsewhere = groups.filter((name) => name !== "case-delivery");
+    const elsewhere = groups.filter((name) => name !== "case-delivery" && name !== "notice-facts");
     expect(hostContexts(picker, elsewhere, others)).toEqual(hostContexts(picker, elsewhere));
     const added = hostContexts(picker, elsewhere, jobs).filter(
       (name) => !hostContexts(picker, elsewhere).includes(name),
@@ -1160,16 +1168,16 @@ describe("render platform Helm values", () => {
       "WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS",
       "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS",
       "WORKER_WAKE_MAX_CONCURRENT_RUNNERS",
-    ].reduce((total, name) => total + Number(envValue(name)), 0);
+    ].reduce((total, name) => total + Number(envValue(name)), 1);
 
     // #4762: the projection runner group is widened to 4 so the small starved
-    // projection groups drain alongside the 2 large discovery cascade groups,
-    // and DATABASE_POOL_MAX rises 9 -> 12 one-for-one with the +3 slots.
+    // projection groups drain alongside the 2 large discovery cascade groups.
+    // One connection of the pool is spare for a second slot of the job group.
     expect(envValue("WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS")).toBe("4");
-    expect(envValue("DATABASE_POOL_MAX")).toBe("12");
+    expect(envValue("DATABASE_POOL_MAX")).toBe("14");
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("3");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("2");
-    expect(totalRunnerConcurrency).toBe(12);
+    expect(totalRunnerConcurrency).toBe(13);
     expect(totalRunnerConcurrency).toBeLessThanOrEqual(Number(envValue("DATABASE_POOL_MAX")));
   });
 

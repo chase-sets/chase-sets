@@ -146,7 +146,8 @@ pub static CONTEXT: Context = Context {
             },
         ],
     },
-    reads: &["catalog"],
+    // Pricing's only for the waits, which look there for the events of a change that a valuation handles.
+    reads: &["catalog", "pricing"],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };

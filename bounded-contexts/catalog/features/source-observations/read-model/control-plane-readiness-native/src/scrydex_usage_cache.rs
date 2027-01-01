@@ -84,6 +84,7 @@ impl CreditState {
 }
 
 /// Only already-sanitized values from the provider owner are accepted.
+#[derive(Clone)]
 pub struct CheckedUsage {
     pub observed_at: String,
     pub credit_state: CreditState,
@@ -232,6 +233,22 @@ impl ScrydexUsageCache {
         if !self.abort(refresh) {
             return None;
         }
+        self.complete(refresh.key.0.attempted_at.clone(), result);
+        Some(self.snapshot())
+    }
+
+    /// An observation made beside this slot, as for one import plan. It is told
+    /// with the last checked one, and readers of the slot never see it.
+    pub fn beside(&self, attempted_at: String, result: CompletedUsage) -> ProviderUsageObservation {
+        let mut own = Self {
+            last_checked: self.last_checked.clone(),
+            ..Self::default()
+        };
+        own.complete(attempted_at, result);
+        own.snapshot()
+    }
+
+    fn complete(&mut self, attempted_at: String, result: CompletedUsage) {
         let status = match result {
             CompletedUsage::Checked(checked) => {
                 self.last_checked = Some(checked);
@@ -247,10 +264,9 @@ impl ScrydexUsageCache {
             },
         };
         self.latest = Some(Attempt {
-            attempted_at: refresh.key.0.attempted_at.clone(),
+            attempted_at,
             status,
         });
-        Some(self.snapshot())
     }
 
     /// A refused launch or admission error is not a completed provider attempt

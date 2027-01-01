@@ -39,6 +39,10 @@ export const catalogUnloggedProjectionExclusions = [
     reason: "FK-coupled to logged table catalog_items",
   },
   {
+    tableName: "catalog_item_product_measures",
+    reason: "FK-coupled to logged table catalog_items",
+  },
+  {
     tableName: "catalog_product_content_types",
     reason: "FK-coupled to logged table catalog_resolved_product_contents",
   },

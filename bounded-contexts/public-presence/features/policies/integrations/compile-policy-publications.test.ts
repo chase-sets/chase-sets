@@ -71,7 +71,7 @@ function withEditedArtifacts(policyKeys: readonly string[]): readonly PublicPoli
             description: `${entry.artifact.description} Content edit for the isolation control.`,
             sections: entry.artifact.sections.map((section) => ({
               ...section,
-              draftText: `${section.draftText} Operative content edit for the isolation control.`,
+              draftText: `${section.draftText}\n\nOperative content edit for the isolation control.`,
               reviewManifest: {
                 ...section.reviewManifest,
                 scopeNote: `${section.reviewManifest.scopeNote} Edited for the isolation control.`,
@@ -91,6 +91,18 @@ function preAgentTermsDraftBaselineRegistry(): readonly PublicPolicyRegistryEntr
         requiredSubjectIds: ["agent-connector-terms-scope"],
         artifact: {
           ...entry.artifact,
+          textFormat: undefined,
+          metadata: {
+            policyKey: "agent-connector-terms",
+            version: "v1",
+            locale: "en",
+            href: "/agent-terms",
+            publicationStatus: "counsel-review-required",
+            effectiveAt: null,
+            counselApprovalReference: null,
+            rolloutJurisdictionsOrProductLimits: [],
+            launchRequired: true,
+          },
           title: "Agent connector terms",
           description:
             "This versioned artifact registers the Chase Sets agent connector terms in the public policy corpus. Its subject taxonomy and operative language are not yet drafted, and nothing in it takes effect before qualified counsel approves the final language, launch scope, and external approval reference.",
@@ -281,13 +293,13 @@ describe("public policy corpus compiler", () => {
     expect(index?.content).toContain("publicPolicyPublicationRecords");
   });
 
-  it("payments-terms-v2-publication-record", async () => {
+  it("payments-terms-v3-publication-record", async () => {
     const modules = await renderPublicPolicyPublicationContracts();
     const paymentsTerms = modules.find((module) => module.relativePath === "payments-terms-publication.ts");
 
     expect(paymentsTerms?.content).toContain('policyKey: "payments-terms"');
-    expect(paymentsTerms?.content).toContain('version: "v2"');
-    expect(paymentsTerms?.content).toContain('publicationStatus: "counsel-review-required"');
+    expect(paymentsTerms?.content).toContain('version: "v3"');
+    expect(paymentsTerms?.content).toContain('publicationStatus: "approved-not-in-effect"');
     expect(paymentsTerms?.content).toContain("effectiveAt: null");
     expect(paymentsTerms?.content).toContain("counselApprovalReference: null");
     expect(paymentsTerms?.content).toContain("consentActivatable: false");
@@ -317,8 +329,8 @@ describe("public policy corpus compiler", () => {
     "isolates charge-authority %s edits to two fingerprints without metadata or Privacy inventory changes",
     async (surface) => {
       const subjects = new Map([
+        ["terms-of-service", "payments-and-limited-payments-agent"],
         ["payments-terms", "charge-timing-and-statement-descriptor"],
-        ["privacy-policy", "stripe-managed-processing"],
       ]);
       const digestBefore = computePrivacyCitedSourceDigest(repoRoot, privacyProductTruthBindings);
       const baseline = await renderPublicPolicyPublicationContracts();
@@ -332,7 +344,7 @@ describe("public policy corpus compiler", () => {
               : {
                   ...section,
                   ...(surface === "prose"
-                    ? { draftText: `${section.draftText} Synthetic content-only control.` }
+                    ? { draftText: `${section.draftText}\n\nSynthetic content-only control.` }
                     : {
                         reviewManifest: {
                           ...section.reviewManifest,
@@ -352,7 +364,7 @@ describe("public policy corpus compiler", () => {
           baseline.find(({ relativePath }) => relativePath === module.relativePath)?.content !== module.content,
       );
       expect(changed.map(({ relativePath }) => relativePath)).toEqual([
-        "privacy-policy-publication.ts",
+        "terms-of-service-publication.ts",
         "payments-terms-publication.ts",
       ]);
       for (const module of changed) {
@@ -464,7 +476,7 @@ describe("public policy corpus compiler", () => {
     );
 
     await expect(renderPublicPolicyPublicationContracts(smuggled)).rejects.toThrow(
-      /unexpected field 'sections\['privacy-notice-scope'\]\.reviewManifest\.internalNote'/,
+      /unexpected field 'sections\['data-categories-and-sources'\]\.reviewManifest\.internalNote'/,
     );
   });
 
@@ -621,18 +633,15 @@ describe("public policy corpus compiler", () => {
     // none of the legal name, mailing address or legal email, and for citing what a support resolution records
     // in place of the line that imports its type.
     // Re-derived for Terms v2: the text says what the product does, and the owner approved it.
+    // Re-derived for Terms v3: the rewritten text the owner approved, in numbered clauses.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:19b9b46a09fd01a0f1d7e1dae70a97dc4f0e4e520f603ca8fd5b120334c76d2b");
+    ).toBe("sha256:28b9b4d0fc1414c45eee4e47879860bb9e99ec0f362a9d309ed4b89c22fcdf8e");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
       expect(fingerprint(module.content), module.relativePath).not.toBe(fingerprint(before));
-      expect(module.content, module.relativePath).toContain(
-        module.relativePath === "terms-of-service-publication.ts"
-          ? 'publicationStatus: "approved-not-in-effect"'
-          : 'publicationStatus: "counsel-review-required"',
-      );
+      expect(module.content, module.relativePath).toContain('publicationStatus: "approved-not-in-effect"');
       expect(module.content, module.relativePath).toContain("effectiveAt: null");
       expect(module.content, module.relativePath).toContain("counselApprovalReference: null");
       expect(module.content, module.relativePath).toContain("consentActivatable: false");
@@ -702,7 +711,7 @@ describe("public policy corpus compiler", () => {
       {
         id: "C8",
         policyKey: "terms-of-service",
-        sectionId: "effective-date-notice-and-acceptance",
+        sectionId: "agreement-and-incorporated-policies",
         carrier: "productTruthRef",
         before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
         after: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:15-48",

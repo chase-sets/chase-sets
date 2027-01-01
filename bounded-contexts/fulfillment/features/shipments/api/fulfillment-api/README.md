@@ -95,6 +95,13 @@ reads it, and `carrier_events.rs` stores it and does what it says, by the rules 
 
 Every route of the TypeScript is here. A test fails when it gains another.
 
+`for_attention.rs` answers no route. It tells the [seller
+desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of Marketplace which
+shipments are not on their way, how many orders of other channels are ready for a label or wait for the
+seller first, and how many packages have a label and are not marked shipped. When an order has to be
+prepared before it can be counted, or without the carrier's account, it leaves the count to the
+TypeScript API.
+
 ## Who may read what
 
 1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`

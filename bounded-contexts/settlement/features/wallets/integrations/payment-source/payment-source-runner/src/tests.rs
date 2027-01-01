@@ -314,7 +314,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0xee76_4002_8fcd_28da,
+            0xe308_f82e_42d3_8764,
         ),
         (
             RISK_TS,
@@ -940,6 +940,40 @@ fn a_late_report_of_an_inquiry_does_not_end_its_dispute() {
     assert_eq!(told(at.clone(), json!(null)), Err(Stop::Data));
     assert_eq!(told(json!("Dec 1, 2026"), at.clone()), Err(Stop::Time));
     assert_eq!(told(at, json!(5)), Err(Stop::Time));
+}
+
+#[test]
+fn a_dispute_nothing_was_withdrawn_for_gives_back_what_was_taken() {
+    let told = |lifecycle: &str, withdrawn: Value, was: [Option<(i64, Value)>; 2]| {
+        let data = json!({
+            "disputeLifecycleState": lifecycle, "disputeMessage": "needs_response",
+            "fundsWithdrawn": withdrawn,
+        });
+        ended(data, Some(stored()), was)
+    };
+    let at = || json!(AT);
+    let before = json!("2026-11-30T23:59:59Z");
+    let after = json!("9999-12-31T00:00:00.000Z");
+    for lifecycle in ["created", "open", "lost", "won"] {
+        let nothing = |was| told(lifecycle, json!(false), was);
+        assert_eq!(nothing([None, None]), Ok(vec![]), "{lifecycle}");
+        let both = nothing([Some((700, before.clone())), Some((301, at()))]);
+        assert_eq!(both, Ok(taken([700, 301], true)), "{lifecycle}");
+        // One from after this report stays.
+        let later = nothing([Some((700, after.clone())), Some((301, at()))]);
+        let second = taken([0, 301], true)[2..].to_vec();
+        assert_eq!(later, Ok(second), "{lifecycle}");
+    }
+    // Only the word that nothing was withdrawn says so.
+    for unsaid in [json!(null), json!(true), json!("false"), json!(0)] {
+        let debited = told("open", unsaid.clone(), [None, None]);
+        assert_eq!(debited, Ok(taken([620, 300], false)), "{unsaid}");
+    }
+    // How the dispute stands is not read then, but its kind is.
+    let odd = json!({ "fundsWithdrawn": false, "disputeStatus": 5 });
+    assert_eq!(disputed(odd, Some(stored())), Ok(vec![]));
+    let unread = json!({ "fundsWithdrawn": false, "disputeMessage": 5 });
+    assert_eq!(disputed(unread, Some(stored())), Err(Stop::Poison));
 }
 
 #[test]
