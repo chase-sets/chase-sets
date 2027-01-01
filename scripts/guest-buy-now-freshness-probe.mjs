@@ -52,8 +52,6 @@ const DEFAULT_GUEST_EMAIL = "guest-buy-now-probe@chasesets.test";
 const DEFAULT_SEARCH_QUERY = "charizard";
 const MAX_ATTEMPT_LIMIT = 10;
 const MAX_FIXTURE_CANDIDATES = 20;
-// Checkout's answers for a listing that cannot be bought now: none is ready, or the request no longer fits it.
-const LISTING_REFUSED_STATUSES = new Set([200, 400, 409, 422]);
 export const NO_BUYABLE_ITEM_FAILURE_REASON = "no-buyable-item";
 const READY_POLL_INTERVAL_MS = 250;
 const SLO_MODES = ["warn", "gate"];
@@ -1768,7 +1766,10 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
   }
 
   const body = await response.json();
-  const candidates = (Array.isArray(body?.items) ? body.items : []).filter((candidate) => {
+  if (!Array.isArray(body?.items)) {
+    throw new Error("Guest Buy Now probe fixture search answered without a list of items.");
+  }
+  const candidates = body.items.filter((candidate) => {
     const summary = candidate?.market_summary;
     return (
       normalizeString(candidate?.slug) &&
@@ -1787,7 +1788,13 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
       continue;
     }
 
-    buyNowCandidates.push(...buyNowCandidatesFromDetail(candidate.slug, await detailResponse.json()));
+    const detail = await detailResponse.json();
+    if (!Array.isArray(detail?.market_listings)) {
+      unanswered.push("item detail without a list of listings");
+      continue;
+    }
+
+    buyNowCandidates.push(...buyNowCandidatesFromDetail(candidate.slug, detail));
     if (buyNowCandidates.length >= MAX_FIXTURE_CANDIDATES) {
       break;
     }
@@ -1800,8 +1807,8 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
       const preview = await previewFixtureCheckout(baseUrl, candidate, fetchImpl);
       if (preview.ready) {
         checkoutReadyCandidates.push(candidate);
-      } else if (!LISTING_REFUSED_STATUSES.has(preview.status)) {
-        unanswered.push(`checkout preview HTTP ${preview.status}`);
+      } else if (preview.failure) {
+        unanswered.push(`checkout preview ${preview.failure}`);
       }
     }
     if (checkoutReadyCandidates.length > 0) {
@@ -1822,7 +1829,7 @@ export async function resolveGuestBuyNowItemCandidates(options, fetchImpl = fetc
 }
 
 function buyNowCandidatesFromDetail(slug, detail) {
-  return (Array.isArray(detail?.market_listings) ? detail.market_listings : [])
+  return detail.market_listings
     .filter(
       (candidate) =>
         normalizeString(candidate?.listing_id) &&
@@ -1886,11 +1893,14 @@ async function previewFixtureCheckout(baseUrl, candidate, fetchImpl) {
     body: JSON.stringify(candidate.previewRequest),
   });
   if (!response.ok) {
-    return { ready: false, status: response.status };
+    return { ready: false, failure: `HTTP ${response.status}` };
   }
 
+  // A line that cannot be supplied is left out of this list. Every refusal is about the request itself.
   const body = await response.json();
-  return { ready: Array.isArray(body?.readyLineKeys) && body.readyLineKeys.length > 0, status: response.status };
+  return Array.isArray(body?.readyLineKeys)
+    ? { ready: body.readyLineKeys.length > 0 }
+    : { ready: false, failure: "without a list of ready lines" };
 }
 
 function detectWaitMode(text) {

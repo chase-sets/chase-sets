@@ -1667,7 +1667,6 @@ describe("guest Buy Now freshness probe", () => {
         "checkout finds no line ready",
         { detail: answer(200, { market_listings: [listing] }), preview: answer(200, { readyLineKeys: [] }) },
       ],
-      ["checkout refuses the listing", { detail: answer(200, { market_listings: [listing] }), preview: answer(409) }],
     ])("gives the missing item as the reason when %s", async (_case, answers) => {
       const error = await discover(answers);
 
@@ -1678,14 +1677,30 @@ describe("guest Buy Now freshness probe", () => {
     });
 
     it.each([
-      ["the search", { search: answer(500) }, "fixture search failed with HTTP 500"],
-      ["the item's page", { detail: answer(404) }, "1 request(s) failed (first: item detail HTTP 404)"],
+      ["a failed search", { search: answer(500) }, "fixture search failed with HTTP 500"],
+      ["a failed item page", { detail: answer(404) }, "1 request(s) failed (first: item detail HTTP 404)"],
       [
-        "checkout",
+        "a failed checkout",
         { detail: answer(200, { market_listings: [listing] }), preview: answer(503) },
         "1 request(s) failed (first: checkout preview HTTP 503)",
       ],
-    ])("does not blame the item when %s fails", async (_case, answers, message) => {
+      ...[400, 409, 422].map((status) => [
+        `checkout's refusal of the request with ${status}`,
+        { detail: answer(200, { market_listings: [listing] }), preview: answer(status) },
+        `1 request(s) failed (first: checkout preview HTTP ${status})`,
+      ]),
+      ["a search without its list", { search: answer(200) }, "fixture search answered without a list of items"],
+      [
+        "an item's page without its listings",
+        { detail: answer(200) },
+        "1 request(s) failed (first: item detail without a list of listings)",
+      ],
+      [
+        "a preview without its ready lines",
+        { detail: answer(200, { market_listings: [listing] }), preview: answer(200) },
+        "1 request(s) failed (first: checkout preview without a list of ready lines)",
+      ],
+    ])("does not blame the item for %s", async (_case, answers, message) => {
       const error = await discover(answers);
 
       expect(error.reason).toBeUndefined();
