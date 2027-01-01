@@ -264,7 +264,7 @@ fn the_rules_are_the_incumbent_text() {
             "function requireCreatedInventoryItem(",
             0xa81a_394f_eb4d_e990,
         ),
-        (history, "", "", 0x1460_1711_10f4_9dc6),
+        (history, "", "", 0x522e_f506_ca6b_1f0c),
         (
             snapshot,
             "export async function loadAuthoritativeInventoryStockSnapshot(",

@@ -258,7 +258,7 @@ export async function loadInventoryStockHolds(input: {
     // removed from the complete history subsequently folded for each stream.
     // Each part has partial indexes of its own (read-model/schema.ts of holds).
     // Only the last one looks at the Holds of other items, and it compares
-    // two indexes without reading their events.
+    // two small indexes. It looks at an event only until the table is vacuumed.
     const result = await input.db.query<HoldStreamRow>(
       `WITH candidates AS (
          SELECT stream_id FROM event_store_events

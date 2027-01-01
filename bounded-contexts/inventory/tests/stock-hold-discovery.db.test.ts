@@ -178,7 +178,7 @@ describeDb("finding the Holds of an item", () => {
     expect(sizes.size).toBeGreaterThan(5);
   });
 
-  it("reads no event of the Holds of other items", async () => {
+  it("leaves the Holds of other items to the indexes", async () => {
     await pool.query(
       `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
        SELECT 'inventory.hold-hld_' || n, 2, now() FROM generate_series(1, 5000) AS n`,

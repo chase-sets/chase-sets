@@ -112,7 +112,8 @@ export const inventoryHoldStockHistorySchemaMigrations: readonly BcSchemaMigrati
 
 /**
  * Stock Hold discovery also looks for streams without any placement, because nobody can say whose stock they hold. It
- * compares these two indexes for that and reads no event. An event is in one of them only.
+ * compares these two indexes for that, and looks at an event in the table only until it is vacuumed. An event is in one
+ * of the two only.
  */
 export const inventoryHoldWithoutPlacementSchemaMigrations: readonly BcSchemaMigration[] = [
   {
