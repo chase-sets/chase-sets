@@ -87,8 +87,8 @@ export async function setsOfYugioh(bench: Bench) {
   const rest = [
     card(45, null),
     card(46, [print("046")], { card_images: [picture(46), picture(460)] }),
-    card(47, [print("047")], { card_images: [picture(47), picture(47)] }),
-    card(48, [print("048")], { card_images: [picture(48), { id: 9 }] }),
+    card(47, [print("006")], { name: "Dark Magician", card_images: [picture(47), picture(47)] }),
+    card(48, [print("006")], { name: "Dark Magician", card_images: [picture(48), { id: 9 }] }),
     card(49, [print("049")], {
       card_images: null,
       card_prices: null,

@@ -8,7 +8,7 @@
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
 use crate::text::{
     channels_msg::EbayMatchesProgress,
-    pilot::{EbayPhotosPhoto, EbayPhotosPlace},
+    pilot::{EbayGoneShown, EbayPhotosPhoto, EbayPhotosPlace},
 };
 use corten::{
     i18n::{Currency, Decimal},
@@ -48,6 +48,7 @@ use crate::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
         SetupScreen, SetupState,
     },
+    ebay_gone::{self, GoneForm},
     ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
     ebay_matches::MOST_MOVED,
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
@@ -129,6 +130,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
                 </nav>
             </header>
+            <EbayGoneLink p={p} count={screen.gone} />
             if !screen.providers.is_empty() {
                 <section class={Section} aria-labelledby="channels-connect">
                     <h2 id="channels-connect" class={PartTitle {}}>{t.connections_connect()}</h2>
@@ -1406,6 +1408,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                     </p>
                 }
             </header>
+            <EbayGoneLink p={p} count={screen.gone} />
             if let Some(id) = screen.to_renew() { <EbayRenewalNeeded t={t} p={p} id={id} /> }
             <EbaySalesPanel t={t} p={p} clock={clock} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
@@ -1571,6 +1574,7 @@ pub fn EbayMatchesPage<'a>(
                 <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
+            <EbayGoneLink p={p} count={adding.gone} />
             if let Some(number) = adding.added {
                 <p class={Callout::SUCCESS} role="status">{p.ebay_slab_added(number)}</p>
             }
@@ -2760,6 +2764,121 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
     }
 }
 
+/// The way to the cards that left eBay, while any waits for the seller's word.
+#[component(css = ChannelsPage)]
+fn EbayGoneLink(p: Pilot, count: u64) -> impl Render {
+    html! {
+        if count > 0 {
+            <div class={Callout::WARNING} role="status">
+                <p class={Strong}>{p.ebay_gone_waiting(count)}</p>
+                <p>{p.ebay_gone_waiting_hint(count)}</p>
+                <p><a href={url::EbayGone}>{p.ebay_gone_open()}</a></p>
+            </div>
+        }
+    }
+}
+
+/// The cards that left eBay, each with the two answers: it sold there, or the seller still has it.
+#[component(css = ChannelsPage)]
+pub fn EbayGonePage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a ebay_gone::Screen) -> impl Render {
+    use ebay_gone::Refused;
+    html! {
+        <div class={Page}>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Channels::default().href()} label={t.ebay_back()} />
+                <h1 class={PageTitle {}}>{p.ebay_gone_title()}</h1>
+                <p class={Muted}>{p.ebay_gone_intro()}</p>
+            </header>
+            if let Some(refused) = screen.refused {
+                <p class={Callout::WARNING} role="alert">
+                    {match refused {
+                        Refused::NotTicked => p.ebay_gone_not_ticked(),
+                        Refused::Changed => p.ebay_gone_changed(),
+                        Refused::Unconfirmed => p.ebay_gone_unconfirmed(),
+                    }}
+                </p>
+            }
+            match &screen.gone {
+                None => { <p class={Callout::DANGER} role="alert">{p.ebay_gone_failed()}</p> }
+                Some(gone) if gone.cards.is_empty() => {
+                    <EmptyState title={p.ebay_gone_empty()}><p>{p.ebay_gone_empty_hint()}</p></EmptyState>
+                }
+                Some(gone) => {
+                    if !screen.allowed { <p class={Callout::INFO}>{p.ebay_gone_not_allowed()}</p> }
+                    if (gone.cards.len() as u64) < gone.total {
+                        <p class={Muted}>{p.ebay_gone_shown(EbayGoneShown { count: gone.cards.len(), total: gone.total })}</p>
+                    }
+                    <ul class={Cards} role="list">
+                        for card in &gone.cards {
+                            <li class={Card}><GoneCard t={t} p={p} clock={clock} card={card} allowed={screen.allowed} /></li>
+                        }
+                    </ul>
+                }
+            }
+        </div>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn GoneCard<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, card: &'a ebay_gone::Card, allowed: bool) -> impl Render {
+    use ebay_gone::Here;
+    let f = GoneForm::FIELDS;
+    let title = card.title.as_deref().unwrap_or(t.ebay_matches_unknown());
+    let item = url::StockItem { id: &card.item_id, place: Default::default(), check: Default::default() };
+    html! {
+        <div>
+            <p class={Strong}><a href={&item}>{title}</a></p>
+            if let Some(subtitle) = &card.subtitle { <p class={Muted}>{subtitle}</p> }
+            if let Some(certificate) = &card.certificate { <p class={Muted}>{t.ebay_matches_certificate(certificate)}</p> }
+            if let Some(listing) = &card.external_listing_id { <p class={Muted}>{p.ebay_labels_listing(listing)}</p> }
+        </div>
+        <p>
+            if let Some(at) = card.missing_at.as_deref().filter(|_| card.state == "ended") {
+                {p.ebay_gone_ended(&clock.moment(at))}
+            } else {
+                {p.ebay_gone_unknown()}
+            }
+        </p>
+        <p class={Muted}>
+            {match card.here() {
+                Here::Pausing => p.ebay_gone_pausing(),
+                Here::OnSale => p.ebay_gone_on_sale(),
+                Here::Paused | Here::NotListed => p.ebay_gone_off_sale(),
+            }}
+        </p>
+        if allowed {
+            <p class={Row}>
+                <a class={outline()} href={item.at(super::ItemSaleId)} aria-label={p.ebay_gone_sold_named(title)}>
+                    {p.ebay_gone_sold()}
+                </a>
+            </p>
+            <Fold title={p.ebay_gone_kept()} note={None} open={false}>
+                <form class={Form} method="post" action={url::EbayGone}>
+                    <input type="hidden" name={f.item_id} value={&card.item_id}>
+                    <input type="hidden" name={f.seen} value={card.seen.as_deref().unwrap_or_default()}>
+                    <label class={Check}>
+                        <input type="checkbox" name={f.off_ebay} value="yes" required>
+                        <span>{p.ebay_gone_off_ebay()}</span>
+                    </label>
+                    <p class={Muted}>
+                        {match card.here() {
+                            Here::Pausing => p.ebay_gone_kept_back(),
+                            Here::OnSale => p.ebay_gone_kept_on_sale(),
+                            Here::Paused => p.ebay_gone_kept_paused(),
+                            Here::NotListed => p.ebay_gone_kept_unlisted(),
+                        }}
+                    </p>
+                    <p class={Row}>
+                        <button type="submit" class={outline()} aria-label={p.ebay_gone_keep_named(title)}>
+                            {p.ebay_gone_keep()}
+                        </button>
+                    </p>
+                </form>
+            </Fold>
+        }
+    }
+}
+
 /// The photos of a connection's cards from eBay, 25 cards to a page.
 fn photos_url(id: &str, page: usize) -> String {
     let page = (page > 1).then(|| page.to_string());
@@ -3286,6 +3405,7 @@ fn EbayLegacyPanel<'a>(
                                             blocker => blocker_words(t, blocker.unwrap_or_default()),
                                         }}
                                     </p>
+                                    if row.unmovable_stock() { <p class={Muted}>{p.ebay_gone_end_first()}</p> }
                                     // One still to identify has this above, with the question about it.
                                     if row.identity != "unknown" || !screen.can_review {
                                         <AddSlab p={p} id={id} row={row} adding={adding} />
