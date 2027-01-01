@@ -51,7 +51,9 @@ mod tests {
         for governed in GOVERNED.into_iter().flatten() {
             let mut policies = POLICIES.iter();
             let policy = policies.find(|policy| policy.key == governed.key).unwrap();
-            let support = contexts.join(policy.context).join("support/runtime-support");
+            let support = contexts
+                .join(policy.context)
+                .join("support/runtime-support");
             let files = ["services.ts", "policy-runtime.ts"];
             let source: String = files
                 .iter()
