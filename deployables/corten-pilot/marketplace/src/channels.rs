@@ -331,6 +331,8 @@ pub struct ChannelsScreen {
     pub providers: Vec<String>,
     /// What Connect was refused for.
     pub connect_error: Option<String>,
+    /// How many cards that left eBay wait for the seller's word (`ebay_gone`).
+    pub gone: u64,
 }
 
 /// A storage location setup may activate on.
@@ -385,10 +387,11 @@ async fn render_list(
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     let manage = viewer.actor.can(CHANNELS_MANAGE);
-    let (connections, providers, stock) = tokio::join!(
+    let (connections, providers, stock, gone) = tokio::join!(
         caller.channel_connections(place.status(), place.cursor()),
         async { if manage { caller.channel_providers().await } else { Ok(Vec::new()) } },
         async { if viewer.actor.can(VIEW) { Some(StockLocations::read(&caller).await) } else { None } },
+        async { if manage { crate::ebay_gone::waiting(config, headers).await } else { 0 } },
     );
     let read = connections.and_then(|page| providers.map(|providers| (page, providers)));
     let (page, providers, status) = match read {
@@ -402,7 +405,7 @@ async fn render_list(
             (None, Vec::new(), StatusCode::BAD_GATEWAY)
         }
     };
-    let screen = ChannelsScreen { page, place, stock, providers, connect_error };
+    let screen = ChannelsScreen { page, place, stock, providers, connect_error, gone };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_meta_title()} head={noindex()}>
             <views::ChannelsPage t={t} p={req.t()} screen={&screen} />

@@ -136,6 +136,7 @@ async function shop(cards: number) {
       expect(accountId).toBe(owner);
       return inventory.known;
     },
+    listedSlabItemId: ({ source }) => "inv_" + source,
     addListedSlab: async (slab) => {
       inventory.calls.push(slab.certificationNumber);
       const other = await inventory.add?.(slab);
@@ -253,6 +254,26 @@ describe("inventory from the graded cards in a seller's eBay listings", () => {
       [number(2), "added"],
     ]);
     expect(s.reads()).toBe(1);
+  });
+
+  it("knows which eBay listing a card comes from before the card is in stock", async () => {
+    const s = await shop(1);
+    const list = await s.list();
+    const origins = async () =>
+      (await s.db.query("SELECT item_id,external_listing_id FROM channels_ebay_card_origins")).rows;
+    const known = [{ item_id: "inv_ebay:sandbox:" + number(1), external_listing_id: number(1) }];
+    const before: unknown[] = [];
+    s.inventory.add = async () => {
+      before.push(await origins());
+      // Inventory has it, and its answer is lost.
+      throw new Error("gone");
+    };
+    expect(await s.ask(s.order(list, [1]))).toMatchObject({ unfinished: 1 });
+    expect(before).toEqual([known]);
+    expect(await origins()).toEqual(known);
+    s.inventory.add = null;
+    expect(await s.ask({ intent: "finish" })).toMatchObject({ unfinished: 0 });
+    expect(await origins()).toEqual(known);
   });
 
   it("adds 25 at once and keeps every other result when one is refused", async () => {
