@@ -124,7 +124,7 @@ async function taken(bench: Bench, name: string, ask: Ask, right: number | strin
   expected(bench, name, native, told, right);
 }
 
-const stream = (connection: number) => `channels.connection-${named(connection)}`;
+export const stream = (connection: number) => `channels.connection-${named(connection)}`;
 type Event = readonly [kind: string, payload: JsonObject];
 export const append = (bench: Bench, side: Side, streamId: string, events: readonly Event[]) =>
   createPostgresEventStore({ pool: bench.databases.on(side, context) }).appendToStream({

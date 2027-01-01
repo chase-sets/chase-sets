@@ -127,13 +127,14 @@ pub(crate) fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 12] = [
+const NO_DATABASE: [&str; 13] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
     CATALOG_PROVIDERS,
+    chase_sets_channels_api::connector::NAME,
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
@@ -1029,6 +1030,7 @@ mod tests {
             beside,
             [
                 (CATALOG_PROVIDERS, "catalog"),
+                (chase_sets_channels_api::connector::NAME, "channels"),
                 (chase_sets_platform_control_api::NAME, PLATFORM_OPERATIONS),
                 (POLICY_CONSOLE, PLATFORM_OPERATIONS),
                 (SELLER_DESK, "marketplace"),

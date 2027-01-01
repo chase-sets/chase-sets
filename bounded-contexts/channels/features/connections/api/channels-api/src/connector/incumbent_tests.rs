@@ -1,0 +1,260 @@
+//! The TypeScript this module follows. When one of these parts changes, carry the change over, or see that nothing
+//! here depends on it, and then take the hash the failure names.
+
+use super::{AUDIT, AUTH, CONTEXT, grants, pairings};
+use crate::incumbent_tests::{hash, part};
+use chase_sets_api_mounts::Access;
+use http::Method;
+
+const API_ROUTES: &str = include_str!("../../../../../connector-feed/api/routes.ts");
+const FEED: &str = include_str!("../../../../../connector-feed/api/runtime.ts");
+const CONTRACTS: &str = include_str!("../../../../../connector-feed/domain/contracts.ts");
+const AUDITS: &str = include_str!("../../../../../connector-feed/read-model/audit.ts");
+const LIVENESS: &str = include_str!("../../../../../connector-feed/read-model/liveness.ts");
+const HOLDS: &str = include_str!("../../../../../outbound-sync/api/staged-holds.ts");
+const IDENTITY: &str = include_str!("../../../../../connector-client/domain/identity.ts");
+const INDEX: &str = include_str!("../../../../../../index.ts");
+const GRANTS: &str =
+    include_str!("../../../../../../../auth/support/ucp-support/connector-oauth.ts");
+const AUTH_CONTEXT: &str = include_str!("../../../../../../../../contracts/auth-context/index.ts");
+const APP: &str = include_str!("../../../../../../../../deployables/platform-api/src/app.ts");
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let whole = "\n}\n";
+    let inner = "\n  }\n";
+    let pins = [
+        (
+            API_ROUTES,
+            "export function connectorAuditMiddleware(",
+            whole,
+            0x6b87_d1bd_d675_b250,
+        ),
+        (
+            API_ROUTES,
+            "function safeError(",
+            whole,
+            0x24de_b243_548b_f6a6,
+        ),
+        (
+            API_ROUTES,
+            "async function body(",
+            whole,
+            0xdba7_9aba_4306_0fd0,
+        ),
+        (
+            API_ROUTES,
+            "async function seller(",
+            whole,
+            0x7ff5_b805_8ae1_9b9c,
+        ),
+        (
+            API_ROUTES,
+            "export function createConnectorCredentialRoutes(",
+            whole,
+            0x46bc_5a85_ac48_caee,
+        ),
+        (
+            API_ROUTES,
+            "export function createSellerConnectorRoutes(",
+            whole,
+            0xde9f_c6af_3572_81b4,
+        ),
+        (
+            AUDITS,
+            "export async function recordConnectorAudit(",
+            whole,
+            0xf017_8504_4071_14c8,
+        ),
+        (
+            CONTRACTS,
+            "export function connectorGrantorActive(",
+            whole,
+            0x882e_aec3_f2ef_71e2,
+        ),
+        (
+            CONTRACTS,
+            "export const connectorAuditRoutes = [",
+            "\n] as const;\n",
+            0xda6c_d24d_b0ee_f59c,
+        ),
+        (
+            CONTRACTS,
+            "export const connectorAuditReasons = [",
+            "\n] as const;\n",
+            0xcbca_3f80_e882_6d2b,
+        ),
+        (
+            FEED,
+            "function takesConnector(",
+            whole,
+            0x5a93_7ee1_5a04_120c,
+        ),
+        (FEED, "function query(", inner, 0x1857_4f8c_ec72_975e),
+        (
+            FEED,
+            "async function transact<T>(",
+            inner,
+            0x0593_c710_3cec_9632,
+        ),
+        (FEED, "async function latest(", inner, 0xadcb_8e00_9ebe_ebfb),
+        (FEED, "async function close(", inner, 0x49ae_1bab_34ef_c4a6),
+        (
+            FEED,
+            "async function publishPairing(",
+            inner,
+            0x24b6_3e7e_e0c8_b64f,
+        ),
+        (
+            FEED,
+            "async function sellerAllowed(",
+            inner,
+            0xe022_32e1_050d_15e6,
+        ),
+        (
+            FEED,
+            "async function readAuthorityLocked(",
+            inner,
+            0x61a8_33aa_f795_6205,
+        ),
+        (FEED, "async function detail(", inner, 0x984c_97c4_a136_9467),
+        (
+            FEED,
+            "async function createPairingCode(",
+            inner,
+            0x9450_9257_e8f1_bfbd,
+        ),
+        (
+            FEED,
+            "async function authorizePairing(",
+            inner,
+            0x117d_ad45_e52a_c798,
+        ),
+        (FEED, "async function unpair(", inner, 0xa554_88c6_9554_a077),
+        (
+            FEED,
+            "async function exchange(",
+            inner,
+            0xd8b4_a595_41c8_82d4,
+        ),
+        (FEED, "async function revoke(", inner, 0x4565_273f_c655_0299),
+        (
+            LIVENESS,
+            "export async function changeConnectorLivenessPairing(",
+            whole,
+            0xef5d_d5f3_4a1b_022b,
+        ),
+        (
+            HOLDS,
+            "export async function retryAfterConnectorRecovery(",
+            whole,
+            0x7457_fd92_bae9_9c84,
+        ),
+        (
+            GRANTS,
+            "export function connectorRecord(",
+            whole,
+            0x43a4_2da8_5a8b_3ed7,
+        ),
+        (
+            GRANTS,
+            "export function connectorString(",
+            whole,
+            0x5d02_0647_d015_7cec,
+        ),
+        (GRANTS, "function pkce(", whole, 0x9d46_ef1d_520d_7939),
+        (GRANTS, "function redirect(", whole, 0x54b1_aab0_3068_1974),
+        (
+            GRANTS,
+            "async function revokeConnectorPairing(",
+            whole,
+            0x860f_6d19_bfc0_338b,
+        ),
+        (
+            GRANTS,
+            "function createConnectorOAuthServiceForPort(",
+            whole,
+            0x95aa_ac00_560e_45a2,
+        ),
+    ];
+    for (source, from, to, pin) in pins {
+        let found = hash(&part(source, from, to));
+        assert_eq!(found, pin, "{from} is {found:#x}");
+    }
+}
+
+/// Each statement is the TypeScript's own, but for what a time is sent as.
+#[test]
+fn a_statement_is_the_typescript_ones() {
+    let statements = [
+        (AUDIT, AUDITS),
+        (grants::REGISTER, GRANTS),
+        (grants::REGISTERED, GRANTS),
+        (grants::BY_ID, GRANTS),
+        (grants::GRANT, GRANTS),
+        (grants::ROTATE, GRANTS),
+        (grants::END, GRANTS),
+        (pairings::LATEST, FEED),
+        (pairings::SEEN, FEED),
+        (pairings::OPEN, FEED),
+        (pairings::WAITING, FEED),
+        (pairings::PAIR, FEED),
+        (pairings::RETRY, HOLDS),
+        (pairings::REMEMBER, HOLDS),
+    ];
+    for (statement, source) in statements {
+        let bare = |text: &str| text.replace('\r', "").replace("::timestamptz", "");
+        let (told, source) = (bare(statement), bare(source));
+        let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
+        assert!(is_there.contains(&true), "{told}");
+    }
+    for (statement, column, lock) in [
+        (grants::BY_ACCESS, "access_hash", ""),
+        (grants::BY_CODE, "code_hash", " FOR UPDATE"),
+        (grants::BY_REFRESH, "refresh_hash", " FOR UPDATE"),
+    ] {
+        let told = format!("SELECT * FROM auth_connector_grants WHERE ${{column}} = $1{lock}`");
+        assert!(GRANTS.contains(&told), "{told}");
+        assert_eq!(format!("{statement}`"), told.replace("${column}", column));
+    }
+}
+
+#[test]
+fn an_extension_is_sent_back_where_the_typescript_sends_it() {
+    let [seller, operator] = grants::REDIRECTS;
+    let of = |name: &str, address: &str| format!("{name} =\n  \"{address}\";");
+    let told = of("export const TCGPLAYER_CONNECTOR_REDIRECT_URI", seller);
+    assert!(IDENTITY.replace('\r', "").contains(&told));
+    let told = of("const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI", operator);
+    assert!(APP.replace('\r', "").contains(&told));
+    let both = "connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],";
+    assert!(APP.contains(both));
+    let (_, operations) = AUTH_CONTEXT
+        .split_once("export const CHANNEL_CONNECTOR_OPERATIONS = [")
+        .unwrap();
+    let (operations, _) = operations.split_once(']').unwrap();
+    let scopes = operations
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|operation| format!("channel-connector:{operation}"));
+    assert_eq!(scopes.collect::<Vec<_>>().join(" "), grants::SCOPES);
+}
+
+/// Every request is noted, so none is refused before its handler.
+#[test]
+fn a_route_lets_everybody_as_far_as_its_note() {
+    let mount = part(
+        INDEX,
+        "mountPath: \"/channel-connector/oauth\"",
+        "\n    },\n",
+    );
+    assert!(mount.contains("createConnectorCredentialRoutes(services.connectorFeed, services.db)"));
+    for rule in CONTEXT.mount.rules {
+        assert!(matches!(rule.access, Access::Open | Access::Optional));
+        let is_extension = rule.path.starts_with("/channel-connector/oauth/");
+        let asks_who = !is_extension || rule.method == Method::GET;
+        assert_eq!(rule.access == Access::Optional, asks_who, "{}", rule.path);
+    }
+    assert!(CONTEXT.reads.contains(&AUTH));
+}
