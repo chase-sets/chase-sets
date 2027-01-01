@@ -776,18 +776,24 @@ it.skipIf(!config)(
         });
         await committed("b-plain");
         await deliver("b-plain");
-        // Another row of the same item, and an item one of whose listings was never registered.
+        // Another row of the same item, and an item that has a listing which was never registered.
         await enqueue(message("b-second", { inventoryItemId: "inv_b-plain", quantityCap: 1 }));
         await deliver("b-second");
-        await wrote("marketplace", "marketplace.listing-lst_b-older", [
-          [
-            "marketplace.listing.created",
-            { ...(await draft("b-plain")), listingId: "lst_b-older", inventoryItemId: "inv_b-beside" },
-          ],
-        ]);
+        /** A listing of the row's item that its seller made. */
+        const own = async (row: string, listingId: string) =>
+          wrote("marketplace", "marketplace.listing-" + listingId, [
+            ["marketplace.listing.created", { ...(await draft("b-plain")), listingId, inventoryItemId: "inv_" + row }],
+          ]);
+        const removed = (listingId: string) =>
+          wrote("marketplace", "marketplace.listing-" + listingId, [["marketplace.listing.withdrawn", {}]]);
+        await own("b-beside", "lst_b-older");
         await news();
         await committed("b-beside");
         await deliver("b-beside");
+        await removed("lst_b-older");
+        await news();
+        await due("b-beside");
+        await deliver("b-removed");
         // Fees by agreement and of a founder.
         for (const seller of ["agreed", "founder"]) {
           await committed("b-" + seller, { storageLocationId: "loc_" + seller }, { accountId: "acc_" + seller });
@@ -1022,19 +1028,13 @@ it.skipIf(!config)(
         await deliver("g-measured");
         // The seller listed the item themselves before its draft came.
         await committed("g-taken");
-        const own = { listingId: "lst_g-own", inventoryItemId: "inv_g-taken" };
-        await wrote("marketplace", "marketplace.listing-lst_g-own", [
-          ["marketplace.listing.created", { ...(await draft("b-plain")), ...own }],
-        ]);
+        await own("g-taken", "lst_g-own");
         await wrote("marketplace", "marketplace.inventory-listing-capacity-inv_g-taken", [
-          [
-            "marketplace.inventory-listings.registered",
-            { inventoryItemId: own.inventoryItemId, listingIds: [own.listingId] },
-          ],
+          ["marketplace.inventory-listings.registered", { inventoryItemId: "inv_g-taken", listingIds: ["lst_g-own"] }],
         ]);
         await news();
         await deliver("g-taken");
-        await wrote("marketplace", "marketplace.listing-lst_g-own", [["marketplace.listing.withdrawn", {}]]);
+        await removed("lst_g-own");
         await news();
         await due("g-taken");
         await deliver("g-untaken");
@@ -1119,11 +1119,19 @@ it.skipIf(!config)(
         await due("i-refused");
         await deliver("i-refused");
         // A listing that Marketplace won't make is given up after eight.
-        await committed("i-unlisted", { catalogItemId: "cat_none", productId: "cat_none::" });
-        await triedTimes("i-unlisted", 6);
-        await deliver("i-unlisted");
-        await due("i-unlisted");
-        await deliver("i-unlisted");
+        await own("i-taken", "lst_i-own");
+        await news();
+        await committed("i-taken");
+        await triedTimes("i-taken", 6);
+        await deliver("i-taken");
+        await due("i-taken");
+        await deliver("i-taken");
+        // One that waits for its product's shipping measure is given up after a hundred.
+        await committed("i-unmeasured", { catalogItemId: "cat_none", productId: "cat_none::" });
+        await triedTimes("i-unmeasured", 98);
+        await deliver("i-unmeasured");
+        await due("i-unmeasured");
+        await deliver("i-unmeasured");
         await deliver("i-none");
         console.info("i: order and retries");
 
@@ -1514,7 +1522,8 @@ const RECEIPTS: string[] = [
   "b-wordy=ran 1 1 1 | 1 | b-wordy+inventory-listings.registered lst_b-wordy+listing.created",
   "b-plain=ran 1 1 1 | 1 | b-plain+inventory-listings.registered lst_b-plain+listing.created",
   "b-second=ran 1 1 1 | 1 | b-plain+inventory-listings.registered lst_b-second+listing.created",
-  "b-beside=ran 1 1 1 | 1 | b-beside+inventory-listings.registered lst_b-beside+listing.created",
+  "b-beside=ran 1 0 0 requeued.imr_b-beside.1=listing-rejected | 1 | ",
+  "b-removed=ran 1 1 1 | 1 | b-beside+inventory-listings.registered lst_b-beside+listing.created",
   "b-agreed=ran 1 1 1 | 1 | b-agreed+inventory-listings.registered lst_b-agreed+listing.created",
   "b-founder=ran 1 1 1 | 1 | b-founder+inventory-listings.registered lst_b-founder+listing.created",
   "b-moved=ran 1 1 1 | 1 | b-moved+inventory-listings.registered lst_b-moved+listing.created",
@@ -1582,8 +1591,10 @@ const RECEIPTS: string[] = [
   "i-refused=ran 1 0 0 requeued.imr_i-refused.9=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 requeued.imr_i-refused.83=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 failed.imr_i-refused.84=unexpected-failure | 1 | ",
-  "i-unlisted=ran 1 0 0 requeued.imr_i-unlisted.7=listing-rejected | 1 | ",
-  "i-unlisted=ran 1 0 0 failed.imr_i-unlisted.8=listing-rejected | 1 | ",
+  "i-taken=ran 1 0 0 requeued.imr_i-taken.7=listing-rejected | 1 | ",
+  "i-taken=ran 1 0 0 failed.imr_i-taken.8=listing-rejected | 1 | ",
+  "i-unmeasured=ran 1 0 0 requeued.imr_i-unmeasured.99=shipping-measure-pending | 1 | ",
+  "i-unmeasured=ran 1 0 0 failed.imr_i-unmeasured.100=shipping-measure-pending | 1 | ",
   "i-none=ran 0 0 0 | 0 | ",
   "j-taken=ran 1 0 0 | 1 | j-taken+inventory-listings.registered lst_j-taken+listing.created",
   "j-taken-again=ran 1 1 1 | 1 | ",
