@@ -102,6 +102,7 @@ const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
 const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
 const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
 const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
@@ -143,6 +144,36 @@ fn the_typescript_is_the_one_this_follows() {
             "export function evaluateSellerCheckoutRisk(",
             "",
             0xda25_715b_bc45_86dc,
+        ),
+        (
+            SEED,
+            "function createSeedContext(): EventStoreContext {",
+            "\n}\n",
+            0xb00c_bda4_1775_f01b,
+        ),
+        (
+            SEED,
+            "async function reconcileCriticalSettlementPolicies(",
+            "\n}\n",
+            0xd7e9_c592_f7c2_5862,
+        ),
+        (
+            SEED,
+            "async function seedSettlementPolicyDocumentIfMissing<Value>(",
+            "\n}\n",
+            0xa040_09dc_8e28_eff4,
+        ),
+        (
+            SEED,
+            "async function policyDocumentExists(",
+            "\n}\n",
+            0x952a_9996_e377_5ec6,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export const settlementPayoutFeePolicy:",
+            "\n});\n",
+            0xa788_48c4_4e67_08c9,
         ),
         (
             API,
