@@ -24,6 +24,7 @@ use tokio_postgres::{Client, Row};
 
 pub mod operations;
 pub mod upkeep;
+pub mod wakes;
 
 /// What the read of a whole context may take, with the wait for its connection. The server
 /// gets the same limit for each statement: one whose caller has gone would otherwise run or

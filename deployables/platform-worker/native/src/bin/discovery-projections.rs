@@ -89,6 +89,8 @@ mod pipe;
 mod program;
 #[path = "../projections/reach.rs"]
 mod reach;
+#[path = "../projections/relay.rs"]
+mod relay;
 #[path = "../projections/schedule.rs"]
 mod schedule;
 #[path = "../projections/telemetry.rs"]

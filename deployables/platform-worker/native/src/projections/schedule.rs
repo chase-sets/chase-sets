@@ -341,6 +341,11 @@ impl<'a> Scheduler<'a> {
         self.hosted.iter().map(|hosted| hosted.name).collect()
     }
 
+    /// Looks at a source at once if a schedule is under way.
+    pub fn look(&self, source: &str) {
+        self.looks.look_now(source);
+    }
+
     pub fn databases(&self) -> &Databases<'a> {
         &self.databases
     }

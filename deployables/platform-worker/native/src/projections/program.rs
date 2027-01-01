@@ -12,16 +12,18 @@ use crate::{
     operator::Requests,
     operator_runs::Runners,
     passes::Passes,
+    relay::{Relay, Source, Sources},
     schedule::Scheduler,
     telemetry, wait_stop,
     worker::{Start, Worker},
 };
+use chase_sets_platform_runtime::WorkerLeaseRow;
 use chase_sets_projection_runner::postgres::append;
 use chase_sets_projection_schedule::{
     Cause, Failure,
     operations::Limits,
-    postgres::{operations::Operations, upkeep::Upkeep},
-    schedule::Scheduled,
+    postgres::{Address, Databases, operations::Operations, upkeep::Upkeep, wakes},
+    schedule::{Scheduled, Store},
 };
 use chase_sets_worker_front::{
     Unverified,
@@ -49,6 +51,8 @@ const KIND: &str = "platform-worker";
 const GRACE: Duration = Duration::from_secs(30);
 /// Between two tries to write the first heartbeat.
 const AGAIN: Duration = Duration::from_secs(1);
+/// How long the read of a source's end may keep its appends waiting.
+const PATIENCE: Duration = Duration::from_millis(250);
 /// A schedule says at least every 30 seconds that it looks. One that says nothing for this long hangs.
 const SILENT_LIMIT: Duration = Duration::from_secs(120);
 
@@ -215,6 +219,20 @@ impl Program {
         };
         let care = leased();
 
+        let relay = Relay {
+            leases: scheduler.databases().control,
+            databases: scheduler.databases(),
+            owner: &self.owner,
+            pace: leased().pace,
+            standby: Duration::from_millis(whole(self.settings.relay.standby)),
+            backoff: [
+                self.settings.relay.backoff,
+                self.settings.relay.backoff_at_most,
+            ]
+            .map(|ms| Duration::from_millis(whole(ms))),
+            sources: self.relayed(&contexts),
+        };
+
         let spoke = [(); 2].map(|()| Cell::new(Some(Instant::now())));
         let [groups_spoke, jobs_spoke] = &spoke;
         let driven = async |verb: &str, lines: &str, spoke: &Cell<_>, told: &dyn Fn(&str)| {
@@ -262,7 +280,7 @@ impl Program {
         self.passes.export(since_epoch);
         let count = self.settings.operations.runners;
         let working = async {
-            let (groups_ended, jobs_ended, (), (), ()) = tokio::join!(
+            let (groups_ended, jobs_ended, (), (), (), ()) = tokio::join!(
                 driven("schedule.run", &lines, groups_spoke, &hear_groups),
                 driven("jobs.run", &jobs, jobs_spoke, &hear_jobs),
                 runners.serve(
@@ -272,6 +290,7 @@ impl Program {
                 ),
                 care::upkeep(&care, stop.subscribe(), compact, forget),
                 refunds,
+                relay.serve(stop.subscribe(), |source| scheduler.look(source)),
             );
             groups_ended.and(jobs_ended)
         };
@@ -284,6 +303,24 @@ impl Program {
                 Err(())
             }
         }
+    }
+
+    /// What the wake relay listens to, unless it is off: every context that it reads in the TypeScript
+    /// worker too, as far as a group here has to do with it.
+    fn relayed(&self, contexts: &[(&'static str, Address<'_>)]) -> Vec<Source<'_>> {
+        let listeners = &self.settings.databases.listeners;
+        let sources = known::relayed().filter(|name| {
+            let is_hosted = contexts.iter().any(|(context, _)| context == name);
+            self.settings.relay.is_on && is_hosted
+        });
+        let sources = sources.map(|name| Source {
+            name,
+            listener: listeners
+                .iter()
+                .find(|named| named.context == name)
+                .map(|named| named.url.as_str()),
+        });
+        sources.collect()
     }
 
     fn limits(&self) -> Limits {
@@ -328,6 +365,25 @@ impl Program {
             }
         };
         said.iter().for_each(telemetry::said);
+    }
+}
+
+impl Sources for Databases<'_> {
+    async fn listen(&self, url: &str, heard: &dyn Fn()) -> Failure {
+        wakes::listen(url, heard).await
+    }
+
+    async fn end(&self, source: &str) -> Result<Option<i64>, Failure> {
+        self.head(source, PATIENCE).await
+    }
+
+    async fn keep(
+        &self,
+        lease: &WorkerLeaseRow,
+        source: &str,
+        position: i64,
+    ) -> Result<bool, Failure> {
+        self.control.keep_cursor(lease, source, position).await
     }
 }
 

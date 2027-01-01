@@ -11,6 +11,12 @@ pub fn consumed() -> &'static Value {
     &FILE["consumedEventTypes"]
 }
 
+/// The contexts for which the TypeScript worker's wake relay keeps a cursor.
+pub fn relayed() -> impl Iterator<Item = &'static str> {
+    let names = FILE["relayedSources"].as_array();
+    names.into_iter().flatten().filter_map(Value::as_str)
+}
+
 /// What the schedule is told of each group.
 pub fn groups() -> impl Iterator<Item = &'static Value> {
     FILE["groups"].as_array().into_iter().flatten()
@@ -87,6 +93,15 @@ mod tests {
         assert!(!alarms("settlement.payout-reconciliation"));
         let (kind, _) = warning("settlement.payout-reconciliation").expect("a warning");
         assert_eq!(kind, "settlement.payout-review-attention");
+    }
+
+    #[test]
+    fn the_relay_reads_contexts_that_groups_read() {
+        let names: Vec<_> = relayed().collect();
+        assert!(
+            names.contains(&"catalog") && !names.contains(&"control"),
+            "{names:?}"
+        );
     }
 
     #[test]

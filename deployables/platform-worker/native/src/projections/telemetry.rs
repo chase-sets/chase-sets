@@ -192,6 +192,25 @@ pub fn no_heartbeat(cause: Cause) {
     );
 }
 
+/// The next look of the schedule finds what it did not hear of.
+pub fn unheard(source: &str, cause: Cause) {
+    tracing::warn!(
+        r#type = "projection-wake-relay.listener.disconnected",
+        sourceContextName = source,
+        cause = cause.word(),
+        "The wake relay does not hear of a source's commits."
+    );
+}
+
+pub fn unkept_cursor(source: &str, cause: Cause) {
+    tracing::warn!(
+        r#type = "projection-wake-relay.cursor.not_kept",
+        sourceContextName = source,
+        cause = cause.word(),
+        "The wake relay's cursor of a source could not be moved."
+    );
+}
+
 pub fn refunds_unread(cause: Cause) {
     tracing::warn!(
         r#type = "platform-worker.waiting-refunds.unread",

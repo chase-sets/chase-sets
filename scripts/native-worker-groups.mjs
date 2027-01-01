@@ -21,6 +21,7 @@ import { readsFirst } from "../deployables/platform-worker/src/native-group-orde
 import { NATIVE_JOBS, nativeJobAlarms, nativeJobWarning } from "../deployables/platform-worker/src/native-jobs.ts";
 import { isMultiSourceGroup, NATIVE_SHARED_GROUPS } from "../deployables/platform-worker/src/native-shared-groups.ts";
 import { scheduledGroupLine } from "../infrastructure/platform-runtime/projection-schedule.ts";
+import { listSourceContextWakeRelayConfigs } from "../infrastructure/platform-runtime/source-context-wake-registry.ts";
 import { createWorkerHost } from "../infrastructure/platform-runtime/worker.ts";
 import { listConsumedEventTypes } from "../infrastructure/platform-runtime/worker-event-capability.ts";
 import { repoRoot } from "./lib/repo.mjs";
@@ -110,6 +111,10 @@ const groups = bindings.map(([name, binding]) => {
 const jobs = Object.keys(NATIVE_JOBS);
 const file = {
   consumedEventTypes: listConsumedEventTypes(runtime.subscriptionRunners),
+  /** Whose commits the wake relay hears of, and keeps a cursor for. */
+  relayedSources: listSourceContextWakeRelayConfigs()
+    .filter(({ relayFanOutEnabled }) => relayFanOutEnabled)
+    .map(({ sourceContextName }) => sourceContextName),
   jobs: {
     alarms: jobs.filter(nativeJobAlarms),
     warnings: Object.fromEntries(
