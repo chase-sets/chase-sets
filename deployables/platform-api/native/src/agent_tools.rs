@@ -14,7 +14,6 @@ mod places;
 mod protocol;
 mod schema;
 
-use crate::realtime::address;
 use admission::{Asker, NOBODY};
 pub use calls::Here;
 use calls::{Calling, Calls, Told};
@@ -22,7 +21,7 @@ use catalog::{Capability, Catalog, Offer, Scope};
 use chase_sets_agent_documents_api::RESOURCE as METADATA;
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Refusals, Relayed, Rule, Setting, Waits,
+    Refusals, Relayed, Rule, Setting, Waits, nearest_address,
     origin::{self, TRUST_FORWARDED},
 };
 use chase_sets_discovery_api::agents::PICTURES;
@@ -397,7 +396,7 @@ impl Answers for AgentTools {
             room::changes_only_databases();
             let way = Way {
                 origin: origin::of(|name| call.header(name), self.trusts_forwarded),
-                address: address::of(&call, self.trusts_forwarded),
+                address: nearest_address(&call, self.trusts_forwarded),
                 trace: call.trace.clone(),
             };
             match call.body.read().await {
