@@ -798,7 +798,9 @@ mod purchases {
         };
         let hold = "hold_channel_label_pop_1";
         let settle = |wallet: &Wallet, of: Value| {
-            let (events, unheld) = funds.settle(wallet, &label(of), AT).unwrap();
+            let (events, unheld) = funds
+                .settle(wallet, &label(of), AT, &Rule::default())
+                .unwrap();
             (told(events), unheld)
         };
         let charged =
@@ -892,7 +894,7 @@ mod purchases {
         };
         let at = day("20T12:00:00");
         let reserve = |wallet: &Wallet| {
-            let (events, reserved) = funds.reserve(wallet, &at).unwrap();
+            let (events, reserved) = funds.reserve(wallet, &at, &Rule::default()).unwrap();
             (told(events), reserved)
         };
         let placed = |id: &str| format!("spend-hold-placed {id} 4.50 -");
@@ -931,6 +933,28 @@ mod purchases {
             .unwrap();
         assert_eq!((events.len(), events[0].0), (1, wallet::OPENED));
         assert_eq!(reserved, Reserved::Insufficient);
+        // Money added by card buys a label from the moment it stops waiting, and nobody who cannot say when spends it.
+        let funded = fact(
+            "settlement.wallet.prepaid-funded.v1",
+            json!({
+                "accountId": "acc_1", "fundingId": "wfp_1", "ledgerEntryId": "led_wallet_funding_wfp_1",
+                "requestedAmount": "60.00", "feeAmount": "0.50", "grossAmount": "60.50", "currencyCode": "usd",
+                "capturedAt": day("17T12:00:00"),
+            }),
+        );
+        let added = Wallet::fold(&[opened(), funded]).unwrap();
+        for (spendable, reserved) in [
+            (Some(at.clone()), Reserved::Held),
+            (
+                Some("2026-12-20T12:00:00.001Z".into()),
+                Reserved::Insufficient,
+            ),
+            (None, Reserved::Insufficient),
+        ] {
+            let known = spendable.map(|from| ("wfp_1".to_owned(), from));
+            let rule = Rule::new(&at, known);
+            assert_eq!(funds.reserve(&added, &at, &rule).unwrap().1, reserved);
+        }
     }
 
     #[test]

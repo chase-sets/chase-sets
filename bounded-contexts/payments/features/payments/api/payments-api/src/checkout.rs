@@ -253,8 +253,9 @@ impl Checkout<'_> {
             identity: self.identity,
         };
         let warn = |line: &str| tracing::warn!("{line}");
-        let rule = Rule::asked(&mut waits, self.account, &now(), &wallet.fundings(), warn);
-        let spendable = wallet.spendable(&rule.await);
+        let (at, fundings) = (now(), wallet.fundings());
+        let rule = Rule::asked(&mut waits, self.account, &at, &fundings, warn).await;
+        let spendable = wallet.spendable(&rule);
         Ok(money::cents(&spendable).ok_or_else(unread)? > 0)
     }
 }
