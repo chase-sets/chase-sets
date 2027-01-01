@@ -16,6 +16,7 @@ const plain = () => import("./native-parity/identity-plain");
 const programs = () => import("./native-parity/identity-keys");
 const wanted = () => import("./native-parity/identity-preferences");
 const administrators = () => import("./native-parity/identity-administration");
+const agreements = () => import("./native-parity/identity-agreements");
 const closure = () => import("./native-parity/identity-closure");
 const ways = () => import("./native-parity/identity-ways");
 
@@ -105,6 +106,11 @@ describeParity(
     "pages that are wanted another way": async () => (await wanted()).changed,
     "preferences or a receipt that is damaged": async () => (await wanted()).damaged,
     "hosts that die with preferences": async () => (await wanted()).died,
+    "texts nobody has to agree to yet": async () => (await agreements()).notYet,
+    "who may agree to what": async () => (await agreements()).refused,
+    "texts that are agreed to": async () => (await agreements()).agreeing,
+    "the terms of service alone": async () => (await agreements()).termsAlone,
+    "hosts that die with an agreement": async () => (await agreements()).died,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -117,6 +123,7 @@ describeParity(
     "many changes without a key at once": async () => (await plain()).flocked,
     "many keys at once": async () => (await programs()).crowds,
     "many preferences at once": async () => (await wanted()).crowds,
+    "one text agreed to by many": async () => (await agreements()).many,
     "one text ended by many": async () => (await administrators()).ended,
     "who may say what an account may do": async () => (await administrators()).recorded,
     "one thing given by many": async () => (await administrators()).fought,
