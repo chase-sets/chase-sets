@@ -26,27 +26,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
-      build: ${{ steps.scope.outputs.build }}
       changed_files_json: ${{ steps.scope.outputs.changed_files_json }}
-      cluster_preview: ${{ steps.scope.outputs.cluster_preview }}
-      compose_smoke: ${{ steps.scope.outputs.compose_smoke }}
-      db_tests: ${{ steps.scope.outputs.db_tests }}
       deploy: ${{ steps.scope.outputs.deploy }}
-      docker_image: ${{ steps.scope.outputs.docker_image }}
-      docs_only: ${{ steps.scope.outputs.docs_only }}
-      e2e_tests: ${{ steps.scope.outputs.e2e_tests }}
-      e2e_suites: ${{ steps.scope.outputs.e2e_suites }}
-      e2e_suites_json: ${{ steps.scope.outputs.e2e_suites_json }}
       e2e_suite_batches_json: ${{ steps.scope.outputs.e2e_suite_batches_json }}
       exposure_posture_categories: ${{ steps.scope.outputs.exposure_posture_categories }}
-      exposure_posture_categories_json: ${{ steps.scope.outputs.exposure_posture_categories_json }}
       exposure_posture_changed: ${{ steps.scope.outputs.exposure_posture_changed }}
-      integration_risk_required: ${{ steps.scope.outputs.integration_risk_required }}
-      integration_risk_reason: ${{ steps.scope.outputs.integration_risk_reason }}
       gate_plan_json: ${{ steps.gate-plan.outputs.plan_json }}
-      full_battery_required: ${{ steps.gate-plan.outputs.full_battery_required }}
-      targeted_heavy_required: ${{ steps.gate-plan.outputs.targeted_heavy_required }}
-      targeted_heavy_reason: ${{ steps.gate-plan.outputs.targeted_heavy_reason }}
       change_scope_required: ${{ steps.gate-plan.outputs.change_scope_required }}
       static_required: ${{ steps.gate-plan.outputs.static_required }}
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
@@ -69,11 +54,6 @@ jobs:
       terraform_observability_plan_required: ${{ steps.gate-plan.outputs.terraform_observability_plan_required }}
       preview_deploy_smoke_required: ${{ steps.gate-plan.outputs.preview_deploy_smoke_required }}
       compose_preview_smoke_required: ${{ steps.gate-plan.outputs.compose_preview_smoke_required }}
-      pr_required_required: ${{ steps.gate-plan.outputs.pr_required_required }}
-      local_checks: ${{ steps.scope.outputs.local_checks }}
-      terraform: ${{ steps.scope.outputs.terraform }}
-      unit_tests: ${{ steps.scope.outputs.unit_tests }}
-      workflow_lint: ${{ steps.scope.outputs.workflow_lint }}
     steps:
       # The whole history, but only the current files: git fetches an older file when a step reads it.
       # The other checks wait for this job, and a slow download has used up its whole time limit.

@@ -5197,14 +5197,12 @@ console.log("db-prod-1");
     const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
 
     expect(platformPrWorkflow).toContain("gate_plan_json: ${{ steps.gate-plan.outputs.plan_json }}");
-    expect(platformPrWorkflow).toContain("full_battery_required: ${{ steps.gate-plan.outputs.full_battery_required }}");
-    expect(platformPrWorkflow).toContain(
-      "integration_risk_required: ${{ steps.scope.outputs.integration_risk_required }}",
+    const { jobs } = parse(platformPrWorkflow);
+    const { "change-scope": scopeJob, ...readers } = jobs;
+    const outputsRead = [...JSON.stringify(readers).matchAll(/needs\['change-scope'\]\.outputs\.(\w+)/g)].map(
+      ([, name]) => name,
     );
-    expect(platformPrWorkflow).toContain("integration_risk_reason: ${{ steps.scope.outputs.integration_risk_reason }}");
-    expect(platformPrWorkflow).toContain(
-      "targeted_heavy_required: ${{ steps.gate-plan.outputs.targeted_heavy_required }}",
-    );
+    expect([...new Set(outputsRead)].sort()).toEqual(Object.keys(scopeJob.outputs).sort());
     expect(gatePlanStep).toContain("CI_GATE_PLAN_MODE:");
     expect(gatePlanStep).toContain("CI_GATE_PLAN_LABELS_JSON:");
     expect(gatePlanStep).toContain("github.event.pull_request.head.repo.full_name == github.repository");
