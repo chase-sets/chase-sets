@@ -290,13 +290,16 @@ describe("the schedule", () => {
   it("leaves a group of another contract standing, and counts it as failed from then on", async () => {
     const attest = vi.fn(async () => false);
     const { connections, two, named } = await late(attest);
-    await vi.advanceTimersByTimeAsync(300_000);
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      connections[0]!.say({ event: "looked", waitedMs: 0 });
+    }
     expect(attest).toHaveBeenCalledTimes(1);
     expect(two.onFailure.mock.calls).toEqual([[{ stage: "attest", cause: "refused" }]]);
     expect(two.onPass.mock.calls.length).toBeGreaterThan(4);
     expect(new Set(two.onPass.mock.calls.map(([step]) => step))).toEqual(new Set(["failed"]));
-    // Its silence, not the group, ended this connection.
-    for (const i of connections.keys()) expect(named(i)).toEqual(["one"]);
+    expect(connections).toHaveLength(1);
+    expect(named(0)).toEqual(["one"]);
   });
 
   it("repeats a status while the host still looks at the group, and no longer", async () => {
