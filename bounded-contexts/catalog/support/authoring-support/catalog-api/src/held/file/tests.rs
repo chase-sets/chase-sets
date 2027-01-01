@@ -3,7 +3,7 @@ use super::*;
 const KIND: &str = "multipart/form-data; boundary=b";
 
 fn of_csv(csv: &str) -> Result<File, Unread> {
-    sets(csv.as_bytes())
+    sets(csv.as_bytes(), Kept::here())
 }
 
 fn named(file: &File) -> Vec<(&str, &str, usize)> {
@@ -60,7 +60,7 @@ fn a_quote_begins_a_cell_and_ends_it() {
         let csv = format!("Product Line,Set Name\n{rows}");
         assert_eq!(of_csv(&csv), Err(CSV), "{rows}");
     }
-    assert_eq!(sets(b"\xff"), Err(TEXT));
+    assert_eq!(sets(b"\xff", Kept::here()), Err(TEXT));
 }
 
 #[test]
@@ -70,9 +70,17 @@ fn what_is_wrong_first_is_told_and_what_is_too_much_is_left() {
     assert_eq!(of_csv(&most).unwrap().rows, MOST_ROWS);
     assert_eq!(of_csv(&format!("{most}a,b\n\"")), Err(ROWS));
     assert_eq!(of_csv(&format!("{most}\"")), Err(CSV));
-    let many: String = (0..=MOST_SETS).map(|at| format!("a,{at}\n")).collect();
+    let many: String = (0..=MOST_SETS.usual)
+        .map(|at| format!("a,{at}\n"))
+        .collect();
     assert_eq!(of_csv(&format!("{header}{many}")), Err(Unread::Left));
-    let long = "a".repeat(MOST_TEXT / 2);
+    let more = Kept {
+        sets: MOST_SETS.usual + 1,
+        text: MOST_TEXT.usual,
+    };
+    let file = sets(format!("{header}{many}").as_bytes(), more).unwrap();
+    assert_eq!(file.sets.len(), more.sets);
+    let long = "a".repeat(MOST_TEXT.usual / 2);
     assert_eq!(of_csv(&format!("{header}a,{long}\n")).unwrap().rows, 1);
     let two = format!("{header}a,{long}\nb,{long}\n");
     assert_eq!(of_csv(&two), Err(Unread::Left));
@@ -182,11 +190,23 @@ fn a_part_says_that_it_is_the_file() {
 }
 
 #[test]
+fn a_file_has_a_size_of_its_own_in_a_form() {
+    let of = |bytes: usize, end: &str| {
+        let body = format!("{}{end}", part(NAMED, &"a".repeat(bytes)));
+        content(KIND, body.as_bytes()).map(<[u8]>::len)
+    };
+    assert_eq!(of(MOST_FILE, "--b--"), Ok(MOST_FILE));
+    assert_eq!(of(MOST_FILE + 1, "--b--"), Err(LARGE));
+    assert_eq!(of(MOST_FILE + 1, ""), Err(LARGE));
+    assert_eq!(of(1, ""), Err(BROKEN));
+}
+
+#[test]
 fn a_form_is_read_to_its_sets() {
     let body = format!(
         "{}--b--\r\n",
         part(NAMED, "Product Line,Set Name\r\nMagic,A")
     );
-    let file = read(KIND, body.as_bytes()).unwrap();
+    let file = read(KIND, body.as_bytes(), Kept::here()).unwrap();
     assert_eq!(named(&file), [("Magic", "A", 1)]);
 }

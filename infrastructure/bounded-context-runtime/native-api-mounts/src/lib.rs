@@ -46,7 +46,10 @@ pub use page::Page;
 pub use query::Query;
 pub use reaction::{Reaction, Reader};
 
-use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
+use chase_sets_event_store::{
+    DbError, Pool, StoreError, Trace,
+    room::{Most, Sizes},
+};
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
@@ -136,12 +139,13 @@ pub enum Asked {
     NoHeader(&'static str),
     /// The body is a form with files, as its content type says.
     Multipart,
-    /// The body is larger than so many bytes, or does not say how large it is.
-    Larger(usize),
+    /// The body has more bytes than the host takes of it, or does not say how many it has.
+    Larger(Most),
 }
 
 impl Asked {
-    pub fn by(self, query: Option<&str>, headers: &HeaderMap) -> bool {
+    /// Whether a request asks this way a host whose answers hold as much as `sizes` say.
+    pub fn by(self, query: Option<&str>, headers: &HeaderMap, sizes: Sizes) -> bool {
         match self {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
@@ -150,7 +154,7 @@ impl Asked {
                 let kind = text_of(headers, "content-type");
                 kind.is_some_and(|kind| kind.contains("multipart/form-data"))
             }
-            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most.of(sizes)),
         }
     }
 }
@@ -1003,7 +1007,7 @@ mod tests {
     fn a_request_is_told_apart_by_its_query_or_a_header() {
         let mut headers = HeaderMap::new();
         headers.insert("idempotency-key", HeaderValue::from_static(""));
-        let is = |asked: Asked, query| asked.by(query, &headers);
+        let is = |asked: Asked, query| asked.by(query, &headers, Sizes::default());
         assert!(is(Asked::Query("live", "1"), Some("a=b&live=1")));
         assert!(!is(Asked::Query("live", "1"), Some("live=0")));
         assert!(!is(Asked::Query("live", "1"), None));
@@ -1019,7 +1023,8 @@ mod tests {
         ] {
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static(kind));
-            assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
+            let asked = Asked::Multipart.by(None, &headers, Sizes::default());
+            assert_eq!(asked, is_form, "{kind}");
         }
         assert!(!is(Asked::Multipart, None));
     }
@@ -1054,12 +1059,21 @@ mod tests {
             if let Some(length) = length {
                 headers.insert("content-length", HeaderValue::from_static(length));
             }
-            assert_eq!(
-                Asked::Larger(10).by(None, &headers),
-                is_larger,
-                "{length:?}"
-            );
+            let larger = Asked::Larger(Most::fixed(10));
+            let asked = larger.by(None, &headers, Sizes::default());
+            assert_eq!(asked, is_larger, "{length:?}");
         }
+
+        // A host with more memory takes more.
+        let mut headers = HeaderMap::new();
+        headers.insert("content-length", HeaderValue::from_static("11"));
+        let larger = Asked::Larger(Most {
+            usual: 10,
+            ever: 12,
+        });
+        let twice = Sizes::of(128 * 1024 * 1024).unwrap();
+        assert!(larger.by(None, &headers, Sizes::default()));
+        assert!(!larger.by(None, &headers, twice));
     }
 
     #[test]
