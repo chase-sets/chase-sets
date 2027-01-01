@@ -1678,7 +1678,7 @@ describe("API-owned Marketplace handoff", () => {
     const selected = fixtureLine;
     f.setLines([selected, ...lines.slice(1)]);
     await seedSellListAggregate(f.services, [selected, ...lines.slice(1)], f.memory.allEvents);
-    const readiness = await prepareSellerConfirmation(f.services, "slc_api", context, {
+    const selections = {
       lines: [
         { lineId: selected.line_id, selectedOfferFeeQuoteFingerprint: "selected_quote" },
         {
@@ -1704,17 +1704,21 @@ describe("API-owned Marketplace handoff", () => {
           },
         },
       ],
-    });
-    const request = {
-      sellerAccountId: "acc_seller" as never,
-      confirmationId: "slc_api",
-      ...choices,
-      readinessSnapshotId: readiness.snapshotId,
-      readinessSourceRevision: readiness.sourceRevision,
-      readinessDecisions: readiness.decisions,
     };
+    const prepare = async (confirmationId: string) => {
+      const readiness = await prepareSellerConfirmation(f.services, confirmationId, context, selections);
+      return {
+        sellerAccountId: "acc_seller" as never,
+        confirmationId,
+        ...choices,
+        readinessSnapshotId: readiness.snapshotId,
+        readinessSourceRevision: readiness.sourceRevision,
+        readinessDecisions: readiness.decisions,
+      };
+    };
+    const request = await prepare("slc_api");
     const marketplace = marketplaceHandoffFixture();
-    return { f, request, marketplace };
+    return { f, request, prepare, marketplace };
   }
 
   it("confirm runs the stored-plan selected-offer, smart-match and fallback handoff", async () => {
@@ -1978,6 +1982,52 @@ describe("API-owned Marketplace handoff", () => {
       expect(f.memory.allEvents).toHaveLength(events);
     },
   );
+
+  const unconfirmed = {
+    message: "We couldn't confirm whether this offer was accepted. Confirm this sale again to finish it.",
+    status: "ambiguous",
+  };
+  it.each([
+    ["is ambiguous", unconfirmed, async () => ({ ownerStatus: "ambiguous" }) as never],
+    [
+      "does not exist for this confirmation",
+      {
+        message: "You already accepted this offer. Remove it from your Sell List, then start a new sale.",
+        status: "conflict",
+      },
+      async () => ({ ownerStatus: "not-observed" }) as never,
+    ],
+    [
+      "belongs to another seller",
+      unconfirmed,
+      async () => ({ ownerStatus: "committed", actorBinding: { accountId: "acc_x" } }) as never,
+    ],
+    [
+      "cannot be read, in the words of a refusal",
+      unconfirmed,
+      async () => {
+        throw new MarketplaceApiError(409, { error: { code: "offer_not_open" } });
+      },
+    ],
+  ])("keeps the sale for its confirmation when an accepted Offer's receipt %s", async (_label, told, receipt) => {
+    const { f, request, prepare, marketplace } = await prepared();
+    const second = await prepare("slc_second");
+    marketplace.getOfferAcceptanceAttempt.mockImplementationOnce(receipt);
+    await expect(f.services.confirmSellListCheckout(request, context, marketplace)).rejects.toMatchObject({
+      message: told.message,
+      soldNothing: false,
+      lines: [{ lineId: "sll_fixture", status: told.status }, {}, {}],
+    });
+    expect(f.memory.allEvents.map((event) => event.eventType)).not.toContain("checkout.sell-list.sale-released");
+
+    await expect(f.services.confirmSellListCheckout(second, context, marketplace)).rejects.toMatchObject({
+      code: "checkout_sell_list_sale_open",
+    });
+    expect(marketplace.acceptOfferMatch).toHaveBeenCalledOnce();
+    await expect(f.services.confirmSellListCheckout(request, context, marketplace)).resolves.toMatchObject({
+      status: "confirmed",
+    });
+  });
 
   it("handoff refusal stops later lines", async () => {
     const { f, request, marketplace } = await prepared();

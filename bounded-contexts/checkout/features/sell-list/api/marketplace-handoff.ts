@@ -110,7 +110,8 @@ const OFFER_ACCEPTANCE_STALE_CODES = new Set([
 ]);
 
 /**
- * Marketplace gives these answers on purpose, before it writes anything. Any other answer proves nothing about
+ * Marketplace gives these answers on purpose, before it writes anything. They count only as its direct answer to the
+ * write itself, never as something Checkout worked out afterwards. Any other answer proves nothing about
  * what was sold: `validation_failed` also covers a failure around the commit, and `listing_quantity_sold` a
  * Listing that was on sale.
  */
@@ -140,6 +141,23 @@ function refusedBeforeWriting(error: unknown): boolean {
   return error instanceof SellListReviewPlanStaleError || REFUSED_BEFORE_WRITING.has(marketplaceErrorCode(error));
 }
 
+/** Marketplace answered the acceptance with success, but not with this confirmation's own record of it. It may be sold. */
+class OfferAcceptanceUnconfirmedError extends Error {
+  constructor(
+    /** Marketplace has no record under this confirmation, so the Offer was accepted in another way. */
+    public readonly acceptedElsewhere: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(
+      acceptedElsewhere
+        ? "You already accepted this offer. Remove it from your Sell List, then start a new sale."
+        : "We couldn't confirm whether this offer was accepted. Confirm this sale again to finish it.",
+      options,
+    );
+    this.name = "OfferAcceptanceUnconfirmedError";
+  }
+}
+
 /** Exact replay is answered by Marketplace's consumed key, never by Offer status. */
 async function acceptOfferMatchWithRecovery(
   marketplaceApi: MarketplaceRequestApiClient,
@@ -148,23 +166,9 @@ async function acceptOfferMatchWithRecovery(
   body: Parameters<MarketplaceRequestApiClient["acceptOfferMatch"]>[1],
   sellerAccountId: string,
 ): Promise<unknown | null> {
+  let result: unknown;
   try {
-    const result = await marketplaceApi.acceptOfferMatch(offerId, body);
-    const consumed = await marketplaceApi.getOfferAcceptanceAttempt(offerId, body);
-    if (
-      consumed.ownerStatus !== "committed" ||
-      consumed.mutationKind !== "offer.accept" ||
-      consumed.actorBinding.accountId !== sellerAccountId ||
-      consumed.target.kind !== "offer" ||
-      consumed.target.id !== offerId ||
-      consumed.attemptKeyFingerprint !== createHash("sha256").update(body.sourceActionKey).digest("hex") ||
-      consumed.canonicalRequestHash !==
-        hashMarketplaceRequest(marketplaceOfferCanonicalRequest("offer.accept", { ...body, offerId })) ||
-      consumed.ownerReceipt?.id !== offerId
-    ) {
-      throw new MarketplaceApiError(409, { error: { code: "offer_already_accepted" } });
-    }
-    return result;
+    result = await marketplaceApi.acceptOfferMatch(offerId, body);
   } catch (error) {
     const code = marketplaceErrorCode(error);
     if (OFFER_ACCEPTANCE_STALE_CODES.has(code)) {
@@ -179,6 +183,23 @@ async function acceptOfferMatchWithRecovery(
     }
     throw error;
   }
+  const consumed = await marketplaceApi.getOfferAcceptanceAttempt(offerId, body).catch((cause: unknown) => {
+    throw new OfferAcceptanceUnconfirmedError(false, { cause });
+  });
+  if (
+    consumed.ownerStatus !== "committed" ||
+    consumed.mutationKind !== "offer.accept" ||
+    consumed.actorBinding.accountId !== sellerAccountId ||
+    consumed.target.kind !== "offer" ||
+    consumed.target.id !== offerId ||
+    consumed.attemptKeyFingerprint !== createHash("sha256").update(body.sourceActionKey).digest("hex") ||
+    consumed.canonicalRequestHash !==
+      hashMarketplaceRequest(marketplaceOfferCanonicalRequest("offer.accept", { ...body, offerId })) ||
+    consumed.ownerReceipt?.id !== offerId
+  ) {
+    throw new OfferAcceptanceUnconfirmedError(consumed.ownerStatus === "not-observed");
+  }
+  return result;
 }
 
 export type SellListHandoffLineResult = Readonly<{
@@ -197,8 +218,10 @@ export class SellListHandoffInterruptedError extends Error {
   }
 }
 
-function interruptedLineStatus(code: string, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
+function interruptedLineStatus(error: unknown, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
+  const code = marketplaceErrorCode(error);
   if (code === "offer_already_accepted") return "conflict";
+  if (error instanceof OfferAcceptanceUnconfirmedError && error.acceptedElsewhere) return "conflict";
   // Marketplace refuses these before it accepts anything, so what happened to the line is known.
   if (
     code === "seller_order_capacity_reached" ||
@@ -318,7 +341,7 @@ export async function performMarketplaceHandoff(
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
-          status: interruptedLineStatus(marketplaceErrorCode(error), acceptedOfferIds.length),
+          status: interruptedLineStatus(error, acceptedOfferIds.length),
           detail: error instanceof Error ? error.message : "Handoff interrupted.",
         },
         ...reviewedLines.slice(lineOutcomes.length + 1).map(({ line: pending }) => ({
