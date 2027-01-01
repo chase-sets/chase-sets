@@ -22,7 +22,13 @@ const changes = [
   "SELECT, INSERT, UPDATE ON event_store_streams",
   "USAGE ON SEQUENCE event_store_events_global_position_seq",
 ];
-const set: readonly PlatformApiContextName[] = ["payments", "settlement", "commercial-terms", "marketplace"];
+const set: readonly PlatformApiContextName[] = [
+  "payments",
+  "settlement",
+  "commercial-terms",
+  "marketplace",
+  "discovery",
+];
 
 /** The policies of every context, and how they are set, under their own name in the native host. */
 export const policyConsole: Subject = {

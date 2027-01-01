@@ -64,6 +64,7 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
     maxActiveAnonymousListingDrafts: "25",
     maxListingEvidenceCount: null,
   }),
+  "discovery.query-vocabulary": () => ({ expansions: { zard: " Shiny  Charizard ", bb: "booster box" } }),
   "marketplace.offer-payment-consent": () => ({ approvedConsentVersion: "offer-automatic-charge-v1" }),
 };
 const keys = Object.keys(others);

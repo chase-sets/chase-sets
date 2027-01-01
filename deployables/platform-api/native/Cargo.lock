@@ -902,6 +902,7 @@ dependencies = [
  "chase-sets-discovery-voyage",
  "chase-sets-event-store",
  "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "discovery-seller-overlay",
  "futures-util",
