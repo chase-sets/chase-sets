@@ -429,7 +429,7 @@ export async function repointed(bench: Bench) {
     ["one", "Called"],
     ["two", "Called Otherwise"],
   ] as const)
-    await proposed(from, "several", { coordinates: { setId }, evidence: { label, of: setId } });
+    await proposed(from, "several", { coordinates: { setId, language }, evidence: { label, of: setId } });
   await bench.sync();
   // Not shown when it is accepted.
   await calls("\u00e5", "no name");
@@ -458,7 +458,7 @@ export const observed = (scopeRecordId: string, unitKey: string, more: JsonObjec
   scopeRecordId,
   providerKey: "zz",
   unitKey,
-  coordinates: { setId: "called" },
+  coordinates: { setId: "called", language },
   confidence: "high",
   reviewStatus: "proposed",
   provenance: { source: "parity", sourceId: " 1 ", sourceProfileKey: " Main ", sourceProfileVersion: "v1" },
@@ -501,8 +501,7 @@ export async function overtaken(bench: Bench) {
   const called = await propose(bench, "overtaken");
   const from = "proposed-scope-overtaken";
   const streamId = `catalog.provider-scope-mapping-${mappingId(from, "zz", "cards")}`;
-  const coordinates = { setId: "called", language };
-  await told(bench, streamId, [["catalog.provider-scope-mapping.proposed", observed(from, "cards", { coordinates })]]);
+  await told(bench, streamId, [["catalog.provider-scope-mapping.proposed", observed(from, "cards", {})]]);
   await bench.sync();
   // The first look at it is too old by the time it is retired. The second finds what the first did.
   await inTurn(
@@ -519,7 +518,7 @@ export async function overtaken(bench: Bench) {
         events: [
           {
             eventType: "catalog.provider-scope-mapping.proposed",
-            payload: observed(from, "cards", { coordinates, reviewStatus: "auto-accepted" }),
+            payload: observed(from, "cards", { reviewStatus: "auto-accepted" }),
           },
         ],
       }),
