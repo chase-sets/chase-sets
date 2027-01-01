@@ -160,8 +160,8 @@ nobody else, answers a tool only while its route is native, and keeps the keys o
 | `auth.revoke-session`         | `POST /sessions/{id}/revoke`         |
 | `auth.switch-session-account` | `POST /sessions/{id}/switch-account` |
 
-1. Whose sign-ins are told and changed is as at the routes: everybody's for an administrator with a session, and for
-   an agent those of the user it acts for.
+1. Everybody's sign-ins are told and changed, also by an agent of an operator. At the routes an agent has only those
+   of the user it acts for.
 2. The account of a move is looked at before the sign-in is, and has to begin with `acc_`.
 3. What cannot be done is refused in words of the tools' own. A change that came second is refused too. The
    refusal is the answer to its key, so asking again takes a new one.
