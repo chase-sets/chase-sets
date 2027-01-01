@@ -73,6 +73,11 @@ still to choose. The source profiles that `GET /import-batches/sources` tells ar
 [import jobs](../../../import-batches/api/import-batch-jobs-runner/README.md) read a file by. A test
 compares both with the TypeScript text they follow.
 
+`for_attention.rs` answers no route. It tells the [seller
+desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of Marketplace which
+files have rows that only their seller can put right, and needs `SELECT` on `inventory_import_batches`,
+`inventory_import_batch_rows` and `inventory_import_connector_shadows`.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers these tools and addresses with what the read of a route finds. The

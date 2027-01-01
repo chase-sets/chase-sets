@@ -97,6 +97,13 @@ The host relays the rest: the other changes, and
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
+`for_attention.rs` answers no route. It tells the [seller
+desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of Marketplace which
+shipments are not on their way, how many orders of other channels are ready for a label or wait for the
+seller first, and how many packages have a label and are not marked shipped. When an order has to be
+prepared before it can be counted, or without the carrier's account, it leaves the count to the
+TypeScript API.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers these tools and one address with what the read of a route finds. The

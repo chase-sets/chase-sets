@@ -69,6 +69,10 @@ it does not. Whoever may not connect a channel is told of none either way.
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
 
+The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
+Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
+answer that the route of one connection gives.
+
 ## What agents read
 
 At `/mcp`, `agents.rs` answers `channels.get-sale-earnings` with what `GET /api/channels/sale-earnings` finds, and says

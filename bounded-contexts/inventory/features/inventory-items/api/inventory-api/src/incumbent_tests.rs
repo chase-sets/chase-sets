@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, agents, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
+    channel_sku_changes, channel_skus, checkouts, collisions, for_attention, holds, import_commits,
     import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
     offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
     stock_intake,
@@ -73,6 +73,8 @@ const IMPORT_RUNTIME: &str = include_str!("../../../../import-batches/api/runtim
 const IMPORTS: &str = include_str!("../../../../import-batches/read-model/queries.ts");
 const SNAPSHOTS: &str = include_str!("../../../../import-batches/api/safe-snapshot.ts");
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
+const WAITING_IMPORTS: &str =
+    include_str!("../../../../import-batches/read-model/seller-attention-source.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
 const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
@@ -1996,6 +1998,33 @@ fn a_kind_is_named_in_the_same_words() {
     ] {
         assert_eq!(source.matches(&line).count(), 1, "{line}");
     }
+}
+
+/// The files that wait for their seller are asked for in the same words.
+#[test]
+fn the_files_that_wait_are_the_typescript_ones() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = |source, from, to| {
+        let found = part(source, from, to);
+        found.split_once('`').unwrap().1.to_owned()
+    };
+    let unready = text(
+        WAITING_IMPORTS,
+        "export const importResolutionRowPredicateSql = `",
+        "`;",
+    );
+    let shadow = text(SHADOWS, "export const isConnectorShadowSql", "`;");
+    let shadow = shadow.replace("${batchColumn}", "batch.batch_id");
+    assert!(
+        SHADOWS.contains("(batchColumn: string) => `NOT ${isConnectorShadowSql(batchColumn)}`;")
+    );
+    let asked = text(WAITING_IMPORTS, "        `SELECT\n", "`,\n");
+    let asked = asked.replace("${importResolutionRowPredicateSql}", &unready);
+    let asked = asked.replace(
+        "${notConnectorShadowSql(\"batch.batch_id\")}",
+        &format!("NOT {shadow}"),
+    );
+    assert_eq!(flat(&asked), flat(for_attention::UNRESOLVED));
 }
 
 /// What a returned card is, may be and becomes, and every word an operator is told about it.

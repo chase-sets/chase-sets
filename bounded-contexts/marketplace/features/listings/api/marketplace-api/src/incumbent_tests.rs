@@ -3422,7 +3422,7 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The seller's desk, which asks other contexts.
+/// The seller's desk, which has a crate of its own.
 const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
 
 /// What the TypeScript still changes.

@@ -110,7 +110,8 @@ offer becomes takes its place in that of Ordering.
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
 name the context's changes and reads among them:
 
-1. What waits at the seller's desk, which asks other contexts.
+1. What waits at the seller's desk, which asks other contexts and has
+   [a crate and a mount of its own](../../../seller-desk/api/seller-desk-api/README.md).
 2. A new listing that comes as a form, as one with photos does.
 3. What several photos show, named at once.
 4. Photos in a form of more than 64 MiB, or of a length it does not say.
