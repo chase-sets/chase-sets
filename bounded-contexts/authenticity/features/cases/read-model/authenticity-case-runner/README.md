@@ -42,8 +42,12 @@ from outside the group refuses it.
 
 ## Differences from the incumbent
 
-None that is known. A payload that is not an object stalls the group without
+None of its own. A payload that is not an object stalls the group without
 writing, as the incumbent's page read refuses it.
+
+Like every native group, it stops before a fact whose payload holds a number
+beyond a double, such as `1e400`, or is nested more than 127 levels deep: the
+shared page read does not take either.
 
 ## Evidence and cutover
 
