@@ -63,7 +63,7 @@ const UNPROVEN: Stop = Stop::Refused(StatusCode::CONFLICT, "staged-basis-unavail
 
 /// Why a request does not come to what it asked for.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub enum Stop {
     Refused(StatusCode, &'static str),
     /// Somebody else changed the run first.
     Overtaken,

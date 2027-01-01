@@ -1,5 +1,6 @@
 use crate::bound::{
-    Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, RECHECK, Run, end, expire, kept,
+    Claimant, Expiry, Fence, Found, Held, Member, Outcome, RAISE_HELD, RECHECK, Run, end, expire,
+    kept, proves,
 };
 use serde_json::json;
 

@@ -169,7 +169,7 @@ impl Fits<()> for bool {
 enum Sent {
     Begin(Begin),
     Move(Move),
-    Report(Report),
+    Report(Box<Report>),
 }
 
 fn sent(body: &[u8]) -> Result<Sent, Unfit> {
@@ -181,7 +181,7 @@ fn sent(body: &[u8]) -> Result<Sent, Unfit> {
     if value.get("stagedRun").is_some() {
         return begun(value).fits().map(Sent::Begin);
     }
-    report_of(&value).map(Sent::Report)
+    report_of(&value).map(Box::new).map(Sent::Report)
 }
 
 /// `isConnectorStagedRunBinding`. What it says of the run is looked at with the connection.
@@ -498,7 +498,7 @@ fn refused(status: StatusCode, reason: &str) -> Answer {
 pub enum Done {
     Settled,
     Left,
-    Refused(Answer, Refusal),
+    Refused(Box<Answer>, Refusal),
 }
 
 impl Done {
@@ -507,7 +507,7 @@ impl Done {
             Refused::Unproven => (StatusCode::BAD_REQUEST, Refusal::InvalidRequest),
             _ => (StatusCode::CONFLICT, Refusal::Conflict),
         };
-        Self::Refused(refused(status, why.code()), refusal)
+        Self::Refused(Box::new(refused(status, why.code())), refusal)
     }
 
     /// What was sent is not as agreed, or may not be done.
@@ -565,7 +565,7 @@ impl Connector {
         let (mut answer, reason) = match self.reported(call, &mut identity).await {
             Ok(Done::Settled) => (Answer::new(StatusCode::OK, json!({})), ACCEPTED),
             Ok(Done::Left) => return Answer::relayed(),
-            Ok(Done::Refused(answer, refusal)) => (answer, refusal.code()),
+            Ok(Done::Refused(answer, refusal)) => (*answer, refusal.code()),
             Err(refusal) => claims::refused(refusal, REPORT),
         };
         if self.note(REPORT, &identity, reason).await.is_err() {
