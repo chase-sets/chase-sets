@@ -2,7 +2,10 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, which of its contexts' appends notify the wake relay, and the binding of
 //! every context it reads and writes.
-use crate::{dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals};
+use crate::{
+    catalog_imports, dispatchers, durable_jobs, import_batches, realtime_outbox, retention,
+    work_signals,
+};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
 use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
@@ -201,6 +204,7 @@ jobs! {
     "catalog.display-identity-recompute" => catalog_recomputes::run_display_identity_recompute, DisplayIdentityRecompute;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
+    "job:catalog.source-observation-integration-jobs.lane-1" => catalog_imports::run_imports, Imports, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
@@ -417,12 +421,16 @@ pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
     stops.chain([provider_scopes::WINDOWS])
 }
 
-/// The lane that promotes what an operator chose of the providers' records. The worker gives it,
-/// before its first pass, each setting that may stop a promotion by its own name
-/// (`promotion_stops`), whether this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`),
-/// and where it makes and keeps the cards' pictures (`PICTURES` and, for another address than
-/// the region's own at AWS, `PICTURES_ENDPOINT`).
+/// The lane that promotes what an operator chose of the providers' records, and the one that imports
+/// them and brings those promoted earlier up to date. The worker gives both, before their first
+/// pass, each setting that may stop a promotion by its own name (`promotion_stops`), whether this is
+/// production, `on` or `off` (`PROMOTES_IN_PRODUCTION`), and where it makes and keeps the cards'
+/// pictures (`PICTURES` and, for another address than the region's own at AWS, `PICTURES_ENDPOINT`).
 pub const PROMOTING: &str = "job:catalog.source-observation-bulk-jobs.lane-1";
+pub const IMPORTING: &str = "job:catalog.source-observation-integration-jobs.lane-1";
+pub fn promotes(name: &str) -> bool {
+    [PROMOTING, IMPORTING].contains(&name)
+}
 pub fn promotion_stops() -> impl Iterator<Item = &'static str> {
     promotion_stops::SETTINGS.into_iter()
 }
@@ -440,6 +448,10 @@ pub const PICTURES: [&str; 8] = [
     "NATIVE_CATALOG_PICTURE_PATH_STYLE",
 ];
 pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";
+/// What the worker gives the lane that imports beside those: each further setting that may stop an
+/// import (`catalog_imports::settings`), and the deployment's name, which says whose account the
+/// usage of a provider belongs to.
+pub const IMPORTS_FOR: &str = "NATIVE_CATALOG_ENVIRONMENT";
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of
