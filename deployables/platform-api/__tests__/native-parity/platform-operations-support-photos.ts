@@ -311,11 +311,9 @@ export async function kept(bench: Bench) {
       compare.same(of("a type in capitals"), 201, typed, { door: here }),
     );
 
-    const { rows } = await bench.databases
-      .on("native", context)
-      .query<{
-        version: string;
-      }>("SELECT max(stream_version)::text AS version FROM event_store_events WHERE stream_id = $1", [streamOf(one)]);
+    const { rows } = await bench.databases.on("native", context).query<{
+      version: string;
+    }>("SELECT max(stream_version)::text AS version FROM event_store_events WHERE stream_id = $1", [streamOf(one)]);
     await tell(bench, one, [closed()], Number(rows[0]!.version));
     await sees(bench, of("a photo of a case that is over"), one, photos.slice(0, 1), "stranger");
     const late = add(bench, one, [photo(await draw("small"))]);
