@@ -283,7 +283,8 @@ async fn admit(db: &mut Session, of: Scope<'_>, sent: &Evidence) -> Result<bool,
     for mut product in products.drain(..) {
         let item = items.get(product.id.to_string()).and_then(Value::as_str);
         let item = item.ok_or_else(rows::unread)?;
-        if let Some(now) = reading.settle(&mut product, known.get(&product.id).copied()) {
+        let before = known.get(&product.id).copied();
+        if let Some(now) = reading.settle(&mut product, before) {
             remember(db, of, (product.id, item), now, &at).await?;
         }
         cards.push(told(product, item));
