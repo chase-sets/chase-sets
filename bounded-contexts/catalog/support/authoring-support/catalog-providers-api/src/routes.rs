@@ -5,7 +5,7 @@ use crate::{
     scrydex::Scrydex,
     sets, units,
     usage::Account,
-    workbench::{self, SOURCE_OPTIONS, SURFACE},
+    workbench::{self, IMPORT_PREVIEW, SOURCE_OPTIONS, SURFACE},
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Refusals,
@@ -108,6 +108,7 @@ pub static CONTEXT: Context = Context {
             of_an_operator(ATTENTION_QUEUE, Waits::All),
             of_an_operator(SURFACE, Waits::All),
             of_an_operator(SOURCE_OPTIONS, Waits::All),
+            of_an_operator(IMPORT_PREVIEW, Waits::All),
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
             rule(Method::POST, QUOTE, "catalog.manage", Waits::None),
@@ -276,6 +277,9 @@ impl Answers for Routes {
                 }
                 (SOURCE_OPTIONS, Some(caller)) => {
                     workbench::source_options(asking, caller, &call.query).await
+                }
+                (IMPORT_PREVIEW, Some(caller)) => {
+                    workbench::import_preview(asking, caller, &call.query).await
                 }
                 (CREATE, Some(caller)) => {
                     let trace = call.trace.as_ref();

@@ -131,6 +131,31 @@ fn the_rules_are_the_incumbent_text() {
             "function scrydexOnePieceOnlyUnitKeys(",
             0x4a49_f1f1_ba6d_6a52,
         ),
+        // What an import is called and asks for, as its preview tells it.
+        (
+            SCRYDEX,
+            "const scrydexCardSelect =",
+            "\nconst scrydexSealedSelect",
+            0x6289_243a_cf13_b650,
+        ),
+        (
+            SCRYDEX,
+            "const scrydexSealedSelect =",
+            "\n",
+            0x2e16_6470_71f6_4b01,
+        ),
+        (
+            SCRYDEX,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
+        ),
+        (
+            YGOPRODECK,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
+        ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
         (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),
         (LORCANAJSON, PLAN, PLAN_END, 0xfb76_e32b_43d4_dc1a),

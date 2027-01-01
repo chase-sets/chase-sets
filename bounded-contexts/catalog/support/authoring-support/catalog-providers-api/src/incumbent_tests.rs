@@ -29,6 +29,9 @@ const TCGDEX: &str = observations!("api/providers/tcgdex/adapter.ts");
 const SURFACES: &str = observations!("api/route-modules/primary-workbench-surface-routes.ts");
 const SURFACE_READ: &str = observations!("api/admin/primary-workbench-surface-read.ts");
 const PLACE: &str = observations!("api/admin/scope-detail-workbench-location.ts");
+const IMPORT_PREVIEW: &str = observations!("api/admin/daily-import-preview.ts");
+const IMPORTS: &str = observations!("api/source-observation-provider-import-runtime.ts");
+const JOB_WORDS: &str = observations!("api/source-observation-job-serialization.ts");
 const RUNS: &str = observations!("api/source-observation-catalog-sync-run-runtime.ts");
 const SESSION: &str = include_str!(
     "../../../../features/operator-session/ui/admin-panel/operator-session-admin-types.ts"
@@ -404,6 +407,61 @@ fn the_typescript_is_the_one_this_follows() {
             "function sourceOptionPageError(",
             "\nfunction sourceOptionRefusalBody(",
             0x44c3_5d42_3656_3333,
+        ),
+        // What an import of the chosen set would ask for.
+        (
+            SURFACES,
+            "  app.get(\"/workbench-surfaces/daily/import-preview\",",
+            "\n  });\n",
+            0xe031_25ae_7c24_02da,
+        ),
+        (
+            SURFACES,
+            "    previewIntegrationImport:",
+            "\n        : undefined,\n",
+            0xe17f_35cb_ce37_ac62,
+        ),
+        (
+            SURFACE_READ,
+            "export async function readCatalogPrimaryWorkbenchDeferredImportPreview(",
+            "\n}\n",
+            0x26c9_a4c2_e90d_0264,
+        ),
+        (
+            IMPORT_PREVIEW,
+            "// Both the planned scope and the selected route",
+            "\nexport class CatalogImportPreviewTimeoutError ",
+            0x7878_034c_8c4c_9d13,
+        ),
+        (
+            IMPORT_PREVIEW,
+            "export function boundCatalogImportPreview<",
+            "\n}\n",
+            0x763e_e3a3_c253_c5ff,
+        ),
+        (
+            JOBS,
+            "  async function previewIntegrationImport(",
+            "\n  }\n",
+            0x8471_5109_8d5a_8319,
+        ),
+        (
+            IMPORTS,
+            "  async function resolveProviderAdapterImportTargets(",
+            "\n  }\n",
+            0x211f_177b_7e53_7fef,
+        ),
+        (
+            IMPORTS,
+            "  async function previewProviderAdapterIntegrationImportTargets(",
+            "\n  }\n",
+            0xa342_9699_fe01_a90d,
+        ),
+        (
+            JOB_WORDS,
+            "export function integrationImportPreviewTargetFromPlan(",
+            "\n}\n",
+            0x8bdd_6d51_2c3f_6278,
         ),
         (
             PLACE,

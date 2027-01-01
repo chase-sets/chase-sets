@@ -4,7 +4,7 @@
 //! are told here, the daily one in `daily.rs`.
 
 use crate::{
-    daily, overview,
+    daily, overview, preflight,
     routes::{Asking, now},
 };
 use catalog_control_plane_readiness::overview::read;
@@ -30,6 +30,9 @@ pub const SURFACE: &str = "/api/catalog/source-observations/workbench-surfaces/{
 /// What is on the lists that a scope is chosen from on the daily page.
 pub const SOURCE_OPTIONS: &str =
     "/api/catalog/source-observations/workbench-surfaces/daily/source-options";
+/// What an import of the set that is chosen there would ask its provider for.
+pub const IMPORT_PREVIEW: &str =
+    "/api/catalog/source-observations/workbench-surfaces/daily/import-preview";
 pub const NO_SURFACE: &str = "The workbench surface must be daily, governance, or health.";
 pub const NO_LOCATION: &str = "The workbench location must be a Catalog admin path.";
 
@@ -109,6 +112,18 @@ pub async fn source_options(
 ) -> Result<Answer, Failed> {
     match query.get("location").and_then(page) {
         Some(url) => daily::source_options(asking, caller, url).await,
+        None => Ok(no_location()),
+    }
+}
+
+/// `GET ../daily/import-preview`
+pub async fn import_preview(
+    asking: &Asking,
+    caller: &Caller,
+    query: &Query,
+) -> Result<Answer, Failed> {
+    match query.get("location").and_then(page) {
+        Some(url) => preflight::told(asking, caller, url).await,
         None => Ok(no_location()),
     }
 }

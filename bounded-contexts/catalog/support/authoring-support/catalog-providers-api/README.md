@@ -19,6 +19,7 @@ named with or without `catalog`.
 | `GET /api/catalog/source-observations/workbench-surfaces/health` | `workbench.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily` | `daily.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily/source-options` | `daily.rs` |
+| `GET /api/catalog/source-observations/workbench-surfaces/daily/import-preview` | `preflight.rs` |
 | `POST /api/catalog/scope-sync-batches/preview` | `batches.rs` |
 | `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
 | `POST /api/catalog/scope-sync-batches/counts/quote` | `counts.rs` |
@@ -28,9 +29,7 @@ named with or without `catalog`.
 | `POST /api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run` | `refresh.rs` |
 
 Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue, the workbench and a quote that is
-read again wait for every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
-(`GET .../workbench-surfaces/daily/import-preview`), stays with the TypeScript API: a provider has to be asked
-for it.
+read again wait for every projection of the Catalog, the others for none.
 
 **What each unit of a provider can do.** An operator is told, for every unit, whether it may be asked for
 options, may import and has what it needs, what the settings of this process stop, and what is left of the
@@ -136,6 +135,17 @@ provider has, which the daily page asks for once it is drawn, with the fields to
    whose lists a setting stops.
 4. An option is called by its English name if that can be trusted, with the provider's own behind it. What else a
    provider says of an option is not told.
+
+**What an import would ask for.** `daily/import-preview` tells what an import of the set that is chosen on the daily
+page would ask its provider for, which that page asks for after the rest. The steps and the estimate are made by
+`preview.rs` of [the planner](../../../features/source-observations/api/providers/sync-scope-planner-native/src/lib.rs).
+
+1. The same location as the page's says which provider, unit and set are meant. Without all three, and where the
+   provider, its unit or the settings allow no import of it, the answer is null. TCGplayer has none.
+2. For a set of Scrydex, the account is asked for as it is now, once for each request, and the check is kept in the
+   ledger. The number of requests is known if the set was counted. No other provider is asked.
+3. After 2.5 seconds the answer is `unavailable`.
+4. One product, and a provider that would have to be asked which sets it has, are left to the TypeScript API.
 
 **A batch of syncs.** An operator chooses Scope Records, by their ids or by game, kind and language, and is told
 what a sync of each would ask of its providers. That is the preview. The confirmation names the preview by its

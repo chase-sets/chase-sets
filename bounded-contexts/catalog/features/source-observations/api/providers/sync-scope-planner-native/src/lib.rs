@@ -8,6 +8,7 @@ pub mod game;
 pub mod gates;
 pub mod import;
 pub mod mapping;
+pub mod preview;
 pub mod profile;
 pub mod scope;
 pub mod scrydex;
