@@ -79,6 +79,7 @@ import type {
   CatalogAdminReplayReapplyImpactSummaryReadModel,
   CatalogAdminRollbackRetirementImpactSummaryReadModel,
 } from "./admin/admin-control-plane-read-model-contracts";
+import type { PromotionReaderWait } from "./promotion/promotion-reader-wait";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import type {
   ProviderAdapter,
@@ -1069,6 +1070,8 @@ export type BulkReviewJobServices = Readonly<{
       workflowMaxActiveClaims?: number;
       jobMaxActiveClaims?: number;
       laneName?: string | null;
+      /** Leaves a set's bulk promotion unclaimed while the pages that show its cards are far behind. */
+      promotionReaderWait?: PromotionReaderWait;
     } & SourceObservationJobRunContext,
   ) => Promise<number>;
   getBulkReviewWorkUnitSummary: (input?: { jobId?: string | null }) => Promise<DurableJobWorkUnitSummary>;

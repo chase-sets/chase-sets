@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
@@ -40,6 +40,7 @@ import {
   type PromotionTargetExclusion,
   type PromotionTargetSession,
 } from "../api/promotion/promotion-target-exclusion";
+import { PROMOTION_READER_CHECK_MS, PROMOTION_READER_STALLED_MS } from "../api/promotion/promotion-reader-wait";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import {
   normalizeCatalogProviderSourceObservation,
@@ -726,6 +727,205 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
       [job.jobId],
     );
     expect(ended.rows).toHaveLength(1);
+  });
+
+  describe("a set's promotion while search and the item pages are behind", () => {
+    const otherScopeRecordId = "scope_bulk_other_set";
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    let behind: bigint | Error;
+    let standsStill = false;
+    let reads = 0;
+
+    beforeEach(() => {
+      // Only the clock that the lanes and their wait read; the database driver keeps its timers.
+      vi.useFakeTimers({ toFake: ["performance"] });
+      logger.info.mockClear();
+      logger.warn.mockClear();
+      behind = 0n;
+      standsStill = false;
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** The worker's two lanes, told by the host how far one reader is behind. */
+    function twoLanes() {
+      const lanes = catalogModule.workerJobFactories
+        .createCatalogBulkJobRunners({
+          services: { catalog: { sourceObservations: runtime } },
+          config: {
+            workerId: "waiting",
+            leaseTtlMs: 30_000,
+            sourceObservationBulkJobLaneCount: 2,
+            sourceObservationBulkJobWorkflowMaxActiveClaims: 2,
+            sourceObservationBulkJobMaxActiveClaimsPerJob: 2,
+          },
+          ports: {
+            readCatalogPromotionReaderLag: async () => {
+              if (behind instanceof Error) throw behind;
+              return [
+                {
+                  targetContextName: "discovery",
+                  projectionName: "discovery-search-item-projection",
+                  eventsBehind: behind,
+                  // A reader that works has moved at every read.
+                  checkpoint: String(standsStill ? 7 : (reads += 1)),
+                  rebuilding: false,
+                },
+              ];
+            },
+          },
+          logger,
+        } as unknown as Parameters<typeof catalogModule.workerJobFactories.createCatalogBulkJobRunners>[0])
+        .filter((runner) => runner.name.includes("source-observation-bulk-jobs"));
+      expect(lanes).toHaveLength(2);
+      /** A pass of each lane; how many units the two ended. */
+      const pass = async () =>
+        (await Promise.all(lanes.map((lane) => lane.runOnce()))).reduce((sum, { processed }) => sum + processed, 0);
+      return {
+        lanes,
+        pass,
+        async drain() {
+          let ended = 0;
+          for (let handled = await pass(); handled > 0; handled = await pass()) ended += handled;
+          return ended;
+        },
+      };
+    }
+
+    const atTheNextCheck = (worst: bigint | Error) => {
+      behind = worst;
+      vi.advanceTimersByTime(PROMOTION_READER_CHECK_MS);
+    };
+    const logged = (level: "info" | "warn") => logger[level].mock.calls.map(([, fields]) => fields.type);
+
+    async function promoteSetOf(cards: number) {
+      const candidates = candidateWriter(pools.catalog, eventStore);
+      for (const index of range(cards)) {
+        await candidates.create(`cand_wait_${pad(index)}`, snapshot(`cand_wait_${pad(index)}`));
+      }
+      return runtime.enqueueCatalogMergeCandidateBulkJob({ kind: "merge-candidate-promote", scopeRecordId, context });
+    }
+
+    it("claims no further card above the upper limit, and goes on only at the lower one", async () => {
+      const promotion = await promoteSetOf(6);
+      const { lanes, pass, drain } = twoLanes();
+
+      // Nothing promoted lately, so nothing is read for the first card. The readers are read before the second.
+      behind = 1_500n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect((await lanes[1]!.runOnce()).processed).toBe(0);
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "running",
+        progress: { completed: 1, total: 6 },
+      });
+
+      // Below the upper limit, above the lower one: still waiting.
+      atTheNextCheck(600n);
+      expect(await pass()).toBe(0);
+
+      // A deferral of another set is not held up.
+      await seedScopeRecord(pools.catalog, otherScopeRecordId);
+      const conflict = snapshot("cand_other_conflict", { blocking: true });
+      await candidateWriter(pools.catalog, eventStore).create("cand_other_conflict", {
+        ...conflict,
+        identity: { ...conflict.identity, scopeRecordId: otherScopeRecordId },
+      });
+      const deferral = await runtime.enqueueCatalogMergeCandidateBulkJob({
+        kind: "merge-candidate-defer",
+        scopeRecordId: otherScopeRecordId,
+        reason: "Deferred while a promotion waits.",
+        context,
+      });
+      expect(await drain()).toBeGreaterThan(0);
+      expect(await requireJob(runtime, deferral.jobId)).toMatchObject({ status: "completed" });
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "running",
+        progress: { completed: 1, total: 6 },
+      });
+
+      atTheNextCheck(500n);
+      await drain();
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 6, total: 6 },
+      });
+      expect(logged("info")).toEqual(["catalog.promotion.reader_wait_started", "catalog.promotion.reader_wait_ended"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("goes on when the readers cannot be read", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass, drain } = twoLanes();
+      behind = 5_000n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect(await pass()).toBe(0);
+
+      atTheNextCheck(new Error("connection refused"));
+      await drain();
+
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+      });
+      expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
+    });
+
+    it("ends the wait, and says nothing more, once the set's promotion is cancelled", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass } = twoLanes();
+      behind = 5_000n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect(await pass()).toBe(0);
+
+      // A promotion is left, so the log repeats that it waits.
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(await pass()).toBe(0);
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+      ]);
+
+      await runtime.cancelCatalogMergeCandidateBulkJob({ jobId: promotion.jobId, context });
+      vi.advanceTimersByTime(5 * 60_000);
+      await pass();
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+        "catalog.promotion.reader_wait_ended",
+      ]);
+      expect(logger.info.mock.calls.at(-1)![0]).toContain("no set's promotion is left");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("goes on without a reader that is behind and does not move, also with the next set", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass, drain } = twoLanes();
+      behind = 5_000_000n;
+      standsStill = true;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      vi.advanceTimersByTime(PROMOTION_READER_STALLED_MS - PROMOTION_READER_CHECK_MS);
+      expect(await pass()).toBe(0);
+
+      atTheNextCheck(5_000_000n);
+      await drain();
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+      });
+      expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
+
+      const next = await runtime.enqueueCatalogMergeCandidateBulkJob({
+        kind: "merge-candidate-promote",
+        scopeRecordId,
+        context,
+      });
+      atTheNextCheck(5_000_000n);
+      await drain();
+      expect(await requireJob(runtime, next.jobId)).toMatchObject({ status: "completed" });
+      expect(logger.warn).toHaveBeenCalledOnce();
+    });
   });
 
   describe("operator cancel", () => {
