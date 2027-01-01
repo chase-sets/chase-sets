@@ -742,17 +742,21 @@ export const nativeApiStagingExcept = [
 // Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
 // one out of both hands it back.
 export const nativeApiProductionContexts = {
+  checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
+  "platform-operations": nativeApiContexts["platform-operations"],
   settlement: nativeApiContexts.settlement,
 };
 export const nativeApiProductionExcept = [
+  "checkout:writes",
   "collections:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
+  "platform-operations:writes",
   "settlement:writes",
 ];
 
