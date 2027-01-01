@@ -119,7 +119,7 @@ describe("questions to Prometheus", () => {
     expect(alert).toContain(`${name}_bucket{holder_kind="reaction"}`);
   });
 
-  it("reads how long events took until their group's turn had ended, and how long checkouts waited", async () => {
+  it("reads how long events took until their group's turn had ended, and how long checkouts took to be fresh", async () => {
     const { lines, seen, marked } = await asked(
       (place) =>
         place < 3
@@ -137,20 +137,20 @@ describe("questions to Prometheus", () => {
     expect(lines).toEqual([
       "From an event to the end of its group's turn, pods of the last hour, in staging:",
       `Turns by how the schedule learnt of the event, since each pod started (${turns}_count): stored 906, told 102.`,
-      `Milliseconds that half of them stayed under (${turns}_bucket): stored 906, told 102.`,
-      `Milliseconds that 90 percent of them stayed under (${turns}_bucket): stored 906, told 102.`,
-      `Waits for a checkout session's projection since each pod started (${waits}_count): platform-api-native 31.`,
-      `Milliseconds that 90 percent of those waits stayed under (${waits}_bucket): platform-api-native 31.`,
+      `Milliseconds that half of them took at most (${turns}_bucket): stored 906, told 102.`,
+      `Milliseconds that 90 percent of them took at most (${turns}_bucket): stored 906, told 102.`,
+      `Checks that found a checkout session's projection fresh, since each pod started (${waits}_count): platform-api-native 31.`,
+      `Milliseconds that 90 percent of those took at most (${waits}_bucket): platform-api-native 31.`,
     ]);
     const queries = seen.map(({ url }) => url.searchParams.get("query"));
     const worker = '{service_name=~"platform-worker|platform-worker-native",deployment_environment="staging"}[1h]';
-    expect(queries[2]).toBe(`histogram_quantile(0.9, sum by (wake, le) (rate(${turns}_bucket${worker}))) > 0`);
+    expect(queries[2]).toBe(`histogram_quantile(0.9, sum by (wake, le) (max_over_time(${turns}_bucket${worker}))) > 0`);
     const board = readFileSync(
       resolve("infrastructure/observability/stack/grafana/dashboards/projection-freshness.json"),
       "utf8",
     );
     expect(board).toContain(`${waits}_bucket{route_path`);
-    for (const label of ['projection="checkout.session-projection"', 'outcome="fresh"']) {
+    for (const label of ['projection="checkout.session-projection"', 'source_context="checkout"', 'outcome="fresh"']) {
       expect(queries[4]).toContain(label);
       expect(board).toContain(JSON.stringify(label).slice(1, -1));
     }

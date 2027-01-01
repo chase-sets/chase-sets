@@ -33,11 +33,12 @@ const ofReactions = (environment) =>
 
 const ofTurns = (environment) =>
   `{service_name=~"${typescriptWorker}|${nativeWorker}",deployment_environment="${environment}"}[1h]`;
-// How long a read of a checkout session waited for its projection, whichever host answered.
+// The checks that found a checkout session's projection fresh, at once or after a wait, whichever host answered.
 const ofSessions = (environment) =>
-  `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}",projection="checkout.session-projection",outcome="fresh"}[1h]`;
+  `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[1h]`;
+// Of the same turns or checks as the count beside it: `rate` would leave out what a new pod did before its first export.
 const under = (share, metric, label, of) => (environment) =>
-  `histogram_quantile(${share}, sum by (${label}, le) (rate(${metric}_bucket${of(environment)}))) > 0`;
+  `histogram_quantile(${share}, sum by (${label}, le) (max_over_time(${metric}_bucket${of(environment)}))) > 0`;
 
 /** What the two hosts of the API sent. `answers` has the rows of each question, or nothing where it got no answer. */
 function judgeApiHosts(answers) {
@@ -124,25 +125,25 @@ export const lists = {
         query: (environment) => `sum by (wake) (max_over_time(${turns}_count${ofTurns(environment)}))`,
       },
       {
-        title: "Milliseconds that half of them stayed under",
+        title: "Milliseconds that half of them took at most",
         metric: `${turns}_bucket`,
         labels: ["wake"],
         query: under(0.5, turns, "wake", ofTurns),
       },
       {
-        title: "Milliseconds that 90 percent of them stayed under",
+        title: "Milliseconds that 90 percent of them took at most",
         metric: `${turns}_bucket`,
         labels: ["wake"],
         query: under(0.9, turns, "wake", ofTurns),
       },
       {
-        title: "Waits for a checkout session's projection since each pod started",
+        title: "Checks that found a checkout session's projection fresh, since each pod started",
         metric: `${freshWaits}_count`,
         labels: ["service_name"],
         query: (environment) => `sum by (service_name) (max_over_time(${freshWaits}_count${ofSessions(environment)}))`,
       },
       {
-        title: "Milliseconds that 90 percent of those waits stayed under",
+        title: "Milliseconds that 90 percent of those took at most",
         metric: `${freshWaits}_bucket`,
         labels: ["service_name"],
         query: under(0.9, freshWaits, "service_name", ofSessions),
