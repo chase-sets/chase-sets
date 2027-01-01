@@ -35,10 +35,14 @@ beforeEach(async () => {
 async function shop() {
   const db = f.db();
   const r = f.runtime();
-  const { authorizationUrl } = await r.service.start(owner, true);
-  const state = new URL(authorizationUrl).searchParams.get("state")!;
-  const { connectionId } = await r.service.callback(owner, state, "synthetic-code", context());
-  const target = { accountId: owner, connectionId };
+  const connect = async () => {
+    const { authorizationUrl } = await r.service.start(owner, true);
+    const state = new URL(authorizationUrl).searchParams.get("state")!;
+    const { connectionId } = await r.service.callback(owner, state, "synthetic-code", context());
+    const target = { accountId: owner, connectionId };
+    await setup.select(target, choice(0), context());
+    return target;
+  };
   const setup = createEbaySellerSetupRuntime({
     db,
     eventStore: r.eventStore,
@@ -53,7 +57,8 @@ async function shop() {
       }),
     },
   });
-  await setup.select(target, choice(0), context());
+  const target = await connect();
+  const { connectionId } = target;
   await db.query(
     `INSERT INTO channels_connection_facts
      (connection_id,account_id,provider_key,environment,status,updated_at,connection_stream_version)
@@ -104,7 +109,7 @@ async function shop() {
     /** The Inventory API says that it holds more than it shows. */
     short: false,
   };
-  const post: EbayPost = async (_url, _token, body) => {
+  const post = vi.fn<EbayPost>(async (_url, _token, body) => {
     if (JSON.stringify(body).includes("pageCursor")) return { status: 503, body: {} };
     if (ebay.unreadable) return { status: 200, body: { data: null } };
     const listings = Object.entries(ebay.search).map(([listingId, quantityAvailable]) => ({
@@ -146,7 +151,7 @@ async function shop() {
         },
       },
     };
-  };
+  });
   const matches = createEbayListingMatches({
     db,
     censusLimits: limits,
@@ -215,11 +220,17 @@ async function shop() {
     paused.delete(runId);
     return { kind: "released" as const, heldListingCount: 0 };
   });
-  const origins = createEbayCardOrigins({
-    db,
-    marketplaceClamp: { kind: "available", port: { engage, recover } as never },
-    context,
-  });
+  /** A worker that just started, so it looks at everything again. */
+  const worker = (censusLimits = limits) =>
+    createEbayCardOrigins({
+      db,
+      ebayConnection: r.service,
+      marketplaceClamp: { kind: "available", port: { engage, recover } as never },
+      context,
+      post,
+      censusLimits,
+    });
+  const origins = worker();
   const authority = createEbayCardOriginAuthority(db);
   // What the seller's page showed last of each card.
   const page = new Map<string, string | null>();
@@ -232,8 +243,29 @@ async function shop() {
     db,
     r,
     target,
+    connect,
     ebay,
+    post,
     ask,
+    /** What the job does by itself. Answers how often it asked eBay. */
+    look: async (censusLimits = limits) => {
+      const before = post.mock.calls.length;
+      await worker(censusLimits).processCardOrigins();
+      return post.mock.calls.length - before;
+    },
+    /** As if this much time had passed for the cards and the day's look at them. */
+    later: async (time: string) => {
+      await db.query(
+        "UPDATE channels_ebay_card_origins SET added_at=added_at-$1::interval,seen_at=seen_at-$1::interval",
+        [time],
+      );
+      await db.query("UPDATE channels_ebay_seller_bindings SET cards_check_due_at=cards_check_due_at-$1::interval", [
+        time,
+      ]);
+      await db.query("UPDATE channels_ebay_listing_census_reservations SET reserved_at=reserved_at-$1::interval", [
+        time,
+      ]);
+    },
     check: () => ask({ intent: "scan" }),
     origins,
     engage,
@@ -635,8 +667,152 @@ describe("a card that was added from an eBay listing", () => {
     expect(await s.onSale()).toEqual([card]);
 
     await s.db.query("INSERT INTO channels_ebay_closed_accounts (account_id) VALUES ($1)", [owner]);
-    await createEbayCardOrigins({ db: s.db, marketplaceClamp: { kind: "not-mounted" }, context }).processCardOrigins();
+    await s.look();
     const { rows } = await s.db.query("SELECT 1 FROM channels_ebay_card_origins");
     expect(rows).toEqual([]);
+  });
+});
+
+describe("the daily look at the eBay listings that cards were added from", () => {
+  /** The seller added both cards two days ago and hasn't checked their listings since. */
+  async function quietShop() {
+    const s = await shop();
+    // On the day they are added, they were just read from eBay.
+    expect(await s.look()).toBe(0);
+    await s.later("2 days");
+    return s;
+  }
+  const missing = async (s: Awaited<ReturnType<typeof shop>>) =>
+    (await s.origins.missingCards(owner)).cards.map(({ itemId }) => itemId);
+  const spent = async (s: Awaited<ReturnType<typeof shop>>) =>
+    (
+      await s.db.query<{ checks: number; calls: number }>(
+        `SELECT count(*)::int AS checks,coalesce(sum(calls),0)::int AS calls FROM channels_ebay_listing_census_reservations
+         WHERE binding_id IN (SELECT binding_id FROM channels_ebay_seller_bindings)`,
+      )
+    ).rows[0];
+
+  it("takes a card off sale here whose listing ended, without the seller checking anything", async () => {
+    const s = await quietShop();
+    expect(await s.look()).toBe(1);
+    expect(await s.look()).toBe(0);
+    await s.later("23 hours");
+    expect(await s.look()).toBe(0);
+    expect(await missing(s)).toEqual([]);
+
+    delete s.ebay.search[onEbay.card];
+    await s.later("2 hours");
+    expect(await s.look()).toBe(1);
+    expect(await missing(s)).toEqual([card]);
+    expect(await s.onSale()).toEqual([managed]);
+    // None of it came out of the seller's own checks.
+    expect(await spent(s)).toEqual({ checks: 0, calls: 0 });
+  });
+
+  it.each(["unreadable", "cutOff"] as const)("says nothing when it is %s, and tries again later", async (how) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await quietShop();
+    s.ebay.search = {};
+    s.ebay[how] = true;
+    expect(await s.look()).toBeGreaterThan(0);
+    expect(await missing(s)).toEqual([]);
+    expect(warn).toHaveBeenLastCalledWith("[channels] the daily look at cards from eBay did not finish", {
+      connectionId: s.target.connectionId,
+      reason: expect.any(String),
+    });
+    s.ebay[how] = false;
+    expect(await s.look()).toBe(0);
+    await s.later("3 hours");
+    expect(await s.look()).toBe(1);
+    expect(await missing(s)).toEqual([card, managed]);
+    warn.mockRestore();
+  });
+
+  it("is not needed on a day when the seller checked their listings", async () => {
+    const s = await quietShop();
+    await s.check();
+    expect(await s.look()).toBe(0);
+    await s.later("25 hours");
+    expect(await s.look()).toBe(1);
+  });
+
+  it.each([
+    ["the seller answered", "UPDATE channels_ebay_card_origins SET confirmed_at=now()"],
+    ["the seller is being asked", "UPDATE channels_ebay_card_origins SET missing_at=now()"],
+    ["none is in stock", "UPDATE channels_inventory_item_facts SET total_quantity=0"],
+    [
+      "both are managed",
+      `INSERT INTO channels_ebay_sale_links
+       (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
+       SELECT 'chn',item_id,'sku',account_id,'listing-'||item_id,item_id,now(),now() FROM channels_ebay_card_origins`,
+    ],
+    [
+      "the seller doesn't let Chase Sets search their listings",
+      "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-'listingCensus'",
+    ],
+  ])("is not done when %s", async (_, change) => {
+    const s = await quietShop();
+    await s.db.query(change);
+    expect(await s.look()).toBe(0);
+  });
+
+  it("goes on after the seller connected the same eBay account again", async () => {
+    const s = await quietShop();
+    await s.r.feed.disconnectChannelConnection(s.target, context());
+    expect(await s.look()).toBe(0);
+    await s.connect();
+    delete s.ebay.search[onEbay.card];
+    expect(await s.look()).toBe(1);
+    expect(await missing(s)).toEqual([card]);
+  });
+
+  it("leaves half of what all sellers may ask of eBay to their own checks", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await quietShop();
+    const day = { ...limits, appCallsPerDay: 2000 };
+    await s.db.query(
+      `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
+       VALUES (gen_random_uuid(),'another seller','scan',968)`,
+    );
+    expect(await s.look(day)).toBe(0);
+    expect(warn).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ reason: "census-deferred" }));
+    await s.db.query("UPDATE channels_ebay_listing_census_reservations SET calls=967");
+    await s.later("3 hours");
+    expect(await s.look(day)).toBe(1);
+    warn.mockRestore();
+  });
+
+  it("leaves a listing alone that eBay was asked to move and does not show yet", async () => {
+    const s = await quietShop();
+    await s.check();
+    const { rows } = await s.db.query<{ stream_id: string; payload: object; version: string }>(
+      `SELECT stream_id,payload,stream_version::text AS version FROM event_store_events
+       WHERE event_type='channels.ebay-listing-scan.completed' ORDER BY global_position DESC LIMIT 1`,
+    );
+    await s.r.eventStore.appendToStream({
+      streamId: rows[0]!.stream_id,
+      expectedVersion: Number(rows[0]!.version),
+      context: context(),
+      events: [
+        {
+          eventType: "channels.ebay-listing-scan.completed",
+          payload: { ...rows[0]!.payload, adopted: [onEbay.managed] },
+        },
+      ],
+    });
+    s.ebay.search = {};
+    await s.later("25 hours");
+    expect(await s.look()).toBe(1);
+    expect(await missing(s)).toEqual([card]);
+  });
+
+  it("does not undo what a later check saw when it ends after that check", async () => {
+    const s = await quietShop();
+    const { rows } = await s.db.query<{ binding: string; before: Date }>(
+      "SELECT binding_id AS binding,now() AS before FROM channels_ebay_seller_bindings",
+    );
+    await s.check();
+    await recordOriginReading(s.db, rows[0]!.binding, { live: [], unclear: [] }, rows[0]!.before);
+    expect(await missing(s)).toEqual([]);
   });
 });

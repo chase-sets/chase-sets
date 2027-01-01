@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import type { OriginReading } from "../domain/card-origin";
 import { addedSql, managedSql, watchedSql } from "./schema";
 
@@ -72,13 +73,42 @@ export async function cardMayGoOnSale(db: PgQueryable, accountId: string, itemId
   return rows.length === 0;
 }
 
+/** How long a daily look that did not finish waits for the next try. */
+const lookAgainSeconds = 3 * 60 * 60;
+
+export type DailyLook = Readonly<{ accountId: string; connectionId: string; startedAt: Date }>;
+
+/**
+ * Takes the connected seller who waits longest for the daily look: one with a card in stock whose eBay listing is not
+ * managed and of which nothing is known to have changed. A card added today was just read from eBay.
+ */
+export async function claimDailyLook(db: PgQueryable, environment: ChannelEnvironment): Promise<DailyLook | null> {
+  const { rows } = await db.query<DailyLook>(
+    `UPDATE channels_ebay_seller_bindings SET cards_check_due_at=now()+make_interval(secs => $2)
+     WHERE binding_id=(SELECT binding.binding_id FROM channels_ebay_seller_bindings binding
+       WHERE binding.environment=$1 AND binding.current_connection_id IS NOT NULL
+         AND binding.capabilities ? 'listingCensus'
+         AND (binding.cards_check_due_at IS NULL OR binding.cards_check_due_at<=now())
+         AND EXISTS (SELECT 1 FROM channels_ebay_card_origins origin
+           JOIN channels_inventory_item_facts item ON item.item_id=origin.item_id AND item.account_id=origin.account_id
+             AND item.total_quantity>0
+           WHERE origin.binding_id=binding.binding_id AND origin.external_listing_id IS NOT NULL
+             AND origin.missing_at IS NULL AND origin.confirmed_at IS NULL
+             AND origin.added_at<now()-interval '1 day' AND NOT ${managedSql})
+       ORDER BY binding.cards_check_due_at NULLS FIRST,binding.binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING account_id AS "accountId",current_connection_id AS "connectionId",now() AS "startedAt"`,
+    [environment, lookAgainSeconds],
+  );
+  return rows[0] ?? null;
+}
+
 /** How long eBay's listing search may still show a listing that sold. */
 const searchLagSeconds = 60 * 60;
 
 /**
- * Records what a finished listing check read, in the transaction that finishes it. `startedAt` is before its first
- * read, so it says nothing about a card added since, or about one the seller looked at since. A managed listing is
- * never missing: its sales were counted here until it ended.
+ * Records what a finished listing check or daily look read, in the transaction that finishes it. `startedAt` is before
+ * its first read, so it says nothing about a card added since, or one that the seller or a later reading looked at since.
+ * A managed listing is never missing: its sales were counted here until it ended. The next daily look is a day away.
  *
  * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live.
  *
@@ -92,6 +122,10 @@ export async function recordOriginReading(
 ) {
   if (!reading) return;
   await db.query(
+    "UPDATE channels_ebay_seller_bindings SET cards_check_due_at=now()+interval '1 day' WHERE binding_id=$1",
+    [bindingId],
+  );
+  await db.query(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
        missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
@@ -100,7 +134,7 @@ export async function recordOriginReading(
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
        retry_at=now(),attempts=0
      WHERE binding_id=$1 AND external_listing_id<>ALL($3::text[]) AND added_at<$4
-       AND (confirmed_at IS NULL OR confirmed_at<$4)
+       AND (confirmed_at IS NULL OR confirmed_at<$4) AND (seen_at IS NULL OR seen_at<$4)
        AND (external_listing_id<>ALL($2::text[]) OR sold_at IS NULL OR sold_at<$4-make_interval(secs => $5) OR ${managedSql})`,
     [bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds],
   );

@@ -45,4 +45,9 @@ export const ebayCardOriginMigrations: readonly BcSchemaMigration[] = [
       `${addedSql} ON CONFLICT DO NOTHING`,
     ],
   },
+  {
+    migrationId: "20270102_channels_ebay_daily_card_look",
+    description: "Note per seller when the eBay listings of cards that Chase Sets does not manage are looked at again.",
+    statements: ["ALTER TABLE channels_ebay_seller_bindings ADD COLUMN IF NOT EXISTS cards_check_due_at timestamptz"],
+  },
 ];
