@@ -2878,18 +2878,20 @@ export async function deployPlatformToKubernetes(options = {}) {
 }
 
 const nativeSchemaLookMark = "[native-schema-look] ";
-const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] "];
+const nativeSeedMark = "[native-seed] ";
+const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark];
 const nativeSchemaLookMaxLines = 100;
 const nativeSchemaLookMaxLineLength = 500;
 
 /**
  * Says what the native schema bootstrap found beside the TypeScript one, and what it applied before it where a setting
- * asks for that (native-schema-look.ts in platform-api). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
+ * asks for that (native-schema-look.ts in platform-api), and what the native seed still missed after it
+ * (native-seed.ts). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
  * Nothing that goes wrong here is a reason to fail a release that is already serving.
  */
 export async function tellNativeSchemaLook(options = {}) {
   const say = options.say ?? ((line) => console.error(line));
-  const warn = (text) => say(`::warning title=Native schema look::${text.replaceAll("%", "%25")}`);
+  const warn = (text, title = "Native schema look") => say(`::warning title=${title}::${text.replaceAll("%", "%25")}`);
   const job = kubernetesComponentName(options.release ?? defaultRelease, "platform-bootstrap");
   const read = await runProcess({
     command: options.kubectlPath ?? "kubectl",
@@ -2903,11 +2905,15 @@ export async function tellNativeSchemaLook(options = {}) {
     .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
   for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
-  const problems = lines.filter((line) => / problem: /.test(line));
+  const seeds = lines.filter((line) => line.startsWith(nativeSeedMark));
+  const problems = lines.filter((line) => / problem: /.test(line) && !seeds.includes(line));
   const unfinished = ["before", "after"].filter(
     (moment) => !lines.some((line) => line.startsWith(`${nativeSchemaLookMark}${moment} done: `)),
   );
   if (problems.length > 0) warn(`${problems.length} problems. The first: ${problems[0]}`);
+  const seeded = seeds.at(-1) ?? `the log of ${job} has no line of it.`;
+  if (![`${nativeSeedMark}done: nothing was missing.`, `${nativeSeedMark}off.`].includes(seeded))
+    warn(`it missed something after the TypeScript seeds, or did not finish. ${seeded}`, "Native seed");
   if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
   if (unfinished.length > 0) warn(`the log of ${job} has no finished look ${unfinished.join(" and ")} the bootstrap.`);
 }
