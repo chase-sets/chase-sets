@@ -187,6 +187,14 @@ pub type Admitting<'a> = Pin<Box<dyn Future<Output = Result<(), Stopped>> + Send
 /// is the one that makes the change once under that key. For every other change the host keeps the key, and
 /// calls this once.
 pub trait Runs: Send + Sync {
+    /// The routes whose changes a tool may make besides that of [`Tool::same_as`]. It is left to the TypeScript
+    /// API with any of them. None where this host lacks what the tool needs, which leaves it there too.
+    ///
+    /// This is asked once, when the host starts, and not for a call.
+    fn makes_too(&self, _tool: &Tool) -> Option<&'static [(Method, &'static str)]> {
+        Some(&[])
+    }
+
     /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
     fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
         Box::pin(std::future::ready(Ok(())))

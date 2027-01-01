@@ -302,7 +302,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
 | `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
 | `POST /mcp`: `tools/call` of 13 tools of [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-change) that change something: what there is of an item, cards that are counted in, a file that is checked or put into stock, and for operators what came back | What came of the change |
-| `POST /mcp`: `tools/call` of five tools of [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-change) that change something: how an account ships, and for operators what arrives at a facility | What came of the change |
+| `POST /mcp`: `tools/call` of eleven tools of [Fulfillment](../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api/README.md#what-agents-change) that change something: how an account ships, the steps of a shipment with its label, and for operators what arrives at a facility | What came of the change |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
@@ -322,8 +322,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    services and resources are left to the TypeScript API.
 4. **A call** (`src/agent_tools/calls.rs`) goes the way of `callTool`: arguments are held to the tool's schema, a place
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
-   lists them. A tool is answered here only while each route that it tells of is
-   (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
+   lists them. A tool is answered here only while each route that it tells of is,
+   and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
    TypeScript API here too. Every other tool is sent on before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
@@ -371,6 +371,7 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-ordering-changes-parity.test.ts`,
 `native-agent-inventory-parity.test.ts`, `native-agent-inventory-changes-parity.test.ts`,
 `native-agent-fulfillment-parity.test.ts`, `native-agent-fulfillment-changes-parity.test.ts`,
+`native-agent-shipment-changes-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
 `native-agent-economics-parity.test.ts` compare both hosts.
 

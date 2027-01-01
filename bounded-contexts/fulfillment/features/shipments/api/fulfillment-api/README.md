@@ -147,6 +147,35 @@ asks, at what they agreed to and at the key, which it keeps, and answers a tool 
    recorded already is left as it is. When two calls record it at once, the later is refused, and can be
    sent again with a new key.
 
+### The steps of a shipment
+
+`agent_shipments.rs` answers these for the seller, for a shipment of their own. Each also needs the read of what was sold
+(`GET /account/sales/shipments/{id}`).
+
+| Tool                                   | Route under `/api/marketplace/account/sales/shipments/{id}` |
+| -------------------------------------- | ----------------------------------------------------------- |
+| `fulfillment.advance-shipment`         | `POST /packing/start`, and each step that can be next       |
+| `fulfillment.purchase-label`           | `POST /label/purchase`                                      |
+| `fulfillment.void-label`               | `POST /label/void`                                          |
+| `fulfillment.cancel-shipment`          | `POST /cancel`                                              |
+| `fulfillment.dispatch-shipment`        | `POST /dispatch`                                            |
+| `fulfillment.raise-shipment-exception` | `POST /exception`                                           |
+
+1. The key of a call is the name of its attempt, and Fulfillment keeps it, as it does for the routes. The same key
+   sent again is told what it did, at the tool and at the route, whatever the shipment's page shows by then.
+2. `fulfillment.advance-shipment` takes the one step that is next: packing starts, the package is ready, a label is bought,
+   the parcel leaves; or the label is given back and the shipment cancelled, where its order was. The step is
+   chosen once and stored under the key (`next_step.rs`) before anything is done, so the same key never means a later
+   step, also when the step it chose was refused. The same key with another request is refused.
+3. What a shipment does not allow in its status is refused in the words of the seller's pages, before anything is stored
+   or asked of the carrier. While a payment is disputed, or after it was lost, nothing is packed, bought or sent.
+4. A label is bought and given back as at its route, with the same checks and the same record of what the carrier was asked.
+   Where this host has no account at the carrier that it can use, the TypeScript API answers the three tools that may need one.
+5. `fulfillment.advance-shipment` may end in the change of any route of a step, or tell what one did. It is left to the
+   TypeScript API while one of them is: `/packing/start`, `/pack`, `/label/purchase`, `/label/void`, `/dispatch`,
+   `/deliver`, `/return`, `/exception` or `/cancel`.
+6. `dryRun` is refused.
+
 ## Who may read what
 
 1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`

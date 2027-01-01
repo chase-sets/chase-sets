@@ -157,10 +157,15 @@ fn tracking(account: &str, id: &str, shipment: &mut Map<String, Value>) -> Value
         "currentExceptionType": of("current_exception_type"),
         "currentExceptionNotes": of("current_exception_notes"),
         "providerEvents": of("postage_provider_events"),
-        "resourceUri": format!(
-            "chase-sets://fulfillment/{}/shipments/{}",
-            encode_uri_component(account),
-            encode_uri_component(id)
-        ),
+        "resourceUri": address(account, id),
     })
+}
+
+/// `shipmentResourceUri`
+pub(crate) fn address(account: &str, shipment: &str) -> String {
+    format!(
+        "chase-sets://fulfillment/{}/shipments/{}",
+        encode_uri_component(account),
+        encode_uri_component(shipment)
+    )
 }

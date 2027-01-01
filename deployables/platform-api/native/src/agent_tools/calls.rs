@@ -32,6 +32,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_fulfillment_api::agent_changes::TOOLS,
+    &chase_sets_fulfillment_api::agent_shipments::TOOLS,
     &chase_sets_fulfillment_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
@@ -165,6 +166,10 @@ impl Calls {
                 continue;
             }
             let runs = (of.runs)(hosted);
+            let answered = answered.filter(|tool| {
+                let routes = runs.makes_too(tool);
+                routes.is_some_and(|routes| routes.iter().all(|route| here.routes.contains(route)))
+            });
             natives.extend(answered.map(|tool| {
                 let runs = runs.clone();
                 (tool.name, Native { tool, runs })
@@ -603,7 +608,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
+    use chase_sets_api_mounts::{Access, Acting, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
@@ -773,8 +778,8 @@ mod tests {
         assert_eq!(told, format!("<meta {expected}><meta {ORIGINS}>"));
     }
 
-    /// A context's handlers over databases that never answer.
-    fn answers(context: &Context) -> Arc<dyn Answers> {
+    /// What a context's handlers are made of, with databases that never answer and an account at the carrier.
+    fn nowhere(context: &Context) -> Hosted {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -785,7 +790,8 @@ mod tests {
         let names = context.reads.iter().chain([&context.mount.name]);
         let databases = names.map(|name| (*name, pool.clone())).collect();
         let limits = Arc::new(Limits::new(pool));
-        (context.answers)(&Hosted::new(databases, HashMap::new(), limits))
+        let settings = HashMap::from([("EASYPOST_API_KEY", "nobody".to_owned())]);
+        Hosted::new(databases, settings, limits)
     }
 
     /// What is offered does what a route here does. A read stores nothing. A change has a key under which its
@@ -795,7 +801,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 17] = [
+        const COMPARED: [&str; 18] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-channels.ts"),
@@ -812,6 +818,7 @@ mod tests {
             include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
             include_str!("../../../__tests__/native-parity/agent-ordering-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+            include_str!("../../../__tests__/native-parity/agent-shipment-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-support.ts"),
         ];
         /// What only asks, by a route that is sent a body to say what about.
@@ -833,7 +840,9 @@ mod tests {
         for of in OFFERED {
             let mut contexts = crate::CONTEXTS.iter();
             let context = contexts.find(|it| it.mount.name == of.context).unwrap();
-            let answers = answers(context);
+            let hosted = nowhere(context);
+            let answers = (context.answers)(&hosted);
+            let runs = (of.runs)(&hosted);
             for tool in of.tools {
                 let (method, path) = &tool.same_as;
                 let mut rules = context.mount.rules.iter();
@@ -871,6 +880,20 @@ mod tests {
                         is_as_strict(read),
                         LOOKS_UP.contains(&(tool.name, *path)),
                         "{} asks for less than {path}, or for no less",
+                        tool.name
+                    );
+                }
+                let makes_too = runs.makes_too(tool);
+                for (method, path) in
+                    makes_too.unwrap_or_else(|| panic!("{} lacks something", tool.name))
+                {
+                    let mut rules = context.mount.rules.iter();
+                    let made = rules.find(|it| (&it.method, &it.path) == (method, path));
+                    let made = made.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!asked.is_read, "{} changes something", tool.name);
+                    assert!(
+                        is_as_strict(made),
+                        "{} asks for less than {path}",
                         tool.name
                     );
                 }

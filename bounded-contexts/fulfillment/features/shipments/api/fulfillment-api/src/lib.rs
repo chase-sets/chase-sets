@@ -4,6 +4,7 @@
 
 mod actions;
 pub mod agent_changes;
+pub mod agent_shipments;
 pub mod agents;
 mod batches;
 mod carrier_events;
@@ -29,6 +30,7 @@ mod label_slips;
 mod label_void;
 mod label_words;
 mod labels;
+mod next_step;
 mod operator;
 mod package;
 mod packages;
