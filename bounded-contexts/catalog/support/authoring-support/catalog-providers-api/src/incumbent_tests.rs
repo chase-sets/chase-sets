@@ -36,6 +36,17 @@ const SESSION: &str = include_str!(
 const SCOPES: &str = observations!("read-model/queries.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const VERSIONS: &str = observations!("api/providers/provider-integration-profile-store.ts");
+/// What plans a batch of syncs and stores it.
+macro_rules! batches {
+    ($path:literal) => {
+        include_str!(concat!("../../../../features/scope-sync-batches/", $path))
+    };
+}
+const BATCH_ROUTES: &str = batches!("api/route.ts");
+const BATCH_RUNTIME: &str = batches!("api/runtime.ts");
+const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
+const BATCH_PLANNER: &str = batches!("api/planner.ts");
+const BATCH: &str = batches!("domain/batch.ts");
 const COUNTS: &str =
     include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
 
@@ -44,7 +55,11 @@ fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
     assert_eq!(source.matches(from).count(), 1, "{from}");
     let (_, rest) = source.split_once(from).unwrap();
-    let end = rest.find(to).unwrap_or_else(|| panic!("no end of {from}"));
+    // The rest of the file, where nothing is named.
+    let end = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
     format!("{from}{}", &rest[..end])
 }
 
@@ -460,6 +475,60 @@ fn the_typescript_is_the_one_this_follows() {
             "function hasMigrationEvidence(",
             "\n}\n",
             0x292c_8554_eb6d_f548,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.post(\"/preview\", async (c) => {",
+            "  app.get(\"/:batchId\"",
+            0x4f4e_41a3_4ded_63ee,
+        ),
+        (
+            BATCH_ROUTES,
+            "export function parsePreviewRequest(",
+            "",
+            0xe815_583f_9872_0804,
+        ),
+        (
+            BATCH_RUNTIME,
+            "  async function resolveConfirmation(",
+            "  async function cancel(input: {",
+            0xcb97_360e_efde_2c60,
+        ),
+        (
+            BATCH_COUNTS,
+            "    reserveBatch: (",
+            "",
+            0x972e_e976_62b0_532c,
+        ),
+        (
+            BATCH_PLANNER,
+            "export function createScopeSyncBatchPlanner(",
+            "export async function resolveScopeSyncCountMembership(",
+            0x45b9_30f6_bab8_a301,
+        ),
+        (
+            BATCH_PLANNER,
+            "async function resolveScopeRecords(",
+            "",
+            0xb377_c33a_cd9c_51f7,
+        ),
+        (
+            BATCH,
+            "export function normalizeScopeSyncBatchSelection(",
+            "export function scopeSyncBatchStatusFromUnits(",
+            0xb523_dbf8_7580_4a96,
+        ),
+        (
+            BATCH,
+            "export const defaultScopeSyncBatchBudget",
+            "export type ScopeSyncBatchBlocker",
+            0xac27_02eb_6641_5e8c,
+        ),
+        (
+            BATCH,
+            "function aggregateNullableEstimates(",
+            "",
+            0x2f3c_ba0c_3caf_f396,
         ),
     ];
     let moved = pins.into_iter().filter_map(|(source, from, to, pinned)| {

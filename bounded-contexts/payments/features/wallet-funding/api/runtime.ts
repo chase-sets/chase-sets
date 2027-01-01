@@ -24,6 +24,7 @@ import { getSavedCheckoutInstrument } from "../../payments/read-model/queries";
 import {
   compareMoney,
   isCapturedInFull,
+  isForAnotherAmount,
   normalizeMoneyAmount,
   PaymentsDomainError,
 } from "../../../support/runtime-support/common";
@@ -170,7 +171,7 @@ export type CreateWalletFundingInput = Readonly<{
   savedInstrumentId?: string | null;
 }>;
 
-/** What the processor said of a funding, and why a capture it reported cannot count, if it cannot. */
+/** What the processor said of a funding, and why what it reported cannot count, if it cannot. */
 type ProviderObservation = Readonly<{
   result: ProcessorPaymentReconciliationResult;
   capture?: "funding-provider-money-returned" | "funding-provider-amount-mismatch";
@@ -206,14 +207,16 @@ function disputeCommand(
   dispute: Readonly<{
     disputeId: string | null | undefined;
     amount: string | null | undefined;
+    currencyCode: string | null | undefined;
     feeAmount: string | null | undefined;
     lifecycleState: ProcessorPaymentDispute["lifecycleState"] | null | undefined;
     at: string;
   }>,
 ) {
-  const { disputeId, amount, feeAmount, lifecycleState, at } = dispute;
+  const { disputeId, amount, currencyCode, feeAmount, lifecycleState, at } = dispute;
+  // Funds are only ever added in US dollars, so an amount in another currency is not read as one.
   fundingRule(
-    disputeId && amount && feeAmount !== null && feeAmount !== undefined && lifecycleState,
+    disputeId && amount && currencyCode === "usd" && feeAmount !== null && feeAmount !== undefined && lifecycleState,
     "funding_dispute_evidence_incomplete",
   );
   const lifecycle = lifecycleState === "won" || lifecycleState === "lost" ? lifecycleState : ("opened" as const);
@@ -345,7 +348,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   /**
    * Asks the processor about an unpaid funding and records what it says. With `close`, one that can
    * still be paid is cancelled first. Null means the processor knows no such payment. A payment that
-   * was captured for another amount, or whose money already went back, is not recorded as captured:
+   * was captured or cancelled for another amount, or whose money already went back, is not recorded:
    * `capture` says which, and only the reconciliation report shows it to a person.
    */
   async function observeProvider(
@@ -381,7 +384,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       held = cancellation;
     }
     if (outcome === "captured" && held.returnedMoney) return { result, capture: "funding-provider-money-returned" };
-    if (outcome === "captured" && !isCapturedInFull(held, asked))
+    if (outcome === "captured" ? !isCapturedInFull(held, asked) : cancelled && isForAnotherAmount(held, asked))
       return { result, capture: "funding-provider-amount-mismatch" };
     if (outcome !== "pending" && outcome !== "unknown") {
       const observed = await command(
@@ -768,7 +771,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           fundingId,
           disputeCommand({
             disputeId: dispute.providerDisputeId,
-            amount: dispute.currencyCode === "usd" ? dispute.amount : null,
+            amount: dispute.amount,
+            currencyCode: dispute.currencyCode,
             feeAmount: dispute.feeAmount,
             lifecycleState: dispute.lifecycleState,
             at: now(),
@@ -1196,6 +1200,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       const { command, stateFor } = walletFundingAggregate(transaction?.eventStore ?? deps.eventStore);
       let state = await stateFor(fundingId);
       fundingRule(state.quote, "funding_webhook_target_not_ready");
+      const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
       if (!state.processorPaymentReference) {
         await command(
           fundingId,
@@ -1272,6 +1277,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           disputeCommand({
             disputeId: event.providerObjectReference,
             amount: event.amount,
+            currencyCode: event.currencyCode,
             feeAmount: event.disputeFeeAmount,
             lifecycleState: event.disputeLifecycleState,
             at: event.occurredAt,
@@ -1293,6 +1299,13 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       ) {
         // Reconciliation reports added funds whose money already went back.
         if (event.kind === "payment-captured" && event.returnedMoney === "all" && !state.capturedAt) return true;
+        // It also reports a payment that was made for other money than was asked for.
+        if (
+          !state.capturedAt &&
+          ((event.kind === "payment-captured" && event.amount !== undefined && !isCapturedInFull(event, asked)) ||
+            (event.kind === "payment-cancelled" && isForAnotherAmount(event, asked)))
+        )
+          return true;
         const outcome =
           event.kind === "payment-authorized"
             ? "authorized"

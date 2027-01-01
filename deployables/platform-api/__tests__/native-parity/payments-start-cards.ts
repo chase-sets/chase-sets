@@ -56,9 +56,17 @@ const standings = [
   ],
   ["that waits for a method", { status: "requires_payment_method" }, "pending-confirmation"],
   ["without a secret", { status: "requires_action", client_secret: null }, "pending-confirmation"],
-  ["of another amount", { amount: 1, amount_received: 1 }, "captured"],
-  ["in another currency", { currency: "eur" }, "captured"],
+  ["that is canceled and names no amount", { status: "canceled", amount: null }, "cancelled"],
+  ["of another amount that is under way", { status: "processing", amount: 1 }, "pending-confirmation"],
 ] as const satisfies readonly (readonly [string, Row, string | null])[];
+/** A payment that ended with other money than was asked for says nothing of this one. */
+const ofOtherMoney: readonly (readonly [string, Says])[] = [
+  ["a payment of another amount", makes({ amount: 1, amount_received: 1 })],
+  ["a payment in part", makes({ amount_received: 1 })],
+  ["a payment in another currency", makes({ currency: "eur" })],
+  ["a canceled payment of another amount", makes({ status: "canceled", amount: 1 })],
+  ["a canceled payment in another currency", makes({ status: "canceled", currency: "eur" })],
+];
 const namesOne = always({
   ...invalid,
   body: { error: { type: "invalid_request_error", payment_intent: { id: "pi_1" } } },
@@ -151,6 +159,7 @@ export async function savedOnes(bench: Bench) {
   }
   for (const [name, says] of [
     ...unclear,
+    ...ofOtherMoney,
     ["a wrong request that names a payment", namesOne],
     ["a declined card without a payment", declines({ payment_intent: null })],
     ["another failure of the card's", declines({ type: "api_error" })],
@@ -273,6 +282,7 @@ export async function newOnes(bench: Bench) {
 
   for (const [name, says] of [
     ...unclear,
+    ...ofOtherMoney,
     ["a declined card without a payment", declines({ payment_intent: null })],
     ["a wrong request that names a payment", namesOne],
     ["an answer that is too late", late],
@@ -305,6 +315,7 @@ export async function grants(bench: Bench) {
   }
   for (const [name, says] of [
     ...unclear,
+    ...ofOtherMoney,
     ["a refusal", always(invalid)],
     ["a declined card", declines()],
     ["an answer that is too late", late],

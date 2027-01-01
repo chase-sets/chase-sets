@@ -100,6 +100,7 @@ export async function balances(bench: Bench) {
     ["with no fee yet", "taken", () => ({ balance_transactions: [] })],
     ["without a word on the fee", "handler-failure", () => ({ balance_transactions: null })],
     ["without an amount", "handler-failure", () => ({ amount: null })],
+    ["in another currency", "handler-failure", () => ({ currency: "eur" })],
     ["that names the money", "taken", (n) => ({ metadata: { payment_id: fundingOf(n) } })],
     ["that names a payment", "taken", (n) => ({ metadata: { payment_id: namesOf(n).payment } })],
   ] as const satisfies readonly (readonly [string, Outcome, (n: number) => Row])[]) {

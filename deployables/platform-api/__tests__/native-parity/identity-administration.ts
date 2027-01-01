@@ -259,20 +259,18 @@ export async function recorded(bench: Bench) {
     bench,
     [recordedBy, 1, "payload", `jsonb_set(payload, '{configDigest}', '"sha256:${"5e".repeat(32)}"')`],
     async () => {
-      await restart();
-      await alone("giving with others of the same revision", 503, "authority_unavailable", ask);
+      const came = await restart().then(
+        () => "it started",
+        (error: unknown) => String(error),
+      );
+      const isRefused = came.includes("identity could not begin") && came.includes("others are recorded");
+      compare.note("a start with others of the same revision", isRefused ? null : came);
     },
     ["native"],
   );
 
   const next = authorityOf(3);
   await restart({ [authoritySetting]: next });
-  const many = Array.from({ length: crowded }, () => ask);
-  const answers = await Promise.all(many.map((one) => compare.alone("many that record who may", "native", one)));
-  const codes = new Set(answers.map((answer) => answer.json<Coded>().error?.code));
-  codes.delete("authority_unavailable");
-  const isOne = codes.size === 1 && codes.has("assignment_unavailable");
-  compare.note("many that record who may", isOne ? null : `are told ${[...codes]}`);
   const { rows } = await native.query<{ payload: unknown; by: string }>(
     `SELECT payload, performed_by_user_id AS by FROM event_store_events
       WHERE stream_id = '${recordedBy}' AND stream_version > 1`,
@@ -289,6 +287,20 @@ export async function recorded(bench: Bench) {
   const sorted = (value: unknown) => JSON.stringify(Object.entries(value as object).sort());
   const isWanted = isKept && sorted(rows[0]!.payload) === sorted(wanted[0]);
   compare.note("who may, as it is recorded", isWanted ? null : JSON.stringify(rows));
+  // Nobody has asked for anything yet. Those who do find an earlier one there, and one of them records it.
+  await native.query(
+    `UPDATE event_store_events SET payload = jsonb_set(payload, '{revision}', '2')
+      WHERE stream_id = $1 AND stream_version = 2`,
+    [recordedBy],
+  );
+  const many = Array.from({ length: crowded }, () => ask);
+  const answers = await Promise.all(many.map((one) => compare.alone("many that record who may", "native", one)));
+  const codes = new Set(answers.map((answer) => answer.json<Coded>().error?.code));
+  codes.delete("authority_unavailable");
+  const isOne = codes.size === 1 && codes.has("assignment_unavailable");
+  compare.note("many that record who may", isOne ? null : `are told ${[...codes]}`);
+  const { rows: left } = await native.query("SELECT FROM event_store_events WHERE stream_id = $1", [recordedBy]);
+  compare.note("who may, once many have asked", left.length === 3 ? null : `is recorded ${left.length} times`);
   await alone("giving where somebody else may by now", 403, "authority_receipt_stale", ask, "back");
   await restart();
   await alone("giving with an earlier revision", 403, "authority_receipt_stale", ask);

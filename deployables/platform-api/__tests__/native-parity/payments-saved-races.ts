@@ -205,7 +205,7 @@ export async function interruptions(bench: Bench) {
     isTold,
   ]) {
     const ask = await setup();
-    await dies(bench, death, ask, 400);
+    await dies(bench, death, ask, 500);
     await compare.same(`what came of a setup, after a death at ${death[0]}`, 200, ask);
   }
   await dies(bench, told, refreshing(bench), 500);
