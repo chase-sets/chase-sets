@@ -229,6 +229,7 @@ describe("the platform API's native host in its pod", () => {
     const changed = [
       "catalog",
       "channels",
+      "checkout",
       "collections",
       "commercial-terms",
       "customer-feedback",
