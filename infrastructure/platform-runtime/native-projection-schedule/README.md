@@ -63,6 +63,10 @@ The host does the work (`deployables/platform-worker/native/src/projections/oper
 
 The opt-in `infrastructure/platform-runtime/projection-upkeep-native-parity.db.test.ts` lets the example `upkeep_parity` and the TypeScript functions keep two equal databases, with the cursors of the wake relay, and compares what is left. Both ask for one lease, which only one of them gets. It also lets the example listen for commits. It takes the four variables named under "Operations Beside TypeScript", with `PROJECTION_UPKEEP` and `projection-upkeep-parity` in their place.
 
+The cursors are moved to where each source has settled, which can be ahead of what the schedule has read. A TypeScript 
+worker that follows goes on from there. A group that it runs itself gets no wake for the events before the cursor and 
+finds them with its next round.
+
 ## Quiet Groups
 
 A caught-up group costs no statement of its own: the look at its context covers it. It still has a pass at least every 300 s, which keeps its published status current and shows that its own sessions open. After a start, or an event that many groups read, those passes come one right after another. They would come together again every 300 s, so each group has a moment of its own in the interval, which only its name decides (`pace.rs`). Its first pass after the start is followed by one at that moment, and by one every 300 s from there. A group that has passed for an event returns to its moment, or to the one half an interval off, and never rests for less than 150 s, so events cost no second round of passes.

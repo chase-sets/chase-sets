@@ -20,12 +20,16 @@ use std::{
 };
 use tokio::{
     sync::watch,
-    time::{Instant, sleep},
+    time::{Instant, sleep, sleep_until},
 };
 
 const LEASE: &str = "projection-wake-relay:active";
 /// Between two moves of the cursors. A TypeScript worker that follows reads what came since.
 const KEEPING: Duration = Duration::from_secs(60);
+/// When a source is asked again that had an append under way.
+const UNSETTLED: Duration = Duration::from_secs(5);
+/// How often it is asked whether the lease is still this worker's, which its renewals find out.
+const HOLDING: Duration = Duration::from_secs(1);
 /// A listener that ended is begun again after this, then after twice as long each time.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LONGEST_RETRY: Duration = Duration::from_secs(60);
@@ -94,7 +98,7 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
                 async |lease| {
                     let over = async {
                         while !*stopping.borrow() && lease.is_active(now()) {
-                            rest(Duration::from_millis(self.pace.renew_ms), &stopping).await;
+                            rest(HOLDING, &stopping).await;
                         }
                     };
                     tokio::select! {
@@ -152,19 +156,24 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
 
     /// Moves the cursors on until the lease is another worker's.
     async fn keep(&self, lease: &WorkerLeaseRow) {
-        let mut kept = vec![0; self.sources.len()];
+        let mut kept = vec![(0, Instant::now()); self.sources.len()];
         loop {
-            for (source, kept) in self.sources.iter().zip(&mut kept) {
+            for (source, (kept, due)) in self.sources.iter().zip(&mut kept) {
+                if *due > Instant::now() {
+                    continue;
+                }
+                *due = Instant::now() + KEEPING;
                 let moved = async {
-                    let end = self.databases.end(source.name).await?;
-                    match end.filter(|end| end > kept) {
-                        Some(end) => {
-                            let is_held = self.databases.keep(lease, source.name, end).await?;
-                            *kept = end;
-                            Ok::<_, Failure>(is_held)
-                        }
-                        None => Ok(true),
+                    let Some(end) = self.databases.end(source.name).await? else {
+                        *due = Instant::now() + UNSETTLED;
+                        return Ok(true);
+                    };
+                    if end <= *kept {
+                        return Ok(true);
                     }
+                    let is_held = self.databases.keep(lease, source.name, end).await?;
+                    *kept = end;
+                    Ok::<_, Failure>(is_held)
                 };
                 match moved.await {
                     Ok(true) => {}
@@ -173,7 +182,8 @@ impl<L: WorkerLeaseStore<Error = Failure>, D: Sources> Relay<'_, L, D> {
                     Err(failure) => telemetry::unkept_cursor(source.name, failure.cause),
                 }
             }
-            sleep(KEEPING).await;
+            let next = kept.iter().map(|(_, due)| *due).min();
+            sleep_until(next.unwrap_or_else(|| Instant::now() + KEEPING)).await;
         }
     }
 }

@@ -10,6 +10,8 @@ struct Fake {
     elsewhere: u64,
     /// From when on no renewal is accepted.
     loses: u64,
+    /// Whether a cursor is found to be still this worker's to move.
+    keeps: bool,
     ends: Cell<Option<i64>>,
     /// How long a listener lasts, if it can listen at all.
     lasts: Option<u64>,
@@ -22,6 +24,7 @@ impl Fake {
             began: Instant::now(),
             elsewhere: 0,
             loses: u64::MAX,
+            keeps: true,
             ends: Cell::new(Some(5)),
             lasts: Some(u64::MAX / 1_000),
             log: RefCell::default(),
@@ -98,7 +101,7 @@ impl Sources for Fake {
     async fn keep(&self, lease: &WorkerLeaseRow, source: &str, to: i64) -> Result<bool, Failure> {
         assert_eq!((lease.fencing_token, source), (7, "catalog"));
         self.note(format!("kept {to}"));
-        Ok(self.at() < self.loses)
+        Ok(self.keeps)
     }
 }
 
@@ -139,16 +142,16 @@ async fn it_tells_the_schedule_and_keeps_the_cursors_of_what_can_be_read() {
     let fake = Fake::new();
     let appends = async {
         sleep(Duration::from_secs(70)).await;
-        // An append under way keeps the cursor where it is.
+        // An append under way keeps the cursor where it is, and the source is asked again soon.
         fake.ends.set(None);
-        sleep(Duration::from_secs(60)).await;
+        sleep(Duration::from_secs(62)).await;
         fake.ends.set(Some(9));
     };
     tokio::join!(relays(&fake, 200), appends);
     assert_eq!(fake.when("looks at catalog"), [0]);
     assert!(fake.when("looks at pricing").is_empty());
     assert_eq!(fake.when("kept 5"), [0]);
-    assert_eq!(fake.when("kept 9"), [180]);
+    assert_eq!(fake.when("kept 9"), [135]);
     assert_eq!(fake.when("released"), [200]);
 }
 
@@ -173,7 +176,19 @@ async fn a_lost_lease_ends_it_until_it_has_another() {
     relays(&fake, 100).await;
     let asked = fake.when("asked");
     // The fake lets no later lease be renewed either, so each ends again.
-    assert!((75..=90).contains(&asked[1]), "{asked:?}");
+    assert!((75..=77).contains(&asked[1]), "{asked:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cursor_that_is_another_worker_s_ends_it_too() {
+    let fake = Fake {
+        keeps: false,
+        ..Fake::new()
+    };
+    relays(&fake, 12).await;
+    assert_eq!(fake.when("kept 5"), [0, 5, 10]);
+    assert_eq!(fake.when("listens"), [0, 5, 10]);
+    assert_eq!(fake.when("released"), [0, 5, 10]);
 }
 
 #[tokio::test(start_paused = true)]
