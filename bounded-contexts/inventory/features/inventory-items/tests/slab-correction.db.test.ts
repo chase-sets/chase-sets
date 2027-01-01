@@ -20,6 +20,7 @@ import { cancelExternalChannelSale } from "../../channel-sales/api/cancellation"
 import { createInventoryExternalChannelSaleRuntime } from "../../channel-sales/api/runtime";
 import { createInventoryHoldCollisionRuntime } from "../../hold-collisions/api/runtime";
 import { readSoldStockCosts } from "../read-model/sold-stock-costs";
+import type { SlabCorrectionRefusal } from "../domain/slab-correction";
 import { receiptFact } from "../domain/receipt-cost";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
@@ -63,10 +64,13 @@ describeDb("correcting a graded card", () => {
   let services: ReturnType<typeof inventoryModule.createServices>;
   /** What was asked of the card's listings and channels, in order. */
   let asked: string[];
-  let channels: { managed: boolean; listed: boolean; knowsWithdrawn: boolean; ownListing: boolean };
+  let channels: { refusal: SlabCorrectionRefusal | null; ownListing: boolean };
+  let lastLook: SlabCorrectionRefusal | null;
   let past: { behind: boolean };
   let moves: unknown[];
   let fail: string | null;
+  /** What happens between the last look at the channels and the move. */
+  let afterLook: () => Promise<unknown>;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["inventory"], "slab_correction");
@@ -78,10 +82,12 @@ describeDb("correcting a graded card", () => {
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(inventoryModule, pools.inventory);
     asked = [];
-    channels = { managed: false, listed: false, knowsWithdrawn: true, ownListing: false };
+    channels = { refusal: null, ownListing: false };
+    lastLook = null;
     past = { behind: false };
     moves = [];
     fail = null;
+    afterLook = async () => undefined;
     const step = async <T>(name: string, answer: T) => {
       asked.push(name);
       if (fail === name) {
@@ -99,7 +105,11 @@ describeDb("correcting a graded card", () => {
       },
       channels: {
         readChannels: () => step("channels", channels),
-        prepareItem: () => step("prepare", undefined),
+        prepareItem: async () => {
+          const answer = await step("prepare", lastLook);
+          await afterLook();
+          return answer;
+        },
         readEarlierItems: async () => past,
         moveAddedListing: (move) => {
           moves.push(move);
@@ -190,7 +200,7 @@ describeDb("correcting a graded card", () => {
   it("moves the card to an item with the right grade, its cost, purchase date and place", async () => {
     const old = await add();
     const corrected = itemOf(await correct(old));
-    expect(asked).toEqual(["withdraw", "channels", "prepare", "move eBay listing", "draft"]);
+    expect(asked).toEqual(["channels", "withdraw", "prepare", "move eBay listing", "draft"]);
     expect(await stock()).toEqual([{ grade: "10", quantity: 1 }]);
     expect((await history(old)).at(-1)).toMatchObject({
       event_type: "inventory.item.adjusted",
@@ -284,16 +294,42 @@ describeDb("correcting a graded card", () => {
     },
   );
 
-  it.each([
-    ["Chase Sets still sells it elsewhere", { managed: true }],
-    ["the channels have not heard of the withdrawal", { knowsWithdrawn: false }],
-  ])("keeps the card as it is while %s", async (_, change) => {
+  it("changes nothing while a channel sells the card or may sell it", async () => {
     const old = await add();
-    channels = { ...channels, ...change };
-    expect(await correct(old)).toEqual({ outcome: "waiting" });
+    channels = { refusal: "ebay-managed", ownListing: false };
+    expect(await correct(old)).toEqual({ outcome: "refused", reason: "ebay-managed" });
+    expect(asked).toEqual(["channels"]);
+    expect(await read(old)).toMatchObject({ refusal: "ebay-managed" });
+    // It was free, and is not any more in the last look before the card moves.
+    channels = { refusal: null, ownListing: true };
+    lastLook = "order";
+    expect(await correct(old)).toEqual({ outcome: "refused", reason: "order" });
+    expect(await history(old)).toHaveLength(1);
     expect(await stock()).toEqual([{ grade: "9.5", quantity: 1 }]);
-    channels = { managed: false, listed: false, knowsWithdrawn: true, ownListing: true };
+    lastLook = null;
     itemOf(await correct(old));
+  });
+
+  it("takes a sale that comes between the last look at eBay and the move out of the corrected item", async () => {
+    const old = await add();
+    // eBay's order is read for the old item in the gap, and stored once the card has moved.
+    let order: ReturnType<typeof saleOf> | null = null;
+    afterLook = async () => (order = saleOf(old));
+    const corrected = itemOf(await correct(old));
+    expect(await services.channelSales.record(order!, context)).toMatchObject({
+      status: "committed",
+      sale: { inventoryItemId: old, appliedQuantity: 1, refusedQuantity: 0 },
+    });
+    expect(await stock()).toEqual([]);
+    expect((await history(corrected)).at(-1)!.payload).toMatchObject({ itemId: corrected, quantityDelta: -1 });
+    // Stored before the card moves, it takes the old item's stock and there is nothing left to correct.
+    const other = await add({ certificationNumber: "23456789" });
+    afterLook = () => sell(other, "other");
+    expect(await correct(other, { certificationNumber: "23456789" })).toEqual({
+      outcome: "refused",
+      reason: "none-in-stock",
+    });
+    expect(await stock()).toEqual([]);
   });
 
   it("refuses without touching a listing", async () => {

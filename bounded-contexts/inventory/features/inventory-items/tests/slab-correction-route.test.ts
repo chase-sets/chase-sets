@@ -10,7 +10,7 @@ const path = "/inv_1/slab-correction";
 function serve(permissions: readonly string[], present = true) {
   const services = {
     readSlabCorrection: vi.fn(async () => null),
-    correctSlab: vi.fn(async () => ({ outcome: "waiting" as const })),
+    correctSlab: vi.fn(async () => ({ outcome: "refused" as const, reason: "ebay-managed" as const })),
     remakeSlabDraft: vi.fn(async () => ({ listingId: "lst_1", unfinished: false })),
   } satisfies SlabCorrectionServices;
   const app = new Hono<InventoryApiEnv>();
@@ -27,7 +27,7 @@ function serve(permissions: readonly string[], present = true) {
 describe("slab correction routes", () => {
   it("corrects the account's card with exactly the three details", async () => {
     const { app, post, services } = serve(["listings.manage"]);
-    expect(await (await post(path, details)).json()).toEqual({ outcome: "waiting" });
+    expect(await (await post(path, details)).json()).toEqual({ outcome: "refused", reason: "ebay-managed" });
     expect(services.correctSlab).toHaveBeenCalledWith({ accountId: "acc_1", itemId: "inv_1", ...details }, {});
     expect(await (await post(path + "/draft")).json()).toEqual({ listingId: "lst_1", unfinished: false });
     expect((await app.request(path)).status).toBe(404);

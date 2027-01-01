@@ -40,12 +40,14 @@ export type CardListing = Readonly<{
 
 /** Channels' side: where else the card is for sale. */
 export type SlabCorrectionChannels = Readonly<{
-  readChannels: (item: Item & Readonly<{ withdrawnListingIds: readonly string[] }>) => Promise<CardChannels>;
+  readChannels: (item: Item) => Promise<CardChannels>;
   /**
-   * What keeps the card off sale because of the eBay listing it was added from also counts for the item it is about to
-   * become. Comes before that item exists, so the item never goes without it.
+   * Asks that once more right before the card moves. When nothing stands against it, what keeps the card off sale because
+   * of its eBay listing also counts for the item it is about to become, from before that item exists.
    */
-  prepareItem: (move: Readonly<{ accountId: string; fromItemId: string; toItemId: string }>) => Promise<void>;
+  prepareItem: (
+    move: Readonly<{ accountId: string; fromItemId: string; toItemId: string; withdrawnListingIds: readonly string[] }>,
+  ) => Promise<SlabCorrectionRefusal | null>;
   /** What is left on a channel of the items the card was before. */
   readEarlierItems: (card: CardPast) => Promise<CardChannelsPast>;
   /** An eBay listing this card was added from sells the corrected item from now on, unless a sale of it is open. */
@@ -57,15 +59,8 @@ export type CardChannelsPast = Readonly<{
   behind: boolean;
 }>;
 export type CardChannels = Readonly<{
-  /** Chase Sets put it for sale there and has not seen it go off sale yet. */
-  managed: boolean;
-  /**
-   * Chase Sets manages an eBay listing of it. That one ends once the item it sells is empty, so the card does not wait
-   * for it: the corrected item can't go on sale before then.
-   */
-  listed: boolean;
-  /** Channels knows that each of these listings is withdrawn, so nothing puts them on sale there any more. */
-  knowsWithdrawn: boolean;
+  /** Why the card can't be corrected while that is so. */
+  refusal: SlabCorrectionRefusal | null;
   /** It was added from the seller's own eBay listing, which Chase Sets does not change. */
   ownListing: boolean;
 }>;
@@ -87,12 +82,10 @@ export type SlabCorrectionView = Readonly<{
   earlierItemId: string | null;
   laterItemId: string | null;
   listing: CardListing;
-  channels: CardChannels;
+  channels: Pick<CardChannels, "ownListing">;
 }>;
 export type SlabCorrectionResult =
   | Readonly<{ outcome: "refused"; reason: SlabCorrectionRefusal; itemId?: string }>
-  /** Its listings are withdrawn, and a channel still shows it. Nothing else has changed; ask again later. */
-  | Readonly<{ outcome: "waiting" }>
   | Readonly<{ outcome: "corrected"; itemId: string; listing: CardListing }>;
 
 export type SlabCorrectionServices = Readonly<{
@@ -100,8 +93,9 @@ export type SlabCorrectionServices = Readonly<{
   readSlabCorrection: (item: Item, context: EventStoreContext) => Promise<SlabCorrectionView | null>;
   /**
    * Gives a graded card its right company, grade or certification number. Those are part of what the item is, so the
-   * card moves to a new item in one step, with its cost, purchase date and location. Its listings go off sale here and
-   * on every channel first, so nothing sells it twice and nothing under the wrong grade can go back on sale.
+   * card moves to a new item in one step, with its cost, purchase date and location. Refused while it is for sale on a
+   * channel, or may be, except for the seller's own eBay listing it was added from. Its listing here ends first, so nothing
+   * under the wrong grade can go back on sale.
    *
    * The item it moves from names the new one, so asking again goes on where the last try stopped.
    */
@@ -289,9 +283,21 @@ export function createSlabCorrectionServices(
     return itemId;
   }
 
-  async function moveOnce(item: Item, slab: Slab, context: EventStoreContext) {
+  async function moveOnce(
+    item: Item,
+    slab: Slab,
+    withdrawnListingIds: readonly string[],
+    context: EventStoreContext,
+  ): Promise<string | SlabCorrectionRefusal> {
     const itemId = createId("inv") as InventoryItemId;
-    await channels.prepareItem({ accountId: item.accountId, fromItemId: item.itemId, toItemId: itemId });
+    const refusal = await channels.prepareItem({
+      accountId: item.accountId,
+      fromItemId: item.itemId,
+      toItemId: itemId,
+      withdrawnListingIds,
+    });
+    // The same correction sent twice at once may have moved it by now.
+    if (refusal) return (await load(item))?.laterItemId ?? refusal;
     for (let attempt = 1; ; attempt += 1)
       try {
         return await deps.transaction(context, () => move(item, slab, itemId, context));
@@ -339,7 +345,7 @@ export function createSlabCorrectionServices(
       const past = { ...item, earlierItemIds: await earlierItems(item.accountId, loaded) };
       const listing = await listings.readListing(past);
       const left = past.earlierItemIds.length ? await channels.readEarlierItems(past) : nothingLeft;
-      const now = await channels.readChannels({ ...item, withdrawnListingIds: [] });
+      const { refusal, ownListing } = await channels.readChannels(item);
       return {
         title: card?.title ?? null,
         subtitle: card?.subtitle ?? null,
@@ -353,14 +359,14 @@ export function createSlabCorrectionServices(
           grade: choice.grade,
           current: choice.productId === productId,
         })),
-        refusal: await refusalOf(item, loaded, context),
+        refusal: (await refusalOf(item, loaded, context)) ?? refusal,
         earlierItemId: loaded.earlierItemId,
         laterItemId: loaded.laterItemId,
         listing: {
           ...listing,
           unfinished: loaded.state.totalQuantity > 0 && (listing.unfinished || left.behind),
         },
-        channels: { ...now, managed: now.managed || now.listed },
+        channels: { ownListing },
       };
     },
 
@@ -387,11 +393,11 @@ export function createSlabCorrectionServices(
       if (!slab) return refused("card");
       if (isThe(loaded, slab)) return refused("unchanged");
       if (!(await certificateIsFree(accountId, loaded, slab))) return refused("certificate");
+      const elsewhere = await channels.readChannels(item);
+      if (elsewhere.refusal) return refused(elsewhere.refusal);
 
       const withdrawnListingIds = await listings.withdrawListings(item, context);
-      const { managed, knowsWithdrawn } = await channels.readChannels({ ...item, withdrawnListingIds });
-      if (managed || !knowsWithdrawn) return { outcome: "waiting" };
-      const moved = await moveOnce(item, slab, context);
+      const moved = await moveOnce(item, slab, withdrawnListingIds, context);
       return moved.startsWith("inv_") ? became(moved) : refused(moved as SlabCorrectionRefusal);
     },
 

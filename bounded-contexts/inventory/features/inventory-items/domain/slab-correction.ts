@@ -17,6 +17,15 @@ export const slabCorrectionRefusals = [
   "card",
   /** Another card in stock has this certification number. */
   "certificate",
+  // What Channels says.
+  "unconfirmed",
+  "order",
+  "ebay-managed",
+  "channel",
+  "ebay-disconnected",
+  "ebay-ended",
+  "ebay-unread",
+  "ebay-live",
 ] as const;
 export type SlabCorrectionRefusal = (typeof slabCorrectionRefusals)[number];
 

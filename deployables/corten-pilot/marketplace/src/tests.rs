@@ -23381,7 +23381,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(match sent["certificationNumber"].as_str() {
             Some("used") => Json(json!({ "outcome": "refused", "reason": "certificate" })).into_response(),
             Some("same") => Json(json!({ "outcome": "refused", "reason": "unchanged" })).into_response(),
-            Some("wait") => Json(json!({ "outcome": "waiting" })).into_response(),
+            Some("wait") => Json(json!({ "outcome": "refused", "reason": "unconfirmed" })).into_response(),
             Some("lost") => refusal(StatusCode::BAD_GATEWAY, "internal_error", "Failed."),
             _ => Json(json!({
                 "outcome": "corrected", "itemId": "inv_slab_new", "listing": { "listingId": "lst_new", "unfinished": false }
@@ -23395,10 +23395,14 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         Json(json!({
             "title": "Dragonite", "subtitle": "Fossil #4", "company": "CGC", "grade": "9.5", "certificationNumber": "12345678",
             "choices": [choice("9.5"), choice("10")],
-            "refusal": match case { "old" => Some("already-corrected"), "held" => Some("held"), _ => None },
+            "refusal": match case {
+                "old" => Some("already-corrected"),
+                "plain" | "new" | "stopped" | "photoless" | "unlisted" => None,
+                reason => Some(reason),
+            },
             "earlierItemId": (case == "new").then_some("inv_slab_old"), "laterItemId": later,
             "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless" | "unlisted") },
-            "channels": { "managed": case == "managed", "knowsWithdrawn": true, "ownListing": case == "new" },
+            "channels": { "ownListing": case == "new" },
         }))
         .into_response(),
     )
@@ -23423,11 +23427,21 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
     assert!(html.contains(r#"value="chc_cgc|chc_9.5" selected"#) && html.contains(r#"value="chc_cgc|chc_10""#), "{html}");
     assert!(html.contains(r#"value="12345678""#), "{html}");
     assert!(!words.contains("watchers") && !words.contains("Make the draft"), "{words}");
-    let (_, _, html) = pilot.send(get(&at("managed"), Some("slab_lister"))).await;
-    assert!(text(&html).contains("you lose the old one’s watchers"), "{html}");
 
     // A card that can’t be corrected says why and has no form.
-    for (case, why) in [("held", "This card is on hold."), ("old", "It continues as another item.")] {
+    for (case, why) in [
+        ("held", "This card is on hold."),
+        ("old", "It continues as another item."),
+        ("unconfirmed", "isn’t confirmed yet. Try again in a few minutes."),
+        ("order", "An order for this card is still open."),
+        ("ebay-managed", "Once eBay shows it as ended, you can correct the card."),
+        ("channel", "Take it off sale there first"),
+        ("ebay-disconnected", "Connect eBay again"),
+        ("ebay-ended", "confirm that you still have the card"),
+        ("ebay-unread", "in the last hour"),
+        ("ebay-live", "may still be for sale on eBay"),
+        ("something-new", "This card can’t be corrected."),
+    ] {
         let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
         assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
     }
@@ -23455,7 +23469,7 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
     assert!(text(&html).contains("This card came from your own eBay listing"), "{html}");
 
     for (number, code, said, button) in [
-        ("wait", StatusCode::OK, "the card isn’t corrected", "Finish correction"),
+        ("wait", StatusCode::UNPROCESSABLE_ENTITY, "isn’t confirmed yet", "Save correction"),
         (
             "used",
             StatusCode::UNPROCESSABLE_ENTITY,

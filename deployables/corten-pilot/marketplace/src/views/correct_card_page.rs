@@ -33,6 +33,14 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         "held" => p.correct_card_refused_held(),
         "several" => p.correct_card_refused_several(),
         "none-in-stock" => p.correct_card_refused_none(),
+        "unconfirmed" => p.correct_card_refused_unconfirmed(),
+        "order" => p.correct_card_refused_order(),
+        "ebay-managed" => p.correct_card_refused_managed(),
+        "channel" => p.correct_card_refused_channel(),
+        "ebay-disconnected" => p.correct_card_refused_disconnected(),
+        "ebay-ended" => p.correct_card_refused_ended(),
+        "ebay-unread" => p.correct_card_refused_unread(),
+        "ebay-live" => p.correct_card_refused_live(),
         _ => p.correct_card_refused_unable(),
     });
     html! {
@@ -51,9 +59,6 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
                 <RecordActions>
                     <a class={primary()} href={url::CorrectCard { id: later }}>{p.correct_card_later_link()}</a>
                 </RecordActions>
-            }
-            if answer.waiting {
-                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.correct_card_waiting()}</p></Alert>
             }
             if card.channels.own_listing && card.refusal.is_none() {
                 <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.correct_card_own()}</p></Alert>
@@ -83,7 +88,7 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
                     }
                 </div>
             </Section>
-            if can_write && card.listing.unfinished && !answer.waiting {
+            if can_write && card.listing.unfinished && !answer.unconfirmed {
                 <Section title={p.correct_card_draft()}>
                     <form class={Stack { gap: Gap::Md }} method="post" action={url::CorrectCard { id }}>
                         <p>{p.correct_card_draft_about()}</p>
@@ -145,15 +150,10 @@ fn CorrectForm<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: &'a Answ
                     <ul>
                         <li>{p.correct_card_happens_listing()}</li>
                         <li>{p.correct_card_happens_fee()}</li>
-                        if card.channels.managed {
-                            <li>{p.correct_card_happens_channels()}</li>
-                        }
                         <li>{p.correct_card_happens_kept()}</li>
                     </ul>
                     <RecordActions>
-                        <button class={primary()} type="submit">
-                            {if answer.waiting { p.correct_card_finish() } else { p.correct_card_save() }}
-                        </button>
+                        <button class={primary()} type="submit">{p.correct_card_save()}</button>
                     </RecordActions>
                 </form>
             }
