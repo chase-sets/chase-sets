@@ -384,7 +384,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0x3a1e_29da_6662_96b4,
+            0xf4b1_ecd7_c7e3_d195,
         ),
         (
             DOMAIN,
