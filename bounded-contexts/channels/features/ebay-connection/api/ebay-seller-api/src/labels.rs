@@ -108,6 +108,10 @@ async fn labels(of: &Sellers, which: Of, wanted: Option<Wanted>) -> Result<Value
         let standing = match standing(handler, &credential, account, connection).await {
             Ok(standing) => standing,
             Err(checks::Stop::Refused(why)) => return Ok(Err(why.as_str())),
+            // A connection whose history cannot be read has nothing its seller chose.
+            Err(checks::Stop::Failed(Error::Handler)) => {
+                return Ok(Err(Refusal::InvalidSelection.as_str()));
+            }
             Err(checks::Stop::Failed(error)) => return Err(error),
         };
         let is_open = standing.scope.writable && standing.census;

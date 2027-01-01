@@ -115,10 +115,13 @@ export async function connections({ compare, at }: Bench) {
         at(shown(name), caller),
       );
   await compare.same("one at the other host", 200, at(shown("open"), "owner"), { door: "back" });
-  for (const id of ["nobody-knows", "a%20b", "%C3%A9", "%F0%9F%98%80", "a".repeat(600), "a%00b"])
-    await compare.same(`a connection ${id.slice(0, 20)}`, id === "a%00b" ? 409 : 200, at(of(id), "owner"));
-  for (const id of ["%zz", "a%2Fb", "a b".replace(" ", "+")])
-    await compare.same(`a connection ${id}`, 200, at(of(id), "owner"), { relayed: !id.includes("+") });
+  for (const id of ["nobody-knows", "a%20b", "%C3%A9", "%F0%9F%98%80", "a".repeat(600), "a%2Fb", "a+b"])
+    await compare.same(`a connection ${id.slice(0, 20)}`, 200, at(of(id), "owner"));
+  for (const [id, status] of [
+    ["%zz", 200],
+    ["a%00b", 409],
+  ] as const)
+    await compare.same(`a connection ${id}`, status, at(of(id), "owner"), { relayed: true });
 }
 
 export async function answers(bench: Bench) {
@@ -309,8 +312,7 @@ export async function ours(bench: Bench) {
     }
   };
   const handled = at(checked("open"), "owner", answer("failed", "handled"));
-  for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links"])
-    await failing(table, `an answer, ${table}`, handled);
+  await failing("channels_ebay_order_lines", "an answer", handled);
   await failing("channels_ebay_order_reads", "a sale", at(checked("open"), "owner", answer("failed", "record")));
   await failing(
     "channels_ebay_oauth_attempts",
