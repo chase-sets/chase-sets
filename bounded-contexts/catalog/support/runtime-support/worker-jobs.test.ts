@@ -461,7 +461,10 @@ describe("Catalog display identity recompute job", () => {
 });
 
 describe("source observation bulk job lane", () => {
-  function lane(processNextBulkReviewJob: (input: { signal?: AbortSignal }) => Promise<number>, leaseTtlMs = 30_000) {
+  function lane(
+    processNextBulkReviewJob: (input: { signal?: AbortSignal; promotionReaderWait?: unknown }) => Promise<number>,
+    leaseTtlMs = 30_000,
+  ) {
     const runner = catalog.workerJobFactories
       .createCatalogBulkJobRunners({
         services: { catalog: { sourceObservations: { processNextBulkReviewJob } } },
