@@ -712,6 +712,7 @@ async function buildCheckoutStatusFromAmount(
   deps: Pick<PaymentRuntimeDeps, "balanceCreditResolver" | "checkoutProcessingFeePolicyResolver">,
   params: Readonly<{
     accountId: AccountId;
+    buyerUserId: string;
     orderIds: readonly OrderId[];
     amount: string;
     currencyCode: string;
@@ -731,6 +732,7 @@ async function buildCheckoutStatusFromAmount(
   const balanceCredit = deps.balanceCreditResolver
     ? await deps.balanceCreditResolver.resolveBalanceCredit({
         buyerAccountId: params.accountId,
+        buyerUserId: params.buyerUserId,
         currencyCode,
         requestedAmount: requestedBalanceCreditAmount,
         orderTotalAmount: amount,
@@ -1398,6 +1400,7 @@ export type PaymentServices = Readonly<{
   getCheckoutRecoveryOptions: (
     params: Readonly<{
       accountId: AccountId;
+      buyerUserId: string;
       orderIds: readonly OrderId[];
       currencyCode?: string;
       requestedBalanceCreditAmount?: string | null;
@@ -1482,6 +1485,7 @@ export type PaymentServices = Readonly<{
   getCheckoutStatus: (
     params: Readonly<{
       accountId: AccountId;
+      buyerUserId: string;
       orderIds: readonly OrderId[];
       currencyCode?: string;
       requestedBalanceCreditAmount?: string | null;
@@ -1491,6 +1495,7 @@ export type PaymentServices = Readonly<{
   previewCheckoutStatus: (
     params: Readonly<{
       accountId: AccountId;
+      buyerUserId: string;
       amount: string;
       currencyCode?: string;
       requestedBalanceCreditAmount?: string | null;
@@ -2256,6 +2261,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const amount = sumOrderAmounts(orders);
       return buildCheckoutStatusFromAmount(deps, {
         accountId,
+        buyerUserId: params.buyerUserId,
         orderIds,
         amount,
         currencyCode: params.currencyCode ?? "usd",
@@ -2280,6 +2286,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       return buildCheckoutStatusFromAmount(deps, {
         accountId,
+        buyerUserId: params.buyerUserId,
         orderIds: [],
         amount: params.amount,
         currencyCode: params.currencyCode ?? "usd",
@@ -2805,6 +2812,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const balanceCredit = deps.balanceCreditResolver
         ? await deps.balanceCreditResolver.resolveBalanceCredit({
             buyerAccountId: accountId,
+            buyerUserId: context.audit?.performedByUserId,
             currencyCode,
             requestedAmount: requestedBalanceCreditAmount,
             orderTotalAmount: amount,
@@ -3178,6 +3186,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       });
       const checkoutStatus = await this.getCheckoutStatus({
         accountId,
+        buyerUserId: params.buyerUserId,
         orderIds,
         currencyCode,
         requestedBalanceCreditAmount,

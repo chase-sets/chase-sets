@@ -25,7 +25,7 @@ import { sessionId } from "./checkout-fixtures";
 import { asked, corrected, delivery, says } from "./checkout-session-addresses";
 import { cancelled, fact, ordered } from "./checkout-sessions";
 import { strike } from "./collections-failures";
-import { Comparison, type Answer, type Answers, type Ask, type Door } from "./compare";
+import { Comparison, isIn, type Answer, type Answers, type Ask, type Door } from "./compare";
 import { sides } from "./databases";
 import { startTypeScriptApi } from "./hosts";
 import { blocking, committing, inserted, waiting } from "./identity-attempts";
@@ -592,7 +592,7 @@ export async function logs({ carriers, compare, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported()],
   ] as const)
     for (const one of [...fixture.secrets, "checkout key", "Marlow", "Lantern", "62701", "found it elsewhere"])
-      compare.note(name, text.includes(one) ? `holds ${one.slice(0, 12)}` : null);
+      compare.note(name, isIn(text, one) ? `holds ${one.slice(0, 12)}` : null);
   for (const side of sides) {
     const { strangers } = carriers![side];
     compare.note(`the carrier of ${side}`, strangers.length ? `was asked without its key: ${strangers}` : null);

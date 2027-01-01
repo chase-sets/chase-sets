@@ -6,7 +6,7 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
     const LIVE: &str = "sk_live_fixture";
     let told = |more: &[(&str, &str)]| {
         let own = [
-            (CONTEXTS, "settlement,payments"),
+            (CONTEXTS, "settlement,payments,checkout"),
             ("CHASE_SETS_CHECKOUT_CLOSED", "false"),
         ];
         let vars = [&NATIVE[..], &own, more].concat();

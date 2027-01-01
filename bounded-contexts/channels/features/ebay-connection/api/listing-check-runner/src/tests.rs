@@ -14,6 +14,7 @@ mod job;
 mod judging;
 mod links;
 mod moving;
+mod origins;
 mod outside;
 mod pages;
 

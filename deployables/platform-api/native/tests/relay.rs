@@ -399,7 +399,7 @@ async fn a_written_request_is_never_repeated() {
 
 #[tokio::test]
 async fn an_upstream_that_is_down_is_a_502_and_not_this_hosts_failing_health() {
-    let host = host(nobody().await).await;
+    let host = host(nobody()).await;
     let get =
         |path: &str| format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n");
     assert!(

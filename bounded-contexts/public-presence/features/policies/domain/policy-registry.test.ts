@@ -46,10 +46,10 @@ function noticeEmailErrors(registry: readonly PublicPolicyRegistryEntry[]): read
   return errors;
 }
 
-/** The documents Todd approved, and the version of each. None is in effect. */
+/** The documents Todd approved, including the still undated agent terms. */
 const ownerApprovedVersions: Readonly<Record<string, string>> = {
   "terms-of-service": "v3",
-  "privacy-policy": "v2",
+  "privacy-policy": "v3",
   "seller-agreement": "v2",
   "payments-terms": "v3",
   "agent-connector-terms": "v2",
@@ -139,15 +139,20 @@ describe("public policy registry", () => {
     );
   });
 
-  it("records the owner's approval of exactly five documents and no lawyer's approval of any", () => {
+  it("records five owner approvals, four dated publications and no counsel approval", () => {
     const approved = publicPolicyRegistry.filter(({ artifact }) => artifact.metadata.ownerApprovalReference);
     expect(
       Object.fromEntries(approved.map(({ artifact }) => [artifact.metadata.policyKey, artifact.metadata.version])),
     ).toEqual(ownerApprovedVersions);
     for (const { artifact, requiredSubjectIds } of publicPolicyRegistry) {
       expect(artifact.metadata.counselApprovalReference, artifact.metadata.policyKey).toBeNull();
-      expect(artifact.metadata.effectiveAt, artifact.metadata.policyKey).toBeNull();
-      expect(isConsentActivatable(artifact, requiredSubjectIds), artifact.metadata.policyKey).toBe(false);
+      const published = ["terms-of-service", "privacy-policy", "payments-terms", "seller-agreement"].includes(
+        artifact.metadata.policyKey,
+      );
+      expect(artifact.metadata.effectiveAt, artifact.metadata.policyKey).toBe(
+        published ? "2027-01-03T06:00:00.000Z" : null,
+      );
+      expect(isConsentActivatable(artifact, requiredSubjectIds), artifact.metadata.policyKey).toBe(published);
       if (ownerApprovedVersions[artifact.metadata.policyKey] === undefined) continue;
       const visible = [
         artifact.title,
@@ -302,7 +307,7 @@ describe("public policy registry", () => {
           : entry,
       );
     // An owner-approved document that is not in effect cannot even be compiled with a date.
-    await expect(renderPublicPolicyPublicationContracts(withEffectiveDate("privacy-policy"))).rejects.toThrow(
+    await expect(renderPublicPolicyPublicationContracts(withEffectiveDate("agent-connector-terms"))).rejects.toThrow(
       "failed closed-schema validation",
     );
     const mutated = withEffectiveDate("authenticity-service-terms");
