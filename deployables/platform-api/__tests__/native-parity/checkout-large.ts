@@ -226,6 +226,7 @@ export const from = (crowd: number) => async (bench: Bench) => {
   await bench.restart(roomy);
   const opened = await opens(bench, name, crowd);
   const orders = await ordered(bench);
+  const began = Date.now();
   const early = await refused(
     bench,
     `${name}, at another fee`,
@@ -234,9 +235,9 @@ export const from = (crowd: number) => async (bench: Bench) => {
     confirm(bench, opened, usual, "stranger"),
   );
   const right = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
-  const began = Date.now();
+  const made = Date.now();
   await paid(bench, name, opened, "stranger", right);
-  console.info(`${name}: paid at both hosts, and again, in ${Date.now() - began} ms`);
+  console.info(`${name}: ordered at both hosts in ${made - began} ms, and paid and told again in ${Date.now() - made}`);
   expected(bench, `the orders of ${name}`, (await ordered(bench)) - orders, sellers);
 };
 
