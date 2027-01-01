@@ -143,7 +143,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async processWebhook(params, context) {",
             "\n    },\n",
-            0xe08b_61fc_785e_1c83,
+            0x9ced_e23d_0bb4_fddd,
         ),
         (
             RUNTIME,
