@@ -26,9 +26,7 @@ const PERMISSIONS: &str =
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 
 /// What the extension sends with its grant, which the TypeScript API still answers.
-const LEFT: [&str; 3] = [
-    "PUT /api/public/catalog/operator-session/observation-batches/{batchId}/parts/{partIndex}",
-    "POST /api/public/catalog/operator-session/observation-batches/{batchId}/complete",
+const LEFT: [&str; 1] = [
     "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
 ];
 

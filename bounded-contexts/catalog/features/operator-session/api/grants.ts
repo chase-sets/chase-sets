@@ -1,10 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import {
-  createPostgresEventStore,
-  withPgTransaction,
-  type PgQueryable,
-  type PgTransactionalPool,
-} from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInMemoryRateLimiter } from "@chase-sets/http/rate-limit";
 import {
   resolveRolePermissions,
@@ -175,7 +170,6 @@ export function createOperatorSessionGrants(
       {
         ...(marketObservations ?? {
           requestSource: undefined,
-          store: createPostgresEventStore({ pool }),
           databaseNow: async () => {
             const result = await pool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
             return result.rows[0]!.now.toISOString();
