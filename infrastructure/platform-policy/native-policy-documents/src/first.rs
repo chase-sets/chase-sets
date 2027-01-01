@@ -2,7 +2,7 @@
 //! `replacement.ts`, for a policy of which nothing was ever stored.
 
 use crate::{
-    CHANGED, CREATED, Change, Definition, Maker, REVISED, Stop, body::Window, change,
+    CREATED, Change, Definition, Maker, REVISED, Stop, body::Window, create_first,
     instant::instant, rows,
 };
 use chase_sets_api_mounts::{Caller, Commits, Failed};
@@ -73,15 +73,13 @@ pub async fn make_sure(db: &Pool, all: &[First], author: Author) -> Result<usize
             window: &window,
             value: &first.value,
         };
-        match change(db, first.policy, None, &to, &maker).await {
-            Ok(_) => made += 1,
+        match create_first(db, first.policy, &to, &maker).await {
+            Ok(()) => made += 1,
             Err(Stop::Failed(failed)) => return Err(failed),
-            Err(Stop::Refused(why)) if why != CHANGED => {
-                return Err(Failed(format!("{key}: {why}")));
-            }
+            Err(Stop::Refused(why)) => return Err(Failed(format!("{key}: {why}"))),
             // Another writer was first. The store says the same of a lock that took too long and of a statement that
             // was cancelled, and then nobody has stored a document.
-            Err(Stop::Refused(_) | Stop::Overtaken) => {
+            Err(Stop::Overtaken) => {
                 if !was_made(db, key).await? {
                     return Err(Failed(format!("{key}: not stored, and by nobody else")));
                 }

@@ -602,6 +602,28 @@ pub async fn replace(
     Ok(id)
 }
 
+/// The append of `createFirstPolicyDocument`: the document with the first id of those in force, while the first id of
+/// those out of force is free too. No page is asked, for a policy without any document has nothing to show.
+async fn create_first(
+    db: &Pool,
+    policy: Definition,
+    change: &Change<'_>,
+    maker: &Maker,
+) -> Result<(), Stop> {
+    let Definition {
+        context,
+        key,
+        schema,
+        source,
+    } = policy;
+    let id = next_id(key, true, 0);
+    let own = stream(&id);
+    let document = Document::new(id, key, context, schema);
+    let events = [(&*own, 0, maker.document(&document, change))];
+    let held = [(stream(&next_id(key, false, 0)), 0)];
+    maker.append_beside(db, source, &events, &held).await
+}
+
 /// `createPolicyDocument`. One in force is made as [`replace`] makes one instead of none. One out of force is made as
 /// `createPolicyDocumentOutOfForce` does it: it goes by the ids that others have taken since, one at a time, so that
 /// there is never a gap.
