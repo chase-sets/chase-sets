@@ -2,7 +2,6 @@ import type { BcSeedOptions, EnvironmentDataProfile } from "@chase-sets/bounded-
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { identitySeedIds } from "@chase-sets/identity-seed";
 import { buildCreatePolicyDocumentCommand } from "@chase-sets/platform-policy/commands";
-import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import { commercialTermsSeedIds } from "../seed-support/ids";
 import { createCommercialTermsServices, type CommercialTermsServices } from "./services";
 import { agreementStreamId } from "./policy-runtime";
@@ -107,8 +106,27 @@ async function reconcileCriticalCommercialTermsPolicies(
     accountType: "enterprise",
   });
 
-  await seedMarketplaceSalesFeeScheduleIfMissing(services, context, "2026-07-03T00:00:00.000Z");
-  await seedCheckoutProcessingFeePolicyIfMissing(services, context, "2026-05-03T00:00:00.000Z");
+  await services.policies.createFirstPolicyDocument(
+    marketplaceSalesFeeSchedulePolicy,
+    {
+      value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,
+      effectiveFrom: "2026-07-03T00:00:00.000Z",
+      effectiveUntil: null,
+      actorUserId: identitySeedIds.support.userId,
+    },
+    context,
+  );
+  // The launch values are the ones Payments falls back to without a document.
+  await services.policies.createFirstPolicyDocument(
+    checkoutProcessingFeePolicy,
+    {
+      value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
+      effectiveFrom: "2026-05-03T00:00:00.000Z",
+      effectiveUntil: null,
+      actorUserId: identitySeedIds.support.userId,
+    },
+    context,
+  );
 }
 
 function profileEnabled(options: BcSeedOptions | undefined, profile: "critical-bootstrap" | "scenario-seed") {
@@ -166,67 +184,8 @@ export async function supersedeLegacyScheduleIfActive(
   );
 }
 
-async function seedMarketplaceSalesFeeScheduleIfMissing(
-  services: ReturnType<typeof createCommercialTermsServices>,
-  context: ReturnType<typeof createSeedContext>,
-  effectiveFrom: string,
-) {
-  if (await policyDocumentExistsByKey(services.db, marketplaceSalesFeeSchedulePolicy.policyKey)) {
-    return;
-  }
-  await createPolicyDocumentUnlessStored(
-    services.policies,
-    marketplaceSalesFeeSchedulePolicy,
-    {
-      value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,
-      status: "active",
-      effectiveFrom,
-      effectiveUntil: null,
-      actorUserId: identitySeedIds.support.userId,
-    },
-    context,
-  );
-}
-
-/**
- * Seeds the checkout processing-fee policy with the launch values (290bps +
- * $0.30 card, 50bps bank, 0bps credit) so behavior is byte-identical at
- * cutover: Payments' compiled fallback and this seeded document agree on
- * every value. Unlike schedules/agreements, a policy document's id is
- * assigned by the platform-policy machinery itself (not pre-registered), so
- * idempotency is checked against the policy key rather than a fixed seed id.
- */
-async function seedCheckoutProcessingFeePolicyIfMissing(
-  services: ReturnType<typeof createCommercialTermsServices>,
-  context: ReturnType<typeof createSeedContext>,
-  effectiveFrom: string,
-) {
-  if (await policyDocumentExistsByKey(services.db, checkoutProcessingFeePolicy.policyKey)) {
-    return;
-  }
-
-  await createPolicyDocumentUnlessStored(
-    services.policies,
-    checkoutProcessingFeePolicy,
-    {
-      value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
-      status: "active",
-      effectiveFrom,
-      effectiveUntil: null,
-      actorUserId: identitySeedIds.support.userId,
-    },
-    context,
-  );
-}
-
 async function policyDocumentExistsById(db: Pick<PgTransactionalPool, "query">, documentId: string): Promise<boolean> {
   return rowExists(db, "SELECT 1 FROM platform_policy_documents WHERE document_id = $1 LIMIT 1", [documentId]);
-}
-
-async function policyDocumentExistsByKey(db: Pick<PgTransactionalPool, "query">, policyKey: string): Promise<boolean> {
-  return rowExists(db, "SELECT 1 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' LIMIT 1", [
-    policyKey,
-  ]);
 }
 
 async function rowExists(

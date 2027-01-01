@@ -151,7 +151,15 @@ pub fn plan(row: &Fact) -> Result<Vec<Statement>, Stop> {
             },
             write(
                 sql::RELEASE_PENDING,
-                members(data, &["accountId", "amount", "availableAt"])?,
+                vec![
+                    member(data, "accountId")?,
+                    // A debit takes its amount from the available balance.
+                    match data.get("direction").and_then(Value::as_str) {
+                        Some("debit") => Some(format!("-{}", template(data, "amount")?)),
+                        _ => member(data, "amount")?,
+                    },
+                    member(data, "availableAt")?,
+                ],
             ),
         ]),
         NEGATIVE_ENTERED => one(sql::NEGATIVE, &["accountId", "enteredAt"]),

@@ -296,8 +296,9 @@ open. Resume the recorded refund instead (step 4).
    `payments_support_refund_effects`):
    - `processing` with `attempts` at zero means the refund is reserved and the
      processor has not been asked for it yet. Where the native host decides
-     refunds, the next Payment reconciliation pass asks: they are 5 minutes
-     apart, longer while a release replaces the worker. Nothing needs doing in
+     refunds, a Payment reconciliation pass asks within about 30 seconds, or
+     else the next regular one: those are 5 minutes apart, longer while a
+     release replaces the worker. Nothing needs doing in
      the first 15 minutes. After that, look at the latest row of kind
      `payments` in `payments_reconciliation_runs`. When it is older than 15
      minutes the job is not running, so look at the worker. When it is newer,
