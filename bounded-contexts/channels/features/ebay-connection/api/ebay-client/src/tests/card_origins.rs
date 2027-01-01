@@ -2,12 +2,13 @@ use super::flat;
 use crate::card_origins::*;
 
 const STORE_TS: &str = include_str!("../../../../../ebay-card-origins/read-model/store.ts");
+const SCHEMA_TS: &str = include_str!("../../../../../ebay-card-origins/read-model/schema.ts");
 
 #[test]
 fn what_became_of_added_cards_is_kept_with_the_incumbent_statements() {
-    let store = flat(STORE_TS);
+    let (store, schema) = (flat(STORE_TS), flat(SCHEMA_TS));
     let between = |from: &str| {
-        let (_, text) = store.split_once(from).unwrap();
+        let (_, text) = schema.split_once(from).unwrap();
         text.split_once("`;").unwrap().0.to_owned()
     };
     let managed = between("const managedSql = `").replace("${addedCardVariation}", "added");
