@@ -50,15 +50,15 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `PUT /sale-earnings/stamp-cost` | `earnings/stamp.rs` |
 
 The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
-context's reads among them, and these are the reasons:
+context's reads among them, but for how a connector is paired, which is a mount of its own and told of
+[below](#pairing-the-sellers-extension). These are the reasons:
 
 1. One connection to eBay tells how the TypeScript API is configured.
 2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
    credential, and `/ebay/consent` is part of signing in.
-3. A read of how a connector is paired is written to the connector's audit.
-4. The count for staff reads the table that keeps the credentials.
+3. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: pairing a connector, and everything of eBay but a pause and the answer to a
+Every other change stays there too: everything of eBay but a pause and the answer to a
 difference. A connection to eBay that is to sell, to sell again or to end is handed on by the route itself. Only the
 TypeScript API can say whether eBay still takes the seller's credential, and only it asks eBay to end it.
 
@@ -66,8 +66,8 @@ The channels there are to connect are handed on too, until this host is told whe
 `NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where the TypeScript API offers that sign-in, and `off` where
 it does not. Whoever may not connect a channel is told of none either way.
 
-A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
-what channels send have prefixes of their own and stay with the TypeScript API.
+A read the TypeScript gains fails that test until it is added here or there. What the seller's extension asks for work,
+reports and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
 
 The [seller desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of
 Marketplace asks `attention.rs` for all connections of an account that wait for something, with the
@@ -217,6 +217,78 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     `channels.tcgplayer-manual-claim-lease` says, and the run keeps what that policy was, with its digest.
 26. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
+
+## Pairing the seller's extension
+
+`channel-connector` is a second mount of this crate and no context. The host answers it only where
+`PLATFORM_API_NATIVE_CONTEXTS` names it, whether or not that names `channels`.
+
+| Route | Handler |
+| --- | --- |
+| `GET /api/channels/connections/{id}/connector-pairing` | `connector/pairings.rs` |
+| `POST /api/channels/connections/{id}/connector-pairing/code` | `connector/pairings.rs` |
+| `POST /api/channels/connections/{id}/connector-pairing/unpair` | `connector/pairings.rs` |
+| `POST /channel-connector/oauth/register` | `connector/grants.rs` |
+| `GET /channel-connector/oauth/authorize` | `connector/pairings.rs` and `connector/grants.rs` |
+| `POST /channel-connector/oauth/token` | `connector/grants.rs` and `connector/pairings.rs` |
+| `POST /channel-connector/oauth/revoke` | `connector/pairings.rs` |
+
+What the extension relies on, and so what a change here must keep:
+
+1. It deletes its access when a revoke answers `{"error":"invalid-credential"}`. That is told only of a token that
+   has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
+   still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
+   a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
+2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
+   So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
+   request: several waits can add up to more, and a shortage of connections or memory after Auth has committed costs
+   the seller the pairing.
+3. New tokens are exactly `access_token`, `refresh_token`, `token_type`, `expires_in`, `scope` and
+   `connection_id`, with the three scopes in their order.
+4. The browser is sent back to the extension's own address with `code` and `state`, or with
+   `error=access_denied`, `state` and one of `authorization_refused`, `pairing_code_missing` and
+   `pairing_code_ambiguous`. A request that is not known to be the extension's is sent nowhere.
+5. Every answer of this mount is `no-store`, and an error is one word.
+
+A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
+
+1. The seller's code, the code of a grant and both tokens are random, and only their SHA-256 is stored. No key is
+   shared.
+2. Whoever changes a pairing locks the stream of the connection, the connection and its last pairing, in this order,
+   and asks Auth after that. Auth commits first. What fails afterwards leaves a pairing whose grant has ended, or a
+   grant that no pairing names. The next look closes the first, and the next code ends the second.
+3. An exchange commits in Auth before the pairing is looked at. One that fails after that has cost the extension its
+   access, and never leaves two that are good.
+4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
+   `channels.connector-pairing-{pairingId}`.
+5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
+   about. Where that row cannot be stored the answer is 500, whatever came of the request. A request that is handed
+   on is noted by the TypeScript API alone.
+
+Where it differs from the TypeScript:
+
+1. A request whose caller cannot be looked up, and a read that waited in vain for what it named, get the host's own
+   answer, which is `private, no-cache`, and no row in the audit.
+2. `HEAD` on `authorize` is handed on.
+3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
+4. A body that holds half a surrogate pair is 400 `invalid-request`.
+
+It needs `DATABASE_URL_CHANNELS` and `DATABASE_URL_AUTH`, and the TypeScript API's settings
+`UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. While
+one of them is out of its bounds no tokens and no code of a grant are given, and the answer is 503. Its login needs:
+
+1. In Channels, `SELECT`, `INSERT` and `UPDATE` on `channel_connector_pairings` and
+   `channel_connector_liveness_authority`, `INSERT` on `channel_connector_audit`, `SELECT` and `UPDATE` on
+   `channel_connections` and `channel_outbound_operations`, `SELECT` on
+   `channel_tcgplayer_seller_binding_accounts`, which tells whether the account closes, and what an event needs, above.
+   For a read after a write it needs what the reads of Channels need for one.
+2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
+   `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
+   statements have no limit of their own. The transaction in Channels is ended when it has been idle for
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`.
+
+Unlike the reads above, this mount does need the hashes in `channel_connector_pairings` and
+`auth_connector_grants`. No answer tells one.
 
 ## Database access
 

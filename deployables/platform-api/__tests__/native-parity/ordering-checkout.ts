@@ -12,7 +12,12 @@ import { source, streamOf } from "./ordering-writes-fixtures";
 import { ago, day, hour } from "./times";
 
 type Line = Readonly<Record<string, unknown>>;
-type Made = Readonly<{ orderIds: readonly string[]; rejectedSellerAccountIds: readonly string[]; status: string }>;
+type Made = Readonly<{
+  orderIds: readonly string[];
+  orderedLines?: readonly Readonly<{ lineKey: string; quantity: number }>[];
+  rejectedSellerAccountIds: readonly string[];
+  status: string;
+}>;
 type Preview = Readonly<{
   revision: string;
   readyLineKeys: readonly string[];
@@ -313,6 +318,12 @@ async function made(bench: Bench, name: string, asked: Line, number: number, cal
 }
 
 const idsOf = (answer: Answer) => answer.json<Made>().orderIds.join();
+/** The lines that orders hold, or nothing where nobody noted them. */
+const linesOf = (answer: Answer) =>
+  answer
+    .json<Made>()
+    .orderedLines?.map(({ lineKey, quantity }) => `${quantity} ${lineKey}`)
+    .join();
 
 /** Checkouts that are confirmed, each again at both hosts, and what cannot be confirmed. */
 export async function confirms(bench: Bench) {
@@ -360,6 +371,7 @@ export async function confirms(bench: Bench) {
         door,
       });
       must(bench, `${name}, again, ${door}`, idsOf(native), idsOf(first));
+      must(bench, `the lines of ${name}, again, ${door}`, linesOf(native), linesOf(first));
     }
     // Once there are orders, nothing else of the body is looked at.
     const other = { ...asked, lines: [], shippingAddress: null };
@@ -515,6 +527,7 @@ export async function earlier(bench: Bench) {
     for (const door of ["front", "back"] as const) {
       const { native } = await compare.same(`${name}, ${door}`, 201, again(n), { door });
       must(bench, name, idsOf(native), names(right));
+      must(bench, `the lines of ${name}`, linesOf(native), undefined);
     }
   const another = "Order source identity is already claimed by another buyer account.";
   for (const [name, n, message] of [
@@ -592,6 +605,7 @@ export async function limits(bench: Bench) {
   const told = native.json<Made>();
   must(bench, "who has promised", told.rejectedSellerAccountIds.join(), sellers.promised);
   must(bench, "the orders of who has not", told.orderIds.length, 1);
+  must(bench, "the lines of who has not", linesOf(native), "1 cli_plain_1");
   must(
     bench,
     "what the buyer took of who has promised",
@@ -599,6 +613,12 @@ export async function limits(bench: Bench) {
     "claimed units 1,limit released 1,source created",
   );
   await compare.same("one of a seller who has promised, again", 201, post(bench, confirmPath, asked), { door: "back" });
+  // Four of a card come from two sellers, and the one who has promised has two of them.
+  const split = post(bench, confirmPath, body(316, [open("shared", 4), locked("shared", 1, 2)]));
+  for (const door of ["front", "back", "front"] as const) {
+    const { native: part } = await compare.same(`a line that is ordered in part, ${door}`, 201, split, { door });
+    must(bench, `a line that is ordered in part, ${door}`, linesOf(part), "2 cli_shared,1 cli_shared_2");
+  }
   // Two places send two orders, for which this seller has no room.
   const both = body(315, [locked("fromHere"), locked("fromThere"), locked("beside")]);
   const { native: sent } = await compare.same(
@@ -712,6 +732,9 @@ export async function rates(bench: Bench) {
   }
 }
 
+const renewed =
+  "SELECT updated_at > created_at AS is_renewed FROM ordering_order_source_claims WHERE source_reference_id = $1";
+
 /** The host dies while a checkout is confirmed, and the caller asks again. */
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
@@ -721,16 +744,19 @@ export async function failures(bench: Bench) {
     on: "BEFORE INSERT ON ordering_listing_purchase_limit_claims",
     when: "NEW.quantity = 2",
   };
-  for (const [n, name, write, isStored, lines] of [
-    [501, "before its orders are stored", held.inserted(kind), false, [locked("plain")]],
-    [502, "as its orders are committed", held.committing("ordering.order.created"), true, [locked("plain")]],
-    [503, "as it claims what is limited", limit, false, [locked("perOrder", 2), locked("raced", 2)]],
+  for (const [n, name, write, isStored, lines, isRenewed] of [
+    [501, "before its orders are stored", held.inserted(kind), false, [locked("plain")], true],
+    [502, "as its orders are committed", held.committing("ordering.order.created"), true, [locked("plain")], true],
+    [503, "as it claims what is limited", limit, false, [locked("perOrder", 2), locked("raced", 2)], false],
   ] as const) {
     const asked = post(bench, confirmPath, body(n, lines));
     await strike(bench, context, name, asked, write, isStored);
     if (isStored) await compare.alone(`the other side, ${name}`, "typescript", asked, "front", 201);
     else {
       must(bench, `what is left ${name}`, (await left(bench, n)).split(",").at(-1), "source pending");
+      // Each step that was done has made the claim recent again.
+      const { rows } = await databases.on("native", context).query<{ is_renewed: boolean }>(renewed, [source(n)]);
+      must(bench, `whether the claim is renewed ${name}`, rows[0]?.is_renewed, isRenewed);
       const told = await compare.alone(`at once after one that died ${name}`, "native", asked, "back", 400);
       must(
         bench,

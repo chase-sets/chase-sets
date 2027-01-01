@@ -591,6 +591,14 @@ async fn answer_photos(_: Params<photos::Rest<'_>>, signal: Signal, request: Req
     matched(signal, request).await
 }
 
+async fn answer_extension(
+    _: Params<extension::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 /// One that may take longer: the relay asks for it below a prefix of its own, which has another deadline.
 async fn answer_slowly(
     _: Params<slow::Rest<'_>>,
@@ -616,9 +624,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp` and the files of a local
-/// stack: Corten's are types, one for each address, while these are data a context's crate lists and
-/// configuration turns on. The relay has matched the rule.
+/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp`, `/channel-connector` and the
+/// files of a local stack: Corten's are types, one for each address, while these are data a context's
+/// crate lists and configuration turns on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
@@ -697,6 +705,17 @@ pub mod shopping {
     pub struct ShoppingRoot;
 
     #[route("/ucp/{*rest}", any = answer_shopping)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = ExtensionRoot)]
+pub mod extension {
+    #[route("/channel-connector")]
+    pub struct ExtensionRoot;
+
+    #[route("/channel-connector/{*rest}", any = answer_extension)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

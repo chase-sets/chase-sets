@@ -869,6 +869,10 @@ paired authority. Regeneration revokes by the complete pairing binding before
 replacement; Auth also enforces one unrevoked grant per connection. The credential
 lifecycle tables are durable state, not disposable projection caches.
 
+The extension's own revoke request (`POST /channel-connector/oauth/revoke`) also takes an access
+token that has expired, as long as it is the grant's latest and the grant has not ended. Every other
+request refuses an expired access token.
+
 One request boundary appends one credential-safe audit row. Identities are null
 until resolved from owned state. Tokens, codes, verifiers, cookies, request bodies,
 and exception text never enter pairing events or audit rows.
