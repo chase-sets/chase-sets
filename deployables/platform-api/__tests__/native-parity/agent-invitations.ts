@@ -212,11 +212,9 @@ export async function invited(bench: Bench) {
   await makes(bench, early, invite, { ...good, email: "early@example.test" }, notSent, [1, 0], { isBehind: true });
   await bench.sync();
   const made = async (side: Side) => {
-    const { rows } = await bench.databases
-      .on(side, "auth")
-      .query<{
-        id: string;
-      }>("SELECT invitation_id AS id FROM auth_identity_invitations WHERE email = 'early@example.test'");
+    const { rows } = await bench.databases.on(side, "auth").query<{
+      id: string;
+    }>("SELECT invitation_id AS id FROM auth_identity_invitations WHERE email = 'early@example.test'");
     return rows[0]?.id ?? "";
   };
   const ids = { native: await made("native"), typescript: await made("typescript") };
