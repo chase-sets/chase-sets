@@ -51,7 +51,8 @@ describeDb("a set's TCGplayer card request", () => {
         scopeRecordId: scopeId,
         providerKey: "tcgplayer",
         unitKey,
-        coordinates: { productLineId: "68", setName: set.setName },
+        // As the admin's form for a mapping sends it: without the product line.
+        coordinates: { setName: set.setName },
         autoAccept: true,
       },
       testContext,

@@ -555,8 +555,14 @@ async function selectedCatalogSyncPreview(
     return null;
   }
 
+  // Nobody has chosen units yet: the read selects those it can judge by itself. Naming them would leave out
+  // the ones only the planner can judge, such as a unit the paired extension answers from an accepted mapping.
+  const excludedUnitKeys = scope.providerParticipation?.excludedUnitKeys ?? [];
   try {
-    return await sources.previewCatalogSyncScope(scope);
+    return await sources.previewCatalogSyncScope({
+      ...scope,
+      providerParticipation: { requiredUnitKeys: [], selectedUnitKeys: [], excludedUnitKeys },
+    });
   } catch {
     return null;
   }
