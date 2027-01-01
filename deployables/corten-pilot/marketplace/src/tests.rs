@@ -29463,7 +29463,9 @@ const ADD_FUNDS: &str = "/account/desk/money/add";
 /// `funder` and `label_clerk` may add $5.00 to $250.00; `funder_off`'s setting is off, production is not
 /// approved for `funder_unapproved`, no Payments Terms are in effect for `funder_early`, `funder_terms` has
 /// not accepted them, `funder_standing` is not in good standing, `funder_limit` has reached its
-/// limit, and `funder_down`'s cannot be told. Prepaid Balance is off for everyone else.
+/// limit, `funder_full` holds as much as it may, and `funder_down`'s cannot be told. `funder_new`'s
+/// account is new: $100.00 at a time, and what it adds waits 72 hours. Prepaid Balance is off for
+/// everyone else.
 ///
 /// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting a payment at
 /// another quote is refused as stale, $13.00 for the limit, and $14.00's answer is lost. A payment's
@@ -29483,8 +29485,10 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
             "wfp_new" => count(Method::GET, path) > 1,
             _ => false,
         };
+        // `funder_reserved`'s is set aside for a refund, all of it.
+        let free = if session == "funder_reserved" { "0.00" } else { "50.00" };
         return Some(if held {
-            Json(json!({ "fundingId": id })).into_response()
+            Json(json!({ "funding_id": id, "requested_amount": "50.00", "unreserved_amount": free })).into_response()
         } else {
             refusal(StatusCode::NOT_FOUND, "not_found", "No such funding.")
         });
@@ -29498,16 +29502,34 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
         "funder_terms" => Some("funding_payments_terms_required"),
         "funder_standing" => Some("funding_account_not_in_good_standing"),
         "funder_limit" => Some("funding_rolling_limit_exceeded"),
+        "funder_full" => Some("funding_balance_limit_exceeded"),
         "funder_down" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         _ if session == "label_clerk" || session.starts_with("funder") => None,
         _ => Some("funding_prepaid_balance_off"),
     };
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
-        ("GET", "/availability") => Json(json!({
-            "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
-        }))
-        .into_response(),
+        ("GET", "/availability") => {
+            let mut answer = json!({
+                "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
+            });
+            let limits = match session {
+                "funder_new" => json!({
+                    "maximumAmount": "100.00", "maximumBalanceAmount": "2000.00", "balanceRemainingAmount": "1940.00",
+                    "newAccount": {
+                        "until": "2027-01-20T12:00:00.000Z", "maximumAmount": "100.00", "rollingThirtyDayMaximumAmount": "200.00",
+                    },
+                    "spendWaitHours": { "card": 72 },
+                }),
+                "funder_full" => json!({
+                    "maximumBalanceAmount": "2000.00", "balanceRemainingAmount": "3.00", "newAccount": null,
+                    "spendWaitHours": { "card": 0 },
+                }),
+                _ => json!({}),
+            };
+            answer.as_object_mut().unwrap().extend(limits.as_object().unwrap().clone());
+            Json(answer).into_response()
+        }
         ("POST", "") => {
             if let Some(code) = off {
                 return Some(refused(StatusCode::BAD_REQUEST, code));
@@ -29865,6 +29887,25 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             if session == "busy_banker" {
                 wallet["prepaid_balance_amount"] = json!("40.00");
                 wallet["spendable_balance_amount"] = json!("66.83");
+            }
+            // `funder_added` added $50.00, and none of it waits. `funder_reserved` has asked for it back, and
+            // `funder_untold`'s Settlement does not say what waits yet.
+            if ["funder_added", "funder_reserved", "funder_untold"].contains(&session) {
+                wallet["spendable_balance_amount"] = json!(if session == "funder_reserved" { "26.83" } else { "76.83" });
+                wallet["prepaid_balance_amount"] = json!("50.00");
+                if session != "funder_untold" {
+                    wallet["prepaid_waiting_amount"] = json!("0.00");
+                    wallet["prepaid_waiting"] = json!([]);
+                }
+            }
+            // `funder_new` added $60.00, and none of it can be spent yet.
+            if session == "funder_new" {
+                wallet["prepaid_balance_amount"] = json!("60.00");
+                wallet["prepaid_waiting_amount"] = json!("60.00");
+                wallet["prepaid_waiting"] = json!([
+                    { "funding_id": "wfp_added", "amount": "50.00", "available_at": "2026-12-27T10:00:00.000Z" },
+                    { "funding_id": "wfp_untold", "amount": "10.00", "available_at": null },
+                ]);
             }
             Json(wallet).into_response()
         }
@@ -30541,6 +30582,11 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         ("funder_terms", "Your account hasn’t accepted the current Payments Terms, so it can’t add funds yet.", true),
         ("funder_standing", "Your account can’t add funds right now. Contact support and we’ll help.", true),
         ("funder_limit", "You’ve added as much as you can for now. Try again later.", false),
+        (
+            "funder_full",
+            "There isn’t enough room for the smallest payment. Payments in progress count toward the most you can hold.",
+            false,
+        ),
         ("funder_down", "We couldn’t check whether you can add funds. Try again in a few minutes.", false),
     ] {
         let (status, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=50.00"), Some(session))).await;
@@ -30798,6 +30844,64 @@ async fn an_old_form_sent_again_never_says_a_started_payment_was_not_charged() {
 }
 
 #[tokio::test]
+async fn a_new_account_is_told_its_limits_and_when_it_can_spend_what_it_added() {
+    let pilot = Pilot::new().await;
+    let new = "Your account is new. Until Jan 20, 2027, you can add up to $100.00 at a time and $200.00 in any 30 days.";
+    let limits = format!(
+        "You can hold up to $2,000.00 in added money. There’s room for $1,940.00 more. {new} \
+         New money waits at least 3 days after your card is charged."
+    );
+    let (status, _, html) = pilot.send(get(MONEY, Some("funder_new"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains(&limits), "{shown}");
+    assert!(shown.contains("$50.00 you added can’t be spent before Dec 27, 2026"), "{shown}");
+    assert!(shown.contains("$10.00 you added can’t be spent yet."), "{shown}");
+
+    // Only amounts Payments would take are offered, and the page says the same limits at every step.
+    let (_, _, html) = pilot.send(get(ADD_FUNDS, Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("$25.00 $50.00 $100.00") && !shown.contains("$250.00"), "{shown}");
+    assert!(shown.contains("From $5.00 to $100.00.") && shown.contains(&limits), "{shown}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=100.01"), Some("funder_new"))).await;
+    assert!(text(&html).contains("Enter $100.00 or less."), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=50.00"), Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("Continue to card payment") && shown.contains("3 days after your card is charged"), "{shown}");
+
+    // What it adds cannot pay for a checkout or labels now, so neither sends it here, and an address
+    // that does says so.
+    let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("funder_new"))).await;
+    assert!(!html.contains(ADD_FUNDS), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?need=4.72&checkout=chk_1"), Some("funder_new"))).await;
+    assert!(
+        text(&html).contains("from your balance. Money you add now can’t pay for it, because you can’t spend it right away."),
+        "{html}"
+    );
+
+    // Paid, in the balance, and not called usable before it is.
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_added"), Some("funder_new"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can’t use it for purchases or shipping labels before Dec 27, 2026"), "{shown}");
+    assert!(!shown.contains("shipping labels now"), "{shown}");
+    // Money set aside for a refund does not wait, and is not there to use. Nor does silence say it is.
+    for session in ["funder_reserved", "funder_untold"] {
+        let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_added"), Some(session))).await;
+        let shown = text(main_of(&html));
+        assert!(shown.contains("$50.00 added to your balance") && !shown.contains("You can use it"), "{session}: {shown}");
+    }
+
+    // An account at its cap sees why on the Money page, without a link that would refuse it.
+    let (_, _, html) = pilot.send(get(MONEY, Some("funder_full"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can hold up to $2,000.00 in added money. There’s room for $3.00 more."), "{shown}");
+    assert!(!html.contains(ADD_FUNDS) && !shown.contains("after your card is charged"), "{shown}");
+    // An answer from before the limits is read as it was.
+    let (_, _, html) = pilot.send(get(ADD_FUNDS, Some("funder"))).await;
+    assert!(!html.contains("data-funding-limits") && !text(&html).contains("You can hold up to"), "{html}");
+}
+
+#[tokio::test]
 async fn a_payment_into_the_balance_says_only_what_payments_and_settlement_know() {
     let pilot = Pilot::new().await;
     // Each payment: its title, what it says, whether Stripe's fields are there, and whether it is watched.
@@ -30831,7 +30935,8 @@ async fn a_payment_into_the_balance_says_only_what_payments_and_settlement_know(
             false,
         ),
     ] {
-        let (status, headers, html) = pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder"))).await;
+        let (status, headers, html) =
+            pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder_added"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(csp.contains("https://js.stripe.com"), "{csp}");
@@ -36975,13 +37080,16 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
+    if rest == "connections/ebay_moving/listing-matches" {
+        return Some(Json(json!({"state":"checking","checked":0,"total":null,"moving":{"done":10,"of":26}})).into_response());
+    }
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
     if let Some(
         case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred" | "ebay_many" | "ebay_waits"
-        | "ebay_ran_out"),
+        | "ebay_ran_out" | "ebay_left" | "ebay_all_moved" | "ebay_unread" | "ebay_unasked"),
     ) = census
     {
         let asked = body.contains(r#""intent":"adopt""#);
@@ -36992,7 +37100,12 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
-            "ebay_many" => json!({"census":"complete","adoptable":26,"rows":(1..=26).map(|n| json!({
+            "ebay_all_moved" => json!({"census":"complete","adoptable":0,"rows":[]}),
+            "ebay_left" => json!({"census":"complete","adoptable":1,"rows":[
+                {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
+                {"title":"Mew 8/64","quantity":1,"priceUsd":"80.00","items":1,"match":"matched","matches":1,"blocker":"move-open","adoptKey":null}
+            ]}),
+            "ebay_many" => json!({"census":"complete","adoptable":51,"rows":(1..=51).map(|n| json!({
                 "title":format!("Card {n}"),"quantity":1,"priceUsd":"5.00","items":1,"match":"matched","matches":1,"blocker":null,
                 "adoptKey":format!("adopt-{n}")
             })).collect::<Vec<_>>()}),
@@ -37013,12 +37126,28 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             ]}),
         };
         let complete = matches!(case, "ebay_legacy" | "ebay_slabs");
+        // Channels read eBay again after a move, or could not (`ebay_unread`), or the check before it failed.
+        let adoption = match case {
+            _ if adopted => json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}),
+            "ebay_left" => json!({"moved":25,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[]}),
+            "ebay_all_moved" => json!({"moved":1,"refused":[],"left":[],"unclear":[]}),
+            "ebay_unread" => {
+                json!({"moved":5,"refused":[],"left":[{"title":"Charizard · Base Set 4/102"}],"unclear":[{"title":"Mew 8/64"}]})
+            }
+            _ => Value::Null,
+        };
+        let failure = match case {
+            "ebay_unread" => "adoption-uncertain",
+            "ebay_unasked" => "incomplete",
+            _ => "",
+        };
         return Some(Json(json!({
-            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
+            "state":if failure.is_empty() { "" } else { "failed" },"reason":failure,"confirmationFailed":!failure.is_empty(),
+            "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":if case == "ebay_unread" { "" } else { "snapshot" },"quantityChanges":0,"priceChanges":0,
             "unknown":if complete {1} else {0},"held":true,
             "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
             "legacy":legacy,
-            "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
+            "adoption":adoption,
             "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else if waits && asked { json!("seller-daily") } else { Value::Null },
             "deferredAt":if waits && asked { json!("2026-12-16T03:21:15.000Z") } else { Value::Null },
             "moveRefused":if waits { json!({"reason":"seller-daily","at":"2026-12-16T03:21:15.000Z"}) } else { Value::Null },
@@ -40587,12 +40716,59 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
 }
 
 #[tokio::test]
+async fn a_move_of_ebay_listings_shows_how_far_it_is_and_what_is_left() {
+    let pilot = Pilot::new().await;
+    let shown = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        (text(&html), html)
+    };
+    let (words, html) = shown("ebay_moving").await;
+    assert!(words.contains("Moving your listings to Chase Sets") && words.contains("Done: 10 of 26"), "{words}");
+    assert!(words.contains("You can leave this page.") && html.contains("Refresh progress"), "{words}");
+    assert!(!words.contains("Checking your eBay listings"), "{words}");
+
+    // eBay was read again: what moved is linked, and the rest can move from the same page.
+    let (words, html) = shown("ebay_left").await;
+    assert!(words.contains("Moved 25 listings.") && !words.contains("Moved 25 listings. Check again"), "{words}");
+    assert!(
+        words.contains("We didn’t get to these yet, so they didn’t move. The list below shows what you can move now."),
+        "{words}"
+    );
+    assert!(words.contains("eBay doesn’t show it as moved yet. Check your listings again in a few minutes."), "{words}");
+    assert!(html.contains(r#"value="adopt-charizard" checked"#) && words.contains("Move selected listings"), "{html}");
+    assert!(!words.contains("We couldn’t tell whether these moved"), "{words}");
+    let (words, _) = shown("ebay_all_moved").await;
+    assert!(words.contains("Moved 1 listing.") && words.contains("No other active eBay listings."), "{words}");
+
+    // It could not be read: the list and the answers stay, and nothing on the list can be confirmed.
+    let (words, html) = shown("ebay_unread").await;
+    for expected in [
+        "We couldn’t read your eBay listings after the move.",
+        "Moved 5 listings. Check again to link them to your inventory.",
+        "We didn’t get to these yet, so they didn’t move. Check your listings again to choose them.",
+        "We couldn’t tell whether these moved.",
+        "Mew 8/64",
+        "Can move to Chase Sets: 1",
+        "Check listings again",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Move selected listings") && !html.contains(r#"name="proof""#), "{html}");
+
+    // The check before a move failed, so eBay was asked for nothing and the seller can confirm it again.
+    let (words, html) = shown("ebay_unasked").await;
+    assert!(words.contains("We couldn’t apply your choices, and nothing changed."), "{words}");
+    assert!(words.contains("Move selected listings") && html.contains(r#"name="proof" value="snapshot""#), "{html}");
+}
+
+#[tokio::test]
 async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
     let pilot = Pilot::new().await;
     let at = |id: &str| format!("/account/channels/ebay/{id}/listings");
     let asked = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.body.contains(r#""intent":"adopt""#)).count();
     let chosen = |html: &str| {
-        (1..=26).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
+        (1..=51).filter(|n| html.contains(&format!(r#"name="choices" value="adopt-{n}" checked"#))).collect::<Vec<_>>()
     };
     let adopt = |cards: &[usize]| {
         let cards: String = cards.iter().map(|n| format!("&choices=adopt-{n}")).collect();
@@ -40601,13 +40777,13 @@ async fn a_refused_move_of_ebay_listings_says_why_and_keeps_the_choices() {
 
     // As many as one move takes are chosen, and the page says how many that is.
     let (_, _, html) = pilot.send(get(&at("ebay_many"), Some("channeler"))).await;
-    assert!(text(&html).contains("You can move up to 25 listings at a time."), "{html}");
-    assert_eq!(chosen(&html), (1..=25).collect::<Vec<_>>());
+    assert!(text(&html).contains("You can move up to 50 listings at a time."), "{html}");
+    assert_eq!(chosen(&html), (1..=50).collect::<Vec<_>>());
 
     // Too many or none: the page says so, keeps what was chosen and asks eBay for nothing.
-    let every: Vec<_> = (1..=26).collect();
+    let every: Vec<_> = (1..=51).collect();
     for (cards, expected) in [
-        (&every[..], "Nothing was moved. You chose 26 listings, and only 25 can move at a time."),
+        (&every[..], "Nothing was moved. You chose 51 listings, and only 50 can move at a time."),
         (&[], "Nothing was moved. Choose at least one listing."),
     ] {
         let (status, _, html) = pilot.send(post(&at("ebay_many"), "channeler", &adopt(cards), false)).await;
@@ -44525,7 +44701,7 @@ async fn labels_the_balance_is_short_for_go_to_add_funds_and_back_to_the_same_re
     assert!(!clerk.contains(r#"value="funds""#), "{clerk}");
     let (status, _, page) = pilot.send(post(uri, "label_clerk", &format!("step=funds&{chosen}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    for session in ["funder_off", "funder_down"] {
+    for session in ["funder_off", "funder_down", "funder_new"] {
         for body in [format!("step=review&{chosen}"), confirm.clone()] {
             let (_, _, page) = pilot.send(post(uri, session, &body, false)).await;
             let shown = text(main_of(&page));

@@ -12,6 +12,9 @@ use chase_sets_projection_runner::postgres::{
 };
 use std::{num::NonZeroU32, time::Duration};
 
+pub mod due;
+pub mod record;
+
 const INVENTORY: &str = "inventory";
 /// `REMATCH_BATCH`.
 pub(crate) const BATCH: i64 = 50;
@@ -68,7 +71,7 @@ WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
 pub(crate) const WRITE: &str = "UPDATE inventory_channel_sku_links SET
   state = $5, reason = $6, catalog_item_id = $7, dimension_id = $8, selected_options = $9::text::jsonb,
   product_id = $10, question_options = $11::text::jsonb, form_evidence = $12::text::jsonb,
-  raw_candidate = $13::text::jsonb, revision = revision + 1,
+  raw_candidate = $13::text::jsonb, facts = $14::text::jsonb, revision = revision + 1,
   updated_at = date_trunc('milliseconds', statement_timestamp())
 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3
   AND state = 'matching' AND claim_generation = $4";
@@ -230,46 +233,10 @@ async fn settle(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Err
             Settled::Stale
         });
     };
-    let raw = statement(handler, account).await?;
-    let target = target(handler, facts).await?;
-    let graded = match &target {
-        Some(target) => {
-            let graded = handler.prepare(GRADED).await?;
-            let rows = handler.query(&graded, &[account, &target.item]).await?;
-            let row = rows.first().ok_or(Error::State)?;
-            row.try_get("held").map_err(|_| Error::State)?
-        }
-        None => false,
-    };
-    let form = Form {
-        raw,
-        may_be_slab: graded || claim.marked_slab,
-    };
-    let listing = claim.listing.as_deref().filter(|number| !number.is_empty());
-    let resolution = resolve(facts, target.as_ref(), &[], &form, listing);
-    let item = target.map(|target| target.item);
-    let written = Written::of(resolution);
-    let write = handler.prepare(WRITE).await?;
-    let changed = handler
-        .execute(
-            &write,
-            &[
-                account,
-                sku,
-                revision,
-                generation,
-                &written.state,
-                &written.reason,
-                &item,
-                &written.dimension,
-                &written.selected.to_string(),
-                &written.product,
-                &written.options.to_string(),
-                &written.evidence.map(|evidence| evidence.to_string()),
-                &written.raw.map(|raw| raw.to_string()),
-            ],
-        )
-        .await?;
+    let listing = claim.listing.as_deref();
+    let (item, written) = resolved(handler, account, facts, listing, claim.marked_slab).await?;
+    let link = (account.as_str(), sku.as_str(), *revision, *generation);
+    let changed = writes(handler, link, item, &written, Some(facts)).await?;
     Ok(match (changed, written.state) {
         (0, _) => Settled::Stale,
         (_, "matched") => Settled::Matched,
@@ -277,13 +244,74 @@ async fn settle(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Err
     })
 }
 
+/// What the facts of a SKU come to, and the Catalog Item that is from.
+async fn resolved(
+    handler: &Handler<'_>,
+    account: &str,
+    facts: &Facts,
+    listing: Option<&str>,
+    marked_slab: bool,
+) -> Result<(Option<String>, Written), Error> {
+    let raw = statement(handler, account).await?;
+    let target = target(handler, facts).await?;
+    let graded = match &target {
+        Some(target) => {
+            let graded = handler.prepare(GRADED).await?;
+            let rows = handler.query(&graded, &[&account, &target.item]).await?;
+            let row = rows.first().ok_or(Error::State)?;
+            row.try_get("held").map_err(|_| Error::State)?
+        }
+        None => false,
+    };
+    let form = Form {
+        raw,
+        may_be_slab: graded || marked_slab,
+    };
+    let listing = listing.filter(|number| !number.is_empty());
+    let resolution = resolve(facts, target.as_ref(), &[], &form, listing);
+    let item = target.map(|target| target.item);
+    Ok((item, Written::of(resolution)))
+}
+
+/// Writes what a claimed SKU came to, and the facts that is from. None was written when the link moved on.
+async fn writes(
+    handler: &mut Handler<'_>,
+    (account, sku, revision, generation): (&str, &str, i64, i64),
+    item: Option<String>,
+    written: &Written,
+    facts: Option<&Facts>,
+) -> Result<u64, Error> {
+    let write = handler.prepare(WRITE).await?;
+    handler
+        .execute(
+            &write,
+            &[
+                &account,
+                &sku,
+                &revision,
+                &generation,
+                &written.state,
+                &written.reason,
+                &item,
+                &written.dimension,
+                &written.selected.to_string(),
+                &written.product,
+                &written.options.to_string(),
+                &written.evidence.as_ref().map(ToString::to_string),
+                &written.raw.as_ref().map(ToString::to_string),
+                &facts.map(|facts| facts.stored().to_string()),
+            ],
+        )
+        .await
+}
+
 /// The seller's statement, held for the rest of the transaction. None unless it
 /// says that listings are raw cards.
-async fn statement(handler: &Handler<'_>, account: &String) -> Result<Option<Statement>, Error> {
+async fn statement(handler: &Handler<'_>, account: &str) -> Result<Option<Statement>, Error> {
     let state = handler.prepare(STATE_FORM).await?;
-    handler.execute(&state, &[account]).await?;
+    handler.execute(&state, &[&account]).await?;
     let read = handler.prepare(READ_FORM).await?;
-    let rows = handler.query(&read, &[account]).await?;
+    let rows = handler.query(&read, &[&account]).await?;
     let row = rows.first().ok_or(Error::State)?;
     let text = |name: &str| row.try_get(name).map_err(|_| Error::State);
     let (assertion, asserted_at): (Option<String>, Option<String>) =

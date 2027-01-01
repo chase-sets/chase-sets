@@ -459,9 +459,11 @@ function side(
     evidenceWindowCorrelation,
     evidenceWindowProviderWrite,
   });
-  const credit = createSettlementCheckoutBalanceCreditResolver(wallets, {
-    resolveTermsAcceptanceStatus: async () => ({ accepted: true, requiredVersion: "terms_1" }),
-  });
+  const credit = createSettlementCheckoutBalanceCreditResolver(
+    wallets,
+    { resolveTermsAcceptanceStatus: async () => ({ accepted: true, requiredVersion: "terms_1" }) },
+    undefined,
+  );
   const over = (db: PgTransactionalPool) =>
     createPaymentsServices(db, {
       processorGateway,

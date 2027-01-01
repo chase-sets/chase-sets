@@ -20,17 +20,22 @@ No transaction is open while eBay is asked.
    reads the seller's inventory and offers, then the listings they made without the Inventory
    API, within the calls the seller's request reserved. What it found is compared with the
    stock here in one transaction, which links what the seller confirmed and records the scan.
-   Listings the seller chose to move to the Inventory API are moved after that commit, which
-   already says that eBay was asked to. Where eBay refuses some, the scan is recorded again
-   without them.
-2. New listings are claimed for five minutes, up to 100 of one seller, and five are sent at
+   That commit also hands the listings the seller chose to move to the Inventory API to the
+   passes that follow, and already says that eBay was asked to move them.
+2. A check with listings to move asks eBay for five of them in a pass, and is due again at once
+   with the answer. It stops asking when eBay's limit is reached, after two requests without a
+   clear answer, and with less than three minutes of its time left. Ten seconds later it reads
+   eBay as in step 1, and up to twice more while the Inventory API does not show a listing that
+   may have moved. The result says what moved, what eBay refused, what was never asked for and
+   what stays unclear. The scan stops naming the listings that surely did not move.
+3. New listings are claimed for five minutes, up to 100 of one seller, and five are sent at
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
 
 A graded card whose certificate the last check saw for sale on eBay is not listed again,
 whatever the seller answered about that listing and whenever the card was added here. Listings
-that ended or have no stock left do not count. Where the last check kept no list, as after a
-confirmation that failed, nothing is sent until another has finished.
+that ended or have no stock left do not count. Without a list of a check, and while one is
+shown beside a confirmation that failed, nothing is sent until another check has finished.
 
 A new listing whose eBay policy or location no longer works, as the last setup check found it,
 is not sent. It stays asked for and is looked at every 10 minutes without asking eBay, and has
@@ -67,17 +72,25 @@ as completed.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
 - A listing has moved when it has an offer id beside a success. It was refused when it has
-  none beside a status from 400 to 499. Any other answer, or none, leaves the move uncertain.
+  none beside a status from 400 to 499. What an answer does not settle stays unclear, and what
+  it says of the other listings counts. A limit that was reached, with any body or none, moved
+  nothing.
+- An unclear listing that the Inventory API shows has moved. One that may have moved and is only
+  in the listing search holds its stock and is not offered again on that list (`move-open`).
 
 ## When a pass ends early
 
 - A check that was cut off goes on from the offers it had read, unless the seller's inventory
   changed. It starts over at most twice, and is tried three times.
-- eBay is never asked twice for one move. That it is about to be asked is stored first, with
-  the check and in the scan. When its answer is lost, unclear or cannot be recorded, the check
-  ends as `adoption-uncertain`. It ends so too, without asking eBay anything, when another
-  worker of either runtime takes it over after that. The next scan links what eBay did move.
-  A worker that died before it was stored had asked for nothing, and the next try moves them.
+- eBay is never asked twice to move one listing. Which ones it is about to be asked for is
+  stored first. Whoever takes the check over, in either runtime, counts those as unclear and
+  goes on with the next.
+- A move that cannot be read to its end, or whose listing is shown nowhere, ends as
+  `adoption-uncertain`. So does one that an earlier release asked for, which kept no record of
+  each listing. The seller then keeps the list they confirmed, with how far the move got and
+  with nothing on it to confirm. The next scan links what eBay did move.
+- A confirmation that fails for another reason leaves that list too. It can be confirmed again
+  unless it is out of date.
 - That a listing is about to be published is stored before eBay is asked. The next pass finds
   the listing on eBay and links it. While eBay may have it without showing it, no other is made.
 - What eBay was told is recorded even where the worker lost the job's lease meanwhile. Nothing
@@ -90,11 +103,9 @@ as completed.
 - A pass ends by 70 seconds and a statement after five, because the host gives no pass longer
   than 75. So every time below counts from the start of the pass, and the incumbent has no
   such end.
-- A check reads eBay until 60 seconds, as in the incumbent. One that is to move listings reads
-  until 35, which leaves eBay the same 30 seconds to move them, until 65 at the latest. What
-  it read by then is kept, and the next try goes on from there. A check has three tries that
-  get no further, so a very slow answer about the listings made without the Inventory API can
-  end one here that the incumbent would finish.
+- A check reads eBay until 60 seconds. What it read by then is kept, and the next try goes on
+  from there. A request to move listings has 45 seconds as in the incumbent, until 65 at the
+  latest. With less than 20 left for it, the next pass asks instead.
 - New listings start until 20 seconds, where the incumbent takes 45. The others are due again
   at once. One whose draft is ready after 45 seconds is not published: the draft stays on eBay,
   the try counts, and a later pass publishes it. On the twelfth try it is refused as
@@ -102,8 +113,8 @@ as completed.
 - How far a check got is kept with another digest for listings made without the Inventory API.
   A check that one runtime began and the other goes on with reads eBay again, and counts as
   started over once.
-- A credential that cannot be opened ends a check as `credential-not-current` at once. The
-  incumbent tries again. Where the worker cannot open it with the keys it has, new listings
+- A credential that cannot be opened ends a check as `credential-not-current` at once, also
+  halfway through a move. The incumbent tries again. Where the worker cannot open it with the keys it has, new listings
   are due again after two minutes and no try counts. The incumbent counts one, and they wait
   five.
 - A request whose stored context cannot be read is reported as failed and not sent.
@@ -128,10 +139,11 @@ as completed.
 each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
 eBay on the same machine. After each pass it compares the requests eBay got, the rows and
 events written, the schedule and the commit wakes. It covers matches of every kind, moves
-with clear and unclear answers, moved listings that lack a quantity or a card's details, what
-eBay writes otherwise than it documents, changes made
-while a check reads, eBay's failures, new listings, a setup that is broken and
-graded cards eBay has already.
+with clear and unclear answers, at eBay's limit, and of listings that are shown late or
+nowhere, a token renewed before and during a move, moved listings that lack a quantity or a
+card's details, what eBay writes otherwise than it documents, changes made while a check
+reads, eBay's failures, new listings, a setup that is broken and graded cards eBay has
+already.
 For the native job alone it ends the process at each step above, takes its lease away, cuts
 its sessions, locks its rows for longer than a statement waits and keeps eBay silent. It also
 hands a check from one runtime to the other halfway, also while eBay is asked for a move, and

@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, addresses, admission, analytics, campaign, cohort, joining, message, promo, referral,
-    routes, signup, standing, waitlist, waves,
+    CONTEXT, addresses, admission, analytics, campaign, cohort, first_policies, joining, message,
+    promo, referral, routes, signup, standing, waitlist,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -42,6 +42,7 @@ const ADDRESS: &str = feature!("waitlist/domain/signup-address.ts");
 const CODES: &str = feature!("waitlist/domain/public-referral-code.ts");
 const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
 const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
+const SEED: &str = feature!("waitlist/api/seed.ts");
 const ROWS: &str = feature!("waitlist/read-model/queries.ts");
 const LINE: &str = feature!("waitlist/read-model/referral-queue-policy.ts");
 const COHORT: &str = feature!("waitlist/read-model/wave-cohort-policy.ts");
@@ -73,6 +74,24 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            SEED,
+            "const seedContext: EventStoreContext = {",
+            "",
+            0x402e_44d4_37c6_eeaa,
+        ),
+        (
+            WAVES,
+            "export const BETA_WAVE_LAUNCH_POLICY_VALUE:",
+            "\n};\n",
+            0x32fd_31d5_15a1_64e5,
+        ),
+        (
+            WAVES,
+            "export const betaWavePolicy:",
+            "\n});\n",
+            0x4ce5_b729_24f3_2d26,
+        ),
         (
             API,
             "const RATE_LIMIT_WINDOW_MS =",
@@ -1018,5 +1037,5 @@ fn the_waves_at_launch_are_those_of_the_typescript() {
     }
     let keyed: String = keyed.split_whitespace().collect();
     let stored = json(&keyed.replace(",}", "}").replace(",]", "]"));
-    assert_eq!(stored, waves::tests::launch());
+    assert_eq!(stored, first_policies::launch());
 }

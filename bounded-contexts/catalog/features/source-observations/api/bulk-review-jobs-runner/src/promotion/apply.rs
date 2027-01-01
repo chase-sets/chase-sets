@@ -2,7 +2,7 @@
 //! a transaction of its own, so nothing is locked while a picture is made, and what an ended
 //! step wrote is found again by whoever tries the unit next.
 use super::{
-    Correction, Refusal, alike,
+    Refusal, alike,
     approval::{self, Candidate},
     artwork,
     author::{self, Author, Versions, authors},
@@ -40,8 +40,6 @@ mod english;
 
 /// `promotionApplicationVersion`
 pub const VERSION: u64 = 1;
-/// How often a target is looked for again because something about it moved.
-const SEARCHES: usize = 3;
 /// `EVENT_STORE_MAX_PAYLOAD_BYTES`
 const LARGEST: usize = 65_536;
 
@@ -104,13 +102,6 @@ pub trait Store:
     /// Stores all of these, in their order, or nothing and false once one of the streams is at
     /// another version.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, <Self as Store>::Fault>;
-
-    /// The same for events that an applied candidate adds to its Item.
-    async fn correct(
-        &mut self,
-        write: &Write,
-        why: &Correction,
-    ) -> Result<bool, <Self as Store>::Fault>;
 
     /// The card of an observation, while this is the record that is stored of it.
     async fn tcgdex_card(
@@ -533,9 +524,10 @@ async fn prepared<S: Store>(
     // that the bindings of the target lock.
     let mut guards = Vec::new();
     for author in authors {
-        guards.extend(rests_on(store, author, scope, &references.target).await?);
+        let versions = rests_on(store, author, scope, &references.target).await?;
+        guards.extend(versions.ok_or_else(Failed::<S>::moved)?);
     }
-    let mut session = acquired(store, target, &profiles).await?;
+    let mut session = acquired(store, target).await?;
     for (stream, version) in guards {
         session.guard(&stream, version)?;
     }
@@ -606,17 +598,16 @@ async fn material<S: Store>(
     Ok((found.await?, hierarchy.versions))
 }
 
-/// `guardPromotionMaterial`: the versions that the choice of this record rests on. If a promotion
-/// would choose another one now, they are of that one, and it has to plan again.
+/// `guardPromotionMaterial`: the versions that the choice of this record rests on. None if a
+/// promotion would choose another one now, and has to plan again.
 async fn rests_on<S: Store>(
     store: &mut S,
     author: &Author,
     scope: &str,
     chosen: &str,
-) -> Result<HashMap<String, usize>, Failed<S>> {
+) -> Result<Option<HashMap<String, usize>>, Failed<S>> {
     let (found, versions) = material(store, author, scope).await?;
-    must::<S>(chosen.is_empty() || found == chosen)?;
-    Ok(versions)
+    Ok((chosen.is_empty() || found == chosen).then_some(versions))
 }
 
 /// The Item a promotion has hold of.
@@ -629,25 +620,13 @@ fn held(session: &Session) -> Result<&Item, Refusal> {
 async fn acquired<S: Store>(
     store: &mut S,
     wanted: target::Wanted<'_>,
-    profiles: &[Pinned],
 ) -> Result<Session, Failed<S>> {
-    let mut is_allowed = false;
-    for _ in 0..SEARCHES {
-        store.ready().await?;
-        let (keys, targets) = (wanted.keys()?, wanted.targets());
-        let evidence = discovery::discover(store, keys, &targets).await?;
-        let target = wanted.select(&evidence)?;
-        let operation = store.operation().await?;
-        let (mut session, writes) = Session::open(evidence, target, operation)?;
-        if !is_allowed {
-            allowed(store, profiles).await?;
-            is_allowed = true;
-        }
-        if fenced(store, &mut session, writes).await? {
-            return Ok(session);
-        }
-    }
-    Err(Refusal::from("promotion-target-rediscovery-exhausted").into())
+    store.ready().await?;
+    let (keys, targets) = (wanted.keys()?, wanted.targets());
+    let evidence = discovery::discover(store, keys, &targets).await?;
+    let target = wanted.select(&evidence)?;
+    let operation = store.operation().await?;
+    Ok(Session::open(evidence, target, operation)?)
 }
 
 /// `pinnedProfileAuthority`: holds the profiles, once it is sure that each may still promote.
@@ -816,10 +795,8 @@ async fn planned<S: Store>(
 
 /// These, for the candidate's stream.
 fn kept(unit: Unit<'_>, expected: usize, events: Vec<approval::Written>) -> Write {
-    let events = events.into_iter().map(|(kind, payload)| Written {
-        kind: kind.into(),
-        payload,
-    });
+    let events = events.into_iter();
+    let events = events.map(|(kind, payload)| Written::new(kind, payload));
     Write {
         stream: format!("{}{}", candidate::STREAM, unit.candidate),
         expected,
@@ -867,7 +844,7 @@ async fn resumed<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let mut session = acquired(store, wanted, &profiles).await?;
+    let mut session = acquired(store, wanted).await?;
     let records = plan["referenceRecordIds"].as_object().into_iter().flatten();
     for (_, record) in records {
         let record = record.as_str().unwrap_or_default();
@@ -988,7 +965,7 @@ impl Applied {
     }
 }
 
-/// What follows a complete application: a rarity its own record lacks, then its English name. Each
+/// What follows a complete application: a rarity the Item lacks, then its English name. Each
 /// has a step of its own, so a unit that stops before it does it when it is claimed again.
 fn follow(unit: Unit<'_>, candidate: Candidate, told: Told) -> Step {
     let may_lack_rarity = backfill::rarity::may_lack(unit, &candidate);

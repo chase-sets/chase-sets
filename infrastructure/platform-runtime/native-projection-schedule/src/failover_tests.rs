@@ -113,6 +113,7 @@ impl Store for Storm<'_> {
 
 impl Host for Storm<'_> {
     async fn run(&self, i: usize) -> RunReply {
+        self.admission.places().asks(self.groups[i].name, None);
         let work = sleep(Duration::from_millis(10));
         match self.admission.pass(self.groups[i].name, work).await {
             Admitted::Ran(()) => RunReply::Ran(Ran {
@@ -129,6 +130,7 @@ impl Host for Storm<'_> {
     }
     async fn recover(&self, i: usize) -> StepReply {
         let group = &self.groups[i];
+        self.admission.places().asks(group.name, None);
         let ran = self.admission.pass(group.name, sleep(group.takes)).await;
         if ran != Admitted::Ran(()) {
             return StepReply::Contended;

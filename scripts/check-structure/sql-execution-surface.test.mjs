@@ -301,29 +301,32 @@ afterEach(() => {
 });
 
 describe("SQL execution fixture matrix through the real guard entrypoint", () => {
-  it("closes all twelve wallet funding SQL obligations through the unchanged tracked-source owner", () => {
+  it("closes all fifteen wallet funding SQL obligations through the unchanged tracked-source owner", () => {
     const queries = "bounded-contexts/payments/features/wallet-funding/read-model/queries.ts";
     const projection = "bounded-contexts/payments/features/wallet-funding/read-model/projection.ts";
     const runtime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
     const obligations = [
-      { role: "creation identity under account lock", file: queries, lines: [25, 28], receiver: "db" },
-      { role: "rolling creation amount", file: queries, lines: [8], receiver: "db" },
-      { role: "per-attempt creation reservation", file: queries, lines: [45], receiver: "db" },
-      { role: "creation reservation release", file: queries, lines: [53], receiver: "db" },
-      { role: "returned money checks due", file: queries, lines: [73], receiver: "db" },
-      { role: "returned money check scheduling", file: queries, lines: [89], receiver: "db" },
-      { role: "account funding history", file: queries, lines: [98], receiver: "db" },
-      { role: "provider funding correlation", file: queries, lines: [105], receiver: "db" },
+      { role: "rolling creation amount", file: queries, lines: [19], receiver: "db" },
+      { role: "fundings an account has started", file: queries, lines: [43], receiver: "db" },
+      { role: "start times for the spend wait", file: queries, lines: [79], receiver: "db" },
+      { role: "bounded waits of a creation reservation", file: queries, lines: [97], receiver: "db" },
+      { role: "creation identity under account lock", file: queries, lines: [109, 112], receiver: "db" },
+      { role: "per-attempt creation reservation", file: queries, lines: [126], receiver: "db" },
+      { role: "creation reservation release", file: queries, lines: [157], receiver: "db" },
+      { role: "returned money checks due", file: queries, lines: [177], receiver: "db" },
+      { role: "returned money check scheduling", file: queries, lines: [193], receiver: "db" },
+      { role: "account funding history", file: queries, lines: [202], receiver: "db" },
+      { role: "provider funding correlation", file: queries, lines: [209], receiver: "db" },
       { role: "projection current version", file: projection, lines: [31], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [1230], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [1310], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1332], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1412], receiver: "deps.pool" },
     ];
-    expect(obligations).toHaveLength(12);
+    expect(obligations).toHaveLength(15);
     const result = classify([queries, projection, runtime]);
     expect(result.violations).toEqual([]);
     expect(result.modules.map(({ outcome }) => outcome)).toEqual(["sql-executing", "sql-executing", "sql-executing"]);
-    expect(result.modules.flatMap(({ calls }) => calls)).toHaveLength(13);
+    expect(result.modules.flatMap(({ calls }) => calls)).toHaveLength(16);
     for (const { file, lines, receiver } of obligations) {
       for (const line of lines) expectSql(result, file, line, receiver);
     }
@@ -342,7 +345,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
       ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 158, "deps.db"],
       ["bounded-contexts/auth/support/ucp-support/oauth.ts", 445, "options.auth.db"],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238, "db"],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 197, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
       ["bounded-contexts/catalog/features/catalog-items/read-model/projection.ts", 28, "projectionDb"],
@@ -389,7 +392,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const cases = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 242],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 197],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35],
       [fixtureFile, 29],
       [fixtureFile, 37],

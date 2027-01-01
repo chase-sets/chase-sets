@@ -10,7 +10,7 @@ mod clock;
 mod deferred;
 mod handler;
 mod later;
-pub use handler::{Cursor, Handler};
+pub use handler::{Cursor, Handler, Read, Sent};
 pub use source::Audit;
 
 /// The database that holds the request terminals of the owner keys a

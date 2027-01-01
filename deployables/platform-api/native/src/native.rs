@@ -416,27 +416,26 @@ impl Native {
 }
 
 /// Each context's database, by the context's name. Those that share a database share its
-/// connections, and each announces its own commits.
+/// connections, and each announces its own commits. Those left out have a pool without an address, which opens nothing.
 fn pools(config: &Config) -> HashMap<&'static str, Pool> {
     let databases = &config.databases;
     let mut by_url: HashMap<&str, Pool> = HashMap::new();
-    databases
-        .urls
-        .iter()
-        .map(|(context, url)| {
-            let pool = by_url
-                .entry(url)
-                .or_insert_with(|| Pool::new(url.clone(), databases.limits))
-                .clone();
-            let is_announced = config.wakes.on(context);
-            let pool = if is_announced {
-                pool.waking(context)
-            } else {
-                pool
-            };
-            (*context, pool)
-        })
-        .collect()
+    let left_out = databases.left_out.iter();
+    let left_out = left_out.map(|name| (*name, Pool::new("", databases.limits)));
+    let opened = databases.urls.iter().map(|(context, url)| {
+        let pool = by_url
+            .entry(url)
+            .or_insert_with(|| Pool::new(url.clone(), databases.limits))
+            .clone();
+        let is_announced = config.wakes.on(context);
+        let pool = if is_announced {
+            pool.waking(context)
+        } else {
+            pool
+        };
+        (*context, pool)
+    });
+    opened.chain(left_out).collect()
 }
 
 /// Whether only agents ask here, whoever signed them in: `createAgentAnswerMiddleware`.
@@ -575,19 +574,19 @@ async fn answer_agent_lists(
     matched(signal, request).await
 }
 
-async fn answer_agent_access(
-    _: Params<agent_access::Rest<'_>>,
+async fn answer_shopping(
+    _: Params<shopping::Rest<'_>>,
     signal: Signal,
     request: Request,
 ) -> Answered {
     matched(signal, request).await
 }
 
-async fn answer_agent_shopping(
-    _: Params<agent_shop::Rest<'_>>,
-    signal: Signal,
-    request: Request,
-) -> Answered {
+async fn answer_assets(_: Params<assets::Rest<'_>>, signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_photos(_: Params<photos::Rest<'_>>, signal: Signal, request: Request) -> Answered {
     matched(signal, request).await
 }
 
@@ -624,9 +623,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp` and `/channel-connector`: Corten's
-/// are types, one for each address, while these are data a context's crate lists and configuration turns
-/// on. The relay has matched the rule.
+/// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp`, `/channel-connector` and the
+/// files of a local stack: Corten's are types, one for each address, while these are data a context's
+/// crate lists and configuration turns on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
@@ -677,23 +676,34 @@ pub mod agents {
     }
 }
 
-#[corten::routes(api = AccessRoot)]
-pub mod agent_access {
-    #[route("/ucp/oauth")]
-    pub struct AccessRoot;
+#[corten::routes(api = AssetsRoot)]
+pub mod assets {
+    #[route("/catalog-assets")]
+    pub struct AssetsRoot;
 
-    #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
+    #[route("/catalog-assets/{*rest}", any = answer_assets)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
 }
 
-#[corten::routes(api = Shop)]
-pub mod agent_shop {
-    #[route("/ucp/v1", any = answer_agents)]
-    pub struct Shop;
+#[corten::routes(api = PhotosRoot)]
+pub mod photos {
+    #[route("/marketplace-listing-photos")]
+    pub struct PhotosRoot;
 
-    #[route("/ucp/v1/{*rest}", any = answer_agent_shopping)]
+    #[route("/marketplace-listing-photos/{*rest}", any = answer_photos)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = ShoppingRoot)]
+pub mod shopping {
+    #[route("/ucp")]
+    pub struct ShoppingRoot;
+
+    #[route("/ucp/{*rest}", any = answer_shopping)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }
@@ -713,9 +723,31 @@ pub mod extension {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CONTEXTS, UPSTREAM};
-    use chase_sets_event_store::Session;
+    use crate::config::{CONTEXTS, EXCEPT, UPSTREAM};
+    use chase_sets_event_store::{DbError, Session};
     use std::{collections::BTreeMap, time::Duration};
+
+    /// Checkout's handlers are made before the first request, those of its changes too.
+    #[tokio::test]
+    async fn a_context_whose_changes_are_made_elsewhere_has_handlers_without_their_database() {
+        let var = |name: &str| {
+            let value = match name {
+                UPSTREAM => "http://platform-api:8080",
+                CONTEXTS => "checkout",
+                EXCEPT => "checkout:writes",
+                "HOSTS" => "chasesets.test",
+                "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
+                "DATABASE_URL_PRICING" => return None,
+                _ if name.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
+                _ => return None,
+            };
+            Some(value.to_owned())
+        };
+        let config = Config::from(var, crate::CONTEXTS).unwrap();
+        assert!(Native::new(&config).0.contexts.contains_key("checkout"));
+        let opened = pools(&config)["pricing"].session().await;
+        assert!(matches!(opened, Err(DbError::Unavailable)));
+    }
 
     #[test]
     fn all_of_mcp_and_ucp_is_for_agents() {

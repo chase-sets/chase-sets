@@ -9,11 +9,14 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiHostOf,
   nativeApiPreviewContexts,
   nativeApiPreviewHost,
   nativeApiProductionContexts,
   nativeApiProductionExcept,
   nativeApiProductionHost,
+  nativeApiReadByChanges,
+  nativeApiReads,
   nativeApiRelay,
   manualSyncRoutes,
   nativeApiStagingExcept,
@@ -226,17 +229,25 @@ describe("the platform API's native host in its pod", () => {
       "collections",
       "commercial-terms",
       "customer-feedback",
+      "discovery",
+      "inventory",
       "marketplace",
       "notifications",
+      "pricing",
+      "public-presence",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
     const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
-    const photos = ["POST {id}/photos", "POST {id}/photos/{photoId}/replace", "GET {id}/photos/{photoId}/jpeg"].map(
-      (route) => route.replace(" ", " /api/marketplace/account/listings/"),
-    );
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, ...writes];
+    const photos = [
+      "POST {id}/photos",
+      "POST {id}/photos/{photoId}/replace",
+      "GET {id}/photos/{photoId}/jpeg",
+      "POST {id}/photos/views",
+    ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
+    const stock = "POST /api/inventory/checkout-reservations";
+    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -306,30 +317,46 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", nativeApiContexts, nativeApiStagingHost],
-    ["production", nativeApiProductionContexts, nativeApiProductionHost],
-    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost],
-  ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
+    ["staging", nativeApiContexts, nativeApiStagingHost, nativeApiStagingExcept],
+    ["production", nativeApiProductionContexts, nativeApiProductionHost, nativeApiProductionExcept],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost, []],
+  ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }, except) => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
       const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
       // A crate may have another mount beside its context's.
       const mount = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
       const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount);
+      const [, byChanges = ""] = /^pub const READ_BY_CHANGES: &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount) ?? [];
       // A route names a context by its text or by a constant of its crate.
       const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
-      const names = [...listed.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
-      expect(names).toEqual(reads);
+      const namesIn = (list) =>
+        [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
+      expect(namesIn(listed)).toEqual(reads);
+      expect(namesIn(byChanges)).toEqual(nativeApiReadByChanges[context] ?? []);
     }
     const databases = nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
-    const all = ["auth", "identity", "platform-operations", ...Object.entries(answered).flat(2)];
+    const all = nativeApiReads(answered, except);
     // The platform's own database has a setting of its own.
-    const contexts = all.filter((name) => name !== "control");
-    expect(nativeHost.componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL")).toBe(all.includes("control"));
-    expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
-      [...new Set(contexts)].sort(),
-    );
+    const contexts = [...all].filter((name) => name !== "control");
+    expect(nativeHost.componentEnv.includes("PLATFORM_CONTROL_DATABASE_URL")).toBe(all.has("control"));
+    expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(contexts.sort());
+  });
+
+  it("is given what only the changes of a context read once one of them is made here", () => {
+    const { checkout } = nativeApiContexts;
+    const byChanges = nativeApiReadByChanges.checkout.map((name) => `DATABASE_URL_${name.toUpperCase()}`);
+    expect(byChanges).not.toEqual([]);
+    const given = (except, contexts = { checkout }) =>
+      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+    expect(given(["checkout:writes"])).toEqual([]);
+    // All of them, and all but one.
+    expect(given([])).toEqual(byChanges);
+    expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
+    // Another context reads the same whether or not it makes changes.
+    const both = { checkout, collections: nativeApiContexts.collections };
+    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
@@ -373,57 +400,62 @@ describe("the platform API's native host in its pod", () => {
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
-    ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
-    ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders],
-    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
-  ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
-    const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
-    const usesGallery = (context) =>
-      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
-    // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
-    const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
-    const usesReviews = (context) =>
-      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
-    const sources = [
-      "deployables/platform-api/native/src/config.rs",
-      "deployables/platform-api/native/src/wakes.rs",
-      "infrastructure/observability/native/src/lib.rs",
-      ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
-      ...(Object.keys(answered).some(usesReviews)
-        ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
-        : []),
-      // Wherever its crate names one.
-      ...Object.keys(answered).flatMap((context) =>
-        globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
-      ),
-    ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
-    const read = new Set(
-      sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
-    );
-    // What the TypeScript API does not set has the same default in both.
-    expect([...read]).toEqual(expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]));
-    const { containers } = workload(documents(render(build()))).spec.template.spec;
-    const given = settings(containers[1]);
-    const [api, native] = containers.map((container) => Object.keys(settings(container)));
-    const shared = api.filter((name) => read.has(name));
-    expect(shared).toEqual(
-      expect.arrayContaining([
-        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
-        "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
-        ...some,
-      ]),
-    );
-    expect(shared).toEqual(expect.arrayContaining(streams));
-    // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-    const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
-    const apart = [...streams, ...withheld];
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
-    expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
-    // Streams stay with the TypeScript API, which counts them in that database.
-    const isControlRead = Object.values(answered).flat().includes("control");
-    expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
-    expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
-  });
+    ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts, nativeApiStagingExcept],
+    ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders, nativeApiProductionExcept],
+    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, []],
+  ])(
+    "is given every setting it reads that the TypeScript API has in %s",
+    (_environment, answered, build, some, except) => {
+      const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
+      const usesGallery = (context) =>
+        readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
+      // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
+      const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
+      const usesReviews = (context) =>
+        readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
+      const sources = [
+        "deployables/platform-api/native/src/config.rs",
+        "deployables/platform-api/native/src/wakes.rs",
+        "infrastructure/observability/native/src/lib.rs",
+        ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+        ...(Object.keys(answered).some(usesReviews)
+          ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
+          : []),
+        // Wherever its crate names one.
+        ...Object.keys(answered).flatMap((context) =>
+          globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
+        ),
+      ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
+      const read = new Set(
+        sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
+      );
+      // What the TypeScript API does not set has the same default in both.
+      expect([...read]).toEqual(
+        expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]),
+      );
+      const { containers } = workload(documents(render(build()))).spec.template.spec;
+      const given = settings(containers[1]);
+      const [api, native] = containers.map((container) => Object.keys(settings(container)));
+      const shared = api.filter((name) => read.has(name));
+      expect(shared).toEqual(
+        expect.arrayContaining([
+          "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+          "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+          ...some,
+        ]),
+      );
+      expect(shared).toEqual(expect.arrayContaining(streams));
+      // Some contexts tell a browser the publishable key whether or not Stripe is asked.
+      const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
+      const apart = [...streams, ...withheld];
+      expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
+      expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
+      // Streams stay with the TypeScript API, which counts them in that database.
+      const isControlRead = nativeApiReads(answered, except).has("control");
+      expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
+      expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
+    },
+  );
 
   // The host hands Catalog's reviews of many back while its workers need a send window. The test above
   // refuses an environment that names Catalog without this setting.

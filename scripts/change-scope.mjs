@@ -13,6 +13,7 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
+import { dbTestsOfHelper, readTestImporters } from "./lib/db-test-helper-scope.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
   platformPrChangeDoesNotAffectDb,
@@ -218,17 +219,20 @@ const cortenReleaseCargoPatterns = [
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
   /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
-// The Corten pilot check is required for the apps, their build and export files, the action,
-// and the sources that feed the marketplace route and analytics exports.
+// The Corten pilot check is required for everything that can change its result: the apps, their build and
+// export files, the action, the sources that feed the marketplace route and analytics exports, and what
+// the apps' Rust compiles in from elsewhere (change-scope.test.mjs finds those). Every other source of the
+// export can only make a committed export stale, which Static Source Checks refuses for every change.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
   ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
+  /^bounded-contexts\/discovery\/features\/(?:item-detail\/read-model\/item-page|search\/read-model\/similar-items)-backend\/(?:http\/)?(?:Cargo\.toml$|src\/)/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/(?:Cargo\.(?:toml|lock)|rustfmt\.toml)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^\.github\/actions\/corten-pilot-check\//,
+  /^\.github\/actions\/(?:corten-pilot-check|setup-pnpm-workspace)\//,
   // The marketplace and public tests draw every state this contract lists.
   /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,
@@ -237,6 +241,12 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
   // Its printings are tested against Catalog's field and card Blueprint ids.
   /^contracts\/catalog-seed\/ids\.ts$/,
+  // Its fallback pictures are tested against Catalog's.
+  /^contracts\/catalog-seed\/fallback-assets\.ts$/,
+  // The export writes the design tokens and the favicons from these without committing them.
+  /^packages\/design-system\/src\/(?:styles\/styles\.css|brand\/chase-sets-logo\.tsx)$/,
+  // The check compiles the apps' scripts with the workspace's TypeScript.
+  /^pnpm-lock\.yaml$/,
   // Its connected agent page is tested to have a sentence for every reason in this list.
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
@@ -544,6 +554,7 @@ export function classifyChanges({
   const directlyRuntimeAffectedWorkspaces = new Set();
   const directlyTestOnlyAffectedWorkspaces = new Set();
   const testOnlyFilesByWorkspace = new Map();
+  const changedTestHelpers = [];
   let workflowChanged = false;
   let terraformChanged = false;
   let previewDeployTerraformChanged = false;
@@ -643,6 +654,7 @@ export function classifyChanges({
         const existing = testOnlyFilesByWorkspace.get(workspace.name) ?? [];
         existing.push(filePath);
         testOnlyFilesByWorkspace.set(workspace.name, existing);
+        if (!/\.(?:(?:test|spec)\.[cm]?[jt]sx?|mdx?)$/.test(filePath)) changedTestHelpers.push(filePath);
       } else {
         directlyRuntimeAffectedWorkspaces.add(workspace.name);
       }
@@ -670,6 +682,24 @@ export function classifyChanges({
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
+  }
+
+  let helperSearchFailed = false;
+  if (changedTestHelpers.length > 0) {
+    try {
+      const importers = readTestImporters(baseDir, workspaces);
+      // More than half of a helper's tests must be DB tests. An exact half selects none: its other tests run anyway.
+      for (const test of changedTestHelpers.flatMap((helper) => dbTestsOfHelper(helper, importers))) {
+        const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
+        addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
+      }
+    } catch (error) {
+      console.error(`Could not read which tests use the changed helpers, so every DB test runs: ${error.message}`);
+      helperSearchFailed = true;
+      for (const workspace of workspaces) {
+        if (dbTestScripts(workspace).length > 0) directlyTestOnlyAffectedWorkspaces.add(workspace.name);
+      }
+    }
   }
 
   if (rootTestConfigChanged) {
@@ -784,7 +814,8 @@ export function classifyChanges({
       return dbTestScripts(workspace).length > 0;
     }) ||
     [...directlyTestOnlyAffectedWorkspaces].some(workspaceRequiresDbForTestOnlyChange) ||
-    schedulerOwnedChangeRequiresDbTests;
+    schedulerOwnedChangeRequiresDbTests ||
+    helperSearchFailed;
   // Public Presence source-authority tests read cited line spans and partition
   // tracked source across the whole repository, so no path vocabulary can name
   // every file they read: any nonempty diff enrolls them test-only. Enrolling

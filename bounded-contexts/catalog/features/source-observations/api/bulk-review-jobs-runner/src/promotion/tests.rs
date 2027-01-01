@@ -1,6 +1,6 @@
 //! What the tests of a promotion have in common.
 use super::{
-    Correction, Entry, Refusal,
+    Entry, Refusal,
     aliases::{self, Alias, Name},
     apply::{
         Fault, Store,
@@ -9,7 +9,7 @@ use super::{
     artwork,
     discovery::Reads,
     duplicate::{Items, Level, Print, PrintsOf},
-    item::{self, Item, Written},
+    item::Written,
     keys::{self, Key, Pair},
     mapping::{Ids, Table},
     profile::{self, Version},
@@ -122,7 +122,7 @@ impl World {
         let entry = Entry {
             kind: kind.into(),
             payload,
-            corrects: None,
+            by: None,
             at: None,
         };
         self.keep(stream.into(), entry);
@@ -185,7 +185,7 @@ impl Records for World {
         }
         let held = self.streams.get(&write.stream).map_or(0, Vec::len);
         assert_eq!(held, write.expected);
-        for Written { kind, payload } in write.events {
+        for Written { kind, payload, .. } in write.events {
             self.add(&write.stream, &kind, payload);
         }
         Ok(())
@@ -320,12 +320,6 @@ impl alone::Rows for World {
     async fn contract(&mut self, _: &Version) -> Result<Value, Refusal> {
         Ok(self.contract.clone())
     }
-
-    async fn pictures(&mut self, item: &str) -> Result<Vec<Value>, Refusal> {
-        let history = self.stream(&format!("{}{item}", item::STREAM)).await?;
-        let item = Item::read(&history)?;
-        Ok(super::list(&item.told, "productAssetSets").to_vec())
-    }
 }
 
 pub const MOVED: &str = "a stream moved";
@@ -345,16 +339,12 @@ impl Fault for Refusal {
 }
 
 impl World {
-    fn put(&mut self, write: &Write, corrects: Option<&Correction>) {
+    fn put(&mut self, write: &Write) {
         self.streams.entry(write.stream.clone()).or_default();
         for event in write.events.iter().cloned() {
             // The one over PostgreSQL stores no other kinds.
             assert!(matches!(event.kind, Cow::Borrowed(_)), "{}", event.kind);
-            let entry = Entry {
-                corrects: corrects.cloned(),
-                ..event.stored()
-            };
-            self.keep(write.stream.clone(), entry);
+            self.keep(write.stream.clone(), event.stored());
         }
     }
 
@@ -435,15 +425,9 @@ impl Store for World {
         }
         let is_stored = writes.iter().all(|write| self.is_at(write));
         if is_stored {
-            writes.iter().for_each(|write| self.put(write, None));
+            writes.iter().for_each(|write| self.put(write));
         }
         Ok(is_stored)
-    }
-
-    async fn correct(&mut self, write: &Write, why: &Correction) -> Result<bool, Refusal> {
-        assert!(self.is_at(write));
-        self.put(write, Some(why));
-        Ok(true)
     }
 
     async fn tcgdex_card(
