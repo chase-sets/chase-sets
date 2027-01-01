@@ -66,6 +66,7 @@ export const things = {
   overlong: 42,
   overtaken: 43,
   elsewhere: 44,
+  shared: 45,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -184,6 +185,7 @@ const usual = (Object.keys(things) as Thing[]).filter(
       "promised",
       "wide",
       "elsewhere",
+      "shared",
     ].includes(thing),
 );
 /** How each is sold, where that is not as all are. */
@@ -272,6 +274,9 @@ const listings = [
     listed: { price_amount: "1.00", marketplace_sales_fee_unit_amount: "0.05", ship_from_address: {} },
   }),
   offered("elsewhere", { n: 2 }),
+  // The cheaper two are of a seller who has promised the only place they have.
+  offered("shared", { total: 2, seller: sellers.promised, listed: { price_amount: "9.00" } }),
+  offered("shared", { n: 2, seller: sellers.other }),
   offered("spread", { total: 1, listed: { price_amount: "1.00", marketplace_sales_fee_unit_amount: "0.05" } }),
   offered("spread", {
     n: 2,

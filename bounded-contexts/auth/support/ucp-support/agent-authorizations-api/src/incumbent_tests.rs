@@ -5,6 +5,7 @@ use crate::{
     CONTEXT, activity, clients, codes, consents, ending, grants, leading_number, limits,
     revocation, tokens, webhooks,
 };
+use chase_sets_auth_request_actor::oauth;
 use serde_json::{Map, Value, json};
 
 const OAUTH: &str = include_str!("../../oauth.ts");
@@ -744,7 +745,7 @@ fn the_statements_are_the_same() {
         (consents::MEMBERSHIPS, OAUTH),
         (consents::KEEP_CODE, OAUTH),
         (codes::USE, OAUTH),
-        (consents::ENDED, STORE),
+        (oauth::ENDED, STORE),
         (tokens::FOUND, GRANTS),
         (limits::DELETE_ENDED, COUNTS),
     ] {

@@ -65,7 +65,12 @@ export type CheckoutCartLineCommandInput =
       selectedListingSnapshot?: CheckoutSelectedListingSnapshotInput | null;
       availabilityState?: "available" | "unavailable" | "changed" | "waiting-for-supply";
     }>
-  | Readonly<{ type: "remove"; lineId: CartLineId }>
+  /**
+   * Takes `quantity` copies out of the line, or the whole line when it has no more, or when none is named. Checkout's own
+   * cleanup also names the session's source carts: all of them change in one append, so a line that is being moved from
+   * one to another is neither missed nor reduced twice.
+   */
+  | Readonly<{ type: "remove"; lineId: CartLineId; quantity?: number; sourceOwnerKeys?: readonly string[] }>
   | Readonly<{ type: "checkout" }>;
 
 export type CheckoutCartAttemptRequest = Readonly<{
@@ -218,8 +223,19 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
       }
       return events.length;
     };
-    const own = await load(request.ownerKey);
     let claimedOwnerKeys: readonly string[] | null = null;
+    const sourceOwnerKeys = request.commands.flatMap((command) =>
+      command.type === "remove" ? (command.sourceOwnerKeys ?? []) : [],
+    );
+    if (sourceOwnerKeys.length > 0) {
+      // A line only moves from these carts into the owner's, so they are read first. The owner's cart can have no events
+      // yet, and then no version guards what was read of it: a line that moves after this read conflicts on its source.
+      claimedOwnerKeys = await listClaimedCartOwnerKeys(deps.db, request.ownerKey);
+      for (const ownerKey of new Set([...claimedOwnerKeys, ...sourceOwnerKeys])) {
+        if (ownerKey !== request.ownerKey) await load(ownerKey);
+      }
+    }
+    const own = await load(request.ownerKey);
     const outcomes: Array<Omit<CheckoutCartLineOutcome, "version"> & { streams: LoadedCartStream[] }> = [];
     const refusals = new Map<number, CheckoutDomainError>();
 
@@ -364,10 +380,24 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
             // holds is a no-op that still succeeds.
             claimedOwnerKeys ??= await listClaimedCartOwnerKeys(deps.db, request.ownerKey);
             const touched: LoadedCartStream[] = [];
-            for (const ownerKey of [request.ownerKey, ...claimedOwnerKeys]) {
+            const sources = command.sourceOwnerKeys ?? [];
+            for (const ownerKey of new Set([request.ownerKey, ...claimedOwnerKeys, ...sources])) {
               const stream = await load(ownerKey);
               try {
-                apply(stream, { type: "RemoveCartLine", actingOwnerKey: request.ownerKey, lineId: command.lineId });
+                const line = stream.state.lines.find(({ lineId }) => lineId === command.lineId);
+                const kept = line && command.quantity !== undefined ? line.quantity - command.quantity : 0;
+                // A source cart nobody has claimed is still its own owner's.
+                const actingOwnerKey =
+                  sources.includes(ownerKey) && stream.state.claimedByAccountId !== request.ownerKey
+                    ? ownerKey
+                    : request.ownerKey;
+                const change = { actingOwnerKey, lineId: command.lineId };
+                apply(
+                  stream,
+                  kept > 0
+                    ? { ...change, type: "SetCartLineQuantity", quantity: kept }
+                    : { ...change, type: "RemoveCartLine" },
+                );
                 touched.push(stream);
               } catch (error) {
                 if (!(error instanceof CheckoutDomainError && error.message === "Cart line not found.")) throw error;

@@ -42,6 +42,11 @@ pub trait Job: Send + Sync + 'static {
 
     /// Where the job stands now, or None when it is gone.
     fn now(&self) -> impl Future<Output = Result<Option<Value>, Failed>> + Send;
+
+    /// Whether an event with this data is the last that is told.
+    fn is_last(data: &Value) -> bool {
+        data["status"].as_str().is_some_and(is_over)
+    }
 }
 
 /// Whether a job with this status has ended.
@@ -202,7 +207,7 @@ impl<J: Job> Reading<J> {
             self.events += 1;
             self.bytes += bytes;
             self.after = event.sequence;
-            if event.data["status"].as_str().is_some_and(self::is_over) {
+            if J::is_last(&event.data) {
                 return Ok((told, Next::End));
             }
         }
