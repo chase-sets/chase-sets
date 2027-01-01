@@ -4,7 +4,7 @@ use crate::{
     Refusal,
     matching::{Link, Scan, Scope},
 };
-use chase_sets_channels_ebay::postgres::{current, grant};
+use chase_sets_channels_ebay::postgres::{Credential, current, grant};
 use chase_sets_channels_ebay_setup_check_runner::postgres::{selection, setup};
 use chase_sets_channels_ebay_setup_runner::Selection;
 use chase_sets_projection_runner::{
@@ -50,6 +50,17 @@ pub struct State {
     connection: i64,
 }
 
+/// What of a seller's setup everything here goes by. Their Connection stays locked until the
+/// transaction ends.
+pub struct Standing {
+    pub scope: Scope,
+    /// As in `State`.
+    pub census: bool,
+    pub setup: Selection,
+    /// How many events the Connection's stream holds.
+    connection: i64,
+}
+
 impl State {
     /// What a check stands on: another means that something it read has changed. A renewed
     /// access token is no such change, and a new consent can be one. It is stored as text, so
@@ -91,7 +102,53 @@ pub async fn read(
     }
     let granted = grant(handler, pass.custody, account, connection).await?;
     let granted = granted.ok_or(Refusal::CredentialNotCurrent)?;
+    let standing = standing(handler, &granted.credential, account, connection).await?;
     let credential = granted.credential;
+    let stream = scans(&standing.scope.binding_id);
+    let head = head(handler, &stream, account).await?;
+    Ok(State {
+        scope: standing.scope,
+        census: standing.census,
+        setup: standing.setup,
+        head,
+        stream,
+
+        token: granted.access_token,
+        credential: credential.envelope.row_id,
+        connection: standing.connection,
+    })
+}
+
+/// The stream of a seller's checks.
+pub fn scans(binding: &str) -> String {
+    format!("channels.ebay-listing-scan-{binding}")
+}
+
+/// The last check of that stream that was committed.
+pub async fn head(
+    handler: &Handler<'_>,
+    stream: &str,
+    account: &str,
+) -> Result<Option<Head>, Error> {
+    let rows = handler.rows(HEAD, &[&stream, &account]).await?;
+    let head = rows.first().map(|row| {
+        let scan = get(row, "payload")?;
+        Ok(Head {
+            version: get(row, "stream_version")?,
+            scan: serde_json::from_value(scan).map_err(|_| Error::State)?,
+        })
+    });
+    head.transpose()
+}
+
+/// `readEbayMatchState` without the last check: what the seller chose and lets Chase Sets do,
+/// for a credential that `current` found in this transaction.
+pub async fn standing(
+    handler: &Handler<'_>,
+    credential: &Credential,
+    account: &str,
+    connection: &str,
+) -> Result<Standing, Stop> {
     let binding = &credential.binding_id;
     let known = handler.rows(KNOWN, &[binding]).await?;
     let known = known.first().map(|row| row.try_get(0));
@@ -110,16 +167,7 @@ pub async fn read(
         .filter(|chosen| chosen.generation == standing.generation)
         .filter(|chosen| chosen.connection == connection)
         .ok_or(Refusal::InvalidSelection)?;
-    let stream = format!("channels.ebay-listing-scan-{binding}");
-    let head = handler.rows(HEAD, &[&stream, &account]).await?;
-    let head = head.first().map(|row| {
-        let scan = get(row, "payload")?;
-        Ok::<_, Error>(Head {
-            version: get(row, "stream_version")?,
-            scan: serde_json::from_value(scan).map_err(|_| Error::State)?,
-        })
-    });
-    Ok(State {
+    Ok(Standing {
         scope: Scope {
             connection_id: connection.into(),
             binding_id: binding.clone(),
@@ -128,11 +176,6 @@ pub async fn read(
         },
         census: credential.allows("listingCensus"),
         setup: chosen,
-        head: head.transpose()?,
-        stream,
-
-        token: granted.access_token,
-        credential: credential.envelope.row_id,
         connection: standing.version,
     })
 }
