@@ -680,7 +680,7 @@ pub fn CoveragePart<'a>(
     manage: bool,
     via: Via,
 ) -> impl Render {
-    let kept = kept_ids.map(|count| t.coverage_mapping_replaced_ids(count).to_string());
+    let kept = kept_ids.map(|count| p.scope_mapping_replaced_ids(count).to_string());
     let via = url::ViaQuery { via: (via == Via::Coverage).then_some(via) };
     let rows: &[CoverageRow] = coverage.map_or(&[], |c| c.providers.as_slice());
     let count = |state: &str| rows.iter().filter(|r| r.state == state).count();
@@ -715,9 +715,9 @@ pub fn CoveragePart<'a>(
             </div>
             if let Some(kept) = &kept {
                 <div class={Callout::WARNING} role="status" data-mapping-replaced="ids-kept">
-                    <p class={BannerTitle}>{t.coverage_mapping_replaced()}</p>
+                    <p class={BannerTitle}>{p.scope_mapping_replaced()}</p>
                     <p>{kept}</p>
-                    <p>{t.coverage_mapping_replaced_next()}</p>
+                    <p>{p.scope_mapping_replaced_next()}</p>
                 </div>
             }
             if manage && coverage.is_some() {

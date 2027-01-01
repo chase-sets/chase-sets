@@ -7512,7 +7512,7 @@ async fn a_scopes_mapping_says_whether_it_was_replaced_or_nothing_changed() {
         let (to, html) = propose("OP01").await;
         assert!(to.ends_with("&done=mapping_replaced&count=125"), "{to}");
         assert!(
-            html.contains(banner) && html.contains("from this provider: 125.") && html.contains("Unlink each wrong id"),
+            html.contains(banner) && html.contains("from this provider: 125.") && html.contains("choose Unlink and release"),
             "{html}"
         );
 

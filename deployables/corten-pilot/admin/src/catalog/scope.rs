@@ -212,7 +212,7 @@ impl ScopeAt {
 
 impl ScopeDone {
     /// The toast: admin-web's words for what the command did.
-    pub fn notice(self, t: Cat, count: u32) -> String {
+    pub fn notice(self, t: Cat, p: Pilot, count: u32) -> String {
         match self {
             ScopeDone::MappingAccepted => t.coverage_mapping_accepted().into(),
             ScopeDone::AvailableAccepted => t.coverage_all_available_accepted(count).to_string(),
@@ -220,8 +220,8 @@ impl ScopeDone {
             ScopeDone::MappingRevoked => t.coverage_mapping_revoked().into(),
             ScopeDone::MappingProposed => t.coverage_mapping_proposed().into(),
             ScopeDone::MappingProposedAccepted => t.coverage_mapping_proposed_and_accepted().into(),
-            ScopeDone::MappingReplaced => t.coverage_mapping_replaced().into(),
-            ScopeDone::MappingUnchanged => t.coverage_mapping_unchanged().into(),
+            ScopeDone::MappingReplaced => p.scope_mapping_replaced().into(),
+            ScopeDone::MappingUnchanged => p.scope_mapping_unchanged().into(),
             ScopeDone::CanonicalConfirmed => t.coverage_canonical_record_confirmed().into(),
             ScopeDone::AliasAccepted => AliasDone::Accepted.title(t).into(),
             ScopeDone::AliasRejected => AliasDone::Rejected.title(t).into(),
@@ -604,7 +604,7 @@ async fn render(
         workspace.open(opened);
     }
     let t: Cat = req.t();
-    let notice = at.done.map(|done| done.notice(t, at.count.unwrap_or(0)));
+    let notice = at.done.map(|done| done.notice(t, req.t(), at.count.unwrap_or(0)));
     let status = if matches!(back, ScopeBack::Nothing) { StatusCode::OK } else { StatusCode::UNPROCESSABLE_ENTITY };
     let page = views::scope_page(req, &view, at, notice, back, manages(viewer));
     let html = html! {
