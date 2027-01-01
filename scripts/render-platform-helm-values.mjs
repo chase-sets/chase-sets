@@ -498,6 +498,8 @@ export const doksProductionNativeProjectionGroups = [
   // The refunds of cancelled orders and support cases. Both only reserve one; `payments.reconciliation` asks Stripe.
   "cancel-refund",
   "support-refund",
+  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
+  "notice-facts",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -542,8 +544,6 @@ export const doksStagingNativeProjectionGroups = [
   "channel-sold",
   "label-postage",
   "case-delivery",
-  // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
-  "notice-facts",
   // What each context keeps of a payment dispute, and the notices that tell a seller of one.
   "dispute-holds",
   "dispute-orders",

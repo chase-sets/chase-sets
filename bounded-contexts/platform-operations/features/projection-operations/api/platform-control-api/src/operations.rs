@@ -272,7 +272,7 @@ pub async fn cancel(db: &mut Session, id: &str, user: &str) -> Result<bool, DbEr
 }
 
 /// Says what became of an operation to whoever follows it. The notice names it and no more.
-async fn tell(db: &mut Session, id: &str, operation: &Value) -> Result<(), DbError> {
+pub(crate) async fn tell(db: &mut Session, id: &str, operation: &Value) -> Result<(), DbError> {
     let rows = db.query(SEQUENCE, &[(&id, Type::TEXT)]).await?;
     let sequence: i32 = column(rows.first().ok_or(DbError::Column)?, 0)?;
     let snapshot = js::stringify(operation);
@@ -301,7 +301,7 @@ fn named(row: &Row) -> Result<Map<String, Value>, DbError> {
     node_row(row).map_err(|_| DbError::Column)
 }
 
-fn told(row: &Row) -> Result<Value, DbError> {
+pub(crate) fn told(row: &Row) -> Result<Value, DbError> {
     Ok(operation(&named(row)?))
 }
 
