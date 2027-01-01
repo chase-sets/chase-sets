@@ -6,9 +6,10 @@ import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { items, policyKey } from "./marketplace-fixtures";
 import { contextOf } from "./marketplace-histories";
+import { elsewhere as forChannel, listed, onSale, pausedFor, seller, withdrawn } from "./marketplace-listing-changes";
 import { inForce } from "./marketplace-offer-changes";
 import { refused, says, storing, whyNot } from "./marketplace-review-told";
-import { item, listings, type Row } from "./marketplace-words";
+import { item, listing as named, listings, locks, type Row } from "./marketplace-words";
 import { ago, day, hour } from "./times";
 
 const terms = "commercial-terms";
@@ -202,6 +203,113 @@ export async function withoutTerms(bench: Bench) {
   await refused(bench, "a listing below the fee of an agreement", belowFee, ask(bench, listing, priced("10.00")));
   await held(bench, [costly], known({ status: "suspended" }));
   await compare.same("a suspended seller below the fee", 500, ask(bench, listing, priced("9.99")));
+}
+
+/** A price for a listing there is: its units keep the terms they were listed at, whatever they are now. */
+export async function pricesOfListings(bench: Bench) {
+  const { compare } = bench;
+  const [first, second] = locks as readonly [Row, Row];
+  const by = (lock: Row, more: Row): Row => ({ ...lock, terms: { ...(lock.terms as Row), ...more } });
+  const fixed = (amount: string) =>
+    locks.map((lock) => by(lock, { marketplaceSalesFeePercentageBps: 0, marketplaceSalesFeeFixedAmount: amount }));
+  const soldOut = [onSale, pausedFor("quantity-sold", { reasonBeforeSold: "seller" })];
+  const less = by(first, { marketplaceSalesFeePercentageBps: 200 });
+
+  const plain = await listed(bench, [onSale]);
+  const sold = await listed(bench, soldOut);
+  const both = await listed(bench, [onSale], { feeLocks: [less, second] });
+  const between = await listed(bench, [onSale], { feeLocks: [first, less, second], quantityCap: 8 });
+  const draft = await listed(bench);
+  const gone = await listed(bench, [onSale, withdrawn]);
+  const capped = await listed(bench, [
+    ["quantity-cap-updated", { quantityCap: 2, feeLocks: [{ ...less, unitCount: 2 }] }],
+  ]);
+  const dear = await listed(bench, [onSale], { feeLocks: fixed("20.00") });
+  const dearAndSold = await listed(bench, soldOut, { feeLocks: fixed("20.00") });
+  const endless = await listed(bench, [onSale], {
+    feeLocks: [by(first, { marketplaceSalesFeeFixedAmount: "9999999999.99" }), second],
+  });
+  const channel = await listed(bench, [], forChannel);
+  const foreign = await listed(bench, [], { accountId: accounts.owner });
+
+  const of = (listingId: unknown, priceAmount: unknown = "100.00") =>
+    ask(bench, listing, { priceAmount, listingId }, seller);
+  const units = (...told: readonly (readonly [count: number, fee: string, net: string])[]) =>
+    told.map(([unit_count, marketplace_sales_fee_unit_amount, seller_net_unit_amount]) => ({
+      unit_count,
+      marketplace_sales_fee_unit_amount,
+      seller_net_unit_amount,
+    }));
+  const tells = async (name: string, question: Ask, right: readonly Row[] | undefined, members?: readonly string[]) => {
+    const { native } = await compare.same(name, 200, question);
+    const told = native.json<Row>();
+    const is = JSON.stringify(told.listing_units) === JSON.stringify(right);
+    compare.note(name, is ? null : `says ${JSON.stringify(told.listing_units)}`);
+    if (members) compare.note(name, String(Object.keys(told)) === String(members) ? null : `has ${Object.keys(told)}`);
+  };
+  const unnamed = "listing_request_id_invalid";
+  const missing = { status: 404 };
+
+  await storing(bench, "prices of listings", 0, async () => {
+    await held(bench, [schedule(1)]);
+    for (const [name, one, right] of [
+      ["units of one kind", plain, units([5, "10.00", "90.00"])],
+      ["units of two kinds", both, units([3, "2.00", "98.00"], [2, "10.00", "90.00"])],
+      ["units that pay the same, with others between", between, units([5, "10.00", "90.00"], [3, "2.00", "98.00"])],
+      ["a draft", draft, units([5, "10.00", "90.00"])],
+      ["one that was withdrawn", gone, units([5, "10.00", "90.00"])],
+      ["one of fewer units since", capped, units([2, "2.00", "98.00"])],
+      ["one that is sold out", sold, []],
+      ["no listing", null, undefined],
+    ] as const)
+      await tells(`a price of ${name}`, of(one), right);
+    await tells("a price in another form", of(plain, " 012.5 "), units([5, "1.25", "11.25"]));
+
+    for (const [name, one] of [
+      ["with a space", "lst 1"],
+      ["of no letters", ""],
+      ["that is a number", 7],
+      ["that is a list", [plain]],
+      ["that is too long", "x".repeat(1_025)],
+      ["that is an object", {}],
+      ["that is not", false],
+    ] as const)
+      for (const price of ["100.00", "ten"])
+        await refused(bench, `an id ${name}, at ${price}`, unnamed, of(one, price));
+    for (const [name, one] of [
+      ["another's", foreign],
+      ["one nobody has", named(999)],
+    ] as const) {
+      await refused(bench, `a price of ${name}`, "listing_not_found", of(one), missing);
+      await refused(bench, `no price of ${name}`, noPrice, of(one, "ten"));
+    }
+    await refused(bench, "a price of one for a channel", noPrice, of(channel));
+    await refused(bench, "no price of a listing", noPrice, of(plain, "0"));
+
+    // The fee of the listing's own units is more than the price, and the one of now is not.
+    for (const [name, one] of [
+      ["on sale", dear],
+      ["sold out", dearAndSold],
+    ] as const) {
+      await refused(bench, `below its own fee, ${name}`, belowFee, of(one, "19.99"));
+      await tells(`at its own fee, ${name}`, of(one, "20.00"), one === dear ? units([5, "20.00", "0.00"]) : []);
+    }
+    await compare.same("a fee nothing can hold", 500, of(endless, "9999999999.99"));
+
+    // The fee of now is more than the price, and the one of the listing's own units is not.
+    const costly = { marketplaceSalesFeePercentageBps: 0, marketplaceSalesFeeFixedAmount: "50.00" };
+    await held(bench, [schedule(1, { ...costly, marketplaceSalesFeeCapAmount: "60.00" })]);
+    const alone = ["basis_amount", "listing_units"];
+    await tells("below the fee of now", of(plain, "10"), units([5, "1.00", "9.00"]), alone);
+    await refused(bench, "below the fee of now, sold out", belowFee, of(sold, "10"));
+    await refused(bench, "below the fee of now, for no listing", belowFee, of(null, "10"));
+    await refused(bench, "below both fees", belowFee, of(dear, "10"));
+
+    await held(bench, []);
+    await compare.same("a price of a listing without terms", 500, of(plain));
+    await refused(bench, "another's without terms", "listing_not_found", of(foreign), missing);
+  });
+  await bench.sync();
 }
 
 /** Sellers Commercial Terms has not heard of yet, by their own events. */

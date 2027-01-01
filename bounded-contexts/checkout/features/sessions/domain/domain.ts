@@ -99,8 +99,14 @@ export type CheckoutShippingAddress = Readonly<{
 export type OrderCartCleanupPlan = Readonly<{
   buyerAccountId: AccountId;
   sourceOwnerKeys: readonly string[];
+  /** Lines the orders hold in full. */
   lineIds: readonly string[];
+  /** Lines of which the orders hold only some copies, and how many. Those copies leave the cart, the others stay. */
+  partlyOrderedLines?: readonly Readonly<{ lineId: string; quantity: number }>[];
 }>;
+
+/** A line of this checkout, by its cart line id, and how many copies of it the orders hold. */
+export type OrderedCheckoutLine = Readonly<{ lineKey: string; quantity: number }>;
 
 export type OrderCartCleanup = Readonly<{
   status: "pending" | "complete";
@@ -228,7 +234,8 @@ export type SelectAuthenticityCheckOptInCommand = Readonly<{
 
 export type RecordOrdersCreatedCommand = Readonly<{
   type: "RecordOrdersCreated";
-  fulfilledLineKeys?: readonly string[];
+  /** The lines the orders hold. Without them nobody knows what to take out of the cart, and it is left alone. */
+  orderedLines?: readonly OrderedCheckoutLine[];
   orderIds: readonly OrderId[];
   orderWriteCommitPositions?: readonly CheckoutSourceCommitPosition[];
   orderHash?: string | null;
@@ -685,18 +692,44 @@ function cleanupSourceOwnerKeys(state: CheckoutSessionState): string[] {
 
 function orderCartCleanupPlan(
   state: CheckoutSessionState,
-  fulfilledLineKeys: readonly string[] = [],
+  orderedLines: readonly OrderedCheckoutLine[] | undefined,
 ): OrderCartCleanupPlan | undefined {
-  if (state.sourceType !== "cart") return undefined;
-  const sessionLineIds = state.lines.flatMap((line) => (line.cartLineId ? [line.cartLineId] : []));
-  // Preserve the initial Account-only whole-cart fallback outside the retained line lifecycle.
-  if (sessionLineIds.length === 0 && fulfilledLineKeys.length === 0) return undefined;
-  const selected = new Set(fulfilledLineKeys);
+  if (state.sourceType !== "cart" || orderedLines === undefined) return undefined;
+  const ordered = new Map(orderedLines.map(({ lineKey, quantity }) => [lineKey, quantity]));
+  const lineIds = new Set<string>();
+  const partly = new Map<string, number>();
+  for (const { cartLineId, quantity: asked } of state.lines) {
+    const quantity = cartLineId ? (ordered.get(cartLineId) ?? 0) : 0;
+    if (quantity >= asked) lineIds.add(cartLineId!);
+    else if (quantity > 0) partly.set(cartLineId!, quantity);
+  }
   return {
     buyerAccountId: state.buyerAccountId!,
     sourceOwnerKeys: cleanupSourceOwnerKeys(state),
-    lineIds: [...new Set(sessionLineIds.filter((id) => selected.size === 0 || selected.has(id)))],
+    lineIds: [...lineIds],
+    ...(partly.size > 0 && {
+      partlyOrderedLines: [...partly].map(([lineId, quantity]) => ({ lineId, quantity })),
+    }),
   };
+}
+
+/** How many copies of each cart line the orders hold. A line held in full was ordered with the session's quantity. */
+export function orderedCartCopies(
+  state: CheckoutSessionState,
+  plan: OrderCartCleanupPlan,
+): Readonly<{ lineId: string; quantity: number }>[] {
+  const asked = new Map(state.lines.map(({ cartLineId, quantity }) => [cartLineId, quantity]));
+  return [
+    ...plan.lineIds.map((lineId) => ({ lineId, quantity: asked.get(lineId)! })),
+    ...(plan.partlyOrderedLines ?? []),
+  ];
+}
+
+/** The cart lines this checkout's orders do not hold in full: they, or their other copies, stayed in the cart. */
+export function cartLineIdsLeftOut(state: CheckoutSessionState): string[] {
+  const ordered = state.orderCartCleanup?.plan.lineIds;
+  if (!ordered) return [];
+  return state.lines.flatMap(({ cartLineId }) => (cartLineId && !ordered.includes(cartLineId) ? [cartLineId] : []));
 }
 
 /** Validate retained intent, including snapshots; absence alone denotes legacy history. */
@@ -719,7 +752,17 @@ export function retainedOrderCartCleanup(state: CheckoutSessionState): OrderCart
       new Set(plan.lineIds).size === plan.lineIds.length &&
       plan.lineIds.every(
         (id) => typeof id === "string" && id.length > 0 && state.lines.some((line) => line.cartLineId === id),
-      ),
+      ) &&
+      (plan.partlyOrderedLines === undefined ||
+        (Array.isArray(plan.partlyOrderedLines) &&
+          new Set(plan.partlyOrderedLines.map((partly) => partly?.lineId)).size === plan.partlyOrderedLines.length &&
+          plan.partlyOrderedLines.every(
+            (partly) =>
+              Number.isInteger(partly?.quantity) &&
+              partly.quantity > 0 &&
+              !plan.lineIds.includes(partly.lineId) &&
+              state.lines.some((line) => line.cartLineId === partly.lineId && partly.quantity < line.quantity),
+          ))),
     "Invalid retained cart cleanup plan.",
   );
   return cleanup;
@@ -876,7 +919,7 @@ export const decideCheckoutSession: AggregateDecider<
       if (state.orderIds.length > 0) {
         return [];
       }
-      const cleanupPlan = orderCartCleanupPlan(state, command.fulfilledLineKeys);
+      const cleanupPlan = orderCartCleanupPlan(state, command.orderedLines);
       const orderHash = normalizeOptionalText(command.orderHash);
       const fulfillmentPreviewRevision = normalizeOptionalText(command.fulfillmentPreviewRevision);
       return [

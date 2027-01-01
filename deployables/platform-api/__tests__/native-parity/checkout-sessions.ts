@@ -401,14 +401,50 @@ export async function read(bench: Bench) {
       ],
     });
   const done = (n: number) => fact("cart-cleanup-completed", { sessionId: sessionId(n) });
-  await ask("one with a plan for its carts", planned(), 200, { source_type: "cart" });
-  await ask("one whose carts are done", planned({}, done), 200, { source_type: "cart" });
+  const stays = { cart_line_ids_left_out: [lineId(41)] };
+  const partly = (quantity: unknown, line = lineId(41), change: Row = {}) =>
+    planned({ partlyOrderedLines: [{ lineId: line, quantity }], ...change });
+  await ask("one with a plan for its carts", planned(), 200, stays);
+  await ask("one whose carts are done", planned({}, done), 200, stays);
+  await ask("one that is ordered in part", partly(3), 200, { ...stays, last_recorded_quote: null });
+  const nothing = { cart_line_ids_left_out: [lineId(40), lineId(41)] };
+  await ask("one of which nothing was ordered", planned({ lineIds: [] }), 200, nothing);
+  const all = { lineIds: [lineId(41), lineId(40)] };
+  await ask("one that is ordered whole", planned(all), 200, { cart_line_ids_left_out: undefined });
+  const isPaid = { ...known, payment_id: id("pay", 101) };
+  for (const [name, change, right] of [
+    ["ordered in part", {}, stays],
+    ["ordered whole", all, { cart_line_ids_left_out: undefined }],
+  ] as const) {
+    const make = planned(change, () => paid);
+    await ask(`one that is paid and ${name}, by its events`, make, 200, right);
+    await ask(`one that is paid and ${name}`, (n) => ({ ...make(n), row: pageOf(n, now, isPaid) }), 200, right);
+  }
+  await ask("one that is paid, by its page", (n) => ({ row: pageOf(n, now, isPaid) }), 200, {
+    cart_line_ids_left_out: undefined,
+  });
   for (const [name, make] of [
     ["a plan for another's cart", planned({ buyerAccountId: accounts.owner })],
     ["a plan without one of its carts", planned({ sourceOwnerKeys: [guest] })],
     ["a plan for a line twice", planned({ lineIds: [lineId(40), lineId(40)] })],
     ["a plan for a line it has not", planned({ lineIds: [lineId(999)] })],
     ["a plan without lines", planned({ lineIds: undefined })],
+    ["a plan for all copies as a part", partly(4)],
+    ["a plan for none as a part", partly(0)],
+    ["a plan for half a copy", partly(1.5)],
+    ["a plan for a text of copies", partly("1")],
+    ["a plan for a part of a line it has not", partly(1, lineId(999))],
+    ["a plan for a line whole and in part", partly(1, lineId(40))],
+    [
+      "a plan for a part twice",
+      planned({
+        partlyOrderedLines: [
+          { lineId: lineId(41), quantity: 1 },
+          { lineId: lineId(41), quantity: 1 },
+        ],
+      }),
+    ],
+    ["a plan for parts that are nothing", planned({ partlyOrderedLines: null })],
     ["carts that another's session has done", planned({}, () => done(999))],
     ["carts done without a plan", (n: number) => ({ history: [started(n), ordered(), done(n)] })],
   ] as const)

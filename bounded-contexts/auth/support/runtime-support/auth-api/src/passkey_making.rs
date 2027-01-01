@@ -2,13 +2,13 @@
 //! `support/api-support/passkey-routes.ts`. `webauthn_new.rs` decides whether the browser made it for us.
 
 use crate::{
-    admission::Admission,
     changes::{Changes, Ended, Evidence, late, still_in},
     first_proof, member,
     notice::{self, Notice},
     passkey_sign_in,
     password_change::Asker,
     reached,
+    registering::is_about_consent,
     sites::Site,
     starting::{Lifetimes, Proven},
     switched_off::{self, Added},
@@ -136,7 +136,7 @@ impl Used {
 pub async fn make(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
-    with: (&Pool, &Admission),
+    with: reached::With<'_>,
     adding: Option<Adding<'_>>,
     Sent { body, site }: Sent<'_>,
 ) -> Result<Answer, Ended> {
@@ -153,7 +153,7 @@ pub async fn make(
     };
     let new = (&*label, &new);
     match adding {
-        Some(adding) => add(changes, with.0, adding, new, body).await,
+        Some(adding) => add(changes, with.identity, adding, new, body).await,
         // Whoever has the address signs in first. A passkey proves nothing about them.
         None if asked.user.is_some() => Ok(sign_in_first()),
         None => {
@@ -214,7 +214,7 @@ async fn add(
 async fn begin(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
-    (identity, admission): (&Pool, &Admission),
+    with: reached::With<'_>,
     email: &str,
     (label, new): (&str, &New),
     body: &Value,
@@ -223,18 +223,28 @@ async fn begin(
     if email.is_empty() {
         return Ok(told(StatusCode::BAD_REQUEST, NO_USER));
     }
-    let is_founder = match admission.admitted(changes.db, email).await? {
+    let is_founder = match with.admission.admitted(changes.db, email).await? {
         Ok(is_founder) => is_founder,
         Err(refused) => return Ok(refused),
     };
     let name = body["displayName"].as_str().map(js::trim);
     let name = name.filter(|name| !name.is_empty());
     let name = name.unwrap_or_else(|| reached::called(email));
+    let agreed = with.registering.brought(body.get("registrationConsent"))?;
+    let agreed = match agreed {
+        Ok(agreed) => agreed,
+        Err(refused) => return Ok(refused),
+    };
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
-    let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
-    let registered = identity.register((Sort::Email, email), Named::only(name), is_founder);
+    let identity = ForAuth::new(with.identity, changes.marketplace, trace, &theirs);
+    let named = Named {
+        agreed,
+        ..Named::only(name)
+    };
+    let registered = identity.register((Sort::Email, email), named, is_founder);
     let registered = match registered.await? {
         Ok(registered) => registered,
+        Err(refused) if is_about_consent(&refused) => return Ok(refused),
         Err(refused) => return reached::refused_by_identity(refused).map_err(Ended::from),
     };
     if registered.was_there {

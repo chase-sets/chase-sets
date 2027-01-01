@@ -61,6 +61,8 @@ export {
 export { createIdentityTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
 export {
   isRegistrationConsentRejectionCode,
+  REGISTRATION_CONSENT_FRESHNESS_WINDOW_MS,
+  REGISTRATION_CONSENT_CLOCK_SKEW_TOLERANCE_MS,
   type RegistrationConsentRejectionCode,
   type RegistrationConsentRequirement,
   type RegistrationConsentSubmission,

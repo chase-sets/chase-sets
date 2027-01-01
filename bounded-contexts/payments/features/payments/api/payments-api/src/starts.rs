@@ -40,6 +40,9 @@ const REJECTED: Rule = (
     "payment_creation_rejected",
     "Payment creation was rejected.",
 );
+/// It does not say that nothing was charged: an earlier payment can turn out to have gone through.
+pub(crate) const NOT_STARTED: &str =
+    "The payment provider couldn't start this payment. Try again in a moment.";
 const NO_CREDIT: &str =
     "Platform credit must cover the order balance before it can be used as the payment method.";
 
@@ -86,6 +89,8 @@ pub(crate) enum Halt {
     NoLimit,
     /// The reason is logged and not told.
     Failed(String),
+    /// The provider failed before it was asked for a payment.
+    Provider(chase_sets_stripe::Error),
 }
 
 fn refused(message: impl Into<Cow<'static, str>>) -> Halt {
@@ -122,11 +127,10 @@ impl From<StoreError> for Halt {
 
 impl From<changes::Stop> for Halt {
     fn from(stop: changes::Stop) -> Self {
-        Self::Failed(match stop {
-            changes::Stop::Unconfirmed(why) => why,
-            changes::Stop::Refused(why) => why.to_owned(),
-            changes::Stop::Another => "the id was given to another change".to_owned(),
-        })
+        match stop {
+            changes::Stop::Provider(error) => Self::Provider(error),
+            stop => Self::Failed(stop.why()),
+        }
     }
 }
 
@@ -175,6 +179,14 @@ impl Halt {
                 ambiguous()
             }
             Self::Failed(why) => return Err(Failed(why)),
+            Self::Provider(error) if is_new_card => {
+                tracing::error!(?error, "Whether a payment was started is not known.");
+                ambiguous()
+            }
+            Self::Provider(error) => {
+                tracing::error!(?error, "A payment could not be started at the provider.");
+                Answer::error(StatusCode::BAD_REQUEST, INVALID, NOT_STARTED)
+            }
         })
     }
 }
@@ -373,6 +385,9 @@ mod tests {
             told(Halt::Failed("why".into()), false),
             Err(Failed("why".into()))
         );
+        let refused_there = || Halt::Provider(chase_sets_stripe::Error::Refused(500));
+        assert_eq!(told(refused_there(), true), ambiguous());
+        assert_eq!(told(refused_there(), false), Ok((400, INVALID.into())));
         assert_eq!(told(unknown(false), false), Ok((409, IN_PROGRESS.into())));
         assert_eq!(
             told(refused_as(REJECTED), true),
