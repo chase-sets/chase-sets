@@ -231,7 +231,7 @@ function createConnectorOAuthServiceForPort(
     const result = await db.query<GrantRow>("SELECT * FROM auth_connector_grants WHERE grant_id = $1", [grantId]);
     return result.rows[0] ? grant(result.rows[0]) : null;
   }
-  async function resolveToken(token: string, kind: "access" | "refresh" = "access") {
+  async function readTokenGrant(token: string, kind: "access" | "refresh") {
     if (typeof token !== "string" || token.length > 512 || !token.startsWith(kind === "access" ? "cc_at_" : "cc_rt_"))
       return null;
     const column = kind === "access" ? "access_hash" : "refresh_hash";
@@ -240,21 +240,26 @@ function createConnectorOAuthServiceForPort(
       connectorSecretDigest(token),
     ]);
     const row = result.rows[0];
-    if (
-      !compareConnectorSecret(token, row?.[column] ?? "0".repeat(64)) ||
-      !row ||
-      !grant(row).valid ||
-      (kind === "access" && (!row.access_expires_at || new Date(row.access_expires_at).getTime() <= now().getTime()))
-    )
-      return null;
+    if (!compareConnectorSecret(token, row?.[column] ?? "0".repeat(64)) || !row || !grant(row).valid) return null;
     return {
       ...grant(row),
       accessExpiresAtMs: row.access_expires_at ? new Date(row.access_expires_at).getTime() : null,
     };
   }
+  async function resolveToken(token: string, kind: "access" | "refresh" = "access") {
+    const found = await readTokenGrant(token, kind);
+    if (kind === "access" && (found?.accessExpiresAtMs ?? 0) <= now().getTime()) return null;
+    return found;
+  }
+  /**
+   * The grant an access token may end. Ending access asks for no live access, so the token may have expired while
+   * its grant has not. Never use this to let a caller read or send anything.
+   */
+  const resolveTokenToRevoke = (token: string) => readTokenGrant(token, "access");
   return {
     readGrant,
     resolveToken,
+    resolveTokenToRevoke,
     validateAuthorization,
     async resolveSeller(request: Request): Promise<ResolvedActor | null> {
       const actor = await resolveActorFromRequest(getAuth(), request);

@@ -1,4 +1,9 @@
-import { marketplaceSourceReceipts, performMarketplaceHandoff } from "./marketplace-handoff";
+import {
+  marketplaceSourceReceipts,
+  performMarketplaceHandoff,
+  SellListHandoffInterruptedError,
+} from "./marketplace-handoff";
+import { createSellListSaleClaims, sellListSaleOpenError } from "./sale-claims";
 import { reviewedLinesForConfirmation } from "./reviewed-lines";
 import {
   SellListPreparationRefusedError,
@@ -337,6 +342,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
   });
   const preparations = createSellListHandoffPreparations(deps.eventStore);
   const reviewPlans = createSellListReviewPlans(deps.eventStore);
+  const saleClaims = createSellListSaleClaims(deps.eventStore);
 
   async function assessSeller(
     params: Readonly<{ sellerAccountId: string; decisions?: SellListReadinessDecisionInput | null }> &
@@ -748,12 +754,35 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
         if (winner) return winner;
         throw error;
       }
+      const sale = {
+        sellerAccountId: params.sellerAccountId,
+        sellListVersion: aggregate.version,
+        confirmationId: params.confirmationId,
+      };
+      const claimed = await saleClaims.claim(
+        sale,
+        context,
+        async () => (await repository.load(sellListStreamId(params.sellerAccountId))).version,
+      );
+      if (claimed !== "claimed") {
+        const winner = await readWinner();
+        if (winner) return winner;
+        throw claimed === "taken"
+          ? sellListSaleOpenError()
+          : new CheckoutDomainError("Sell List confirmation changed.", "checkout_confirmation_changed");
+      }
       const handoff = await performMarketplaceHandoff(
         marketplaceApi,
         params.confirmationId,
         reviewedLines,
         params.sellerAccountId,
-      );
+      ).catch(async (error: unknown) => {
+        if (error instanceof SellListHandoffInterruptedError && error.soldNothing) {
+          // The seller is told why the sale stopped. A claim that stays only makes them change the list first.
+          await saleClaims.release(sale, context).catch(() => undefined);
+        }
+        throw error;
+      });
       const completedLineIds = handoff.completedLineIds as readonly SellListLineId[];
       const remainingLineQuantities = handoff.remainingLineQuantities as readonly {
         lineId: SellListLineId;
