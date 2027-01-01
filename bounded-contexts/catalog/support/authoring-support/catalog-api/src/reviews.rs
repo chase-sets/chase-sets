@@ -644,7 +644,7 @@ async fn propose(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> 
         intent: Intent::Accept,
         reason: sent["reason"].as_str().unwrap_or_default(),
     };
-    let accept = Some(&decision).filter(|_| sent["autoAccept"] == true);
+    let accept = (sent["autoAccept"] == true).then_some(&decision);
     let actor = &commands.context.performed_by_user_id;
     let stream = format!("{}{id}", MAPPING.stream);
     let seen: Seen<Review> = commands.look(&stream).await?;
@@ -905,7 +905,7 @@ mod tests {
             intent: Intent::Accept,
             reason: " ",
         };
-        let accept = Some(&decision).filter(|_| accept);
+        let accept = accept.then_some(&decision);
         let events = corrected(now.as_ref(), proposal, accept, " usr_1 ");
         let events = events.map_err(|refused| refused.0)?;
         let told = events.iter().map(|(kind, payload)| {
