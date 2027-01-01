@@ -318,12 +318,12 @@ export async function refused(bench: Bench) {
     await told(bench, `stock for a checkout ${name}`, status, reserve(bench, body), word);
   await told(bench, "stock without a name", 400, reserve(bench, open, { attempt: "" }), notAccepted);
   await told(bench, "stock for another's checkout", 404, reserve(bench, open, { caller: "owner" }), nowhere);
-  await apart(
+  await told(
     bench,
     "stock for a checkout that says what nobody knows",
+    500,
     reserve(bench, await wished(bench, line, "stranger", event("checkout.session.other", {}))),
-    409,
-    [500, "internal_error"],
+    "internal_error",
   );
 
   const ended = `{"error":{"code":"checkout_reservation_extension_unavailable"}}`;
@@ -427,6 +427,31 @@ export async function kept(bench: Bench) {
   );
   await bench.sync();
   await keep(bench, "fewer once more was let go", reserve(bench, fewer), { as: heldAs(wish, 2) });
+
+  // Several lines in one request. The native host hands it on, and either goes on with what the other kept.
+  const several = [wants(n, 1), wants(n, 1, { lineKey: beside, inventoryItemId: item(stock.wantedBefore) })] as const;
+  const shared = { checkoutSessionId: await opened(bench, several) };
+  const [ours, handedOn] = [next(), next()];
+  const first = { ...shared, ...several[0] };
+  await keep(bench, "the first of several", reserve(bench, first, { attempt: ours }), { as: heldAs(first) });
+  const batch = bench.at(`${reservations}/batch`, "stranger", {
+    method: "POST",
+    body: {
+      ...shared,
+      lines: several.map((line, index) => ({ ...line, mutationAttemptId: index ? handedOn : ours })),
+    },
+  });
+  const second = { ...shared, ...several[1] };
+  const all = await compare.same("several at a time", 200, batch, { relayed: true });
+  for (const line of [first, second]) says(bench, "several at a time", all, heldAs(line));
+  const before = await count(bench);
+  for (const door of ["back", "front"] as const)
+    await compare.same(`several again at the ${door}`, 200, batch, { door, relayed: true });
+  must(bench, "several again, what is stored", await count(bench), before);
+  await keep(bench, "the second of several", reserve(bench, second, { attempt: handedOn }), { as: heldAs(second) });
+  await bench.sync();
+  const released = `"status":"released"`;
+  await told(bench, "the second of several, let go", 200, letGo(bench, heldAs(second), of(second)), released);
 
   // Which of its holds for the line it is may be said.
   const nth = await wished(bench, wants(n, 1));
@@ -602,11 +627,11 @@ export async function decided(bench: Bench) {
   const lost = "a request nobody can say the end of, before a checkout";
   const opening = await both(lost);
   const asks = [
-    ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), notKept],
-    ["more time", 200, extend(bench, hold, of(holding)), noMoreTime],
-    ["a release", 200, letGo(bench, hold, of(holding)), notReleased],
+    ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), 500, "internal_error"],
+    ["more time", 200, extend(bench, hold, of(holding)), 409, noMoreTime],
+    ["a release", 200, letGo(bench, hold, of(holding)), 409, notReleased],
   ] as const;
-  for (const [what, , ask, word] of asks) await told(bench, `${what} after ${lost}`, 409, ask, word);
+  for (const [what, , ask, status, word] of asks) await told(bench, `${what} after ${lost}`, status, ask, word);
   await align(bench, "inventory");
   for (const open of opening) await open();
   for (const [what, status, ask] of asks) await compare.same(`${what} once the request was found`, status, ask);
@@ -671,16 +696,17 @@ export async function heldUp(bench: Bench) {
     ["a receipt that is held", receipts],
   ] as const) {
     const [longer, done] = [await before(), await before()];
-    const asks: (readonly [string, Ask, number, string])[] = [
-      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, notKept],
-      ["a release", letGo(bench, done.hold, of(done.wish)), 200, notReleased],
+    // Whether stock was kept is not known then, so the checkout has to look.
+    const asks: (readonly [string, Ask, number, readonly [number, string]])[] = [
+      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, [500, "internal_error"]],
+      ["a release", letGo(bench, done.hold, of(done.wish)), 200, [409, notReleased]],
     ];
     // More time has no receipt.
-    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, noMoreTime]);
-    for (const [what, ask, status, word] of asks) {
+    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, [409, noMoreTime]]);
+    for (const [what, ask, status, [late, word]] of asks) {
       const title = `${what} with ${name}`;
       const forLong = async () => {
-        const { text } = await compare.alone(title, "native", ask, "front", 409);
+        const { text } = await compare.alone(title, "native", ask, "front", late);
         compare.note(`${title}, for long`, text.includes(word) ? null : `says ${text}`);
       };
       const forAMoment = async (free: () => Promise<void>) => {
@@ -789,7 +815,9 @@ export async function failures(bench: Bench) {
     if (!isStored) {
       // Whether anything was kept is not known where a database fails, so the checkout has to look.
       const undo = [await trap(native, true, write), await trap(databases.on("typescript", "inventory"), true, write)];
-      await apart(bench, `what a database refuses ${word}`, ask, 409, [500, "internal_error"]);
+      const title = `what a database refuses ${word}`;
+      if (status === 201) await told(bench, title, 500, ask, "internal_error");
+      else await apart(bench, title, ask, 409, [500, "internal_error"]);
       for (const drop of undo) await drop();
     } else await compare.alone(`what is cut off ${word}, on the other side`, "typescript", ask, "front", status);
     const drop = await trap(native, false, write);
@@ -815,8 +843,11 @@ export async function races(bench: Bench) {
   await stockUp(bench);
   const { compare, databases } = bench;
   const n = stock.wantedCrowded;
-  const all = async (name: string, asks: readonly Ask[]) => {
-    const answers = await atOnce(bench, name, [200, 201, 409], asks);
+  // A checkout that others were ahead of each time is 500, and looks its attempt up.
+  const all = async (name: string, asks: readonly Ask[], allowed = [201, 409, 500]) => {
+    const answers = await atOnce(bench, name, allowed, asks);
+    const odd = answers.find(({ status, text }) => status === 500 && !text.includes('"code":"internal_error"'));
+    compare.note(name, odd ? `says ${odd.text}` : null);
     return answers.map(({ status, text }, nth) => ({ status, text, isNative: nth % 2 === 0 }));
   };
   const many = (ask: (nth: number) => Ask) => Array.from({ length: crowd }, (_, nth) => ask(nth));
@@ -844,15 +875,19 @@ export async function races(bench: Bench) {
   const won = await all(few, await each(n));
   const kept = won.filter(({ status }) => status === 201).length;
   must(bench, few, (await holds()) - 1, kept);
-  // The TypeScript API turns a buyer away when others were first three times.
-  const turned = won.filter(({ status, isNative }) => status === 409 && isNative).length;
-  compare.note(few, kept === 7 || (kept < 7 && turned === 0) ? null : `${kept} have one, ${turned} were turned away`);
+  // The TypeScript API gives up on a buyer when others were first three times. The native host keeps what there is.
+  const lost = won.filter(({ status, isNative }) => status !== 201 && isNative).length;
+  compare.note(
+    few,
+    kept === 7 || (kept < 7 && lost === 0) ? null : `${kept} have one, ${lost} have none of the native host`,
+  );
 
   await bench.sync();
   const go = "one hold that many let go";
   const away = await all(
     go,
     many(() => letGo(bench, heldAs(wish), of(wish))),
+    [200, 409],
   );
   compare.note(go, away.some(({ status }) => status === 200) ? null : "nobody could");
   must(bench, go, await eventsOf(bench, heldAs(wish)), 2);
