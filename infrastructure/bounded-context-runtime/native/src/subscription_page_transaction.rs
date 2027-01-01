@@ -68,13 +68,17 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
         events: &[&str],
         fencing_token: i64,
     ) -> impl Future<Output = Result<u64, Self::Error>>;
-    /// `next` is on `event`'s stream, and the open transaction applies it right
-    /// after `event`, or commits neither. So `event`'s handler, which
+    /// Whether an event may leave work to one of another stream too.
+    fn leaves_across_streams(&self) -> bool {
+        false
+    }
+    /// `next` is on `event`'s stream, unless `leaves_across_streams`, and the open
+    /// transaction applies it right after `event`, or commits neither. So `event`'s handler, which
     /// `apply_in_page` runs next, may leave to it what it would do again.
     fn leave_to_next(&mut self, event: &T, next: &T) {
         let _ = (event, next);
     }
-    /// Whether the last handler left something to its stream's next event. The
+    /// Whether the last handler left something to the next event. The
     /// page then starts that event whatever `may_start` says.
     fn owes_next(&self) -> bool {
         false
@@ -283,7 +287,9 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             // A transaction that may end at any event leaves nothing to the next one.
             if span == PageSpan::Whole
                 && let Some((_, next)) = rows.peek()
-                && next.application_identity().stream_id == event.stream_id
+                && (next.application_identity().stream_id == event.stream_id
+                    || (db.leaves_across_streams()
+                        && !blocked.contains(next.application_identity().stream_id)))
             {
                 db.leave_to_next(row, next);
             }

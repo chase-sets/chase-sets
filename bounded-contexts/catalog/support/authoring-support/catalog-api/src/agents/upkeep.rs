@@ -7,7 +7,10 @@ use super::{
     changes::{Changes, SIGNED_OUT, unconfirmed, written},
     listed, refusal, told, unsafe_int,
 };
-use crate::{NAME, Stop, batches, contents, measures, review_jobs, reviews, schedule, sent};
+use crate::{
+    NAME, Stop, batches, contents, measures, review_jobs, reviews, routes::environment, schedule,
+    sent,
+};
 use chase_sets_api_mounts::{
     Answer, Caller, Commits, Failed, Params,
     agent_tools::{Running, Runs, Stopped, Tool, ToolCall, Tools},
@@ -64,14 +67,16 @@ pub static TOOLS: Tools = Tools {
         ),
     ],
     runs: |hosted| {
-        Arc::new(Upkeep(Changes {
+        let changes = Changes {
             catalog: hosted.database(NAME),
             marketplace: hosted.database("marketplace"),
-        }))
+        };
+        Arc::new(Upkeep(changes, environment(hosted)))
     },
 };
 
-struct Upkeep(Changes);
+/// With the environment whose ledger of paid requests a change of a batch takes its turn by.
+struct Upkeep(Changes, String);
 
 impl Runs for Upkeep {
     fn run(self: Arc<Self>, call: ToolCall) -> Running {
@@ -135,7 +140,7 @@ impl Upkeep {
                     batches::RETRY => required(&call, "scopeRecordId")?,
                     _ => String::new(),
                 };
-                let done = batches::command(db, path, (&id, &set), caller).await;
+                let done = batches::command(db, &self.1, path, (&id, &set), caller).await;
                 found(done, NO_BATCH)
             }
         }
@@ -190,7 +195,8 @@ fn found(done: Result<Answer, Stop>, missing: &str) -> Result<Value, Stopped> {
     let answer = done.map_err(refusal)?;
     match answer.status {
         StatusCode::NOT_FOUND => Err(told(missing)),
-        _ => Ok(answer.body),
+        status if status.is_success() => Ok(answer.body),
+        _ => Err(refusal(Stop::Told(answer))),
     }
 }
 

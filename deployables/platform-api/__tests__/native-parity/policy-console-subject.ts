@@ -24,9 +24,11 @@ const changes = [
 ];
 const set: readonly PlatformApiContextName[] = [
   "payments",
+  "identity",
   "settlement",
   "commercial-terms",
   "marketplace",
+  "public-presence",
   "discovery",
   "pricing",
   "ordering",
