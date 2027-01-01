@@ -14,7 +14,7 @@ type Row = Readonly<Record<string, unknown>>;
 const operator: CallerName = "platform admin";
 const { align, stored, dies, leaves, gaps } = writesIn("settlement");
 const recorded = "settlement.support-hold-operator-release.recorded";
-const seller = id("acc", 210);
+export const seller = id("acc", 210);
 const crowdedSeller = id("acc", 211);
 const done = "The buyer confirmed the purchase.";
 
@@ -28,7 +28,7 @@ async function everywhere({ databases }: Bench, sql: string, values: readonly un
 async function written({ databases }: Bench, table: string, row: Row) {
   for (const side of sides) await insert(databases.on(side, "settlement"), table, row);
 }
-const hold = (bench: Bench, n: number, own: Row = {}) =>
+export const hold = (bench: Bench, n: number, own: Row = {}) =>
   written(bench, "settlement_support_holds", {
     support_request_id: id("sup", n),
     hold_id: id("hold", n),
@@ -50,7 +50,7 @@ const [warned, lost, disputed, reviewed, wonReview, open, closed, over, refunded
   2_100, 2_101, 2_102, 2_103, 2_104, 2_105, 2_106, 2_107, 2_108, 2_109, 2_110, 2_111, 2_112,
 ] as const;
 
-async function seeded(bench: Bench) {
+export async function seeded(bench: Bench) {
   await hold(bench, warned, { ...warning, opened_at: ago(9 * day) });
   await hold(bench, lost, { flow_type: "stripe-chargeback", status: "lost", resolution_type: null });
   await hold(bench, disputed, { flow_type: "stripe-chargeback", status: "opened", resolution_type: null });

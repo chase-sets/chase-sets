@@ -51,7 +51,7 @@ export function withBulkReviewRetryPause<TJobPayload, TJobProgress, TJobResult, 
   };
 }
 
-/** The open jobs with a unit to claim, oldest first. A claim looks at the same 32 units of each, so it is as cheap. */
+/** The open jobs with a unit to claim, oldest first. A claim may look at the same 32 units of each. */
 async function claimableJobs(
   db: PgQueryable,
   jobKinds: readonly string[] | null,
@@ -70,7 +70,7 @@ async function claimableJobs(
          FROM catalog_source_observation_bulk_review_work_units AS open_unit
          WHERE open_unit.job_id = job.job_id
            AND open_unit.state IN ('queued', 'running')
-           AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+           AND CASE open_unit.state WHEN 'queued' THEN true ELSE open_unit.claimed_until <= now() END
          ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
          LIMIT 32
        ) AS unit

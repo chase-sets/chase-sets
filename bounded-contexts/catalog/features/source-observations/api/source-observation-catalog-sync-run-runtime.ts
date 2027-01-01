@@ -120,11 +120,17 @@ function catalogSyncUnitNeedsCreditLimit(
   return !fastForwardJobId && catalogSyncProviderConsumesCredits(unit.providerKey);
 }
 
+function isSetScopeKind(kind: string): boolean {
+  return kind === "set" || kind === "expansion";
+}
+
 async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
   const record = await getCatalogScopeRecord(db, scope.reference.scopeRecordId, lock);
   return (
     record?.lifecycle_status === "active" &&
-    record.scope_kind === scope.reference.kind &&
+    // An admin page names a set as an expansion, so the two are one kind here.
+    (record.scope_kind === scope.reference.kind ||
+      (isSetScopeKind(record.scope_kind) && isSetScopeKind(scope.reference.kind))) &&
     normalizeCatalogScopeProductDomain(record.product_domain) ===
       normalizeCatalogScopeProductDomain(scope.productDomain)
   );
@@ -197,6 +203,7 @@ export function createCatalogScopeSyncStateRuntime({
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }): Promise<CatalogSyncProviderParticipationPreview> {
     void input.context;
@@ -205,8 +212,7 @@ export function createCatalogScopeSyncStateRuntime({
     // Provider Scope Mappings. The scope-sync batch planner has already loaded
     // them and passes them through; the interactive path resolves them here.
     const mappings = input.acceptedScopeMappings ?? (await resolveAcceptedScopeMappingsForScope(input.scope));
-    const isSet = input.scope.reference.kind === "set" || input.scope.reference.kind === "expansion";
-    const acceptedScopeMappings = isSet
+    const acceptedScopeMappings = isSetScopeKind(input.scope.reference.kind)
       ? await Promise.all(
           mappings.map(async (mapping) =>
             mapping.scopeRecordId === input.scope.reference.scopeRecordId &&
@@ -223,6 +229,7 @@ export function createCatalogScopeSyncStateRuntime({
       providerAdapterRegistry,
       rolloutControlPolicy,
       includeOperationalGates: input.includeOperationalGates,
+      offerExtensionCards: input.offerExtensionCards,
     });
   }
 

@@ -73,10 +73,15 @@ export const say = (method: string, params: unknown, headers: Headers = {}): Ask
 export const call = (name: string, given?: unknown, headers: Headers = {}) =>
   say("tools/call", { name, ...(given === undefined ? {} : { arguments: given }) }, headers);
 export const read = (uri: string, headers: Headers = {}) => say("resources/read", { uri }, headers);
+/** From an address of its own, since the place of a call outlives a host that dies by a while. */
+export const from = (ask: Ask, n: number): Ask => ({
+  ...ask,
+  headers: { ...ask.headers, "x-forwarded-for": `198.51.${100 + (n >> 8)}.${n & 255}` },
+});
 const relay = { relayed: true };
 
 /** What an answer says a second time as text is read too, since the order of its keys is as open as elsewhere. */
-export function told({ text }: Answer) {
+export function told({ text }: Pick<Answer, "text">) {
   if (!text.startsWith("{")) return readable(text);
   const { result, ...rest } = JSON.parse(text) as Told;
   const opened = (list: readonly Readonly<{ text: string }>[] | undefined) =>
