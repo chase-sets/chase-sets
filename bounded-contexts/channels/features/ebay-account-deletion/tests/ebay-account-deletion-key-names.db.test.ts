@@ -41,16 +41,19 @@ describe("ebay-account-deletion-key-names", () => {
     });
     await updated.promise;
     const keeping = names.keep("key-9");
-    await expect
-      .poll(async () => {
-        const { rows } = await db().query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
-        );
-        return rows.length;
-      })
-      .toBe(1);
-    release.resolve();
-    await Promise.all([other, keeping]);
+    try {
+      await expect
+        .poll(async () => {
+          const { rows } = await db().query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+          );
+          return rows.length;
+        })
+        .toBe(1);
+    } finally {
+      release.resolve();
+      await Promise.all([other, keeping]);
+    }
     const kept = await names.read();
     expect(kept.slice(0, 2).sort()).toEqual(["key-1", "key-9"]);
     expect(kept).toHaveLength(8);
