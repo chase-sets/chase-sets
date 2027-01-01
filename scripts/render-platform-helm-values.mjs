@@ -826,11 +826,17 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
-// Those production's host answers. Every write a context has or gains stays with the TypeScript API. Taking
-// one out of both hands it back.
+// Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
+// GETs are native although they store something: both exports, an export's download and the private text of an
+// answer in Customer Feedback, and the cards that wait for a form in Inventory, which keep what the reader saw.
+// Taking a context out of both lists hands it back.
 export const nativeApiProductionContexts = {
   checkout: nativeApiContexts.checkout,
   collections: nativeApiContexts.collections,
+  "commercial-terms": nativeApiContexts["commercial-terms"],
+  "customer-feedback": nativeApiContexts["customer-feedback"],
+  identity: nativeApiContexts.identity,
+  inventory: nativeApiContexts.inventory,
   notifications: nativeApiContexts.notifications,
   ordering: nativeApiContexts.ordering,
   payments: nativeApiContexts.payments,
@@ -840,6 +846,10 @@ export const nativeApiProductionContexts = {
 export const nativeApiProductionExcept = [
   "checkout:writes",
   "collections:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
+  "identity:writes",
+  "inventory:writes",
   "notifications:writes",
   "ordering:writes",
   "payments:writes",
@@ -926,7 +936,12 @@ const nativeApiContextSettings = {
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: [
+    "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "STRIPE_PUBLISHABLE_KEY",
+    ...listingPhotoSettings,
+  ],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1405,6 +1420,18 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
+// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
+// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+const nativeStagingBootstrap = {
+  ...nativeSchemaLookBootstrap,
+  envOverrides: {
+    CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
+    ...nativeSchemaLookBootstrap.envOverrides,
+    CHASE_SETS_NATIVE_SEED: "true",
+  },
+};
+
 export function buildPlatformHelmStagingValues(options = {}) {
   const stagingApiValues = buildPlatformHelmValues({
     repoRoot: options.repoRoot,
@@ -1429,7 +1456,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
       },
-      "platform-bootstrap": nativeSchemaLookBootstrap,
+      "platform-bootstrap": nativeStagingBootstrap,
     },
   };
 }

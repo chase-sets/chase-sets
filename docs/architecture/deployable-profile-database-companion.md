@@ -28,8 +28,8 @@ Production may pre-provision the full canonical context database set while stayi
 
 - Projection/read-model drift: rebuild or replay from canonical source events.
 - Managed Postgres cluster/database incident: use DigitalOcean PITR/backups into a new cluster.
-- Reviewed data-destructive production release or live-money/provider evidence that cannot be replayed safely: create a pre-release restore-point fork and record the fork in release health.
-- Runtime profile, route exposure, worker runner, or connection-budget-only changes: do not create a restore fork by habit; rely on retained context databases plus PITR/backups.
+- Schema work that can change stored rows (a drop, truncate, column change, rename, data step, or an `UPDATE` or `DELETE` in a migration or in the code that stores events) and code that deletes or rewrites events: create a pre-release restore-point fork and record the fork in release health. `scripts/production-recovery-mode.mjs` decides this from the statements a release adds or changes; the [DOKS operations runbook](../runbooks/doks-platform-operations.md) has the full rule and its limits.
+- Every other change, including money code, code that reads or appends events, runtime profile, route exposure, worker runner and connection-budget changes: do not create a restore fork by habit; rely on retained context databases plus PITR/backups. PITR reaches any second inside the restoration window; a ready fork only saves the minutes it takes to bring one online.
 
 ## Evidence Checklist
 

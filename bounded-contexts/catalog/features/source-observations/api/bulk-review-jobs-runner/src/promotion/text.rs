@@ -110,7 +110,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0x6233_1319_40d3_7bea
+            0x3369_2a40_7b0d_6cd3
         ),
         whole!(
             "promotion/",
@@ -149,11 +149,11 @@ fn the_files_are_the_incumbent_text() {
             0x570f_f15f_e7a4_6c8f
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0xab0b_5af5_d606_4f17),
+        whole!("providers/", "picture-hosts.ts", 0x2087_a2de_fc5c_9ebe),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x44c5_6533_401a_3ec2
+            0x9dc4_4703_d3da_d877
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -464,13 +464,19 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x0641_500c_5d59_e8ba,
+            0x1c11_a755_ca95_64eb,
+        ),
+        (
+            TCGDEX,
+            "async function fetchPokemonTcgDataPicture(",
+            "\n}\n",
+            0x3078_ecec_66dd_75b1,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0xfd09_745d_c5f6_5845,
+            0x76cb_cc03_b9de_d9da,
         ),
         (
             REGISTRY,

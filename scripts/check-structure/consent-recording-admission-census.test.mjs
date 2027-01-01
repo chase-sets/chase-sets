@@ -39,9 +39,9 @@ const consentRuntimePath = "bounded-contexts/identity/features/consents/api/runt
 
 const expectedConstructions = [
   "bounded-contexts/identity/api.ts :: planPersonalIdentityRegistration",
-  `${consentRuntimePath} :: createConsentRuntime > recordTermsConsent`,
+  `${consentRuntimePath} :: createConsentRuntime > recordConsentAgreement`,
 ];
-const authorizationOnlyConstructions = [`${consentRuntimePath} :: assertTermsConsentAuthorization`];
+const authorizationOnlyConstructions = [`${consentRuntimePath} :: assertAgreementAuthorization`];
 const expectedHandlerCalls = [`${withdrawRoutePath} :: consentRoutes`];
 const removedConstructions = [
   `${adminQaPath} :: provisionAdminQaActorFixture`,
@@ -544,7 +544,7 @@ const inert = censusConsentRecordingAdmissions(inertOverlay);
 const decidedAuthorizationOnly = censusConsentRecordingAdmissions(decidedAuthorizationOnlyOverlay);
 
 describe("Consent recording admission census", () => {
-  it("leaves exactly runtime Terms and registration append constructions, one authorization-only construction, and withdrawal handler calls", () => {
+  it("leaves exactly agreement and registration append constructions, one authorization-only construction, and withdrawal handler calls", () => {
     process.stdout.write(
       `consent-recording-admission-census=${JSON.stringify({
         surface: live.surface,

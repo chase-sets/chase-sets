@@ -8,6 +8,7 @@ import {
   createChannelsEbayListingLabelRunners,
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
+  createChannelsEbayCardOriginRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
@@ -202,6 +203,9 @@ import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runt
 import { ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/retention-policy";
 import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-model/store";
 import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
+import { createEbayCardOrigins } from "./features/ebay-card-origins/api/runtime";
+import { ebayCardOriginRetention } from "./features/ebay-card-origins/read-model/retention-policy";
+import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/store";
 import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
 import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/store";
 import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-listing-photos/api/runtime";
@@ -403,6 +407,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingLabelMigrations,
     ...ebayListingStockMigrations,
     ...ebayListingPhotoMigrations,
+    ...ebayCardOriginMigrations,
     ...ebayListingLookMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
@@ -438,6 +443,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingLabelRetention,
     ...ebayListingStockRetention,
     ...ebayListingPhotoRetention,
+    ...ebayCardOriginRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],
@@ -732,6 +738,11 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         requestPhotos: ebayListingPhotos.enabled ? requestPhotosWithCards : null,
       }),
       ebayListingPhotos,
+      ebayCardOrigins: createEbayCardOrigins({
+        db: pool,
+        marketplaceClamp: ports.marketplaceChannelInboundClamp ?? { kind: "not-mounted" },
+        context: accountScopedWorkerContext,
+      }),
       ebayOutsideChanges,
       channelListingRecheck,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
@@ -936,6 +947,7 @@ export const module = {
     createChannelsEbayListingLabelRunners,
     createChannelsEbayListingStockRunners,
     createChannelsEbayListingPhotoRunners,
+    createChannelsEbayCardOriginRunners,
     createChannelsEbayListingComparisonRunners,
     createChannelsListingRecheckRunners,
     createChannelsOutboundRunners,

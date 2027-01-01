@@ -10,12 +10,12 @@ use chase_sets_policy_documents::{
     SOURCE, Stop, body::NO_TEXT, governed::Governed, instant::instant,
 };
 use chase_sets_projection_runner::time::{self, Parsed};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub const POLICY: &str = "public-presence.beta-waves";
 
 /// The waves as an operator sets them at the policy console.
-pub static GOVERNED: &[Governed] = &[Governed {
+pub const GOVERNED: Governed = Governed {
     key: POLICY,
     source: SOURCE,
     decode: |value| {
@@ -24,7 +24,7 @@ pub static GOVERNED: &[Governed] = &[Governed {
             Refusal::Thrown => Stop::refused(NO_TEXT),
         })
     },
-}];
+};
 
 const IN_FORCE: &str = "\
 SELECT document_id, value FROM platform_policy_documents \
@@ -240,11 +240,19 @@ fn read(value: &Value, is_set: bool) -> Result<Policy, Refusal> {
     })
 }
 
+/// The document of a policy that is in force at a moment: its `document_id` and `value`.
+pub async fn document(
+    db: &Pool,
+    policy: &str,
+    now: &str,
+) -> Result<Option<Map<String, Value>>, Failed> {
+    let binds = [Bind::Text(policy), Bind::Text(now)];
+    Ok(rows::all(db, IN_FORCE, &binds).await?.into_iter().next())
+}
+
 /// The policy that holds at a moment, or why the document in force is none.
 pub async fn in_force(db: &Pool, now: &str) -> Result<Result<Policy, Refusal>, Failed> {
-    let binds = [Bind::Text(POLICY), Bind::Text(now)];
-    let documents = rows::all(db, IN_FORCE, &binds).await?;
-    let Some(document) = documents.first() else {
+    let Some(document) = document(db, POLICY, now).await? else {
         return Ok(Ok(at_launch()));
     };
     let policy = decode(document.get("value").ok_or_else(rows::unread)?);

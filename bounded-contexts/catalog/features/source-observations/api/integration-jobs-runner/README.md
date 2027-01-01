@@ -90,8 +90,10 @@ requires setCode."
 YGOPRODeck is asked for the cards of a set by the set's name. Where the job gives only a code, the name is
 looked up in the list of all sets. Each rarity of a card's number in the set is a record of its own. A row
 whose rarity is only a note about the print counts where no other row has the number. Prices are left out.
-A card has a picture only if all pictures YGOPRODeck lists for it are the same. The other unit records the
-set itself, as it is on the list.
+A card has its picture if all pictures YGOPRODeck lists for it are the same. YGOPRODeck does not say which
+print of a card with several artworks shows which, so such a print has the scan that YGOJSON names for its
+card's name, code and rarity, or none. Those scans are in `src/ygoprodeck/ygojson-pictures.json`, a copy of the
+incumbent's list that a test holds equal to it. The other unit records the set itself, as it is on the list.
 
 YGOJSON is asked for a set or a sealed product by its id. A set's name alone is refused, because YGOJSON
 has no file under it.
@@ -185,9 +187,18 @@ Cards of six gallery sets, such as `swsh12.5gg`, of `sm3.5` and `sm7.5`, of the 
 of six Japanese sets, such as `S8b`, may name no picture. TCGdex keeps those of a gallery under the main set it
 was packed with, those of `sm3.5` and `sm7.5` in `sm35` and `sm75`, and the others in the set's own folder, so that address is recorded. A promotion finds out whether there is a picture.
 
+Before that, an English card without a picture is looked up in
+[`src/tcgdex/pokemon-tcg-data-pictures.json`](src/tcgdex/pokemon-tcg-data-pictures.json) by set, number and exact
+name. If it is there, the address of the file at pokemon-tcg-data is recorded, as it is. A test holds the list to
+that of the TypeScript.
+
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
+
+A card that details an ordinary print with one 1st Edition stamp was also printed in the 1st Edition,
+whatever its mark says: TCGdex leaves that mark out for most Japanese sets that have one. The stamp counts
+as `1st-edition` or `1st edition` in any letter case. One that says more, such as `1st-edition-error`, is another.
 
 Japanese cards of sixteen sets that TCGdex has no rarity for, or says `None` of, get the printed one
 that is listed by number in `src/tcgdex/variants.rs`. A rarity TCGdex states stands.

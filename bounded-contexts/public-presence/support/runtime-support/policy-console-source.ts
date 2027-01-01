@@ -4,6 +4,7 @@ import {
   type PolicyConsoleCrossContextSource,
   type PolicyConsoleWritePort,
 } from "@chase-sets/platform-policy/runtime";
+import { waitlistEmailPolicy } from "../../features/waitlist/domain/email-policy";
 import { betaWavePolicy } from "../../features/waitlist/domain/wave-policy";
 
 export function createPublicPresencePolicyConsoleSource(
@@ -14,7 +15,7 @@ export function createPublicPresencePolicyConsoleSource(
   return {
     contextName: "public-presence",
     db,
-    definitions: [betaWavePolicy],
+    definitions: [betaWavePolicy, waitlistEmailPolicy],
     write: lazyPolicyConsoleWritePort(getPolicies),
   };
 }

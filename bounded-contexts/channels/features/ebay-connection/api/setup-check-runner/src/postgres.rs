@@ -125,6 +125,13 @@ pub(crate) const SELECTION: &str =
 /// What the last check that got a full answer found wrong with a choice.
 pub(crate) const PROBLEMS: &str = "SELECT eligibility FROM channels_ebay_setup_cycles
       WHERE connection_id=$1 AND account_id=$2 AND setup_generation=$3 AND NOT retired AND eligibility IS NOT NULL";
+/// Makes the check of a choice due now, but never sooner than a minute after the last. One that runs may
+/// have read eBay before, so a due time at the end of its claim asks for another after it.
+pub(crate) const AGAIN: &str = "UPDATE channels_ebay_setup_cycles
+      SET due_at=COALESCE(lease_until,
+        LEAST(due_at,GREATEST($4::text::timestamptz,(eligibility->>'observedAt')::timestamptz+interval '1 minute')))
+      WHERE connection_id=$1 AND account_id=$2 AND setup_generation=$3 AND NOT retired AND due_at IS NOT NULL
+        AND eligibility IS NOT NULL RETURNING connection_id";
 pub(crate) const SETTLE: &str = "UPDATE channels_ebay_setup_cycles SET attempt=$6,schedule_generation=$7,
           due_at=CASE WHEN due_at=lease_until THEN LEAST($8::text::timestamptz,$10::text::timestamptz) ELSE $8::text::timestamptz END,
           lease_id=NULL,lease_until=NULL,eligibility=$9::text::jsonb
@@ -353,10 +360,34 @@ pub async fn selection(
     account: &str,
     connection: &str,
 ) -> Result<Option<Selection>, Error> {
-    let rows = handler.rows(SELECTION, &[&connection, &account]).await?;
-    let selection = rows.first().map(|row| row.try_get::<_, Value>(0));
-    let selection = selection.transpose().map_err(|_| Error::State)?;
+    let selection = stored(handler, account, connection).await?;
     Ok(selection.and_then(|selection| Selection::read(&selection)))
+}
+
+/// The same as it is stored, for who has to tell none from one that cannot be read.
+pub async fn stored(
+    handler: &Handler<'_>,
+    account: &str,
+    connection: &str,
+) -> Result<Option<Value>, Error> {
+    let rows = handler.rows(SELECTION, &[&connection, &account]).await?;
+    let selection = rows.first().map(|row| row.try_get(0));
+    selection.transpose().map_err(|_| Error::State)
+}
+
+/// Has this choice of the seller's checked once more, because eBay no longer shows a problem that was
+/// recorded (`checkSetupAgain`). Whether a check is on its way.
+pub async fn check_again(
+    handler: &Handler<'_>,
+    account: &str,
+    connection: &str,
+    generation: i64,
+    at: &str,
+) -> Result<bool, Error> {
+    let asked = handler
+        .rows(AGAIN, &[&connection, &account, &generation, &at])
+        .await?;
+    Ok(asked.len() == 1)
 }
 
 /// What the last check that eBay answered in full found wrong with this choice of the

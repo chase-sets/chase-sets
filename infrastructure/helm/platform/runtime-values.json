@@ -1193,6 +1193,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_PUBLIC_ORIGIN",
+          "value": ""
+        },
+        {
           "name": "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON",
           "value": ""
         },
@@ -1902,7 +1906,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {

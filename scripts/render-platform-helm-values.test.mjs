@@ -37,7 +37,7 @@ import {
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
 import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
-import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { isNativeJobName, loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -1153,6 +1153,19 @@ describe("render platform Helm values", () => {
   it.each([
     ["staging", buildPlatformHelmStagingValues],
     ["production", buildPlatformHelmProductionValues],
+  ])("lets the %s worker's native host send the metrics that alerts read of its listed jobs", (_environment, build) => {
+    const { env } = build().components["platform-worker"];
+    const value = (name) => env.find((entry) => entry.name === name)?.value;
+    const jobs = value("WORKER_NATIVE_JOBS").split(",");
+    // Once native, nobody else counts what these do, and an alert on what fails would stay silent.
+    const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
+    expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
+    if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
   ])("binds every context the %s worker's listed native groups and jobs read or write", (_environment, build) => {
     const { env } = build().components["platform-worker"];
     const value = (name) => env.find((entry) => entry.name === name)?.value;
@@ -1905,8 +1918,8 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 136,
-      "platform-bootstrap": 61,
-      "platform-worker": 133,
+      "platform-bootstrap": 63,
+      "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
@@ -2129,6 +2142,11 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
+    // Staging's applies the schemas first and looks at the seeds after, which production's does once staging has shown it.
+    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
+    expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {

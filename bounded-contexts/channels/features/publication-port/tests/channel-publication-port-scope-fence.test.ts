@@ -17,6 +17,7 @@ describe("channel-publication-port-scope-fence", () => {
       "ebay-listing-labels",
       "ebay-listing-stock",
       "ebay-listing-photos",
+      "ebay-card-origins",
       "ebay-account-deletion",
       "connector-feed",
       "connections",

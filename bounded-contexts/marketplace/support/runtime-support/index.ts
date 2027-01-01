@@ -74,12 +74,22 @@ export type InventoryCurrentItemAuthority = Readonly<{
   }> | null>;
 }>;
 
+/**
+ * Channels' answer for an item that was added from a seller's listing elsewhere. It may not go on sale here while that
+ * listing can still sell it, or sold it, without a sale being counted here.
+ */
+export type OutsideListingAuthority = Readonly<{
+  mayGoOnSale(input: Readonly<{ accountId: string; inventoryItemId: string }>): Promise<boolean>;
+}>;
+
 export type MarketplaceRuntimeDeps = Readonly<{
   listingTargetAuthority?: ListingTargetAuthority;
   /** Absent keeps Listing creation from an Inventory snapshot closed. */
   inventoryItemGradedCardAuthority?: InventoryItemGradedCardAuthority;
   /** Absent keeps Listing creation from an Inventory snapshot through `POST /listings` closed. */
   inventoryCurrentItemAuthority?: InventoryCurrentItemAuthority;
+  /** Absent where Channels is not mounted: nothing was added from a listing elsewhere. */
+  outsideListingAuthority?: OutsideListingAuthority;
   eventStore: EventStore;
   checkpointStore: ProjectionCheckpointStore;
   db: PgQueryable;

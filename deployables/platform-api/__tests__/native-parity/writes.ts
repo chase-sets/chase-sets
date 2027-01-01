@@ -68,13 +68,14 @@ export function writesIn(context: PlatformApiContextName) {
   }
 
   /** The caller leaves while the change is stored, which stores this many events all the same. */
-  async function leaves(bench: Bench, write: Caught, ask: Ask, events: number, done = 200) {
+  async function leaves(bench: Bench, write: Caught, asked: AskOf, events: number, done = 200) {
     const { compare, databases } = bench;
     const native = databases.on("native", context);
+    const ask = (side: Side) => (typeof asked === "function" ? asked(side) : asked);
     const before = await stored(bench);
     const undo = await trap(native, false, write);
     await holding(native, async (caught) => {
-      const { method = "POST", path, headers, body } = ask;
+      const { method = "POST", path, headers, body } = ask("native");
       const sent = Buffer.isBuffer(body) ? body : body === undefined ? "" : JSON.stringify(body);
       const left = httpRequest({
         host: "127.0.0.1",
@@ -98,7 +99,7 @@ export function writesIn(context: PlatformApiContextName) {
     });
     await until("the change of a caller who left", async () => (await stored(bench)) === before + events);
     await undo();
-    await compare.alone("the same change on the other side", "typescript", ask, "front", done);
+    await compare.alone("the same change on the other side", "typescript", ask("typescript"), "front", done);
   }
 
   /** All of it at once, half at either host. The first of the statuses is that of one who did something. */
