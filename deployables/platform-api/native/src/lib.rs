@@ -16,6 +16,7 @@ mod observe;
 pub mod ownership;
 mod realtime;
 pub mod relay;
+pub mod schema_look;
 pub mod streams;
 pub mod wakes;
 

@@ -8,7 +8,7 @@ type Row = Readonly<Record<string, unknown>>;
 
 const admin = "platform admin";
 const all = "/scope-sync-batches";
-const [batches, units] = ["catalog_scope_sync_batches", "catalog_scope_sync_batch_units"] as const;
+export const [batches, units] = ["catalog_scope_sync_batches", "catalog_scope_sync_batch_units"] as const;
 
 const budget = { providerFailureThreshold: 2, maxProviderUnits: 9, note: words };
 const batch = (name: string, n: number, status: string, more: Row = {}): Row => ({
@@ -77,7 +77,7 @@ const paying = (name: string, n: number, minute: number, said: Row = {}): readon
   }),
 ];
 /** The imports of the sets that are under way, and the syncs that asked for them. */
-const imports: readonly Row[] = [
+export const imports: readonly Row[] = [
   job("b_waits", 1, waits),
   job("b_live", 2, live),
   job("b_done", 3, { ...done, result: whole }),
@@ -103,7 +103,7 @@ const imports: readonly Row[] = [
   ...paying("stopped_one", 56, 38, { batchId: "job_batch_p_stopped_one" }),
 ];
 
-const stored: readonly Row[] = [
+export const stored: readonly Row[] = [
   batch("open", 1, "running"),
   batch("empty", 2, "queued", { fast_no_op: true }),
   batch("done", 3, "completed", { completed_at: after(4) }),
@@ -138,7 +138,7 @@ const stored: readonly Row[] = [
   batch("p_after_stopped", 55, "cancelled", { completed_at: after(60) }),
   batch("p_stopped_one", 26, "running"),
 ];
-const sets: readonly Row[] = [
+export const sets: readonly Row[] = [
   set("open", 3, "queued"),
   set("open", 1, "running", { ...claimed, sync_run_id: named("b_sync") }),
   set("open", 2, "running", { sync_run_id: named("b_sync_odd"), provider_keys: "{tcgdex,scrydex}" }),

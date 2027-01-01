@@ -641,14 +641,21 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
 
   it("reads a seller's photos only so often in a day", async () => {
     const s = await shop(1);
-    for (let read = 0; read < photoReadsPerDay; read++) {
-      await s.bring(1);
-      await s.run();
-    }
+    // Each read is one call, so there are four times as many as the day's number.
+    const reads = photoReadsPerDay * 4;
+    await s.db.query(
+      `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+       SELECT gen_random_uuid(),'photos:'||binding_id,'review',1,1 FROM channels_ebay_seller_bindings,
+         generate_series(1,$1::integer) WHERE current_connection_id=$2`,
+      [reads - 1, s.target.connectionId],
+    );
+    await s.bring(1);
+    await s.run();
+    expect(await s.card(1)).not.toMatchObject({ status: "failed" });
     await s.bring(1);
     await s.run();
     expect(await s.card(1)).toMatchObject({ status: "failed", reason: "seller-daily" });
-    expect(s.asked).toHaveLength(photoReadsPerDay);
+    expect(s.asked).toHaveLength(1);
   });
 
   it("refuses a card that is not from the seller's own listings, and another account", async () => {

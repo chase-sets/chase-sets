@@ -1129,7 +1129,7 @@ export function createSubscriptionRunner(
         status.outstandingEventCount = calculateOutstandingEventCount(checkpoint, status.sourceHeadGlobalPosition);
         applyLagMetrics(status);
 
-        const storedEvents = await sourceEventStore.readAll({
+        const { events: storedEvents, cut } = await sourceEventStore.readAllPage({
           afterGlobalPosition: checkpoint,
           eventTypes: subscriptionEventTypes,
           streamPrefixes: subscription.streamPrefixes,
@@ -1558,8 +1558,9 @@ export function createSubscriptionRunner(
         }
         // A cascade still in progress leaves an unapplied event at
         // `lastGlobalPosition + 1`; the idle tail fast-forward must not skip it.
-        if (storedEvents.length < batchSize && !progress.cascadeInProgress) {
-          // Only the head captured before readAll certifies an irrelevant tail.
+        // Neither must it skip the events that a page cut at its byte limit left out.
+        if (storedEvents.length < batchSize && !cut && !progress.cascadeInProgress) {
+          // Only the head captured before the page was read certifies an irrelevant tail.
           // A concurrent refresh can observe applicable events outside this pass.
           const consumedSourceHeadGlobalPosition = isGlobalPositionGreater(lastGlobalPosition, sourceHeadGlobalPosition)
             ? lastGlobalPosition

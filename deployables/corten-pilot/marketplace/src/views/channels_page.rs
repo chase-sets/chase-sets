@@ -49,6 +49,7 @@ use crate::{
         SetupScreen, SetupState,
     },
     ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
+    ebay_matches::MOST_MOVED,
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
     ebay_photos::{self, PhotoFields},
     ebay_stock::{self, StockFields},
@@ -1549,6 +1550,7 @@ pub fn EbayMatchesPage<'a>(
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
+    unmoved: Option<&'a crate::ebay_matches::Unmoved>,
     adding: crate::ebay_matches::Adding<'a>,
     // The seller can give listings a custom label from here.
     labels: bool,
@@ -1565,7 +1567,9 @@ pub fn EbayMatchesPage<'a>(
             if let Some(number) = adding.added {
                 <p class={Callout::SUCCESS} role="status">{p.ebay_slab_added(number)}</p>
             }
-            if let Some(words) = screen
+            if let Some(unmoved) = unmoved {
+                <p class={Callout::WARNING} role="alert">{&unmoved.words}</p>
+            } else if let Some(words) = screen
                 .and_then(|m| m.deferred.as_deref().zip(m.deferred_at.as_deref()))
                 .map(|(reason, at)| deferred_words(t, clock, reason, Some(at)))
                 .or_else(|| screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, clock, reason, None))) {
@@ -1717,7 +1721,17 @@ pub fn EbayMatchesPage<'a>(
                     }
                 </div>
                 if let Some(legacy) = &screen.legacy {
-                    <EbayLegacyPanel t={t} p={p} id={id} screen={screen} legacy={legacy} adding={adding} labels={labels} />
+                    <EbayLegacyPanel
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        id={id}
+                        screen={screen}
+                        legacy={legacy}
+                        unmoved={unmoved}
+                        adding={adding}
+                        labels={labels}
+                    />
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
                 if !screen.held && !screen.needs_access {
@@ -3159,15 +3173,18 @@ fn deferred_words(t: ChannelsMsg, clock: Clock, reason: &str, deferred_at: Optio
 fn EbayLegacyPanel<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    clock: Clock,
     id: &'a str,
     screen: &'a crate::ebay_matches::Matches,
     legacy: &'a crate::ebay_matches::Legacy,
+    unmoved: Option<&'a crate::ebay_matches::Unmoved>,
     adding: crate::ebay_matches::Adding<'a>,
     labels: bool,
 ) -> impl Render {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
     let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
+    let preselected = |index: usize, key: &String| unmoved.map_or(index < MOST_MOVED, |unmoved| unmoved.chosen.contains(key));
     html! {
         <section class={Section}>
             <h2 class={PartTitle {}}>{t.ebay_matches_legacy_title()}</h2>
@@ -3214,22 +3231,29 @@ fn EbayLegacyPanel<'a>(
                             }
                         </div>
                     }
+                } else if let Some(refused) = screen.move_refused.as_ref().filter(|_| !screen.needs_access) {
+                    // A move just refused for this says so above.
+                    if screen.deferred.is_none() || unmoved.is_none() {
+                        <p class={Callout::INFO} role="status">
+                            {crate::ebay_matches::wait_words(t, p, clock, &refused.reason, refused.at.as_deref())}
+                        </p>
+                    }
                 } else if legacy.adoptable > 0 && !screen.needs_access {
                     <form class={Section} method="post" action={&model} data-patch>
                         <h3 class={SubTitle {}}>{t.ebay_matches_legacy_move_title()}</h3>
                         <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
+                        if legacy.adoptable > MOST_MOVED { <p class={Strong}>{t.ebay_matches_legacy_move_limit()}</p> }
                         <input type="hidden" name={f.intent} value="adopt">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
                         for (index, (row, key)) in legacy.rows.iter().filter_map(|r| r.adopt_key.as_ref().map(|k| (r, k))).enumerate() {
                             <label class={(Card, Check)}>
-                                <input type="checkbox" name={f.choices} value={key} checked={index < 25}>
+                                <input type="checkbox" name={f.choices} value={key} checked={preselected(index, key)}>
                                 <span>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
                                 </span>
                             </label>
                         }
-                        if legacy.adoptable > 25 { <p class={Muted}>{t.ebay_matches_legacy_move_limit()}</p> }
                         <label class={Check}>
                             <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
                             <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>

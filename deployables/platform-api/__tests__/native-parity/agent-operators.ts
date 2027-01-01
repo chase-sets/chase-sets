@@ -34,7 +34,7 @@ export async function throughMemberships(
     agents[name] = { authorization: `Bearer ${secret}` };
     for (const side of sides)
       await insert(databases.on(side, "identity"), "identity_linked_platform_authorizations", {
-        authorization_id: id("upa", 50 + index),
+        authorization_id: id("upa", 950 + index),
         platform_profile_url: "https://agent.example.test/profile",
         client_id: "parity-operator",
         user_id: id("usr", 9),

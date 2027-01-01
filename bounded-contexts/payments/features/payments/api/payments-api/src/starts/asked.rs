@@ -15,8 +15,6 @@ const NOT_CONFIRMED: (&str, &str) = (
     "Invalid new-card confirmation.",
 );
 
-const NO_REQUEST: &str = "Cannot read properties of null (reading 'orderIds')";
-
 /// Who asks, and from where.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Buyer {
@@ -135,9 +133,8 @@ fn named(ids: Vec<String>) -> Result<Vec<String>, Halt> {
 impl Asked {
     /// `is_checkout` for a payment that names what it is started for and can be made with a new card.
     pub fn of(body: &Value, is_guest: bool, is_checkout: bool) -> Result<Self, Halt> {
-        // Only `POST /checkout/recover` still gets here with one, where it is a request that says nothing.
         if body.is_null() {
-            return Err(refused(NO_REQUEST));
+            return Err(Halt::Failed("the request is null".into()));
         }
         let mut ids = Vec::new();
         for id in body["orderIds"].as_array().into_iter().flatten() {

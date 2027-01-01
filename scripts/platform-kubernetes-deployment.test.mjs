@@ -46,6 +46,7 @@ import {
   reconcileManagedPostgresCaOnKubernetes,
   rollbackPlatformOnKubernetes,
   runScenarioSeedOnKubernetes as runScenarioSeedOnKubernetesUnderTest,
+  tellNativeSchemaLook,
   sanitizeCopiedSecretManifest,
   scenarioSeedMaxActiveDeadlineSeconds,
   selectFailedRollbackRecoveryTarget,
@@ -2258,6 +2259,52 @@ describe("platform Kubernetes deployment", () => {
     expect(scaledObjectTemplate).toContain('name: {{ include "chase-sets-platform.componentName"');
     expect(scaledObjectTemplate).toContain("minReplicaCount:");
     expect(scaledObjectTemplate).toContain("maxReplicaCount:");
+  });
+
+  it("repeats what the bootstrap's log says of the native schema look, and nothing else of it", async () => {
+    const mark = "[native-schema-look]";
+    const done = (moment) =>
+      `${mark} ${moment} done: 21 of 21 databases asked in 90 ms, 0 lack migrations, 0 problems.`;
+    const told = async (completion) => {
+      const [calls, lines] = [[], []];
+      await tellNativeSchemaLook({
+        release: "proof",
+        namespace: "staging",
+        spawn: completedSpawn(calls, [completion]),
+        say: (line) => lines.push(line),
+      });
+      expect(calls.map(({ command, args }) => [command, args])).toEqual([
+        [
+          "kubectl",
+          [
+            "logs",
+            "job/proof-chase-sets-platform-platform-bootstrap",
+            "--namespace",
+            "staging",
+            "--request-timeout=30s",
+          ],
+        ],
+      ]);
+      return lines;
+    };
+    const warning = "::warning title=Native schema look::";
+
+    expect(
+      await told({ stdout: `something else\n${done("before")}\nmore ${mark} before problem: x\n${done("after")}\n` }),
+    ).toEqual([done("before"), done("after")]);
+
+    const problem = `${mark} after problem: cards lacks 1: 100%.`;
+    expect(await told({ stdout: [done("before"), problem, done("after")].join("\n") })).toEqual([
+      done("before"),
+      problem,
+      done("after"),
+      `${warning}1 problems. The first: ${problem.replaceAll("%", "%25")}`,
+    ]);
+
+    const missing = `${warning}the log of proof-chase-sets-platform-platform-bootstrap has no finished look`;
+    expect(await told({ stdout: done("before") })).toEqual([done("before"), `${missing} after the bootstrap.`]);
+    expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
+    expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
   });
 
   it("deploys with Helm and waits for every runtime deployment", async () => {
@@ -7766,7 +7813,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
                 {
                   name: "platform-api-native",
                   requests: { cpu: "25m", memory: "32Mi" },
-                  limits: { cpu: "1", memory: "128Mi" },
+                  limits: { cpu: "1", memory: "160Mi" },
                 },
               ]
             : [],
