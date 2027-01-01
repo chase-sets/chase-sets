@@ -151,7 +151,7 @@ impl AgentCart {
             Stop::Refused(_, words) => Stopped::Told(words),
             Stop::Failed(failed) => Stopped::Failed(failed),
         })?;
-        let done = done(&result)?;
+        let done = done(&result.result)?;
         // A new line has its id from the cart, and what was changed is told by what was asked.
         let (line, status) = match call.tool.name {
             ADD => (&done["lineId"], done["status"].clone()),

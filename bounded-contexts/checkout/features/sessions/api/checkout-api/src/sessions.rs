@@ -10,9 +10,9 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Failed,
-    rows::{Bind, all, unread},
+    rows::{Bind, events, unread},
 };
-use chase_sets_event_store::{Pool, read_stream};
+use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 
@@ -55,7 +55,8 @@ pub(crate) const UNAVAILABLE: &str = "Resolve item availability before checkout 
 
 /// None for a session that is not the buyer's.
 pub async fn read(db: &Pool, buyer: &str, session: &str) -> Result<Option<Row>, Stop> {
-    let page = all(db, PAGE, &[Bind::Text(session), Bind::Text(buyer)]).await?;
+    // It holds the cart up to three times, and no read model is made of it.
+    let page = events(db, PAGE, &[Bind::Text(session), Bind::Text(buyer)]).await?;
     let page = page.into_iter().next().map(mapped).transpose()?;
     let is_settled = page
         .as_ref()
@@ -100,13 +101,10 @@ pub(crate) async fn last_quote(db: &Pool, buyer: &str, session: &str) -> Result<
 
 /// `loadSessionStateForBuyerOrNull`
 async fn state(db: &Pool, buyer: &str, session: &str) -> Result<Option<State>, Stop> {
-    let history = {
+    let (state, _) = {
         let mut db = db.session().await.map_err(Failed::from)?;
-        let stream = format!("{STREAM}{session}");
-        let history = read_stream(&mut db, &stream, usize::MAX).await;
-        history.map_err(Failed::from)?
+        State::read(&mut db, &format!("{STREAM}{session}")).await?
     };
-    let state = State::of(&history)?;
     if !state.is_of(session, buyer) {
         return Ok(None);
     }
@@ -248,7 +246,7 @@ fn stale(code: &'static str) -> Stop {
 
 /// `assertCurrentCartReadinessForUncommittedSession`: a cart that nobody has ordered is still the one
 /// its session began with. That of a cancelled session is judged as well.
-async fn judged_again(
+pub(crate) async fn judged_again(
     db: &Pool,
     buyer: &str,
     row: &Row,

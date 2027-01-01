@@ -1311,6 +1311,7 @@ describe("render platform Helm values", () => {
           name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           secret: true,
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          optional: true,
         },
       ],
     });
