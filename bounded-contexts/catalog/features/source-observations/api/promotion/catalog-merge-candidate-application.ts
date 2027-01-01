@@ -131,7 +131,11 @@ import {
   readPromotionTargetSourcePayload,
   type PromotionTargetDiscovery,
 } from "./promotion-target-discovery";
-import type { PromotionTargetAuthority, PromotionTargetSession } from "./promotion-target-exclusion";
+import type {
+  PromotionTargetAuthority,
+  PromotionTargetPlan,
+  PromotionTargetSession,
+} from "./promotion-target-exclusion";
 import {
   promotionTargetKeyIdentity,
   sourceObservationTargetId,
@@ -242,10 +246,14 @@ type ResolvedMember = ItemAuthor &
  *   replace a printed name nobody can read, or point it at its scope's Set, without replaying promotion.
  * - every promoting or later unit also fills a Japanese Pokemon card's missing rarity and gives it the English
  *   name its record settles, once. See `completeJapaneseCard`.
- * - planned, not applied: resume the bound plan under the original target.
+ * - planned, not applied: an earlier release stored the plan on its own; resume it under the original target.
  * - no item-producing member: skip as reference-only before any write.
- * - ready: preflight, approve at the checked version, then bind the plan.
- * - approved without a plan: this unit plans and becomes the initiator.
+ * - ready: preflight, then approve, bind the plan, write the Item and complete in one append.
+ * - approved without a plan: the same without the approval; this unit becomes the initiator.
+ *
+ * That one append keeps a candidate promotable. A stored plan names the exact Item history it was made for, so if
+ * another writer changed the Item before the plan was carried out, the plan could never complete and the candidate
+ * admits no second one. Now a changed stream stores nothing, and the next attempt plans on the Item as it is then.
  */
 export async function applyCatalogMergeCandidatePromotion(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -304,31 +312,50 @@ export async function applyCatalogMergeCandidatePromotion(
     approvalVersion,
     loaded.resolvedConflicts,
   );
-  let version = loaded.version;
   const now = new Date().toISOString();
-  if (state.status === "ready") {
-    await ports.applyCandidateCommandAtVersion({
-      candidateId: unit.candidateId,
-      command: {
-        type: "PromoteCatalogMergeCandidate",
-        reason: unit.approvalReason,
-        actor: catalogMergeCandidateReviewActor(unit.context),
-        promotedAt: now,
-      },
-      expectedVersion: version,
-      context: unit.context,
-    });
-    version += 1;
-  }
-  await ports.applyCandidateCommandAtVersion({
-    candidateId: unit.candidateId,
-    command: { type: "PlanCatalogMergeCandidatePromotion", plan: prepared.plan, plannedAt: now },
-    expectedVersion: version,
+  const applied = promotionApplicationOf(prepared.plan);
+  const commands: readonly CatalogMergeCandidateCommand[] = [
+    ...(state.status === "ready"
+      ? [
+          {
+            type: "PromoteCatalogMergeCandidate" as const,
+            reason: unit.approvalReason,
+            actor: catalogMergeCandidateReviewActor(unit.context),
+            promotedAt: now,
+          },
+        ]
+      : []),
+    { type: "PlanCatalogMergeCandidatePromotion", plan: prepared.plan, plannedAt: now },
+    { type: "RecordCatalogMergeCandidatePromotionApplied", application: applied, appliedAt: now },
+  ];
+  let candidate = state;
+  const events = commands.flatMap((command) => {
+    const decided = decideCatalogMergeCandidate(candidate, command);
+    candidate = decided.reduce(evolveCatalogMergeCandidate, candidate);
+    return decided;
+  });
+  await prepared.session.applyPlan(promotionTargetPlan(prepared.plan), unit.context, {
+    streamId: catalogMergeCandidateStreamId(unit.candidateId),
+    expectedVersion: loaded.version,
+    events: events.map(createPassthroughDomainEventCodec<CatalogMergeCandidateEvent>().encode),
     context: unit.context,
   });
-  const promoted = await executeBoundPlan(ports, unit, state.snapshot, prepared.plan, prepared.session, version + 1);
   await completeJapaneseCard(ports, unit, loaded.resolvedConflicts, state.snapshot, prepared.plan);
-  return promoted;
+  return promotedOutcome(unit.candidateId, state.snapshot, applied, prepared.plan.assetPlan);
+}
+
+function promotionApplicationOf(plan: CatalogMergeCandidatePromotionPlan): CatalogMergeCandidatePromotionApplication {
+  const { approvalVersion, catalogItemId, mode, planFingerprint, jobId, unitId } = plan;
+  return { approvalVersion, catalogItemId, appliedMode: mode, planFingerprint, jobId, unitId };
+}
+
+function promotionTargetPlan(plan: CatalogMergeCandidatePromotionPlan): PromotionTargetPlan {
+  return {
+    catalogItemId: plan.catalogItemId,
+    mode: plan.mode,
+    commands: planCommands(plan),
+    planFingerprint: portPlanFingerprint(plan.planFingerprint),
+  };
 }
 
 /**
@@ -995,24 +1022,12 @@ async function executeBoundPlan(
   if (session.targetId !== plan.catalogItemId) throw refused("bound-elsewhere", session.targetId);
   await executeCatalogItemPromotionCommands({
     targetSession: session,
-    plan: {
-      catalogItemId: plan.catalogItemId,
-      mode: plan.mode,
-      commands: planCommands(plan),
-      planFingerprint: portPlanFingerprint(plan.planFingerprint),
-    },
+    plan: promotionTargetPlan(plan),
     context: unit.context,
   });
   // Completion is proven from the authoritative stream, never from the command loop returning.
   await requireBoundTargetHistory(ports.deps.eventStore, plan, "complete");
-  const application: CatalogMergeCandidatePromotionApplication = {
-    approvalVersion: plan.approvalVersion,
-    catalogItemId: plan.catalogItemId,
-    appliedMode: plan.mode,
-    planFingerprint: plan.planFingerprint,
-    jobId: plan.jobId,
-    unitId: plan.unitId,
-  };
+  const application = promotionApplicationOf(plan);
   try {
     await ports.applyCandidateCommandAtVersion({
       candidateId: unit.candidateId,
