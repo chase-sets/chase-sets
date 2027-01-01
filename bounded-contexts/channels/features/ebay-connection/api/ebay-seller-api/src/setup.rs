@@ -187,7 +187,7 @@ async fn at_choice(
     };
     Ok(match last(handler, of).await? {
         Err(why) => Err(why),
-        Ok(last) if last.map_or(0, |last| last.generation) != generation => Err(CONFLICT),
+        Ok(last) if last.as_ref().map_or(0, |last| last.generation) != generation => Err(CONFLICT),
         Ok(_) => Ok(open),
     })
 }
