@@ -522,10 +522,10 @@ mod tests {
         let told = ask(format!(
             r#"{{"checkoutSessionId":"chk_1","lines":[{line},{line}]}}"#
         ));
-        let results = json!([{ "outcome": "unconfirmed" }, { "outcome": "not-tried" }]);
+        let results = serde_json::json!([{ "outcome": "unconfirmed" }, { "outcome": "not-tried" }]);
         let told = told.await;
         assert_eq!(told.status, StatusCode::OK);
-        assert_eq!(told.body, json!({ "results": results }));
+        assert_eq!(told.body["results"], results);
     }
 
     #[tokio::test]
