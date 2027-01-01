@@ -5,6 +5,7 @@ import { quoteLockedMarketplaceFeeTerms } from "../request-support/commercial-te
 import type { MarketplaceListingFeeLock } from "../../features/listings/domain/fee-lock";
 import type {
   MarketplaceListingTermsPreview,
+  MarketplaceListingUnitsPreview,
   MarketplacePublicStandardTermsPreview,
 } from "../../features/listings/ui/contracts";
 
@@ -176,6 +177,28 @@ export function requoteMarketplaceListingFeeLock(
     sellerNetUnitAmount: quote.sellerNetUnitAmount,
     feeQuoteFingerprint: createFeeQuoteFingerprint(fingerprintInput),
   };
+}
+
+/** What a Listing's units would pay at a price, each by its own locked terms. Units that pay the same are one entry. */
+export function previewListingUnits(
+  feeLocks: readonly MarketplaceListingFeeLock[],
+  priceAmount: string,
+): MarketplaceListingUnitsPreview[] {
+  const units: MarketplaceListingUnitsPreview[] = [];
+  for (const lock of feeLocks.map((feeLock) => requoteMarketplaceListingFeeLock(feeLock, priceAmount))) {
+    const index = units.findIndex(
+      (same) => same.marketplace_sales_fee_unit_amount === lock.marketplaceSalesFeeUnitAmount,
+    );
+    const same = units[index];
+    if (same) units[index] = { ...same, unit_count: same.unit_count + lock.unitCount };
+    else
+      units.push({
+        unit_count: lock.unitCount,
+        marketplace_sales_fee_unit_amount: lock.marketplaceSalesFeeUnitAmount,
+        seller_net_unit_amount: lock.sellerNetUnitAmount,
+      });
+  }
+  return units;
 }
 
 export async function quotePublicStandardMarketplaceTerms(

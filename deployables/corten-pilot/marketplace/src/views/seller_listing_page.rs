@@ -40,12 +40,12 @@ use super::{
     take_home_line::TakeHomeLine,
 };
 use crate::{
-    api::{CatalogPicture, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
+    api::{CatalogPicture, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing, TermsPreview},
     app::url,
     clock::Clock,
     listing_new::PICTURES,
     seller_listing::{ListingForm, ListingScreen, Place},
-    text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg},
+    text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg, pilot},
     views::ListingRecoveryNotice,
 };
 
@@ -662,7 +662,9 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let currency = screen.currency();
     let price = e.price_amount.as_deref().unwrap_or(&l.price_amount);
     let price_now = money(t, Some(&l.price_amount), l.price_currency_code.as_deref());
-    let price_open = e.price_amount.is_some() || e.preview.is_some() || l.price_currency_code.is_none();
+    // A refused quantity is answered with today's fee, which is for the units it would add.
+    let added = e.quantity_cap.is_some();
+    let price_open = e.price_amount.is_some() || (e.preview.is_some() && !added) || l.price_currency_code.is_none();
     let cap = e
         .quantity_cap
         .clone()
@@ -672,6 +674,12 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let quantity_hint = p.listing_page_quantity_hint();
     let quantity_open = e.quantity_cap.is_some() || l.sold_out();
     let amount = |amount: &Option<String>| money(t, amount.as_deref(), Some(currency));
+    let adding = e.preview.as_ref().filter(|_| added).and_then(|quote| {
+        let price = amount(&quote.basis_amount)?;
+        let net = amount(&quote.seller_net_unit_amount)?;
+        let fee = amount(&quote.marketplace_sales_fee_unit_amount)?;
+        Some(p.listing_page_quote_added(pilot::ListingPageQuoteAdded { price: &price, net: &net, fee: &fee }).to_string())
+    });
     html! {
         <Fold title={p.listing_page_change_price()} note={price_now.as_deref()} open={price_open}>
             <form id={PriceFormId} class={Form} method="post" action={here(id, screen)}>
@@ -713,13 +721,8 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                         >
                     </Field>
                 </div>
-                if let Some(preview) = &e.preview {
-                    <TakeHomeLine
-                        p={p}
-                        price={amount(&preview.basis_amount).as_deref()}
-                        net={amount(&preview.seller_net_unit_amount).as_deref()}
-                        fee={amount(&preview.marketplace_sales_fee_unit_amount).as_deref()}
-                    />
+                if let Some(preview) = e.preview.as_ref().filter(|_| !added) {
+                    <PriceCheck t={t} p={p} preview={preview} currency={currency} />
                 }
                 <div class={Row}>
                     <button class={primary()} type="submit" name={f.intent} value="update-price" disabled={screen.blocked()}>
@@ -762,6 +765,9 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                         {..qe.control(f.quantity_cap).hint()}
                     >
                 </Field>
+                if let Some(adding) = adding.as_deref() {
+                    <p class={Hint}>{adding}</p>
+                }
                 <p class={Row}>
                     <button class={primary()} type="submit" disabled={screen.blocked()}>{p.listing_page_save_quantity()}</button>
                 </p>
@@ -770,6 +776,55 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
         <Fold title={p.listing_page_change_limits()} note={Some(limits_now.as_str())} open={e.limits.is_some()}>
             <Limits p={p} id={id} screen={screen} />
         </Fold>
+    }
+}
+
+/// What saving the checked price gives: each unit keeps the fee it was listed with, so a listing with
+/// units from different times can pay different amounts. Says what today's fee is when it is lower.
+#[component(css = SellerListingPage)]
+fn PriceCheck<'a>(t: SellerListingMsg, p: Pilot, preview: &'a TermsPreview, currency: &'a str) -> impl Render {
+    let amount = |amount: Option<&str>| money(t, amount, Some(currency));
+    let price = amount(preview.basis_amount.as_deref());
+    let today = preview.marketplace_sales_fee_unit_amount.as_deref();
+    let units = preview.listing_units.as_slice();
+    let (net, fee) = match units {
+        [only] => (Some(only.seller_net_unit_amount.as_str()), Some(only.marketplace_sales_fee_unit_amount.as_str())),
+        [] => (preview.seller_net_unit_amount.as_deref(), today),
+        // Said for each below, or not at all.
+        _ => (None, None),
+    };
+    let mixed: Option<Vec<String>> = (units.len() > 1)
+        .then(|| {
+            units
+                .iter()
+                .map(|same| {
+                    let net = amount(Some(&same.seller_net_unit_amount))?;
+                    let fee = amount(Some(&same.marketplace_sales_fee_unit_amount))?;
+                    let words = pilot::ListingPageQuoteUnits { net: &net, count: same.unit_count, fee: &fee };
+                    Some(p.listing_page_quote_units(words).to_string())
+                })
+                .collect()
+        })
+        .flatten();
+    let cents = |fee: &str| platform::money::cents(fee);
+    let lower = today.filter(|today| {
+        let now = cents(today);
+        now.is_some() && units.iter().any(|same| cents(&same.marketplace_sales_fee_unit_amount) > now)
+    });
+    html! {
+        if let (Some(mixed), Some(price)) = (&mixed, price.as_deref()) {
+            <p class={Strong}>{p.listing_page_quote_mixed(price)}</p>
+            <ul class={Needs}>
+                for line in mixed {
+                    <li>{line}</li>
+                }
+            </ul>
+        } else {
+            <TakeHomeLine p={p} price={price.as_deref()} net={amount(net).as_deref()} fee={amount(fee).as_deref()} />
+        }
+        if let Some(today) = amount(lower).as_deref() {
+            <p class={Hint}>{p.listing_page_quote_keeps_fee(today)}</p>
+        }
     }
 }
 

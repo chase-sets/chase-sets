@@ -13,6 +13,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../index";
+import { createPayoutRequestCommit, PayoutRequestKeyLostError } from "../api/payout-request-commit";
 import {
   findPayoutRequestIdempotency,
   releaseUncommittedPayoutRequestIdempotency,
@@ -193,6 +194,114 @@ describeDb("settlement payout-request idempotency reservation (single-winner cla
     await expect(findPayoutRequestIdempotency(pool, accountId, "cleanup-key")).resolves.toBeNull();
   });
 
+  describe("storing a payout and giving its key back", () => {
+    const key = { accountId, idempotencyKey: "contended-key", payoutId: "pyo_first" };
+    const requested = {
+      streamId: "settlement.payout-pyo_first",
+      expectedVersion: 0,
+      context: {
+        tenantId: "tnt_payout_request_idempotency" as never,
+        audit: { performedByUserId: "usr_payout_request_idempotency" as never, forAccountId: accountId as never },
+      },
+      events: [
+        {
+          eventType: "settlement.payout.requested",
+          payload: { payoutId: key.payoutId, accountId, requestedAt: createdAt },
+        },
+      ],
+    };
+
+    /** A commit port that stops inside its transaction, once it has done what `after` names. */
+    function stoppingCommit(after: "the lock" | "the delete") {
+      let goOn = () => {};
+      const gate = new Promise<void>((resolve) => (goOn = resolve));
+      let arrived: (backendPid: number) => void = () => {};
+      const stoppedAt = new Promise<number>((resolve) => (arrived = resolve));
+      const stoppingPool: PgTransactionalPool = {
+        ...pool,
+        query: (sql: string, values?: readonly unknown[]) => pool.query(sql, values),
+        connect: async () => {
+          const client = await pool.connect();
+          const query = async (sql: string, values?: readonly unknown[]) => {
+            const result = await client.query(sql, values);
+            if (
+              sql.includes(after === "the lock" ? "FOR UPDATE" : "DELETE FROM settlement_payout_request_idempotency")
+            ) {
+              const backend = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+              arrived(backend.rows[0]!.pid);
+              await gate;
+            }
+            return result;
+          };
+          return { query, release: (error?: Error) => client.release(error) } as PgPoolClient;
+        },
+      };
+      const commit = createPayoutRequestCommit({
+        pool: stoppingPool,
+        eventStore: createPostgresEventStore({ pool }),
+      });
+      return { commit, stoppedAt, goOn };
+    }
+
+    it("makes a refusal wait for the payout that is being stored, and then keeps the key", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const { commit: storing, stoppedAt, goOn } = stoppingCommit("the lock");
+      await reserve(key.payoutId, key.idempotencyKey);
+
+      const stored = storing.append(key, [requested]);
+      const storingPid = await stoppedAt;
+      const released = createPayoutRequestCommit({ pool, eventStore }).release(key);
+      try {
+        await waitForBlockedBackend(pool, storingPid);
+      } finally {
+        goOn();
+      }
+
+      await expect(stored).resolves.toHaveLength(1);
+      await expect(released).resolves.toBe(false);
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toHaveLength(1);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
+        payout_id: key.payoutId,
+      });
+    });
+
+    it("makes a payout wait for the refusal that gives its key back, and then stores nothing", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const { commit: refusing, stoppedAt, goOn } = stoppingCommit("the delete");
+      await reserve(key.payoutId, key.idempotencyKey);
+
+      const released = refusing.release(key);
+      const refusingPid = await stoppedAt;
+      const stored = createPayoutRequestCommit({ pool, eventStore })
+        .append(key, [requested])
+        .catch((error: unknown) => error);
+      try {
+        await waitForBlockedBackend(pool, refusingPid);
+      } finally {
+        goOn();
+      }
+
+      await expect(released).resolves.toBe(true);
+      expect(await stored).toBeInstanceOf(PayoutRequestKeyLostError);
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toBeNull();
+    });
+
+    it("does neither once the key names another payout", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const commit = createPayoutRequestCommit({ pool, eventStore });
+      await reserve("pyo_second", key.idempotencyKey);
+
+      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
+      await expect(commit.release(key)).resolves.toBe(false);
+
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
+        payout_id: "pyo_second",
+      });
+    });
+  });
+
   it("retains the reservation when the payout stream exists after an ambiguous append outcome", async () => {
     await reserve("pyo_appended", "appended-key");
     const eventStore = createPostgresEventStore({ pool });
@@ -244,6 +353,22 @@ async function waitForTransactionConflict(
     if (result.rows[0]?.waiting) return;
   }
   throw new Error("Concurrent reservation did not reach the transaction-conflict barrier.");
+}
+
+/** Returns once PostgreSQL says that another connection waits for a lock this backend holds. */
+async function waitForBlockedBackend(db: PgQueryable, holderPid: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const result = await db.query<{ blocked: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))
+       ) AS blocked`,
+      [holderPid],
+    );
+    if (result.rows[0]?.blocked) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("No connection waited for the one that holds the key.");
 }
 
 async function rollbackIfOpen(client: PgPoolClient, transactionOpen: boolean): Promise<void> {

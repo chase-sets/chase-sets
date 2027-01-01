@@ -9,7 +9,7 @@
 //! | Form (`intent`) | API | Then |
 //! |---|---|---|
 //! | `passkey-register` | `POST /api/auth/passkeys/register` | the session, or the page saying the passkey was added (no session started) |
-//! | `password` | `GET /api/auth/registration-consent`, then `POST /api/auth/register` | the session |
+//! | `password` | `POST /api/auth/register` | the session |
 //! | `phone-code-request` | `POST /api/auth/phone-code/request` | the page, with the code's form |
 //! | `phone-code-consume` | `POST /api/auth/phone-code/consume` | the session |
 //! | `magic-link-register` | `POST /api/auth/magic-link/request` | the page, saying the link is sent |
@@ -19,6 +19,10 @@
 //! ([chase-sets/chase-sets#10245](https://github.com/chase-sets/chase-sets/issues/10245)). The
 //! link creates the account when it is used, under a name the API makes from the email, so that
 //! form asks for no name.
+//!
+//! Every form carries the terms the page showed and the person's answer to them (see
+//! `registration_consent`). While there is something to agree to, Google and Facebook are buttons of
+//! the shown method's form (`provider`), so that the same checkbox answers for them.
 //!
 //! A new account lands on `returnTo`, or the account's page read after the identity's write
 //! (`after_write`, marketplace's scoped continuation). Marketplace adds `authPrompt=add-passkey`
@@ -32,7 +36,7 @@
 //! again. Without the script nothing is counted, and the page works the same.
 use corten::{
     ClientIp, Local,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     prelude::*,
 };
 use platform::{
@@ -44,14 +48,21 @@ use serde_json::{Value, json};
 
 use crate::{
     account_home::Place,
-    api::ApiError,
+    api::{ApiError, Caller},
     app::{Shared, url},
-    sign_in::{Authenticated, DEFAULT_SUCCESS, call, call_written, complete, context, refusal, safe_return_to, social_error},
+    registration_consent::{self, Answer, Terms},
+    sign_in::{
+        Authenticated, DEFAULT_SUCCESS, Journey, call, call_written, complete, context, forget_agreement, refusal,
+        safe_return_to, secure, social_error, social_start,
+    },
     text::Pilot,
     views::{self, Layout},
 };
 
 const AUTH: &str = "auth";
+/// Where the providers' sign-in pages are: a phone's Facebook is on another host.
+pub const GOOGLE: &str = "https://accounts.google.com";
+pub const FACEBOOK: &str = "https://*.facebook.com";
 
 /// The page's address, named as marketplace's (`returnTo`, `socialLoginError`), and the method
 /// shown, the pilot's own.
@@ -138,6 +149,11 @@ pub struct RegisterForm {
     pub challenge: String,
     pub external_credential_id: String,
     pub webauthn_response: String,
+    /// The terms the page showed, and that the person agreed to them (`registration_consent`).
+    pub terms: String,
+    pub agree: String,
+    /// Google's or Facebook's button, which the form's agreement is for.
+    pub provider: String,
 }
 
 impl RegisterForm {
@@ -191,6 +207,7 @@ pub struct RegisterScreen {
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
     pub typed: RegisterForm,
+    pub terms: Terms,
 }
 
 impl RegisterScreen {
@@ -205,6 +222,7 @@ impl RegisterScreen {
             error: None,
             notice: None,
             typed: RegisterForm::default(),
+            terms: Terms::None,
             return_to,
             join,
         }
@@ -250,10 +268,30 @@ pub fn landing(return_to: &str, receipt: Option<&Receipt>) -> String {
     }
 }
 
-/// The page, with the method its address asks for.
-pub(crate) async fn page(req: Req, Params(route): Params<url::Register>) -> HtmlResult {
-    let screen = RegisterScreen { opened: true, ..RegisterScreen::new(req.t(), route.join) };
+/// The page, with the method its address asks for and the terms as they are now.
+pub(crate) async fn page(
+    req: Req,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::Register>,
+) -> HtmlResult {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let terms = Terms::read(&caller, req.t(), None).await;
+    let screen = RegisterScreen { opened: true, terms, ..RegisterScreen::new(req.t(), route.join) };
     render(&req, StatusCode::OK, &screen)
+}
+
+/// The page as a form's answer: the terms as they are now, agreed to already when `answered` was to
+/// the same ones.
+async fn answer(
+    req: &Req,
+    caller: &Caller<'_>,
+    status: StatusCode,
+    mut screen: RegisterScreen,
+    answered: Option<&Value>,
+) -> HtmlResult {
+    screen.terms = Terms::read(caller, req.t(), answered).await;
+    render(req, status, &screen)
 }
 
 /// How a refused form is classified, the reason the page's analytics give: `FIELD` for a phone the
@@ -264,14 +302,7 @@ fn classification(intent: &str, error: &ApiError) -> &'static str {
     // No answer: the page says sign-in is unavailable, a form failure.
     let Some(status) = error.status() else { return "FORM" };
     let code = error.code();
-    let consent = matches!(
-        code,
-        Some(
-            "registration_consent_not_server_minted"
-                | "registration_consent_expired"
-                | "registration_consent_affirmation_required"
-        )
-    );
+    let consent = registration_consent::refused(error);
     match status.as_u16() {
         400 if code == Some("validation_failed") && intent.starts_with("phone-code-") => "FIELD",
         400 if matches!(code, Some("password_too_short" | "password_too_common")) => "FORM",
@@ -299,6 +330,38 @@ pub(crate) async fn write(
     let intent = form.intent.clone();
     screen.method = Method::of_intent(&intent);
     screen.typed = form.typed();
+    let agreement = Answer::of(&form.terms, &form.agree);
+    if agreement == Answer::Missing {
+        screen.error = Some(p.sign_in_terms_needed().to_owned());
+        screen.failed = Some("FORM");
+        if intent == "phone-code-consume" {
+            screen.notice = Some(Notice::PhoneCodeSent { token_id: form.token_id.clone() });
+        }
+        return answer(&req, &caller, StatusCode::UNPROCESSABLE_ENTITY, screen, None).await;
+    }
+    if let Some(provider) = ["google", "facebook"].into_iter().find(|provider| *provider == form.provider) {
+        let start = social_start(provider, Journey::Registration, &screen.return_to);
+        let Some(given) = agreement.given() else {
+            let to: Uri = start.parse().map_err(|_| corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR))?;
+            return forget_agreement(req.redirect(&to), &config, &headers);
+        };
+        // Ask Auth for the redirect, never the provider. Its state binds this answer to this one trip.
+        let mut sent = caller.request_unfollowed(crate::api::Method::GET, &start, AUTH);
+        if let Some(host) = headers.get("host").and_then(|h| h.to_str().ok()) {
+            sent = sent.header("host", host);
+        }
+        let bad = || corten::Error::status(StatusCode::BAD_GATEWAY);
+        let reply = sent.send().await.map_err(|_| bad())?;
+        let location = reply.headers().get("location").and_then(|h| h.to_str().ok()).ok_or_else(bad)?;
+        let url = reqwest::Url::parse(location).map_err(|_| bad())?;
+        if reply.status() != StatusCode::FOUND || url.scheme() != "https" {
+            return Err(bad());
+        }
+        let (_, state) = url.query_pairs().find(|(key, _)| key == "state").ok_or_else(bad)?;
+        let cookie = registration_consent::keep(provider, &state, given).ok_or_else(bad)?;
+        let to: Uri = location.parse().map_err(|_| bad())?;
+        return Ok(req.redirect(&to)?.with_cookie(secure(&config, cookie)));
+    }
     let failed = |mut screen: RegisterScreen, error| {
         // A magic link's refusals are the sign-in's request's.
         let asked = if intent == "magic-link-register" { "magic-link-request" } else { intent.as_str() };
@@ -307,17 +370,27 @@ pub(crate) async fn write(
         let unsaid = message == p.sign_in_error_failed();
         screen.error = Some(if unsaid { p.sign_in_register_error_failed().to_owned() } else { message });
         screen.failed = Some(classification(asked, &error));
-        render(&req, status, &screen)
+        // Refused over the terms: the page asks again, whatever was agreed to.
+        let answered = agreement.given().filter(|_| !registration_consent::refused(&error));
+        (status, screen, answered)
     };
     let started: Result<(Authenticated, Option<Receipt>), _> = match intent.as_str() {
         "magic-link-register" => {
             let body = json!({ "email": form.email, "landingPath": url::MagicLink::PATH, "returnTo": screen.return_to });
             return match call::<Value>(&caller, client, "/api/auth/magic-link/request", body).await {
-                Ok(_) => {
+                Ok(sent) => {
                     screen.notice = Some(Notice::MagicLinkSent);
-                    render(&req, StatusCode::OK, &screen)
+                    let res = answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await?;
+                    let id = sent["tokenId"].as_str().unwrap_or_default();
+                    match agreement.given().and_then(|given| registration_consent::keep("magic-link", id, given)) {
+                        Some(cookie) => Ok(res.with_cookie(secure(&config, cookie))),
+                        None => forget_agreement(Ok(res), &config, &headers),
+                    }
                 }
-                Err(error) => failed(screen, error),
+                Err(error) => {
+                    let (status, screen, answered) = failed(screen, error);
+                    answer(&req, &caller, status, screen, answered).await
+                }
             };
         }
         "phone-code-request" => {
@@ -326,16 +399,20 @@ pub(crate) async fn write(
             {
                 Ok(sent) => {
                     screen.notice = Some(Notice::PhoneCodeSent { token_id: sent.token_id });
-                    render(&req, StatusCode::OK, &screen)
+                    let page = answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await;
+                    forget_agreement(page, &config, &headers)
                 }
-                Err(error) => failed(screen, error),
+                Err(error) => {
+                    let (status, screen, answered) = failed(screen, error);
+                    answer(&req, &caller, status, screen, answered).await
+                }
             };
         }
         "phone-code-consume" => {
             let body = json!({
                 "tokenId": form.token_id, "displayName": form.display_name, "phone": form.phone, "code": form.code,
             });
-            let started = call_written(&caller, client, "/api/auth/phone-code/consume", body).await;
+            let started = call_written(&caller, client, "/api/auth/phone-code/consume", agreement.with(body)).await;
             if started.is_err() {
                 // The code's form stays, for another try at the same code request.
                 screen.notice = Some(Notice::PhoneCodeSent { token_id: form.token_id.clone() });
@@ -346,43 +423,50 @@ pub(crate) async fn write(
         "passkey-register" if form.credential().is_missing() => {
             screen.error = Some(p.sign_in_register_passkey_missing().to_owned());
             screen.failed = Some("browser-passkey-failed");
-            return render(&req, StatusCode::UNPROCESSABLE_ENTITY, &screen);
+            return answer(&req, &caller, StatusCode::UNPROCESSABLE_ENTITY, screen, agreement.given()).await;
         }
         "passkey-register" => {
             let mut body = form.credential().json();
             body.insert("displayName".into(), form.display_name.clone().into());
             body.insert("email".into(), form.email.clone().into());
             body.insert("label".into(), PASSKEY_LABEL.into());
-            match call_written::<PasskeyRegistered>(&caller, client, "/api/auth/passkeys/register", Value::Object(body)).await {
+            let body = agreement.with(Value::Object(body));
+            match call_written::<PasskeyRegistered>(&caller, client, "/api/auth/passkeys/register", body).await {
                 Ok((PasskeyRegistered { auth_result: Some(result) }, receipt)) => Ok((result, receipt)),
                 Ok((PasskeyRegistered { auth_result: None }, _)) => {
                     screen.notice = Some(Notice::PasskeyAdded { message: p.auth_passkey_added_sign_in() });
-                    return render(&req, StatusCode::OK, &screen);
+                    return answer(&req, &caller, StatusCode::OK, screen, agreement.given()).await;
                 }
                 Err(error) => Err(error),
             }
         }
-        // Marketplace's default intent is a password. The consent resolution is the API's, sent
-        // back as it was handed over: the form draws no affirmation, as marketplace's does not.
-        _ => match caller.read::<Value>("/api/auth/registration-consent", AUTH).await {
-            Ok(resolution) => {
-                let body = json!({
-                    "displayName": form.display_name,
-                    "email": form.email,
-                    "password": form.password,
-                    "registrationConsent": { "resolution": resolution, "affirmed": false },
-                });
-                call_written(&caller, client, "/api/auth/register", body).await
+        // Marketplace's default intent is a password.
+        _ => {
+            let body = json!({ "displayName": form.display_name, "email": form.email, "password": form.password });
+            let submission = match agreement.given() {
+                Some(given) => Ok(given.clone()),
+                // A page from before the terms were drawn sends none, and this route wants the
+                // server's answer sent back: nobody agreed, so it says so.
+                None => caller
+                    .read::<Value>("/api/auth/registration-consent", AUTH)
+                    .await
+                    .map(|resolution| json!({ "resolution": resolution, "affirmed": false })),
+            };
+            match submission {
+                Ok(submission) => call_written(&caller, client, "/api/auth/register", Answer::Given(submission).with(body)).await,
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
-        },
+        }
     };
     match started {
         Ok((result, receipt)) => {
             platform::auth::settle(&config.platform, &headers, config.proto, &result, receipt.as_ref()).await;
             complete(&req, &config, &landing(&screen.return_to, receipt.as_ref()), result)
         }
-        Err(error) => failed(screen, error),
+        Err(error) => {
+            let (status, screen, answered) = failed(screen, error);
+            answer(&req, &caller, status, screen, answered).await
+        }
     }
 }
 

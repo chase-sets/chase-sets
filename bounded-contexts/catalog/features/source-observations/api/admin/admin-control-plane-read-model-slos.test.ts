@@ -106,10 +106,7 @@ describe("Admin Control Plane read-model SLOs", () => {
     expect(audit.freshness.states).toContain("lagging");
     expect(audit.pagination.mode).toBe("cursor");
     expect(audit.queryShape.existingIndexes).toEqual(
-      expect.arrayContaining([
-        "event_store_events_context_category_type_global_idx",
-        "event_store_events_context_category_global_idx",
-      ]),
+      expect.arrayContaining(["event_store_events_type_global_idx", "event_store_events_stream_prefix_global_idx"]),
     );
     expect(audit.queryShape.plannedIndexes).toContain("catalog_admin_audit_evidence_timeline_unit_time_idx");
   });

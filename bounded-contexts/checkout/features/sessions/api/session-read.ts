@@ -8,7 +8,12 @@ import {
   type CartReadinessSnapshot,
 } from "../../cart/domain/readiness";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
-import { type CheckoutSessionLine, type CheckoutSessionState, type CheckoutSplitGroupHandoff } from "../domain/domain";
+import {
+  cartLineIdsLeftOut,
+  type CheckoutSessionLine,
+  type CheckoutSessionState,
+  type CheckoutSplitGroupHandoff,
+} from "../domain/domain";
 import { checkoutDeliveryServiceabilityIssue } from "../domain/delivery-serviceability";
 import { assertCheckoutLinesHaveAssignedFulfillment, unresolvedFulfillmentError } from "./checkout-fulfillment-runtime";
 import { getCheckoutSession, type CheckoutSessionRow } from "../read-model/queries";
@@ -51,7 +56,13 @@ export function stateToCheckoutSessionRow(state: CheckoutSessionState): Checkout
     created_at: state.createdAt,
     updated_at: state.updatedAt,
     handoff_expires_at: state.handoffExpiresAt,
+    ...leftOutCartLines(state),
   };
+}
+
+function leftOutCartLines(state: CheckoutSessionState | null): Pick<CheckoutSessionRow, "cart_line_ids_left_out"> {
+  const left = state ? cartLineIdsLeftOut(state) : [];
+  return left.length > 0 ? { cart_line_ids_left_out: left } : {};
 }
 
 function hasCommittedSessionSideEffects(session: CheckoutSessionRow) {
@@ -83,17 +94,21 @@ function sessionPageIsBehindCommittedAggregate(
 /**
  * Confirm's address write clears the live preview, so a Session whose orders wait
  * for payment carries the quote it last recorded and the acknowledgement its orders
- * were bound to, read from its own aggregate. This costs one aggregate load in that
- * window, whose stream pages grow with the Session's history, and reads no other context.
+ * were bound to, read from its own aggregate. An ordered cart also says which of its
+ * lines stayed behind, before and after payment. This costs one aggregate load, whose
+ * stream pages grow with the Session's history, and reads no other context.
  */
-async function withCommittedOrderQuote(
+async function withCommittedOrderFacts(
   session: CheckoutSessionRow,
   loadState: () => Promise<CheckoutSessionState | null>,
 ): Promise<CheckoutSessionRow> {
-  if (session.order_ids.length === 0 || session.payment_id || session.submitted_offer_id) return session;
+  if (session.order_ids.length === 0 || session.submitted_offer_id) return session;
+  if (session.payment_id && session.source_type !== "cart") return session;
   const state = await loadState();
+  if (session.payment_id) return { ...session, ...leftOutCartLines(state) };
   return {
     ...session,
+    ...leftOutCartLines(state),
     last_recorded_quote: state?.lastRecordedQuote ?? null,
     order_acknowledged_material_changes: state?.orderAcknowledgedMaterialChanges ?? null,
   };
@@ -249,7 +264,7 @@ export function createCheckoutSessionReadServices(
           ? projectedSession
           : aggregateSession;
       if (!readSession) return null;
-      const session = await withCommittedOrderQuote(readSession, () =>
+      const session = await withCommittedOrderFacts(readSession, () =>
         aggregateState ? Promise.resolve(aggregateState) : deps.loadSessionStateForBuyerOrNull(sessionId, accountId),
       );
       if (session.source_type !== "cart") return session;

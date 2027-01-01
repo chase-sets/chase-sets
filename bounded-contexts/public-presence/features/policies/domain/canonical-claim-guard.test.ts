@@ -1248,6 +1248,7 @@ const citationFencePaths = {
 
 const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #11151 and its follow-up: the Checkout Session domain's opt-in block is at 833-855.
+  // Repinned for #15092: that block is byte-identical at 876-898.
   // Repinned for #11849: Ordering's compiled copy of the launch fee is deleted, so the launch value is cited at
   // its only definition in Commercial Terms (52-63) and Ordering's quote function is at 79-105.
   // Repinned after the fee band category lists were deleted: the launch value moved to 48-59, the policy
@@ -1258,7 +1259,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when the Terms got their liability cap: this document no longer points at a placeholder there.
   // Repinned for Terms v3: the liability section says what section 3 of the Terms says about authentication services,
   // instead of calling the Authenticity Check its sole exception.
-  [citationFencePaths.authenticityTerms]: "5000591fc9ae96b2d34eacc00979b8b50044cda5b03669deb01cab37cd10f716",
+  [citationFencePaths.authenticityTerms]: "8e06ad623afc5f743c41073669b7052b660e33541810682b2cbdae82fb929bae",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1316,12 +1317,13 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for citing the Terms' minimum age by name in the children section instead of by line.
   // Repinned for Privacy Policy v2: the owner-approved text replaces the draft, so every section, manifest and citation
   // changed. The registration ref is now productTruthRefs[4]. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "bac33040601c66c2fbc0d957af404462c81debf88bb7d1f1c54c74ad7401fe5a",
+  // The review manifest records the missing sign-up cookie disclosure. The approved v2 text is unchanged.
+  [citationFencePaths.privacyPolicy]: "a7c61d42d7c96116aa98d432dccb478601e9599deb8f3f6d6f1c3ba52e06a763",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
   // Repinned for Terms v3: the exception for an authentication service is now in the marketplace-role section.
-  [citationFencePaths.authenticityTest]: "5735344f94939fa2c35bfad0954f7874ebcc2a3aeb53730fd25fcb1a608f4ca3",
+  [citationFencePaths.authenticityTest]: "95f4d707ae954605bf6f3624190a9dccdd4e82cd19847c6eeef025c5099fd575",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
