@@ -42,13 +42,14 @@ function marketplaceApiErrorMessage(status: number, body: unknown) {
   return errorField(body, "message") ?? errorField(body, "code") ?? `API error ${status}`;
 }
 
-/** Whether Marketplace answered the command itself. Anything else may have been applied, so it is looked up. */
+/**
+ * Whether Marketplace answered the command itself. Anything else may have been applied, so it is looked up.
+ * The one server error that is an answer says offers can't be accepted right now: it is sent before anything is stored.
+ */
 function isDefiniteMarketplaceCommandResponse(error: unknown): boolean {
-  return (
-    error instanceof MarketplaceApiError &&
-    error.status < 500 &&
-    errorField(error.body, "code") !== "history_incomplete"
-  );
+  if (!(error instanceof MarketplaceApiError)) return false;
+  const code = errorField(error.body, "code");
+  return error.status < 500 ? code !== "history_incomplete" : code === "offer_order_admission_unavailable";
 }
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {
