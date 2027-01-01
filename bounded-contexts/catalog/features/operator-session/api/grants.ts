@@ -105,18 +105,23 @@ export function createOperatorSessionGrants(
       );
     });
   }
+  async function readActiveGrant(db: PgQueryable, hash: Buffer) {
+    const result = await db.query<GrantAuthorizationRow>(
+      `SELECT id, creator_user_id, creator_membership_id
+         FROM catalog_operator_session_grants
+        WHERE token_hash = $1 AND revoked_at IS NULL AND clock_timestamp() < idle_expires_at`,
+      [hash],
+    );
+    if (!result.rows[0]) throw invalid();
+    return result.rows[0];
+  }
   async function authorizeObservationGrant(request: Request) {
     const bearer = readGrantBearer(request);
     const hash = createHash("sha256").update(bearer, "ascii").digest();
+    // A grant that is unknown or has ended is refused here. Only a live one goes on to the lock, and is read again under it.
+    await readActiveGrant(pool, hash);
     return withOperatorSessionBackend(pool, async (bound) => {
-      const result = await bound.query<GrantAuthorizationRow>(
-        `SELECT id, creator_user_id, creator_membership_id
-           FROM catalog_operator_session_grants
-          WHERE token_hash = $1 AND revoked_at IS NULL AND clock_timestamp() < idle_expires_at`,
-        [hash],
-      );
-      const grant = result.rows[0];
-      if (!grant) throw invalid();
+      const grant = await readActiveGrant(bound, hash);
 
       let decision: OperatorAuthorityDecision;
       try {
@@ -188,13 +193,15 @@ export function createOperatorSessionGrants(
     async execute(action: Action, request: Request, actor?: ResolvedActor | null): Promise<Response> {
       let admitted = false;
       try {
+        const hash =
+          action === "unpair" ? createHash("sha256").update(readGrantBearer(request), "ascii").digest() : null;
+        // A grant that is unknown or has ended is refused before it counts or takes a place. It is read again under the lock.
+        if (hash) await authenticate(pool, hash);
         const global = globalLimit.check("operator-session");
         if (global.limited) return limited(global.retryAfterSeconds);
         if (operations >= 4) return limited();
         operations++;
         admitted = true;
-        const hash =
-          action === "unpair" ? createHash("sha256").update(readGrantBearer(request), "ascii").digest() : null;
         if (action !== "metadata") await requireEmptyBody(request);
         const result = await withOperatorSessionBackend(pool, async (bound) => {
           if (action === "metadata") {

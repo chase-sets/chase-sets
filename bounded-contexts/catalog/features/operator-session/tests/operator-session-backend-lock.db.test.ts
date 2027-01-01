@@ -230,6 +230,112 @@ describeDb("operator session backend lock on a transaction pool", () => {
     expect(await holders(grantLockId)).toEqual([]);
   });
 
+  it("refuses grants that are unknown or have ended without waiting for the lock", async () => {
+    const pool = await pooled(1);
+    const ended = "B".repeat(43);
+    const live = "C".repeat(43);
+    for (const [id, bearer, revoked] of [
+      ["00000000-0000-4000-8000-000000000001", ended, true],
+      ["00000000-0000-4000-8000-000000000002", live, false],
+    ] as const)
+      await db().query(
+        `INSERT INTO catalog_operator_session_grants
+           (id, token_hash, creator_user_id, creator_membership_id, created_at, last_used_at, idle_expires_at,
+            revoked_at, revoke_reason)
+         SELECT $1, $2, $3, $4, t, t, t + interval '30 days', CASE WHEN $5 THEN t END, CASE WHEN $5 THEN 'unpair' END
+           FROM (SELECT clock_timestamp() AS t) AS instant`,
+        [
+          id,
+          createHash("sha256").update(bearer, "ascii").digest(),
+          provenance.creatorUserId,
+          provenance.creatorMembershipId,
+          revoked,
+        ],
+      );
+    const services = catalogModule.createServices(pool, {
+      catalogOperatorAuthority: {
+        forActor: async () => ({ kind: "denied", reason: "not-platform-admin" }),
+        forGrantCreator: async () => ({ kind: "denied", reason: "not-platform-admin" }),
+      },
+    });
+    const app = operatorSessionPublicRoutes(services.operatorSession);
+    const routes = [
+      ["GET", "/observation-requests/current"],
+      ["POST", routePath],
+      ["POST", "/catalog-observations/tcgplayer-sealed-products"],
+      ["DELETE", "/grant"],
+    ] as const;
+    const send = (method: string, path: string, bearer: string) =>
+      app.request(path, { method, headers: { authorization: `Bearer ${bearer}` } });
+    const other = await db().connect();
+    try {
+      await other.query("SELECT pg_advisory_lock($1::bigint)", [grantLockId]);
+      const startedAt = performance.now();
+      // Ending a grant is let through 120 times a minute, and what is refused must not count against the live one.
+      const answers = await Promise.all(
+        routes.flatMap(([method, path]) =>
+          Array.from({ length: method === "DELETE" ? 130 : 20 }, (_, index) =>
+            send(method, path, index === 0 ? ended : String(index).padStart(43, "A")),
+          ),
+        ),
+      );
+      expect(new Set(answers.map((answer) => answer.status))).toEqual(new Set([401]));
+      expect(await answers[0]!.json()).toEqual({ code: "grant-invalid" });
+      // One request that waits for the lock takes five seconds on its own.
+      expect(performance.now() - startedAt).toBeLessThan(4_000);
+
+      // The live grant does wait for the lock, and is not taken for an invalid one.
+      const waited = await send("DELETE", "/grant", live);
+      expect([waited.status, await waited.json()]).toEqual([503, { code: "custody-unavailable" }]);
+    } finally {
+      await other.query("SELECT pg_advisory_unlock($1::bigint)", [grantLockId]);
+      other.release();
+    }
+    expect((await send("DELETE", "/grant", live)).status).toBe(200);
+  }, 60_000);
+
+  it("reads a grant again once it has the lock", async () => {
+    const pool = await pooled(2);
+    await db().query(
+      `INSERT INTO catalog_operator_session_grants
+         (id, token_hash, creator_user_id, creator_membership_id, created_at, last_used_at, idle_expires_at)
+       VALUES ($1, $2, $3, $4, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '30 days')`,
+      [
+        provenance.grantId,
+        createHash("sha256").update(grantBearer, "ascii").digest(),
+        provenance.creatorUserId,
+        provenance.creatorMembershipId,
+      ],
+    );
+    const forGrantCreator = vi.fn(
+      async (): Promise<OperatorAuthorityDecision> => ({
+        kind: "granted",
+        membershipId: provenance.creatorMembershipId,
+        roleKey: "platform-admin",
+        rolePermissions: ["catalog.manage"],
+      }),
+    );
+    const grants = createOperatorSessionGrants(pool, { forActor: forGrantCreator, forGrantCreator });
+    const other = await db().connect();
+    await other.query("SELECT pg_advisory_lock($1::bigint)", [grantLockId]);
+    try {
+      const authorized = grants.authorizeObservationGrant(
+        new Request("https://extension.example/observation", { headers: { authorization: `Bearer ${grantBearer}` } }),
+      );
+      const refused = expect(authorized).rejects.toMatchObject({ code: "grant-invalid", status: 401 });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await other.query(
+        "UPDATE catalog_operator_session_grants SET revoked_at = clock_timestamp(), revoke_reason = 'disconnect'",
+      );
+      await other.query("SELECT pg_advisory_unlock($1::bigint)", [grantLockId]);
+      await refused;
+      expect(forGrantCreator).not.toHaveBeenCalled();
+    } finally {
+      await other.query("SELECT pg_advisory_unlock_all()");
+      other.release();
+    }
+  });
+
   it("records a set-name post through the real route on a one-backend transaction pool", async () => {
     const pool = await pooled(1);
     await pool.query(
