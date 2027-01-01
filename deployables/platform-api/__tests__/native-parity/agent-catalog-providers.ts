@@ -317,11 +317,10 @@ export const failures = withScrydex(async (bench, scrydex) => {
   await prepare(it);
   await it.gone();
   const plan = await it.looked("sets that cannot be stored", chosen("magic_set", "Upper"));
-  const proposals = [named(await propose(bench, "agent failing", { product_domain: "magic" }))];
   for (const [table, tool, given] of [
     [units, confirm, plan],
     ["catalog_provider_refresh_schedule", refresh, { providerKey: "scryfall" }],
-    ["catalog_sync_fanout_leases", create, { proposals }],
+    ["catalog_scope_record_proposals", create, ofNothing[create]],
   ] as const) {
     const ask = asks(tool, given, operator(bench));
     const its = `${tool} without ${table}`;

@@ -371,7 +371,8 @@ These answers differ from those of the TypeScript API:
 15. Whoever pays for a quote is answered within 60 seconds or not at all. The sets that are left are asked for all
     the same, and the quote, read again, says what came of them.
 16. Who makes sets holds the lease for one set at a time, and not for the whole request. Somebody else may make one
-    in between. If the lease cannot be had after something was done, the rest is `not-started`.
+    in between. If the lease cannot be had after something was done, the rest is `not-started`. Where the database
+    fails while it is taken, the set is told as one that failed, with the answer of the others.
 17. Where every set of a request is refused for what TCGdex says, nobody waits for the lease, and the answer is 200 also
     while somebody else makes sets.
 18. TCGdex is asked nowhere but below `https://api.tcgdex.net/`, whatever a version in force says. Where its version
