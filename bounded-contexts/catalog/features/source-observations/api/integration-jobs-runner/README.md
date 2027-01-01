@@ -178,6 +178,11 @@ Cards of six gallery sets, such as `swsh12.5gg`, of `sm3.5` and `sm7.5`, of the 
 of six Japanese sets, such as `S8b`, may name no picture. TCGdex keeps those of a gallery under the main set it
 was packed with, those of `sm3.5` and `sm7.5` in `sm35` and `sm75`, and the others in the set's own folder, so that address is recorded. A promotion finds out whether there is a picture.
 
+Before that, an English card without a picture is looked up in
+[`src/tcgdex/pokemon-tcg-data-pictures.json`](src/tcgdex/pokemon-tcg-data-pictures.json) by set, number and exact
+name. If it is there, the address of the file at pokemon-tcg-data is recorded, as it is. A test holds the list to
+that of the TypeScript.
+
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.

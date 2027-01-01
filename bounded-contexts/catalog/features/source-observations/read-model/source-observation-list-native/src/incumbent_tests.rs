@@ -15,7 +15,7 @@ fn picture_host_policy_is_pinned() {
     let source = PICTURE_HOSTS.replace('\r', "");
     let (_, rest) = source.split_once(from).unwrap();
     let part = &rest[..rest.find(to).unwrap()];
-    assert_eq!(hash(part), 0x3c11_909f_fb90_b23b);
+    assert_eq!(hash(part), 0x8995_6b05_bb58_a6fa);
     assert!(source.contains("function isKnownPictureUrl"));
     assert!(source.contains("function knownPictureUrl"));
 }

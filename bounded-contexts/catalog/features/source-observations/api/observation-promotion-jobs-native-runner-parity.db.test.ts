@@ -114,6 +114,7 @@ it.skipIf(!config)(
         answer,
         tcgdex,
         promo,
+        filed,
         withdraw,
         replace,
         restore,
@@ -1503,6 +1504,23 @@ it.skipIf(!config)(
             await pictured("z-begun", await submit([begun, ...shown], false, picturing));
             await pictured("z-begun-again", await reapply([begun, ...shown], NOW, picturing));
           },
+
+          async "z: pictures of pokemon-tcg-data, whose host may be gone"() {
+            const ids: string[] = [];
+            for (const [at, [name, given]] of Object.entries<Answer>({
+              drawn: { ...png, body: await drawn(95) },
+              untyped: { body: await drawn(97) },
+              absent: { status: 404 },
+              unavailable: { status: 503 },
+              dropped: { dropped: true },
+              page: { ...png, body: Buffer.from("<p>") },
+              webp: { ...webp, body: await drawn(99, "webp") },
+            }).entries())
+              ids.push(await pokemon("obs_elsewhere_" + name, "57" + at, filed(name, "57" + at, given)));
+            await pictured("z-elsewhere", await submit(ids, false, picturing));
+            answers.set("https://images.pokemontcg.io/synthetic/dropped.png", { ...png, body: await drawn(101) });
+            await pictured("z-elsewhere-again", await reapply(ids, NOW, picturing));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1829,4 +1847,10 @@ const RECEIPTS: readonly string[] = [
   "z-begun-again=ran 3 3 3 0 | processed 3",
   "z-begun-again-says=obs_promo_begun: reapplied; obs_promo_gone: reapplied; obs_promo_resumed: reapplied",
   "z-begun-again-kept=3 asked, 0 kept",
+  "z-elsewhere=ran 7 7 7 0 | processed 7",
+  "z-elsewhere-says=obs_elsewhere_absent: promoted; obs_elsewhere_drawn: promoted; obs_elsewhere_dropped: promoted; obs_elsewhere_page: promoted; obs_elsewhere_unavailable: promoted; obs_elsewhere_untyped: promoted; obs_elsewhere_webp: promoted",
+  "z-elsewhere-kept=7 asked, 14 kept",
+  "z-elsewhere-again=ran 7 7 7 0 | processed 7",
+  "z-elsewhere-again-says=obs_elsewhere_absent: reapplied; obs_elsewhere_drawn: reapplied; obs_elsewhere_dropped: reapplied; obs_elsewhere_page: reapplied; obs_elsewhere_unavailable: reapplied; obs_elsewhere_untyped: reapplied; obs_elsewhere_webp: reapplied",
+  "z-elsewhere-again-kept=7 asked, 7 kept",
 ];

@@ -223,6 +223,13 @@ const marked: readonly (readonly [set: string, language: string, cards: readonly
   ["S12a", "ja", holos],
   ["SM12a", "ja", mirrored],
 ];
+/** Cards that TCGdex names no picture of, but for the last one. pokemon-tcg-data has those of two by this number and name. */
+const unpictured = [
+  { localId: "001", name: "Grass Energy", image: null, variants: marks("normal", "reverse") },
+  { localId: "001", name: "Fire Energy", image: null },
+  { localId: "1", name: "Grass Energy", image: null },
+  { localId: "009", name: "Grass Energy" },
+].map((one, i) => card(`sve-${i + 1}`, one));
 
 const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
 
@@ -508,6 +515,20 @@ export async function setsOfTcgdex(bench: Bench) {
           AND lower(payload->>'languageCode')='${language}' ORDER BY stream_id COLLATE "C"`,
     );
     note(`v2-${set}-${language}-facts`, facts.map((row) => row.facts).join(", "));
+  }
+  await gone();
+  for (const language of ["en", "fr"]) {
+    provider.says(sets("sve", unpictured, {}, language));
+    if (language === "en") await both("v2-sve-en", await imported("sve"));
+    else await abroad("v2-sve-" + language, { language }, "sve");
+    const pictures = await all(
+      native,
+      `SELECT concat_ws(' ',payload#>>'{normalized,cardNumber}',payload#>>'{normalized,name}',
+          coalesce(payload#>>'{normalized,imageBaseUrl}','none')) AS picture FROM event_store_events
+         WHERE event_type='catalog.source-observation.recorded' AND lower(payload->>'languageCode')='${language}'
+         ORDER BY stream_id COLLATE "C"`,
+    );
+    note(`v2-sve-${language}-pictures`, pictures.map((row) => row.picture).join(", "));
   }
   await gone();
 

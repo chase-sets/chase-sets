@@ -86,11 +86,13 @@ fn a_pokemon_picture_counts_only_at_its_known_host() {
         let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": base, "imageUrls": [] });
         by("tcgdex", facts)
     };
-    let own = "https://assets.tcgdex.net/en/base/1";
-    assert_eq!(
-        evidence_of(&card(own)),
-        Some(json!({ "imageBaseUrl": own }))
-    );
+    for own in [
+        "https://assets.tcgdex.net/en/base/1",
+        "https://images.pokemontcg.io/smp/SM170_hires.png",
+    ] {
+        let told = Some(json!({ "imageBaseUrl": own }));
+        assert_eq!(evidence_of(&card(own)), told);
+    }
     for other in ["https://a.test/1", "http://assets.tcgdex.net/1", "x", ""] {
         assert_eq!(evidence_of(&card(other)), None, "{other}");
     }
@@ -220,6 +222,32 @@ fn a_card_goes_without_a_picture_that_tcgdex_does_not_have() {
         let told = ended(cause).unwrap_err();
         assert_eq!(told.words, "asset-processing-failed: Words.");
     }
+}
+
+#[test]
+fn a_card_goes_without_a_picture_that_pokemon_tcg_data_does_not_send() {
+    let address = "https://images.pokemontcg.io/smp/SM170_hires.png";
+    let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": address });
+    let mut author = by("tcgdex", facts);
+    let mut profile = (*author.version.profile).clone();
+    profile["connector"] = json!({ "kind": "tcgdex-json", "highQualityAssetVariant": "high.webp" });
+    author.version.profile = std::sync::Arc::new(profile);
+    author.revision.payload = json!({ "localId": "SM170" });
+    assert!(is_worked_out(&author.revision));
+    let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
+    let Order::Fetch {
+        way, address: at, ..
+    } = &order
+    else {
+        panic!("a picture is asked for")
+    };
+    // It is the file itself, in no other size.
+    assert_eq!((*way, at.as_str()), (Way::PokemonTcgData, address));
+    let unmade = Unmade {
+        words: "Words.".into(),
+        cause: Some(Cause::Invalid),
+    };
+    assert_eq!(planned(&order, &Err(unmade)), Ok(Some(without())));
 }
 
 #[test]
