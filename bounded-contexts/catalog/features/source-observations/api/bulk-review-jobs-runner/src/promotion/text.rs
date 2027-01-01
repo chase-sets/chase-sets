@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xfe21_dbb3_c1cc_308b,
+            0x46d7_6b6f_c4ef_b684,
         ),
         (
             READINESS,
@@ -223,7 +223,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x2a61_d7e0_9d3d_9b14,
+            0x176f_4d6e_3dab_d611,
         ),
         (
             DOMAIN,
