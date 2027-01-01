@@ -34,13 +34,17 @@ export const desk = (bench: Bench, scrydex: Scrydex) => {
   const made = new Set<string>();
   /**
    * What is told, and whether the quote in it has the fingerprint of itself or of one that was made before. Each
-   * request that was made for it names the one that the quote was made with.
+   * request that was made for it names the one that the quote was made with. The requests have one of their own.
    */
   const told = ({ status, text }: Answer) => {
     if (status !== 200) return readable(text);
-    const body = JSON.parse(text) as Quote | Readonly<{ quote: Quote }>;
+    const body = JSON.parse(text) as
+      | Quote
+      | Readonly<{ quote: Quote; debits?: Readonly<{ fingerprint: string; rows: unknown }> }>;
     const { fingerprint: own, ...value } = "quote" in body ? body.quote : body;
     if (fingerprint(value) === own) made.add(own);
+    const requests = "quote" in body ? body.debits : undefined;
+    if (requests && fingerprint(requests.rows) === requests.fingerprint) made.add(requests.fingerprint);
     return readable([...made].reduce((left, one) => left.replaceAll(one, "its own"), text));
   };
   const asking = (body: unknown, headers: Readonly<Record<string, string>> = site) =>

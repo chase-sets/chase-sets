@@ -60,10 +60,14 @@ export const dailyImports = alone(async (bench, scrydex) => {
   await compare.same("a record that is gone", 404, at(place("/catalog/scopes/csr_nothing"), admin));
   const [tcgdex] = of("tcgdex");
   const base = { expansionId: "base1", expansionName: "Base Set", seriesId: "base" };
+  // The set that the page chooses by itself.
   for (const location of [
     daily,
     `${daily}?providerKey=tcgdex`,
     `${daily}?providerKey=tcgdex&importScope=en:base:base1`,
+  ])
+    await ask(`what the page chooses at ${location}`, location, "ready");
+  for (const location of [
     `${daily}?providerKey=nobody&unitKey=nobody:x:y:z&importScope=en:base1`,
     chosen({ provider_key: "tcgdex", unit: "tcgdex:none:of:these" }, base),
     chosen({ provider_key: "scryfall", unit: tcgdex!.unit }, base),
@@ -102,12 +106,10 @@ export const dailyImports = alone(async (bench, scrydex) => {
   // What only a list of the provider can tell, and one product. Nobody can be asked here.
   const scryfall = free.find(({ provider_key }) => provider_key === "scryfall");
   await ask("a series of TCGdex", chosen(tcgdex!, { seriesId: "base" }), "none", true);
-  await ask("one product", chosen(scryfall!, { productId: "p-1" }), undefined, true);
-  await ask(
-    "one product of another language",
-    chosen(scryfall!, { productId: "p-1", "filter.language": "ja" }),
-    "none",
-  );
+  const product = { expansionId: "blb", expansionName: "Bloomburrow", productId: "p-1" };
+  await ask("one product", chosen(scryfall!, product), undefined, true);
+  await ask("one product of no set", chosen(scryfall!, { productId: "p-1" }), "none");
+  await ask("one product of another language", chosen(scryfall!, { ...product, "filter.language": "ja" }), "none");
 
   await without(versions, () => ask("without the versions", chosen(tcgdex!, base), "none"));
   await without("catalog_source_observation_integration_durable_jobs", () =>
@@ -130,8 +132,8 @@ export const dailyPaidImports = alone(async (bench, scrydex) => {
   const { compare } = bench;
   const own = of("scrydex");
   const set = { expansionId: "OP01", expansionName: "Romance Dawn" };
-  await ask("nothing yet", daily, "none");
-  asks("nothing yet", once);
+  await ask("what the page chooses", daily, "ready");
+  asks("what the page chooses", once);
   const all = async (name: string, is: Is = "ready") => {
     const told = [];
     for (const unit of own) told.push(await ask(`${name}: ${unit.unit}`, chosen(unit, set), is));
