@@ -66,7 +66,8 @@ The group `inventory-order-dispatch-workflow` (target Inventory, source
 Fulfillment, manifest order 32, reset `replay-only`) holds the lease
 `projection-group:inventory.inventory-order-dispatch-workflow` and the checkpoint
 `inventory-order-dispatch-workflow:fulfillment:v1`. The native host registers it as
-`order-dispatch`, off unless a worker selects it, as staging's does.
+`order-dispatch`, off unless a worker selects it, as staging's and
+production's do.
 
 - A shipment that was dispatched, delivered or returned
   (`fulfillment.shipment.dispatched`, `.delivered`, `.returned`) consumes every
