@@ -263,8 +263,8 @@ The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that prom
 API has it. One that is missing is told as one that nobody set. `CHASE_SETS_TRUST_FORWARDED_HEADERS` has to be the same
 as well, or a quote is refused to the admin's own page.
 
-An environment lists `catalog-providers` only together with the release that brings both APIs' shared rule for
-confirming the same batch again.
+An environment lists `catalog-providers` only once both its APIs and all its workers run a release in which a set is
+imported from Scrydex by one batch at a time.
 
 ## Database access
 
