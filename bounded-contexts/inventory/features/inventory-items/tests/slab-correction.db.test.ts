@@ -47,6 +47,7 @@ const options = (grade: string, company = "cgc") => [
   { dimensionId: "company", optionId: company },
   { dimensionId: "grade", optionId: grade },
 ];
+const choice = (gradeOptionId: string, companyOptionId = "cgc") => ({ companyOptionId, gradeOptionId });
 
 describeDb("correcting a graded card", () => {
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
@@ -141,7 +142,7 @@ describeDb("correcting a graded card", () => {
     ).itemId as string;
   const correct = (itemId: string, change: object = {}) =>
     services.slabCorrections!.correctSlab(
-      { accountId, itemId, selectedOptions: options("10"), certificationNumber: "12345678", ...change },
+      { accountId, itemId, ...choice("10"), certificationNumber: "12345678", ...change },
       context,
     );
   const read = (itemId: string) => services.slabCorrections!.readSlabCorrection({ accountId, itemId }, context);
@@ -193,8 +194,23 @@ describeDb("correcting a graded card", () => {
       acquisitionOccurrence: { kind: "occurred", occurredAt: "2026-03-01T00:00:00.000Z" },
     });
     await project();
-    expect(await read(old)).toMatchObject({ refusal: "already-corrected", laterItemId: corrected });
-    expect(await read(corrected)).toMatchObject({ refusal: null, earlierItemId: old, laterItemId: null });
+    expect(await read(old)).toMatchObject({ refusal: "already-corrected", laterItemId: corrected, grade: "9.5" });
+    const now = await read(corrected);
+    expect(now).toMatchObject({
+      title: "Dragonite",
+      company: "CGC",
+      grade: "10",
+      certificationNumber: "12345678",
+      refusal: null,
+      earlierItemId: old,
+      laterItemId: null,
+    });
+    expect(now!.choices.map(({ company, grade, current }) => [company, grade, current])).toEqual([
+      ["PSA", "9.5", false],
+      ["PSA", "10", false],
+      ["CGC", "9.5", false],
+      ["CGC", "10", true],
+    ]);
   });
 
   it("makes one item however often and however many at once it is asked", async () => {
@@ -252,11 +268,11 @@ describeDb("correcting a graded card", () => {
     const old = await add();
     await add({ certificationNumber: "77777777" });
     await project();
-    expect(await correct(old, { selectedOptions: options("9.5") })).toMatchObject({ reason: "unchanged" });
-    expect(await correct(old, { selectedOptions: [{ dimensionId: "form", optionId: "raw" }] })).toMatchObject({
+    expect(await correct(old, choice("9.5"))).toMatchObject({ reason: "unchanged" });
+    expect(await correct(old, choice("10", "raw"))).toMatchObject({
       reason: "card",
     });
-    expect(await correct(old, { selectedOptions: options("8") })).toMatchObject({ reason: "card" });
+    expect(await correct(old, choice("8"))).toMatchObject({ reason: "card" });
     expect(await correct(old, { certificationNumber: "77777777" })).toMatchObject({ reason: "certificate" });
     const two = await add({ certificationNumber: null, totalQuantity: 2 });
     expect(await correct(two, { certificationNumber: null })).toMatchObject({ reason: "several" });
@@ -294,7 +310,7 @@ describeDb("correcting a graded card", () => {
     await expect(correct(old, { accountId: "acc_other" })).rejects.toThrow("not authorized");
     const second = itemOf(await correct(old));
     await project();
-    const third = itemOf(await correct(second, { selectedOptions: options("9.5") }));
+    const third = itemOf(await correct(second, choice("9.5")));
     expect(asked.at(-1)).toBe("draft");
     expect(await stock()).toEqual([{ grade: "9.5", quantity: 1 }]);
     expect((await history(third))[0]!.payload).toMatchObject({ correctedFromItemId: second });

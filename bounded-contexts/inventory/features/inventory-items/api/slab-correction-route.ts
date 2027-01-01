@@ -2,10 +2,8 @@ import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import type { InventoryApiEnv } from "../../../api";
 import { closedRequest } from "../../../support/runtime-support/common";
-import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import type { SlabCorrectionServices } from "./slab-correction";
 
-const maximumOptions = 50;
 const maximumText = 200;
 
 /** Reads and corrects the company, grade and certification number of one graded card. */
@@ -52,19 +50,16 @@ export function inventorySlabCorrectionRoutes(corrections: SlabCorrectionService
 
 function parseDetails(
   value: unknown,
-): Readonly<{ selectedOptions: InventorySelectedOptionEntry[]; certificationNumber: string | null }> | null {
+): Readonly<{ companyOptionId: string; gradeOptionId: string; certificationNumber: string | null }> | null {
   const text = (given: unknown): given is string => typeof given === "string" && given.length <= maximumText;
   try {
-    const { selectedOptions, certificationNumber = null } = closedRequest(value, [
-      "selectedOptions",
-      "certificationNumber",
-    ]);
-    if (!Array.isArray(selectedOptions) || !selectedOptions.length || selectedOptions.length > maximumOptions)
-      return null;
-    if (certificationNumber !== null && !text(certificationNumber)) return null;
-    const options = selectedOptions.map((option) => closedRequest(option, ["dimensionId", "optionId"]));
-    return options.every(({ dimensionId, optionId }) => text(dimensionId) && text(optionId))
-      ? { selectedOptions: options as unknown as InventorySelectedOptionEntry[], certificationNumber }
+    const {
+      companyOptionId,
+      gradeOptionId,
+      certificationNumber = null,
+    } = closedRequest(value, ["companyOptionId", "gradeOptionId", "certificationNumber"]);
+    return text(companyOptionId) && text(gradeOptionId) && (certificationNumber === null || text(certificationNumber))
+      ? { companyOptionId, gradeOptionId, certificationNumber }
       : null;
   } catch {
     return null;

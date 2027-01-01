@@ -3,17 +3,12 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId, type AccountId, type CatalogItemId, type InventoryItemId } from "@chase-sets/primitives/typed-ids";
-import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import { assert, normalizeOptionalText } from "../../../support/runtime-support/common";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
 import { decideInventoryItem, initialInventoryItemState, type InventoryItemEvent } from "../domain/domain";
 import { carriedReceipt, type SlabCorrectionRefusal } from "../domain/slab-correction";
-import { classifyInventoryGradedSelection } from "../integrations/catalog/graded-selection";
 import type { InventoryCatalogItemServices } from "../integrations/catalog/runtime";
-import {
-  createInventoryProductDescriptor,
-  parseSelectedOptionsInput,
-  type InventorySelectedOptionEntry,
-} from "../integrations/catalog/versioning";
+import { slabChoices, type SlabChoice } from "../integrations/catalog/slab-choices";
 import { findCertifiedSlabs, namesOneCard } from "../read-model/certified-slabs";
 import { applyItemEvents, CertificateInUseError } from "./certificate-claim";
 import { readReceiptHistory } from "./receipt-history";
@@ -60,6 +55,14 @@ export type CardChannels = Readonly<{
 export type SlabCorrectionPorts = Readonly<{ listings: SlabCorrectionListings; channels: SlabCorrectionChannels }>;
 
 export type SlabCorrectionView = Readonly<{
+  title: string | null;
+  subtitle: string | null;
+  company: string;
+  grade: string;
+  certificationNumber: string | null;
+  /** The companies and grades this card can have. `current` marks the one it has now. */
+  choices: readonly (Pick<SlabChoice, "companyOptionId" | "company" | "gradeOptionId" | "grade"> &
+    Readonly<{ current: boolean }>)[];
   /** Why its details can't be changed, or null when they can. */
   refusal: SlabCorrectionRefusal | null;
   /** The items the card was before and became, when its details were corrected. */
@@ -85,8 +88,7 @@ export type SlabCorrectionServices = Readonly<{
    * The item it moves from names the new one, so asking again goes on where the last try stopped.
    */
   correctSlab: (
-    correction: Item &
-      Readonly<{ selectedOptions: readonly InventorySelectedOptionEntry[]; certificationNumber: string | null }>,
+    correction: Item & Readonly<{ companyOptionId: string; gradeOptionId: string; certificationNumber: string | null }>,
     context: EventStoreContext,
   ) => Promise<SlabCorrectionResult | null>;
   /** Makes the card's draft again after its listing was withdrawn, or finishes one that lacks its photos. */
@@ -155,37 +157,32 @@ export function createSlabCorrectionServices(
     return (await heldQuantity(item, loaded, context)) > 0 ? "held" : null;
   }
 
+  const choicesOf = ({ state }: Loaded, schema: Parameters<typeof slabChoices>[1]) =>
+    slabChoices(state.catalogItemId!, schema, state.selectedOptions);
+
   /** The exact product and slab these details make of the same card, or null when it can't be one. */
   async function identify(
-    catalogItemId: string,
-    selectedOptions: readonly InventorySelectedOptionEntry[],
-    certificationNumber: string | null,
+    loaded: Loaded,
+    chosen: Readonly<{ companyOptionId: string; gradeOptionId: string; certificationNumber: string | null }>,
   ) {
-    const card = await deps.catalogItems.getCatalogItem(catalogItemId);
-    if (!card) return null;
-    try {
-      const product = createInventoryProductDescriptor({
-        catalogItemId,
-        productSchema: card.product_schema,
-        selection: parseSelectedOptionsInput(selectedOptions),
-      });
-      const graded = classifyInventoryGradedSelection(card.product_schema, product.selection);
-      if (graded.kind !== "graded" || !graded.gradingCompany || !graded.grade) return null;
-      return {
-        productId: product.productId,
-        selection: product.selection,
-        gradedCard: {
-          gradingCompany: graded.gradingCompany,
-          grade: graded.grade,
-          certificationNumber: normalizeOptionalText(certificationNumber),
-          population: null,
-          conditionDescriptors: [],
-        },
-      };
-    } catch (error) {
-      if (error instanceof InventoryDomainError) return null;
-      throw error;
-    }
+    const card = await deps.catalogItems.getCatalogItem(loaded.state.catalogItemId!);
+    const choice = choicesOf(loaded, card?.product_schema ?? null).find(
+      ({ companyOptionId, gradeOptionId }) =>
+        companyOptionId === chosen.companyOptionId && gradeOptionId === chosen.gradeOptionId,
+    );
+    return choice
+      ? {
+          productId: choice.productId,
+          selection: choice.selection,
+          gradedCard: {
+            gradingCompany: choice.company,
+            grade: choice.grade,
+            certificationNumber: normalizeOptionalText(chosen.certificationNumber),
+            population: null,
+            conditionDescriptors: [],
+          },
+        }
+      : null;
   }
   type Slab = NonNullable<Awaited<ReturnType<typeof identify>>>;
   const isThe = ({ state }: Loaded, slab: Slab) =>
@@ -304,11 +301,25 @@ export function createSlabCorrectionServices(
     readSlabCorrection: async (item, context) => {
       const loaded = await load(item);
       if (!loaded?.state.gradedCard) return null;
+      const { catalogItemId, productId, gradedCard } = loaded.state;
+      const card = await deps.catalogItems.getCatalogItem(catalogItemId!);
       const listing = await listings.readListing({
         ...item,
         earlierItemIds: await earlierItems(item.accountId, loaded),
       });
       return {
+        title: card?.title ?? null,
+        subtitle: card?.subtitle ?? null,
+        company: gradedCard.gradingCompany,
+        grade: gradedCard.grade,
+        certificationNumber: gradedCard.certificationNumber ?? null,
+        choices: choicesOf(loaded, card?.product_schema ?? null).map((choice) => ({
+          companyOptionId: choice.companyOptionId,
+          company: choice.company,
+          gradeOptionId: choice.gradeOptionId,
+          grade: choice.grade,
+          current: choice.productId === productId,
+        })),
         refusal: await refusalOf(item, loaded, context),
         earlierItemId: loaded.earlierItemId,
         laterItemId: loaded.laterItemId,
@@ -318,14 +329,14 @@ export function createSlabCorrectionServices(
     },
 
     correctSlab: async (correction, context) => {
-      const { accountId, itemId, selectedOptions, certificationNumber } = correction;
+      const { accountId, itemId } = correction;
       assert(context.audit.forAccountId === accountId, "Inventory mutation is not authorized.");
       const item = { accountId, itemId };
       const loaded = await load(item);
       if (!loaded) return null;
       const refused = (reason: SlabCorrectionRefusal): SlabCorrectionResult => ({ outcome: "refused", reason });
       if (!loaded.state.gradedCard) return refused("not-graded");
-      const slab = await identify(loaded.state.catalogItemId!, selectedOptions, certificationNumber);
+      const slab = await identify(loaded, correction);
       if (loaded.laterItemId) {
         const later = await load({ accountId, itemId: loaded.laterItemId });
         return slab && later && isThe(later, slab)

@@ -16,6 +16,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceReplacementDraftPort } from "../api/replacement-draft";
 import { createMarketplaceListingRuntime } from "../api/runtime";
+import { listingTestCommand } from "./listing-attempt-test-support";
 import { recordedInventoryItem } from "./recorded-inventory-item-test-support";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -158,7 +159,7 @@ describeDb("making a corrected card's draft again", () => {
   const corrected = { accountId, itemId: "inv_new", earlierItemIds: ["inv_old"] };
   const list = async (itemId: string, listingId: string, photos = 2) => {
     const made = await listings.createListingFromInventorySnapshot(
-      {
+      listingTestCommand("listing.create", {
         accountId,
         inventoryItemId: itemId,
         ...items[itemId]!,
@@ -181,7 +182,7 @@ describeDb("making a corrected card's draft again", () => {
             capturedAt: "2026-12-01T00:00:00.000Z",
           })),
         ),
-      },
+      }),
       context,
     );
     return made.listingId as string;
