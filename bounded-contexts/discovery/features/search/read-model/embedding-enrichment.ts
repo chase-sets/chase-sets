@@ -5,6 +5,7 @@ import {
   type DiscoveryEmbeddingDocument,
 } from "../domain/embedding-document";
 import type { DiscoveryEmbeddingProvider } from "../integrations/voyage-embedding-provider";
+import { searchEmbeddingWaitingSql } from "./waiting-embeddings";
 
 export const DISCOVERY_EMBEDDING_BATCH_SIZE = 128;
 export const VOYAGE_4_LITE_PRICE_PER_MILLION_TOKENS_USD = 0.02;
@@ -87,7 +88,10 @@ export function createDiscoverySearchEmbeddingEnrichment(
       }),
     processNextBatch: async (options = {}) => {
       const limit = positiveInteger(options.limit ?? batchSize, "limit");
-      const candidates = await loadEmbeddingCandidates(input.db, input.provider.model, limit, null);
+      // The selection reads every active item when none waits, so ask first.
+      const waiting = await input.db.query(searchEmbeddingWaitingSql, [input.provider.model]);
+      const candidates =
+        waiting.rows.length === 0 ? [] : await loadEmbeddingCandidates(input.db, input.provider.model, limit, null);
       const prepared: PreparedEmbeddingCandidate[] = [];
 
       for (const row of candidates) {

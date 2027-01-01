@@ -10,21 +10,12 @@ const POOL_COUNTERS: [&str; 6] = [
     "saturatedPoolCount",
 ];
 
-#[derive(Clone, Copy)]
-pub enum WakeTimestampSource {
-    /// The live worker passes database dates as Date objects, not as ISO strings.
-    LiveWorker,
-    /// A captured status snapshot already represents dates as ISO strings.
-    SerializedSnapshot,
-}
-
 /// Compute the incumbent worker's hot-lag evidence. The host supplies the observation clock.
 pub fn attribute_projection_hot_lag(
     checked_at: &str,
     worker: &Value,
     projection_status: &Value,
     wake_outcomes: &[Value],
-    timestamp_source: WakeTimestampSource,
 ) -> Value {
     let pool = &worker["databasePoolPressure"];
     let availability = pool_availability(pool);
@@ -96,9 +87,7 @@ pub fn attribute_projection_hot_lag(
                 if let Some(age) = entry["oldestAgeMs"].as_f64() {
                     max_age = Some(max_age.map_or(age, |old: f64| old.max(age)));
                 }
-                if matches!(timestamp_source, WakeTimestampSource::SerializedSnapshot)
-                    && let Some(time) = entry["oldestCreatedAt"].as_str().and_then(iso_millis)
-                {
+                if let Some(time) = entry["oldestCreatedAt"].as_str().and_then(iso_millis) {
                     oldest_time = Some(oldest_time.map_or(time, |old: i128| old.min(time)));
                 }
             }

@@ -107,12 +107,14 @@ function create(event, form, parts, challenges, email, name) {
 
 /**
  * The press: once the credential is in its fields the form goes; before, the browser's ceremony
- * runs and the form is sent again with it.
+ * runs and the form is sent again with it. A named button sends the form for something else (Google or
+ * Facebook, on the registration page), so its press needs no passkey.
  *
  * @param {SubmitEvent} event @param {HTMLFormElement} form @param {Parts} parts
  * @param {() => Promise<{ issued: { challengeId: string, challenge: string }, credential: { id: string, json: string } }>} ceremony
  */
 function press(event, form, parts, ceremony) {
+  if (event.submitter?.getAttribute("name")) return;
   if (form.dataset.passkey === "ready") {
     delete form.dataset.passkey;
     return;
