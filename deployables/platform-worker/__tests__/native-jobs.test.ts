@@ -3093,7 +3093,7 @@ describe("platform-worker native job wiring", () => {
     );
     // A lane goes on with its next slice as soon as every other had a turn, as it does in TypeScript.
     expect(flat).toContain(
-      'skipIdleWaitAfterWork:["jobs","inventory-jobs","outbound-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),',
+      'skipIdleWaitAfterWork:["jobs","inventory-jobs","outbound-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name,),',
     );
   });
 });
