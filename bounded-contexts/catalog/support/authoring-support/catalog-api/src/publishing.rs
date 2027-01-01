@@ -33,7 +33,7 @@ use std::{collections::HashMap, sync::LazyLock};
 pub const NOT_FOUND: &str = "Catalog item not found.";
 
 /// Reads each statement on a connection of its own.
-struct Reads<'a>(&'a Pool);
+pub struct Reads<'a>(pub &'a Pool);
 
 impl Rows for Reads<'_> {
     async fn rows(

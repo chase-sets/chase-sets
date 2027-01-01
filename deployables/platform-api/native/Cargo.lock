@@ -110,10 +110,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-control-plane-readiness"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "chase-sets-durable-job-stream",
+ "chase-sets-platform-runtime",
+ "futures-util",
+ "regex",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+]
+
+[[package]]
 name = "catalog-observation-bulk-review-status"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -448,6 +473,7 @@ dependencies = [
 name = "chase-sets-catalog-promotions-api"
 version = "0.1.0"
 dependencies = [
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "chase-sets-api-mounts",
  "chase-sets-catalog-api",
@@ -456,6 +482,8 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio-postgres",
@@ -478,6 +506,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-providers-api"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
+ "chase-sets-api-mounts",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-promotions-api",
+ "chase-sets-catalog-scope-sync-batch-runner",
+ "chase-sets-catalog-workbench",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "chrono",
+ "http",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-reference-data-runner"
 version = "0.1.0"
 dependencies = [
@@ -491,6 +543,22 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-scope-sync-batch-runner"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "catalog-source-observation-run-status",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "regex",
+ "serde_json",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -520,6 +588,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-catalog-workbench"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_properties",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -945,6 +1028,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-durable-job-stream"
+version = "0.1.0"
+
+[[package]]
 name = "chase-sets-easypost"
 version = "0.1.0"
 dependencies = [
@@ -1321,9 +1408,12 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
+ "futures-util",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -1629,6 +1719,7 @@ dependencies = [
  "chase-sets-marketplace-public-gallery",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-outcome-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
@@ -1638,6 +1729,7 @@ dependencies = [
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "url",
 ]
@@ -1663,6 +1755,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-wallet-funding-runner"
 version = "0.1.0"
 dependencies = [
@@ -1683,6 +1786,7 @@ dependencies = [
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-catalog-api",
  "chase-sets-catalog-promotions-api",
+ "chase-sets-catalog-providers-api",
  "chase-sets-channels-api",
  "chase-sets-checkout-api",
  "chase-sets-collections-api",
@@ -1951,6 +2055,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",

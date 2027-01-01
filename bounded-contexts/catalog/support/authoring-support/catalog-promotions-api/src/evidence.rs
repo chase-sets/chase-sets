@@ -2,7 +2,9 @@
 //! run, for an operator who checks a deployment. It asks no database and no provider.
 
 use chase_sets_api_mounts::{Answer, Failed, Hosted, Setting};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{EVIDENCE_SETTINGS, evidence};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{
+    Controls, EVIDENCE_SETTINGS, evidence,
+};
 use chase_sets_projection_runner::postgres::append::now;
 use http::{HeaderValue, header::CACHE_CONTROL};
 use serde_json::Value;
@@ -25,6 +27,11 @@ pub const SETTINGS: [Setting; EVIDENCE_SETTINGS.len()] = {
 pub fn of(hosted: &Hosted) -> Option<Value> {
     let since = now().ok()?;
     evidence(|name| hosted.setting(name).map(str::to_owned), &since).ok()
+}
+
+/// The same settings, for a route that goes by them.
+pub fn controls(hosted: &Hosted) -> Option<Controls> {
+    Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()
 }
 
 pub fn answer(evidence: Option<&Value>) -> Result<Answer, Failed> {

@@ -31,6 +31,8 @@ mod listing;
 mod listing_changes;
 mod listing_create;
 mod listing_photo_changes;
+mod listing_photo_files;
+mod listing_photo_lines;
 mod listing_reports;
 mod listing_snapshot;
 mod listing_state;

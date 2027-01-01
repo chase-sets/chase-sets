@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 pub mod activity;
-mod job_failure_reason;
+pub mod job_failure_reason;
 pub mod overview;
 pub mod readiness;
 pub mod readiness_unit;

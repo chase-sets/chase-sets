@@ -200,6 +200,7 @@
   "route.validation.review.plan.required": "Return to the Sell List and refresh the reviewed sale plan before confirming.",
   "route.confirmation.line.completed": "{itemTitle}: confirmed.",
   "route.confirmation.line.partial": "{itemTitle}: part of the quantity is confirmed. The rest stays in your Sell List.",
+  "route.handoff.interrupted": "We couldn't finish this item. Check what happened to it before you try again.",
   "route.handoff.not.attempted": "Not attempted.",
   "policy.description": "Review checkout policies before continuing.",
   "policy.label": "Checkout policies",

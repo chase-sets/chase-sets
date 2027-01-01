@@ -13051,7 +13051,8 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
     let mut surface = json!({
         "readModelFailures": [],
         "catalogSyncScope": { "scopeVersion": "catalog-sync-scope-v2", "productDomain": "pokemon", "productForm": "card",
-            "languageCode": "en", "reference": { "kind": "expansion", "scopeRecordId": "sr_sv1" },
+            "languageCode": "en", "reference": { "kind": "expansion",
+                "scopeRecordId": if location.contains("providerKey=cards") { "sr_cards" } else { "sr_sv1" } },
             "providerParticipation": { "requiredUnitKeys": [], "selectedUnitKeys": ["tcgplayer:pokemon:card"], "excludedUnitKeys": [] } },
         "readModel": {
             "readiness": {
@@ -13419,18 +13420,58 @@ fn scope_sync_state(sent: &Value) -> Response {
               "requirement": "optional", "state": "failed", "lastSyncRunId": "run_1", "lastJobId": "job_7",
               "observedCount": null, "changedCount": null, "lastCompletedAt": null, "updatedAt": "2026-11-04T09:00:00.000Z" }
         ])
+    } else if scope["reference"]["scopeRecordId"] == "sr_cards" {
+        let cards = |game: &str, state: &str, job: &str| {
+            json!({ "providerKey": "tcgplayer", "unitKey": format!("tcgplayer:{game}:single-card:source-observation-import"),
+                "displayName": format!("TCGplayer {game} cards"), "state": state, "lastSyncRunId": "run_1", "lastJobId": job })
+        };
+        json!([
+            cards("yugioh", "settled", "job_cards"),
+            cards("one-piece", "settled", "job_of_another"),
+            cards("yugioh", "settled", "job_all_matched"),
+            cards("one-piece", "settled", "job_broken"),
+            cards("yugioh", "settled", "job_set_names"),
+            cards("yugioh", "running", "job_running"),
+            cards("pokemon", "settled", "job_pokemon")
+        ])
     } else {
         json!([])
     };
     let total = items.as_array().map_or(0, Vec::len);
     Json(json!({ "items": items, "total": total, "count": total })).into_response()
 }
+
+/// The job that asked the operator extension for a set's cards, as the API tells its own caller of it.
+fn card_job(id: &str) -> Response {
+    let answered =
+        |outcome: Value| Json(json!({ "jobId": id, "status": "completed", "result": { "outcomes": [outcome] } })).into_response();
+    let card = |id: u64, label: &str, code: &str| json!({ "productId": id, "label": label, "code": code });
+    match id {
+        "job_cards" => answered(json!({ "observed": 9, "unlinkedProducts": [
+            card(101, "LOB-001 / Blue-Eyes <White> Dragon", "catalog-item-missing"),
+            card(102, "Card without a number", "card-number-missing"),
+            card(103, "LOB-005 / Dark Magician", "catalog-item-missing"),
+            card(104, "LOB-006 / Gaia", "a-reason-of-tomorrow")
+        ] })),
+        "job_all_matched" => answered(json!({ "observed": 5, "unlinkedProducts": [] })),
+        // A request that refreshed set names lists no cards.
+        "job_set_names" => answered(json!({ "observed": 700 })),
+        "job_of_another" => refusal(StatusCode::NOT_FOUND, "not_found", "Integration job was not found."),
+        _ => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Broken."),
+    }
+}
+
 /// The daily workbench's commands: a sync with no unit selected is refused, as is a job the API
 /// no longer has (`job_gone`) and a reject without a reason; the rest are queued.
 fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
     let rest = path.strip_prefix("/api/catalog/source-observations")?;
     if *method == Method::GET && rest == "/catalog-sync-scope/runs/run_1" {
         return Some(sync_run());
+    }
+    if *method == Method::GET
+        && let Some(id) = rest.strip_prefix("/integration-jobs/")
+    {
+        return Some(card_job(id));
     }
     if *method != Method::POST {
         return None;
@@ -15536,6 +15577,40 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     let (status, _, html) = pilot.send(get("/catalog/integrations?jobId=job_1", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
+}
+
+#[tokio::test]
+async fn the_page_names_the_tcgplayer_cards_a_sync_did_not_match_and_why() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/integrations?providerKey=cards", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |job: &str| {
+        let mark = format!(r#"data-catalog-card-matches="{job}""#);
+        let rest = html.split(&mark).nth(1).unwrap_or_else(|| panic!("{job}: {html}"));
+        rest.split("</section>").next().unwrap().to_owned()
+    };
+    let cards = part("job_cards");
+    assert!(cards.contains("4 of the 9 cards TCGplayer lists in this set are not matched"), "{cards}");
+    assert!(cards.contains("LOB-001 / Blue-Eyes &lt;White&gt; Dragon") && cards.contains("TCGplayer id 101"), "{cards}");
+    // By reason, the most cards first, each with what to do; a reason this page does not know is named as it is.
+    let (missing, number) = (
+        cards.find("No Catalog Item has this number and version").unwrap(),
+        cards.find("TCGplayer gives no card number").unwrap(),
+    );
+    assert!(missing < number, "{cards}");
+    assert!(cards.contains("Import and promote the card, then sync this set again."), "{cards}");
+    assert!(cards.contains(r#"data-catalog-card-reason="catalog-item-missing" data-count="2""#), "{cards}");
+    assert!(cards.contains("a-reason-of-tomorrow"), "{cards}");
+    // Nothing left over is said, and so is a list the viewer may not see or that did not read.
+    assert!(part("job_all_matched").contains("All 5 cards TCGplayer lists in this set are matched"), "{html}");
+    assert!(part("job_of_another").contains("The card list is unavailable for this sync."), "{html}");
+    assert!(part("job_broken").contains("could not be read"), "{html}");
+    // A set name refresh, a sync still running and another game's cards have no such list; the last two are not read.
+    for job in ["job_set_names", "job_running", "job_pokemon"] {
+        assert!(!html.contains(&format!(r#"data-catalog-card-matches="{job}""#)), "{job}: {html}");
+    }
+    let read = pilot.calls_to("/api/catalog/source-observations/integration-jobs/");
+    assert!(read.iter().all(|call| !call.path.ends_with("job_running") && !call.path.ends_with("job_pokemon")), "{read:?}");
 }
 
 #[tokio::test]

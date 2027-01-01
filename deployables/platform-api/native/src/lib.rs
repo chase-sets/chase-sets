@@ -37,6 +37,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_auth_api::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
+    &chase_sets_catalog_providers_api::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,
@@ -105,6 +106,10 @@ fn built(config: config::Config) -> (App, Option<Streams>) {
         .api(|api| native::agents::api(api).errors(errors::shape))
         .api(|api| native::agent_access::api(api).errors(errors::shape))
         .api(|api| native::agent_shop::api(api).errors(errors::shape))
+        .api(|api| {
+            let slow = native::slow::api(api).errors(errors::shape);
+            slow.deadline(native::SLOWLY)
+        })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native));
