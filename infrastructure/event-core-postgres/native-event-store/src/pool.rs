@@ -238,20 +238,6 @@ pub fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, DbError>
     row.try_get(at).map_err(|_| DbError::Column)
 }
 
-/// Whether a statement can store nothing, by its text: one that begins with `SELECT`, or with `WITH` and
-/// names no change anywhere. One that locks rows or only quotes such a word counts as a change.
-fn only_reads(sql: &str) -> bool {
-    const CHANGES: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "MERGE"];
-    let sql = sql.trim_start();
-    let mut words = sql.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'));
-    let is_change = |word: &str| {
-        CHANGES
-            .iter()
-            .any(|change| word.eq_ignore_ascii_case(change))
-    };
-    sql.starts_with("SELECT") || sql.starts_with("WITH") && !words.any(is_change)
-}
-
 pub struct Session {
     held: Option<(Connection, OwnedSemaphorePermit)>,
     shared: Arc<Shared>,
@@ -524,6 +510,20 @@ impl Drop for Session {
     }
 }
 
+/// Whether a statement begins with `SELECT`, or with `WITH` and nowhere has a word that changes rows. Such a word
+/// counts wherever it stands, so a read that locks its rows is taken for a change.
+fn only_reads(sql: &str) -> bool {
+    let sql = sql.trim_start();
+    let mut words = sql.split(|next: char| !next.is_ascii_alphanumeric() && next != '_');
+    let changes = |word: &str| {
+        let changes = ["INSERT", "UPDATE", "DELETE", "MERGE"];
+        changes
+            .iter()
+            .any(|change| word.eq_ignore_ascii_case(change))
+    };
+    sql.starts_with("SELECT") || words.next() == Some("WITH") && !words.any(changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,24 +542,28 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_that_begins_with_a_named_query_stores_something_only_if_it_names_a_change() {
-        for read in [
+    fn a_statement_only_reads_if_nothing_in_it_changes_rows() {
+        for sql in [
             "SELECT 1",
-            "\n  SELECT 1",
-            "WITH line AS (SELECT 1) SELECT updated_at, deleted FROM line",
-            "\n WITH RECURSIVE line AS (SELECT 1) SELECT * FROM line",
+            "\n  SELECT updated_at FROM pages",
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "\n WITH a AS (\n SELECT deleted, last_update FROM pages) SELECT inserted FROM a",
         ] {
-            assert!(only_reads(read), "{read}");
+            assert!(only_reads(sql), "{sql}");
         }
-        for change in [
-            "INSERT INTO line VALUES (1)",
-            "UPDATE line SET at = 1",
-            "-- SELECT\nDELETE FROM line",
-            "WITH gone AS (DELETE FROM line RETURNING id) SELECT id FROM gone",
-            "WITH line AS (SELECT 1)\ninsert into kept SELECT * FROM line",
-            "WITH line AS (SELECT 1) SELECT * FROM kept FOR UPDATE",
+        for sql in [
+            "",
+            "INSERT INTO pages VALUES (1)",
+            "UPDATE pages SET a = 1",
+            "WITHIN",
+            "WITH a AS (DELETE FROM pages RETURNING *) SELECT * FROM a",
+            "WITH a AS (SELECT 1)\ninsert into pages SELECT * FROM a",
+            "WITH a AS (SELECT 1) UPDATE pages SET a = 1",
+            "WITH a AS (SELECT 1) MERGE INTO pages USING a ON true WHEN MATCHED THEN DO NOTHING",
+            "WITH a AS (SELECT 1 FROM pages FOR UPDATE) SELECT * FROM a",
+            "CALL something()",
         ] {
-            assert!(!only_reads(change), "{change}");
+            assert!(!only_reads(sql), "{sql}");
         }
     }
 
