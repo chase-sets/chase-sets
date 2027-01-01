@@ -783,18 +783,22 @@ describeDb("ordering seller order capacity db", () => {
     expect([...claimed]).toEqual([0, 1, 2]);
   });
 
-  it("leaves a creation alone, however long it has run, from its purchase limits on", async () => {
-    const claimed = new Set<number>();
+  it("leaves a creation alone, however long it has run, when it has just finished a step", async () => {
+    const steps: string[] = ["0 limits, 0 sellers"];
     const { orderIds } = await createSlowly(async (params) => {
       const before = await snapshot();
-      claimed.add(before.capacity.length);
-      if (before.purchase.length === 0) return ageSourceClaims();
-      await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
-      await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
-      expect(await snapshot()).toEqual(before);
+      const step = `${before.purchase.length} limits, ${before.capacity.length} sellers`;
+      if (step !== steps.at(-1)) {
+        steps.push(step);
+        await expect(runtime().releaseInterruptedOrderCreations({}, context)).resolves.toEqual(none);
+        await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
+        expect(await snapshot()).toEqual(before);
+      }
+      // Only the next step can make the claim recent again.
+      await ageSourceClaims();
     });
     expect(orderIds).toHaveLength(2);
-    expect([...claimed]).toEqual([0, 1, 2]);
+    expect(steps).toEqual(["0 limits, 0 sellers", "2 limits, 0 sellers", "2 limits, 1 sellers", "2 limits, 2 sellers"]);
   });
 
   /** Leaves what a checkout reserved behind, as a process does that stops before it saves the orders. */
