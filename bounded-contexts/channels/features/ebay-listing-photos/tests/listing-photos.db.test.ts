@@ -23,7 +23,12 @@ const generous = {
   callsPerCheck: 33,
   windowSeconds: 86400,
 };
-type Draft = { open: boolean; room: number; photos: { photoId: string; side: string | null; body: string }[] };
+type Draft = {
+  slab?: [company: string, number: string | null];
+  open: boolean;
+  room: number;
+  photos: { photoId: string; side: string | null; body: string }[];
+};
 
 /** A connected seller with cards from their eBay listings in inventory, each with a draft and two photos on eBay. */
 async function shop(cards: number) {
@@ -129,11 +134,14 @@ async function shop(cards: number) {
           : [],
       ),
     readLimit: async () => 1000,
-    addPhoto: async ({ accountId, listingId, body }, by) => {
+    addPhoto: async ({ accountId, listingId, body, isCard }, by) => {
       const other = port.add?.(listingId);
       if (other) return other;
       const draft = drafts.get(listingId);
       if (accountId !== owner || !draft?.open) return { outcome: "closed" };
+      const [gradingCompany, certificationNumber] = draft.slab ?? [];
+      if (isCard && !isCard(gradingCompany ? { gradingCompany, certificationNumber: certificationNumber! } : null))
+        return { outcome: "other-card" };
       contexts.push(by);
       const picture = new TextDecoder().decode(body);
       const known = draft.photos.find((photo) => photo.body === picture);
@@ -304,7 +312,7 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       await list(9);
       await listing("lst_goodra");
       s.listed.set(number(9), [address(9, 1), address(9, 2)]);
-      s.drafts.set("lst_goodra", { open: true, room: 24, photos: [] });
+      s.drafts.set("lst_goodra", { slab: ["cgc", "#6037 232123"], open: true, room: 24, photos: [] });
       const ids = async () => (await s.shown()).cards.map(({ listingId }) => listingId);
       return { ...s, list, listing, ids };
     }
@@ -420,6 +428,23 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       expect(await s.ask({ intent: "confirm", cards: [{ listingId: number(9), front, back }] })).toMatchObject({
         unsaved: [],
       });
+    });
+
+    it("adds nothing once the seller gave the draft another number, before Channels knows it", async () => {
+      const s = await single();
+      await s.bring(9);
+      const draft = s.drafts.get("lst_goodra")!;
+      for (const number of ["6037232124", null]) {
+        draft.slab = ["CGC", number];
+        await s.later();
+        await s.run();
+        expect(draft.photos).toEqual([]);
+        expect(await s.card(9)).toMatchObject({ status: "waiting" });
+      }
+      draft.slab = ["CGC", slab];
+      await s.later();
+      await s.run();
+      expect(draft.photos).toHaveLength(2);
     });
 
     it("keeps to the first draft while it is there, and to neither when two others have the number", async () => {

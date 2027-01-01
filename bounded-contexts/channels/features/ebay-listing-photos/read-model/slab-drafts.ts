@@ -5,6 +5,7 @@ import type { StockRow } from "../../ebay-listing-stock/read-model/store";
 export type SlabDraft = Readonly<{
   listingId: string;
   title: string | null;
+  company: string;
   certificate: string;
   draftId: string;
   /** The list added this card before, and the draft it was given then is gone. */
@@ -50,7 +51,7 @@ export async function readSlabDrafts(
   const gone = new Set(listed.flatMap(({ draftId, status }) => (status === "withdrawn" ? [draftId] : [])));
   const again = added.filter(({ draftId }) => gone.has(draftId!));
   // A draft belongs to one card. One on eBay now comes before one that was added earlier.
-  const given = new Set(rows.flatMap((row) => (again.includes(row) ? [] : [row.draftId])));
+  const given = new Set(rows.flatMap((row) => (gone.has(row.draftId!) ? [] : [row.draftId])));
   const bySlab = new Map<string, typeof listed>();
   for (const listing of listed) {
     if (!listing.company || !listing.certificate) continue;
@@ -70,6 +71,6 @@ export async function readSlabDrafts(
     const named = new Set([only, ...removed].map(({ grade }) => grade?.trim().toUpperCase()));
     if (!again && !grades.some(({ label }) => named.has(label.toUpperCase()))) return [];
     given.add(only.draftId);
-    return [{ listingId, title, certificate, draftId: only.draftId, again }];
+    return [{ listingId, title, company, certificate, draftId: only.draftId, again }];
   });
 }
