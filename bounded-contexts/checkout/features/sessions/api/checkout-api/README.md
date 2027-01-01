@@ -22,7 +22,7 @@ to. Nothing here asks the payment provider.
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
-| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_handoff.rs` |
+| `POST /account/sell-list/confirm` | `list_confirm.rs`, `list_claims.rs`, `list_handoff.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -202,6 +202,15 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
     in between.
 23. A confirmation asks for no payment, payout or label. The order of a sold offer and what follows it are made by
     the workers.
+24. One confirmation at a time sells from each version of a Sell List. Before its first step a request stores a
+    claim in `checkout.sell-list-sale-v1-{fingerprint}`, which is named after the seller and the version, while the
+    list is at that version. Another confirmation is 409 `checkout_sell_list_sale_open` then, at either host, until
+    the list has changed. A request that has sold and listed nothing takes its own claim back where Marketplace
+    refused the step before it wrote anything. After any other answer, or none, the claim stays, and the same
+    confirmation goes on with it. From the claim on this host answers by itself, also where it has no room for a
+    step: that is 409 `checkout_handoff_interrupted`, and to confirm again goes on.
+25. An offer counts as sold only once Marketplace shows that this confirmation accepted it. Where it was accepted in
+    another way the line is `conflict`, and where nobody can say it is `ambiguous`.
 
 ## Settings
 
