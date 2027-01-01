@@ -27,7 +27,7 @@ pub(crate) const CLAIM: &str = "WITH due AS (
        SELECT reads.connection_id,binding.binding_id,link.counted_from FROM channels_ebay_order_reads reads
        JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=reads.connection_id
          AND binding.account_id=reads.account_id AND binding.environment=$1 AND binding.capabilities ? 'orders'
-       CROSS JOIN LATERAL (SELECT least(min(counted_from),(SELECT min(stock.updated_at)-interval '1 day'
+       CROSS JOIN LATERAL (SELECT least(min(counted_from),(SELECT min(stock.updated_at)-interval '86400 seconds'
   FROM channels_ebay_listing_stock stock WHERE stock.connection_id=reads.connection_id AND stock.status='added')) AS counted_from
          FROM channels_ebay_sale_links WHERE connection_id=reads.connection_id AND (ended_at IS NULL OR ended_at>now()-interval '2592000 seconds')) link
        WHERE reads.due_at<=now() AND (reads.lease_until IS NULL OR reads.lease_until<=now())

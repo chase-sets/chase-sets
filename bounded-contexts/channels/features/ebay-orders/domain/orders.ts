@@ -18,6 +18,8 @@ export const ebayOrderReading = {
   // That read also finds orders sold up to this long ago that eBay changed since, such as by a late
   // refund. It covers what earnings show, and a settled line must be kept for longer.
   changedBackMs: 90 * day,
+  // A card that sold this shortly before it was added may be in the stock that was added for it.
+  addedAskBackMs: day,
   pageSize: 200,
   // The most orders eBay returns when they are asked for by number.
   namedOrders: 50,

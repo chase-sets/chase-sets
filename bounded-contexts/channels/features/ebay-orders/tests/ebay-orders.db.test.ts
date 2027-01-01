@@ -758,9 +758,9 @@ describe("eBay sales", () => {
       expect(shop.recorder).toHaveBeenCalledTimes(2);
       expect(await shop.lines()).toMatchObject([
         { order_id: "first", state: "recorded" },
+        { order_id: "fourth", state: "recorded" },
         { order_id: "second", state: "in-check" },
         { order_id: "third", state: "in-check" },
-        { order_id: "fourth", state: "recorded" },
       ]);
     });
 

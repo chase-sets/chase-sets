@@ -1731,7 +1731,7 @@ mod job {
             RECHECK_BACK / 1000
         );
         let cards = flat(ADDED_TS)
-            .replace("${askBackSql}", "interval '1 day'")
+            .replace("${askBackSql}", "interval '86400 seconds'")
             .replace("${connection}", "reads.connection_id");
         let (_, added) = cards
             .split_once("addedCardsCountFromSql = (connection: string) => `")
@@ -1752,7 +1752,7 @@ mod job {
                 ),
                 (
                     "addedCardsCountFromSql(\"reads.connection_id\")",
-                    "import { addedCardsCountFromSql, nameSoldCards } from \"./added-cards\";",
+                    "import { addedCardsCountFromSql, addedCardVariation, findCountedCards, nameSoldCards } from \"./added-cards\";",
                     &added,
                 ),
             ],

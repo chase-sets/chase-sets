@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { stockDraftSql } from "../../ebay-listing-stock/read-model/store";
-import type { EbayOrderLine } from "../domain/orders";
+import { ebayOrderReading, type EbayOrderLine } from "../domain/orders";
 import type { EbayOrderReadJob } from "./store";
 
 /**
@@ -9,8 +9,7 @@ import type { EbayOrderReadJob } from "./store";
  */
 export const addedCardVariation = "added";
 
-// A card that sold this shortly before it was added may be in the stock that was added for it.
-const askBackSql = "interval '1 day'";
+const askBackSql = `interval '${ebayOrderReading.addedAskBackMs / 1000} seconds'`;
 
 /** From when orders may hold a card that was added from an eBay listing, for one `connection` in SQL. */
 export const addedCardsCountFromSql = (connection: string) => `(SELECT min(stock.updated_at)-${askBackSql}
