@@ -3299,12 +3299,14 @@ fn scope_promotion(id: &str) -> Response {
         "scp_done" => ("completed", 227, 3, 0, Value::Null),
         "scp_newer" => ("completed", 227, 0, 0, Value::Null),
         "scp_newer_running" => ("running", 9, 0, 0, Value::Null),
+        "scp_importing" => ("completed", 227, 0, 0, Value::Null),
         "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
     };
     Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
                                 "ownJobId": own },
-                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 } }))
+                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 },
+                 "importing": id == "scp_importing" }))
     .into_response()
 }
 
@@ -7140,6 +7142,25 @@ async fn a_scopes_page_says_that_its_promotion_waits_or_runs_and_does_not_offer_
     let daily = "/catalog/integrations?providerKey=tcgdex&expansionId=scp_queued&scopeRecordId=scp_queued&languageCode=en";
     let (_, _, html) = pilot.send(get(daily, Some("staff"))).await;
     assert!(!html.contains(promote), "{html}");
+}
+
+#[tokio::test]
+async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let importing = "An import of this scope is queued or running.";
+
+    let (_, actions) = promotion_parts(&pilot, "scp_importing").await;
+    assert!(actions.contains(importing) && !actions.contains(promote), "{actions}");
+    assert!(actions.contains(r#"data-catalog-merge-candidate-bulk-defer="true""#), "{actions}");
+    let (_, actions) = promotion_parts(&pilot, "scp_done").await;
+    assert!(!actions.contains(importing) && actions.contains(promote), "{actions}");
+
+    // The daily workbench for the same scope.
+    let daily =
+        "/catalog/integrations?providerKey=tcgdex&expansionId=scp_importing&scopeRecordId=scp_importing&languageCode=en";
+    let (_, _, html) = pilot.send(get(daily, Some("staff"))).await;
+    assert!(html.contains(importing) && !html.contains(promote), "{html}");
 }
 
 #[tokio::test]

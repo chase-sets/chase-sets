@@ -1465,7 +1465,7 @@ fn partition(rows: &[Candidate]) -> (usize, usize, usize) {
 /// Scope review actions (admin-web's `CatalogScopeBulkReviewActions`), on a scope's own surface:
 /// Promote all ready and Defer remainder, each a form that queues one job over the whole scope,
 /// which picks its candidates when it runs. The counts are this page's rows only. While a promotion of the
-/// scope is queued or running, that is said instead of offering another.
+/// scope is queued or running, that is said instead of offering another; so is an import of it, which has to end first.
 #[component(css = DailyPage)]
 fn ScopeReviewModule<'a>(t: Cat, screen: &'a DailyScreen, context: &'a str) -> impl Render {
     let (model, manage) = (&screen.read.read_model, screen.manage);
@@ -1503,6 +1503,10 @@ fn ScopeReviewModule<'a>(t: Cat, screen: &'a DailyScreen, context: &'a str) -> i
                     <div class={Callout::INFO} role="status">
                         <p>{promoting}</p>
                         <a class={Words} href={progress}>{t.wb_merge_bulk_promotion_link()}</a>
+                    </div>
+                } else if screen.importing {
+                    <div class={Callout::INFO} role="status">
+                        <p>{t.wb_merge_bulk_promotion_importing()}</p>
                     </div>
                 } else {
                     <form method="post" action={&action} class={Row} data-catalog-merge-candidate-bulk-promote="true">

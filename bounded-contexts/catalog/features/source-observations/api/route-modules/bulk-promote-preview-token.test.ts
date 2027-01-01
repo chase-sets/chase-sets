@@ -3,6 +3,7 @@ import type { SourceObservationPromotionPreview } from "../../read-model/queries
 import type { SourceObservationRouteServices } from "../route";
 import { promotionAdmissionHarness, type PromotionAdmissionHarnessOptions } from "./promotion-admission-test-harness";
 import { buildApp, promotionPreviewFixture } from "./route-test-harness";
+import { CatalogSetImportRunningError } from "../source-observation-set-imports";
 
 // A bulk promotion presents the token its preview returned. The API admits it
 // in one transaction: it locks the selected rows, previews them again,
@@ -96,6 +97,22 @@ describe("source observation routes: bulk promotion preview token", () => {
     }
     expect((await post(app, path, { ...body, previewToken: token })).status).toBe(202);
     expect(enqueueJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the sets whose import has to end first", async () => {
+    const app = buildApp({
+      admitBulkPromotionJob: vi.fn(async () => {
+        throw new CatalogSetImportRunningError(["Scarlet & Violet Energy", "Skyridge"]);
+      }),
+    } as unknown as SourceObservationRouteServices);
+    const refused = await post(app, path, { observationIds: ["obs_1", "obs_2"], previewToken: "spp1.synthetic" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: {
+        code: "set_import_running",
+        message: expect.stringContaining("for: Scarlet & Violet Energy, Skyridge."),
+      },
+    });
   });
 
   it("previews and executes the daily answer's allowed scope and refuses scope or draft drift", async () => {

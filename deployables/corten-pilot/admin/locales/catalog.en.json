@@ -1919,6 +1919,7 @@
   "wb_merge.bulk.promote_all": "Promote all ready",
   "wb_merge.bulk.promotion_queued": "A promotion of this scope is already queued.",
   "wb_merge.bulk.promotion_running": "A promotion of this scope is already running.",
+  "wb_merge.bulk.promotion_importing": "An import of this scope is queued or running. You can promote all ready candidates when it has ended. Reload the page to check.",
   "wb_merge.bulk.promotion_link": "Show how far it is",
   "wb_merge.bulk.promote_all.skip": "{count} on this page need review. Promotion skips candidates that are not ready.",
   "wb_merge.bulk.summary.conflict": "{count} on this page need conflict resolution",

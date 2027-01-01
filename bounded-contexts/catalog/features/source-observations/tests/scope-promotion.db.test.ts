@@ -18,6 +18,7 @@ import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
+import { bulkReviewJobRoutes } from "../api/route-modules/bulk-review-job-routes";
 import { scopePromotionRoutes } from "../api/route-modules/scope-promotion-routes";
 import { createSourceObservationRuntime } from "../api/runtime";
 import type { CatalogScopePromotionResponse } from "../api/source-observation-runtime-contracts";
@@ -108,7 +109,7 @@ describeDb("how far the promotion of a scope is", () => {
   it("has none before the first one, and is only for who may see the jobs", async () => {
     await queue(1, "ref_other");
     await queue(2, "ref_set", { kind: "merge-candidate-defer" });
-    expect(await read("ref_set")).toEqual({ status: 200, body: { promotion: null, newerCards: 0 } });
+    expect(await read("ref_set")).toEqual({ status: 200, body: { promotion: null, newerCards: 0, importing: false } });
     expect((await read("ref_set", me, [])).status).toBe(403);
   });
 
@@ -289,13 +290,149 @@ describeDb("how far the promotion of a scope is", () => {
   it("counts every promoted card that differs when no finished promotion is kept", async () => {
     await card("differs", { differs: true });
     await card("same");
-    expect((await read("ref_set")).body).toEqual({ promotion: null, newerCards: 1 });
+    expect((await read("ref_set")).body).toEqual({ promotion: null, newerCards: 1, importing: false });
 
     // A promotion of before the cutover only approved cards.
     const legacy = await queue(5, "ref_set");
     await pool.query(`UPDATE ${jobs} SET job_kind = 'merge-candidate-promote' WHERE job_id = $1`, [legacy]);
     await become(legacy, "completed", { completed: 2 });
     expect(await newerCards()).toBe(1);
+  });
+
+  const importJobs = "catalog_source_observation_integration_durable_jobs";
+  const jobCount = async () => (await pool.query(`SELECT job_id FROM ${jobs}`)).rows.length;
+
+  async function set(scopeRecordId: string, name: string) {
+    await pool.query(
+      `INSERT INTO catalog_scope_records (
+         scope_record_id, product_domain, scope_kind, reference_type_key, reference_record_id, reference_record_key, name
+       ) VALUES ($1, 'pokemon', 'expansion', 'expansion', $1, $1, $2)`,
+      [scopeRecordId, name],
+    );
+  }
+
+  /** A provider's import that the sync `${jobId}_run` of the set started. Its own row stays as an interrupted one does. */
+  async function importOf(jobId: string, scopeRecordId: string, status = "queued") {
+    await pool.query(
+      `INSERT INTO ${importJobs} (job_id, job_kind, status, payload, progress, created_at, updated_at)
+       VALUES ($1::text || '_run', 'catalog-sync-scope', 'queued',
+               jsonb_build_object('scope', jsonb_build_object('reference', jsonb_build_object('scopeRecordId', $2::text))), '{}', now(), now()),
+              ($1, 'import', $3, jsonb_build_object('syncRunId', $1::text || '_run'), '{}', now(), now())`,
+      [jobId, scopeRecordId, status],
+    );
+  }
+
+  const importBecomes = (jobId: string, status: string) =>
+    pool.query(`UPDATE ${importJobs} SET status = $2 WHERE job_id = $1`, [jobId, status]);
+
+  const promote = (body: object, path = "/merge-candidate-bulk-jobs") => {
+    const app = new Hono<CatalogAuthoringEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { permissions: ["catalog.view", "catalog.manage"] });
+      c.set("context", me);
+      await next();
+    });
+    app.route("/", bulkReviewJobRoutes(runtime));
+    return app.request(path, { method: "POST", body: JSON.stringify(body) });
+  };
+  const promoteSet = (scopeRecordId: string) => promote({ kind: "merge-candidate-promote", scopeRecordId });
+
+  it("refuses to promote a set while its own import is queued or running, and only until that has ended", async () => {
+    // The order of events of SM Black Star Promos: promoted again before its import had written the cards.
+    await set("ref_set", "SM Black Star Promos");
+    await card("SM197");
+    await imported("SM197", 1, "recorded");
+    await become(await queue(2, "ref_set"), "completed", { completed: 1 });
+    await importOf("job_import", "ref_set");
+
+    for (const status of ["queued", "running"]) {
+      await importBecomes("job_import", status);
+      const refused = await promoteSet("ref_set");
+      expect(refused.status, status).toBe(409);
+      expect(await refused.json()).toEqual({
+        error: {
+          code: "set_import_running",
+          message:
+            "Nothing was promoted, because an import is still queued or running for: SM Black Star Promos. Promote when it has ended, or cancel the import first.",
+        },
+      });
+      expect((await read("ref_set")).body.importing).toBe(true);
+    }
+    expect(await jobCount()).toBe(1);
+
+    // Another set is promoted, and this one's remainder may still be deferred.
+    expect((await promoteSet("ref_other")).status).toBe(202);
+    expect((await promote({ kind: "merge-candidate-defer", scopeRecordId: "ref_set" })).status).toBe(202);
+
+    await imported("SM197", 3, "recorded");
+    for (const status of ["failed", "completed"]) {
+      await importBecomes("job_import", status);
+      expect((await read("ref_set")).body.importing, status).toBe(false);
+      expect((await promoteSet("ref_set")).status, status).toBe(202);
+    }
+  });
+
+  it("knows a set's import by its batch, and by a sync that only linked it", async () => {
+    await pool.query(
+      `INSERT INTO catalog_scope_sync_batches (batch_id, selection, budget, plan_fingerprint, preview, status, event_context)
+       VALUES ('job_batch', '{}', '{}', 'synthetic', '{}', 'running', '{}')`,
+    );
+    await pool.query(
+      `INSERT INTO catalog_scope_sync_batch_units (batch_id, scope_record_id, ordinal, plan, state)
+       VALUES ('job_batch', 'ref_waits', 1, '{}', 'queued'), ('job_batch', 'ref_runs', 0, '{}', 'running'),
+              ('job_batch', 'ref_failed', 2, '{}', 'failed'), ('job_batch', 'ref_ended', 3, '{}', 'completed')`,
+    );
+    for (const id of ["ref_waits", "ref_runs"]) expect((await promoteSet(id)).status, id).toBe(409);
+    for (const id of ["ref_failed", "ref_ended"]) expect((await promoteSet(id)).status, id).toBe(202);
+    await pool.query("UPDATE catalog_scope_sync_batches SET status = 'cancelled'");
+    await pool.query(
+      "UPDATE catalog_scope_sync_batch_units SET state = 'cancelled' WHERE state IN ('queued', 'running')",
+    );
+    for (const id of ["ref_waits", "ref_runs"]) expect((await promoteSet(id)).status, id).toBe(202);
+
+    await importOf("job_shared", "ref_first");
+    await pool.query(
+      `INSERT INTO catalog_scope_sync_state (
+         scope_key, provider_key, unit_key, product_domain, scope_record_id, display_name, role, requirement, state, last_job_id
+       ) VALUES ('synthetic', 'tcgdex', 'synthetic', 'pokemon', 'ref_second', 'TCGdex', 'synthetic', 'optional', 'pending',
+                 'job_shared')`,
+    );
+    for (const id of ["ref_first", "ref_second"]) expect((await promoteSet(id)).status, id).toBe(409);
+    await importBecomes("job_shared", "completed");
+    for (const id of ["ref_first", "ref_second"]) expect((await promoteSet(id)).status, id).toBe(202);
+  });
+
+  it("names the sets that hold up a promotion of source records from several", async () => {
+    await set("ref_a", "Skyridge");
+    await set("ref_b", "Scarlet & Violet Energy");
+    await set("ref_c", "Crystal Guardians");
+    for (const id of ["a", "b", "c"]) await card(`obs_${id}`, { scopeRecordId: `ref_${id}` });
+    await importOf("job_a", "ref_a");
+    await importOf("job_b", "ref_b", "running");
+    await importOf("job_elsewhere", "ref_elsewhere");
+    const promoteRecords = (...observationIds: string[]) =>
+      runtime.enqueueBulkReviewJob({ action: "promote", observationIds, context: me });
+
+    await expect(promoteRecords("obs_a", "obs_b", "obs_c")).rejects.toMatchObject({
+      name: "CatalogSetImportRunningError",
+      setNames: ["Scarlet & Violet Energy", "Skyridge"],
+    });
+    expect(await jobCount()).toBe(0);
+    expect(await promoteRecords("obs_c")).toMatchObject({ status: "queued" });
+    await runtime.enqueueBulkReviewJob({ action: "reject", observationIds: ["obs_a"], reason: "Wrong", context: me });
+  });
+
+  it("counts a card again that an import changed after the promotion was taken, and had passed it", async () => {
+    await card("SM197");
+    await imported("SM197", 1, "recorded");
+    const taken = await queue(2, "ref_set");
+    await importOf("job_late", "ref_set");
+    await imported("SM197", 3, "recorded");
+    await importBecomes("job_late", "completed");
+    const result = { requested: 1, promoted: 0, deferred: 0, skippedNotEligible: 1, failed: 0, outcomes: [] };
+    await become(taken, "completed", { completed: 1 }, result);
+    expect((await read("ref_set")).body).toMatchObject({ newerCards: 1, importing: false });
+    expect((await promoteSet("ref_set")).status).toBe(202);
   });
 
   it("reads a promotion stored under the kind of earlier releases", async () => {
