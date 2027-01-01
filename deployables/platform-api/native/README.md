@@ -298,6 +298,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `tools/call` of 16 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
+| `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
 | `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-read) and [Inventory](../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api/README.md#what-agents-read) read for | What an account bought and sold, its stock, its files and the result of a change, and for operators the postage policies and what came back |
 | `POST /mcp`: `resources/read` of an order, an item in stock and a file | The same of one of them |
@@ -363,6 +364,7 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
+`native-agent-ordering-changes-parity.test.ts`,
 `native-agent-inventory-parity.test.ts`, `native-agent-fulfillment-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts` and
 `native-agent-economics-parity.test.ts` compare both hosts.

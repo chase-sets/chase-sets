@@ -2,6 +2,7 @@
 //! policies an operator keeps, for the platform API's native host. README.md lists the routes and the
 //! database access they need.
 
+pub mod agent_changes;
 pub mod agent_reads;
 pub mod agents;
 mod cancel;
