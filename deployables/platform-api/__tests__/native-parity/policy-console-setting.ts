@@ -422,7 +422,7 @@ export async function setting(bench: Bench) {
     door: "back",
     made: { version: 1, scheduled: true },
   });
-  // It ends before the last one begins, because either host may name any document that is in the way.
+  // It runs into the sooner one alone: of several, either host names whichever it reads first.
   const into = { effectiveFrom: from, effectiveUntil: "2030-03-01T00:00:00Z" };
   await step("is changed into the next", (policy) => ({ ...launch(policy), ...into }), {
     status: 400,
