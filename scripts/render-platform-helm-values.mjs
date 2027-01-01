@@ -119,8 +119,9 @@ const databasePoolMaxByComponent = {
   "platform-bootstrap": "4",
 };
 
-// Every append tells the relay, which wakes the groups that handle it. Without it a group is reached only when the
-// worker next looks for new events, once a second and one group at a time, and a read that follows a change may be 503.
+// An append tells the relay, which wakes the groups that handle it, for the source contexts the wake registry has
+// enabled. Without it a group is reached only when the worker next looks for new events, once a second and one group
+// at a time, and a read that follows a change may be 503.
 const stagingWakeNotifications = { PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true" };
 
 export const doksStagingWorkerEnvOverrides = {

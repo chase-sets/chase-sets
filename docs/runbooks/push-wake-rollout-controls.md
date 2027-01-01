@@ -19,7 +19,7 @@ Helm is the flag authority: `infrastructure/helm/platform/runtime-values.json` s
 
 | Helm-pinned flag | Preview | Staging | Production | Source |
 | --- | --- | --- | --- | --- |
-| `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` | `false` | `true` | `true` | Base component env; `doksStagingWorkerEnvOverrides` and `doksStagingApiOverrides.envOverrides`; `productionEnvOverrides` |
+| `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` | `false` | `true` | `true` | Base component env; `doksStagingWorkerEnvOverrides` and `doksStagingApiOverrides.envOverrides` (staging's API and worker; its bootstrap Job keeps `false`, and the relay finds those events by itself); `productionEnvOverrides` |
 | `WORKER_PROJECTION_WAKE_RELAY_ENABLED` | `false` | `true` | `true` | Base worker env; `doksStagingWorkerEnvOverrides`; `productionEnvOverrides` |
 | `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` | `false` | `false` | `false` | Base API env |
 | `READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED` | `false` | `false` | `false` | Base API env |
@@ -57,7 +57,7 @@ Issue #1229 asks for kill switches scoped by environment, phase, source context,
 
 | Scope | Status | How / gap |
 | --- | --- | --- |
-| Environment | Covered | Helm pins the environment values listed above: production emission/relay on, staging emission off/relay on, previews both off; api-wait/readiness off everywhere. |
+| Environment | Covered | Helm pins the environment values listed above: production and staging emission/relay on, previews both off; api-wait/readiness off everywhere. |
 | Source context | Covered | Registry `rolloutState` + `enablement` per source context, enforced by validators. Limitation: the registry is environment-global, so a per-context change is a code deploy, not an env flip. |
 | Projection group | Covered on the worker (this change) | `WORKER_WAKE_DISABLED_PROJECTIONS` disables relay fan-out and wake-runs for the group. Limitation: platform-api does not read this env, so `api-wait` intents for a disabled group are still enqueued; the scheduler retires them as `unknown-target` retries until TTL expiry (bounded, logged, polling unaffected). |
 | Route | Partial | `READ_CONSISTENCY_ROUTE_TUNING_JSON` tunes per-route wait budgets, and `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` kills the whole `api-wait` origin, but there is no per-route wake disable. Gap accepted: route waits remain correct without wakes, so the per-deployment origin switch is the operative control. |
