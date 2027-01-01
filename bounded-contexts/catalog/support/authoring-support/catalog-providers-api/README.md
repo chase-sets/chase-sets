@@ -279,7 +279,8 @@ These answers differ from those of the TypeScript API:
 14. The lease for proposed sets is taken for each of them and not for all at once, so somebody else may create one in
     between. Each set looks at what there is by then. A new record and the acceptance of its proposal are one
     transaction.
-15. What TCGdex says of a set is read up to 4 MiB. A longer answer is none.
+15. What TCGdex says of a set is read up to 1 MiB, and only from `https://api.tcgdex.net/`. A longer answer is none, and
+    neither is one that a profile or a redirect looks for elsewhere.
 
 ## Proof
 

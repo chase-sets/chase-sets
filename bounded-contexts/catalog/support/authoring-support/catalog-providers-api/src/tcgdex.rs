@@ -36,7 +36,7 @@ const ONE: Duration = Duration::from_secs(8);
 /// How many are asked about at once.
 const AT_ONCE: usize = 5;
 /// Far above what is told of one set.
-const LONGEST: usize = 4 << 20;
+const LONGEST: usize = 1 << 20;
 
 /// TCGdex, or what stands in for it.
 pub struct Tcgdex(Providers);
