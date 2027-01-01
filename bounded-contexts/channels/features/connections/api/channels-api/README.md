@@ -383,11 +383,11 @@ one of them is out of its bounds no tokens and no code of a grant are given, and
    `channel_order_history_revisions` and `channel_order_observations`, and `SELECT` on `channel_order_absorption`.
    For the prices of the market it needs `SELECT` and `UPDATE` on `channel_seller_market_evidence_requests`, and
    `SELECT`, `INSERT` and `UPDATE` on `channel_seller_market_evidence_subjects` and
-   `channel_seller_market_evidence_products`. For reports it needs `SELECT` and `INSERT` on
-   `channel_outbound_reservation_settlements`, `UPDATE` on `channel_live_export_operations` and
-   `channel_tracking_writeback_operations`, `DELETE` on `channel_outbound_operations`, `SELECT` and `UPDATE` on
-   `channel_outbound_lanes`, and what the [runner](../../../outbound-sync/api/outbound-operations-runner/README.md)
-   needs to tell a listing's link how its change ended.
+   `channel_seller_market_evidence_products`. For reports it needs `SELECT`, `INSERT`
+   and `UPDATE` on `channel_outbound_reservation_settlements`, `UPDATE` on `channel_live_export_operations` and
+   `channel_tracking_writeback_operations`, `DELETE` on `channel_outbound_operations`, and what the
+   [runner of wishes](../../../listing-composition/integrations/desired-state-runner/README.md) needs in Channels for
+   `record_outcome`, which tells a listing's link how its change ended.
 2. In Auth, `SELECT` and `INSERT` on `auth_connector_clients`, `SELECT`, `INSERT` and `UPDATE` on
    `auth_connector_grants`, and `SELECT` on `auth_first_contact_proofs`. While Channels' locks are held these
    statements have no limit of their own. The transaction in Channels is ended when it has been idle for
