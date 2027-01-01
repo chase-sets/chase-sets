@@ -90,9 +90,12 @@ impl Board for Fake {
     }
 }
 
-impl Store for (&Fake, Instant) {
+/// The requests, and when the looks for them began.
+struct Requests<'a>(&'a Fake, Instant);
+
+impl Store for Requests<'_> {
     async fn claim(&self) -> Result<Option<Operation>, Failure> {
-        let (fake, began) = self;
+        let Self(fake, began) = self;
         fake.looks.borrow_mut().push(began.elapsed().as_secs());
         if fake.unreadable.get() {
             return Err(Cause::Connect.into());
@@ -153,7 +156,7 @@ impl Groups for Fake {
 
 /// Serves for so many seconds, and says what it told.
 async fn served(fake: &Fake, count: usize, seconds: u64) -> Vec<(String, Worked)> {
-    let store = (fake, Instant::now());
+    let store = Requests(fake, Instant::now());
     let runners = Runners {
         board: fake,
         store: &store,

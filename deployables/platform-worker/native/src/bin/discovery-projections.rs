@@ -66,11 +66,11 @@ mod guard;
 mod idle;
 #[path = "../projections/job_schedule.rs"]
 mod job_schedule;
-#[cfg(windows)]
 #[path = "../projections/operator.rs"]
 mod operator;
 #[path = "../projections/operator_runs.rs"]
 mod operator_runs;
+#[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
 #[path = "../projections/reach.rs"]
