@@ -510,7 +510,7 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
     note(label, `${receipt} | ${await runs(native)}`);
     for (const { batch_id: id } of batches) note(`${label}-${String(id)}`, name(await said(native, String(id))));
   };
-  await paidOf({ inc, turned, gone, placed, batch, scopeOf });
+  const paying = await paidOf({ inc, turned, gone, placed, batch, scopeOf });
 
   // A scope that says nothing is refused in words for the operator.
   await batch("empty", [{ of: {} }]);
@@ -623,5 +623,20 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
     "z-cancelled",
     starting.then(async (receipt) => (await cancelled, receipt)),
   );
+  // And it imports nothing that is paid for, also what it asked for just before.
+  await paying("one");
+  await copy();
+  const asking = start().receipt();
+  await until("a paid scope is being started", asleep);
+  const stopped = servicesOf(native).scopeSyncBatches.cancel({ batchId: "one", context: asked });
+  await alone(
+    "z-cancelled-paid",
+    asking.then(async (receipt) => (await stopped, receipt)),
+  );
+  for (const { says } of await all(
+    native,
+    `SELECT concat_ws(' ',status,error_message) AS says FROM ${JOBS} WHERE job_kind='import'`,
+  ))
+    note("z-cancelled-paid-import", String(says));
   await unhinder();
 }
