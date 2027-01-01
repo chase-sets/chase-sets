@@ -1,11 +1,13 @@
 use std::{collections::HashSet, future::Future};
 
 use crate::{
-    ApplicationClaim, ApplicationError, ApplicationEvent, ApplicationLease, ApplicationOperation,
-    ApplicationReply, ApplySubscriptionPageError, ApplySubscriptionPageSettings,
-    MatchedSubscriptionEventError, SubscriptionErrorPolicy, SubscriptionEvent,
-    SubscriptionHandlerFailure, SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
-    SubscriptionPageTarget, claim_subscription_application, subscription_stream::DEFER,
+    ApplicationClaim, ApplicationCompletion, ApplicationError, ApplicationEvent, ApplicationLease,
+    ApplicationOperation, ApplicationReply, ApplySubscriptionPageError,
+    ApplySubscriptionPageSettings, MatchedSubscriptionEventError, SubscriptionErrorPolicy,
+    SubscriptionEvent, SubscriptionHandlerFailure, SubscriptionHandlerFailureKind,
+    SubscriptionHandlerProgress, SubscriptionPageTarget,
+    subscription_application::{claim_from, completed},
+    subscription_stream::DEFER,
 };
 
 /// Same statement as the incumbent `loadProjectionBlockedStreamsForBatch`.
@@ -16,11 +18,20 @@ WHERE projection_key = $1
   AND stream_id = ANY($2::text[])
   AND state IN ('blocked', 'retrying')"#;
 
+/// Takes back what this transaction has inserted for the events that its page does not
+/// reach, so that no claim of an event nobody applied is ever stored.
+pub(crate) const UNCLAIM: &str = r#"DELETE FROM event_subscription_applications
+WHERE projection_key = $1
+  AND event_id = ANY($2::text[])
+  AND status = 'started'
+  AND lease_fencing_token = $3::bigint"#;
+
 /// Page-specific operations use the same target session as begin, ledger and
 /// commit. The blocked-stream snapshot includes both blocked and retrying rows.
 /// During individual fallback the stream operations are independently durable.
 /// The runtime owns both stream statements; targets execute them as given
-/// (`defer` binds `$1` key, `$2` stream, `$3` position, `$4` version).
+/// (`defer` binds `$1` key, `$2` stream, `$3` position, `$4` version; `unclaim`
+/// binds `$1` key, `$2` event IDs, `$3` lease number).
 pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
     fn blocked_streams(
         &mut self,
@@ -34,6 +45,29 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
         key: &str,
         event: ApplicationEvent<'_>,
     ) -> impl Future<Output = Result<(), Self::Error>>;
+    /// Executes the operations in this order and returns the replies in it. None
+    /// depends on the reply to another, so a target may send them all at once. The
+    /// first that fails is the failure of all.
+    fn ledger_all(
+        &mut self,
+        operations: &[ApplicationOperation<'_>],
+    ) -> impl Future<Output = Result<Vec<ApplicationReply>, Self::Error>> {
+        async move {
+            let mut replies = Vec::with_capacity(operations.len());
+            for operation in operations {
+                replies.push(self.ledger(*operation).await?);
+            }
+            Ok(replies)
+        }
+    }
+    /// How many rows the statement deleted.
+    fn unclaim(
+        &mut self,
+        statement: &'static str,
+        key: &str,
+        events: &[&str],
+        fencing_token: i64,
+    ) -> impl Future<Output = Result<u64, Self::Error>>;
     /// `next` is on `event`'s stream, and the open transaction applies it right
     /// after `event`, or commits neither. So `event`'s handler, which
     /// `apply_in_page` runs next, may leave to it what it would do again.
@@ -177,15 +211,44 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             } else {
                 HashSet::new()
             };
+        // The claims of a whole page take one round trip together. What an insert finds
+        // already there is looked at only when it is the event's turn.
+        let claims: Vec<_> = rows
+            .iter()
+            .map(|(_, row)| row.application_identity())
+            .filter(|event| span == PageSpan::Whole && !blocked.contains(event.stream_id))
+            .map(|event| ApplicationOperation::Insert { key, event, lease })
+            .collect();
+        let replies = db.ledger_all(&claims).await;
+        let replies = replies.map_err(|e| Ledger(ApplicationError::Query(e)))?;
+        if replies.len() != claims.len() {
+            return Err(Ledger(ApplicationError::InvalidReply));
+        }
+        let mut replies = replies.into_iter();
         let mut complete = Vec::new();
         let mut incomplete = None;
         let mut done = events.len();
         let mut rows = rows.into_iter().peekable();
         while let Some((index, row)) = rows.next() {
             check(active)?;
-            // Nothing is claimed or deferred for an event the page does not reach.
+            // Nothing stays claimed or is deferred for an event the page does not reach.
             if started > 0 && !db.owes_next() && !db.may_start(true) {
                 done = index;
+                let left = std::iter::once((index, row)).chain(rows);
+                let left: Vec<_> = left
+                    .map(|(_, row)| row.application_identity())
+                    .filter(|event| !blocked.contains(event.stream_id))
+                    .zip(replies)
+                    .filter(|(_, reply)| matches!(reply, ApplicationReply::Status(Some(_))))
+                    .map(|(event, _)| event.id)
+                    .collect();
+                if !left.is_empty() {
+                    let deleted = db.unclaim(UNCLAIM, key, &left, lease.fencing_token).await;
+                    let deleted = deleted.map_err(|e| Ledger(ApplicationError::Query(e)))?;
+                    if deleted != left.len() as u64 {
+                        return Err(Ledger(ApplicationError::InvalidReply));
+                    }
+                }
                 break;
             }
             started += 1;
@@ -194,12 +257,16 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                 db.defer(DEFER, key, event).await.map_err(Defer)?;
                 continue;
             }
-            let ApplicationClaim::Claimed(claim) =
-                claim_subscription_application(key, event, lease, &mut *active, async |op| {
-                    db.ledger(op).await
-                })
-                .await
-                .map_err(Ledger)?
+            let ApplicationClaim::Claimed(claim) = claim_from(
+                key,
+                event,
+                lease,
+                replies.next(),
+                &mut *active,
+                async |op| db.ledger(op).await,
+            )
+            .await
+            .map_err(Ledger)?
             else {
                 if db.owes_next() {
                     return Err(LeftUndone);
@@ -258,15 +325,22 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                 }
             }
         }
-        for (claim, positions) in complete {
-            claim
-                .complete(positions.as_deref(), &mut *active, async |op| {
-                    db.ledger(op).await
-                })
-                .await
-                .map_err(Ledger)?;
-        }
         check(active)?;
+        let mut completions = Vec::with_capacity(complete.len());
+        for (claim, positions) in &complete {
+            let output_positions = positions.as_deref();
+            let applied = ApplicationCompletion::Applied { output_positions };
+            completions.push(claim.completion(applied).map_err(Ledger)?);
+        }
+        let replies = db.ledger_all(&completions).await;
+        let replies = replies.map_err(|e| Ledger(ApplicationError::Query(e)))?;
+        check(active)?;
+        if replies.len() != completions.len() {
+            return Err(Ledger(ApplicationError::InvalidReply));
+        }
+        for reply in &replies {
+            completed(reply).map_err(Ledger)?;
+        }
         db.commit().await.map_err(CommitUnconfirmed)?;
         Ok(PageOutcome::Committed { incomplete, done })
     }
