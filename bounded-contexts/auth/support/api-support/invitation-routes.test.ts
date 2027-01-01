@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
+  AFFIRMED_REGISTRATION_CONSENT_SUBMISSION,
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
   withRegistrationConsentResolution,
 } from "./registration-consent-test-support";
@@ -806,8 +807,12 @@ describe("invitation auth routes", () => {
     );
   });
 
-  it("inspects a valid pending invitation for the recipient page", async () => {
+  it.each([
+    ["somebody with an account", { user_id: "usr_1" }, false],
+    ["a new person", null, true],
+  ])("inspects a valid pending invitation for the recipient page: %s", async (_who, user, registers) => {
     const services = createServices();
+    services.identity.getUserByEmail.mockResolvedValue(user as never);
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
     const app = buildApp(services);
@@ -821,6 +826,7 @@ describe("invitation auth routes", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       status: "pending",
+      registers,
       invitationId: "ivt_1",
       email: "seller@example.com",
       accountName: "Competitive Cards",
@@ -1215,7 +1221,10 @@ describe("invitation auth routes", () => {
     );
   });
 
-  it("forwards the server-minted registration consent submission to the identity constructor", async () => {
+  it.each([
+    ["the unaffirmed one when the page sent none", undefined, SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION],
+    ["the page's own", AFFIRMED_REGISTRATION_CONSENT_SUBMISSION, AFFIRMED_REGISTRATION_CONSENT_SUBMISSION],
+  ])("forwards a registration consent submission to the identity constructor: %s", async (_which, sent, forwarded) => {
     const services = createServices();
     services.identity.getUserByEmail.mockResolvedValue(null);
     const identityMutations = createIdentityMutations();
@@ -1229,12 +1238,13 @@ describe("invitation auth routes", () => {
         invitationId: "ivt_1",
         token: "invite_token",
         password: "correct horse battery staple",
+        registrationConsent: sent,
       }),
     });
 
     expect(response.status).toBe(200);
     expect(identityMutations.createPersonalIdentity).toHaveBeenCalledWith(
-      expect.objectContaining({ registrationConsent: SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION }),
+      expect.objectContaining({ registrationConsent: forwarded }),
     );
   });
 

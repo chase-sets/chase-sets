@@ -13,6 +13,6 @@ export const publicPrivacyPolicyPublicationRecord = {
   ownerApprovalReference: "todd-ruling-4388-6115402920",
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:ef0609d5c720a1f05a6afa5ece8dfcc237a9ba440f61ee58f9067c2fe820b66b",
+  contentFingerprint: "sha256:1ba4884ccdb67127b9963f1832936fb159bfe648df00a1523d9e19751844e645",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"privacy-policy">;

@@ -23,13 +23,17 @@ pub mod streams;
 pub mod wakes;
 
 use chase_sets_api_mounts::Context;
+use chase_sets_platform_control_api::health;
 use corten::{App, Routes};
 use native::Native;
 use observe::Observed;
 use relay::Relay;
-use std::io;
+use std::{io, time::Duration};
 use streams::Streams;
 use tokio::net::TcpListener;
+
+/// Shorter than the three seconds the chart lets Kubernetes wait.
+const READY_WITHIN: Duration = Duration::from_millis(2_500);
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
@@ -113,7 +117,17 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
     }
-    let app = App::new(Routes::new());
+    let asked = native.clone();
+    let app = App::new(Routes::new())
+        .ready(move || {
+            let asked = asked.clone();
+            async move { asked.is_ready().await }
+        })
+        .ready_within(READY_WITHIN)
+        .task("health", |signal| async move {
+            signal.aborted().await;
+            health::stop();
+        });
     let streams = native.streams();
     let app = match streams.clone() {
         Some(streams) => app.task("streams", |signal| async move {

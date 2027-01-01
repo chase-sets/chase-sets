@@ -22,6 +22,7 @@ mod cancellation;
 mod delivery;
 mod labels;
 mod reserve;
+mod submission;
 mod support;
 pub use delivery::{RefundDecisions, run_refund_decisions};
 
@@ -51,16 +52,19 @@ pub async fn run_group_fenced(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
-    match group {
-        Group::Cancellation => {
-            let members = (Cancellations, Captures);
-            postgres::run_group_fenced(members, &sources, target, control, owner).await
+    let pass = async {
+        match group {
+            Group::Cancellation => {
+                let members = (Cancellations, Captures);
+                postgres::run_group_fenced(members, &sources, target, control, owner).await
+            }
+            Group::Support => {
+                let members = (Requests, Labels);
+                postgres::run_group_fenced(members, &sources, target, control, owner).await
+            }
         }
-        Group::Support => {
-            let members = (Requests, Labels);
-            postgres::run_group_fenced(members, &sources, target, control, owner).await
-        }
-    }
+    };
+    submission::soon_after(pass, control).await
 }
 
 /// One leased step of a group's replay-only recovery over both subscriptions.
@@ -95,22 +99,25 @@ pub async fn retry_group_fenced(
     checkpoint: &str,
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
-    match group {
-        Group::Cancellation => {
-            let members = (Cancellations, Captures);
-            postgres::retry_group_fenced(
-                members, &sources, target, control, owner, checkpoint, stream,
-            )
-            .await
+    let retry = async {
+        match group {
+            Group::Cancellation => {
+                let members = (Cancellations, Captures);
+                postgres::retry_group_fenced(
+                    members, &sources, target, control, owner, checkpoint, stream,
+                )
+                .await
+            }
+            Group::Support => {
+                let members = (Requests, Labels);
+                postgres::retry_group_fenced(
+                    members, &sources, target, control, owner, checkpoint, stream,
+                )
+                .await
+            }
         }
-        Group::Support => {
-            let members = (Requests, Labels);
-            postgres::retry_group_fenced(
-                members, &sources, target, control, owner, checkpoint, stream,
-            )
-            .await
-        }
-    }
+    };
+    submission::soon_after(retry, control).await
 }
 
 /// Ordering's cancellations. Public, as the other three are, so the host's registry reads

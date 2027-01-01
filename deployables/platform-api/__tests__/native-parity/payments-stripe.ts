@@ -111,8 +111,15 @@ const deposits = (change: Row = {}, action: Row = {}): Row => ({
   },
 });
 
-async function shown(bench: Bench, name: string, n: number, replies: readonly Reply[], expected: Told) {
-  const { native } = await asks(bench, name, 200, bench.at(asked(n), "owner"), replies);
+async function shown(
+  bench: Bench,
+  name: string,
+  n: number,
+  replies: readonly Reply[],
+  expected: Told,
+  caller: CallerName = "owner",
+) {
+  const { native } = await asks(bench, name, 200, bench.at(asked(n), caller), replies);
   const { processor_status, processor_redirect_url, buyer_action } = native.json<Told>();
   const is = JSON.stringify({ processor_status, processor_redirect_url, buyer_action });
   bench.compare.note(name, is === JSON.stringify(expected) ? null : `is ${is}`);
@@ -174,6 +181,8 @@ export async function sent(bench: Bench) {
   const one = (name: string, change: Row, expected: Told, more: readonly Reply[] = []) =>
     shown(bench, name, n, [{ body: told(n, change) }, ...more], expected);
   await one("its buyer is sent on", {}, is("requires_action", next));
+  // An agent is not told where the provider goes on with a payment.
+  await shown(bench, "its buyer's agent", n, [{ body: told(n) }], is("requires_action", null), "agent that sells");
   await one("nowhere to be sent", { next_action: null }, is("requires_action", null));
   await one(
     "an address without https",
@@ -226,6 +235,8 @@ export async function byBankAccount(bench: Bench) {
   const one = (name: string, change: Row, action?: Told["buyer_action"]) =>
     shown(bench, name, n, [{ body: told(n, change) }], is("processing", recorded, action));
   await one("deposits with a code", deposits(), confirm());
+  const byAgent = is("processing", null, confirm({ url: null }));
+  await shown(bench, "deposits, for an agent", n, [{ body: told(n, deposits()) }], byAgent, "agent that sells");
   await one("two amounts", deposits({ microdeposit_type: "amounts" }), confirm({ deposit_type: "amounts" }));
   await one("no kind", deposits({ microdeposit_type: null }), confirm({ deposit_type: "amounts" }));
   for (const [name, arrival_date, arrives_at] of [

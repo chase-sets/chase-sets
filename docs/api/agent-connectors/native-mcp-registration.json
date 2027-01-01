@@ -6927,6 +6927,10 @@
               "refunded_amount": {
                 "type": "string",
                 "description": "Total refunded amount."
+              },
+              "payment_page_url": {
+                "type": "string",
+                "description": "Chase Sets page where the signed-in buyer completes the payment. Present while the payment waits for confirmation."
               }
             }
           },
@@ -6982,7 +6986,8 @@
       "idempotency_key": "not-applicable",
       "dry_run_supported": false,
       "expected_usage": [
-        "Use before refund, support, or order readiness actions."
+        "Use before refund, support, or order readiness actions.",
+        "While the payment waits for confirmation, give the buyer payment_page_url. No payment provider address or client secret is returned."
       ]
     },
     {
@@ -9227,7 +9232,7 @@
     {
       "name": "settlement.request-payout",
       "title": "Request Payout",
-      "description": "Request an account payout from available balance.",
+      "description": "Request an account payout from available balance. If the outcome is unknown, do not request another under a new key until the first outcome is confirmed. Look at the account's payouts with settlement.list-payouts. That list can lag, so a payout that is missing from it may still exist.",
       "service_id": "settlement",
       "risk": "sensitive",
       "access_scope": "account",
