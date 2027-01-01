@@ -21,7 +21,7 @@ import {
   type CardProductMatches,
   type CatalogCardPrinting,
 } from "./providers/tcgplayer/card-product-matching";
-import { matchPokemonCardProducts, type PendingFinish } from "./providers/tcgplayer/pokemon-card-product-matching";
+import { matchPokemonCardProducts, type KnownFinish } from "./providers/tcgplayer/pokemon-card-product-matching";
 
 const providerKey = "tcgplayer";
 const externalKeyOf = (productId: number) => `product:${productId}`;
@@ -80,19 +80,18 @@ export async function linkTcgplayerCardProducts(
       ],
     )
   ).rows;
-  const pending =
+  // Every finish, promoted or not: one promoted after the read above must still keep its place.
+  const knownFinishes =
     game === "pokemon"
       ? (
-          await input.db.query<PendingFinish>(
+          await input.db.query<KnownFinish>(
             `SELECT DISTINCT candidate.identity_json->>'collectorNumber' AS "number",
                     candidate.identity_json->>'variantKey' AS "variantKey"
                FROM catalog_merge_candidates candidate
               WHERE candidate.scope_record_id = $1 AND candidate.status <> 'rejected'
                 AND candidate.identity_json->>'productForm' = 'single'
                 AND candidate.identity_json->>'languageCode' = 'en'
-                AND candidate.identity_json->>'collectorNumber' IS NOT NULL
-                AND (candidate.status <> 'promoted' OR NOT EXISTS (
-                  SELECT 1 FROM catalog_items item WHERE item.catalog_item_id = candidate.applied_catalog_item_id))`,
+                AND candidate.identity_json->>'collectorNumber' IS NOT NULL`,
             [input.scopeRecordId],
           )
         ).rows
@@ -102,7 +101,7 @@ export async function linkTcgplayerCardProducts(
       ? matchPokemonCardProducts({
           products: input.post.products,
           printings,
-          pending,
+          knownFinishes,
           references: references.map((row) => ({ externalKey: row.external_key, catalogItemId: row.catalog_item_id })),
         })
       : matchByVersion(game, input.post.products, printings, references);

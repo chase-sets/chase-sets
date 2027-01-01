@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TcgplayerCardProduct } from "../../../../operator-session/domain/extension/card-products/contract";
-import { matchPokemonCardProducts, type PendingFinish } from "./pokemon-card-product-matching";
+import { matchPokemonCardProducts, type KnownFinish } from "./pokemon-card-product-matching";
 
 const card = (productId: number, productName: string, number?: string): TcgplayerCardProduct => ({
   productId,
@@ -19,12 +19,12 @@ function match(
   products: readonly TcgplayerCardProduct[],
   printings: readonly ReturnType<typeof item>[],
   references: readonly (readonly [catalogItemId: string, externalKey: string])[] = [],
-  pending: readonly PendingFinish[] = [],
+  pending: readonly KnownFinish[] = [],
 ) {
   const result = matchPokemonCardProducts({
     products,
     printings,
-    pending,
+    knownFinishes: pending,
     references: references.map(([catalogItemId, externalKey]) => ({ catalogItemId, externalKey })),
   });
   return {
@@ -56,7 +56,7 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
 
   it.each([
     ["a stamp", "Altaria - BW48 (Prerelease) [Staff]", "BW48", "card-version-unknown"],
-    ["a stamp beside the repeated number", "Altaria (BW48 Staff)", "BW48", "card-version-unknown"],
+    ["a stamp beside the repeated number", "Altaria (BW48/101 Staff)", "BW48/101", "card-version-unknown"],
     ["a foil it does not know", "Altaria - BW48 (Cosmos Holo)", "BW48", "card-version-unknown"],
     ["another name", "Swablu - BW48", "BW48", "card-name-differs"],
     ["an ordinary card where the Item is a delta species", "Fearow", "BW49", "card-name-differs"],
@@ -166,7 +166,14 @@ describe("matching a set's TCGplayer cards to Pokemon Items", () => {
 
   it("gives no shared key where a finish is a product of its own", () => {
     const printings = [item("Mew", "7", "standard"), item("Mew", "7", "reverse-holo")];
-    for (const mark of ["Reverse Holofoil", "Reverse Holo", "7 - Non-Holo", "Holo"])
+    for (const mark of [
+      "Reverse Holofoil",
+      "Reverse Holo",
+      "007/101 Reverse Holo",
+      "007/101 - Reverse Holo",
+      "7 - Non-Holo",
+      "Holo",
+    ])
       expect(match([card(1, "Mew", "007/101"), card(2, `Mew (${mark})`, "007/101")], printings)).toEqual({
         links: [],
         left: [

@@ -63,10 +63,10 @@ function cardNumber(value: string): string {
 const repeatedNumber = /^#?[A-Z]*\d+[A-Z]?(?:\/[A-Z]*\d+)?$/i;
 
 /** A mark that sells one of the shared finishes as a product of its own: "(Reverse Holofoil)", "(30 - Non-Holo)". */
-const separateFinish = /^(?:#?\w+ - )?(?:(?:\w+ )?non-holo|(?:reverse )?holo(?:foil)?|1st edition|unlimited)$/;
+const separateFinish = /^(?:[#\w/]* ?- )?(?:(?:\w+ )?non-holo|(?:reverse )?holo(?:foil)?|1st edition|unlimited)$/;
 
-/** A finish a source knows that has no Item yet. */
-export type PendingFinish = Readonly<{ number: string; variantKey: string | null }>;
+/** A finish a source knows, whether or not it has an Item yet. */
+export type KnownFinish = Readonly<{ number: string; variantKey: string | null }>;
 
 type PokemonCard = Readonly<{ name: string; pattern: string | null }>;
 type ReadCard = PokemonCard | "separate-finish" | null;
@@ -96,7 +96,7 @@ function readCard(product: TcgplayerCardProduct, itemNames: ReadonlySet<string>)
         return "";
       }
       unknown = true;
-      isSeparate ||= separateFinish.test(text);
+      isSeparate ||= separateFinish.test(described);
       return mark;
     });
   const plain = plainCardName(name);
@@ -113,7 +113,7 @@ export function matchPokemonCardProducts(
   input: Readonly<{
     products: readonly TcgplayerCardProduct[];
     printings: readonly CatalogCardPrinting[];
-    pending: readonly PendingFinish[];
+    knownFinishes: readonly KnownFinish[];
     references: readonly Readonly<{ externalKey: string; catalogItemId: string }>[];
   }>,
 ): Readonly<{
@@ -123,7 +123,7 @@ export function matchPokemonCardProducts(
   const matches: PokemonCardProductMatch[] = [];
   const exclusions: { product: TcgplayerCardProduct; code: CardProductExclusionCode }[] = [];
   const printingsByNumber = groupBy(input.printings, ({ number }) => cardNumber(number));
-  const pendingByNumber = groupBy(input.pending, ({ number }) => cardNumber(number));
+  const finishesByNumber = groupBy(input.knownFinishes, ({ number }) => cardNumber(number));
   const splitNumbers = new Set<string>();
   const keysOfItem = groupBy(input.references, ({ catalogItemId }) => catalogItemId);
   const holdersOfProduct = groupBy(input.references, ({ externalKey }) => externalKey.split(":")[1]!);
@@ -149,7 +149,7 @@ export function matchPokemonCardProducts(
     };
     const atNumber = printingsByNumber.get(number) ?? [];
     // A first edition beside a shadowless print belongs to that print's product, which has a set of its own.
-    const isShadowless = [...atNumber, ...(pendingByNumber.get(number) ?? [])].some(({ variantKey }) =>
+    const isShadowless = [...atNumber, ...(finishesByNumber.get(number) ?? [])].some(({ variantKey }) =>
       variantKey?.startsWith("shadowless"),
     );
     const finishes = pattern
@@ -214,7 +214,9 @@ export function matchPokemonCardProducts(
     )
       continue;
     // A finish that waits for its Item keeps its place, so the key does not depend on what is promoted first.
-    const existing = new Set([...atNumber, ...(pendingByNumber.get(number) ?? [])].map(({ variantKey }) => variantKey));
+    const existing = new Set(
+      [...atNumber, ...(finishesByNumber.get(number) ?? [])].map(({ variantKey }) => variantKey),
+    );
     const first = finishes.find(([variantKey]) => existing.has(variantKey))![0];
     for (const item of without) {
       const printing = sharedFinishes.find(([variantKey]) => variantKey === item.variantKey)?.[1];
