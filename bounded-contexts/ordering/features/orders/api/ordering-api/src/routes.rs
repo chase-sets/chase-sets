@@ -371,7 +371,11 @@ impl Routes {
                 _ => Err(unhandled().into()),
             }
         };
-        made.await.or_else(Stop::answer)
+        let told = match rule.path {
+            CANCEL_PURCHASE | CANCEL_SALE | PREVIEW | CONFIRM => Stop::answer,
+            _ => Stop::answer_as_it_is,
+        };
+        made.await.or_else(told)
     }
 }
 

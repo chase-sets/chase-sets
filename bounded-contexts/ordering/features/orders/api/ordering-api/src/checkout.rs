@@ -14,7 +14,10 @@ mod supply;
 mod triage;
 
 #[cfg(test)]
-pub use confirm::{STALE, TOO_LARGE};
+pub use {
+    asked::UNREADABLE,
+    confirm::{STALE, TOO_LARGE},
+};
 pub use {confirm::confirm, preview::Sources};
 
 use crate::changes::Stop;

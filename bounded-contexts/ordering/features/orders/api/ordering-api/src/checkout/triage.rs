@@ -136,7 +136,7 @@ fn choosable(options: &[Value]) -> Result<(), Stop> {
     for option in options {
         if option.is_null() {
             let told = "Cannot read properties of null (reading 'dimensionId')";
-            return Err(Stop::refused(told));
+            return Err(Stop::threw(told));
         }
         for name in ["dimensionId", "optionId"] {
             let missing = match option.get(name) {
@@ -145,11 +145,11 @@ fn choosable(options: &[Value]) -> Result<(), Stop> {
                 None => "undefined",
                 Some(_) => {
                     let told = format!("entry.{name}.trim is not a function");
-                    return Err(Stop::Refused(told));
+                    return Err(Stop::Threw(told));
                 }
             };
             let told = format!("Cannot read properties of {missing} (reading 'trim')");
-            return Err(Stop::Refused(told));
+            return Err(Stop::Threw(told));
         }
     }
     Ok(())
