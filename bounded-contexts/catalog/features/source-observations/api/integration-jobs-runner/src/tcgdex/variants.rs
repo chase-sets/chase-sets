@@ -193,6 +193,15 @@ pub struct Place<'a> {
     pub printed: Option<f64>,
 }
 
+/// The set and the language a card was asked for in.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    pub set: &'a str,
+    pub language: &'a str,
+    /// The printed count the set itself states, for a card that leaves it out.
+    pub printed: Option<f64>,
+}
+
 /// `correctTcgdexCard`. None where the card is not written as TCGdex writes one.
 pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
     let set = place.set;
