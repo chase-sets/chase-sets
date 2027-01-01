@@ -1180,6 +1180,11 @@ export function createSourceObservationIntegrationJobRuntime({
           lastRecordRenewedAt = Date.now();
         }
       },
+      // A cancelled import asks for no further page.
+      beforeProviderRequest: async () => {
+        throwIfJobRunCancelled(input.context);
+        await jobContext.renew();
+      },
       runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),
       onProgress: async (targetProgress) => {
         throwIfJobRunCancelled(input.context);

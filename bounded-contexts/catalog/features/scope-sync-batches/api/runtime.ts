@@ -173,10 +173,12 @@ export function createScopeSyncBatchRuntime(deps: {
         }
       }
     }
-    const cancelled = await (deps.counts?.cancelBatch ?? store.cancel)(input.batchId, input.context);
+    const { batch: cancelled, paidImports } = deps.counts
+      ? await deps.counts.cancelBatch(input.batchId, input.context)
+      : { batch: await store.cancel(input.batchId, input.context), paidImports: [] };
     // No import starts for the batch from here on. One that started before, while its set was not linked to its run yet,
     // is stopped here; until it has ended, no other batch takes the set.
-    for (const jobId of await store.listActivePaidImports(input.batchId)) {
+    for (const jobId of paidImports) {
       try {
         await deps.cancelIntegrationJob({ jobId, context: input.context });
       } catch {

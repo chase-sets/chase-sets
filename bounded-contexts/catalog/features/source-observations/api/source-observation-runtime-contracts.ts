@@ -508,6 +508,8 @@ export type CatalogSyncRunPayload = Readonly<{
   scope: CatalogSyncScope;
   selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[];
   preview: CatalogSyncProviderParticipationPreview;
+  /** The Scope Sync Batch that started the run. Runs from before this was stored do not say. */
+  batchId?: string;
 }>;
 
 export type CatalogSyncRunFanoutProgress = Readonly<{

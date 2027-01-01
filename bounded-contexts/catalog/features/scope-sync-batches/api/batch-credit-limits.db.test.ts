@@ -7,7 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
@@ -19,6 +19,7 @@ import {
 } from "../../source-observations/api/providers/scrydex/adapter";
 import { countQueryKey } from "../domain/count-acquisition";
 import { countAccountSlot, lockCountHeadroom } from "../read-model/count-store";
+import { createScopeSyncBatchStore } from "../read-model/store";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -430,8 +431,12 @@ const periodUnknown =
           "SELECT status FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import' ORDER BY created_at",
         )
       ).rows.map((row) => row.status);
-    /** Runs `work` in a transaction that stays open until `meanwhile` has run into it. */
-    async function holding(work: (db: PgQueryable) => Promise<unknown>, meanwhile: () => Promise<unknown>) {
+    /** Runs `work` in a transaction that stays open until `meanwhile` has run into it, and `last` before it commits. */
+    async function holding(
+      work: (db: PgQueryable) => Promise<unknown>,
+      meanwhile: () => Promise<unknown>,
+      last?: (db: PgQueryable) => Promise<unknown>,
+    ) {
       const client = await pool.connect();
       let waiting: Promise<unknown> | undefined;
       try {
@@ -449,6 +454,7 @@ const periodUnknown =
             ).toBeGreaterThan(0),
           { timeout: 20_000, interval: 50 },
         );
+        await last?.(client);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
@@ -466,14 +472,66 @@ const periodUnknown =
     it("starts no import for a batch that was cancelled while its worker was starting one", async () => {
       const batchId = await confirm(["op1"], 2);
       await holding(
-        async (db) => {
-          await lockCountHeadroom(db, slot);
-          await cancelRows(db, batchId);
-        },
+        (db) => lockCountHeadroom(db, slot),
         () => turn(),
+        (db) => cancelRows(db, batchId),
       );
+      expect((await batch(batchId)).units[0]!.attemptCount).toBe(1);
       expect(await imports()).toEqual([]);
       expect((await batch(batchId)).status).toBe("cancelled");
+    });
+
+    it("leaves a cancelled batch cancelled when a worker that was starting its last set reports it", async () => {
+      const batchId = await confirm(["op1", "op2"], 9);
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET state='completed' WHERE scope_record_id='op1'");
+      await holding(
+        (db) => lockCountHeadroom(db, slot),
+        () => turn(),
+        async (db) => {
+          await db.query("UPDATE catalog_scope_sync_batch_units SET state='cancelled' WHERE scope_record_id='op2'");
+          await db.query("UPDATE catalog_scope_sync_batches SET status='cancelled'");
+        },
+      );
+      expect((await batch(batchId)).units[1]!.attemptCount).toBe(1);
+      expect((await batch(batchId)).status).toBe("cancelled");
+      await services.scopeSyncBatches.resume({ batchId, context });
+      expect((await standing(batchId)).op2![0]).toBe("queued");
+    });
+
+    it("keeps a set that was started again from a worker that claimed it before", async () => {
+      const batchId = await confirm(["op1"], 2);
+      const { repository } = createScopeSyncBatchStore(pool);
+      const claim = (await repository.claimNext({ claimOwnerId: "late", claimTtlMs: 30_000 }))!;
+      await services.scopeSyncBatches.cancel({ batchId, context });
+      await services.scopeSyncBatches.resume({ batchId, context });
+      await turn();
+      const [started] = (await batch(batchId)).units;
+      expect(started).toMatchObject({ state: "running", attemptCount: 2, syncRunId: expect.any(String) });
+      await repository.recordRunning({ claim, syncRunId: "late" });
+      await repository.recordTerminal({ claim, state: "failed", errorMessage: "late" });
+      expect((await batch(batchId)).units[0]).toMatchObject({
+        state: "running",
+        errorMessage: null,
+        syncRunId: started!.syncRunId,
+      });
+      expect((await batch(batchId)).status).toBe("running");
+    });
+
+    it("knows whose import it is when a later batch with the set was cancelled too", async () => {
+      const first = await confirm(["op1"], 2);
+      await services.scopeSyncBatches.cancel({ batchId: first, context });
+      const second = await confirm(["op1"], 3);
+      await services.scopeSyncBatches.cancel({ batchId: second, context });
+      await services.scopeSyncBatches.resume({ batchId: first, context });
+      await turn();
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET sync_run_id=NULL");
+      await cancelRows(pool, first);
+      await expect(services.scopeSyncBatches.resume({ batchId: second, context })).rejects.toMatchObject(
+        refusal(first),
+      );
+      await services.scopeSyncBatches.resume({ batchId: first, context });
+      await services.scopeSyncBatches.cancel({ batchId: first, context });
+      expect(await statuses()).toEqual(["failed"]);
     });
 
     it("stops an import on cancel that its set is not linked to yet", async () => {
@@ -504,17 +562,22 @@ const periodUnknown =
       const batchId = await confirm(["op1", "op2"], 9);
       await turn();
       await turn();
-      await ended("completed");
       await pool.query("UPDATE catalog_scope_sync_batch_units SET state='failed' WHERE scope_record_id='op2'");
+      const { repository } = createScopeSyncBatchStore(pool);
+      const claim = (await repository.claimNext({ claimOwnerId: "ending", claimTtlMs: 30_000 }))!;
+      expect(claim.scopeRecordId).toBe("op1");
       await holding(
         async (db) => {
           await db.query("SELECT 1 FROM catalog_scope_sync_batches WHERE batch_id=$1 FOR UPDATE", [batchId]);
           await db.query("UPDATE catalog_scope_sync_batch_units SET state='queued' WHERE scope_record_id='op2'");
           await db.query("UPDATE catalog_scope_sync_batches SET status='queued'");
         },
-        () => turn(),
+        () =>
+          withPgTransaction(pool, (tx) =>
+            createScopeSyncBatchStore(tx).repository.recordTerminal({ claim, state: "completed", errorMessage: null }),
+          ),
       );
-      expect((await standing(batchId)).op1![0]).not.toBe("running");
+      expect((await standing(batchId)).op1![0]).toBe("completed");
       expect((await standing(batchId)).op2![0]).toBe("queued");
       expect(["queued", "running"]).toContain((await batch(batchId)).status);
     });

@@ -248,7 +248,11 @@ export function createScopeSyncCountRuntime(deps: {
     },
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
     cancelBatch: (batchId: string, context: EventStoreContext) =>
-      inBatchTurn((batches) => batches.cancel(batchId, context)),
+      inBatchTurn(async (batches) => {
+        const batch = await batches.cancel(batchId, context);
+        // Read in the same turn: an import that a resume starts afterwards is not one of them.
+        return { batch, paidImports: batch ? await batches.listActivePaidImports(batchId) : [] };
+      }),
     recordTerminal: (input: Parameters<Batches["repository"]["recordTerminal"]>[0]) =>
       withPgTransaction(deps.pool, (tx) => createScopeSyncBatchStore(tx).repository.recordTerminal(input)),
     resumeBatch: (batchId: string, context: EventStoreContext) =>

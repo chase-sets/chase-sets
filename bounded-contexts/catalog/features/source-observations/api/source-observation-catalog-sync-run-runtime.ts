@@ -793,6 +793,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
             scope: preview.scope,
             selectedUnits,
             preview,
+            ...(input.creditLimitBatchId && { batchId: input.creditLimitBatchId }),
           },
           progress: catalogSyncRunFanoutProgress(0, selectedUnits.length, null, null, "processing"),
           eventContext: input.context,

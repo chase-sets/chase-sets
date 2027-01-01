@@ -77,8 +77,8 @@ type UnitRow = Readonly<{
 }>;
 
 /**
- * Every Scrydex import that has not ended, and the batch that started it. A batch learns its run only after the run has
- * stored its imports, so until then it is the last batch with the set that was there before the run.
+ * Every Scrydex import that has not ended, and the batch that started it, as its run says. For a run stored before runs
+ * said so, it is the batch linked to it, else the last batch with the set that was there before the run.
  */
 const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_record_id,
                 job.payload->'scope'->>'ingestionUnitKey' AS unit_key
@@ -90,7 +90,8 @@ const activePaidImportsSql = `SELECT job.job_id, batch.batch_id, batch.scope_rec
            FROM catalog_scope_sync_batch_units unit
            JOIN catalog_scope_sync_batches starter ON starter.batch_id = unit.batch_id
            WHERE unit.scope_record_id = run.payload->'scope'->'reference'->>'scopeRecordId'
-             AND starter.created_at <= run.created_at
+             AND CASE WHEN run.payload ? 'batchId' THEN unit.batch_id = run.payload->>'batchId'
+                      ELSE starter.created_at <= run.created_at END
              AND unit.plan->'participationPreview'->'units' @> jsonb_build_array(
                    jsonb_build_object('unitKey', job.payload->'scope'->'ingestionUnitKey', 'selected', true))
            ORDER BY (unit.sync_run_id = run.job_id) IS TRUE DESC, starter.created_at DESC
@@ -408,8 +409,9 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET sync_run_id = $3, claim_owner_id = NULL, claimed_until = NULL, updated_at = now()
-       WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'`,
-      [input.claim.batchId, input.claim.scopeRecordId, input.syncRunId],
+       WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'
+         AND attempt_count = coalesce($4::integer, attempt_count)`,
+      [input.claim.batchId, input.claim.scopeRecordId, input.syncRunId, input.claim.attemptCount ?? null],
     );
   }
 
@@ -419,14 +421,23 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     errorMessage: string | null;
   }): Promise<void> {
     await lockBatch(input.claim.batchId);
-    await db.query(
+    const ended = await db.query(
       `UPDATE catalog_scope_sync_batch_units
        SET state = $3, error_message = $4, claim_owner_id = NULL, claimed_until = NULL,
            completed_at = now(), updated_at = now()
-       WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'`,
-      [input.claim.batchId, input.claim.scopeRecordId, input.state, input.errorMessage],
+       WHERE batch_id = $1 AND scope_record_id = $2 AND state = 'running'
+         AND attempt_count = coalesce($5::integer, attempt_count)
+       RETURNING scope_record_id`,
+      [
+        input.claim.batchId,
+        input.claim.scopeRecordId,
+        input.state,
+        input.errorMessage,
+        input.claim.attemptCount ?? null,
+      ],
     );
-    await refreshBatchStatus(input.claim.batchId);
+    // A set that was cancelled or started again meanwhile is no longer this claim's to end.
+    if (ended.rows.length > 0) await refreshBatchStatus(input.claim.batchId);
   }
 
   async function cancel(batchId: string, context: EventStoreContext): Promise<ScopeSyncBatchSnapshot | null> {
