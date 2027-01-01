@@ -23,7 +23,7 @@ chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-p
 # Makes an item of a graded card.
 chase-sets-inventory-api = { path = "../../../../../inventory/features/inventory-items/api/inventory-api" }
 # The photos another marketplace can show, and where they are served from.
-chase-sets-marketplace-listing-photos = { path = "../../../../../marketplace/features/listings/api/native-listing-photos", features = ["elsewhere"] }
+chase-sets-marketplace-listing-photos = { path = "../../../../../marketplace/features/listings/api/native-listing-photos", features = ["elsewhere", "native-postgres"] }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
 chrono = { version = "0.4", default-features = false, features = ["now", "std"] }

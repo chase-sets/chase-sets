@@ -1,14 +1,13 @@
 //! The graded cards of a seller's listings at eBay that become stock here, one item each with a draft
 //! listing (`listingStock` of `ebay-listing-stock/api/runtime.ts`). Asking eBay is the worker's.
 
-use crate::{Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, token, within};
-use chase_sets_api_mounts::{Caller, Commits, Failed};
+use crate::{By, Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, token, within};
+use chase_sets_api_mounts::Failed;
 use chase_sets_channels_ebay_listing_check_runner::{
     Refusal, condition, judge::Slab, postgres::judging::listed,
 };
 use chase_sets_channels_ebay_listing_photos_runner::postgres::slabs::identity;
 use chase_sets_channels_ebay_listing_stock_runner::stock::slab_options;
-use chase_sets_event_store::Trace;
 use chase_sets_inventory_api::for_ebay::{Added, Listed};
 use chase_sets_projection_runner::{
     js,
@@ -231,20 +230,6 @@ struct Before {
     places: Vec<String>,
 }
 
-/// Who changes stock, and where the events of it are noted.
-pub struct By<'a> {
-    pub caller: &'a Caller,
-    pub trace: Option<Trace>,
-    pub commits: &'a Commits,
-}
-
-impl By<'_> {
-    /// `authorityOf`
-    pub(crate) fn authority(&self) -> Value {
-        json!({ "tenantId": self.caller.tenant_id, "userId": self.caller.user_id })
-    }
-}
-
 /// `GET /connections/{id}/listing-stock`
 pub async fn shown(of: &Sellers, which: Of) -> Result<Value, Stop> {
     if !of.settings.has_stock {
@@ -439,7 +424,9 @@ async fn added(
             dollars: said("priceUsd")?,
             confirmed_at: &row.asked_at,
         };
-        of.slabs.add(by.caller, by.trace, by.commits, &slab).await?
+        of.slabs
+            .add(by.caller, by.trace.clone(), by.commits, &slab)
+            .await?
     } else {
         Added::Refused("unchecked")
     };

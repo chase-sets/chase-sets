@@ -6,6 +6,7 @@ mod connection;
 mod incumbent_tests;
 mod labels;
 mod listings;
+mod photos;
 mod sales;
 mod settings;
 mod signing_in;
@@ -14,8 +15,8 @@ mod stock;
 pub use settings::Settings;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount, Refusals, Rule,
-    Setting, Waits, coerce,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Commits, Context, Failed, Hosted,
+    Mount, Refusals, Rule, Setting, Waits, coerce,
 };
 use chase_sets_channels_ebay::{
     Custody,
@@ -28,7 +29,7 @@ use chase_sets_channels_ebay_listing_check_runner::{
         state::{Standing, standing},
     },
 };
-use chase_sets_event_store::{Client, Pool, room::changes_only_databases};
+use chase_sets_event_store::{Client, Pool, Trace, room::changes_only_databases};
 use chase_sets_inventory_api::for_ebay::Slabs;
 use chase_sets_marketplace_public_gallery::{self as gallery, Base};
 use chase_sets_projection_runner::postgres::{Error, Handler};
@@ -52,6 +53,7 @@ const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
 const LISTINGS: &str = "/api/channels/ebay/connections/{id}/new-listings";
 const STOCK: &str = "/api/channels/ebay/connections/{id}/listing-stock";
+const PHOTOS: &str = "/api/channels/ebay/connections/{id}/listing-photos";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
@@ -87,11 +89,13 @@ pub static CONTEXT: Context = Context {
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
             rule(Method::GET, LISTINGS, VIEW, Waits::All),
             rule(Method::GET, STOCK, VIEW, Waits::All),
+            rule(Method::GET, PHOTOS, VIEW, Waits::All),
             rule(Method::GET, LABELS, VIEW, Waits::All),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
             rule(Method::POST, LISTINGS, MANAGE, Waits::None),
             rule(Method::POST, STOCK, MANAGE, Waits::None),
+            rule(Method::POST, PHOTOS, MANAGE, Waits::None),
             rule(Method::POST, LABELS, MANAGE, Waits::None),
         ],
         relayed: &[],
@@ -184,6 +188,9 @@ impl Sellers {
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
             (LISTINGS, &Method::GET) if caller.may(MANAGE) => listings::shown(self, of).await?,
             (STOCK, &Method::GET) if caller.may(MANAGE) => stock::shown(self, of).await?,
+            (PHOTOS, &Method::GET) if caller.may(MANAGE) => {
+                photos::shown(self, of, &call.query).await?
+            }
             (CHECKED, _) if caller.may(sales::VIEW) && caller.may(sales::MANAGE) => {
                 let sent = sent(call.body).await?;
                 sales::checked(self, of, &sent).await?
@@ -196,14 +203,17 @@ impl Sellers {
                 let sent = sent(call.body).await?;
                 listings::changed(self, of, &caller, &sent).await?
             }
-            (STOCK, &Method::POST) if STOCKS.iter().all(|may| caller.may(may)) => {
-                let by = stock::By {
+            (STOCK | PHOTOS, &Method::POST) if STOCKS.iter().all(|may| caller.may(may)) => {
+                let by = By {
                     caller: &caller,
                     trace: call.trace,
                     commits: &call.commits,
                 };
                 let sent = sent(call.body).await?;
-                stock::changed(self, of, &by, &sent).await?
+                match rule.path {
+                    STOCK => stock::changed(self, of, &by, &sent).await?,
+                    _ => photos::changed(self, of, &by, &sent).await?,
+                }
             }
             (DECLINED, _) => {
                 let sent = sent(call.body).await?;
@@ -223,6 +233,20 @@ impl Sellers {
 struct Of {
     account: String,
     connection: String,
+}
+
+/// Who changes something that events tell of, and where those are noted.
+struct By<'a> {
+    caller: &'a Caller,
+    trace: Option<Trace>,
+    commits: &'a Commits,
+}
+
+impl By<'_> {
+    /// `authorityOf`
+    fn authority(&self) -> Value {
+        json!({ "tenantId": self.caller.tenant_id, "userId": self.caller.user_id })
+    }
 }
 
 /// What a body says. One that this host reads no JSON in is left to the TypeScript API.
@@ -255,12 +279,21 @@ where
     T: Send + 'static,
     F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
 {
+    inside(db, CHANNELS, work).await
+}
+
+/// The same in the database of another context.
+async fn inside<T, F>(db: &Pool, context: &'static str, work: F) -> Result<T, Stop>
+where
+    T: Send + 'static,
+    F: AsyncFnOnce(&Handler<'_>) -> Done<T> + Send + 'static,
+{
     let failed = |why| Stop::Failed(Failed::from(why));
     let wakes = db.wakes().is_some();
     let mut session = db.session().await.map_err(failed)?;
     session.begin().await.map_err(failed)?;
     let lent = async move |client: &Client, awaited: &dyn Fn() -> bool| {
-        let handler = Handler::for_request(client, awaited, CHANNELS, wakes);
+        let handler = Handler::for_request(client, awaited, context, wakes);
         work(&handler).await
     };
     let (mut session, done) = session.lend(lent).await.map_err(failed)?;

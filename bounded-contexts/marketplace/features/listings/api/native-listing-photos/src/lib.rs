@@ -11,6 +11,8 @@ pub mod limits;
 pub mod photos;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+#[cfg(feature = "elsewhere")]
+pub mod sides;
 #[cfg(feature = "studio")]
 pub mod studio;
 #[cfg(test)]

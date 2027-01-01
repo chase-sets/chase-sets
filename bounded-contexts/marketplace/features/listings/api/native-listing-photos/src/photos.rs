@@ -8,6 +8,7 @@ use chase_sets_marketplace_listing_runner::{
 };
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
 
 /// Every member of a photo, in the order it is told.
 pub const MEMBERS: [&str; 12] = [
@@ -159,13 +160,15 @@ pub fn merged(photos: &[Value], photo: Value) -> Vec<Value> {
         Some(held) => *held = photo,
         None => merged.push(photo),
     }
-    let place = |photo: &Value| photo["sortOrder"].as_f64().unwrap_or_default();
-    let id = |photo: &Value| photo["photoId"].as_str().unwrap_or_default().to_owned();
-    merged.sort_by(|left, right| {
-        let places = place(left).total_cmp(&place(right));
-        places.then_with(|| id(left).cmp(&id(right)))
-    });
+    merged.sort_by(placed);
     merged
+}
+
+/// Which of two photos comes first: by its place, and then by its id.
+pub(crate) fn placed(left: &Value, right: &Value) -> Ordering {
+    let place = |photo: &Value| photo["sortOrder"].as_f64().unwrap_or_default();
+    let places = place(left).total_cmp(&place(right));
+    places.then_with(|| left["photoId"].as_str().cmp(&right["photoId"].as_str()))
 }
 
 /// One picture that was made of a photo.

@@ -1,7 +1,7 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connection, labels, listings, sales, signing_in, stock};
+use crate::{connection, labels, listings, photos, sales, signing_in, stock};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
@@ -18,6 +18,9 @@ const LABEL_RUNS: &str = include_str!("../../../../ebay-listing-labels/read-mode
 const STOCK: &str = include_str!("../../../../ebay-listing-stock/api/runtime.ts");
 const STOCK_RULES: &str = include_str!("../../../../ebay-listing-stock/domain/listing-stock.ts");
 const STOCK_ROWS: &str = include_str!("../../../../ebay-listing-stock/read-model/store.ts");
+const PHOTOS: &str = include_str!("../../../../ebay-listing-photos/api/runtime.ts");
+const PHOTO_RULES: &str = include_str!("../../../../ebay-listing-photos/domain/listing-photos.ts");
+const SLABS: &str = include_str!("../../../../ebay-listing-photos/read-model/slab-drafts.ts");
 const PHOTO_ROWS: &str = include_str!("../../../../ebay-listing-photos/read-model/store.ts");
 const NEW: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
 const NEW_ROWS: &str = include_str!("../../../../ebay-publication/read-model/new-listings.ts");
@@ -242,6 +245,36 @@ fn the_typescript_is_the_one_this_follows() {
             0x6d6f_8076_0ce6_bab2,
         ),
         (
+            ROUTE,
+            "  app.get(\"/connections/:id/listing-photos\"",
+            "  app.get(\"/connections/:id/setup\"",
+            0xaa79_9e1e_3d38_2cce,
+        ),
+        (
+            PHOTOS,
+            "  async function listingPhotos(",
+            "  /** Brings in photos for the seller",
+            0xb06f_be42_abc0_7cdf,
+        ),
+        (
+            PHOTO_RULES,
+            "export const maximumPhotoCards = ",
+            "\n",
+            0x4b54_b209_261e_4394,
+        ),
+        (
+            PHOTO_RULES,
+            "const name = (value: unknown)",
+            "",
+            0xa9e3_dae3_85a1_ebef,
+        ),
+        (
+            SLABS,
+            "export async function readSlabDrafts(",
+            "",
+            0x5b4f_4733_f4c0_c1ca,
+        ),
+        (
             CONFIG,
             "    ebayOAuthConfiguration: parseEbayOAuthConfiguration(",
             "    receiptLookupActor: ",
@@ -275,9 +308,11 @@ fn the_statements_are_the_typescripts() {
         "`SELECT listing_id FROM channels_ebay_listing_stock",
         "`;",
     );
-    let photos = PHOTO_ROWS
+    let waiting = part(PHOTO_ROWS, "`account_id=EXCLUDED.account_id", "`;");
+    let photo_rows = PHOTO_ROWS
         .replace('\r', "")
-        .replace("${cards}", cards.trim_start_matches('`'));
+        .replace("${cards}", cards.trim_start_matches('`'))
+        .replace("${waiting}", waiting.trim_start_matches('`'));
     // The TypeScript leaves the type of its lowest price to the server.
     let without = listings::WITHOUT.replace("$5::bigint", "$5");
     for (source, statements) in [
@@ -312,7 +347,10 @@ fn the_statements_are_the_typescripts() {
                 stock::SETTLE,
             ],
         ),
-        (photos.as_str(), &[stock::NO_PHOTOS, stock::PHOTOS]),
+        (
+            photo_rows.as_str(),
+            &[stock::NO_PHOTOS, stock::PHOTOS, photos::ROWS, photos::ASK],
+        ),
         (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
         (RUNTIME, &[connection::ALLOWED, signing_in::CONSUME]),
         (RENEWALS, &[connection::STOPPED]),
