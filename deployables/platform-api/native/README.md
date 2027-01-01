@@ -207,7 +207,7 @@ a context taken out takes its exceptions with it.
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
    `policy-console`, which reads those of the ten contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
-   Payments, and `channel-connector`, which has those of Channels and Auth, are no contexts either, nor is
+   Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
@@ -228,6 +228,9 @@ a context taken out takes its exceptions with it.
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
    queue a review of many Source Observations or merge candidates stay with the TypeScript API.
+   `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
+   who tells how the connections to providers stand
+   ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
 8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the

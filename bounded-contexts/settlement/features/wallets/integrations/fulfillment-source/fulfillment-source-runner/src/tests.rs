@@ -276,7 +276,7 @@ fn the_rules_are_the_incumbent_text() {
             POLICY_TS,
             "export const MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
             "",
-            0x2f41_c495_04d9_4e6f,
+            0x6c6d_57dd_6112_4d14,
         ),
         (
             RUNTIME,

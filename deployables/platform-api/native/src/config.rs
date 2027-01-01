@@ -18,7 +18,7 @@ use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
 };
-use chase_sets_catalog_providers_api::NAME as CATALOG_PROVIDERS;
+use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
     Limits,
     room::{SIZES, Sizes},
@@ -386,6 +386,13 @@ impl Config {
         }
         if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
+        }
+
+        // Only the mount that asks the Catalog's providers knows how they stand.
+        let mut named = ownership.contexts().iter();
+        let has_providers = named.any(|one| one.mount.name == CATALOG_PROVIDERS);
+        if !has_providers || !tells_connections(set) {
+            ownership.hand_back(&Method::GET, chase_sets_platform_control_api::CONNECTIONS);
         }
 
         if set(CURSOR_SECRET).is_some() {
@@ -1137,6 +1144,36 @@ mod tests {
         for context in owners {
             assert!(config(Some(context)).is_err(), "{context}");
         }
+    }
+
+    #[test]
+    fn connections_to_providers_are_native_only_where_it_is_known_how_they_stand() {
+        const KEY: [(&str, &str); 3] = [
+            ("SCRYDEX_API_KEY", "a"),
+            ("SCRYDEX_TEAM_ID", "b"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        const MISSING: (&str, &str) = ("NATIVE_SCRYDEX_CREDENTIALS", "missing");
+        let native = |contexts: &str, more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rev().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let path = chase_sets_platform_control_api::CONNECTIONS;
+            owned
+                .route(&Method::GET, path, None, &HeaderMap::new())
+                .is_some()
+        };
+        let both = "platform-control,catalog-providers";
+        assert!(native(both, &KEY));
+        assert!(native(both, &[MISSING]));
+        assert!(!native(both, &[]));
+        assert!(!native(both, &KEY[1..]));
+        assert!(!native(both, &[KEY[0], KEY[1]]));
+        assert!(!native("platform-control", &KEY));
+        assert!(!native("platform-control", &[MISSING]));
     }
 
     #[test]

@@ -641,9 +641,12 @@ dependencies = [
  "chase-sets-channels-drift-runner",
  "chase-sets-channels-ebay",
  "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",
  "chase-sets-policy-documents",
@@ -1251,6 +1254,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1868,6 +1873,7 @@ name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-providers-api",
  "chase-sets-event-store",
  "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
