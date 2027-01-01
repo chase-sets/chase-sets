@@ -2056,6 +2056,7 @@ dependencies = [
  "chase-sets-native-fresh-policy-window",
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-public-policy-values",
  "chase-sets-settlement-clearance-window",

@@ -37,6 +37,7 @@ mod members;
 mod memberships;
 mod names;
 mod owners;
+pub mod platform_admin;
 mod preference_changes;
 mod preferences;
 mod registering;
