@@ -252,12 +252,17 @@ describeDb("operator session backend lock on a transaction pool", () => {
           revoked,
         ],
       );
-    const services = catalogModule.createServices(pool, {
-      catalogOperatorAuthority: {
-        forActor: async () => ({ kind: "denied", reason: "not-platform-admin" }),
-        forGrantCreator: async () => ({ kind: "denied", reason: "not-platform-admin" }),
+    // Every attempt to take the lock starts with a connection of its own.
+    const connect = vi.fn(pool.connect);
+    const services = catalogModule.createServices(
+      { ...pool, connect },
+      {
+        catalogOperatorAuthority: {
+          forActor: async () => ({ kind: "denied", reason: "not-platform-admin" }),
+          forGrantCreator: async () => ({ kind: "denied", reason: "not-platform-admin" }),
+        },
       },
-    });
+    );
     const app = operatorSessionPublicRoutes(services.operatorSession);
     const routes = [
       ["GET", "/observation-requests/current"],
@@ -270,7 +275,6 @@ describeDb("operator session backend lock on a transaction pool", () => {
     const other = await db().connect();
     try {
       await other.query("SELECT pg_advisory_lock($1::bigint)", [grantLockId]);
-      const startedAt = performance.now();
       // Ending a grant is let through 120 times a minute, and what is refused must not count against the live one.
       const answers = await Promise.all(
         routes.flatMap(([method, path]) =>
@@ -281,12 +285,12 @@ describeDb("operator session backend lock on a transaction pool", () => {
       );
       expect(new Set(answers.map((answer) => answer.status))).toEqual(new Set([401]));
       expect(await answers[0]!.json()).toEqual({ code: "grant-invalid" });
-      // One request that waits for the lock takes five seconds on its own.
-      expect(performance.now() - startedAt).toBeLessThan(4_000);
+      expect(connect).not.toHaveBeenCalled();
 
       // The live grant does wait for the lock, and is not taken for an invalid one.
       const waited = await send("DELETE", "/grant", live);
       expect([waited.status, await waited.json()]).toEqual([503, { code: "custody-unavailable" }]);
+      expect(connect).toHaveBeenCalledOnce();
     } finally {
       await other.query("SELECT pg_advisory_unlock($1::bigint)", [grantLockId]);
       other.release();
