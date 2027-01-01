@@ -1,7 +1,15 @@
 import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
-import { compareMoney, subtractMoney } from "../../../support/runtime-support/common";
+import { addMoney, compareMoney, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
+import type { PrepaidHolding } from "../api/prepaid-holdings";
+
+/** What one more funding must fit under, with the holdings as they were before the account's lock was taken. */
+export type WalletFundingAllowance = Readonly<{
+  limits: WalletFundingLimits;
+  holdings: readonly PrepaidHolding[];
+  maximumBalanceAmount: string;
+}>;
 
 /** How much more an account can add inside the rolling limit; never below zero. */
 export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
@@ -16,10 +24,50 @@ export async function walletFundingRemainingAmount(db: PgQueryable, accountId: s
     ? "0.00"
     : subtractMoney(limits.rollingThirtyDayMaximumAmount, used);
 }
+/**
+ * How much more an account can add before it holds all it may; never below zero. A funding that was
+ * started and not ended counts in full until the Wallet lists it, and then as what is left of it. The
+ * holdings must be read before this is: a funding credited in between then counts too much, never
+ * too little.
+ */
+export async function walletFundingBalanceRoom(
+  db: PgQueryable,
+  accountId: string,
+  { holdings, maximumBalanceAmount }: Pick<WalletFundingAllowance, "holdings" | "maximumBalanceAmount">,
+) {
+  const started = await db.query<{ funding_id: string; amount: string }>(
+    `SELECT funding_id, requested_amount::text AS amount
+      FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released`,
+    [accountId],
+  );
+  const credited = new Set(holdings.map((holding) => holding.fundingId));
+  const held = [
+    ...holdings.map((holding) => holding.remainingAmount),
+    ...started.rows.filter((row) => !credited.has(row.funding_id)).map((row) => row.amount),
+  ].reduce(addMoney, "0.00");
+  return compareMoney(held, maximumBalanceAmount) >= 0 ? "0.00" : subtractMoney(maximumBalanceAmount, held);
+}
+/** Refuses an amount that does not fit under the account's rolling limit or the most it may hold. */
+export async function requireWalletFundingRoom(
+  db: PgQueryable,
+  accountId: string,
+  requestedAmount: string,
+  allowance: WalletFundingAllowance,
+) {
+  fundingRule(
+    compareMoney(requestedAmount, await walletFundingRemainingAmount(db, accountId, allowance.limits)) <= 0,
+    "funding_rolling_limit_exceeded",
+  );
+  fundingRule(
+    compareMoney(requestedAmount, await walletFundingBalanceRoom(db, accountId, allowance)) <= 0,
+    "funding_balance_limit_exceeded",
+  );
+}
+/** Counts a funding against its account's limits. The account's lock lets one request at a time through. */
 export async function reserveWalletFundingCreation(
   pool: PgTransactionalPool,
   quote: WalletFundingQuote,
-  limits: WalletFundingLimits,
+  allowance: WalletFundingAllowance,
 ) {
   return withPgTransaction(pool, async (db: PgQueryable) => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
@@ -38,10 +86,7 @@ export async function reserveWalletFundingCreation(
       );
       return;
     }
-    fundingRule(
-      compareMoney(quote.requestedAmount, await walletFundingRemainingAmount(db, quote.accountId, limits)) <= 0,
-      "funding_rolling_limit_exceeded",
-    );
+    await requireWalletFundingRoom(db, quote.accountId, quote.requestedAmount, allowance);
     await db.query(
       `INSERT INTO payments_wallet_funding_creation_reservations (funding_id, account_id, requested_amount, created_at)
       VALUES ($1,$2,$3,now())`,
