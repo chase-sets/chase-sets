@@ -194,10 +194,10 @@ describeDb("settlement payout-request idempotency reservation (single-winner cla
     await expect(findPayoutRequestIdempotency(pool, accountId, "cleanup-key")).resolves.toBeNull();
   });
 
-  describe("a request whose key a repeat asks for", () => {
-    const key = { accountId, idempotencyKey: "abandoned-key", payoutId: "pyo_slow" };
+  describe("storing a payout and giving its key back", () => {
+    const key = { accountId, idempotencyKey: "contended-key", payoutId: "pyo_first" };
     const requested = {
-      streamId: "settlement.payout-pyo_slow",
+      streamId: "settlement.payout-pyo_first",
       expectedVersion: 0,
       context: {
         tenantId: "tnt_payout_request_idempotency" as never,
@@ -211,57 +211,94 @@ describeDb("settlement payout-request idempotency reservation (single-winner cla
       ],
     };
 
-    it("cannot store its payout once the key was freed, also when the key was taken again", async () => {
-      const eventStore = createPostgresEventStore({ pool });
-      const commit = createPayoutRequestCommit({ pool, eventStore });
-      await reserve(key.payoutId, key.idempotencyKey);
-
-      await expect(commit.freeAbandoned(key)).resolves.toBe(true);
-      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
-      await reserve("pyo_repeat", key.idempotencyKey);
-      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
-      await expect(commit.freeAbandoned(key)).resolves.toBe(false);
-
-      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
-      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
-        payout_id: "pyo_repeat",
-      });
-    });
-
-    it("keeps its key when it stores its payout while the repeat waits for the key", async () => {
-      const eventStore = createPostgresEventStore({ pool });
-      let freed: Promise<boolean> | undefined;
-      const commit = createPayoutRequestCommit({
-        pool,
-        eventStore: {
-          appendToStreamsInTransaction: async (client, inputs) => {
-            // This request has the key's row. The repeat can only wait for it.
-            freed = commit.freeAbandoned(key);
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            return eventStore.appendToStreamsInTransaction(client, inputs);
-          },
+    /** A commit port that stops inside its transaction, once it has done what `after` names. */
+    function stoppingCommit(after: "the lock" | "the delete") {
+      let goOn = () => {};
+      const gate = new Promise<void>((resolve) => (goOn = resolve));
+      let arrived: (backendPid: number) => void = () => {};
+      const stoppedAt = new Promise<number>((resolve) => (arrived = resolve));
+      const stoppingPool: PgTransactionalPool = {
+        ...pool,
+        query: (sql: string, values?: readonly unknown[]) => pool.query(sql, values),
+        connect: async () => {
+          const client = await pool.connect();
+          const query = async (sql: string, values?: readonly unknown[]) => {
+            const result = await client.query(sql, values);
+            if (
+              sql.includes(after === "the lock" ? "FOR UPDATE" : "DELETE FROM settlement_payout_request_idempotency")
+            ) {
+              const backend = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+              arrived(backend.rows[0]!.pid);
+              await gate;
+            }
+            return result;
+          };
+          return { query, release: (error?: Error) => client.release(error) } as PgPoolClient;
         },
+      };
+      const commit = createPayoutRequestCommit({
+        pool: stoppingPool,
+        eventStore: createPostgresEventStore({ pool }),
       });
+      return { commit, stoppedAt, goOn };
+    }
+
+    it("makes a refusal wait for the payout that is being stored, and then keeps the key", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const { commit: storing, stoppedAt, goOn } = stoppingCommit("the lock");
       await reserve(key.payoutId, key.idempotencyKey);
 
-      await expect(commit.append(key, [requested])).resolves.toHaveLength(1);
+      const stored = storing.append(key, [requested]);
+      const storingPid = await stoppedAt;
+      const released = createPayoutRequestCommit({ pool, eventStore }).release(key);
+      try {
+        await waitForBlockedBackend(pool, storingPid);
+      } finally {
+        goOn();
+      }
 
-      await expect(freed).resolves.toBe(false);
+      await expect(stored).resolves.toHaveLength(1);
+      await expect(released).resolves.toBe(false);
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toHaveLength(1);
       await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
         payout_id: key.payoutId,
       });
     });
 
-    it("keeps its key while it is recent", async () => {
-      const commit = createPayoutRequestCommit({ pool, eventStore: createPostgresEventStore({ pool }) });
-      await reservePayoutRequestIdempotency(pool, {
-        ...key,
-        requestedAmount: "40.00",
-        currencyCode: "usd",
-        createdAt: new Date().toISOString(),
-      });
+    it("makes a payout wait for the refusal that gives its key back, and then stores nothing", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const { commit: refusing, stoppedAt, goOn } = stoppingCommit("the delete");
+      await reserve(key.payoutId, key.idempotencyKey);
 
-      await expect(commit.freeAbandoned(key)).resolves.toBe(false);
+      const released = refusing.release(key);
+      const refusingPid = await stoppedAt;
+      const stored = createPayoutRequestCommit({ pool, eventStore })
+        .append(key, [requested])
+        .catch((error: unknown) => error);
+      try {
+        await waitForBlockedBackend(pool, refusingPid);
+      } finally {
+        goOn();
+      }
+
+      await expect(released).resolves.toBe(true);
+      expect(await stored).toBeInstanceOf(PayoutRequestKeyLostError);
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toBeNull();
+    });
+
+    it("does neither once the key names another payout", async () => {
+      const eventStore = createPostgresEventStore({ pool });
+      const commit = createPayoutRequestCommit({ pool, eventStore });
+      await reserve("pyo_second", key.idempotencyKey);
+
+      await expect(commit.append(key, [requested])).rejects.toBeInstanceOf(PayoutRequestKeyLostError);
+      await expect(commit.release(key)).resolves.toBe(false);
+
+      await expect(eventStore.readStream({ streamId: requested.streamId })).resolves.toEqual([]);
+      await expect(findPayoutRequestIdempotency(pool, accountId, key.idempotencyKey)).resolves.toMatchObject({
+        payout_id: "pyo_second",
+      });
     });
   });
 
@@ -316,6 +353,22 @@ async function waitForTransactionConflict(
     if (result.rows[0]?.waiting) return;
   }
   throw new Error("Concurrent reservation did not reach the transaction-conflict barrier.");
+}
+
+/** Returns once PostgreSQL says that another connection waits for a lock this backend holds. */
+async function waitForBlockedBackend(db: PgQueryable, holderPid: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const result = await db.query<{ blocked: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))
+       ) AS blocked`,
+      [holderPid],
+    );
+    if (result.rows[0]?.blocked) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("No connection waited for the one that holds the key.");
 }
 
 async function rollbackIfOpen(client: PgPoolClient, transactionOpen: boolean): Promise<void> {

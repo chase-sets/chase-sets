@@ -69,7 +69,7 @@ export type PayoutRuntimeDeps = Readonly<{
   closedAccounts?: ClosedAccountsPort;
   /** The Settlement-owned resolver dependency for payout policies; standalone usage retains compiled fallbacks. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
-  /** Ties a request's payout to its idempotency key. Without it, the key of a request that died is never freed. */
+  /** Ties a request's payout to its idempotency key. A request with a key needs it. */
   requestCommit?: PayoutRequestCommit;
   /** Test hook: runs once a request's payout and debits are committed and before anything is asked of the provider. */
   afterPayoutCommitted?: () => Promise<void> | void;
