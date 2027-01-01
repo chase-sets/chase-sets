@@ -530,7 +530,12 @@ export async function nativeHosts(
     child.stdout.on("data", record);
     child.stderr.on("data", record);
     const ended = new Promise<void>((resolve) => {
-      child.once("exit", () => resolve());
+      child.once("exit", (code, signal) => {
+        // Nobody stopped it, so what it said last is the only trace of why.
+        if (running.has(host))
+          console.error(`the native host ended by itself (${signal ?? code}): ${host.log().slice(-3_000)}`);
+        resolve();
+      });
       child.once("error", (error) => {
         record(Buffer.from(String(error)));
         resolve();

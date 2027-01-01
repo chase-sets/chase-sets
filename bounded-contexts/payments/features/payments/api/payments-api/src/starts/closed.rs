@@ -8,7 +8,7 @@ use crate::{
     webhook::{facts, hold_again, let_go},
 };
 use chase_sets_api_mounts::rows::{Bind, all};
-use chase_sets_event_store::now;
+use chase_sets_event_store::{now, room::changes_elsewhere};
 use chase_sets_payments_payment_outcome_runner::{Payment, Status};
 use chase_sets_stripe::payments::{Closure, Outcome};
 
@@ -99,6 +99,9 @@ impl Starter<'_> {
         if !first.closable {
             return Some(first);
         }
+        // Nothing of this request may be stored yet, and nobody else is to answer it once Stripe was asked for this.
+        // To end a payment twice is the same request and does no harm.
+        changes_elsewhere();
         // Whatever comes of this, Stripe says next whether it is closed.
         if let Err(error) = self.stripe.close(&first).await {
             tracing::warn!(?error, "A declined payment could not be closed at Stripe.");

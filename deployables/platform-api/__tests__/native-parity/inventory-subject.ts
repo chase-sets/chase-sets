@@ -39,7 +39,9 @@ export const inventory: Subject = {
       "INSERT, UPDATE ON inventory_import_account_sku_mappings",
       // What is left to the import jobs.
       `INSERT ON inventory_import_batch_job_inputs, inventory_import_snapshot_rows, inventory_import_batches,
-        inventory_import_commit_inputs, inventory_import_batch_jobs`,
+        inventory_import_batch_jobs`,
+      // The hash of the copied rows follows once they are read again.
+      "SELECT, INSERT, UPDATE ON inventory_import_commit_inputs",
       "SELECT, INSERT ON inventory_import_batch_job_events, inventory_import_batch_work_units",
       // Whoever changes stock closes it to those who decide on it first.
       "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
