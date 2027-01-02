@@ -195,6 +195,39 @@ pub const BY_DIMENSION: &str = "SELECT DISTINCT item.catalog_item_id
         )
      ORDER BY item.catalog_item_id";
 
+/// The Blueprints that allow an option, as `[{"allowedOptionIds":[id]}]`.
+pub const ALLOWING: &str = "SELECT blueprint_id
+     FROM discovery_item_detail_catalog_blueprints
+     WHERE dimension_rules @> $1::jsonb
+     ORDER BY blueprint_id";
+
+/// Whether one of the options in $2 is allowed by every Blueprint in $1.
+pub const COVERED: &str = "SELECT later.option_id
+     FROM unnest($2::text[]) AS later(option_id)
+     WHERE NOT EXISTS (
+       SELECT 1
+       FROM discovery_item_detail_catalog_blueprints AS blueprint
+       WHERE blueprint.blueprint_id = ANY($1::text[])
+         AND NOT blueprint.dimension_rules
+           @> jsonb_build_array(jsonb_build_object('allowedOptionIds', jsonb_build_array(later.option_id)))
+     )
+     LIMIT 1";
+
+pub const BY_BLUEPRINTS: &str = "SELECT catalog_item_id, blueprint_id FROM discovery_item_detail_catalog_items WHERE blueprint_id = ANY($1::text[])";
+
+/// The product schema alone, of items whose Blueprint's is given. One that stands is
+/// not written again.
+pub const PAGE_SCHEMAS: &str = "UPDATE discovery_item_detail_pages AS page
+     SET product_schema = given.schema
+     FROM (
+       SELECT item.catalog_item_id, blueprint.schema::jsonb AS schema
+       FROM unnest($1::text[], $2::text[]) AS item(catalog_item_id, blueprint_id)
+       INNER JOIN unnest($3::text[], $4::text[]) AS blueprint(blueprint_id, schema)
+         ON blueprint.blueprint_id = item.blueprint_id
+     ) AS given
+     WHERE page.catalog_item_id = given.catalog_item_id
+       AND page.product_schema IS DISTINCT FROM given.schema";
+
 pub const RELATED: &str = "SELECT DISTINCT reference_record_id
        FROM discovery_item_detail_catalog_reference_records, jsonb_array_elements(relationships) AS relationship
        WHERE relationship->>'referenceId' = ANY($1::text[])";
