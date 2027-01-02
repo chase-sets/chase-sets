@@ -1684,6 +1684,15 @@
   "search": {
     "shared_category": "There's more than one {category} category. Choose one to narrow the results."
   },
+  "set": {
+    "sections": "Parts of this set",
+    "whole_set": "Whole set",
+    "editions": "Editions of this set",
+    "all_editions": "All editions",
+    "edition_count": "{edition} ({count})",
+    "edition_name": "{set} {edition}",
+    "see_cards": "See the cards in this set"
+  },
   "seller_listing": {
     "photo_type": "Each photo must be a JPEG, PNG or WebP image.",
     "photo_size": "Each photo must be 10 MB or smaller.",

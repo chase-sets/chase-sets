@@ -72,7 +72,8 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
  * writes to the item's Card Variant field. Catalog's TCGdex profile, its Magic and Lorcana
  * finishes and its One Piece printings name these labels; a Catalog test keeps this list in step
  * with them. TCGplayer calls the ordinary print of a card with a 1st Edition Unlimited, and sells
- * Shadowless cards as Unlimited SKUs of their own product. A label not listed here, including
+ * Shadowless cards as Unlimited SKUs of their own product. A ball pattern is a product of its own too, sold as
+ * Holofoil up to White Flare and as Reverse Holofoil in Ascended Heroes. A label not listed here, including
  * another provider's and one Catalog could not classify, is not printing evidence either way.
  */
 export const catalogCardVariantPrintings = [
@@ -82,8 +83,17 @@ export const catalogCardVariantPrintings = [
   { label: "Shadowless - Red Cheeks", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "1st Edition", printingKeys: ["first-edition", "first-edition-holofoil"] },
   { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },
-  { label: "Premium Parallel Set - Poke Ball", printingKeys: ["holofoil"] },
+  { label: "Parallel Set", printingKeys: ["reverse-holofoil"] },
+  { label: "Parallel Set - Energy Foil", printingKeys: ["reverse-holofoil"] },
+  { label: "Parallel Set - Firework Foil", printingKeys: ["reverse-holofoil"] },
+  { label: "Parallel Set - Set Logo Stamp", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Poke Ball", printingKeys: ["holofoil", "reverse-holofoil"] },
   { label: "Premium Parallel Set - Master Ball", printingKeys: ["holofoil"] },
+  { label: "Premium Parallel Set - Dusk Ball", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Friend Ball", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Love Ball", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Quick Ball", printingKeys: ["reverse-holofoil"] },
+  { label: "Premium Parallel Set - Team Rocket", printingKeys: ["reverse-holofoil"] },
   { label: "Nonfoil", printingKeys: ["normal"] },
   { label: "Foil", printingKeys: ["foil"] },
   { label: "Etched Foil", printingKeys: ["foil"] },

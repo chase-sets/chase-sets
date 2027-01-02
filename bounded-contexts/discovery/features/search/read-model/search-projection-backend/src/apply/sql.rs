@@ -734,6 +734,34 @@ pub(super) const BY_DIMENSION: &str = "SELECT DISTINCT item.catalog_item_id AS c
     INNER JOIN discovery_search_catalog_blueprint_dimensions AS rule ON rule.blueprint_id = item.blueprint_id
     WHERE rule.dimension_id = $1";
 
+pub(super) const LISTED_BY_BLUEPRINT: &str = "SELECT catalog_item_id, blueprint_id
+    FROM discovery_search_catalog_items
+    WHERE blueprint_id = $1";
+
+pub(super) const LISTED_BY_DIMENSION: &str = "SELECT item.catalog_item_id, item.blueprint_id
+    FROM discovery_search_catalog_items AS item
+    WHERE item.blueprint_id IN (
+      SELECT rule.blueprint_id FROM discovery_search_catalog_blueprint_dimensions AS rule WHERE rule.dimension_id = $1
+    )";
+
+/// Each item's row takes the list of its Blueprint. A row that has it already is not
+/// written again. A price or a vector written meanwhile stands: no other column is named.
+pub(super) const LISTS: &str = "UPDATE discovery_search_items AS item
+    SET dimension_filter_values = given.list
+    FROM (
+      SELECT listed.catalog_item_id, blueprint.list::jsonb AS list
+      FROM unnest($1::text[], $2::text[]) AS listed(catalog_item_id, blueprint_id)
+      INNER JOIN unnest($3::text[], $4::text[]) AS blueprint(blueprint_id, list)
+        ON blueprint.blueprint_id = listed.blueprint_id
+    ) AS given
+    WHERE item.catalog_item_id = given.catalog_item_id
+      AND item.dimension_filter_values IS DISTINCT FROM given.list";
+
+/// A Blueprint, if it is stored with this name.
+pub(super) const BLUEPRINT_SHOWN: &str = "SELECT blueprint_id
+    FROM discovery_search_catalog_blueprints
+    WHERE blueprint_id = $1 AND name = $2";
+
 pub(super) const BY_CATEGORY: &str = "SELECT catalog_item_id AS catalog_item_id
     FROM discovery_search_catalog_items
     WHERE category_ids @> $1::jsonb";

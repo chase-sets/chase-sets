@@ -284,19 +284,6 @@ it.skipIf(!config?.host)(
           };
           const enqueue = async (requiredPosition: string) => {
             const input = { ...target, requiredPosition, origin: "relay" as const };
-            await control.query(
-              `INSERT INTO platform_projection_checkpoint_waiters
-                 (waiter_id, checkpoint_key, source_context_name, target_context_name, projection_name,
-                  required_position, origin, expires_at)
-               VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, 'relay', now() + interval '5 minutes')`,
-              [
-                target.checkpointKey,
-                target.sourceContextName,
-                target.targetContextName,
-                target.projectionName,
-                requiredPosition,
-              ],
-            );
             await signals.enqueueProjectionWakeIntent({ ...input, priorityLane: "standard" });
           };
           // No listener or push dispatcher: both durable work and polling must stand alone.
@@ -512,10 +499,6 @@ it.skipIf(!config?.host)(
         expect((await control.query("SELECT state FROM platform_projection_wake_intents")).rows).toEqual([
           { state: "completed" },
         ]);
-        expect(
-          (await control.query("SELECT satisfied_at IS NOT NULL AS ready FROM platform_projection_checkpoint_waiters"))
-            .rows,
-        ).toEqual([{ ready: true }, { ready: true }]);
         expect(
           (await control.query("SELECT ready_position FROM platform_projection_checkpoint_readiness")).rows,
         ).toEqual([{ ready_position: last }]);

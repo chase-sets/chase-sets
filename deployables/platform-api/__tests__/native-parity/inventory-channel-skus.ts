@@ -431,16 +431,19 @@ export async function answered(bench: Bench) {
     7211: `${isRaw} ignored`,
   });
 
+  // The seller may say another edition than the only one a card was printed in.
+  await has(bench, [edition(7234, "Unlimited", single, asked(printing, ["printing:unlimited"], "choose-printing"))]);
+  await answers(bench, "another edition than its only one", 7234, "printing:unlimited", 1, "needs-you");
+  await stands(bench, "another edition than its only one", { 7234: "needs-you confirm-raw-listings form" });
+
   // A card that was printed in one edition settles the printing of a listing of that edition.
   await has(bench, [
     edition(7231, "1st Edition"),
     edition(7232, "Unlimited"),
     edition(7233, "1st Edition", "MP18-131"),
-    edition(7234, "Unlimited", single, asked(printing, ["printing:unlimited"], "choose-printing")),
     edition(7235, "1st Edition", single, { reason: "confirm-raw-listings" }),
     edition(7236, "Unlimited", single, { reason: "confirm-raw-listings" }),
   ]);
-  await answers(bench, "another edition than its only one", 7234, "printing:unlimited", 1, "needs-you");
   await answers(bench, "that a card of one edition is raw", 7231, "raw", 1, "matched");
   await answers(bench, "that one of another edition is raw", 7232, "raw", 1, "needs-you");
   await answers(bench, "that one with another number is raw", 7233, "raw", 1, "needs-you");
@@ -451,7 +454,6 @@ export async function answered(bench: Bench) {
     7231: isRaw,
     7232: askedPrinting,
     7233: askedPrinting,
-    7234: "needs-you confirm-raw-listings form",
     7235: isRaw,
     7236: askedPrinting,
   });

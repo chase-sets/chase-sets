@@ -7,6 +7,8 @@ import {
 } from "../../../support/item-support/reference-records";
 import { EMPTY_QUERY_VOCABULARY } from "../../search/domain/query-vocabulary-policy";
 import { searchDiscoveryItems, type DiscoverySearchItemRow } from "../../search/read-model/queries";
+import { readSetEditions, type DiscoverySetEdition } from "./set-editions";
+import { readSetSections, type DiscoverySetRelease, type DiscoverySetSection } from "./set-sections";
 
 const SEARCH_REFERENCE_RECORDS_TABLE = "discovery_search_catalog_reference_records";
 
@@ -34,6 +36,14 @@ export type DiscoveryBrowseSetPageRow = Readonly<{
   reference_card_count: number | null;
   status: string;
   item_count: number;
+  /** The editions of the release, each a set of its own; none when it has one edition only. */
+  editions: readonly DiscoverySetEdition[];
+  /** The edition this page is of, or null when it is of the whole release. */
+  edition: DiscoverySetEdition | null;
+  /** The release this set is a section of, as a gallery is, or null when it is none. */
+  release: DiscoverySetRelease | null;
+  /** The sections of the release, whose items its own page has too. */
+  sections: readonly DiscoverySetSection[];
   items: readonly DiscoverySearchItemRow[];
   updated_at: string;
 }>;
@@ -49,9 +59,11 @@ type ReferenceRecordPageRow = Readonly<{
   updated_at: string;
 }>;
 
+/** The set of a slug, of one it had before, or of its reference record's id, for who knows no slug of it. */
 export async function getDiscoveryBrowseSetPageBySlug(
   db: PgQueryable,
   slug: string,
+  editionKey: string | null = null,
 ): Promise<DiscoveryBrowseSetPageRow | null> {
   const result = await db.query<ReferenceRecordPageRow>(
     `SELECT
@@ -70,6 +82,7 @@ export async function getDiscoveryBrowseSetPageBySlug(
      WHERE record.type_key = ANY($2::text[])
        AND (
          record.slug = $1
+         OR record.reference_record_id = $1
          OR record.reference_record_id = redirect.entity_id
          OR record.slug = redirect.target_slug
        )
@@ -83,8 +96,15 @@ export async function getDiscoveryBrowseSetPageBySlug(
     return null;
   }
 
+  const editions = await readSetEditions(db, row.type_key, row.reference_record_id);
+  const edition = editions.find(({ key }) => key === editionKey) ?? null;
+  if (editionKey !== null && !edition) {
+    return null;
+  }
+
   const referenceMap = await loadReferenceRecordMap(db, SEARCH_REFERENCE_RECORDS_TABLE, [row.reference_record_id]);
   const reference = referenceMap.get(row.reference_record_id) ?? null;
+  const { release, sections } = await readSetSections(db, row.reference_record_id, reference);
   const game = reference ? gameNameForReference(reference) : null;
   const code = setCodeFromReferenceAttributes(row.attributes);
   const releaseDate = releaseDateFromAttributes(row.attributes);
@@ -95,6 +115,9 @@ export async function getDiscoveryBrowseSetPageBySlug(
     {
       status: "active",
       referenceFilters: [{ typeKey: row.type_key, referenceId: row.reference_record_id }],
+      ...(edition && {
+        fieldFilters: edition.field_values.map((value) => ({ fieldId: edition.field_id, value })),
+      }),
       limit: BROWSE_SET_ITEM_GRID_LIMIT,
       includeTotal: true,
     },
@@ -113,6 +136,10 @@ export async function getDiscoveryBrowseSetPageBySlug(
     reference_card_count: referenceCardCount,
     status: row.status,
     item_count: searchResult.total ?? searchResult.items.length,
+    editions,
+    edition,
+    release,
+    sections,
     items: searchResult.items,
     updated_at: row.updated_at,
   };

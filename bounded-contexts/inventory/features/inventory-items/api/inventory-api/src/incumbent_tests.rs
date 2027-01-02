@@ -10,6 +10,7 @@ use crate::{
     recovered_changes, reductions, restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_inventory_channel_sku_rematch_runner::links;
 use chase_sets_inventory_import_batch_jobs_runner::{
     commit::EVIDENCE,
     conflicts::Conflict,
@@ -1026,7 +1027,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0xb7cf_be41_d76d_71d4,
+            0xd628_7a79_d3fe_7cf4,
         ),
         (
             SKU_RUNTIME,
@@ -1068,7 +1069,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0xecec_68a1_41bf_8fd2,
+            0x7fb4_d4db_37c4_a841,
         ),
         (
             SKU_STORE,
@@ -1098,7 +1099,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xd283_15af_e4a7_f02e,
+            0xf547_76d5_1f07_9d1c,
         ),
         (
             SKU_KEYS,
@@ -2138,12 +2139,17 @@ fn the_files_that_wait_are_the_typescript_ones() {
 fn a_printing_is_held_to_what_the_typescript_asks_for() {
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let refusal = part(SKU_STORE, "async function printingRefusal(", "\n}\n");
-    let (_, confirmed) = refusal.split_once("const confirmed = \"").unwrap();
-    let (confirmed, _) = confirmed.split_once("\";").unwrap();
+    assert!(refusal.contains("const confirmed = settledPrintingSql(\"link\", \"$4\", \"$5\");"));
+    let confirmed = part(SKU_STORE, "const settledPrintingSql =", "`;\n");
+    let (_, confirmed) = confirmed.split_once('`').unwrap();
+    let confirmed = confirmed
+        .replace("${link}", "link")
+        .replace("${selection}", "$4")
+        .replace("${dimension}", "$5");
     let key = channel_skus::card_key("item.title", "item.card_number");
     let statements = refusal.split('`').skip(1).step_by(2).map(|asked| {
         let asked = asked
-            .replace("${confirmed}", confirmed)
+            .replace("${confirmed}", &confirmed)
             .replace("$4::jsonb", "$4::text::jsonb")
             .replace("${cardKeySql(\"item.title\", \"item.card_number\")}", &key)
             .replace(
@@ -2152,9 +2158,9 @@ fn a_printing_is_held_to_what_the_typescript_asks_for() {
             );
         flat(&asked)
     });
-    let here = [printings::PLACED, &**printings::OPEN, printings::STOCKED];
+    let here = [links::PLACED, &**printings::OPEN, printings::STOCKED];
     assert_eq!(statements.collect::<Vec<_>>(), here.map(flat));
-    let lock = printings::lock_of(
+    let lock = links::printing_lock(
         "${input.accountId}",
         "${input.catalogEvidence.catalogItemId}",
     );
