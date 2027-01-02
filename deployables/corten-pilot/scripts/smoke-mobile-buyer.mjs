@@ -63,6 +63,7 @@ async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
   await recordLoadingEvidence(page, path);
+  await page.waitForLoadState("load"); // without a script only this waits for the styles
   await page.evaluate(() => document.fonts.ready);
   await checkChoices(page);
   if (known) await timesAreTheReaders(page);
@@ -73,6 +74,7 @@ async function visitStatus(page, path, status) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, `${path} (${response?.status()})`);
   await recordLoadingEvidence(page, path);
+  await page.waitForLoadState("load"); // without a script only this waits for the styles
   await page.evaluate(() => document.fonts.ready);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
@@ -2244,6 +2246,7 @@ async function focusStaysInSight(js) {
       await page.setViewportSize({ width, height });
       await visit(page, path);
       await opened[name]?.();
+      await page.waitForLoadState("load"); // a step may have loaded a page of its own
       const found = await coveredStops(page);
       assert(found.stops > 2, `${name} was tabbed through at ${width}: ${found.stops} controls`);
       const last = found.covered.at(-1) ?? "";

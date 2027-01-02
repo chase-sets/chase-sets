@@ -741,7 +741,12 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Shadowless - Red Cheeks", ["Unlimited", "Unlimited Holofoil"]],
         ["1st Edition", ["1st Edition", "1st Edition Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
-        ["Premium Parallel Set - Poke Ball", ["Holofoil"]],
+        ["Parallel Set", ["Reverse Holofoil"]],
+        ["Parallel Set - Energy Foil", ["Reverse Holofoil"]],
+        ["Parallel Set - Set Logo Stamp", ["Reverse Holofoil"]],
+        // Holofoil in Prismatic Evolutions, Reverse Holofoil in Ascended Heroes.
+        ["Premium Parallel Set - Poke Ball", ["Holofoil", "Reverse Holofoil"]],
+        ["Premium Parallel Set - Dusk Ball", ["Reverse Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Holofoil"]],
       ] as const) {
         for (const printing of printings) {
@@ -760,7 +765,9 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Shadowless", ["Normal", "Holofoil", "1st Edition", "1st Edition Holofoil"]],
         ["1st Edition", ["Normal", "Holofoil", "Unlimited", "Unlimited Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
-        ["Premium Parallel Set - Poke Ball", ["Normal", "Reverse Holofoil"]],
+        ["Parallel Set - Energy Foil", ["Normal", "Holofoil"]],
+        ["Premium Parallel Set - Poke Ball", ["Normal", "1st Edition"]],
+        ["Premium Parallel Set - Dusk Ball", ["Normal", "Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Normal", "Reverse Holofoil"]],
       ] as const;
       for (const [cardVariant, printings] of cases) {
