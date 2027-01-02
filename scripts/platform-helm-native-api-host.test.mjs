@@ -313,10 +313,7 @@ describe("the platform API's native host in its pod", () => {
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
     const kept = [...connections, confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
-    const except = [
-      ...[...photos, ...manualSyncRoutes, ...imports],
-      ...[...kept, ...writes],
-    ];
+    const except = [...[...photos, ...manualSyncRoutes, ...imports], ...[...kept, ...writes]];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
