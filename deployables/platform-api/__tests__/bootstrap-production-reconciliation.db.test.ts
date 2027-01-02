@@ -1782,20 +1782,22 @@ describe("platform api bootstrap production reconciliation", () => {
       `SELECT (item.measures->(product.value->>0)::int)
          || jsonb_build_object('productId', product.key, 'selectedOptions', product.value->1) AS measure_snapshot
        FROM catalog_item_product_measures item CROSS JOIN LATERAL jsonb_each(item.products) product
-       WHERE item.catalog_item_id = $1 ORDER BY product.key`,
+       WHERE item.catalog_item_id = $1`,
       [catalogItemId],
     );
     const discovery = await pools.discovery.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM discovery_market_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+      "SELECT measure_snapshot FROM discovery_market_product_measures WHERE catalog_item_id = $1",
       [catalogItemId],
     );
     const supply = await pools.marketplace.query<{ product_measure_snapshots: ProductMeasureSnapshot[] }>(
       "SELECT product_measure_snapshots FROM marketplace_catalog_items WHERE catalog_item_id = $1",
       [catalogItemId],
     );
-    const ordered = [...products].sort((left, right) => left.productId.localeCompare(right.productId));
-    expect(catalog.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
-    expect(discovery.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
+    // Sorted here on both sides: the database's collation can order product ids otherwise.
+    const byProduct = (measures: readonly ProductMeasureSnapshot[]) =>
+      [...measures].sort((left, right) => left.productId.localeCompare(right.productId));
+    expect(byProduct(catalog.rows.map(({ measure_snapshot }) => measure_snapshot))).toEqual(byProduct(products));
+    expect(byProduct(discovery.rows.map(({ measure_snapshot }) => measure_snapshot))).toEqual(byProduct(products));
     expect(supply.rows).toHaveLength(1);
     expect(supply.rows[0]!.product_measure_snapshots).toEqual(products);
     const measures = new Map(products.map((product) => [product.productId, product]));
