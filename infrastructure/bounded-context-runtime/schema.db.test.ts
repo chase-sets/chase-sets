@@ -907,6 +907,47 @@ describeDb("logs projection tables", () => {
     expect((await pool.query("SELECT id FROM a_slow")).rows).toEqual([{ id: "one" }]);
   });
 
+  it("gives no table up that somebody canceled, or whose comment somebody is in the way of", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one')`);
+    await building("PERFORM pg_sleep(600);");
+    const isInWork = () =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await pool.query<{ pid: number }>(
+            "SELECT pid FROM pg_locks WHERE relation = 'a_slow'::regclass AND mode = 'AccessExclusiveLock' AND granted",
+          );
+          expect(rows).toHaveLength(1);
+          return rows[0]!.pid;
+        },
+        { timeout: 10_000, interval: 10 },
+      );
+
+    const canceled = bootstrap(within(60_000));
+    await pool.query("SELECT pg_cancel_backend($1)", [await isInWork()]);
+    await canceled;
+    expectLeft(["a_slow", markers]);
+
+    warned.mockClear();
+    const other = await pool.connect();
+    try {
+      const late = bootstrap({ ...within(3_000), lockTimeoutMs: 200 });
+      await isInWork();
+      await other.query("BEGIN");
+      // It has the lock as soon as the bootstrap gives the table up.
+      await other.query("LOCK TABLE a_slow IN SHARE UPDATE EXCLUSIVE MODE");
+      await late;
+      expectLeft(["a_slow", markers]);
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+    await building("");
+    await bootstrap();
+    expect(await unlogged()).toEqual([]);
+  });
+
   it("leaves a table that the disk has no room for", async () => {
     await building("");
     await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));

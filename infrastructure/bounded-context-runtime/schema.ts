@@ -44,13 +44,16 @@ const CONCURRENT_INDEX_CREATE_RE =
  * and readers have twice as long to themselves before the next try. After five tries the table is left for next time.
  *
  * The caller's statement_timeout ends the table in work, and a full disk does too. PostgreSQL counts that time once for
- * the whole block, so nothing may follow. The first table had all the time there is. When even that was too short, its
- * comment says so, and no later bootstrap tries it again.
+ * the whole block, so nothing may follow. The first table had all the time there is, unless it waited for a lock or
+ * somebody canceled it. When even that was too short, its comment says so, and no later bootstrap tries it again.
  */
 const LOG_TABLES_SQL = `DO $$
 DECLARE
   next_table oid;
   is_first boolean := true;
+  almost_up timestamptz := clock_timestamp() - interval '1 second' + interval '1 millisecond' * nullif(
+    (SELECT setting::integer FROM pg_settings WHERE name = 'statement_timeout'), 0
+  );
   passed_over oid[] := '{}';
   misses integer := 0;
   patience_ms integer := least(
@@ -105,15 +108,20 @@ BEGIN
         misses := misses + 1;
         IF misses = 5 THEN
           passed_over := passed_over || next_table;
+          is_first := false;
           misses := 0;
         END IF;
       WHEN query_canceled OR disk_full THEN
-        IF is_first AND misses = 0 AND SQLSTATE = '57014' THEN
-          EXECUTE format(
-            'COMMENT ON TABLE %s IS %L',
-            next_table::regclass,
-            'A schema bootstrap could not log this table in time.'
-          );
+        IF is_first AND misses = 0 AND clock_timestamp() > almost_up AND SQLSTATE = '57014' THEN
+          BEGIN
+            EXECUTE format(
+              'COMMENT ON TABLE %s IS %L',
+              next_table::regclass,
+              'A schema bootstrap could not log this table in time.'
+            );
+          EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            NULL;
+          END;
         END IF;
         EXIT;
     END;
