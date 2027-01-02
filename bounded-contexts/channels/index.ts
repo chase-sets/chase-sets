@@ -303,6 +303,7 @@ import {
 import { createConnectorTransportRoutes } from "./features/connector-feed/api/transport-routes";
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
+import { tcgplayerLineCardRetention } from "./features/tcgplayer-orders/read-model/retention-policy";
 import { tcgplayerSellerAccountClosed } from "./features/tcgplayer-orders/read-model/seller-binding";
 import { createLiveExportListingLinks } from "./features/live-export-snapshot/api/listing-links";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
@@ -447,6 +448,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingStockRetention,
     ...ebayListingPhotoRetention,
     ...ebayCardOriginRetention,
+    ...tcgplayerLineCardRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],

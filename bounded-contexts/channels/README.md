@@ -669,6 +669,7 @@ These TCGplayer records stay:
 | Order observations, their lines, pull results and order attention | Order number, items, quantities, prices and status; no buyer data. Recorded sales and stock depend on them |
 | `channel_fulfillment_orders` and their observations | Order number, status and times; no buyer data. Stops an order from being handed to shipping twice |
 | `channel_tcgplayer_row_handovers` and `channel_order_absorption` | Decide whether a sale still waiting for the seller already left the stock count |
+| `channel_order_line_cards` and `channel_tcgplayer_photo_listings` | Say which card an order was for, and what Inventory may still hold for it |
 | Finished `channel_outbound_operations` and `channel_tracking_writeback_operations`, lanes and settlement receipts | What we asked TCGplayer to change and what came back. Their sequence stops a replayed change from being queued again |
 | `channel_sync_runs` and their rows | The listing changes in each file and how each ended |
 | `channels_manual_sync_clamp_status` and consumer cursors | Projection state: IDs, positions and times |
