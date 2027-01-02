@@ -1023,19 +1023,21 @@ Grafana rule UID `worker-job-late` fires when, for more than ten minutes and the
 min by (environment) (chase_sets_worker_job_late_seconds{environment=~"production|staging"})
 ```
 
-Once a minute each worker reads the rows of its own jobs in `platform_scheduled_runners` and publishes how long the latest one has been due. While no job is late the value is at most about a minute. It goes on rising while the rows cannot be read. All workers read the same rows, so the smallest value counts: one that cannot read does not make it fire.
+Once a minute each worker reads the rows of its own jobs in `platform_scheduled_runners` and publishes how long the latest one has been due. Normally the value is a few minutes at most: a job that is due also waits for its turn. It goes on rising while the rows cannot be read. All workers read the same rows, so the smallest value counts: one that cannot read does not make it fire.
 
 The alert names no job. The worker's log does, each minute while it lasts: `platform-worker.jobs.late` with up to eight names and their seconds. `platform-worker.jobs.late_unread` says that the rows could not be read.
 
 1. One job alone: look at its row on the worker's status page and for its name in the log. Its run may still be going on, which for a job due every minute is late as well, or its lease or database may refuse it.
 2. Many jobs at once: look for `native-jobs.due_unread`, `native-schedule.lost` and the lines of the native host, and whether a long job or projection pass holds the turn. Where `WORKER_NATIVE_JOB_SCHEDULE=native` was set shortly before, take it back in a normal release.
-3. Every job right after the worker was away, as in a long release: all are due at once and run within a few minutes. Nothing needs to be done.
+3. Every job right after the worker was away, as in a long release: all are due at once and run one after the other. In staging this had ended within two minutes of the new worker's start each time it was looked at. Nothing needs to be done unless it lasts.
 
 These stay silent here:
 
 - jobs due more often than once a minute, which begin no run while there is nothing to do;
 - a job that has never run, because it has no row yet. Check the status page after a job was added;
 - a job that begins its runs and fails in them;
+- `channels.ebay-account-deletion-consumer` and `channels.ebay-account-deletion-receipt-expiry` where TypeScript runs them. They count their interval from the worker's start, so their row can be due for up to an hour after a release while they run as they should;
+- for about five minutes more, a job that is late after a worker was replaced: the old worker's last value may still count. Where workers are replaced every few minutes it may stay silent throughout;
 - an environment without a worker (the [Missing Worker Alert](#missing-worker-alert)).
 
 The rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation). This alert grants no authority to restart workers by hand.
