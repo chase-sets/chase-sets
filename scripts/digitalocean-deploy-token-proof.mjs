@@ -51,6 +51,16 @@ function quietCommand(command, args, { env, cwd, timeout, capture, input }, spaw
 
 const present = (value) => typeof value === "string" && value.trim().length > 0;
 
+function hasPostgresUriPassword(value) {
+  if (!present(value)) return false;
+  try {
+    const uri = new URL(value);
+    return ["postgres:", "postgresql:"].includes(uri.protocol) && uri.password.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function validateKubeconfig(config) {
   const context = config.contexts?.find(({ name }) => name === config["current-context"])?.context;
   const cluster = config.clusters?.find(({ name }) => name === context?.cluster)?.cluster;
@@ -76,7 +86,7 @@ function refreshedDatabase(plan) {
   if (
     clusters.length !== 1 ||
     ![users, listeners, pools].every((group) => group.length > 0) ||
-    clusters.some(({ values }) => !present(values?.password) || !present(values?.uri)) ||
+    clusters.some(({ values }) => !present(values?.password) || !hasPostgresUriPassword(values?.uri)) ||
     [...users, ...listeners].some(({ values }) => !present(values?.password)) ||
     pools.some(
       ({ index, values }) =>
@@ -127,7 +137,7 @@ async function proveDatabaseApi(plan, token, fetchImpl) {
     database?.id !== cluster.id ||
     !present(database.connection?.user) ||
     !present(database.connection?.password) ||
-    !present(database.connection?.uri) ||
+    !hasPostgresUriPassword(database.connection?.uri) ||
     [...users, ...listeners].some(({ values }) => !present(values?.name) || !present(passwords.get(values.name))) ||
     pools.some(({ values }) => {
       const pool = apiPools.get(values?.name);

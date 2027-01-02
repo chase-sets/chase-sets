@@ -533,6 +533,7 @@ it("runs only bounded read commands with proof credentials in child environments
   const fixture = refreshedCredentialFixture();
   let planExit = 0;
   let rawPassword = "private-user-pw";
+  let rawUri = "postgresql://admin:private-admin@db.example/db";
   const fetchImpl = vi.fn(async (url, options) => {
     const base = "https://api.digitalocean.com/v2/databases/deadbeef-dead-beef-dead-beefdeadbeef";
     expect(options.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
@@ -541,7 +542,7 @@ it("runs only bounded read commands with proof credentials in child environments
       return Response.json({
         database: {
           id: base.split("/").at(-1),
-          connection: { user: "admin", password: "private-admin", uri: "private-uri" },
+          connection: { user: "admin", password: "private-admin", uri: rawUri },
         },
       });
     if (url === `${base}/users?per_page=200`)
@@ -577,6 +578,9 @@ it("runs only bounded read commands with proof credentials in child environments
     rawPassword = "";
     await expect(proveCandidate(env, ports)).rejects.toThrow(/API omitted a credential/);
     rawPassword = "private-user-pw";
+    rawUri = "postgresql://admin@db.example/db";
+    await expect(proveCandidate(env, ports)).rejects.toThrow(/API omitted a credential/);
+    rawUri = "postgresql://admin:private-admin@db.example/db";
     execute.mockClear();
     await proveCandidate(env, ports);
     expect(execute.mock.calls.map(([command, [verb]]) => [command, verb])).toEqual([
@@ -630,7 +634,7 @@ function refreshedCredentialFixture() {
     managed("cluster", "postgres", {
       id: "deadbeef-dead-beef-dead-beefdeadbeef",
       password: "private-cluster-pw",
-      uri: "private-uri",
+      uri: "postgresql://admin:private-cluster-pw@db.example/db",
     }),
     managed("user", "contexts", { password: "private-user-pw", name: "user" }),
     managed("user", "wake_listeners", { password: "private-listener-pw", name: "listener" }),
@@ -653,6 +657,15 @@ it.each([
   delete plan.prior_state.values.root_module.resources[i].values[key];
   expect(() => provesRefreshedCredentials(plan)).toThrow("refreshed credential check failed");
 });
+
+it.each(["postgresql://admin:@db.example/db", "postgresql://admin@db.example/db", "not-a-uri"])(
+  "rejects a cluster URI without a password even when a separate cluster password exists: %s",
+  (uri) => {
+    const plan = refreshedCredentialFixture();
+    plan.prior_state.values.root_module.resources[0].values.uri = uri;
+    expect(() => provesRefreshedCredentials(plan)).toThrow("refreshed credential check failed");
+  },
+);
 
 it("recognizes only a successful first attempt of the whole main seed proof", () => {
   const run = {
