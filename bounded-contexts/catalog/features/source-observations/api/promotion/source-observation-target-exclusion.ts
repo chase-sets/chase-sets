@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { acceptsImportBlueprint } from "../../../blueprints/api/extensions";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
@@ -177,7 +178,8 @@ export async function acquireSourceObservationTarget(input: {
       if (
         state.id &&
         (state.languageCode !== source.languageCode ||
-          (state.blueprintId !== input.expectedBlueprintId && !(target === fallback && state.blueprintId === null)))
+          (!(target === fallback && state.blueprintId === null) &&
+            !(await acceptsImportBlueprint(input.deps.eventStore, input.expectedBlueprintId, state.blueprintId))))
       )
         throw new Error("promotion-target-incompatible-item");
       for (const reference of source.normalized!.externalProductReferences ?? []) {

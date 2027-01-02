@@ -628,7 +628,7 @@ async fn acquired<S: Store>(
     store.ready().await?;
     let (keys, targets) = (wanted.keys()?, wanted.targets());
     let evidence = discovery::discover(store, keys, &targets).await?;
-    let target = wanted.select(&evidence)?;
+    let target = wanted.select(store, &evidence).await?;
     let operation = store.operation().await?;
     Ok(Session::open(evidence, target, operation)?)
 }

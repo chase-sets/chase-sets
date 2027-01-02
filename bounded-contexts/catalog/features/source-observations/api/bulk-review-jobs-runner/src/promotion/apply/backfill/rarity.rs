@@ -153,7 +153,7 @@ async fn filled<S: Store>(
     let target = held(&session)?;
     let baseline = session.evidence.item_history(id);
     let language = text(&snapshot["identity"], "languageCode").unwrap_or_default();
-    if target.blueprint() != blueprint
+    if !target::accepts(store, blueprint, target.blueprint()).await?
         || !target::same_language(target, language)
         || !past.takes(target, baseline, &change.field, word)
         || holds(target)

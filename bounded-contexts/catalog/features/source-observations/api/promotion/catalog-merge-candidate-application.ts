@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import { acceptsImportBlueprint } from "../../../blueprints/api/extensions";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
@@ -1306,7 +1307,11 @@ async function backfillAppliedCandidateItem(
   const target = session.evidence.items.get(plan.catalogItemId)!;
   const baseline = session.evidence.histories.get(streamId) ?? [];
   if (
-    target.blueprintId !== plan.catalogMapping.blueprintId ||
+    !(await acceptsImportBlueprint(
+      ports.deps.eventStore,
+      String(plan.catalogMapping.blueprintId),
+      target.blueprintId,
+    )) ||
     !sameLanguage(target.languageCode, snapshot.identity.languageCode)
   )
     return null;
@@ -1502,7 +1507,11 @@ async function writeMissingRarity(
   const target = session.evidence.items.get(plan.catalogItemId)!;
   const baseline = session.evidence.histories.get(streamId) ?? [];
   if (
-    target.blueprintId !== plan.catalogMapping.blueprintId ||
+    !(await acceptsImportBlueprint(
+      ports.deps.eventStore,
+      String(plan.catalogMapping.blueprintId),
+      target.blueprintId,
+    )) ||
     !sameLanguage(target.languageCode, snapshot.identity.languageCode) ||
     !acceptsRarity(target, baseline, field.fieldId, unit.candidateId, own === undefined ? "english" : "own") ||
     holdsValue(target, field.fieldId, value)
@@ -2195,7 +2204,7 @@ async function acquireCandidateTarget(
       if (item.status !== "draft" && item.status !== "active") throw blocked("inactive-target", owner);
       if (
         !sameLanguage(item.languageCode, input.snapshot.identity.languageCode) ||
-        item.blueprintId !== input.blueprintId
+        !(await acceptsImportBlueprint(ports.deps.eventStore, input.blueprintId, item.blueprintId))
       )
         throw blocked(
           "incompatible-target",

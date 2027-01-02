@@ -110,12 +110,12 @@ fn found(store: &Store, wanted: Wanted<'_>) -> Result<Evidence, Refusal> {
 
 fn selected(store: &Store, wanted: Wanted<'_>) -> Result<String, String> {
     let evidence = found(store, wanted).map_err(|refusal| refusal.words)?;
-    wanted.select(&evidence).map_err(|refusal| refusal.words)
+    done(wanted.select(&mut store.clone(), &evidence)).map_err(|refusal| refusal.words)
 }
 
 fn held(store: &Store, wanted: Wanted<'_>) -> Session {
     let evidence = found(store, wanted).unwrap();
-    let target = wanted.select(&evidence).unwrap();
+    let target = done(wanted.select(&mut store.clone(), &evidence)).unwrap();
     Session::open(evidence, target, "op".into()).unwrap()
 }
 
@@ -157,7 +157,7 @@ fn a_new_card_becomes_an_item_of_its_own() {
         ..wanted(&snapshot)
     };
     let evidence = found(&store, other).unwrap();
-    let target = other.select(&evidence).unwrap();
+    let target = done(other.select(&mut store, &evidence)).unwrap();
     let refused = Session::open(evidence, target, "op".into()).unwrap_err();
     assert_eq!(refused.words, "promotion-target-bound-elsewhere");
 }
