@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertFloorAdmitsImage, floorArgs } from "./agent-grant-revocation-release.mjs";
 import {
   assertManagedPostgresCaMountFloor,
   buildApplicationWorkloadIdentityArgs,
@@ -40,8 +41,8 @@ function readRevisionValues(env, run, revision) {
   return values;
 }
 
-// Both revisions must pass before anything changes: a rollback to a revision without the CA mount is refused, and
-// the drill rolls back twice.
+// Both revisions must pass before anything changes: a rollback to a revision without the CA mount, or to an image
+// that the Agent Grant admission policy denies, is refused, and the drill rolls back twice.
 export function selectRevisions(env, history, run) {
   const original = history.findLast((entry) => entry.status === "deployed");
   if (!original) throw new Error("Staging has no deployed Helm revision to return to.");
@@ -55,7 +56,11 @@ export function selectRevisions(env, history, run) {
       `Requested rollback revision ${target.revision} is ${target.status}, so it did not complete on staging.`,
     );
   }
-  for (const { revision } of [original, target]) readRevisionValues(env, run, revision);
+  const policy = run("kubectl", floorArgs(env.CHASE_SETS_KUBERNETES_NAMESPACE));
+  for (const { revision } of [original, target]) {
+    const values = readRevisionValues(env, run, revision);
+    assertFloorAdmitsImage(policy, values.global.image.digest, `Helm revision ${revision}`);
+  }
   return { original_revision: original.revision, target_revision: target.revision };
 }
 
