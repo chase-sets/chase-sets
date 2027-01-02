@@ -133,7 +133,12 @@ split by guesswork. No addresses, tracking numbers or buyer identifiers are reco
 The example compares 600 through 660 cents with 599 and 4500 through 4950 with 4499.
 Pricing learns the marginal cost from the seller's own same-currency native orders over
 `pricing.repricing-engine.shippingBasketHistoryDays` (1-365 whole days, 90 if absent),
-requiring at least 20 units sold between half and twice the threshold. It never borrows native
+requiring at least 20 units sold between half and twice the threshold. A rule that names its own
+costs also counts the seller's recorded TCGplayer orders from the same window, read through the
+`channelUnitsSoldTogether` port: the newest 5,000, without cancelled or refunded ones. eBay orders
+are never read, and a rule with `costSource: "orders"` keeps to native orders, because what the
+seller paid to ship TCGplayer orders is not known. If that history cannot be read, the round fails
+and changes no price; the next signal for the product evaluates it again. It never borrows native
 baskets for channel connections without order evidence. Only a higher discounted net with
 observed forecasts at both prices can move a bounded target. The trace records the comparison,
 and activity reports subsequent matching units for the latest applied decision, not attribution.

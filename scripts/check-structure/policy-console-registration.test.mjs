@@ -39,6 +39,9 @@ const pricingPortProjection = `...(pricingHostPorts
               ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
               : {}),
             ...(pricingHostPorts.sellerMarketNames ? { sellerMarketNames: pricingHostPorts.sellerMarketNames } : {}),
+            ...(pricingHostPorts.channelUnitsSoldTogether
+              ? { channelUnitsSoldTogether: pricingHostPorts.channelUnitsSoldTogether }
+              : {}),
           }
         : {})`;
 

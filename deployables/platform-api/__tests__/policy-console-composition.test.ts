@@ -82,6 +82,8 @@ describe("policy console API composition", () => {
     expect(ports?.sellerMarketEvidenceSubjects).toBe(bundle?.sellerMarketEvidenceSubjects);
     expect(ports?.sellerMarketNames).toBeDefined();
     expect(ports?.sellerMarketNames).toBe(bundle?.sellerMarketNames);
+    expect(ports?.channelUnitsSoldTogether).toBeDefined();
+    expect(ports?.channelUnitsSoldTogether).toBe(bundle?.channelUnitsSoldTogether);
     expect(ports?.catalogCategoryAncestry).toBeTypeOf("function");
     expect(ports?.sellerListingNames).toEqual(expect.any(Function));
     expect(entries.map(({ contextName }) => contextName)).toEqual(
