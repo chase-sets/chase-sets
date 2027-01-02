@@ -146,7 +146,7 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
         "tcgdex_en_sv08_5_001"
     );
     let known = plan.known("a-1", &profile());
-    assert_eq!(known[4], "tcgdex_en_a_1_reverse_holo");
+    assert_eq!(known[5], "tcgdex_en_a_1_reverse_holo");
     let facts = json!({ "variants": { "normal": true, "wPromo": true, "holo": false } });
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
