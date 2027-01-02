@@ -2129,6 +2129,7 @@ dependencies = [
 name = "chase-sets-inventory-channel-sku-read-port"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-projection-runner",
  "chrono",
  "serde_json",
@@ -2141,6 +2142,7 @@ name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "serde",
  "serde_json",
  "tokio",
  "url",

@@ -942,6 +942,9 @@
       "@chase-sets/tcgplayer-market-observations/sku-facts": [
         "./contracts/tcgplayer-market-observations/sku-facts.ts"
       ],
+      "@chase-sets/tcgplayer-market-observations/yugioh-single-editions": [
+        "./contracts/tcgplayer-market-observations/yugioh-single-editions.ts"
+      ],
       "@chase-sets/twilio-messaging": [
         "./infrastructure/twilio-messaging/index.ts"
       ],
