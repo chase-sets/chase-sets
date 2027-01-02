@@ -56,9 +56,9 @@ export function connectorTransport(
                     !url.search &&
                     json,
       );
-    // Product details, market prices and listings are public, so they are read without the seller's TCGplayer session.
-    const credentials =
-      endpoint === "product-details" || endpoint === "latest-sales" || endpoint === "listings" ? "omit" : "include";
+    // Product details and listings are public, so they are read without the seller's TCGplayer session. TCGplayer
+    // shows all of a card's latest sales only to someone signed in.
+    const credentials = endpoint === "product-details" || endpoint === "listings" ? "omit" : "include";
     const optional =
       endpoint &&
       !url.hash &&

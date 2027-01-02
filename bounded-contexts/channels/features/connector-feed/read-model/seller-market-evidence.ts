@@ -23,6 +23,7 @@ import {
   buildSellerMarketEvidenceRequest,
   marketProductChecks,
   marketProductRead,
+  marketProductsWithFiveSales,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceCurrency,
   sellerMarketEvidencePayload,
@@ -45,8 +46,9 @@ import {
   nextMarketRequestAt,
   sellerMarketEvidencePosture,
 } from "../domain/seller-market-evidence-pace";
-import type { SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
+import type { MarketListingsOnlyByProduct, SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 import { marketSkusSql } from "./market-skus";
+import { listingsOnlyFor, matchedSkuColumns, matchedSkusSql, type MatchedSku } from "./matched-skus";
 
 /** The live pairing and grant the request is issued to. A replaced or revoked grant cannot answer it. */
 export type SellerMarketEvidenceScope = Readonly<{
@@ -63,6 +65,7 @@ type RequestRow = {
   request: unknown;
   catalog_items: Record<string, string>;
   currency_code: string;
+  listings_only: MarketListingsOnlyByProduct | null;
   expires_at: Date;
   admitted_digest: string | null;
 };
@@ -84,8 +87,8 @@ export async function issueSellerMarketEvidenceRequest(
   await db.query(
     `INSERT INTO channel_seller_market_evidence_requests
        (request_id,connection_id,account_id,pairing_id,grant_id,request,catalog_items,currency_code,issued_at,expires_at,
-        first_read)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11)`,
+        first_read,listings_only)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11,$12::jsonb)`,
     [
       request.requestId,
       scope.connectionId,
@@ -98,9 +101,40 @@ export async function issueSellerMarketEvidenceRequest(
       now,
       new Date(now.getTime() + sellerMarketEvidenceRequestLifetimeMs),
       firstRead,
+      JSON.stringify(listingsOnlyByProduct(input.products)),
     ],
   );
   return request;
+}
+
+/** Whether the last request and its answer leave room for the next one now, and whether it was a first read. */
+export async function readMarketPace(
+  db: PgQueryable,
+  connectionId: string,
+  now: Date,
+): Promise<Readonly<{ open: boolean; lastWasFirstRead: boolean }>> {
+  const [last] = (
+    await db.query<{
+      issued_at: Date;
+      expires_at: Date;
+      admitted_digest: string | null;
+      admitted_at: Date | null;
+      next_request_at: Date | null;
+      first_read: boolean | null;
+    }>(
+      `SELECT issued_at,expires_at,admitted_digest,admitted_at,next_request_at,first_read
+       FROM channel_seller_market_evidence_requests
+       WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1`,
+      [connectionId],
+    )
+  ).rows;
+  if (!last) return { open: true, lastWasFirstRead: false };
+  // The previous release admits an answer without a next time. The whole interval holds then.
+  const nextAt = last.next_request_at
+    ? new Date(last.next_request_at).getTime()
+    : new Date(last.admitted_at ?? last.issued_at).getTime() + marketRequestIntervalMs;
+  const answerable = last.admitted_digest === null && new Date(last.expires_at).getTime() > now.getTime();
+  return { open: !answerable && nextAt <= now.getTime(), lastWasFirstRead: last.first_read !== false };
 }
 
 /**
@@ -110,64 +144,55 @@ export async function issueSellerMarketEvidenceRequest(
  * First reads and later reads take turns while both are due, so neither waits for the other's backlog.
  * Without access it reports "permission" only when there is something to read, so a seller
  * with nothing to price is never asked for access. A closed account gets no work and no prompt.
+ * `matched` are the in-stock SKUs Inventory matched, read before the transaction.
  */
 export async function claimSellerMarketEvidence(
   db: PgQueryable,
   scope: SellerMarketEvidenceScope,
   access: "required" | "granted",
   now: Date,
+  matched: readonly MatchedSku[] = [],
 ): Promise<SellerMarketEvidenceWork | "permission" | null> {
   // Read-only here: issuance takes the account's seller lock and checks again before inserting.
   if (await tcgplayerSellerAccountClosed(db, scope.accountId)) return null;
   let lastWasFirstRead = false;
   if (access === "granted") {
-    const [last] = (
-      await db.query<{
-        issued_at: Date;
-        expires_at: Date;
-        admitted_digest: string | null;
-        admitted_at: Date | null;
-        next_request_at: Date | null;
-        first_read: boolean | null;
-      }>(
-        `SELECT issued_at,expires_at,admitted_digest,admitted_at,next_request_at,first_read
-         FROM channel_seller_market_evidence_requests
-         WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1`,
-        [scope.connectionId],
-      )
-    ).rows;
-    if (last) {
-      // The previous release admits an answer without a next time. The whole interval holds then.
-      const nextAt = last.next_request_at
-        ? new Date(last.next_request_at).getTime()
-        : new Date(last.admitted_at ?? last.issued_at).getTime() + marketRequestIntervalMs;
-      const answerable = last.admitted_digest === null && new Date(last.expires_at).getTime() > now.getTime();
-      if (answerable || nextAt > now.getTime()) return null;
-      lastWasFirstRead = last.first_read !== false;
-    }
+    const pace = await readMarketPace(db, scope.connectionId, now);
+    if (!pace.open) return null;
+    lastWasFirstRead = pace.lastWasFirstRead;
   }
-  const { first, later } = await readDueProducts(db, scope, now);
+  const { first, later } = await readDueProducts(db, scope, now, matched);
   if (!first.length && !later.length) return null;
   if (access === "required") return "permission";
   const firstRead = first.length > 0 && !(lastWasFirstRead && later.length > 0);
   const full = firstRead || later[0]!.full;
   const products = firstRead ? first : later[0]!.full ? later.slice(0, 1) : later.filter((product) => !product.full);
+  // A request names a product once. Another printing listed under it takes the next turn.
+  const named = products
+    .filter(
+      (product, index) =>
+        products.findIndex((other) => other.providerProductId === product.providerProductId) === index,
+    )
+    .map((product) => ({ ...product, listingsOnly: listingsOnlyFor(product.catalogItemId, matched) }));
   const request = await issueSellerMarketEvidenceRequest(
     db,
     scope,
-    {
-      // A request names a product once. Another printing listed under it takes the next turn.
-      products: products.filter(
-        (product, index) =>
-          products.findIndex((other) => other.providerProductId === product.providerProductId) === index,
-      ),
-      posture: full ? sellerMarketEvidencePosture : newestSalesMarketEvidencePosture,
-    },
+    { products: named, posture: full ? sellerMarketEvidencePosture : newestSalesMarketEvidencePosture },
     now,
     firstRead,
   );
-  return { request, seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null };
+  return {
+    request,
+    seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null,
+    listingsOnly: listingsOnlyByProduct(named),
+  };
 }
+const listingsOnlyByProduct = (products: readonly SellerMarketEvidenceProduct[]): MarketListingsOnlyByProduct =>
+  Object.fromEntries(
+    products.flatMap(({ providerProductId, listingsOnly }) =>
+      listingsOnly ? [[String(providerProductId), listingsOnly]] : [],
+    ),
+  );
 
 const dueProductSkus = marketSkusSql({
   catalogItemId: "products.catalog_item_id",
@@ -185,15 +210,16 @@ const dueTurnSql = (first: boolean, order: string, limit: string) => `
     SELECT * FROM cards WHERE ${first ? "read_at IS NULL" : "read_at <= $4"} ORDER BY ${order} OFFSET 0
   ) AS products
   WHERE product_id <= 2147483647 AND length(catalog_item_id) <= 128 AND catalog_item_id ~ '^[A-Za-z0-9_:-]+$'
-    AND EXISTS (${dueProductSkus})
+    AND (matched_skus IS NOT NULL OR EXISTS (${dueProductSkus}))
   ORDER BY ${order} LIMIT ${limit}`;
 
 /**
  * The seller's in-stock catalog items with a linked TCGplayer product and at least one TCGplayer
- * SKU to read, that are due, for each of the two turns.
+ * SKU to read, that are due, for each of the two turns. The SKU is one Inventory matched to the card,
+ * whatever its listing's state, or one of `marketSkusSql`.
  *
  * A card that was never read is due at once: first the ones with a listing on sale, whose price can
- * be due, then the ones whose stock changed last, as a sale does. A card that was read is due again
+ * be due, then the ones whose copies are worth most, then the ones whose stock changed last. A card that was read is due again
  * after the refresh time: first the ones whose stock changed since, then the longest unread. In both
  * turns a card whose last request got no usable answer comes last for a day.
  */
@@ -201,6 +227,7 @@ async function readDueProducts(
   db: PgQueryable,
   scope: SellerMarketEvidenceScope,
   now: Date,
+  matched: readonly MatchedSku[],
 ): Promise<Readonly<{ first: readonly DueProduct[]; later: readonly DueProduct[] }>> {
   const rows = await db.query<{
     first: boolean;
@@ -215,6 +242,7 @@ async function readDueProducts(
      ), listed AS (
        SELECT DISTINCT catalog_item_id FROM channels_listing_publication_facts
        WHERE account_id=$2 AND listing_status='active'
+     ), matched AS (${matchedSkusSql(9)}
      ), products AS (
        -- Keep the product link check in step with market-coverage.ts.
        SELECT DISTINCT stock.catalog_item_id, stock.changed_at,
@@ -230,23 +258,26 @@ async function readDueProducts(
        -- Which cards are due is left to the turns: filtered here, the planner expects a single card
        -- and joins a large store row by row.
        SELECT products.catalog_item_id, products.product_id, products.changed_at, card.read_at,
+         matched.sku_ids AS matched_skus, COALESCE(matched.value_minor, 0) AS value_minor,
          products.changed_at > card.read_at AS changed,
          listed.catalog_item_id IS NOT NULL AS listed,
          COALESCE(card.full_read_after <= $3, true) AS full_read,
          asked.asked_at IS NOT NULL AND (card.read_at IS NULL OR card.read_at < asked.asked_at) AS unanswered
        FROM products
        LEFT JOIN listed USING (catalog_item_id)
+       LEFT JOIN matched USING (catalog_item_id)
        LEFT JOIN asked USING (product_id, catalog_item_id)
        LEFT JOIN channel_seller_market_evidence_products card
          ON card.connection_id=$1 AND card.provider_product_id=products.product_id
         AND card.catalog_item_id=products.catalog_item_id
      ), due AS (
-       (${dueTurnSql(true, "unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id", "$6")})
+       (${dueTurnSql(true, "unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id", "$6")})
        UNION ALL
        (${dueTurnSql(false, "unanswered, changed DESC, read_at, product_id, catalog_item_id", "$7")})
      )
      SELECT products.first, products.catalog_item_id, products.product_id::text AS product_id, products.full_read,
-       ARRAY(SELECT sku_id::text FROM (${dueProductSkus}) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
+       ARRAY(SELECT sku_id::text FROM (${dueProductSkus}
+         UNION SELECT unnest(products.matched_skus)) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
      FROM due AS products`,
     [
       scope.connectionId,
@@ -257,6 +288,7 @@ async function readDueProducts(
       fullMarketRead.products,
       newestMarketRead.products,
       sellerMarketEvidenceSkusPerProduct,
+      ...matchedSkuColumns(matched),
     ],
   );
   const turn = (first: boolean) =>
@@ -292,7 +324,7 @@ export async function admitSellerMarketEvidence(
     throw new ConnectorPairingError("authorization-refused");
   const [row] = (
     await db.query<RequestRow>(
-      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,expires_at,admitted_digest
+      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,listings_only,expires_at,admitted_digest
        FROM channel_seller_market_evidence_requests
        WHERE request_id=$1::uuid AND connection_id=$2 AND account_id=$3 FOR UPDATE`,
       [submission.requestId, scope.connectionId, scope.accountId],
@@ -321,7 +353,7 @@ export async function admitSellerMarketEvidence(
   const products = batch.products as readonly SecondaryProduct[];
   await db.query(
     `UPDATE channel_seller_market_evidence_requests
-     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5
+     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5,five_sales_products=$6::text[]
      WHERE request_id=$1::uuid`,
     [
       submission.requestId,
@@ -332,6 +364,7 @@ export async function admitSellerMarketEvidence(
         salesPages: products.reduce((pages, product) => pages + product.sales.pagesFetched, 0),
         allRead: products.every(marketProductRead),
       }),
+      marketProductsWithFiveSales(products),
     ],
   );
   const subject = await sellerMarketEvidenceSubject(db, scope, now);
@@ -343,7 +376,13 @@ export async function admitSellerMarketEvidence(
   await publish(
     splitSellerMarketEvidencePayload(
       {
-        ...sellerMarketEvidencePayload(subject, request, row.catalog_items, { ...batch, products: settled }),
+        ...sellerMarketEvidencePayload(
+          subject,
+          request,
+          row.catalog_items,
+          { ...batch, products: settled },
+          row.listings_only ?? {},
+        ),
         currencyCode: row.currency_code,
       },
       EVENT_STORE_MAX_PAYLOAD_BYTES,

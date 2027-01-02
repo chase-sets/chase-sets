@@ -212,8 +212,12 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
       response.headers.set("X-Channel-Sku-Reads", JSON.stringify(result.skuReads));
     if ("marketEvidence" in result && result.marketEvidence === "permission")
       response.headers.set("X-Channel-Market-Evidence-Access", "required");
-    else if ("marketEvidence" in result && result.marketEvidence)
-      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(result.marketEvidence));
+    else if ("marketEvidence" in result && result.marketEvidence) {
+      const { listingsOnly = {}, ...work } = result.marketEvidence;
+      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(work));
+      if (Object.keys(listingsOnly).length > 0)
+        response.headers.set("X-Channel-Market-Evidence-Listings", JSON.stringify(listingsOnly));
+    }
     if ("buyerMessages" in result && result.buyerMessages === "permission")
       response.headers.set("X-Channel-Buyer-Messages-Access", "required");
     if ("inventoryHold" in result && result.inventoryHold)

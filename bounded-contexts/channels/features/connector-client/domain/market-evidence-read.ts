@@ -10,6 +10,7 @@ import {
   type TcgplayerMarketObservationBatch,
 } from "@chase-sets/tcgplayer-market-observations";
 import {
+  isMarketLabel,
   sellerMarketEvidenceClockToleranceMs,
   sellerMarketEvidenceCoverageReconciles,
   type SellerMarketEvidenceWork,
@@ -18,10 +19,12 @@ import type { SellerMarketEvidenceSubmission } from "../../connector-feed/domain
 import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type ObservedListing } from "./market-evidence";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
-// Reads one issued request in the seller's own browser. The signed-in session is used only to
-// learn which TCGplayer seller is signed in; prices and listings are public and are read without
-// it. Nothing read here is stored, logged or sent anywhere except the one answer to the request,
-// and the seller's own listings are removed before any other seller is numbered.
+// Reads one issued request in the seller's own browser. Its TCGplayer session is used for two
+// things: to learn which seller is signed in, and to read a card's latest sales, because TCGplayer
+// shows fewer of them without a sign-in (salesShownSignedOut). Listings are read without it. The
+// session itself never leaves the browser. Nothing read here is stored, logged or sent anywhere
+// except the one answer to the request, and the seller's own listings are removed before any other
+// seller is numbered.
 
 export type MarketEvidenceEndpoint = "session" | "sales" | "listings";
 type Ports = {
@@ -55,7 +58,6 @@ const listingsUrl = (productId: number) => `https://mp-search-api.tcgplayer.com/
 /** Requests live 15 minutes on the server. Stop reading with a minute to spare for the answer. */
 const readWindowMs = 14 * 60_000;
 const bodyCapBytes = 1_048_576;
-const LABEL = /^[A-Za-z0-9 ()'&,./+-]{1,64}$/;
 const maxSaleQuantity = 100_000;
 const maxMoneyCents = 999_999_999;
 
@@ -174,14 +176,14 @@ export async function readSellerMarketEvidence(
           offset,
           limit: posture!.salesPageSize,
         },
-        "omit",
+        "include",
       );
       requestedAt ??= at;
       const page = result.ok ? salesPage(result.json) : null;
       if (!page) {
         if (meta.pagesFetched === 0)
           return {
-            ...unavailable(result.ok ? "other" : result.httpStatusClass, requestedAt),
+            ...unavailable("include", result.ok ? "other" : result.httpStatusClass, requestedAt),
             pagesFetched: 0,
             returnedCount: 0,
             firstReportedTotal: null,
@@ -232,7 +234,7 @@ export async function readSellerMarketEvidence(
     return {
       status: "observed",
       httpStatusClass: "none",
-      credentialsMode: "omit",
+      credentialsMode: "include",
       requestedAt,
       responseObservedAt,
       rejectedRows,
@@ -242,6 +244,7 @@ export async function readSellerMarketEvidence(
   }
 
   async function readListings(productId: number, sellerKey: string): Promise<SecondaryProduct["listings"]> {
+    const only = work.listingsOnly?.[String(productId)];
     const size = posture!.listingsPageSize;
     const ceiling = moneyCents(posture!.listingsDeliveredCeiling)!;
     const observed: ObservedListing[] = [];
@@ -266,6 +269,10 @@ export async function readSellerMarketEvidence(
             term: {
               sellerStatus: "Live",
               channelId: 0,
+              // A listing with its own photo is often another card under this one's name.
+              listingType: ["standard"],
+              ...(only?.printing ? { printing: [only.printing] } : {}),
+              ...(only?.language ? { language: [only.language] } : {}),
               ...(posture!.listingsVerifiedOnly ? { "verified-seller": true } : {}),
             },
             range: { quantity: { gte: 1 } },
@@ -283,7 +290,7 @@ export async function readSellerMarketEvidence(
       if (!page) {
         if (pagesFetched === 0)
           return {
-            ...unavailable(result.ok ? "other" : result.httpStatusClass, requestedAt),
+            ...unavailable("omit", result.ok ? "other" : result.httpStatusClass, requestedAt),
             pagesFetched: 0,
             returnedCount: 0,
             reportedTotal: null,
@@ -400,11 +407,15 @@ export async function readSellerMarketEvidence(
   }
 }
 
-function unavailable(httpStatusClass: Exclude<HttpStatusClass, "none">, requestedAt: string | null) {
+function unavailable(
+  credentialsMode: "omit" | "include",
+  httpStatusClass: Exclude<HttpStatusClass, "none">,
+  requestedAt: string | null,
+) {
   return {
     status: "unavailable" as const,
     httpStatusClass,
-    credentialsMode: "omit" as const,
+    credentialsMode,
     requestedAt,
     responseObservedAt: null,
     rejectedRows: 0,
@@ -439,7 +450,7 @@ function listingsPage(value: unknown) {
 }
 
 function label(value: unknown): string | null {
-  return typeof value === "string" && LABEL.test(value) ? value : null;
+  return isMarketLabel(value) ? value : null;
 }
 
 /** A price as the contract's money text, or null when it is not a whole number of cents in range. */

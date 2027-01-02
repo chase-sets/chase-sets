@@ -76,7 +76,7 @@ export function buildChannelsApi(
   app.route("/connections", createConnectionAttentionRoutes(services.connectionAttention));
   app.route("/connections", createChannelDriftRoutes(services.reconciliation));
   app.route("/connections", createSellerConnectorRoutes(services.connectorFeed));
-  app.route("/connections", marketCoverageRoutes(services.db));
+  app.route("/connections", marketCoverageRoutes(services.connectorFeed));
   app.route("/connections", automaticSalesRoutes(services.db));
   app.route("/connections", createOutboundOperationRoutes(services.connections, services.outboundSync));
   app.route("/publication", channelListingCompositionRoutes(services.listingComposition));

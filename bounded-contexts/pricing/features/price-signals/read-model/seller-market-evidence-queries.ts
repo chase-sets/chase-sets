@@ -29,7 +29,14 @@ export type SellerMarketEvidence = Readonly<{
   /** The spans of time whose sales were all read, one for each read that can set a price. */
   salesWindows: readonly Readonly<{ from: string; to: string }>[];
   /** Competing asks from the seller's latest read of good listings, never including the seller's own. */
-  supply: Readonly<{ capturedAt: string; coverage: string; asks: readonly SellerMarketAsk[] }> | null;
+  supply: Readonly<{
+    capturedAt: string;
+    coverage: string;
+    /** The only printing and language that read asked for; null when it asked for every one. */
+    variant?: string | null;
+    language?: string | null;
+    asks: readonly SellerMarketAsk[];
+  }> | null;
 }>;
 
 /** A TCGplayer sale and the seller's recorded order line for it are within this of each other. */
@@ -182,8 +189,16 @@ export async function readSellerMarketEvidence(
     })),
   );
   const [capture] = (
-    await db.query<{ request_id: string; provider_product_id: number; captured_at: Date; listings_coverage: string }>(
-      `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage
+    await db.query<{
+      request_id: string;
+      provider_product_id: number;
+      captured_at: Date;
+      listings_coverage: string;
+      listings_printing: string | null;
+      listings_language: string | null;
+    }>(
+      `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage,
+              capture.listings_printing, capture.listings_language
        FROM pricing_seller_market_captures AS capture
        WHERE capture.seller_account_id=$1 AND capture.catalog_item_id=$2 AND capture.currency_code=$3
          AND capture.listings_status='observed' AND capture.listings_coverage ${setsPriceSql} AND capture.captured_at <= $4
@@ -218,6 +233,8 @@ export async function readSellerMarketEvidence(
         ? {
             capturedAt: new Date(capture.captured_at).toISOString(),
             coverage: capture.listings_coverage,
+            variant: capture.listings_printing,
+            language: capture.listings_language,
             asks: asks.rows.map((row) => ({
               sellerOrdinal: row.anonymous_capture_seller_ordinal,
               condition: row.provider_condition,

@@ -117,6 +117,9 @@ export function buildSellerMarketCurve(
   const capturedAt = input.evidence.supply?.capturedAt;
   if (!capturedAt || Date.parse(capturedAt) < asOfMs - policies.demandCurve.freshForHours * 3_600_000) return null;
   const supply = input.evidence.supply;
+  // Asks of another printing or language alone don't say that this one has none.
+  if ((supply.variant ?? input.variant) !== input.variant || (supply.language ?? input.language) !== input.language)
+    return null;
   const asks = supply.asks
     .filter((ask) => ask.variant === input.variant && ask.language === input.language)
     .map((ask) => ({
@@ -134,7 +137,7 @@ export function buildSellerMarketCurve(
       status: supply.coverage === "complete" ? "observed" : "truncated",
       asks,
       ownSellerExclusionApplied: true,
-      // Asks were read cheapest first, over every printing and language together.
+      // Asks were read cheapest first, over every printing and language the read asked for together.
       readThroughAmount: Math.max(0, ...supply.asks.map((ask) => Number(ask.deliveredAmount))),
     },
     policy: policies.demandCurve,

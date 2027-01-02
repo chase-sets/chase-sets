@@ -37661,7 +37661,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
                         _ => 17,
                     };
                     let fresh = if age < 1440 { 21 } else { 0 };
-                    Json(json!({ "total": 32, "fresh": fresh, "notChecked": 32 - fresh - 4, "unmatched": 4, "latestMinutes": age, "windowHours": 24 })).into_response()
+                    Json(json!({ "total": 32, "fresh": fresh, "notChecked": 32 - fresh - 4, "unmatched": 4, "fiveSales": if id == "conn_day" { 3 } else { 0 }, "latestMinutes": age, "windowHours": 24 })).into_response()
                 }
                 ("POST", "pause") => transition(status != "active", id, "paused"),
                 ("POST", "resume") => transition(status != "paused", id, "active"),
@@ -38934,10 +38934,13 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(text(&html).contains("Last checked 17 min ago."), "{html}");
     assert!(text(&html).contains("Not checked in the last 24 hours: 7."), "{html}");
     assert!(text(&html).contains("Not matched to TCGplayer yet: 4."), "{html}");
+    assert!(!text(&html).contains("exactly five sales"), "{html}");
     for (id, expected) in [
         ("conn_now", "Last checked just now."),
         ("conn_hours", "Last checked 23 hr ago."),
         ("conn_day", "Last checked 1 day ago."),
+        ("conn_day", "Left out because TCGplayer showed exactly five sales: 3."),
+        ("conn_day", "It reads sales with your TCGplayer sign-in, which stays in your browser."),
         ("conn_days", "Last checked 6 days ago."),
         ("conn_empty", "No in-stock products to check."),
         ("conn_failure", "Market checks are unavailable right now."),

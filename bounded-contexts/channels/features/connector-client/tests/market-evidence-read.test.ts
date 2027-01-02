@@ -12,7 +12,10 @@ import {
   newestSalesMarketEvidencePosture,
   sellerMarketEvidencePosture,
 } from "../../connector-feed/domain/seller-market-evidence-pace";
-import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  parseMarketListingsOnly,
+  parseSellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
@@ -102,7 +105,7 @@ function harness(
 }
 
 describe("seller market evidence reader", () => {
-  it("answers the issued request with public prices, other sellers only, and no price history", async () => {
+  it("answers the issued request with sales read signed in, other sellers' asks, and no price history", async () => {
     const h = harness({});
     const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
     expect(result.kind).toBe("submission");
@@ -117,7 +120,8 @@ describe("seller market evidence reader", () => {
     // The server's own admission parser accepts it, inside the request window.
     const batch = parseSellerMarketEvidenceBatch(submission, request, h.at());
     const [first] = batch.products as Extract<(typeof batch.products)[number], { sales: unknown }>[];
-    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "omit" });
+    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "include" });
+    expect(first.listings.credentialsMode).toBe("omit");
     expect(first.sales.rows).toEqual([
       {
         condition: "Near Mint",
@@ -137,18 +141,39 @@ describe("seller market evidence reader", () => {
     ]);
     expect(JSON.stringify(first.listings.rows)).not.toContain("own-key");
     expect(first.history).toMatchObject({ status: "not-requested", rows: [] });
-    // Only the seller lookup carries the TCGplayer session; prices are read without it.
+    // The seller lookup and the sales carry the TCGplayer session; listings are read without it.
     expect(h.reads.map((read) => [new URL(read.url).host, read.credentials])).toEqual([
       ["sp-api.tcgplayer.com", "include"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
     ]);
     // Each read names its endpoint, so the request budget can pace and back off each one.
     expect(h.slots).toEqual(["session", "sales", "listings", "sales", "listings"]);
-    expect(h.reads[1]!.body).toMatchObject({ listingType: "All", offset: 0, limit: 25 });
-    expect(h.reads[2]!.body).toMatchObject({ from: 0, size: 50, sort: { field: "price+shipping", order: "asc" } });
+    // Neither read asks for listings with their own photo, which are often another card.
+    expect(h.reads[1]!.body).toMatchObject({ listingType: "ListingWithoutPhotos", offset: 0, limit: 25 });
+    expect(h.reads[2]!.body).toMatchObject({
+      from: 0,
+      size: 50,
+      sort: { field: "price+shipping", order: "asc" },
+      filters: { term: { listingType: ["standard"] } },
+    });
+  });
+
+  it("reads the asks of one printing and language where the request says so, and the sales of every one", async () => {
+    const h = harness({});
+    const listingsOnly = { 101: { printing: "Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    await readSellerMarketEvidence({ request, seller: null, listingsOnly }, connectionId, h.ports);
+    const terms = h.reads
+      .filter((read) => read.url.endsWith("/listings"))
+      .map((read) => (read.body as { filters: { term: Record<string, unknown> } }).filters.term);
+    expect(terms.map(({ printing, language }) => ({ printing, language }))).toEqual([
+      { printing: ["Holofoil"], language: ["English"] },
+      { printing: undefined, language: ["Japanese"] },
+    ]);
+    for (const read of h.reads.filter((entry) => entry.url.endsWith("/latestsales")))
+      expect(JSON.stringify(read.body)).not.toMatch(/Holofoil|Japanese/);
   });
 
   it("reads nothing past the session when another TCGplayer seller is signed in", async () => {
@@ -416,6 +441,17 @@ describe("seller market evidence work", () => {
   });
 });
 
+describe("the limits of a request's asks", () => {
+  it("reads only names TCGplayer writes, and no limit from anything else", () => {
+    const limits = { 101: { printing: "1st Edition Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    expect(parseMarketListingsOnly(JSON.stringify(limits))).toEqual(limits);
+    for (const header of [null, "", "null", "7", '"text"', "{"]) expect(parseMarketListingsOnly(header)).toEqual({});
+    expect(
+      parseMarketListingsOnly(JSON.stringify({ 101: { printing: "<b>", language: 7 }, 202: null, 303: [] })),
+    ).toEqual({ 101: {}, 202: {}, 303: {} });
+  });
+});
+
 describe("paired market evidence reads", () => {
   it("asks for access, then answers the issued request on an idle work poll without the seller's key", async () => {
     const f = await coordinatorFixture();
@@ -530,6 +566,7 @@ describe("paired market evidence reads", () => {
               headers: {
                 "X-Channel-Server-Time": claimTimes.at(-1)!,
                 "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: options.seller ?? null }),
+                "X-Channel-Market-Evidence-Listings": JSON.stringify({ 101: { printing: "Holofoil" } }),
               },
             },
           );
@@ -558,6 +595,7 @@ describe("paired market evidence reads", () => {
       "/v2/product/101/latestsales",
       "/v1/product/101/listings",
     ]);
+    expect(await m.reads.at(-1)!.json()).toMatchObject({ filters: { term: { printing: ["Holofoil"] } } });
     // What was observed is still answered; the limited listings read is reported unavailable.
     const ingest = m.platform.at(-1)!;
     expect(ingest.url).toMatch(/\/ingest$/);

@@ -65,12 +65,17 @@ export type ChannelSkuReadPort = Readonly<{
   ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
   record(input: Readonly<{ accountId: string; results: readonly SkuReadResult[] }>): Promise<unknown>;
   /**
-   * The exact product each SKU is matched to, or null when the seller ignored it. A SKU that is not
-   * settled yet is left out.
+   * The exact product each SKU is matched to, or null when the seller ignored it, and what TCGplayer
+   * calls its printing and language. A SKU that is not settled yet is left out.
    */
-  products(
-    input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
-  ): Promise<readonly Readonly<{ skuId: string; product: SkuProduct | null }>[]>;
+  products(input: Readonly<{ accountId: string; skuIds: readonly string[] }>): Promise<
+    readonly Readonly<{
+      skuId: string;
+      product: SkuProduct | null;
+      printing?: string | null;
+      language?: string | null;
+    }>[]
+  >;
   /**
    * When an item's stock was last counted: `countedAt` by a file or by coming into stock,
    * `correctedAt` by the seller's own correction. Null while Inventory does not show the item yet.

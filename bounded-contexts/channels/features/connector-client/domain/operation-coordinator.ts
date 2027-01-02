@@ -13,7 +13,10 @@ import { historyReadAnswered } from "../../tcgplayer-orders/domain/history";
 import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
-import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  parseMarketListingsOnly,
+  parseSellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
@@ -1963,7 +1966,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           if (marketEvidence === "granted" && marketHeader && time) {
             try {
               const result = await readSellerMarketEvidence(
-                parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                {
+                  ...parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                  listingsOnly: parseMarketListingsOnly(response.headers.get("X-Channel-Market-Evidence-Listings")),
+                },
                 input.connectionId,
                 {
                   // The shared per-connection budget paces every read. The reader's fence (pairing,
