@@ -2110,6 +2110,7 @@
         "backoffLimit": 0,
         "activeDeadlineSeconds": 890,
         "ttlSecondsAfterFinished": 600,
+        "nativeCommand": "",
         "hook": {
           "enabled": true,
           "events": ["pre-install", "pre-upgrade"],

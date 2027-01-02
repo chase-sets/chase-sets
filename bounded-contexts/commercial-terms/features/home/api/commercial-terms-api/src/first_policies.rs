@@ -1,6 +1,5 @@
 //! The policies Commercial Terms begins with, which each bootstrap makes sure of:
-//! `reconcileCriticalCommercialTermsPolicies` of `support/runtime-support/seed.ts`, without the three schedules of an
-//! earlier release that it takes out of force. No route leads here.
+//! `reconcileCriticalCommercialTermsPolicies` of `support/runtime-support/seed.ts`. No route leads here.
 
 use crate::{NAME, fee_changes::schema};
 use chase_sets_api_mounts::Failed;
