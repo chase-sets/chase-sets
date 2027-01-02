@@ -498,8 +498,8 @@ export function createTcgplayerScheduler(ports: Ports) {
   const recovering = new Set<TcgplayerHost>();
   const recoveryAttempts = new Map<TcgplayerHost, number>();
   let pumping = false;
-  // Set the moment TCGplayer turns a price read away. If storing it fails, it still holds here, and every read
-  // stores it again before it may be sent.
+  // Set the moment TCGplayer turns a price read away. If storing it fails, it still holds here, and whatever
+  // touches the state next stores it.
   let marketStop: Cooldown | undefined;
   function stateWithStop(raw: unknown, now: number): SchedulerState {
     const state = readState(raw, now);
@@ -797,7 +797,7 @@ export function createTcgplayerScheduler(ports: Ports) {
       return changeState(
         ports.indexedDB,
         (raw, now) => {
-          const state = readState(raw, now);
+          const state = stateWithStop(raw, now);
           return {
             state,
             result: endpoints.every((endpoint) => {
@@ -814,7 +814,10 @@ export function createTcgplayerScheduler(ports: Ports) {
     marketStopped(): Promise<boolean> {
       return changeState(
         ports.indexedDB,
-        (raw, now) => ({ result: (stateWithStop(raw, now).marketStop?.due ?? 0) > now }),
+        (raw, now) => {
+          const state = stateWithStop(raw, now);
+          return { state, result: (state.marketStop?.due ?? 0) > now };
+        },
         ports.now(),
       );
     },
@@ -831,7 +834,7 @@ export function createTcgplayerScheduler(ports: Ports) {
       await changeState(
         ports.indexedDB,
         (raw, now) => {
-          const state = readState(raw, now);
+          const state = stateWithStop(raw, now);
           migrateLegacyTiming(state, legacyRows, now);
           return { state, result: undefined };
         },

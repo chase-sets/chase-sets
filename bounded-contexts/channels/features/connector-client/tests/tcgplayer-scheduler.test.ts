@@ -534,11 +534,11 @@ describe("extension-wide TCGplayer scheduler", () => {
         return new Response(null, { status: 429 });
       });
       await expect(read("sales")).rejects.toThrow("synthetic storage failure");
+      // Asking is enough to store it after all, so it also outlasts a restart.
+      expect(await scheduler.marketStopped()).toBe(true);
+      expect(await f.scheduler().marketStopped()).toBe(true);
       await expect(read("listings")).rejects.toThrow("tcgplayer-cooling-down");
       expect(port).toHaveBeenCalledOnce();
-      expect(await scheduler.marketStopped()).toBe(true);
-      // The refused read stored it after all, so it also outlasts a restart.
-      expect(await f.scheduler().marketStopped()).toBe(true);
       vi.restoreAllMocks();
     });
 
