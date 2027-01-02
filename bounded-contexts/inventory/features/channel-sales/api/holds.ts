@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { parseTypedId, type AccountId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { ensurePositiveInteger, InventoryDomainError } from "../../../support/runtime-support/common";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
@@ -12,6 +11,7 @@ import {
   withInventorySystemHoldReleaseAuthority,
   type InventoryHoldServices,
 } from "../../holds/api/runtime";
+import { channelSaleHoldId } from "../../holds/domain/channel-sale-hold";
 import { correctedItemOf, maximumCorrectedItems } from "../../inventory-items/api/corrected-item";
 import {
   decideInventoryItem,
@@ -139,15 +139,6 @@ export function createInventoryChannelSaleHolds(
       }
     },
   };
-}
-
-/** One hold for an order line and item, however often it is asked for. */
-export function channelSaleHoldId(channelSaleId: string, itemId: string) {
-  const digest = createHash("sha256")
-    .update(JSON.stringify({ schema: "inventory.channel-sale-hold.v1", channelSaleId, itemId }))
-    .digest("hex")
-    .slice(0, 32);
-  return parseTypedId(`hld_channel_${digest}`, "hld");
 }
 
 function standing(heldQuantity: number, status: string): HoldForChannelSaleResult {

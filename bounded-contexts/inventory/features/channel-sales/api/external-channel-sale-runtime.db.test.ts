@@ -918,6 +918,28 @@ describeDb("external-channel-sale real event-store authority", () => {
       expect(await releases()).toEqual(["superseded"]);
     });
 
+    it("sells the corrected card it held, also when the named item has other stock by then", async () => {
+      await correctSlab();
+      expect(await hold("restocked", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
+      await eventStore.appendToStream({
+        streamId: "inventory.item-inv_slab",
+        expectedVersion: 2,
+        events: [
+          {
+            eventType: "inventory.item.adjusted",
+            payload: { itemId: "inv_slab", quantityDelta: 1, reason: "Another copy", reasonCode: "found" },
+          },
+        ],
+        context,
+      });
+      expect(
+        await services.channelSales.record(command("restocked", { inventoryItemId: "inv_slab" }), context),
+      ).toMatchObject({ status: "committed", sale: { appliedQuantity: 1, refusedQuantity: 0 } });
+      expect(await releases()).toEqual(["superseded"]);
+      expect(await countEvents("inventory.item.adjusted", "inventory.item-inv_regraded")).toBe(1);
+      expect(await countEvents("inventory.item.adjusted", "inventory.item-inv_slab")).toBe(2);
+    });
+
     it("refuses another account and another tenant", async () => {
       await expect(
         held().hold({ accountId: "acc_other", saleKey: command("x").saleKey, itemId: "inv_slab", quantity: 1 }),

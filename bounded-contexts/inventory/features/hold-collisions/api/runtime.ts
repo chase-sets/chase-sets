@@ -46,6 +46,7 @@ import {
   initialInventoryHoldState,
   type InventoryHoldEvent,
 } from "../../holds/domain/domain";
+import { channelSaleHoldId } from "../../holds/domain/channel-sale-hold";
 import {
   decideInventoryReservation,
   evolveInventoryReservation,
@@ -172,6 +173,16 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
           throw new InventoryDomainError("This card was corrected too often to follow.");
         return loadReducedItem(later, followed + 1);
       }
+      /**
+       * Where the sale's own hold for the named item sits. The card that is held is the one that sold, even if its
+       * details were corrected before the hold and the named item has other stock again.
+       */
+      async function heldItemOf(itemId: string) {
+        if (!externalChannelSale) return null;
+        const holdId = channelSaleHoldId(externalChannelSale.saleStreamId, itemId);
+        const { state } = await holdRepository.load(`inventory.hold-${holdId}`);
+        return state.status === "active" && state.accountId === params.accountId ? state.itemId : null;
+      }
       const commandFingerprint = offlineSale
         ? inventoryAdjustmentCommandFingerprint({
             accountId: params.accountId,
@@ -238,7 +249,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
       try {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           try {
-            const { itemId, item, events } = await loadReducedItem(params.itemId);
+            const { itemId, item, events } = await loadReducedItem((await heldItemOf(params.itemId)) ?? params.itemId);
             if (item.state.id !== itemId || item.state.accountId !== params.accountId) {
               throw new InventoryDomainError("Inventory item not found.");
             }
