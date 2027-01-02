@@ -39,7 +39,8 @@ use super::{
 };
 use crate::{
     api::{
-        ContentLine, FieldValue, Item, LinkedItem, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem,
+        ContentLine, FieldValue, Item, LinkedItem, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint,
+        SimilarItem,
     },
     app::url,
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
