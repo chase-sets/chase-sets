@@ -371,8 +371,10 @@ describe("tables that a runbook empties by hand", () => {
 
     for (const [index, writers] of Object.values(restoredByEvents).entries()) {
       const tables = groups.find((group) => group.projectionName === Object.keys(restoredByEvents)[index]).ownedTables;
+      const any = `(?:${tables.join("|")})`;
+      // In a statement, or as the table that a helper such as upsertRow is given.
       const writes = new RegExp(
-        `\\b(?:insert\\s+into|update|delete\\s+from|merge\\s+into)\\s+(?:only\\s+)?(?:${tables.join("|")})\\b`,
+        `\\b(?:insert\\s+into|update|delete\\s+from|merge\\s+into)\\s+(?:only\\s+)?${any}\\b|\\w*table\\w*\\s*[:=]\\s*["'\`]${any}["'\`]`,
         "iu",
       );
       const others = files(tables.join("|"), "*.ts", "*.rs", "*.mjs", "*.sql", ":!*test*", ":!*/schema.sql")
