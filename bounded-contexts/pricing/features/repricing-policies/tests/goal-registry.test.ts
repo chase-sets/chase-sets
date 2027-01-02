@@ -404,6 +404,13 @@ describe("AC4: unavailable curves, capped terms, least loss and explanations", (
       kind: "unavailable",
       reason: "curve-feature-missing:storeWinShare",
     });
+    // Of the cents between $0.11 and $0.16 only $0.13 is worth more than the best read price.
+    const cents = [
+      { ...shared(point(40, "0.10", 2), 2), exactPrice: 0.099 },
+      { ...shared(point(60, "0.11", 25), 25), exactPrice: 0.106 },
+      { ...unread(80, "0.16", 99), exactPrice: 0.156 },
+    ];
+    expect(solve(profitPerDayGoal, { curve: curve(cents), economics }).kind).toBe("unavailable");
     const slow = curve([...read, unread(80, "30.00", 2_240)]);
     expect(decision(profitPerDayGoal, { curve: slow, economics }).selectedPriceAmount).toBe("10.02");
   });
