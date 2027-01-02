@@ -7,11 +7,12 @@ use crate::{
     errors, files,
     freshness::Freshness,
     ownership::Owned,
+    pages::{self, Page},
     streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
     self as mounts, Access, Answers, Call, Commits, Context, Failed, Granted, Hosted, LARGEST_BODY,
-    Limits, Patience, Query, Rule, Unfresh, Unread, Wanted, wait,
+    Limits, Patience, Query, Rule, Unfresh, Unread, Wanted, origin, text_of, wait,
 };
 use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Unresolved};
 use chase_sets_event_store::{
@@ -52,6 +53,8 @@ struct Shared {
     actors: Option<Actors>,
     patience: Patience,
     freshness: Freshness,
+    /// Whether a proxy in front says which address a caller used.
+    trusts_forwarded: bool,
     /// None where no stream can be counted.
     streams: Option<Streams>,
     room: Room,
@@ -128,6 +131,9 @@ impl Native {
             actors,
             patience: config.patience,
             freshness: Freshness::for_service(),
+            trusts_forwarded: origin::trusts_forwarded(|name| {
+                config.settings.get(name).map(String::as_str)
+            }),
             streams,
             room: Room::new(config.room, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
@@ -193,6 +199,35 @@ impl Native {
             }),
             _ => errors::response(mounts::Answer::busy()),
         }
+    }
+
+    /// The same, where the host and not Corten says which pages of other sites may ask.
+    async fn answer_page(
+        &self,
+        page: &Page,
+        owned: Owned,
+        signal: Signal,
+        mut request: Request,
+    ) -> Response {
+        let headers = request.headers();
+        let own = page.is_judged().then(|| {
+            let trusts_forwarded = self.0.trusts_forwarded;
+            origin::of(|name| text_of(headers, name), trusts_forwarded)
+        });
+        let origin = match page.judge(own.flatten().as_deref()) {
+            Ok(origin) => origin,
+            Err(refused) => return refused,
+        };
+        let mut response = if owned.rule.method == Method::OPTIONS {
+            pages::asked_before()
+        } else {
+            page.give_back(request.headers_mut());
+            self.answer(owned, signal, request).await
+        };
+        if let Some(origin) = origin {
+            pages::allow(response.headers_mut(), origin);
+        }
+        response
     }
 
     async fn answer(&self, owned: Owned, signal: Signal, request: Request) -> Response {
@@ -562,6 +597,8 @@ fn trace() -> Option<Trace> {
 pub struct Matched {
     pub native: Native,
     pub owned: Owned,
+    /// Of a route with a rule of its own on which pages may ask.
+    pub page: Option<Page>,
 }
 
 /// Any answer of an owned route, already in the API's own shape.
@@ -643,14 +680,22 @@ async fn answer_slowly(
 }
 
 async fn matched(signal: Signal, mut request: Request) -> Answered {
-    let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
+    let Some(Matched {
+        native,
+        owned,
+        page,
+    }) = request.extensions_mut().remove()
+    else {
         tracing::error!(
             r#type = "platform-api.native.unmatched",
             "A request reached the native routes without a rule."
         );
         return Answered(errors::internal());
     };
-    Answered(native.answer(owned, signal, request).await)
+    Answered(match page {
+        Some(page) => native.answer_page(&page, owned, signal, request).await,
+        None => native.answer(owned, signal, request).await,
+    })
 }
 
 /// One route for all of them, and others for `/.well-known`, `/mcp`, `/ucp`, `/channel-connector` and the

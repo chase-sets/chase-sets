@@ -16,6 +16,7 @@ describeParity(
     widgets: async () => (await calls()).widgets,
     "versions and names": async () => (await calls()).named,
     "places for calls": async () => (await calls()).places,
+    "what nobody offers, and calls of pages": async () => (await calls()).unnamed,
     "what is left to the TypeScript API": async () => (await calls()).relayed,
     settings: async () => (await calls()).settings,
     "databases that fail": async () => (await calls()).failures,

@@ -15,7 +15,6 @@ use super::{
 use crate::agent_tools::{
     calls::page,
     catalog::{CARDS, built},
-    echoed,
     grants::TOO_OFTEN,
     kept::stable,
     places::{Door, Principal},
@@ -334,8 +333,10 @@ impl AgentCommerce {
             Err(refused) => return Ok(refused),
         };
         let own = own.filter(|_| self.places.is_some() && self.talk.knows_widgets);
-        // What does not read as JSON here may in JavaScript.
-        let Some((own, asked)) = own.zip(coerce::parse(&sent)) else {
+        let asked = coerce::parse(&sent);
+        let asked = asked.or_else(|| coerce::is_no_json(&sent).then_some(Value::Null));
+        // JavaScript reads some that is no JSON here.
+        let Some((own, asked)) = own.zip(asked) else {
             return Ok(Answer::relayed());
         };
         if asked.is_array() || asked["jsonrpc"] != "2.0" {
@@ -347,12 +348,9 @@ impl AgentCommerce {
             let answer = to_nobody.error(INVALID_REQUEST, words);
             return Ok(refused(StatusCode::BAD_REQUEST, answer));
         }
-        let (Some(id), Some(method)) = (echoed(&asked["id"]), asked["method"].as_str()) else {
-            return Ok(Answer::relayed());
-        };
-        let params = &asked["params"];
+        let (method, params) = (asked["method"].as_str(), &asked["params"]);
         let reply = Reply {
-            id,
+            id: coerce::ordered(&asked["id"]),
             is_modern: protocol::is_modern(method, params),
         };
         if let Err(protocol::Refused(code, words, data)) = protocol::check(&headers, method, params)
@@ -362,21 +360,21 @@ impl AgentCommerce {
         }
         let can = json!({ "tools": {}, "resources": {} });
         let tool = match method {
-            "server/discover" if reply.is_modern => {
+            Some("server/discover") if reply.is_modern => {
                 let supported = protocol::SUPPORTED;
                 let told = json!({ "supportedVersions": supported, "capabilities": can });
                 return Ok(reply.result(told));
             }
-            "initialize" => {
+            Some("initialize") => {
                 return Ok(reply.result(json!({
                     "protocolVersion": protocol::begun(params),
                     "serverInfo": server(),
                     "capabilities": can,
                 })));
             }
-            "tools/list" => return reply.listed(&self.talk.listed_tools).await,
-            "resources/list" => return reply.listed(&self.talk.listed_widgets).await,
-            "resources/read" => {
+            Some("tools/list") => return reply.listed(&self.talk.listed_tools).await,
+            Some("resources/list") => return reply.listed(&self.talk.listed_widgets).await,
+            Some("resources/read") => {
                 let uri = params["uri"].as_str().unwrap_or_default();
                 let told = match self.talk.widget(uri, &own) {
                     Ok(told) => told,
@@ -390,7 +388,7 @@ impl AgentCommerce {
                 room::makes(2 * length).await?;
                 return Ok(reply.result(json!({ "contents": [told] })));
             }
-            "tools/call" => {
+            Some("tools/call") => {
                 let name = params["name"].as_str().unwrap_or_default();
                 let mut tools = self.talk.tools.iter();
                 match tools.find(|tool| tool.operation.name == name) {
@@ -402,7 +400,13 @@ impl AgentCommerce {
                 }
             }
             _ => {
-                let words = format!("Unsupported UCP MCP method '{method}'.");
+                let named = match &asked["method"] {
+                    Value::Null => Some(String::new()),
+                    method => coerce::string(method),
+                };
+                // JavaScript ends here too, with a failure.
+                let named = named.ok_or_else(|| Failed("a method cannot be named".into()))?;
+                let words = format!("Unsupported UCP MCP method '{named}'.");
                 let answer = reply.error(UNKNOWN_METHOD, words);
                 return Ok(if reply.is_modern {
                     refused(StatusCode::NOT_FOUND, answer)

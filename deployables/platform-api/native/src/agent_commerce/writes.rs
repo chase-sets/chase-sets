@@ -259,9 +259,11 @@ impl AgentCommerce {
             return Ok(told(StatusCode::BAD_REQUEST, code, unkeyed(name)));
         }
         if [CREATE, UPDATE].contains(&name) {
-            // What does not read as JSON here may in JavaScript.
             match coerce::parse(&body) {
                 Some(read) => asked.body = Some(read),
+                // Then there is no checkout in it either.
+                None if coerce::is_no_json(&body) => {}
+                // JavaScript reads some that is no JSON here.
                 None => return Ok(Answer::relayed()),
             }
         }
