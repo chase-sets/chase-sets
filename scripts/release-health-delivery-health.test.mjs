@@ -3041,6 +3041,8 @@ describe("facts kept from the previous record", () => {
     ["another facts version", { facts: { schemaVersion: "delivery-health-facts/v0" } }],
     ["facts of another repository", { facts: { repository: "fork/chase-sets" } }],
     ["facts without runs", { facts: { deployRuns: null } }],
+    ["facts written after this collection's cutoff", { facts: { generatedAt: "2026-07-18T12:00:01.000Z" } }],
+    ["facts without a time", { facts: { generatedAt: undefined } }],
     [
       "a run entry of the wrong shape",
       { facts: { deployRuns: { 400: { jobs: [null] }, 401: 7, 402: { jobs: "x" } } } },
@@ -3238,10 +3240,51 @@ describe("facts kept from the previous record", () => {
     expect(pullReads(thirdFixture.ledger)).toHaveLength(3);
     expect(third.facts.pulls[7].updatedAt).toBe(iso(100));
 
-    const unusable = { ...first.facts, pulls: { 7: { ...first.facts.pulls[7], files: [null] } } };
-    const fourthFixture = transport(source, { previous: previousRecord(unusable) });
-    await collect(fourthFixture);
-    expect(pullReads(fourthFixture.ledger)).toHaveLength(3);
+    // An entry that fails the checks a fresh answer gets is read again and never fails the report.
+    const kept = first.facts.pulls[7];
+    for (const entry of [
+      7,
+      { ...kept, files: [null] },
+      { ...kept, files: [{ ...kept.files[0], status: "unheard-of" }] },
+      { ...kept, files: [{ ...kept.files[0], additions: "3" }] },
+      { ...kept, reviewCount: "2" },
+    ]) {
+      const fixture = transport(source, { previous: previousRecord({ ...first.facts, pulls: { 7: entry } }) });
+      const again = await collect(fixture);
+      expect(pullReads(fixture.ledger)).toHaveLength(3);
+      expect(again.record.completeness).toEqual(first.record.completeness);
+      expect(again.facts.pulls).toEqual(first.facts.pulls);
+    }
+
+    // Only a merged pull request is final, and only once its details have had time to settle.
+    const open = { ...source, pulls: [{ ...pull, state: "OPEN", mergedAt: null }] };
+    const openFixture = transport(open, { previous: previousRecord(first.facts) });
+    expect((await collect(openFixture)).facts.pulls).toEqual({});
+    expect(pullReads(openFixture.ledger)).toHaveLength(3);
+    const fresh = { ...source, pulls: [{ ...pull, updatedAt: iso(5), mergedAt: iso(5) }] };
+    expect((await collect(transport(fresh))).facts.pulls).toEqual({});
+  });
+
+  it("spends single, bounded requests on the previous record, and one when it does not answer", async () => {
+    const first = await collect(transport(history()));
+    const fixture = transport(history(), { previous: previousRecord(first.facts) });
+    const bounded = [];
+    const watching = (unanswered) => async (url, request) => {
+      const path = new URL(url).pathname.split("/actions/")[1];
+      if (request?.signal) bounded.push(path);
+      return path === unanswered ? new Response("{}", { status: 503 }) : fixture.fetchImpl(url, request);
+    };
+    await collect({ fetchImpl: watching() });
+    expect(bounded).toEqual(["workflows/platform-delivery-health.yml/runs", "runs/9001/artifacts", "artifacts/77/zip"]);
+    expect(reads(fixture.ledger, "jobs")).toEqual([403]);
+
+    for (const unanswered of bounded.splice(0)) {
+      fixture.ledger.length = 0;
+      const second = await collect({ fetchImpl: watching(unanswered) });
+      expect(bounded.splice(0).filter((path) => path === unanswered)).toHaveLength(1);
+      expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+      expect(second.record.completeness).toEqual(first.record.completeness);
+    }
   });
 
   it("passes the previous facts on when the lists they are compared with cannot be read", async () => {

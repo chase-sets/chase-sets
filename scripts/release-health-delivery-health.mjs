@@ -90,7 +90,8 @@ const FACTS_VERSION = "delivery-health-facts/v1";
 const FACTS_FILE = "delivery-health-facts.json";
 const FACTS_WORKFLOW = "platform-delivery-health.yml";
 const FACTS_MAX_BYTES = 64 * 1024 * 1024;
-// The run list can report a run as finished slightly before its last job settles.
+const FACTS_READ_TIMEOUT_MS = 30_000;
+// GitHub can list a run as finished, or a pull request as merged, slightly before its last details settle.
 const FACTS_SETTLE_MS = 600_000;
 // Releases and every other workflow spend the same hourly allowance, about 1,000 requests of it,
 // and this job sees only the counter that answers its own requests. Optional reads stop this far above zero.
@@ -208,7 +209,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return fallback;
     }
   };
-  const previousFacts = running() ? await fetchPreviousFacts(client, options.repository) : null;
+  const previousFacts = running() ? await fetchPreviousFacts(client, options.repository, options.checkedAt) : null;
   const kept = (name) => (plainObject(previousFacts?.[name]) ? previousFacts[name] : {});
   let deployHistoryRead = false;
   const [pullHistory, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
@@ -437,7 +438,13 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       pulls: pullHistory
         ? Object.fromEntries(
             pulls
-              .filter((pull) => !pull.nestedDataTruncated && Number.isSafeInteger(pull.changedFiles))
+              .filter(
+                (pull) =>
+                  pull.state === "MERGED" &&
+                  !pull.nestedDataTruncated &&
+                  Number.isSafeInteger(pull.changedFiles) &&
+                  Date.parse(pull.updatedAt) <= Date.parse(options.checkedAt) - FACTS_SETTLE_MS,
+              )
               .map(({ number, updatedAt, changedFiles, files, reviewCount, approvedReviewCount }) => [
                 number,
                 { updatedAt, changedFiles, files, reviewCount, approvedReviewCount },
@@ -448,16 +455,19 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   };
 }
 
-// Any doubt about the previous record means no facts, and everything is read as before.
-async function fetchPreviousFacts(client, repository) {
+// Any doubt about the previous record means no facts, and everything is read as before. The file is the
+// output of this workflow on main: where it came from is checked, and each entry's shape when it is used.
+async function fetchPreviousFacts(client, repository, checkedAt) {
+  const read = { advisory: true, retry: false, signal: AbortSignal.timeout(FACTS_READ_TIMEOUT_MS) };
   try {
     const listed = await client.json(
       `/actions/workflows/${FACTS_WORKFLOW}/runs?branch=main&status=completed&per_page=5`,
-      { advisory: true },
+      read,
     );
     for (const run of (listed?.workflow_runs ?? []).slice(0, 3)) {
-      const facts = await readFactsArtifact(client, repository, run).catch(() => null);
-      if (facts) return facts;
+      const facts = await readFactsArtifact(client, repository, run, read).catch(() => null);
+      // Facts written after this collection's cutoff describe a later state than it reports.
+      if (facts) return Date.parse(facts.generatedAt) <= Date.parse(checkedAt) ? facts : null;
     }
   } catch {
     // Advisory read.
@@ -465,7 +475,7 @@ async function fetchPreviousFacts(client, repository) {
   return null;
 }
 
-async function readFactsArtifact(client, repository, run) {
+async function readFactsArtifact(client, repository, run, read) {
   if (
     !Number.isSafeInteger(run?.id) ||
     run.head_branch !== "main" ||
@@ -475,14 +485,12 @@ async function readFactsArtifact(client, repository, run) {
   )
     return null;
   const name = `delivery-health-${run.id}`;
-  const listed = await client.json(`/actions/runs/${run.id}/artifacts?per_page=100&name=${name}`, {
-    advisory: true,
-  });
+  const listed = await client.json(`/actions/runs/${run.id}/artifacts?per_page=100&name=${name}`, read);
   const artifact = (listed?.artifacts ?? []).find(
     (candidate) => candidate?.name === name && candidate.expired !== true,
   );
   if (!Number.isSafeInteger(artifact?.id) || !(artifact.size_in_bytes <= FACTS_MAX_BYTES)) return null;
-  const response = await client.request(`/actions/artifacts/${artifact.id}/zip`, { advisory: true });
+  const response = await client.request(`/actions/artifacts/${artifact.id}/zip`, read);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length > FACTS_MAX_BYTES) return null;
   const entries = unzipJsonEntries(bytes, {
@@ -556,6 +564,18 @@ function pullFileFacts(file) {
     deletions: file.deletions,
     patch: patchProvenance(file.patch),
   };
+}
+
+// A kept entry gets the checks a fresh answer gets. One that fails them is read again.
+function keptPullFiles({ changedFiles, files, reviewCount, approvedReviewCount }) {
+  try {
+    if (![changedFiles, reviewCount, approvedReviewCount].every((count) => Number.isSafeInteger(count))) return null;
+    const kept = files.map(pullFileFacts);
+    classifyPrScope({ changedFiles: kept.map(toScopeChangedFile) });
+    return kept;
+  } catch {
+    return null;
+  }
 }
 
 // Only release records feed a number; other records count by their schema version alone.
@@ -2010,18 +2030,12 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, pre
       !Number.isSafeInteger(pull.changedFiles) || !Array.isArray(pull.files) || !Number.isSafeInteger(pull.reviewCount),
   );
   await mapConcurrent(missing, concurrency, async (pull) => {
-    // Every push, review and merge moves a pull request's update time, so an unmoved one reads as before.
+    // A merged pull request's files are final, and a later review moves its update time.
     const known = Object.hasOwn(previous, pull.number) ? previous[pull.number] : null;
-    if (
-      known?.updatedAt === pull.updatedAt &&
-      Number.isSafeInteger(known.changedFiles) &&
-      Array.isArray(known.files) &&
-      known.files.every(plainObject) &&
-      Number.isSafeInteger(known.reviewCount) &&
-      Number.isSafeInteger(known.approvedReviewCount)
-    ) {
-      const { changedFiles, files, reviewCount, approvedReviewCount } = known;
-      Object.assign(pull, { changedFiles, files: files.map(pullFileFacts), reviewCount, approvedReviewCount });
+    const files = pull.state === "MERGED" && known?.updatedAt === pull.updatedAt ? keptPullFiles(known) : null;
+    if (files) {
+      const { changedFiles, reviewCount, approvedReviewCount } = known;
+      Object.assign(pull, { changedFiles, files, reviewCount, approvedReviewCount });
       Object.assign(pull, { reviewsTruncated: false, filesTruncated: false, nestedDataTruncated: false });
       return;
     }
