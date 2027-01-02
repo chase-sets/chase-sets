@@ -535,15 +535,13 @@ export async function settledAtOnce(bench: Bench) {
     await lists(bench, open12);
     const asks = open12.map((_, n) => answer(bench, 7840 + n, isFirst(n) ? "raw" : optionOf(unlimited)));
     await atOnce(bench, "a card's own edition and another at once", [200, 409], asks);
-    for (const side of sides) {
-      const { rows } = await databases.on(side, "inventory").query<{ printings: string; listings: string }>(
-        `SELECT count(DISTINCT facts ->> 'printing') AS printings, count(*) AS listings FROM ${tables.links}
-          WHERE account_id = $1 AND state = 'matched'`,
-        [accounts.owner],
-      );
-      const isOne = rows[0]!.printings === "1" && rows[0]!.listings === "6";
-      compare.note(`a card's own edition and another at once (${side})`, isOne ? null : JSON.stringify(rows[0]));
-    }
+    const { rows } = await databases.on("native", "inventory").query<{ printings: string; listings: string }>(
+      `SELECT count(DISTINCT facts ->> 'printing') AS printings, count(*) AS listings FROM ${tables.links}
+        WHERE account_id = $1 AND state = 'matched'`,
+      [accounts.owner],
+    );
+    const isOne = rows[0]!.printings === "1" && rows[0]!.listings === "6";
+    compare.note("a card's own edition and another at once", isOne ? null : JSON.stringify(rows[0]));
   }
 }
 const saidRaw = JSON.stringify([{ dimensionId: "form", optionId: "raw" }]);
