@@ -371,7 +371,7 @@ impl Terms {
         let usable = amount(given, "price", Least::Cent, &mut unsaid).is_some();
         if !import.native && given.is_some() && !usable && stocks {
             errors.push(
-                "We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00."
+                "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00."
                     .into(),
             );
         }
@@ -453,18 +453,21 @@ fn amount(
     let refusal = match written {
         Some(amount) if amount <= MOST_MONEY => return Some(js::to_fixed_2(amount)),
         Some(_) => "is too large.",
-        None if least == Least::Zero => "must be a zero-or-greater decimal amount.",
-        None => "must be a positive decimal amount.",
+        None if least == Least::Zero => {
+            "must be a zero-or-greater amount with at most two decimals."
+        }
+        None => "must be a positive amount with at most two decimals.",
     };
     errors.push(format!("{name} {refusal}"));
     None
 }
 
-/// `MONEY_PATTERN`: digits, and at most two more after a point.
+/// `MONEY_PATTERN`: digits, and at most two more after a point, with nothing but zeros behind them.
 fn money(text: &str) -> Option<f64> {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|of| of.is_ascii_digit());
     let (whole, cents) = text.split_once('.').unwrap_or((text, "0"));
-    let written = digits(whole) && digits(cents) && cents.len() <= 2;
+    let in_cents = cents.bytes().skip(2).all(|of| of == b'0');
+    let written = digits(whole) && digits(cents) && in_cents;
     text.parse().ok().filter(|_| written)
 }
 
