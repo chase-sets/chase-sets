@@ -196,7 +196,7 @@ fn the_rules_are_the_incumbent_text() {
             CHAMPIONSHIPS,
             "export function setCodeRefusal(",
             "\n}\n",
-            0x0,
+            0xb6bb_82cc_58b0_2d31,
         ),
         (
             CHAMPIONSHIPS,
