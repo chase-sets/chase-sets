@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createHash, createHmac } from "node:crypto";
 import { Writable } from "node:stream";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { describe, expect, it, vi } from "vitest";
 import { loadStripeProviderConfig } from "../infrastructure/platform-runtime/config-schema.ts";
@@ -131,14 +131,42 @@ describe("platform Kubernetes secret", () => {
       "${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}",
     );
     expect(Object.fromEntries(values.filter(([key, value]) => key !== value))).toEqual({
-      CATALOG_ASSET_S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
-      CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
+      CATALOG_ASSET_S3_ACCESS_KEY_ID: "PREVIEW_RUNTIME_SPACES_ACCESS_ID",
+      CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "PREVIEW_RUNTIME_SPACES_SECRET_KEY",
       OTEL_EXPORTER_OTLP_HEADERS: "",
       PLATFORM_PREVIEW_POSTGRES_ADMIN_URL: expect.stringMatching(/^postgresql:\/\/postgres:/),
       UCP_BUSINESS_SIGNING_ALG: "ES256",
       UCP_BUSINESS_SIGNING_KEY_ID: "",
       UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "[]",
       UCP_BUSINESS_SIGNING_PRIVATE_JWK: "",
+    });
+  });
+  it("gives what runs in staging and previews the storage key of its own environment", () => {
+    const pairs = {
+      _S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
+      _S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
+    };
+    const found = {};
+    for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
+      const { jobs } = parseYaml(readFileSync(`.github/workflows/${file}`, "utf8"));
+      for (const job of Object.values(jobs)) {
+        for (const env of [job.env, ...(job.steps ?? []).map((step) => step.env)]) {
+          for (const [name, value] of Object.entries(env ?? {})) {
+            const suffix = Object.keys(pairs).find((ending) => name.endsWith(ending));
+            if (!suffix) continue;
+            const environment = job.environment?.name ?? job.environment;
+            const prefix = environment === "production" ? "" : `${environment.toUpperCase()}_RUNTIME_`;
+            expect(value, `${file} ${name}`).toBe(`\${{ secrets.${prefix}${pairs[suffix]} }}`);
+            found[file] = environment === "production" ? found[file] : environment;
+          }
+        }
+      }
+    }
+    expect(found).toEqual({
+      "platform-ephemeral-verification.yml": "preview",
+      "platform-pr.yml": "preview",
+      "platform-production.yml": "staging",
+      "platform-staging-representative-commerce-state.yml": "staging",
     });
   });
   it("reconciles a rotated keyring on the same values through stdin only", async () => {
