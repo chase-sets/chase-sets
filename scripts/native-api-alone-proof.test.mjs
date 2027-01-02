@@ -70,6 +70,7 @@ describe("the proof that a preview's API runs without Node", () => {
       line("relay-refused", "POST", "/api/payments/provider/webhooks", "setting"),
       line("unknown-address", "GET", "none", "no-rule"),
       line("unknown-address", "GET", "/mcp/*", "no-rule"),
+      line("relay-refused", "GET", "none", "unclear-path"),
       line("relayed", "GET", "none", "no-rule"),
       line("handed-back", "GET", "/api/other", "setting"),
     ].join("\n");
@@ -81,12 +82,16 @@ describe("the proof that a preview's API runs without Node", () => {
       unknown: [
         { method: "GET", route: "none", reason: "no-rule", count: 1 },
         { method: "GET", route: "/mcp/*", reason: "no-rule", count: 1 },
+        { method: "GET", route: "none", reason: "unclear-path", count: 1 },
       ],
     });
     expect(proved({ log }).faults).toEqual([
       "api-1: it did not answer POST /api/payments/provider/webhooks (setting), count 2",
       "api-1: it did not answer GET none (relayed), count 1",
     ]);
+    const unclear = proved({ log: line("relay-refused", "GET", "none", "unclear-path") });
+    expect(unclear.faults).toEqual([]);
+    expect(unclear.lines).toContain("api-1: was asked for what is no route that it knows: GET none (unclear-path)");
   });
 
   it.skipIf(process.platform !== "linux")("asks a container in words its shell understands", () => {

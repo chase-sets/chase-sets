@@ -39,8 +39,9 @@ export function readProcesses(output) {
 }
 
 /**
- * What the host's log says it did not answer, as `{ method, route, reason, count }`. An address that nobody has is
- * told apart: anybody can ask a preview for one. The log names the first of a kind only.
+ * What the host's log says it did not answer, as `{ method, route, reason, count }`. An address that nobody has, and a
+ * path that could be read in two ways, is told apart: anybody can ask a preview for one. The log names the first of a
+ * kind only.
  */
 export function readRefusals(log) {
   const counts = new Map();
@@ -49,7 +50,8 @@ export function readRefusals(log) {
     if (!type) continue;
     const told = (name) => new RegExp(`\\b${name}="([^"]*)"`, "u").exec(line)?.[1] ?? "untold";
     const why = type === "relayed" ? type : told("reason");
-    const key = JSON.stringify([type === "unknown-address", told("method"), told("route"), why]);
+    const isUnknown = type === "unknown-address" || (told("route") === "none" && why === "unclear-path");
+    const key = JSON.stringify([isUnknown, told("method"), told("route"), why]);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const found = { refused: [], unknown: [] };
@@ -84,9 +86,9 @@ export function prove({ namespace, release }, run = kubectl) {
       if (!runsHost) wrong.push("the native host was not among its processes");
       for (const other of others) wrong.push(`it also runs ${other}`);
       const { refused, unknown } = readRefusals(run(["logs", ...inside, "--tail=-1"]));
-      const told = ({ method, route, reason, count }) => `${method} ${route} (${reason}), count ${count}`;
-      for (const one of refused) wrong.push(`it did not answer ${told(one)}`);
-      for (const one of unknown) lines.push(`${name}: was asked for an address that nobody has: ${told(one)}`);
+      const told = ({ method, route, reason }) => `${method} ${route} (${reason})`;
+      for (const one of refused) wrong.push(`it did not answer ${told(one)}, count ${one.count}`);
+      for (const one of unknown) lines.push(`${name}: was asked for what is no route that it knows: ${told(one)}`);
       const limit = pod.spec.containers[0].resources?.limits?.memory ?? "none";
       const peak = peakBytes === null ? "not known" : `${Math.ceil(peakBytes / 2 ** 20)} MiB`;
       lines.push(`${name}: most memory ${peak}, limit ${limit}`);

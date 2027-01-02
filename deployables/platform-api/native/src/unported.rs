@@ -36,14 +36,19 @@ const CHANGES: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
 ];
+/// What a browser asks before it sends an agent's call from another site. The TypeScript API answers in front of its
+/// routes, so its list of routes doesn't have these.
+const PREFLIGHTS: &[&str] = &["/mcp", "/ucp/mcp"];
+
+const LEFT: [(Method, &[&str]); 3] = [
+    (Method::GET, READS),
+    (Method::POST, CHANGES),
+    (Method::OPTIONS, PREFLIGHTS),
+];
 
 /// The route of such a request. None is one that is not listed.
 pub fn route_of(method: &Method, path: &str) -> Option<&'static str> {
-    let listed = match *method {
-        Method::GET => READS,
-        Method::POST => CHANGES,
-        _ => return None,
-    };
+    let (_, listed) = LEFT.iter().find(|(of, _)| of == method)?;
     let asked = listed.iter().filter(|template| matches(template, path));
     asked.copied().min_by_key(|template| parameters(template))
 }
@@ -54,7 +59,7 @@ pub fn area_of(path: &str, contexts: &[&'static Context]) -> Option<&'static str
     let asked = beginning(path);
     let rules = contexts.iter().flat_map(|context| context.mount.rules);
     let rules = rules.map(|rule| rule.path);
-    let mut known = rules.chain(READS.iter().chain(CHANGES).copied());
+    let mut known = rules.chain(LEFT.iter().flat_map(|(_, paths)| paths.iter().copied()));
     known
         .find(|template| beginning(template) == asked)
         .map(beginning)
@@ -75,7 +80,7 @@ mod tests {
     /// An entry that a context answers by now has to go.
     #[test]
     fn nothing_here_has_a_rule() {
-        for (method, paths) in [(Method::GET, READS), (Method::POST, CHANGES)] {
+        for (method, paths) in LEFT {
             for (at, path) in paths.iter().enumerate() {
                 let mut rules = CONTEXTS.iter().flat_map(|context| context.mount.rules);
                 let has = rules.any(|rule| rule.method == method && rule.path == *path);
@@ -95,17 +100,20 @@ mod tests {
         let ruled = rules().flat_map(|mount| mount.rules);
         let ruled = ruled.map(|rule| (rule.method.as_str(), rule.path));
         let left = rules().flat_map(|mount| mount.relayed);
+        // One that is left in some cases only has a rule for the others.
+        let left = left.filter(|one| one.asked.is_none());
         let left = left.map(|one| (one.method.as_str(), one.path));
-        let reads = READS.iter().map(|path| ("GET", *path));
-        let changes = CHANGES.iter().map(|path| ("POST", *path));
-        let known = ruled.chain(left).chain(reads).chain(changes);
+        let listed = LEFT
+            .iter()
+            .flat_map(|(method, paths)| paths.iter().map(|path| (method.as_str(), *path)));
+        let known = ruled.chain(left).chain(listed);
         let known = known.map(|(method, path)| format!("{method} {}", shape(path)));
         let known: std::collections::BTreeSet<_> = known.collect();
         let unknown = routes.iter().filter(|route| !known.contains(**route));
         let unknown: Vec<_> = unknown.collect();
         assert!(
             unknown.is_empty(),
-            "without a native rule: port them, or add them to READS or CHANGES in src/unported.rs: {unknown:#?}"
+            "without a native rule: port them, or add them to LEFT in src/unported.rs, by their method: {unknown:#?}"
         );
     }
 
@@ -125,6 +133,7 @@ mod tests {
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));
         assert_eq!(route_of(&Method::POST, user), None);
+        assert_eq!(route_of(&Method::OPTIONS, "/mcp"), Some("/mcp"));
         for (path, area) in [
             (user, Some("/api/identity")),
             ("/api/identity", Some("/api/identity")),
