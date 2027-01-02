@@ -218,8 +218,9 @@ export function providerScopeMappingRoutes(services: ProviderScopeMappingService
     try {
       input = parseProviderScopeMappingReviewInput(body);
     } catch (error) {
-      if (!(error instanceof ProviderScopeMappingReviewInputError)) throw error;
-      const { code } = error;
+      if (error instanceof CatalogDomainError) throw error;
+      const code =
+        error instanceof ProviderScopeMappingReviewInputError ? error.code : "provider_scope_mapping_invalid_intent";
       const message =
         code === "provider_scope_mapping_invalid_intent"
           ? t("catalog.features.providerScopeMapping.api.route.invalid.intent")

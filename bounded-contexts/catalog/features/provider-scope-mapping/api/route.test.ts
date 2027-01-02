@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../domain/domain";
-import { providerScopeMappingRoutes } from "./route";
+import { parseProviderScopeMappingReviewInput, providerScopeMappingRoutes } from "./route";
 import type { ProviderScopeMappingServices } from "./runtime";
 import type { UnmappedScopeInboxReadModel, ScopeCoverageMatrix } from "./scope-coverage-admin-contracts";
 import { buildScopeCoverageMatrix, mapProviderScopeMappingCandidate } from "./scope-coverage-admin-contracts";
@@ -241,6 +242,11 @@ describe("Provider Scope Mapping review route", () => {
       });
 
     expect((await accept("true")).ok).toBe(false);
+    const empty = await app.request("/provider-scope-mappings/commands", { method: "POST", body: "null" });
+    expect(empty.status).toBe(400);
+    expect(() =>
+      parseProviderScopeMappingReviewInput({ intent: "accept", mappingIds: ["map_a"], waitingOnly: "true" }),
+    ).toThrow(CatalogDomainError);
     expect(commandHandler).not.toHaveBeenCalled();
 
     const response = await accept(true);
