@@ -287,42 +287,39 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
   it.each([
     ["links it again", false],
     ["asks for it again when the card went to the other printing meanwhile", true],
-  ] as const)(
-    "keeps a confirmed printing while all raw answers the listing's form, and %s",
-    async (_what, taken) => {
-      await pools.inventory.query(
-        "UPDATE inventory_catalog_items SET product_schema = $1::jsonb WHERE catalog_item_id = 'cat_dragon'",
-        [JSON.stringify(withForm)],
-      );
-      await form("all-raw");
-      await ask([
-        { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
-        { skuId: "7002", card: "cat_dragon", printing: "Unlimited" },
-      ]);
-      await answer("7001", "1st Edition");
-      const setAside = async (ignored: boolean) => {
-        const { revision } = await question("7001");
-        return links().setIgnored({ accountId, skuId: "7001", revision, ignored });
-      };
-      // Taken back, set aside, and answered again while it is: only linking it again brings it back.
-      await form(null);
-      await setAside(true);
-      await form("all-raw");
-      await setAside(false);
-      expect(await question("7001")).toMatchObject({ state: "matching" });
-      if (taken) expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
-      expect(await links().rematchKnownFacts()).toBe(1);
-      const answers = (await links().readReviewItems({ accountId, group: "answered" })).items.map((item) => item.skuId);
-      if (taken) {
-        expect(await question("7001")).toMatchObject({ state: "needs-you", reason: "choose-printing" });
-        expect(answers).toEqual(["7002"]);
-        expect(await answer("7001", "1st Edition")).toEqual({ kind: "refused", reason: "another-printing" });
-      } else {
-        expect(await question("7001")).toMatchObject({ state: "matched", reason: null });
-        expect(answers).toEqual(["7001"]);
-      }
-    },
-  );
+  ] as const)("keeps a confirmed printing while all raw answers the listing's form, and %s", async (_what, taken) => {
+    await pools.inventory.query(
+      "UPDATE inventory_catalog_items SET product_schema = $1::jsonb WHERE catalog_item_id = 'cat_dragon'",
+      [JSON.stringify(withForm)],
+    );
+    await form("all-raw");
+    await ask([
+      { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
+      { skuId: "7002", card: "cat_dragon", printing: "Unlimited" },
+    ]);
+    await answer("7001", "1st Edition");
+    const setAside = async (ignored: boolean) => {
+      const { revision } = await question("7001");
+      return links().setIgnored({ accountId, skuId: "7001", revision, ignored });
+    };
+    // Taken back, set aside, and answered again while it is: only linking it again brings it back.
+    await form(null);
+    await setAside(true);
+    await form("all-raw");
+    await setAside(false);
+    expect(await question("7001")).toMatchObject({ state: "matching" });
+    if (taken) expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+    expect(await links().rematchKnownFacts()).toBe(1);
+    const answers = (await links().readReviewItems({ accountId, group: "answered" })).items.map((item) => item.skuId);
+    if (taken) {
+      expect(await question("7001")).toMatchObject({ state: "needs-you", reason: "choose-printing" });
+      expect(answers).toEqual(["7002"]);
+      expect(await answer("7001", "1st Edition")).toEqual({ kind: "refused", reason: "another-printing" });
+    } else {
+      expect(await question("7001")).toMatchObject({ state: "matched", reason: null });
+      expect(answers).toEqual(["7001"]);
+    }
+  });
 
   it("keeps a second printing off the card after the first one was set aside", async () => {
     await ask([

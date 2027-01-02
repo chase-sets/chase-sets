@@ -2127,7 +2127,8 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       await listAndEnrich(links());
       const say = (assertion: string) =>
         pools.inventory.query(
-          `UPDATE inventory_channel_sku_form_assertions SET assertion = $1, asserted_at = $2, revision = revision + 1
+          `UPDATE inventory_channel_sku_form_assertions
+           SET assertion = $1, asserted_at = $2, asserted_by = 'usr_1', revision = revision + 1
            WHERE account_id = 'acc_seller'`,
           [assertion, now()],
         );
