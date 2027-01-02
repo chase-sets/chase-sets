@@ -139,6 +139,7 @@ mod tests {
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));
         assert_eq!(route_of(&Method::POST, user), None);
+        assert_eq!(route_of(&Method::OPTIONS, "/mcp"), Some("/mcp"));
         for (path, area) in [
             (user, Some("/api/identity")),
             ("/api/identity", Some("/api/identity")),

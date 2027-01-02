@@ -93,6 +93,11 @@ describe("credential inventory check (AC1)", () => {
     });
   });
 
+  it("does not inventory the retired release qualification bucket credentials", () => {
+    expect(repositoryInventory.secrets.map(({ name }) => name)).not.toContain("RELEASE_EVIDENCE_SPACES_ACCESS_ID");
+    expect(repositoryInventory.secrets.map(({ name }) => name)).not.toContain("RELEASE_EVIDENCE_SPACES_SECRET_KEY");
+  });
+
   it("names a referenced secret that has no entry", () => {
     const errors = checkInventoryAgainstWorkflowSources(validFixture(), [
       referencingAll,
@@ -359,13 +364,14 @@ describe("agent tier in the credential inventory (AC1)", () => {
     );
 
     secret.scope = [];
-    access.liveness.bucket = candidate.secrets.find(
-      ({ name }) => name === "RELEASE_EVIDENCE_SPACES_ACCESS_ID",
-    ).liveness.bucket;
+    const productionPair = tierSecrets.filter(({ name }) => name.startsWith("PRODUCTION_SPACES_"));
+    candidate.secrets.push(...productionPair);
+    candidate.secrets.sort(byName);
+    access.liveness.bucket = productionPair[0].liveness.bucket;
     expect(validateCredentialInventory(candidate).errors).toEqual(
       [access, secret].map(
         ({ name }) =>
-          `agentTier ${name}: bucket ${access.liveness.bucket} is also used by production-scoped RELEASE_EVIDENCE_SPACES_ACCESS_ID`,
+          `agentTier ${name}: bucket ${access.liveness.bucket} is also used by production-scoped PRODUCTION_SPACES_ACCESS_ID`,
       ),
     );
   });
