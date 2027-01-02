@@ -10,6 +10,7 @@
     "SPACES_ACCESS_ID": "credential-rotation",
     "SPACES_SECRET_KEY": "credential-rotation",
     "STAGING_RUNTIME_SPACES_ACCESS_ID": "credential-rotation",
+    "STAGING_RUNTIME_SPACES_BUNDLE": "credential-rotation",
     "STAGING_RUNTIME_SPACES_SECRET_KEY": "credential-rotation"
   }
 }

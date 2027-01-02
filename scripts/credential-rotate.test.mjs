@@ -566,6 +566,40 @@ describe("AC3: validation finishes before the first write", () => {
     expect(dead.stderr).toContain("PAIR_ACCESS_ID liveness spaces-list-buckets is dead (invalid-access-key-id)");
   });
 
+  it("proves a staging bundle against only its bucket before writing it once", async () => {
+    const inventory = loadCredentialInventory(repositoryRoot);
+    const name = "STAGING_RUNTIME_SPACES_BUNDLE";
+    const live = liveFetch();
+    const invalid = await rotate(["--secret", name], {
+      inventory,
+      stdin: pipedStdin([JSON.stringify({ accessKeyId: SENTINEL })]),
+      fetch: live.fetch,
+    });
+    expect(invalid.code).toBe(1);
+    expect(gh.calls).toEqual([]);
+    expect(live.requests).toEqual([]);
+    const result = await rotate(["--secret", name], {
+      inventory,
+      stdin: pipedStdin([JSON.stringify({ accessKeyId: SENTINEL, secretAccessKey: SENTINEL_PARTNER })]),
+      fetch: (url, init) => {
+        expect(gh.calls).toEqual([]);
+        return live.fetch(url, init);
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(writeOrder()).toEqual([`${name}@staging`]);
+    expect(live.requests).toEqual([
+      {
+        url: "https://nyc3.digitaloceanspaces.com/chase-sets-staging-catalog-assets?list-type=2&max-keys=0",
+        authorization: expect.stringContaining(`Credential=${SENTINEL}/`),
+      },
+    ]);
+    for (const value of [SENTINEL, SENTINEL_PARTNER]) {
+      expect(result.output + invalid.output).not.toContain(value);
+      expect(JSON.stringify(secretSets().map(({ args }) => args))).not.toContain(value);
+    }
+  });
+
   it.each([
     ["empty", ""],
     ["containing a space", "two words"],

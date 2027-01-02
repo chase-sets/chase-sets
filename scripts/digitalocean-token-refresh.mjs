@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseCredentialBundle } from "./lib/credential-bundle.mjs";
 
 const DAY = 86_400_000;
 const HOUR = DAY / 24;
@@ -12,7 +13,10 @@ export const validTeamId = (value) => typeof value === "string" && /^[a-f0-9-]{1
 export function parseBundle(raw) {
   if (!raw) return null;
   try {
-    const { id, clientId, issuedAt, expiresAt, accessToken, refreshToken, scope, teamId } = JSON.parse(raw);
+    const { id, clientId, issuedAt, expiresAt, accessToken, refreshToken, scope, teamId } = parseCredentialBundle(
+      raw,
+      "OAuth bundle",
+    );
     if (
       /^[a-f0-9-]{36}$/.test(id) &&
       typeof clientId === "string" &&
