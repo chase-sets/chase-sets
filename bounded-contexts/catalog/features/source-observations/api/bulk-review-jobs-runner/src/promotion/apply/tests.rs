@@ -725,11 +725,27 @@ fn a_picture_is_cut_to_its_card_where_the_prints_own_cannot_be_had() {
         },
     );
     let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let unit = unit(&rollout, "job_2");
+    // Where that fails too, its operator reads why the print's own did not come.
+    let why = Why::default();
+    let words = "Words.".into();
+    let made = Some(Err(Unmade { words, cause: None, why }));
+    let rest = asked.unwrap();
+    let mut step = done(go_on(&mut world, unit, (*rest).clone(), made)).unwrap();
+    while let Step::Next(rest) = step {
+        step = done(go_on(&mut world, unit, *rest, None)).unwrap();
+    }
+    let Step::End(told) = step else {
+        panic!("{step:?}");
+    };
+    let why = Why::Answered(403).to_string();
+    assert!(told.reason.is_some_and(|told| told.contains(&why)));
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([uncut]));
+
     let mut cut = uncut;
     cut["variants"][0]["storageKey"] = "item-a-card-shape-v1-detail.webp".into();
     let made = Some(Ok(Some(cut.clone())));
-    let unit = unit(&rollout, "job_2");
-    let step = done(go_on(&mut world, unit, *asked.unwrap(), made));
+    let step = done(go_on(&mut world, unit, *rest, made));
     assert!(!matches!(step, Ok(Step::Picture(..))), "{step:?}");
     assert_eq!(item(&world).1.told["productAssetSets"], json!([cut]));
 }

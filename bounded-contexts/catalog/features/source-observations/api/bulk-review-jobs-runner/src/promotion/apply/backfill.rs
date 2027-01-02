@@ -48,8 +48,8 @@ pub struct Found {
     recut: Option<Order>,
     /// The card's one picture, if the order is for the print's own in its place.
     shared: Option<Value>,
-    /// Whether it has a picture that cannot even be asked for.
-    is_unpictured: bool,
+    /// Why it has no picture, where one could not be had or not even be asked for.
+    lost: Option<Why>,
     /// The command that shows a card's back while it has no picture.
     back: Option<Value>,
     variant: Option<Change>,
@@ -386,11 +386,12 @@ async fn look<S: Store>(
     }
     let baseline = session.evidence.item_history(id);
     verified(baseline, &plan, Expected::Followed)?;
-    let mut is_unpictured = false;
+    let mut lost = None;
     // Records that disagree leave it as it is.
     let mut chosen = |of: &[&Author]| {
         pictures::choose(of, id, target).unwrap_or_else(|refusal| {
-            is_unpictured = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+            let is_failed = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+            lost = is_failed.then(Why::default);
             None
         })
     };
@@ -423,7 +424,7 @@ async fn look<S: Store>(
         order,
         recut,
         shared,
-        is_unpictured,
+        lost,
         back,
         variant,
         corrections,
@@ -446,7 +447,8 @@ impl Found {
             return None;
         }
         self.order = Some(self.recut.take()?);
-        self.is_unpictured |= made?.is_err();
+        let why = made?.as_ref().err().map(|unmade| unmade.why);
+        self.lost = self.lost.or(why);
         self.order.clone()
     }
 }
@@ -476,7 +478,7 @@ async fn added<S: Store>(
         order,
         recut: _,
         shared,
-        is_unpictured,
+        lost,
         back,
         variant,
         mut corrections,
@@ -496,11 +498,11 @@ async fn added<S: Store>(
     let mut commands = Vec::new();
     let mut assets = Value::Null;
     let why = made.as_ref().and_then(|made| made.as_ref().err());
-    let why = why.map(|unmade| unmade.why).unwrap_or_default();
+    let why = lost.or(why.map(|unmade| unmade.why)).unwrap_or_default();
     match order.as_ref().zip(made.as_ref()) {
         Some((Order::Recut { current, .. }, Ok(Some(set)))) => {
             commands.extend(pictures::replaced(&target, current, set));
-            if is_unpictured {
+            if lost.is_some() {
                 assets = pictures::without();
             }
         }
@@ -520,7 +522,7 @@ async fn added<S: Store>(
                 commands.push(pictures::sets(&json!([set])));
             }
         }
-        None if is_unpictured => assets = pictures::without(),
+        None if lost.is_some() => assets = pictures::without(),
         None => {}
     }
     commands.extend(back.filter(|_| lacks_back(&target, &baseline)));
