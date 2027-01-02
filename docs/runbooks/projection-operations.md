@@ -284,7 +284,7 @@ Before listing them for an environment, and for the first hour after, compare:
 
 Hand all three back when a pass asks Stripe for the same thing under another key, cancels an order that was paid, or ends unconfirmed twice in a row.
 
-`payments.reconciliation` and `ordering.payment-deadline-sweep` are long jobs, and take turns with the others. While Stripe is slow the first may have its turn for a minute in every five and the second for half a minute in each, so the other long jobs run late. Look at these two first when several of them do, and hand back no other job for it. `settlement.liability-reconciliation` passes among the groups and asks for one balance an hour, which may hold their turn for up to 10 seconds.
+`payments.reconciliation` and `ordering.payment-deadline-sweep` are long jobs, and take turns with the others. While Stripe is slow the first may have its turn for a minute in every five and the second for somewhat more than half a minute in each, so the other long jobs run late. Look at these two first when several of them do, and hand back no other job for it. `settlement.liability-reconciliation` passes among the groups and asks for one balance an hour, which may hold their turn for up to 10 seconds.
 
 `payments.refund-decisions` decides the refunds that had to wait because Payments had not read their order or payment yet, and works on Payments' database alone. The groups `cancel-refund` and `support-refund` decide the others. All three only reserve a refund, where the TypeScript groups also ask Stripe for it at once: a refund they reserved stays `processing` until the next pass of `payments.reconciliation`, in either runtime, asks for it. Confirm that this job runs before listing one of them.
 
