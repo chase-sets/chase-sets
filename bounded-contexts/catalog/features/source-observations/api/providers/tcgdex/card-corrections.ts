@@ -121,8 +121,60 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "neo4",
 ]);
 
-/** Expansions whose reverse foil carries the expansion's logo. TCGdex lists it as a stamped version and marks none. */
-const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
+/**
+ * Expansions whose reverse foils all carry the expansion's logo. TCGdex lists them as stamped versions, and
+ * from `ex11` on it marks no reverse foil.
+ */
+const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set([
+  "ex7",
+  "ex8",
+  "ex9",
+  "ex10",
+  "ex11",
+  "ex12",
+  "ex13",
+  "ex14",
+  "ex15",
+  "ex16",
+]);
+
+/** Legendary Collection, whose reverse foils all have a firework pattern. TCGdex's API doesn't name it. */
+const setIdsWithFireworkReverseFoils: ReadonlySet<string> = new Set(["lc"]);
+
+const trainerGalleryRarities = (lastHolo: number, lastV: number) =>
+  [
+    [lastHolo, "Trainer Gallery Holo Rare"],
+    [lastV, "Trainer Gallery Holo Rare V or VMAX"],
+    [28, "Trainer Gallery Ultra Rare"],
+    [30, "Trainer Gallery Secret Rare"],
+  ] as const;
+
+/**
+ * The rarities of the galleries' own cards, by the last number of each. TCGdex has the main set's words for
+ * them. The Galarian Gallery's names are those of the legend in the player's guide of the Crown Zenith Elite
+ * Trainer Box. The Trainer Galleries' names and all numbers are those of the sets' lists on Bulbapedia, such as
+ * https://bulbapedia.bulbagarden.net/wiki/Crown_Zenith_(TCG), but for `swsh10tg`, whose numbers follow from the
+ * cards: V and VMAX, then Supporters, then the two golden ones. Only English names are known.
+ */
+const galleryRarities: ReadonlyMap<string, readonly (readonly [number, string])[]> = new Map([
+  ["swsh9tg", trainerGalleryRarities(12, 23)],
+  ["swsh10tg", trainerGalleryRarities(12, 23)],
+  ["swsh11tg", trainerGalleryRarities(11, 22)],
+  ["swsh12tg", trainerGalleryRarities(11, 22)],
+  [
+    "swsh12.5gg",
+    [
+      [34, "Galarian Gallery Holo Rare"],
+      [66, "Galarian Gallery Ultra Rare"],
+      [70, "Galarian Gallery Secret Rare"],
+    ],
+  ],
+]);
+
+function galleryRarity(card: CorrectableCard, setId: string): string | undefined {
+  const number = Number(/^(?:TG|GG)(\d+)$/.exec(String(card.localId ?? ""))?.[1] ?? 0);
+  return number > 0 ? galleryRarities.get(setId)?.find(([last]) => number <= last)?.[1] : undefined;
+}
 
 /**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
@@ -239,6 +291,8 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
   const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
+  if (ofGallery) return { ...printed, rarity: ofGallery };
   if (printed.rarity && printed.rarity !== "None") return printed;
   const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
   if (listed) return { ...printed, rarity: listed };
@@ -315,15 +369,25 @@ function correctPrintings<Card extends CorrectableCard>(
       variants_detailed: details?.map((detail) => (detail.type === "reverse" ? { ...detail, type: "normal" } : detail)),
     };
   }
-  if (setIdsWithLogoReverseFoils.has(setId) && details?.some(isLogoReverseFoil)) {
+  const isOfSet = (detail: Readonly<Record<string, unknown>>) =>
+    isLogoReverseFoil(detail) || isPlainReverseFoil(detail);
+  if (setIdsWithLogoReverseFoils.has(setId) && details?.some(isOfSet)) {
     return {
       ...card,
       variants: { ...variants, reverse: true },
       variants_detailed: details.map((detail) => {
-        if (!isLogoReverseFoil(detail)) return detail;
+        if (!isOfSet(detail)) return detail;
         const { stamp: _stamp, ...version } = detail;
-        return { ...version, type: "reverse" };
+        return { ...version, type: "reverse", foil: "set-logo" };
       }),
+    };
+  }
+  if (setIdsWithFireworkReverseFoils.has(setId) && details?.some(isPlainReverseFoil)) {
+    return {
+      ...card,
+      variants_detailed: details.map((detail) =>
+        isPlainReverseFoil(detail) ? { ...detail, foil: "firework" } : detail,
+      ),
     };
   }
 
@@ -590,6 +654,11 @@ export function specialCopyFinishes(
 /** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
 export function isFirstEditionStamp(stamp: unknown): boolean {
   return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
+}
+
+/** A reverse foil TCGdex says nothing special about, whatever its size. */
+function isPlainReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
+  return detail.type === "reverse" && !detail.foil && !detail.subtype && [detail.stamp ?? []].flat().length === 0;
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

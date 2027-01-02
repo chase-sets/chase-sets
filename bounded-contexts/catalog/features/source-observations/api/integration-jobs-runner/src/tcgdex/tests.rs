@@ -41,8 +41,13 @@ fn profile() -> Value {
                     &["1st-edition", "firstEdition", "1st-edition-holofoil"]),
                 rule("reverse-holo", &["reverse", "reverseholo"], "Reverse Foil", 30,
                     &["reverse-holofoil", "reverse-holo", "reverse"]),
+                rule("parallel-set", &["parallel-set"], "Parallel Set", 30, &[]),
+                rule("energy-foil", &["energy", "energy-foil"], "Energy Foil", 31, &[]),
+                rule("firework-foil", &["firework", "firework-foil"], "Firework Foil", 32, &[]),
+                rule("set-logo", &["set-logo"], "Set Logo Stamp", 33, &[]),
                 rule("poke-ball", &["pokeball", "poke-ball"], "Poke Ball", 40, &[]),
                 rule("master-ball", &["masterball", "master-ball"], "Master Ball", 50, &[]),
+                rule("dusk-ball", &["duskball", "dusk-ball"], "Dusk Ball", 60, &[]),
             ],
             "unknownVariantLabelPrefix": "Unclassified Variant",
         },
@@ -287,7 +292,7 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
     assert!(!listed(&[&poke], sold(7, &["normal"])));
     assert!(listed(&[], none.clone()));
     assert!(listed(&[&jumbo], none.clone()));
-    for other in [&plain, &of("energy"), &stamped] {
+    for other in [&plain, &stamped] {
         assert!(listed(&[&poke, other], none.clone()), "{other}");
     }
     assert!(listed(&[&poke], sold(7, &["normal", "reverse-holofoil"])));
@@ -295,6 +300,98 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
     // The mark that is left out was the card's own, and no other variant takes its key.
     let alone = json!({ "variants": { "reverse": true }, "variants_detailed": [master] });
     assert_eq!(read("SV2a", &alone), ["Master Ball"]);
+}
+
+#[test]
+fn a_reverse_foil_is_named_by_its_look() {
+    let of = |foil: &str| json!({ "type": "reverse", "foil": foil });
+    let named = |set: &str, reverses: &[Value]| {
+        let mut details = vec![json!({ "type": "normal" })];
+        details.extend(reverses.iter().cloned());
+        let marks = json!({ "normal": true, "reverse": true });
+        let names = read(
+            set,
+            &json!({ "variants": marks, "variants_detailed": details }),
+        );
+        names[1..].join(", ")
+    };
+    let logo = json!({ "type": "reverse", "stamp": ["set-logo"] });
+    for (set, reverses, names) in [
+        ("sv1", vec![of("")], "Reverse Foil"),
+        ("me02.5", vec![of("energy")], "Energy Foil"),
+        (
+            "me02.5",
+            vec![of("duskball"), of("energy")],
+            "Energy Foil, Dusk Ball",
+        ),
+        (
+            "M2a",
+            vec![of(""), of("energy")],
+            "Reverse Foil, Energy Foil",
+        ),
+        ("dp5", vec![of(""), of("league")], "Reverse Foil"),
+        ("sve", vec![of("tinsel")], "Parallel Set"),
+        ("sve", vec![of("energy"), of("tinsel")], "Energy Foil"),
+        ("sve", vec![of("energy"), of("firework")], "Parallel Set"),
+        ("lc", vec![of("")], "Firework Foil"),
+        ("ex7", vec![logo.clone()], "Set Logo Stamp"),
+        ("ex15", vec![of("")], "Set Logo Stamp"),
+        ("bw1", vec![logo], "Reverse Foil"),
+    ] {
+        assert_eq!(named(set, &reverses), names, "{set} {reverses:?}");
+    }
+
+    // A look beside a plain one has its own product, and the card's reverse foil keeps its key.
+    let sold = |foil: &str, product: u32| json!({ "type": "reverse", "foil": foil, "thirdParty": { "tcgplayer": product } });
+    let card = json!({
+        "variants": { "normal": true, "reverse": true },
+        "variants_detailed": [
+            { "type": "normal", "thirdParty": { "tcgplayer": 1 } }, sold("duskball", 2), sold("energy", 3),
+        ],
+    });
+    let prints = [
+        "Standard Set* tcgplayer product:1",
+        "Energy Foil tcgplayer product:3",
+        "Dusk Ball tcgplayer product:2",
+    ];
+    assert_eq!(read("me02.5", &card), prints);
+    let keys = variants::printed(&profile(), &card).into_iter();
+    let keys: Vec<_> = keys.map(|variant| variant.key).collect();
+    assert_eq!(keys, ["standard", "reverse-holo", "dusk-ball"]);
+}
+
+#[test]
+fn the_cards_of_a_gallery_have_its_rarities() {
+    let rarity = |set: &str, number: &str, language: &str| {
+        let place = Place {
+            language,
+            ..of(set)
+        };
+        let card = json!({ "localId": number, "rarity": "Rare" });
+        variants::corrected(&card, place).unwrap()["rarity"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (set, number, expected) in [
+        ("swsh9tg", "TG12", "Trainer Gallery Holo Rare"),
+        ("swsh9tg", "TG13", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh10tg", "TG23", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh11tg", "TG12", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh12tg", "TG23", "Trainer Gallery Ultra Rare"),
+        ("swsh12tg", "TG30", "Trainer Gallery Secret Rare"),
+        ("swsh12.5gg", "GG34", "Galarian Gallery Holo Rare"),
+        ("swsh12.5gg", "GG35", "Galarian Gallery Ultra Rare"),
+        ("swsh12.5gg", "GG67", "Galarian Gallery Secret Rare"),
+        ("swsh12.5gg", "GG71", "Rare"),
+        ("swsh12.5gg", "GG0", "Rare"),
+        ("swsh12.5gg", "GG", "Rare"),
+        ("swsh12.5gg", "GG+1", "Rare"),
+        ("swsh12.5", "GG01", "Rare"),
+    ] {
+        assert_eq!(rarity(set, number, "en"), expected, "{set} {number}");
+        assert_eq!(rarity(set, number, "fr"), "Rare");
+    }
 }
 
 #[test]
@@ -444,7 +541,7 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     let logo = json!({ "variants": ordinary, "variants_detailed": [
         { "type": "normal" }, { "type": "normal", "stamp": ["set-logo"] },
     ] });
-    assert_eq!(read("ex13", &logo), ["Standard Set*", "Reverse Foil"]);
+    assert_eq!(read("ex13", &logo), ["Standard Set*", "Set Logo Stamp"]);
     assert_eq!(read("ex5", &logo), ["Standard Set*"]);
     let reverse = json!({ "variants": { "reverse": true } });
     assert_eq!(read("base1", &reverse), ["Standard Set*"]);

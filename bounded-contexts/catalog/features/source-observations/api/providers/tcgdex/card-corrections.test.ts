@@ -70,11 +70,58 @@ describe("the printings TCGdex leaves out", () => {
     };
     expect(read("ex13", { ...card, pricing: sold(84687, "normal", "reverse-holofoil") })).toEqual([
       ["Standard Set", "product:84687"],
-      ["Parallel Set - Reverse Foil", "product:84687:reverse-holofoil"],
+      ["Parallel Set - Set Logo Stamp", "product:84687:reverse-holofoil"],
     ]);
-    expect(read("ex13", card)).toEqual([["Standard Set"], ["Parallel Set - Reverse Foil"]]);
+    expect(read("ex13", card)).toEqual([["Standard Set"], ["Parallel Set - Set Logo Stamp"]]);
     // Elsewhere the logo marks a version of its own.
     expect(read("ex5", card)).toEqual([["Standard Set"]]);
+  });
+
+  const foilAnd = (detail: Record<string, unknown>) => ({
+    variants: { ...ordinaryOnly, normal: false, holo: true, reverse: true },
+    variants_detailed: [
+      { type: "holo", thirdParty: { tcgplayer: 7 } },
+      { type: "reverse", ...detail },
+    ],
+    pricing: sold(7, "holofoil", "reverse-holofoil"),
+  });
+  it.each<[string, string, Record<string, unknown>]>([
+    ["ex7", "Parallel Set - Set Logo Stamp", { stamp: ["set-logo"] }],
+    ["ex10", "Parallel Set - Set Logo Stamp", { stamp: ["set-logo"] }],
+    ["ex15", "Parallel Set - Set Logo Stamp", {}],
+    ["ex6", "Parallel Set - Energy Foil", { foil: "energy" }],
+    ["ex5", "Parallel Set - Energy Foil", { foil: "energy" }],
+    ["ex5", "Parallel Set - Reverse Foil", {}],
+    ["lc", "Parallel Set - Firework Foil", {}],
+    ["sv01", "Parallel Set - Reverse Foil", {}],
+  ])("names the reverse foil of %s %s, from %o", (setId, label, detail) => {
+    expect(read(setId, foilAnd({ thirdParty: { tcgplayer: 7 }, ...detail }))).toEqual([
+      ["Standard Set Foil", "product:7"],
+      [label, "product:7:reverse-holofoil"],
+    ]);
+  });
+
+  it.each([
+    ["swsh9tg", "TG12", "Trainer Gallery Holo Rare"],
+    ["swsh9tg", "TG13", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh10tg", "TG23", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh10tg", "TG24", "Trainer Gallery Ultra Rare"],
+    ["swsh11tg", "TG11", "Trainer Gallery Holo Rare"],
+    ["swsh11tg", "TG12", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh12tg", "TG28", "Trainer Gallery Ultra Rare"],
+    ["swsh12tg", "TG29", "Trainer Gallery Secret Rare"],
+    ["swsh12.5gg", "GG01", "Galarian Gallery Holo Rare"],
+    ["swsh12.5gg", "GG34", "Galarian Gallery Holo Rare"],
+    ["swsh12.5gg", "GG35", "Galarian Gallery Ultra Rare"],
+    ["swsh12.5gg", "GG66", "Galarian Gallery Ultra Rare"],
+    ["swsh12.5gg", "GG67", "Galarian Gallery Secret Rare"],
+    ["swsh12.5gg", "GG70", "Galarian Gallery Secret Rare"],
+    ["swsh12.5gg", "GG71", "Rare"],
+    ["swsh12.5", "GG01", "Rare"],
+    ["swsh12.5", "1", "Rare"],
+  ])("gives %s-%s the rarity %s", (setId, localId, rarity) => {
+    expect(correctTcgdexCard({ localId, rarity: "Rare" }, setId, "en").rarity).toBe(rarity);
+    expect(correctTcgdexCard({ localId, rarity: "Rare" }, setId, "fr").rarity).toBe("Rare");
   });
 
   const filledIn = { variants: ordinaryOnly, variants_detailed: generated };
