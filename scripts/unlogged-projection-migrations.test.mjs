@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -282,75 +283,54 @@ function isSupportedAlterStatement(statement) {
   );
 }
 
-// A crash or a failover empties an unlogged table, and filling the large ones again takes hours. So every bootstrap ends
-// by logging the tables that are unlogged. To make one unlogged before is only work, or fails when a logged table
-// refers to it: create it with CREATE TABLE instead. These counts may only go down.
-const unloggedStatements = {
-  "bounded-contexts/auth/features/sign-in/read-model/schema.ts": 1,
-  "bounded-contexts/auth/support/runtime-support/unlogged-projection-migrations.ts": 11,
-  "bounded-contexts/catalog/features/source-observations/read-model/schema.ts": 2,
-  "bounded-contexts/catalog/support/runtime-support/unlogged-projection-migrations.ts": 24,
-  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture.ts": 1,
-  "bounded-contexts/checkout/support/runtime-support/unlogged-projection-migrations.ts": 20,
-  "bounded-contexts/commercial-terms/support/runtime-support/unlogged-projection-migrations.ts": 5,
-  "bounded-contexts/discovery/features/search/read-model/schema.ts": 1,
-  "bounded-contexts/discovery/support/runtime-support/unlogged-projection-migrations.ts": 34,
-  "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-source-schema.ts": 2,
-  "bounded-contexts/fulfillment/features/shipments/read-model/schema.ts": 1,
-  "bounded-contexts/fulfillment/support/runtime-support/unlogged-projection-migrations.ts": 8,
-  "bounded-contexts/identity/features/consents/read-model/schema.ts": 1,
-  "bounded-contexts/identity/support/runtime-support/unlogged-projection-migrations.ts": 13,
-  "bounded-contexts/inventory/features/hold-collisions/read-model/schema.ts": 1,
-  "bounded-contexts/inventory/support/runtime-support/unlogged-projection-migrations.ts": 13,
-  "bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture.ts": 1,
-  "bounded-contexts/marketplace/features/offer-policy/read-model/schema.ts": 2,
-  "bounded-contexts/marketplace/features/offers/read-model/managed-schema.ts": 2,
-  "bounded-contexts/marketplace/features/reviews/integrations/source/source-schema.ts": 1,
-  "bounded-contexts/marketplace/support/runtime-support/unlogged-projection-migrations.ts": 21,
-  "bounded-contexts/ordering/features/orders/integrations/catalog/card-variant.ts": 1,
-  "bounded-contexts/ordering/support/runtime-support/unlogged-projection-migrations.ts": 14,
-  "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-schema.ts": 1,
-  "bounded-contexts/payments/support/runtime-support/unlogged-projection-migrations.ts": 7,
-  "bounded-contexts/platform-operations/features/support-requests/integrations/source/source-schema.ts": 3,
-  "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-schema.ts": 1,
-  "bounded-contexts/platform-operations/support/runtime-support/unlogged-projection-migrations.ts": 11,
-  "bounded-contexts/pricing/index.ts": 1,
-  "bounded-contexts/pricing/support/runtime-support/unlogged-projection-migrations.ts": 14,
-  "bounded-contexts/public-presence/support/runtime-support/unlogged-projection-migrations.ts": 1,
-  "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-schema.ts": 1,
-  "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-schema.ts": 4,
-  "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts": 13,
-  "infrastructure/event-core-postgres/schema.sql": 1,
-  "infrastructure/event-core-postgres/schema.ts": 1,
-};
+// A crash or a failover empties an unlogged table, and filling the large ones again takes hours. A bootstrap logs what
+// is unlogged, but it may have no time left for a new one, and fails where a logged table refers to one that is made
+// unlogged. So no schema or migration makes further ones. Those from before stay, because their migrations are recorded.
+const unloggedBefore = { statements: 238, digest: "c68f7d94a3812557" };
+
+function unloggedStatements() {
+  const files = execFileSync(
+    "git",
+    [
+      "grep",
+      "--untracked",
+      "-liE",
+      "unlogged",
+      "--",
+      "*.ts",
+      "*.mjs",
+      "*.sql",
+      "*.rs",
+      ":!scripts/*",
+      ":!*.test.ts",
+      ":!*test-support*",
+      ":!*tests.rs",
+      ":!*/tests/*",
+      ":!*/__tests__/*",
+    ],
+    { encoding: "utf8" },
+  );
+  // No word boundary in front: a generated schema has an escaped line break there.
+  const statement =
+    /(?:create\s+unlogged\s+table\s+(?:if\s+not\s+exists\s+)?|alter\s+table\s+(?:if\s+exists\s+)?)[^\s;]+(?:\s+set\s+unlogged)?/giu;
+  return files
+    .trim()
+    .split("\n")
+    .flatMap((file) => [...readFileSync(file, "utf8").matchAll(statement)].map(([text]) => `${file}: ${text}`))
+    .filter((line) => /unlogged/iu.test(line.slice(line.indexOf(": "))))
+    .map((line) => line.replaceAll(/\s+/gu, " "))
+    .sort();
+}
 
 describe("new unlogged tables", () => {
   it("are made by no schema or migration", () => {
-    const counted = execFileSync(
-      "git",
-      [
-        "grep",
-        "--untracked",
-        "-ciE",
-        "create +unlogged|set +unlogged",
-        "--",
-        "*.ts",
-        "*.sql",
-        ":!*.test.ts",
-        ":!*test-support*",
-        ":!*/tests/*",
-        ":!*/__tests__/*",
-      ],
-      { encoding: "utf8" },
-    );
-    const more = counted
-      .trim()
-      .split("\n")
-      .map((line) => line.split(":"))
-      .filter(([file, count]) => Number(count) > (unloggedStatements[file] ?? 0))
-      .map(([file]) => file);
+    const found = unloggedStatements();
+    const digest = createHash("sha256").update(found.join("\n")).digest("hex").slice(0, 16);
 
-    expect(more, "Create these tables with CREATE TABLE. A crash empties an unlogged one.").toEqual([]);
+    expect(
+      { statements: found.length, digest },
+      "Create new tables with CREATE TABLE. Take these values only after an old statement was removed or moved.",
+    ).toEqual(unloggedBefore);
   });
 });
 

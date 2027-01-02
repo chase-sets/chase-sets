@@ -36,11 +36,19 @@ import { recordWorkerStartRows } from "./worker-start-rows";
 // timeout catches any non-lock stall, both well before the job is force-killed.
 const DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS = 300_000;
 const DEPLOYMENT_SEED_SUBSTEP_TIMEOUT_MS = 600_000;
-/** From the start. A table that is begun just before may still take minutes, and the rest of the bootstrap its time. */
-const DEPLOYMENT_LOG_TABLES_FOR_MS = 240_000;
+/** From the start: a large database needs minutes for its unlogged tables, and the seeds need the rest of the Job's 780 s. */
+const DEPLOYMENT_LOG_TABLES_MS = { beginUntil: 180_000, endAt: 540_000 };
 
 export async function bootstrap(args: readonly string[] = []) {
-  const logTablesUntil = Date.now() + DEPLOYMENT_LOG_TABLES_FOR_MS;
+  const startedAt = Date.now();
+  // Readers wait while a large table is written again, so an environment asks for it at a quiet hour.
+  const logTables =
+    process.env.CHASE_SETS_LOG_PROJECTION_TABLES === "true"
+      ? {
+          beginUntil: startedAt + DEPLOYMENT_LOG_TABLES_MS.beginUntil,
+          endAt: startedAt + DEPLOYMENT_LOG_TABLES_MS.endAt,
+        }
+      : null;
   if (args.length > 0 && (args.length !== 1 || args[0] !== "--disposable-representative-catalog-replay")) {
     throw new Error("Unsupported platform bootstrap selector.");
   }
@@ -108,7 +116,7 @@ export async function bootstrap(args: readonly string[] = []) {
             schemaBootstrap: {
               lockAcquisitionTimeoutMs: DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS,
               lockTimeoutRetryBudgetMs: DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS,
-              logTablesUntil,
+              logTables,
             },
           }),
         );

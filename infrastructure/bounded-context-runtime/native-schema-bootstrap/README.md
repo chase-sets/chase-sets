@@ -36,8 +36,9 @@ database. The file has to come from the same commit as the program that reads it
    The API and the worker still apply the control plane's schema, and the worker Settlement's, at their start without that
    lock. When both make the same thing at the same moment, that is tried again up to four times.
 8. After a database's migrations it logs the tables that they left unlogged, as the TypeScript bootstrap does with the same
-   statement. No further table is begun 240 seconds after the start. What is left is named in the log, and the next bootstrap
-   goes on with it. Where this one goes [first](#going-first) it leaves them all to the TypeScript bootstrap.
+   statement. It begins with no further database 180 seconds after the start and ends this work after 540, also in the
+   middle of a table. What is left is a line of the log and no failure, and the next bootstrap goes on with it. Where this one
+   goes [first](#going-first) it leaves them all to the TypeScript bootstrap.
    The [runbook](../../../docs/runbooks/projection-operations.md) says what readers notice.
 9. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
    the database ever had, so a process can wait for the one of its own file.

@@ -313,7 +313,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       ) &&
       workerStartupSource.includes("createSettlementBootstrapPool(config)") &&
       workerStartupSource.includes(
-        "bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTablesUntil: 0 })",
+        "bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTables: null })",
       ) &&
       workerStartupSource.includes("closeContextPools({ settlementBootstrapPool })"),
     // The native category host holds three direct sessions (Catalog, Discovery,

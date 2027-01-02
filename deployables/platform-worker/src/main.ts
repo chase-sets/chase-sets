@@ -581,8 +581,8 @@ try {
     const settlementBootstrapPool = createSettlementBootstrapPool(config);
     try {
       await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
-        // The API reads these tables meanwhile, so what a release left unlogged waits for the next one.
-        bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTablesUntil: 0 }),
+        // The API reads these tables meanwhile. A release's own bootstrap logs them.
+        bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTables: null }),
       );
     } finally {
       await closeContextPools({ settlementBootstrapPool });

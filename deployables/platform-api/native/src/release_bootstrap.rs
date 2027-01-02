@@ -108,7 +108,10 @@ async fn all(
         Ok(())
     };
     let url_of = |name: &str| address_of(&setting, name);
-    let note = |note: Note| say(format!("{MARK} {note}"));
+    let note = |note: Note| match note {
+        Note::Unlogged { .. } => say(note.to_string()),
+        _ => say(format!("{MARK} {note}")),
+    };
     bootstrap_then(&schema, &lock, url_of, &Limits::default(), note, next)
         .await
         .map_err(|failure| failure.to_string().trim_end_matches('.').to_owned())?

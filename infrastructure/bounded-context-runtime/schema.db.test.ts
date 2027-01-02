@@ -821,16 +821,28 @@ describeDb("logs projection tables", () => {
     logged = vi.spyOn(console, "log").mockImplementation(() => undefined);
   });
   afterEach(() => {
-    // It tries a table again by itself. To fail for the bootstrap's own next try would end a release that runs long.
+    // It tries a table again by itself, and leaves the bootstrap's own tries alone.
     expect(logged.mock.calls.flat().join()).not.toContain("retryable failure");
     vi.restoreAllMocks();
   });
-  const expectLeft = (...tables: readonly string[]) =>
+  const expectLeft = (tables: readonly string[], givenUp: readonly string[] = []) =>
     expect(warned.mock.calls).toEqual([
       [
-        `Schema bootstrap left ${tables.length} tables unlogged, and the next one goes on with them: ${tables.join(", ")}.`,
+        [
+          `[unlogged-tables] runtime: ${tables.length + givenUp.length} left, which a database crash empties.`,
+          ...(givenUp.length > 0
+            ? [`Too slow to log in a release, and no later one tries again: ${givenUp.join(", ")}.`]
+            : []),
+          `Left to the next release: ${tables.join(", ")}.`,
+        ].join(" "),
       ],
     ]);
+  /** An index that is built again with its table, for as long as `body` takes. */
+  const building = (body: string) =>
+    pool.query(
+      `CREATE OR REPLACE FUNCTION slowly(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN ${body} RETURN $1; END $$`,
+    );
+  const within = (ms: number) => ({ logTables: { beginUntil: Date.now() + 60_000, endAt: Date.now() + ms } });
 
   it("leaves no table of a new database unlogged", async () => {
     expect(await unlogged()).toEqual([]);
@@ -847,7 +859,7 @@ describeDb("logs projection tables", () => {
     await reading("a_pages", async () => {
       await bootstrap();
       expect(await unlogged()).toEqual(["a_pages", markers]);
-      expectLeft("a_pages", markers);
+      expectLeft(["a_pages", markers]);
     });
 
     warned.mockClear();
@@ -860,27 +872,50 @@ describeDb("logs projection tables", () => {
     expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
   });
 
-  it("begins no table once its time is up", async () => {
-    await before(
-      "CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY); CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY)",
-    );
-    await bootstrap({ logTablesUntil: Date.now() });
-    expect(await unlogged()).toEqual(["a_pages", "b_cards", markers]);
-    expectLeft("a_pages", "b_cards", markers);
+  it("begins no database's tables once its time is up, and none at all where it is not asked to", async () => {
+    await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
+    await bootstrap({ logTables: null });
+    expect(warned).not.toHaveBeenCalled();
+    await bootstrap({ logTables: { beginUntil: Date.now(), endAt: Date.now() + 60_000 } });
+    expectLeft(["a_pages", markers]);
+    expect(await unlogged()).toEqual(["a_pages", markers]);
+    await bootstrap(within(60_000));
+    expect(await unlogged()).toEqual([]);
+  });
 
-    await reading("a_pages", async (end) => {
-      // It asks for 2 s at most, so it is still asking then.
-      const until = Date.now() + 1_900;
-      const running = bootstrap({ lockTimeoutMs: 20_000, logTablesUntil: until });
-      await isAskedFor("a_pages");
-      await new Promise((resolve) => setTimeout(resolve, until + 20 - Date.now()));
-      await end();
-      await running;
-    });
-    // The first was begun in time and is finished.
-    expect(await unlogged()).toEqual(["b_cards", markers]);
+  it("leaves the table that its time ends in, and gives one up that had the whole time", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one'); CREATE UNLOGGED TABLE b_cards (id text); ANALYZE a_slow`);
+    await building("PERFORM pg_sleep(600);");
 
-    await bootstrap({ logTablesUntil: Date.now() + 60_000 });
+    await bootstrap(within(3_000));
+    expect(await unlogged()).toEqual(["a_slow", markers]);
+    expectLeft(["a_slow", markers]);
+
+    for (const again of ["PERFORM pg_sleep(600);", ""]) {
+      await building(again);
+      warned.mockClear();
+      await bootstrap(within(3_000));
+      expectLeft([markers], ["a_slow"]);
+    }
+    expect(await unlogged()).toEqual(["a_slow", markers]);
+
+    await pool.query("COMMENT ON TABLE a_slow IS NULL");
+    await bootstrap(within(60_000));
+    expect(await unlogged()).toEqual([]);
+    expect((await pool.query("SELECT id FROM a_slow")).rows).toEqual([{ id: "one" }]);
+  });
+
+  it("leaves a table that the disk has no room for", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one')`);
+    await building("RAISE EXCEPTION USING ERRCODE = 'disk_full';");
+    await bootstrap();
+    expectLeft(["a_slow", markers]);
+    await building("");
+    await bootstrap();
     expect(await unlogged()).toEqual([]);
   });
 
@@ -911,7 +946,7 @@ describeDb("logs projection tables", () => {
 
     await bootstrap();
     expect(await unlogged()).toEqual(["a_pages", "b_cards", markers]);
-    expectLeft("a_pages", "b_cards", markers);
+    expectLeft(["a_pages", "b_cards", markers]);
   });
 });
 

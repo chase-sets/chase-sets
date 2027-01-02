@@ -1,6 +1,6 @@
 //! Bootstraps or looks at the databases of the comparison with the TypeScript bootstrap, and nothing else: they are on
 //! this machine and named for it.
-use chase_sets_schema_bootstrap::{Limits, Schema, bootstrap, look};
+use chase_sets_schema_bootstrap::{Limits, LogTables, Schema, bootstrap, look};
 use std::{collections::HashMap, io::Read, process::ExitCode, time::Duration};
 
 const PREFIX: &str = "/schema_bootstrap_";
@@ -13,7 +13,8 @@ struct Asked {
     urls: HashMap<String, String>,
     table_lock_ms: u64,
     retry_ms: u64,
-    log_tables_ms: u64,
+    log_tables_begin_ms: u64,
+    log_tables_end_ms: u64,
     /// Only say what is there, a line of JSON for each database.
     looks: bool,
 }
@@ -75,7 +76,10 @@ async fn main() -> ExitCode {
     let limits = Limits {
         table_lock: Duration::from_millis(asked.table_lock_ms),
         retry_for: Duration::from_millis(asked.retry_ms),
-        log_tables_for: Duration::from_millis(asked.log_tables_ms),
+        log_tables: Some(LogTables {
+            begin_within: Duration::from_millis(asked.log_tables_begin_ms),
+            end_after: Duration::from_millis(asked.log_tables_end_ms),
+        }),
         ..Limits::default()
     };
     match bootstrap(&schema, &asked.lock, url_of, &limits, |note| {

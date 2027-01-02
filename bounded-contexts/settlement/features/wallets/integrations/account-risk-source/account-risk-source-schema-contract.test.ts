@@ -113,7 +113,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-work-units.ts":
     "4dd9bd78afa436559b711de7aea0743573a3ad164121a3ce832db493b6cbf5e4",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "92daea1b088844773765c9ac2a50a8026e99a635b672031e39b501c83ce570cc",
+    "ac9ea30429c009fa6635e4cfff9c29a1c0508d5e913c22d9b414fea05b514e18",
 } as const;
 
 function declarations(text: string) {

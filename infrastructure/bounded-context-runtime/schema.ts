@@ -34,21 +34,23 @@ const CONCURRENT_INDEX_CREATE_RE =
   /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
 /**
  * A crash or a failover empties every unlogged table, and filling them again from the events takes hours. Migrations and
- * some boot SQL still make tables unlogged, so this comes after all of them, in every bootstrap. The native one has the
- * same text.
+ * some boot SQL still make tables unlogged, so this comes after all of them. The native bootstrap has the same text.
  *
- * Each table is a transaction of its own. No further one is begun after FOR_MS, so that a release does not run out of
- * time, and the next bootstrap goes on. PostgreSQL logs a table only after the tables it refers to. The recovery markers
+ * Each table is a transaction of its own. PostgreSQL logs a table only after the tables it refers to. The recovery markers
  * stay unlogged until no other table is: a crash in between then still empties them, which is how a projection group
  * notices that it lost rows.
  *
  * Whoever wants to read a table waits behind a lock that is still asked for. So it is asked for at most 2 s at a time,
  * and readers have twice as long to themselves before the next try. After five tries the table is left for next time.
+ *
+ * The caller's statement_timeout ends the table in work, and a full disk does too. PostgreSQL counts that time once for
+ * the whole block, so nothing may follow. The first table had all the time there is. When even that was too short, its
+ * comment says so, and no later bootstrap tries it again.
  */
 const LOG_TABLES_SQL = `DO $$
 DECLARE
-  deadline timestamptz := clock_timestamp() + interval '1 millisecond' * FOR_MS;
   next_table oid;
+  is_first boolean := true;
   passed_over oid[] := '{}';
   misses integer := 0;
   patience_ms integer := least(
@@ -56,13 +58,14 @@ DECLARE
     2000
   );
 BEGIN
-  WHILE clock_timestamp() < deadline LOOP
+  LOOP
     SELECT relation.oid INTO next_table
     FROM pg_class AS relation
     WHERE relation.relnamespace = current_schema()::regnamespace
       AND relation.relkind = 'r'
       AND relation.relpersistence = 'u'
       AND relation.oid <> ALL (passed_over)
+      AND obj_description(relation.oid, 'pg_class') IS DISTINCT FROM 'A schema bootstrap could not log this table in time.'
       AND NOT EXISTS (
         SELECT FROM pg_constraint AS reference
         JOIN pg_class AS referred ON referred.oid = reference.confrelid
@@ -81,26 +84,45 @@ BEGIN
             AND other.oid <> relation.oid
         )
       )
-    ORDER BY relation.relpages, relation.relname
+    ORDER BY (
+      SELECT sum(part.relpages)
+      FROM pg_class AS part
+      WHERE part.oid IN (relation.oid, relation.reltoastrelid)
+        OR part.oid IN (SELECT index_row.indexrelid FROM pg_index AS index_row WHERE index_row.indrelid = relation.oid)
+    ), relation.relname
     LIMIT 1;
     EXIT WHEN next_table IS NULL;
     PERFORM set_config('lock_timeout', patience_ms::text, true);
     BEGIN
-      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table::regclass);
-      misses := 0;
-    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
-      misses := misses + 1;
-      IF misses = 5 THEN
-        passed_over := passed_over || next_table;
-        misses := 0;
-      ELSE
+      IF misses > 0 THEN
         PERFORM pg_sleep(patience_ms * 2 / 1000.0);
       END IF;
+      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table::regclass);
+      is_first := false;
+      misses := 0;
+    EXCEPTION
+      WHEN lock_not_available OR deadlock_detected THEN
+        misses := misses + 1;
+        IF misses = 5 THEN
+          passed_over := passed_over || next_table;
+          misses := 0;
+        END IF;
+      WHEN query_canceled OR disk_full THEN
+        IF is_first AND misses = 0 AND SQLSTATE = '57014' THEN
+          EXECUTE format(
+            'COMMENT ON TABLE %s IS %L',
+            next_table::regclass,
+            'A schema bootstrap could not log this table in time.'
+          );
+        END IF;
+        EXIT;
     END;
     COMMIT;
   END LOOP;
 END $$;`;
-const UNLOGGED_TABLES_SQL = `SELECT relation.relname AS name
+const UNLOGGED_TABLES_SQL = `SELECT relation.relname AS name,
+  obj_description(relation.oid, 'pg_class') IS NOT DISTINCT FROM 'A schema bootstrap could not log this table in time.'
+    AS is_given_up
 FROM pg_class AS relation
 WHERE relation.relnamespace = current_schema()::regnamespace
   AND relation.relkind = 'r'
@@ -152,8 +174,11 @@ export type SchemaBootstrapOptions = Readonly<{
   lockTimeoutRetryBaseDelayMs?: number;
   lockTimeoutRetryMaxDelayMs?: number;
   lockTimeoutRetryJitterMs?: number;
-  /** When to begin no further table that is still unlogged, as `Date.now()` tells it. Without it there is no end. */
-  logTablesUntil?: number;
+  /**
+   * When to begin with no further database's unlogged tables, and when to end the work on them, as `Date.now()` tells it.
+   * Without it there is no end. Null leaves the tables as they are.
+   */
+  logTables?: Readonly<{ beginUntil: number; endAt: number }> | null;
 }>;
 
 export type SchemaBootstrapLockAcquisition = Readonly<{
@@ -445,7 +470,13 @@ export async function bootstrapContextDatabase(
   options: SchemaBootstrapOptions = {},
 ): Promise<void> {
   await waitForDatabase(pool, module.contextName);
-  await applyContextSchema(pool, composeModuleSchemaSql(module), module.schemaMigrations ?? [], options);
+  const unlogged = await applyContextSchema(
+    pool,
+    composeModuleSchemaSql(module),
+    module.schemaMigrations ?? [],
+    options,
+  );
+  if (unlogged.length > 0) console.warn(unloggedTablesLine(module.contextName, unlogged));
 }
 
 export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): string {
@@ -486,12 +517,13 @@ export function composeSchemaSql(modules: readonly Pick<BcApiModule, "schemaSql"
   return schemaParts.join("\n\n");
 }
 
+/** Returns the tables it was asked to log and left unlogged. */
 export async function applyContextSchema(
   pool: PgTransactionalPool,
   schemaSql: string,
   moduleSchemaMigrations: readonly BcSchemaMigration[] = [],
   options: SchemaBootstrapOptions = {},
-): Promise<void> {
+): Promise<readonly UnloggedTable[]> {
   const startedAt = Date.now();
   const deadlineAt =
     startedAt +
@@ -507,8 +539,7 @@ export async function applyContextSchema(
   while (Date.now() < deadlineAt) {
     attempts += 1;
     try {
-      await applyContextSchemaOnce(pool, schemaSql, moduleSchemaMigrations, options);
-      return;
+      return await applyContextSchemaOnce(pool, schemaSql, moduleSchemaMigrations, options);
     } catch (error) {
       const retryCondition = classifyPostgresSchemaBootstrapRetryableError(error);
       if (!retryCondition) {
@@ -597,8 +628,9 @@ async function applyContextSchemaOnce(
   schemaSql: string,
   moduleSchemaMigrations: readonly BcSchemaMigration[],
   options: SchemaBootstrapOptions,
-): Promise<void> {
+): Promise<readonly UnloggedTable[]> {
   const client = await pool.connect();
+  let unlogged: readonly UnloggedTable[] = [];
   let operationError: unknown;
   let cleanupError: unknown;
   let lockAcquired = false;
@@ -620,7 +652,7 @@ async function applyContextSchemaOnce(
     for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
       await applySchemaMigration(client, migration);
     }
-    await logProjectionTables(client, options);
+    if (options.logTables !== null) unlogged = await logProjectionTables(client, options.logTables);
     await reportInvalidIndexes(client);
   } catch (error) {
     operationError = error;
@@ -648,6 +680,7 @@ async function applyContextSchemaOnce(
   if (cleanupError) {
     throw cleanupError;
   }
+  return unlogged;
 }
 
 function schemaBootstrapLockTimeoutSetting(options: SchemaBootstrapOptions): string {
@@ -905,17 +938,37 @@ async function reportLockHolders(client: PgPoolClient): Promise<void> {
   }
 }
 
-async function logProjectionTables(client: PgPoolClient, options: SchemaBootstrapOptions): Promise<void> {
-  const unlogged = async () =>
-    (await client.query<Readonly<{ name: string }>>(UNLOGGED_TABLES_SQL)).rows.map(({ name }) => name);
-  if ((await unlogged()).length === 0) return;
-  const forMs = Math.min((options.logTablesUntil ?? Infinity) - Date.now(), 86_400_000);
-  if (forMs > 0) await client.query(LOG_TABLES_SQL.replace("FOR_MS", String(Math.ceil(forMs))));
-  const left = await unlogged();
-  if (left.length > 0)
-    console.warn(
-      `Schema bootstrap left ${left.length} tables unlogged, and the next one goes on with them: ${left.join(", ")}.`,
-    );
+type UnloggedTable = Readonly<{ name: string; is_given_up: boolean }>;
+
+async function logProjectionTables(
+  client: PgPoolClient,
+  times: SchemaBootstrapOptions["logTables"],
+): Promise<readonly UnloggedTable[]> {
+  const unlogged = async () => (await client.query<UnloggedTable>(UNLOGGED_TABLES_SQL)).rows;
+  const before = await unlogged();
+  if (before.length === 0 || (times && Date.now() >= times.beginUntil)) return before;
+  const forMs = times ? Math.max(1, Math.ceil(times.endAt - Date.now())) : 0;
+  await client.query(`SET statement_timeout TO '${forMs}ms'`);
+  try {
+    await client.query(LOG_TABLES_SQL);
+  } catch (error) {
+    // The time can also be up between two tables.
+    if ((error as { code?: unknown }).code !== "57014") throw error;
+  }
+  await client.query("RESET statement_timeout");
+  return unlogged();
+}
+
+/** The deployment finds the line by its beginning, and the native bootstrap says the same. */
+function unloggedTablesLine(contextName: string, tables: readonly UnloggedTable[]): string {
+  const given = tables.filter((table) => table.is_given_up).map(({ name }) => name);
+  const others = tables.filter((table) => !table.is_given_up).map(({ name }) => name);
+  const first = others.slice(0, 5).join(", ") + (others.length > 5 ? ` and ${others.length - 5} more` : "");
+  return [
+    `[unlogged-tables] ${contextName}: ${tables.length} left, which a database crash empties.`,
+    ...(given.length > 0 ? [`Too slow to log in a release, and no later one tries again: ${given.join(", ")}.`] : []),
+    ...(others.length > 0 ? [`Left to the next release: ${first}.`] : []),
+  ].join(" ");
 }
 
 /** Only reports: rebuilding a large index here could outlast the bootstrap Job. */

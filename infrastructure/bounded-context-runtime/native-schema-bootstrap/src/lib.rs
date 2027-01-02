@@ -26,9 +26,17 @@ pub struct Limits {
     pub table_lock: Duration,
     /// For one database, over all tries, when others are in the way.
     pub retry_for: Duration,
-    /// From the start, until no further table that is still unlogged is begun. One that is begun just before may take
-    /// minutes.
-    pub log_tables_for: Duration,
+    /// For the tables that are still unlogged. None leaves them as they are.
+    pub log_tables: Option<LogTables>,
+}
+
+/// From the start of the bootstrap.
+#[derive(Clone, Copy, Debug)]
+pub struct LogTables {
+    /// No further database's tables are begun after this.
+    pub begin_within: Duration,
+    /// The work on them ends here, also in the middle of a table.
+    pub end_after: Duration,
 }
 
 impl Default for Limits {
@@ -39,7 +47,10 @@ impl Default for Limits {
             lock_answer: Duration::from_secs(15),
             table_lock: Duration::from_secs(5),
             retry_for: Duration::from_secs(300),
-            log_tables_for: Duration::from_secs(240),
+            log_tables: Some(LogTables {
+                begin_within: Duration::from_secs(180),
+                end_after: Duration::from_secs(540),
+            }),
         }
     }
 }
@@ -61,10 +72,13 @@ pub enum Note {
     LockHolder(String),
     /// An index that no query uses.
     InvalidIndex(String),
-    /// Tables that a crash still empties. The next bootstrap goes on with them.
+    /// Tables that a crash still empties.
     Unlogged {
         database: String,
-        tables: Vec<String>,
+        /// Too slow to log in a release. No bootstrap tries them again.
+        given_up: Vec<String>,
+        /// The next bootstrap goes on with them.
+        left: Vec<String>,
     },
     /// The database has its schema. `migrations` are those it did not have before.
     Done {
@@ -102,12 +116,34 @@ impl fmt::Display for Note {
                 f,
                 "Schema bootstrap found invalid index {name}. Queries do not use it. Rebuild it with REINDEX INDEX CONCURRENTLY, or drop it if its name ends in _ccnew or _ccold."
             ),
-            Self::Unlogged { database, tables } => write!(
-                f,
-                "Schema bootstrap left {} tables of {database} unlogged, and the next one goes on with them: {}.",
-                tables.len(),
-                tables.join(", ")
-            ),
+            Self::Unlogged {
+                database,
+                given_up,
+                left,
+            } => {
+                // The deployment finds the line by its beginning, and schema.ts says the same.
+                write!(
+                    f,
+                    "[unlogged-tables] {database}: {} left, which a database crash empties.",
+                    given_up.len() + left.len()
+                )?;
+                if !given_up.is_empty() {
+                    write!(
+                        f,
+                        " Too slow to log in a release, and no later one tries again: {}.",
+                        given_up.join(", ")
+                    )?;
+                }
+                if !left.is_empty() {
+                    let first = &left[..left.len().min(5)];
+                    write!(f, " Left to the next release: {}", first.join(", "))?;
+                    if left.len() > first.len() {
+                        write!(f, " and {} more", left.len() - first.len())?;
+                    }
+                    f.write_str(".")?;
+                }
+                Ok(())
+            }
             Self::Done {
                 database,
                 migrations,
@@ -314,7 +350,7 @@ pub async fn bootstrap_then<E>(
     note: impl Fn(Note),
     next: impl Future<Output = Result<(), E>>,
 ) -> Result<Result<(), E>, Failure> {
-    let log_until = Instant::now() + limits.log_tables_for;
+    let started = Instant::now();
     // Before anything is changed, so a missing address does not leave half of them done.
     let mut targets = Vec::new();
     for database in std::iter::once(&schema.control).chain(&schema.contexts) {
@@ -334,7 +370,7 @@ pub async fn bootstrap_then<E>(
             return Err(Failure::NeedsTypeScript(lacking));
         }
         for (database, url) in &targets {
-            apply::database(database, url, limits, log_until, &note).await?;
+            apply::database(database, url, limits, started, &note).await?;
         }
         Ok(next.await)
     };

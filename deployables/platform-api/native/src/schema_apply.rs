@@ -28,8 +28,8 @@ const LIMITS: Limits = Limits {
     lock_answer: Duration::from_secs(15),
     table_lock: Duration::from_secs(5),
     retry_for: Duration::from_secs(120),
-    // TypeScript does, right after this. A large table would be cut off here, and again in the next release.
-    log_tables_for: Duration::ZERO,
+    // TypeScript does, right after this.
+    log_tables: None,
 };
 
 /// Whether every database has the whole schema now. `arguments` are those after [`COMMAND`].

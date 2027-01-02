@@ -1653,6 +1653,16 @@ describe("platform Kubernetes deployment", () => {
       `${warning}the log of proof-chase-sets-platform-platform-bootstrap does not say that it ended well. ${made[0]}`,
     ]);
 
+    const unlogged = "[unlogged-tables] cards: 1 left, which a database crash empties. Left to the next release: a.";
+    const unloggedWarning = `::warning title=Unlogged tables::${unlogged.replace("[unlogged-tables] ", "")}`;
+    expect(await told({ stdout: [unlogged, ended].join("\n") })).toEqual([unlogged, ended, unloggedWarning]);
+    expect(await told({ stdout: [`${mark} off.`, unlogged, unseeded].join("\n") })).toEqual([
+      `${mark} off.`,
+      unlogged,
+      unseeded,
+      unloggedWarning,
+    ]);
+
     const looks = [done("before"), done("after")];
     for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
       const lines = [...looks, `[native-seed] ${differs}`];
