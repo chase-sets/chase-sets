@@ -79,8 +79,9 @@ only a write that has to wait may take some of those. A small answer therefore d
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
    the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB, and then for what it
-   needs beyond those. Who waits for the second part and has none of it, a read or a write, takes nothing before all it
-   waits for is free. So the room a large request still needs is not held by others that wait for it to end. What an append
+   needs beyond those. Each of these waits has the whole time of point 2, and the write keeps its connection and its locks meanwhile. Who waits for the second part and has none of it, a read or a write, takes nothing before all it
+   waits for is free. So the room a large request still needs is not held by others that wait and have none.
+   A body that counts for more than 24 MiB can be kept out by writes that grow until its time ends, and so can those behind it. What an append
    itself is told is not counted, so nobody waits for room with the lock of the event store unless the
    handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
    of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock

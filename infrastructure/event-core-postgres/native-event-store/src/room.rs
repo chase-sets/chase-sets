@@ -701,8 +701,9 @@ impl Share {
     }
 
     /// A write that holds little waits for its share of the small part, or like all others until it has
-    /// as much of the large one as a read may hold. What it needs beyond that it waits for as well. Only
-    /// then may what is left be held by another that waits for it: both end with the time.
+    /// as much of the large one as a read may hold. What it needs beyond that it waits for as well, each
+    /// time anew. Only then may what is left be held by another that waits for it: the one that began to wait
+    /// first ends with its time, and the other goes on.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
