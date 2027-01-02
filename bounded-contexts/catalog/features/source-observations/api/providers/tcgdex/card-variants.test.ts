@@ -294,7 +294,7 @@ describe("the variants of a TCGdex card", () => {
     });
   });
 
-  it("keeps the two Red Cheeks prints separate without assigning either their shared product", () => {
+  it("splits Red Cheeks by TCGplayer printing and keeps the existing Cardmarket product", () => {
     // TCGdex base1-58.
     const redCheeks = { subtype: "shadowless-red-cheek" };
     const pikachu = {
@@ -304,8 +304,8 @@ describe("the variants of a TCGdex card", () => {
         version("normal", 42402, { subtype: "unlimited" }),
         version("normal", 107055, { subtype: "shadowless", ...firstEdition }),
         version("normal", 107055, { subtype: "shadowless" }),
-        version("normal", 147229, redCheeks),
-        version("normal", 147229, { ...redCheeks, ...firstEdition }),
+        version("normal", 147229, redCheeks, 660170),
+        version("normal", 147229, { ...redCheeks, ...firstEdition }, 660170),
         version("normal", 362859, { size: "jumbo" }),
         version("normal", 275586, { subtype: "unlimited", stamp: ["poketour-99"] }),
       ],
@@ -314,9 +314,9 @@ describe("the variants of a TCGdex card", () => {
     expect(read(card)).toEqual([
       ["Unlimited*", "tcgplayer product:42402"],
       ["Shadowless", "tcgplayer product:107055"],
-      ["Shadowless - Red Cheeks"],
+      ["Shadowless - Red Cheeks", "tcgplayer product:147229", "cardmarket product:660170"],
       ["1st Edition", "tcgplayer product:107055:1st-edition"],
-      ["Error - Red Cheeks (1st Edition)"],
+      ["Error - Red Cheeks (1st Edition)", "tcgplayer product:147229:1st-edition"],
     ]);
     expect(tcgdexCardVariants(profile, card).map(({ key }) => key)).toEqual([
       "standard",
@@ -330,18 +330,34 @@ describe("the variants of a TCGdex card", () => {
   it("keeps Jungle No Symbol out of the ordinary and first-edition products, including their shared keys", () => {
     const holo = version("holo", 45129, {}, 273800);
     const missing = { subtype: "missing-expansion-symbol" };
-    const jungle = (error: typeof holo) =>
+    const jungle = (error: typeof holo, localId = "3") =>
       correctTcgdexCard(
         {
-          localId: "3",
+          localId,
           variants: { holo: true, firstEdition: true },
           variants_detailed: [holo, error, { ...holo, ...firstEdition }],
         },
         "base2",
         "en",
       );
-    const shared = jungle(version("holo", 45129, missing, 273800));
-    expect(read(shared)).toEqual([["Unlimited Foil*"], ["1st Edition"], ["Error - No Symbol"]]);
+    const misprint = version("holo", 45129, missing, 273800);
+    const ordinary = [
+      ["Unlimited Foil*", "tcgplayer product:45129"],
+      ["1st Edition", "tcgplayer product:45129:1st-edition"],
+    ];
+    for (let number = 1; number <= 16; number++) {
+      expect(read(jungle(misprint, String(number)))).toEqual([...ordinary, ["Error - No Symbol"]]);
+    }
+    expect(read(jungle(misprint, "17"))).toEqual(ordinary);
+    expect(
+      read(
+        correctTcgdexCard(
+          { localId: "3", variants: { holo: true }, variants_detailed: [holo, misprint] },
+          "base2",
+          "en",
+        ),
+      ),
+    ).toEqual([["Standard Set Foil*", "tcgplayer product:45129", "cardmarket product:273800"], ["Error - No Symbol"]]);
     const own = jungle(version("holo", 9, missing, 10));
     expect(read(own)).toEqual([
       ["Unlimited Foil*", "tcgplayer product:45129"],
@@ -370,7 +386,11 @@ describe("the variants of a TCGdex card", () => {
           "en",
         ),
       );
-    expect(printed("5")).toEqual([["Unlimited Foil*"], ["1st Edition"], ["Error - No Holo"]]);
+    expect(printed("5")).toEqual([
+      ["Unlimited Foil*", "tcgplayer product:84584"],
+      ["1st Edition", "tcgplayer product:84584:1st-edition"],
+      ["Error - No Holo"],
+    ]);
     expect(printed("22")).toHaveLength(2);
   });
 

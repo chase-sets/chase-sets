@@ -172,7 +172,7 @@ English cards were also printed for events, shops, decks and blister packs, with
 
 Discovery counts them as `Special Prints` beside a release's editions and not as part of its checklist.
 
-[Confirmed English error cards](pokemon-error-cards.md) also have their own Items. The set, number, subtype, finish and stamp must agree with the listed print. Discovery groups them as `Error Cards`, outside the ordinary editions. An error need not have a marketplace product. If it shares one with another print, neither gets that reference, even for a SKU naming an edition.
+[Confirmed English error cards](pokemon-error-cards.md) also have their own Items. The set, number, subtype, finish and stamp must agree with the listed print. Discovery groups them as `Error Cards`, outside the ordinary editions. An error need not have a marketplace product. If it shares one with an ordinary print, only the ordinary prints keep their existing references. TCGplayer product 147229 covers just the two Red Cheeks prints: Shadowless keeps the plain key and the stamped print gets `:1st-edition`. Cardmarket has no such split, so only Shadowless keeps 660170.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

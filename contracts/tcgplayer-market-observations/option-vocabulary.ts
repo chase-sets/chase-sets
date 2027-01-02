@@ -86,7 +86,7 @@ export const catalogCardVariantPrintings = [
   { label: "Error - Red Cheeks (1st Edition)", printingKeys: ["first-edition"] },
   { label: "Error - No Symbol", printingKeys: ["holofoil", "unlimited-holofoil"] },
   { label: "Error - Holo Cutout", printingKeys: ["holofoil", "unlimited-holofoil"] },
-  { label: "Error - No Holo", printingKeys: ["normal", "unlimited"] },
+  { label: "Error - No Holo", printingKeys: ["normal", "unlimited", "holofoil", "unlimited-holofoil"] },
   { label: "1999-2000 Print", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "1st Edition", printingKeys: ["first-edition", "first-edition-holofoil"] },
   { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },

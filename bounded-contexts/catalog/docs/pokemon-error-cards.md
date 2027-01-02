@@ -4,9 +4,9 @@ The [TCGdex snapshot][dex] supplies the version and stamp. **Confirmed** means a
 
 | Set and card | Our name or candidate | Independent wording | Decision |
 | --- | --- | --- | --- |
-| [Jungle][jungle] 1 to 16 | No Symbol | [CGC: No Symbol, No Set Symbol][cgc-jungle] | confirmed |
+| [Jungle][jungle] 1 to 16 | No Symbol | [CGC: No Symbol, No Set Symbol][cgc-jungle] mentions 1st Edition packs but gives no card numbers. The range 1 to 16 comes from TCGdex. | confirmed |
 | [Base Set][base] Pikachu 58 | Red Cheeks (1st Edition); existing `Shadowless - Red Cheeks` | [CGC: Red Cheeks, both editions][cgc-pika] | confirmed |
-| [Fossil][fossil] Zapdos 15, Unlimited | Holo Cutout | [CGC: incorrect holo cutout][cgc-errors]. All 1st Editions have it, so no extra Item there. | confirmed |
+| [Fossil][fossil] Zapdos 15, Unlimited | Holo Cutout | [CGC: incorrect holo cutout][cgc-errors]. About half of Unlimited copies may have this common variation. Ordinary copies stay on the ordinary Item. All 1st Editions have it, so no extra Item there. | confirmed |
 | [Team Rocket][rocket] Dark Dragonite 5 | No Holo | [Pokellector: Non-Holo Misprint][dragonite]. Not the regular non-holo 22. | confirmed |
 | [Team Rocket][rocket] Dark Dragonite 5, stamped | No Holo (1st Edition) | [Pokellector][dragonite] lists First Edition and the misprint separately, not the combination. | one source only |
 | [Team Rocket][rocket] Charmander 50 | D Ink Dot | [Pokellector][charmander] lists only the usual First Edition. | one source only |

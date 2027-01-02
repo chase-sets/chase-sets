@@ -274,17 +274,36 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
 }
 
 #[test]
-fn errors_never_share_a_product_even_through_a_first_edition_sku() {
-    let jungle = json!({"localId": "3", "variants": {"holo": true, "firstEdition": true}, "variants_detailed": [
+fn an_error_never_displaces_the_ordinary_products() {
+    let mut jungle = json!({"localId": "3", "variants": {"holo": true, "firstEdition": true}, "variants_detailed": [
         {"type": "holo", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
         {"type": "holo", "subtype": "missing-expansion-symbol", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
         {"type": "holo", "stamp": ["1st-edition"], "thirdParty": {"tcgplayer": 1, "cardmarket": 2}}
     ]});
-    assert_eq!(
-        read("base2", &jungle),
-        ["Unlimited Foil*", "1st Edition", "Error - No Symbol"]
-    );
+    let ordinary = [
+        "Unlimited Foil* tcgplayer product:1",
+        "1st Edition tcgplayer product:1:1st-edition",
+    ];
+    for number in 1..=16 {
+        jungle["localId"] = json!(number.to_string());
+        assert_eq!(
+            read("base2", &jungle),
+            [ordinary[0], ordinary[1], "Error - No Symbol"]
+        );
+    }
     assert_eq!(read_in("base2", "fr", &jungle).len(), 2);
+    jungle["localId"] = json!("17");
+    assert_eq!(read("base2", &jungle), ordinary);
+    let dragonite = json!({"localId": "5", "variants": {"holo": true, "firstEdition": true}, "variants_detailed": [
+        {"type": "holo", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
+        {"type": "holo", "stamp": ["1st-edition"], "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
+        {"type": "holo", "subtype": "no-holo-error", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
+        {"type": "holo", "stamp": ["1st-edition"], "subtype": "no-holo-error", "thirdParty": {"tcgplayer": 1}}
+    ]});
+    assert_eq!(
+        read("base5", &dragonite),
+        [ordinary[0], ordinary[1], "Error - No Holo"]
+    );
     let zapdos = json!({"localId": "15", "variants": {"holo": true}, "variants_detailed": [
         {"type": "holo", "thirdParty": {"tcgplayer": 3}},
         {"type": "holo", "subtype": "evolution-box-error"}
@@ -294,6 +313,27 @@ fn errors_never_share_a_product_even_through_a_first_edition_sku() {
         [
             "Standard Set Foil* tcgplayer product:3",
             "Error - Holo Cutout"
+        ]
+    );
+}
+
+#[test]
+fn red_cheeks_keeps_its_cardmarket_product_and_splits_only_the_tcgplayer_key() {
+    let pikachu = json!({"localId": "58", "variants": {"normal": true, "firstEdition": true}, "variants_detailed": [
+        {"type": "normal", "subtype": "unlimited", "thirdParty": {"tcgplayer": 42402}},
+        {"type": "normal", "subtype": "shadowless", "thirdParty": {"tcgplayer": 107055}},
+        {"type": "normal", "subtype": "shadowless", "stamp": ["1st-edition"], "thirdParty": {"tcgplayer": 107055}},
+        {"type": "normal", "subtype": "shadowless-red-cheek", "thirdParty": {"tcgplayer": 147229, "cardmarket": 660170}},
+        {"type": "normal", "subtype": "shadowless-red-cheek", "stamp": ["1st-edition"], "thirdParty": {"tcgplayer": 147229, "cardmarket": 660170}}
+    ]});
+    assert_eq!(
+        read("base1", &pikachu),
+        [
+            "Unlimited* tcgplayer product:42402",
+            "Shadowless tcgplayer product:107055",
+            "Shadowless - Red Cheeks tcgplayer product:147229 cardmarket product:660170",
+            "1st Edition tcgplayer product:107055:1st-edition",
+            "Error - Red Cheeks (1st Edition) tcgplayer product:147229:1st-edition",
         ]
     );
 }

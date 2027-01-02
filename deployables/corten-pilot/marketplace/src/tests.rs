@@ -3687,6 +3687,14 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         }))
         .into_response();
     }
+    if slug == "errors" {
+        let errors = json!({ "key": "error-cards", "name": "Error Cards", "item_count": 1, "field_id": "fld_variant", "field_values": ["error"] });
+        return Json(json!({
+            "editions": [errors], "edition": edition.map(|_| &errors), "reference_record_id": "ref_errors", "type_key": "expansion",
+            "key": slug, "slug": slug, "name": "Errors", "item_count": if edition.is_some() { 1 } else { 65 }, "items": [], "updated_at": "2026-10-24T03:54:25.877Z",
+        }))
+        .into_response();
+    }
     if slug == "blisters" {
         let special = json!({ "key": "special-prints", "name": "Special Prints", "item_count": 2, "field_id": "fld_variant", "field_values": ["cosmos"] });
         let own = edition.map(|_| special.clone());
@@ -12001,6 +12009,12 @@ async fn a_set_counts_its_special_prints_by_themselves() {
     assert!(html.contains(own) && html.contains(r#"<a href="/sets/blisters">Whole set</a>"#), "{html}");
 
     // Beside editions they come last there and not among the sections, and a count never falls below zero.
+    let (_, _, html) = pilot.send(get("/sets/errors", None)).await;
+    assert!(html.contains("Cataloged items: 64") && !html.contains("All editions"), "{html}");
+    assert!(html.contains(r#"<a href="/sets/errors/error-cards">Error Cards (1)</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/sets/errors/error-cards", None)).await;
+    assert!(html.contains("Cataloged items: 1") && !html.contains("All editions"), "{html}");
+
     let (_, _, html) = pilot.send(get("/sets/blisters-mixed", None)).await;
     assert!(html.contains("Cataloged items: 0") && html.contains("Special prints: 8"), "{html}");
     assert_eq!(html.matches("/sets/blisters-mixed/special-prints").count(), 1, "{html}");

@@ -10,9 +10,10 @@ use std::collections::{HashMap, HashSet};
 pub type Reference = (String, String);
 
 /// How TCGplayer sells a variant that has no product of its own.
-const SHARED: [(&str, &str); 3] = [
+const SHARED: [(&str, &str); 4] = [
     ("holofoil", "foil"),
     ("1st-edition", "1st-edition"),
+    ("error-red-cheeks-1st-edition", "1st-edition"),
     ("reverse-holo", "reverse-holofoil"),
 ];
 const PRODUCT: &str = "product:";
@@ -37,7 +38,9 @@ pub fn by_variant(
     let names_of = Rules::of(profile);
     let versions = names_of.versions(card);
     let special_holo = names_of.only_holo(card).map(|_| names_of.key("holo"));
-    let mut error_products = HashSet::new();
+    let is_error = |key: &str| key.starts_with("error-") || key == "shadowless-red-cheeks";
+    let mut ordinary_products = HashSet::new();
+    let mut red_cheeks = Vec::new();
     let mut found: Vec<Vec<Reference>> = Vec::new();
     for variant in printed {
         let names = names(profile, variant);
@@ -72,25 +75,27 @@ pub fn by_variant(
                 references.push(((*provider).to_owned(), key));
             }
         }
-        if variant.key.starts_with("error-") || variant.key == "shadowless-red-cheeks" {
-            for (provider, key) in &references {
-                if provider == "tcgplayer" {
-                    error_products.insert(key.clone());
-                }
-            }
+        if !is_error(&variant.key) {
+            ordinary_products.extend(references.iter().cloned());
+        } else if variant.key == "shadowless-red-cheeks" {
+            red_cheeks.clone_from(&references);
         }
         found.push(references);
     }
 
-    // An error and its corrected copy can have the same SKU printing. Do not distinguish a shared
-    // product by printing before dropping duplicates if an error also has that product.
+    // An error never displaces an ordinary print. Only TCGplayer splits Red Cheeks by edition.
     let mut taken = HashSet::new();
     for (variant, references) in printed.iter().zip(&mut found) {
+        if is_error(&variant.key) {
+            references.retain(|reference| {
+                !ordinary_products.contains(reference)
+                    && (variant.key != "error-red-cheeks-1st-edition"
+                        || reference.0 == "tcgplayer"
+                        || !red_cheeks.contains(reference))
+            });
+        }
         for (provider, key) in references {
-            if provider == "tcgplayer"
-                && !error_products.contains(key)
-                && !taken.insert(key.clone())
-            {
+            if provider == "tcgplayer" && !taken.insert(key.clone()) {
                 let printing = SHARED.iter().find(|(of, _)| *of == variant.key);
                 if let Some((_, printing)) = printing {
                     let product = key.get(PRODUCT.len()..).unwrap_or_default();
