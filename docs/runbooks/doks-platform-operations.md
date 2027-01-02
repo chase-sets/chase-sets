@@ -759,7 +759,7 @@ For an image from `794c7bb787` or later and before `ccd9662f73`:
      );
    ```
 
-Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging an item can lack them in its events too. The worker job `catalog.product-measure-sweep` resolves those of the active items when it next goes through their blueprint.
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging an item can lack them in its events too. The worker job `catalog.product-measure-sweep` goes through the active items of each Blueprint once, and again only when its rules, Options or profiles change or an item failed. If an item still has no measures after that, look at the job's errors.
 
 ### Rehearsed Evidence (#4054)
 
