@@ -142,8 +142,8 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
          SELECT jsonb_build_object(
            'capturedAt', floor(extract(epoch FROM captured_at) * 1000)::bigint,
            'complete', listings_coverage = 'complete',
-           'variant', listings_printing,
-           'language', listings_language,
+           'variant', NULLIF(listings_printing, ''),
+           'language', NULLIF(listings_language, ''),
            'asks', COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
                'condition', provider_condition,
@@ -163,6 +163,7 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
            AND currency_code = scopes.currency
            AND listings_status = 'observed'
            AND listings_coverage NOT IN ('inconsistent','unknown')
+           AND listings_printing IS NOT NULL AND listings_language IS NOT NULL
            AND captured_at <= $5::text::timestamptz
          ORDER BY captured_at DESC, request_id DESC, provider_product_id DESC
          LIMIT 1

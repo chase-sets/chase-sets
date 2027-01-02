@@ -562,8 +562,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market evidence",
             include_str!("../../../../price-signals/read-model/seller-market-evidence-queries.ts"),
-            11890,
-            0x68bf_9a38_e259_f581,
+            12047,
+            0x0458_630f_6545_22bf,
         ),
         (
             "answer coverage",
