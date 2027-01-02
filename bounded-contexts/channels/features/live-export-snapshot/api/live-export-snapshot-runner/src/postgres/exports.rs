@@ -19,9 +19,12 @@ use chase_sets_projection_runner::postgres::{
     append::now,
     steps::{Fault, Steps},
 };
-use serde_json::Value;
+use serde_json::value::RawValue;
 use std::{cell::RefCell, collections::HashSet, time::Duration};
-use tokio_postgres::types::ToSql;
+use tokio_postgres::{
+    Row,
+    types::{Json, ToSql},
+};
 
 /// The inbound kind of an export.
 const EXPORT: &str = "export";
@@ -140,9 +143,8 @@ async fn note_newest(
         })
         .await?;
     // An expired or refused export lists nothing; the next one lists every SKU again.
-    let snapshot = payload
-        .as_ref()
-        .and_then(|payload| Snapshot::read(payload, limits));
+    let text = payload.as_ref().map(text).transpose()?;
+    let snapshot = text.and_then(|text| Snapshot::read(text, limits));
     let listed = snapshot.map_or_else(Vec::new, |snapshot| snapshot.listed());
     drop(payload);
     let Newest {
@@ -372,7 +374,7 @@ impl<'a> Claim<'a> {
         // It comes to one that it can store, however many it cannot read.
         let mut storing = WORKING;
         // Only one is held at a time, because an export can be large.
-        let mut held: Option<(&Place, Value)> = None;
+        let mut held: Option<(&Place, Row)> = None;
         for export in &sweep.exports {
             let id = snapshot::id(&export.id);
             if sweep.kept.contains(&id) {
@@ -386,7 +388,7 @@ impl<'a> Claim<'a> {
             let Some(payload) = load(steps, export).await? else {
                 continue;
             };
-            let Some(snapshot) = Snapshot::read(&payload, sweep.limits) else {
+            let Some(snapshot) = Snapshot::read(text(&payload)?, sweep.limits) else {
                 continue;
             };
             let new = self
@@ -404,14 +406,12 @@ impl<'a> Claim<'a> {
                 // Checking a large one takes longest, so a later pass begins with that.
                 return Ok(kept);
             }
-            let payload = match held.take_if(|(held, _)| *held == export) {
+            let payload = match held.take().filter(|(held, _)| *held == export) {
                 Some((_, payload)) => Some(payload),
                 None => load(steps, export).await?,
             };
-            let Some(snapshot) = payload
-                .as_ref()
-                .and_then(|payload| Snapshot::read(payload, sweep.limits))
-            else {
+            let text = payload.as_ref().map(text).transpose()?;
+            let Some(snapshot) = text.and_then(|text| Snapshot::read(text, sweep.limits)) else {
                 continue;
             };
             let export = Export {
@@ -419,9 +419,10 @@ impl<'a> Claim<'a> {
                 connection: self.connection,
                 snapshot: &snapshot::id(&export.id),
                 sequence: export.sequence,
-                captured_at: snapshot.captured_at,
-                content: snapshot.file,
-                rows: &snapshot.listings(),
+                captured_at: &snapshot.captured_at,
+                content: &snapshot.file,
+                count: snapshot.count(),
+                row: &|at| snapshot.listing(at),
             };
             match check(steps, &export, TELLING).await? {
                 // A later pass goes on with the same export, unless a newer one came.
@@ -464,7 +465,7 @@ impl<'a> Claim<'a> {
         }
         let generation = rows(handler, GENERATION, &[&self.connection, &LIVE]).await?;
         let generation: i64 = get(generation.first().ok_or(Error::State)?, 0)?;
-        let count = i32::try_from(snapshot.rows.len()).map_err(|_| Error::State)?;
+        let count = i32::try_from(snapshot.count()).map_err(|_| Error::State)?;
         let ingested = now()?;
         let source = "connector-captured";
         let values: [&(dyn ToSql + Sync); 8] = [
@@ -478,10 +479,12 @@ impl<'a> Claim<'a> {
             &source,
         ];
         execute(handler, SNAPSHOT, &values).await?;
-        let listed = snapshot.stored();
-        let mut values = values;
-        values[4] = &listed;
-        execute(handler, ROWS, &values).await?;
+        for page in snapshot.stored() {
+            let page = page.ok_or(Error::State)?;
+            let mut values = values;
+            values[4] = &page;
+            execute(handler, ROWS, &values).await?;
+        }
         // Disconnecting takes this lock too. An end since then undoes the insert, so
         // nothing stays behind the deletion that follows an account's closure.
         rows(handler, STREAM, &[&stream]).await?;
@@ -498,7 +501,7 @@ async fn ended(handler: &Handler<'_>, stream: &str) -> Result<bool, Error> {
 }
 
 /// What an export holds, or none once it expired.
-async fn load(steps: &mut Steps<'_>, export: &Place) -> Result<Option<Value>, Error> {
+async fn load(steps: &mut Steps<'_>, export: &Place) -> Result<Option<Row>, Error> {
     steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
             payload(handler, &export.id).await
@@ -506,7 +509,12 @@ async fn load(steps: &mut Steps<'_>, export: &Place) -> Result<Option<Value>, Er
         .await
 }
 
-async fn payload(handler: &Handler<'_>, event: &str) -> Result<Option<Value>, Error> {
-    let found = rows(handler, PAYLOAD, &[&event]).await?;
-    found.first().map(|row| get(row, 0)).transpose()
+/// It stays as the database sent it, because an export can be large.
+async fn payload(handler: &Handler<'_>, event: &str) -> Result<Option<Row>, Error> {
+    Ok(rows(handler, PAYLOAD, &[&event]).await?.pop())
+}
+
+fn text(payload: &Row) -> Result<&str, Error> {
+    let Json(payload): Json<&RawValue> = get(payload, 0)?;
+    Ok(payload.get())
 }

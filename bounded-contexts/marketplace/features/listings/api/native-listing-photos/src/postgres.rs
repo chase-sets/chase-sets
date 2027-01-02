@@ -154,11 +154,12 @@ pub async fn add(
     let recorded = loop {
         let recorded = steps
             .on_settling(MARKETPLACE, MARKETPLACE, async |handler| {
-                // Read again: the draft may have changed while the photo was made.
+                // Read again: the draft may have changed while the photo was made, and a try before may have
+                // recorded it and only lost the answer.
                 let Some(draft) = draft(handler, listing, account).await? else {
                     return Ok(Outcome::Closed);
                 };
-                if let Some(settled) = draft.judge(&hash, &limits) {
+                if let Some(settled) = draft.judge_again(&id, &hash, &limits) {
                     return Ok(settled);
                 }
                 let added = Decided {
@@ -179,8 +180,6 @@ pub async fn add(
     };
     // After an error the pictures stay, because the draft may have recorded them all the same.
     match recorded? {
-        // The try before recorded it, and only its answer was lost.
-        Outcome::Known(known) if known == id => Ok(Outcome::Added(id)),
         Outcome::Added(id) => Ok(Outcome::Added(id)),
         settled => {
             studio.remove(&keys).await;

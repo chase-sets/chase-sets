@@ -5,6 +5,7 @@ import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { photosOf, stockOf } from "./ebay-listed-slabs";
 import { matchesOf, review } from "./ebay-listing-matches";
+import { missingCards } from "./ebay-missing-cards";
 import { newListingsOf, wants } from "./ebay-new-listings";
 import { listingOf } from "./ebay-new-listings-seed";
 import { sellerTokens } from "./ebay-grants";
@@ -33,6 +34,8 @@ export async function callers({ compare, fixture, at }: Bench) {
   const stock = ["channels.manage", "inventory.manage", "listings.manage"] as const;
   const routes: readonly (readonly [method: string, path: string, needs: readonly Needs[], status: number])[] = [
     ["GET", "/ebay/consent", ["channels.view"], 200],
+    ["GET", missingCards, listing, 200],
+    ["POST", missingCards, ["channels.manage", "listings.manage"], 409],
     ["GET", shown("open"), ["channels.view"], 200],
     ["GET", labelsOf("open"), ["channels.view", "channels.manage"], 200],
     ["POST", "/ebay/declined", ["channels.manage"], 409],
@@ -418,13 +421,14 @@ export async function readAfter(bench: Bench) {
     return { ...ask, path: to, headers: { ...headers, ...ask.headers } };
   };
   const listed = [stockOf("slabs"), photosOf("pictured"), matchesOf("matched"), setupOf("open")];
-  const reads = ["/ebay/consent", shown("open"), labelsOf("open"), newListingsOf("shop"), ...listed];
+  const reads = ["/ebay/consent", missingCards, shown("open"), labelsOf("open"), newListingsOf("shop"), ...listed];
   for (const path of reads) await compare.same(`${path} of what was just stored`, 503, after(path));
   await compare.same("an answer after it", 200, after(checked("open"), answer("nobody-knows", "handled")));
   await compare.same("a command after it", 409, after(labelsOf("open"), confirms([])));
   await compare.same("a wish after it", 409, after(newListingsOf("shop"), wants([])));
   await compare.same("a choice after it", 409, after(matchesOf("matched"), review([1])));
   await compare.same("a setup after it", 409, after(setupOf("open"), post(choiceOf(7))));
+  await compare.same("a word about a card after it", 409, after(missingCards, post({})));
   await compare.same("a sign-in after it", 409, after("/ebay/start", post({})));
   await compare.same("one who comes back after it", 409, after("/ebay/callback", post({})));
   await fresh.applied(bench, "channels", "channels", position, [
@@ -462,13 +466,18 @@ export async function settings({ compare, at, hear }: Bench) {
       at(setupOf("open"), "owner"),
       at(setupOf("open"), "owner", post(choiceOf(7))),
       at(setupOf("open"), "owner", post({})),
+      at(missingCards, "owner"),
+      at(missingCards, "owner", post({})),
     ];
     for (const [n, ask] of all.entries())
       await compare.same(`${name}: ${ask.method ?? "GET"} ${ask.path} ${n}`, statuses[n]!, ask);
   };
-  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409];
+  const noApplication = [404, 404, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 200, 409];
   await hear({ ...ebaySettings, EBAY_LISTING_LABELS_ENABLED: "false" });
-  await asks("without labels", [200, 400, 409, 409, 200, 200, 200, 409, 409, 200, 409, 200, 409, 200, 409, 409]);
+  await asks(
+    "without labels",
+    [200, 400, 409, 409, 200, 200, 200, 409, 409, 200, 409, 200, 409, 200, 409, 409, 200, 409],
+  );
   await hear(without("EBAY_OAUTH_RUNAME"));
   await asks("without a name to come back to", noApplication);
   await hear(
@@ -481,7 +490,10 @@ export async function settings({ compare, at, hear }: Bench) {
   );
   await asks("without an application", noApplication);
   await hear(without("CHANNELS_CREDENTIAL_KEYRING_JSON"));
-  await asks("without keys", [200, 400, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409]);
+  await asks(
+    "without keys",
+    [200, 400, 409, 409, 200, 200, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 200, 409],
+  );
   await hear();
 }
 

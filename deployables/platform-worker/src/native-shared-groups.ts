@@ -30,6 +30,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
  * A group whose handlers ask Stripe declares `asksStripe`; its host is given the
  * worker's account, and without one the group stays on TypeScript.
+ * A group its context declares `nativeHost` is `standalone`: no TypeScript runner can take
+ * it, so every worker must list it, and it stands still where the host refuses it at boot.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -1390,6 +1392,28 @@ export type NativeSharedGroup = (typeof NATIVE_SHARED_GROUPS)[NativeSharedGroupN
 
 export function isNativeSharedGroupName(name: string): name is NativeSharedGroupName {
   return Object.hasOwn(NATIVE_SHARED_GROUPS, name);
+}
+
+type Registered = Readonly<Record<string, object>>;
+
+/** The registered groups that only the native host can run. */
+export function standaloneGroups(registered: Registered = NATIVE_SHARED_GROUPS): readonly string[] {
+  return Object.keys(registered).filter((name) => "standalone" in registered[name]!);
+}
+
+/**
+ * The list, refused where it leaves out a group nothing else would run. A landing worker, which
+ * needs no host, runs no such group.
+ */
+export function requireStandaloneGroups<T extends string>(
+  listed: readonly T[],
+  needsHost: boolean,
+  registered: Registered = NATIVE_SHARED_GROUPS,
+): readonly T[] {
+  const missing = standaloneGroups(registered).filter((name) => needsHost && !listed.some((other) => other === name));
+  if (missing.length > 0)
+    throw new Error(`WORKER_NATIVE_PROJECTION_GROUPS must list ${missing.join(", ")}: only the native host runs them.`);
+  return listed;
 }
 
 /** The contexts a registered group reads, in the host's binding order. */

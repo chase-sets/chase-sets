@@ -141,12 +141,6 @@ function createServices(overrides: Partial<CatalogAuthoringBulkJobServices> = {}
         current: async () => {
           throw new Error("operatorSession not expected");
         },
-        part: async () => {
-          throw new Error("operatorSession not expected");
-        },
-        complete: async () => {
-          throw new Error("operatorSession not expected");
-        },
       },
       authorizeObservationGrant: async () => {
         throw new Error("operatorSession not expected");

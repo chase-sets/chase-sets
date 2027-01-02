@@ -14,6 +14,7 @@ import {
 } from "../domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../read-model/projection";
 import {
+  countScopeItemsWithProviderReference,
   getProviderScopeMapping,
   listAcceptedProviderScopeMappingsByProviderUnit,
   listAcceptedProviderScopeMappingsByScopeRecord,
@@ -54,6 +55,7 @@ export type ProviderScopeMappingServices = Readonly<{
   }) => Promise<UnmappedScopeInboxReadModel>;
   /** The per-provider coverage ladder for one canonical scope record; null if the scope record does not exist. */
   getScopeCoverageMatrix: (scopeRecordId: string) => Promise<ScopeCoverageMatrix | null>;
+  countItemsWithProductId: (scopeRecordId: string, providerKey: string) => Promise<number>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -100,6 +102,8 @@ export function createProviderScopeMappingRuntime(
           syncStatuses.get(row.provider_key) ?? { totalObservations: 0, promotedObservations: 0 },
       });
     },
+    countItemsWithProductId: (scopeRecordId, providerKey) =>
+      countScopeItemsWithProviderReference(deps.db, scopeRecordId, providerKey),
     projectors: [
       {
         projectionName: "catalog-provider-scope-mapping-projection",

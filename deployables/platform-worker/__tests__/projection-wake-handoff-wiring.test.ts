@@ -16,7 +16,10 @@ import type { ProjectionWakeIntentEnqueuedEvent } from "@chase-sets/platform-run
 
 const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 
-function createWiring(text: string, loop?: WorkerRunnerLoop, disabled = false, maxAttempts = 3) {
+/** Why a group has no wakes: it is configured so, or only the native host runs it and does not serve it now. */
+type Unwoken = "disabled" | "standing";
+
+function createWiring(text: string, loop?: WorkerRunnerLoop, unwoken?: Unwoken, maxAttempts = 3) {
   const source = ts.createSourceFile("main.ts", text, ts.ScriptTarget.ES2022, true);
   const declarations = new Map<string, ts.VariableDeclaration>();
   let observerFactory: ts.FunctionDeclaration | undefined;
@@ -49,6 +52,7 @@ function createWiring(text: string, loop?: WorkerRunnerLoop, disabled = false, m
         "projectionWakeKey",
         "requestProjectionWakeLeaseHandoff",
         "completeProjectionWakeLeaseHandoff",
+        "standingProjectionKeys",
         "projectionWakeDisabledProjectionKeys",
         "projectionWakeSchedulerProjectionGroups",
         "enabledProjectionWakeRunnerNames",
@@ -76,12 +80,13 @@ function createWiring(text: string, loop?: WorkerRunnerLoop, disabled = false, m
     projectionRunnerLoop: loop ?? runner,
     projectionWakeRunnerLoop: null,
     config: {
-      projectionWakeDisabledProjections: disabled ? [`auth:${completed.projectionName}`] : [],
+      projectionWakeDisabledProjections: unwoken === "disabled" ? [`auth:${completed.projectionName}`] : [],
       projectionWakeScheduler: { enabled: true, hotLaneRunnerCount: 1, maxAttempts, pushDispatchEnabled: false },
     },
     runtime: {
       projectionGroups: [completed, { targetContextName: "auth", projectionName: enabledSibling }],
     },
+    standingProjectionGroups: unwoken === "standing" ? [completed] : [],
     recordProjectionWakeIntentEnqueueOutcome: vi.fn(),
     recordProjectionWakeIntentOutcome: recordOutcome,
     logger,
@@ -122,12 +127,12 @@ async function duringProductivePass(
   {
     yields,
     finish,
-    disabled,
+    unwoken,
     maxAttempts,
   }: {
     yields: boolean;
     finish?: (wiring: ReturnType<typeof createWiring>) => void;
-    disabled?: boolean;
+    unwoken?: Unwoken;
     maxAttempts?: number;
   },
 ) {
@@ -179,7 +184,7 @@ async function duringProductivePass(
     pollIntervalMs: 1_000,
   });
   try {
-    const wiring = createWiring(mainSource, loop, disabled, maxAttempts);
+    const wiring = createWiring(mainSource, loop, unwoken, maxAttempts);
     loop.start();
     await vi.advanceTimersByTimeAsync(1);
     expect(runs).toBe(1);
@@ -260,9 +265,12 @@ describe("projection wake handoff production wiring", () => {
   });
 
   describe.each(["local", "listen"] as const)("%s ingress", (ingress) => {
-    it("keeps polling a disabled group beside an enabled sibling", async () => {
-      await duringProductivePass((wiring) => sendWake(wiring, ingress), { yields: false, disabled: true });
-    });
+    it.each(["disabled", "standing"] as const)(
+      "keeps polling a %s group beside an enabled sibling",
+      async (unwoken) => {
+        await duringProductivePass((wiring) => sendWake(wiring, ingress), { yields: false, unwoken });
+      },
+    );
 
     it("does not yield for an exhausted same-position coalesce", async () => {
       await duringProductivePass((wiring) => sendWake(wiring, ingress, { state: "failed", attemptCount: 3 }), {

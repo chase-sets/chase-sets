@@ -553,37 +553,42 @@ it.skipIf(!config)(
         await parity();
         console.info("d: PostgreSQL rejections quarantine the same streams; retries match");
 
-        // An array member (a PostgreSQL array literal) and an object member
-        // (its JSON.stringify text) bound directly: the incumbent writes each as
-        // text; the native runner stalls the group without writing, and the
-        // incumbent applies each on handback.
-        for (const [label, caseId, extra, stored] of [
-          ["c", "case_c2", { sellerAccountId: ["x"] }, { seller_account_id: '{"x"}' }],
-          ["o", "case_o", { buyerAccountId: { en: "x" } }, { buyer_account_id: '{"en":"x"}' }],
-        ] as const) {
-          const ledgerBefore = await ledger(native);
-          const blockedBefore = (await quarantineDetail(native)).blocked;
-          const at = await opened(caseId, extra);
-          note(label + "-native", await probe());
-          expect((await checkpoint(native)).pos).toBe(String(at - 1));
-          const stalled = await ledger(native);
-          expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
-          expect(stalled.slice(ledgerBefore.length)).toMatchObject([
-            { global_position: String(at), status: "transient" },
-          ]);
-          // The stall quarantines no stream and leaves the case unwritten.
-          expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
-          expect((await rows(native)).map((c) => c.case_id)).not.toContain(caseId);
-          note(label + "-incumbent", String((await ts(native, control, "authenticity-case-incumbent")).processed));
-          note(label + "-resume", await probe());
-          await ts();
-          await parity();
-          expect((await rows(native)).find((c) => c.case_id === caseId)).toMatchObject(stored);
-        }
-        console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
+        // A list (a PostgreSQL array literal) and an object (its
+        // JSON.stringify text, array-index keys first) where a text is
+        // expected. PostgreSQL reads a list of one time as that time, and
+        // refuses a list of anything else there.
+        await opened("case_c2", {
+          sellerAccountId: ['a"b\\', null, 1.5, true, ["c"], { k: "x" }],
+          buyerAccountId: [],
+        });
+        await opened("case_o", { buyerAccountId: { en: "x", "10": [1], "9": { b: null, a: "\u00e9" } } });
+        await step("inspection-started", "case_o", {
+          inspectorAccountId: ["acc_inspector"],
+          startedAt: "2026-12-03T00:00:00.000Z",
+        });
+        await opened("case_t", { openedAt: ["2026-12-01T00:00:00.000Z"] });
+        await opened("case_u", { openedAt: ["not a time"] });
+        note("c", await probe());
+        await ts();
+        await parity();
+        const odd = new Map((await rows(native)).map((c) => [c.case_id, c]));
+        expect(odd.get("case_c2")).toMatchObject({
+          seller_account_id: '{"a\\"b\\\\",NULL,"1.5","true",{"c"},"{\\"k\\":\\"x\\"}"}',
+          buyer_account_id: "{}",
+        });
+        expect(odd.get("case_o")).toMatchObject({
+          buyer_account_id: '{"9":{"a":"\u00e9","b":null},"10":[1],"en":"x"}',
+          inspector_account_id: '{"acc_inspector"}',
+        });
+        expect(odd.has("case_t")).toBe(true);
+        expect(odd.has("case_u")).toBe(false);
+        const blocked = (await quarantineDetail(native)).blocked.map((b) => b.stream_id);
+        expect(blocked).toContain(stream("case_u"));
+        expect(blocked).not.toContain(stream("case_t"));
+        console.info("c: lists and objects are written as the incumbent sends them, or refused as it is");
 
-        // A lost recovery marker with blocked streams and the stalled facts in
-        // the history: both truncate and replay and complete no rebuild.
+        // A lost recovery marker with blocked streams in the history: both
+        // truncate and replay and complete no rebuild.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
@@ -597,8 +602,7 @@ it.skipIf(!config)(
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
-        const stalledIds = ["case_c2", "case_o"];
-        expect(await rows(native)).toEqual((await rows(inc)).filter((c) => !stalledIds.includes(String(c.case_id))));
+        expect(await rows(native)).toEqual(await rows(inc));
         // Each side took one operator retry above, so retry counts match too.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: truncate and replay with blocked streams stalls the rebuild on both");
@@ -624,13 +628,8 @@ it.skipIf(!config)(
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",
-        "c-native=page refused",
-        "c-incumbent=1",
-        "c-resume=applied 23 0",
-        "o-native=page refused",
-        "o-incumbent=1",
-        "o-resume=applied 24 0",
-        "e-steps=reset,recovery database error",
+        "c=applied 27 5",
+        "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'authenticity.authenticity-case-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
