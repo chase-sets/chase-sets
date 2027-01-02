@@ -395,6 +395,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./lib/risk-policy-v1.mjs",
     "./lib/db-test-helper-scope.mjs",
     "./lib/discovery-suggestion-parity-scope.mjs",
+    "./lib/native-crate-test-scope.mjs",
     "./lib/platform-pr-db-scope.mjs",
   ]) {
     const quoted = JSON.stringify(specifier);

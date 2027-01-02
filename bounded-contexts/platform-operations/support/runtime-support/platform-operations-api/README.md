@@ -190,8 +190,9 @@ when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3` and `MARKETPLACE_LISTING_P
 `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` are all set. A photo is drawn anew by a program of its own, which
 `NATIVE_LISTING_PICTURE_MAKER` and `NATIVE_LISTING_PICTURE_LIBRARY` name. What that does, which sample it has to draw
 first as the TypeScript does, and how much memory it may take is in the
-[README of evidence pictures](../../../features/support-requests/api/native-evidence-pictures/README.md). No
-environment gives this host a bucket or the program.
+[README of evidence pictures](../../../features/support-requests/api/native-evidence-pictures/README.md). Staging
+gives this host the bucket and not the program, so there it shows photos and takes none. The other environments give
+it neither.
 
 Three kinds of streams are written besides those of the cases:
 

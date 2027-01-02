@@ -291,6 +291,27 @@ pub fn refunds_unread(cause: Cause) {
     );
 }
 
+/// The jobs that are late enough for the alert, the latest first, or why none could be read.
+pub fn late_jobs(late: Result<&[(String, f64)], Cause>) {
+    match late {
+        Ok(late) => {
+            let jobs = late.iter().take(8);
+            let jobs: Vec<String> = jobs.map(|(job, s)| format!("{job} {s:.0} s")).collect();
+            tracing::warn!(
+                r#type = "platform-worker.jobs.late",
+                count = late.len(),
+                jobs = jobs.join(", "),
+                "Timed jobs have not begun their next run."
+            );
+        }
+        Err(cause) => tracing::warn!(
+            r#type = "platform-worker.jobs.late_unread",
+            cause = cause.word(),
+            "How late the jobs are could not be read."
+        ),
+    }
+}
+
 /// The end of the worker's front.
 pub fn front(told: server::Told) {
     match told {

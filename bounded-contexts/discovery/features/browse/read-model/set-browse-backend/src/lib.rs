@@ -315,7 +315,7 @@ pub async fn browse_set<S: SetBrowseReads>(
         name: set.name,
         code: set_code(&set.attributes).map(str::to_owned),
         game,
-        release_date: nonblank_string(set.attributes.get("release-date")).map(str::to_owned),
+        release_date: release_date(&set.attributes).map(str::to_owned),
         reference_card_count: card_count(set.attributes.get("card-count")),
         status: set.status,
         item_count: total.unwrap_or(items.len()),
@@ -346,6 +346,11 @@ pub fn set_code(attributes: &Value) -> Option<&str> {
             .then(|| nonblank_string(Some(value)))
             .flatten()
     })
+}
+
+/// `releaseDateFromAttributes`
+pub fn release_date(attributes: &Value) -> Option<&str> {
+    nonblank_string(attributes.get("release-date"))
 }
 
 fn nonblank_string(value: Option<&Value>) -> Option<&str> {
