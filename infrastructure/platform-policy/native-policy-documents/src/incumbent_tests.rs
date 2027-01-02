@@ -239,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "export async function createFirstPolicyDocument<Value>(",
             FUNCTION,
-            0x8116_bba5_fd37_22a3,
+            0x26ae_20d6_53b9_3839,
         ),
         (
             REPLACEMENT,

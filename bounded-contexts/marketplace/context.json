@@ -2577,7 +2577,16 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings", "offers", "reports", "reviews"],
+      "expectedConsumers": [
+        "channel-inbound-clamp",
+        "listings",
+        "offer-payment-authorization",
+        "offer-payment-consent",
+        "offer-policy",
+        "offers",
+        "reports",
+        "reviews"
+      ],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {

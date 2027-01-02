@@ -145,38 +145,13 @@ pub struct Statement {
     pub values: Vec<Option<String>>,
 }
 
-/// A fact this port does not write. The incumbent's handlers read payload
-/// members without dereferencing them, so none throws; PostgreSQL's
+/// `event.data` is not a JSON object. The incumbent's page read refuses such a
+/// row before any handler runs, so its group stalls on it, and so does this
+/// one. Nothing else stops a fact here: the incumbent's handlers read payload
+/// members without dereferencing them, so none throws, and PostgreSQL's
 /// rejections quarantine on both sides as the shared runner applies them.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// `event.data` is not a JSON object. The incumbent's page read refuses
-    /// such a row before any handler runs, so its group stalls on it.
-    Data,
-    /// A payload array bound directly, which node-postgres sends as a
-    /// PostgreSQL array literal. This port does not build those; the group
-    /// stalls until an operator hands it back to the incumbent.
-    ArrayBind(&'static str),
-    /// A payload object bound directly, which node-postgres sends as its
-    /// `JSON.stringify` text in the member order JavaScript gives the parsed
-    /// jsonb. This port does not rebuild that order; the group stalls until
-    /// an operator hands it back to the incumbent.
-    ObjectBind(&'static str),
-}
-
-/// node-postgres's `prepareValue` for a payload member: undefined and null
-/// bind NULL, a string as itself, a number or boolean through `String`.
-/// Arrays and objects are refused (see [`Stop`]).
-pub fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Stop> {
-    Ok(match value {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Bool(b)) => Some(b.to_string()),
-        Some(number @ Value::Number(_)) => Some(js::stringify(number)),
-        Some(Value::Array(_)) => return Err(Stop::ArrayBind(name)),
-        Some(Value::Object(_)) => return Err(Stop::ObjectBind(name)),
-    })
-}
+pub struct NotAnObject;
 
 /// `JSON.stringify(value)` bound to a jsonb placeholder: undefined binds NULL
 /// (the call returns undefined), anything else its JSON text, whose member
@@ -186,12 +161,12 @@ pub fn json_bind(value: Option<&Value>) -> Option<String> {
 }
 
 /// The incumbent's write for a stored fact, or `None` for another type.
-pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
+pub fn plan(row: &Fact) -> Result<Option<Statement>, NotAnObject> {
     if !EVENT_TYPES.contains(&row.kind.as_str()) {
         return Ok(None);
     }
-    let data = row.payload.as_object().ok_or(Stop::Data)?;
-    plan_data(&row.kind, data, row.version, &row.recorded_at)
+    let data = row.payload.as_object().ok_or(NotAnObject)?;
+    Ok(plan_data(&row.kind, data, row.version, &row.recorded_at))
 }
 
 /// The write for a payload object, or `None` for another type; `version` is `event.streamVersion` and
@@ -201,22 +176,22 @@ pub fn plan_data(
     data: &Map<String, Value>,
     version: i64,
     recorded_at: &str,
-) -> Result<Option<Statement>, Stop> {
-    let member = |name: &'static str| bind(data.get(name), name);
-    let json = |name: &'static str| json_bind(data.get(name));
+) -> Option<Statement> {
+    let member = |name: &str| js::bound(data.get(name));
+    let json = |name: &str| json_bind(data.get(name));
     let recorded = Some(recorded_at.to_owned());
     let version = Some(version.to_string());
     let (sql, values) = match kind {
         OPENED => (
             OPENED_SQL,
             vec![
-                member("caseId")?,
-                member("orderId")?,
-                member("sellerAccountId")?,
-                member("buyerAccountId")?,
+                member("caseId"),
+                member("orderId"),
+                member("sellerAccountId"),
+                member("buyerAccountId"),
                 json("orderSnapshot"),
                 json("authenticityPlan"),
-                member("openedAt")?,
+                member("openedAt"),
                 recorded,
                 version,
             ],
@@ -224,22 +199,22 @@ pub fn plan_data(
         INBOUND_TRACKING => (
             INBOUND_TRACKING_SQL,
             vec![
-                member("caseId")?,
-                member("inboundTrackingIdentifier")?,
+                member("caseId"),
+                member("inboundTrackingIdentifier"),
                 recorded,
                 version,
             ],
         ),
         RECEIVED => (
             RECEIVED_SQL,
-            vec![member("caseId")?, member("receivedAt")?, recorded, version],
+            vec![member("caseId"), member("receivedAt"), recorded, version],
         ),
         INSPECTION_STARTED => (
             INSPECTION_STARTED_SQL,
             vec![
-                member("caseId")?,
-                member("inspectorAccountId")?,
-                member("startedAt")?,
+                member("caseId"),
+                member("inspectorAccountId"),
+                member("startedAt"),
                 recorded,
                 version,
             ],
@@ -247,14 +222,14 @@ pub fn plan_data(
         VERDICT => (
             VERDICT_SQL,
             vec![
-                member("caseId")?,
-                member("verdict")?,
+                member("caseId"),
+                member("verdict"),
                 json("reasonCodes"),
                 json("checklistResults"),
                 json("evidencePhotoRefs"),
                 json("lineNotes"),
-                member("inspectorAccountId")?,
-                member("decidedAt")?,
+                member("inspectorAccountId"),
+                member("decidedAt"),
                 recorded,
                 version,
             ],
@@ -262,9 +237,9 @@ pub fn plan_data(
         FORWARDED => (
             FORWARDED_SQL,
             vec![
-                member("caseId")?,
-                member("forwardedAt")?,
-                member("outboundTrackingIdentifier")?,
+                member("caseId"),
+                member("forwardedAt"),
+                member("outboundTrackingIdentifier"),
                 recorded,
                 version,
             ],
@@ -272,14 +247,14 @@ pub fn plan_data(
         RETURNED => (
             RETURNED_SQL,
             vec![
-                member("caseId")?,
-                member("returnedAt")?,
-                member("returnReason")?,
+                member("caseId"),
+                member("returnedAt"),
+                member("returnReason"),
                 recorded,
                 version,
             ],
         ),
-        _ => return Ok(None),
+        _ => return None,
     };
-    Ok(Some(Statement { sql, values }))
+    Some(Statement { sql, values })
 }
