@@ -76,13 +76,15 @@ function hasPlainReverseFoil(card: TcgdexCardVariants): boolean {
  * The source key whose label a card's reverse foil gets, or null for an ordinary one. Ball patterns are
  * variants of their own. A foil without a name here is called a parallel set and nothing more.
  */
-function reverseFoilLook(card: TcgdexCardVariants): string | null {
+function reverseFoilLook(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): string | null {
+  const names = (foil: string) => variantRuleBySourceKey(profile, foil) !== null;
+  if (!names(unnamedReverseFoil)) return null;
   const foils = (card.variants_detailed ?? [])
     .filter(isOrdinaryReverseFoil)
     .map((detail) => text(detail.foil))
-    .filter((foil) => !detailedOnlyReverseFoils.has(foil));
+    .filter((foil) => !detailedOnlyReverseFoils.has(foil) || !names(foil));
   if (foils.length === 0 || foils.includes("")) return null;
-  const [look, ...others] = new Set(foils.filter((foil) => reverseFoilLooks.has(foil)));
+  const [look, ...others] = new Set(foils.filter((foil) => reverseFoilLooks.has(foil) && names(foil)));
   return look && others.length === 0 ? look : unnamedReverseFoil;
 }
 
@@ -109,12 +111,10 @@ function cardVersion(
     return version(firstEditionSourceKey, plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
   }
   if (stamps.length === 0 && detailedOnlySubtypes.has(subtype)) return version(subtype, versionRank.ordinary);
-  if (stamps.length === 0 && !subtype && type === "reverse" && detailedOnlyReverseFoils.has(foil)) {
-    return version(foil, versionRank.ordinary);
-  }
-  if (stamps.length === 0 && !subtype && type === "reverse" && reverseFoilLooks.has(foil)) {
-    return version(hasPlainReverse ? foil : type, versionRank.ordinary);
-  }
+  // A stored profile version can be older than a name. Its reverse foil stays the card's ordinary one.
+  const isNamed = stamps.length === 0 && !subtype && type === "reverse" && variantRuleBySourceKey(profile, foil);
+  if (isNamed && detailedOnlyReverseFoils.has(foil)) return version(foil, versionRank.ordinary);
+  if (isNamed && reverseFoilLooks.has(foil)) return version(hasPlainReverse ? foil : type, versionRank.ordinary);
   if (stamps.length > 0 || !["", "unlimited"].includes(subtype)) return version(type, versionRank.stampedOrMisprinted);
   return version(type, foil ? versionRank.otherFoil : versionRank.ordinary);
 }
@@ -182,7 +182,7 @@ export function tcgdexCardVariants(
       .map((version) => version.sourceKey),
   ).filter((key) => !marked.some((other) => normalizeVariantKey(profile, other) === normalizeVariantKey(profile, key)));
   const reverseKey = normalizeVariantKey(profile, "reverse");
-  const look = reverseFoilLook(card);
+  const look = reverseFoilLook(profile, card);
   const variant = (sourceKey: string, isPrimaryImage: boolean): PokemonCardVariant => {
     const key = normalizeVariantKey(profile, sourceKey);
     return {

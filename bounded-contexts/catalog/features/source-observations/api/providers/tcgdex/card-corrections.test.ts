@@ -101,6 +101,36 @@ describe("the printings TCGdex leaves out", () => {
     ]);
   });
 
+  it.each(["ex7", "lc"])("names a reverse foil of %s without moving the card's own print or product", (setId) => {
+    // TCGplayer sells a holo that TCGdex marks as ordinary.
+    const stamp = setId === "ex7" ? { stamp: ["set-logo"] } : {};
+    const card = {
+      variants: { ...ordinaryOnly, reverse: true },
+      variants_detailed: [{ type: "normal" }, { type: "reverse", ...stamp }],
+      pricing: sold(12, "holofoil", "reverse-holofoil"),
+    };
+    const look = setId === "ex7" ? "Parallel Set - Set Logo Stamp" : "Parallel Set - Firework Foil";
+    expect(read(setId, card)).toEqual([
+      ["Standard Set Foil", "product:12"],
+      [look, "product:12:reverse-holofoil"],
+    ]);
+  });
+
+  it("leaves a jumbo of a logo set alone, and the Quick Ball cards of swsh1 their reverse foil", () => {
+    const jumbo = { type: "reverse", size: "jumbo" };
+    const card = { variants: ordinaryOnly, variants_detailed: [{ type: "normal" }, jumbo] };
+    expect(read("ex7", card)).toEqual([["Standard Set"]]);
+    // TCGdex swsh1-216.
+    const quickBall = {
+      variants: { ...ordinaryOnly, normal: false, holo: true, reverse: true },
+      variants_detailed: [{ type: "reverse", foil: "quickball", thirdParty: { tcgplayer: 208512 } }, { type: "holo" }],
+    };
+    expect(read("swsh1", quickBall)).toEqual([
+      ["Standard Set Foil"],
+      ["Parallel Set - Reverse Foil", "product:208512"],
+    ]);
+  });
+
   it.each([
     ["swsh9tg", "TG12", "Trainer Gallery Holo Rare"],
     ["swsh9tg", "TG13", "Trainer Gallery Holo Rare V or VMAX"],

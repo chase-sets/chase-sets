@@ -226,6 +226,26 @@ describe("the variants of a TCGdex card", () => {
     ]);
   });
 
+  it("names no look that a stored profile version has no rule for", () => {
+    const older = {
+      ...profile,
+      normalizedObservationMapping: {
+        ...profile.normalizedObservationMapping,
+        variantRules: profile.normalizedObservationMapping.variantRules.filter(({ variantKey }) =>
+          ["standard", "holofoil", "reverse-holo", "poke-ball", "master-ball"].includes(variantKey),
+        ),
+      },
+    };
+    for (const foil of ["duskball", "energy", "tinsel"]) {
+      const card = { variants: marks, variants_detailed: [version("normal", null), ball(foil), ball("pokeball")] };
+      expect(tcgdexCardVariants(older, card).map(({ key, displayName }) => [key, displayName])).toEqual([
+        ["standard", "Standard Set"],
+        ["reverse-holo", "Parallel Set - Reverse Foil"],
+        ["poke-ball", "Premium Parallel Set - Poke Ball"],
+      ]);
+    }
+  });
+
   it("prefers the ordinary version of a variant, then another foil, then a stamped one, never a jumbo", () => {
     const holo = (...variants_detailed: readonly ReturnType<typeof version>[]) =>
       read({ variants: { holo: true }, variants_detailed })[0]?.slice(1);

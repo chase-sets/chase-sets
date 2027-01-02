@@ -40,12 +40,22 @@ const FOILS_AS_ORDINARY: [&str; 4] = ["SV7", "SV7a", "SV8", "SV8a"];
 const WITHOUT_REVERSE: [&str; 11] = [
     "base1", "base2", "base3", "base4", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4",
 ];
-/// Expansions whose reverse foils all carry the expansion's logo.
-const WITH_LOGO: [&str; 10] = [
-    "ex7", "ex8", "ex9", "ex10", "ex11", "ex12", "ex13", "ex14", "ex15", "ex16",
+/// Expansions whose reverse foil TCGdex lists as a stamped version and marks nowhere.
+const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
+/// `reverseFoilLookBySet`, where `swsh1` is by itself: expansions whose reverse foils all look the same way.
+const LOOK_OF_SET: [(&str, &str); 11] = [
+    ("ex7", "set-logo"),
+    ("ex8", "set-logo"),
+    ("ex9", "set-logo"),
+    ("ex10", "set-logo"),
+    ("ex11", "set-logo"),
+    ("ex12", "set-logo"),
+    ("ex13", "set-logo"),
+    ("ex14", "set-logo"),
+    ("ex15", "set-logo"),
+    ("ex16", "set-logo"),
+    ("lc", "firework"),
 ];
-/// Legendary Collection, whose reverse foils all have a firework pattern. TCGdex's API doesn't name it.
-const WITH_FIREWORK: &str = "lc";
 /// `galleryRarities`: the rarities of a gallery's own cards, by the last number of each.
 const GALLERIES: [(&str, &[(u32, &str)]); 5] = [
     ("swsh9tg", &trainer_gallery(12, 23)),
@@ -349,6 +359,7 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
         }
     }
     correct_printings(&mut card, place);
+    with_reverse_look(&mut card, set);
     let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
         card["rarity"] = "Promo".into();
@@ -499,24 +510,15 @@ fn correct_printings(card: &mut Value, place: Place<'_>) {
         rename(card, |detail| detail["type"] == "reverse", "normal");
         return;
     }
-    let is_of_set = |detail: &Value| is_logo_reverse(detail) || is_plain_reverse(detail);
-    if WITH_LOGO.contains(&set) && list(card, "variants_detailed").iter().any(is_of_set) {
+    if WITH_LOGO.contains(&set) && list(card, "variants_detailed").iter().any(is_logo_reverse) {
         mark(card, &[("reverse", true)]);
         for detail in details_of(card) {
-            if is_of_set(detail)
+            if is_logo_reverse(detail)
                 && let Some(detail) = detail.as_object_mut()
             {
                 detail.shift_remove("stamp");
                 detail.insert("type".into(), "reverse".into());
-                detail.insert("foil".into(), "set-logo".into());
             }
-        }
-        return;
-    }
-    let mut details = list(card, "variants_detailed").iter();
-    if set == WITH_FIREWORK && details.any(is_plain_reverse) {
-        for detail in details_of(card).filter(|detail| is_plain_reverse(detail)) {
-            detail["foil"] = "firework".into();
         }
         return;
     }
@@ -637,12 +639,32 @@ fn is_logo_reverse(detail: &Value) -> bool {
     matches!(stamps(detail)[..], [stamp] if stamp == "set-logo")
 }
 
-/// `isPlainReverseFoil`
-fn is_plain_reverse(detail: &Value) -> bool {
-    detail["type"] == "reverse"
-        && !is_truthy(&detail["foil"])
-        && !is_truthy(&detail["subtype"])
-        && stamps(detail).is_empty()
+/// `withReverseFoilLook`: the look of a set's reverse foils. It changes what they are called and not which there are.
+fn with_reverse_look(card: &mut Value, set: &str) {
+    let is_ordinary = |detail: &Value| {
+        detail["type"] == "reverse"
+            && !is_truthy(&detail["subtype"])
+            && (!is_truthy(&detail["size"]) || detail["size"] == "standard")
+    };
+    if set == "swsh1" {
+        let named = details_of(card).filter(|of| is_ordinary(of) && of["foil"] == "quickball");
+        named.for_each(|detail| detail["foil"] = "".into());
+        return;
+    }
+    let Some((_, look)) = LOOK_OF_SET.iter().find(|(of, _)| *of == set) else {
+        return;
+    };
+    for detail in details_of(card).filter(|detail| is_ordinary(detail)) {
+        let is_plain =
+            stamps(detail).is_empty() || (*look == "set-logo" && is_logo_reverse(detail));
+        if is_plain
+            && !is_truthy(&detail["foil"])
+            && let Some(detail) = detail.as_object_mut()
+        {
+            detail.shift_remove("stamp");
+            detail.insert("foil".into(), (*look).into());
+        }
+    }
 }
 
 /// `tcgplayerSections`: the printings that TCGplayer's prices have a product of.
@@ -702,7 +724,7 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
     names.retain(|name| !unprinted.contains(&rules.key(name)));
     names.append(&mut detailed);
     names.sort_by(|left, right| rules.order(left, right));
-    let look = reverse_look(card);
+    let look = rules.reverse_look(card);
     let reverse = rules.key("reverse");
     let variant = |name: String| {
         let is_primary = name == primary;
@@ -730,20 +752,6 @@ fn reverse_foils(card: &Value) -> impl Iterator<Item = &str> {
             && stamps.all(|stamp| js::trim(stamp).is_empty())
     });
     ordinary.map(move |detail| said(detail, "foil"))
-}
-
-/// `reverseFoilLook`: what names a card's reverse foil, or None for an ordinary one.
-fn reverse_look(card: &Value) -> Option<&'static str> {
-    let foils = reverse_foils(card).filter(|foil| !PATTERNS.contains(foil));
-    let foils: HashSet<&str> = foils.collect();
-    if foils.is_empty() || foils.contains("") {
-        return None;
-    }
-    let mut looks = LOOKS.into_iter().filter(|look| foils.contains(look));
-    match (looks.next(), looks.next()) {
-        (Some(look), None) => Some(look),
-        _ => Some(UNNAMED),
-    }
 }
 
 /// `hasOnlyBallReverseFoils`: whether the card's mark for a reverse foil stands for its ball patterns
@@ -830,6 +838,23 @@ impl<'a> Rules<'a> {
         format!("{prefix} - {}", words.join(" "))
     }
 
+    /// `reverseFoilLook`: what names a card's reverse foil, or None for an ordinary one. A stored profile
+    /// version can be older than a name.
+    fn reverse_look(self, card: &Value) -> Option<&'static str> {
+        let has_name = |foil: &str| self.of_source(foil).is_some();
+        let is_pattern = |foil: &&str| PATTERNS.contains(foil) && has_name(foil);
+        let foils: HashSet<&str> = reverse_foils(card).filter(|of| !is_pattern(of)).collect();
+        if !has_name(UNNAMED) || foils.is_empty() || foils.contains("") {
+            return None;
+        }
+        let looks = LOOKS.into_iter();
+        let mut looks = looks.filter(|look| foils.contains(look) && has_name(look));
+        match (looks.next(), looks.next()) {
+            (Some(look), None) => Some(look),
+            _ => Some(UNNAMED),
+        }
+    }
+
     /// `compareVariantSourceKeys`
     fn order(self, left: &str, right: &str) -> Ordering {
         let place = |name: &str| {
@@ -895,6 +920,7 @@ impl<'a> Rules<'a> {
             && subtype.is_empty()
             && kind == "reverse"
             && (PATTERNS.contains(&foil) || LOOKS.contains(&foil))
+            && self.of_source(foil).is_some()
         {
             let is_own = has_plain || PATTERNS.contains(&foil);
             (if is_own { foil } else { kind }, Rank::Ordinary)

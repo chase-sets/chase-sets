@@ -304,6 +304,7 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
 
 #[test]
 fn a_reverse_foil_is_named_by_its_look() {
+    let sold_as = self::sold;
     let of = |foil: &str| json!({ "type": "reverse", "foil": foil });
     let named = |set: &str, reverses: &[Value]| {
         let mut details = vec![json!({ "type": "normal" })];
@@ -339,6 +340,38 @@ fn a_reverse_foil_is_named_by_its_look() {
         ("bw1", vec![logo], "Reverse Foil"),
     ] {
         assert_eq!(named(set, &reverses), names, "{set} {reverses:?}");
+    }
+
+    // The look moves neither the card's own print nor its product, and a jumbo has none.
+    let holo = json!({
+        "variants": { "normal": true, "reverse": true },
+        "variants_detailed": [{ "type": "normal" }, { "type": "reverse" }],
+        "pricing": sold_as(12, &["holofoil", "reverse-holofoil"]),
+    });
+    for (set, name) in [("ex7", "Set Logo Stamp"), ("lc", "Firework Foil")] {
+        let reverse = format!("{name} tcgplayer product:12:reverse-holofoil");
+        let prints = ["Standard Set Foil* tcgplayer product:12", &reverse];
+        assert_eq!(read(set, &holo), prints);
+    }
+    let jumbo = json!({ "variants": { "normal": true }, "variants_detailed": [
+        { "type": "normal" }, { "type": "reverse", "size": "jumbo" },
+    ] });
+    assert_eq!(read("ex7", &jumbo), ["Standard Set*"]);
+    assert_eq!(named("swsh1", &[of("quickball")]), "Reverse Foil");
+
+    // A stored profile version can have no rule for a name.
+    let mut older = profile();
+    let rules = older["normalizedObservationMapping"]["variantRules"].as_array_mut();
+    let known = ["standard", "holofoil", "reverse-holo", "poke-ball"];
+    rules
+        .unwrap()
+        .retain(|rule| known.contains(&rule["variantKey"].as_str().unwrap()));
+    for foil in ["duskball", "energy", "tinsel"] {
+        let card = json!({ "variants": { "normal": true, "reverse": true },
+            "variants_detailed": [{ "type": "normal" }, of(foil), of("pokeball")] });
+        let printed = variants::printed(&older, &card).into_iter();
+        let names: Vec<_> = printed.map(|variant| variant.name).collect();
+        assert_eq!(names, ["Standard Set", "Reverse Foil", "Poke Ball"]);
     }
 
     // A look beside a plain one has its own product, and the card's reverse foil keeps its key.

@@ -152,7 +152,15 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
     },
     { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 83700), version("reverse", 83700)] },
   ],
+  swsh1: [
+    { variants: marks("holo", "reverse"), variants_detailed: [version("reverse", 208512, { foil: "quickball" })] },
+  ],
   lc: [
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [version("normal", null), version("reverse", null)],
+      pricing: sold(86002, "holofoil", "reverse-holofoil"),
+    },
     { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 86001), version("reverse", 86001)] },
   ],
   "me02.5": [
