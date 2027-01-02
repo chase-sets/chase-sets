@@ -281,6 +281,7 @@ mod tests {
                 "accept-encoding, Origin"
             );
         }
-        assert_eq!(headers.len(), 7);
+        assert_eq!(headers.keys_len(), 7);
+        assert_eq!(headers.get_all(VARY).iter().count(), 2);
     }
 }
