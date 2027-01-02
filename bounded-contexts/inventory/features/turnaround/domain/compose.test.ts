@@ -180,6 +180,48 @@ describe("compose turnaround", () => {
     expect(currentReceiptEntries(unknown)[0]!.current).toMatchObject({ costStatus: "unknown", totalCents: null });
   });
 
+  it.each([
+    // The card was the whole receipt, so only its own cost counts.
+    { quantity: 1, bought: "1000", carried: "1000", total: "1500" },
+    // The other card keeps what the changed receipt leaves for it.
+    { quantity: 2, bought: "2000", carried: "1000", total: "1700" },
+  ])("keeps a corrected card's cost when the earlier item's is changed afterwards ($quantity)", (of) => {
+    const later = { occurredAt: null, occurrenceSource: null } as const;
+    const card = { ...later, itemId: "inv_2", quantity: 1 };
+    const entries = [
+      entry({ entryId: "r1", quantity: of.quantity, totalCents: of.bought }),
+      entry({
+        ...card,
+        entryId: "r2",
+        receiptId: "r1",
+        correctsEntryId: "r1",
+        totalCents: of.carried,
+        recordedAt: "2026-01-05T00:00:00Z",
+      }),
+      entry({
+        ...later,
+        entryId: "c1",
+        receiptId: "r1",
+        correctsEntryId: "r1",
+        quantity: of.quantity,
+        totalCents: "1200",
+        recordedAt: "2026-01-06T00:00:00Z",
+      }),
+      entry({
+        ...card,
+        entryId: "c2",
+        receiptId: "r2",
+        correctsEntryId: "r2",
+        totalCents: "1500",
+        recordedAt: "2026-01-07T00:00:00Z",
+      }),
+    ];
+    for (const facts of [entries, [...entries].reverse()])
+      expect(currentReceiptEntries(facts).map(({ current }) => current)).toMatchObject([
+        { quantity: of.quantity, totalCents: of.total, costStatus: "actual" },
+      ]);
+  });
+
   it("ignores another seller's facts even when the loader returns them (red control)", () => {
     const leaked: TurnaroundFacts = {
       sales: [...facts.sales, saleFact({ eventId: "evt_sale_b", accountId: "acc_b", grossCents: "99900" })],
