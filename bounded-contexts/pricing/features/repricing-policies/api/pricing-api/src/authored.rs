@@ -270,7 +270,8 @@ fn condition(given: &Value, source: Source) -> Result<Value> {
             return Ok(json!({ "type": "category", "categoryId": id }));
         }
         Some("item-grading") => holds(
-            matches!(source, Source::Stored) || Grading::deserialize(&given["grading"]).is_ok(),
+            matches!(source, Source::Stored)
+                || (given["grading"].is_string() && Grading::deserialize(&given["grading"]).is_ok()),
             "Choose a valid item form.",
         )?,
         Some("cost-basis-present" | "cost-basis-absent") => {}
@@ -886,6 +887,10 @@ mod tests {
         let refused = || Refused::Told("Choose a valid item form.".into());
         assert_eq!(kept(&body), Err(refused()));
         assert_eq!(revised(&body), Err(refused()));
+        // Serde also accepts an externally tagged enum, but the API requires a string.
+        let tagged = json!({ "type": "item-grading", "grading": { "raw": null } });
+        let body = with("/rules/0/conditions/0", Some(tagged));
+        assert_eq!(kept(&body), Err(refused()));
     }
 
     #[test]
