@@ -16,7 +16,7 @@ import {
   type SellerMarketEvidenceWork,
 } from "../../connector-feed/domain/seller-market-evidence-work";
 import type { SellerMarketEvidenceSubmission } from "../../connector-feed/domain/seller-market-evidence";
-import { isChallenge } from "./tcgplayer-scheduler";
+import { isChallenge, isRedirect } from "./tcgplayer-scheduler";
 import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type ObservedListing } from "./market-evidence";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
@@ -66,7 +66,7 @@ class SignIn extends Error {}
 class Stop extends Error {}
 type Read =
   | { ok: true; json: unknown }
-  | { ok: false; httpStatusClass: Exclude<HttpStatusClass, "none">; turnedAway?: boolean };
+  | { ok: false; httpStatusClass: Exclude<HttpStatusClass, "none">; turnedAway?: boolean; redirected?: boolean };
 
 export async function readSellerMarketEvidence(
   work: SellerMarketEvidenceWork,
@@ -98,7 +98,8 @@ export async function readSellerMarketEvidence(
         window,
         () =>
           new Request(url, {
-            redirect: "error",
+            // Seen but never followed: a redirect leads to a sign-in or a check page.
+            redirect: "manual",
             credentials,
             cache: "no-store",
             signal: AbortSignal.timeout(posture!.timeoutMs),
@@ -117,6 +118,7 @@ export async function readSellerMarketEvidence(
       // A failed send or a cooling-down endpoint: this endpoint was not read.
       return { ok: false, httpStatusClass: "other" };
     }
+    if (isRedirect(response)) return { ok: false, httpStatusClass: "other", redirected: true };
     if (response.status >= 400 && response.status < 500)
       return { ok: false, httpStatusClass: "4xx", turnedAway: response.status === 429 || isChallenge(response) };
     if (response.status >= 500 && response.status < 600) return { ok: false, httpStatusClass: "5xx" };
@@ -182,6 +184,7 @@ export async function readSellerMarketEvidence(
         },
         "include",
       );
+      if (!result.ok && result.redirected) throw new SignIn();
       requestedAt ??= at;
       const page = result.ok ? salesPage(result.json) : null;
       if (!page) {
@@ -345,11 +348,12 @@ export async function readSellerMarketEvidence(
     };
   }
 
+  let sellerKnown = false;
   try {
     const session = await read("session", sessionUrl, null, "include");
     if (!session.ok) {
       // A slow-down or a challenge says nothing about who is signed in.
-      if (session.httpStatusClass === "4xx" && !session.turnedAway) throw new SignIn();
+      if (session.redirected || (session.httpStatusClass === "4xx" && !session.turnedAway)) throw new SignIn();
       return { kind: "unavailable" };
     }
     const sellerKey = (session.json as { seller?: { sellerKey?: unknown } } | null)?.seller?.sellerKey;
@@ -363,6 +367,7 @@ export async function readSellerMarketEvidence(
     }
     // Signed in only once the session decoded to a seller and that seller is the bound one.
     await ports.signedIn?.(true);
+    sellerKnown = true;
     const products: SecondaryProduct[] = [];
     for (const product of request.products)
       products.push({
@@ -407,7 +412,8 @@ export async function readSellerMarketEvidence(
       },
     };
   } catch (error) {
-    if (error instanceof SignIn) await ports.signedIn?.(false);
+    // Redirected sales ask for a sign-in, but the seller check just answered, so orders don't wait for one.
+    if (error instanceof SignIn && !sellerKnown) await ports.signedIn?.(false);
     return { kind: error instanceof SignIn ? "sign-in" : "unavailable" };
   }
 }

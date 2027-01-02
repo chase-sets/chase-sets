@@ -304,6 +304,9 @@ const marketHosts: readonly TcgplayerHost[] = ["mp-search-api", "mpapi"];
 /** An answer marked as a check that a person is there, whatever its status. */
 export const isChallenge = (answer: Response): boolean =>
   answer.headers.has("cf-mitigated") || answer.headers.has("x-amzn-waf-action");
+/** TCGplayer's price and seller reads never redirect, so one that does leads to a sign-in or a check page. */
+export const isRedirect = (answer: Response): boolean =>
+  answer.type === "opaqueredirect" || (answer.status >= 300 && answer.status < 400);
 /** Statuses a plain failure may also answer with a page. */
 const plainFailures: readonly number[] = [404, 500, 502, 504];
 /**
@@ -642,9 +645,17 @@ export function createTcgplayerScheduler(ports: Ports) {
           const lane = (state.lanes[host] ??= initial(host));
           lane.inFlight = lane.inFlight.filter((r) => r.token !== token);
           if (dispatched !== undefined) lane.next = Math.max(lane.next, dispatched + lane.delay);
-          if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
+          // A redirected price read waits the whole hour at once, also when its answer came after the read's time was
+          // up. The seller check only backs off, as orders need it.
+          const redirected =
+            response !== undefined && isRedirect(response) && job.lane === "market" && job.endpoint !== "session";
+          if ((completed || transportFailure) && !wrongOrigin && !unsent && (!job.signal.aborted || redirected)) {
             const status = response?.status ?? 200;
-            const retry = response ? (normalizedResponses.get(response) ?? null) : null;
+            const retry = redirected
+              ? maxCooldown / 1000
+              : response
+                ? (normalizedResponses.get(response) ?? null)
+                : null;
             const failed = !aboutThisRequestOnly(status) && (status < 200 || status >= 300);
             if (transportFailure || failed || retryable(status)) {
               endpointFailure(lane, job.endpoint, now, retry, status === 503 ? 30_000 : 0);
