@@ -1764,6 +1764,7 @@ jobs:
           SMOKE_LANDING_WEB: absent
           SMOKE_ADMIN_WEB: absent
           SMOKE_WAITLIST_EMAIL: ops+preview-pr-${{ github.event.pull_request.number }}@chasesets.com
+          SMOKE_REQUIRE_REALTIME: "true"
           SMOKE_SOURCE: preview-smoke
           SMOKE_UTM_CAMPAIGN: pr-${{ github.event.pull_request.number }}
           SMOKE_FETCH_ATTEMPTS: "24"

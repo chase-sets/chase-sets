@@ -194,22 +194,6 @@ export type CheckpointReadinessRecord = Readonly<{
   expiresAt: Date;
 }>;
 
-export type CheckpointWaiterRecord = Readonly<{
-  waiterId: string;
-  checkpointKey: string;
-  sourceContextName: string;
-  targetContextName: string;
-  projectionName: string;
-  requiredPosition: bigint;
-  requiredCursor: string | null;
-  origin: WorkSignalWakeOrigin;
-  correlationId: string | null;
-  metadata: JsonRecord;
-  createdAt: Date;
-  expiresAt: Date;
-  satisfiedAt: Date | null;
-}>;
-
 export type ProjectionWakeIntentSummary = Readonly<{
   queuedCount: number;
   claimedCount: number;
@@ -330,20 +314,6 @@ export type RecordCheckpointReadyInput = Readonly<{
   expiresAt?: Date | string;
 }>;
 
-export type AddCheckpointWaiterInput = Readonly<{
-  checkpointKey: string;
-  sourceContextName: string;
-  targetContextName: string;
-  projectionName: string;
-  requiredPosition: bigint | number | string;
-  requiredCursor?: string | null;
-  origin: WorkSignalWakeOrigin;
-  correlationId?: string | null;
-  metadata?: JsonRecord;
-  waiterId?: string;
-  expiresAt?: Date | string;
-}>;
-
 export type CleanupExpiredWorkSignalsInput = Readonly<{
   before?: Date | string;
   limit?: number;
@@ -352,7 +322,6 @@ export type CleanupExpiredWorkSignalsInput = Readonly<{
 export type WorkSignalStoreOptions = Readonly<{
   defaultWakeTtlMs?: number;
   defaultReadinessTtlMs?: number;
-  defaultWaiterTtlMs?: number;
   /**
    * Upper bound on how long an enqueue may wait for the coalescing-key row
    * lock before yielding a `blocked` outcome. Applied as a transaction-local
@@ -392,7 +361,6 @@ export type PostgresWorkSignalStore = Readonly<{
   failProjectionWakeIntent(input: FailProjectionWakeIntentInput): Promise<boolean>;
   recordCheckpointReady(input: RecordCheckpointReadyInput): Promise<CheckpointReadinessRecord>;
   clearCheckpointReadiness(input: Readonly<{ checkpointKeys: readonly string[] }>): Promise<number>;
-  addCheckpointWaiter(input: AddCheckpointWaiterInput): Promise<CheckpointWaiterRecord>;
   cleanupExpiredWorkSignals(input?: CleanupExpiredWorkSignalsInput): Promise<WorkSignalCleanupResult>;
   summarizeProjectionWakeIntents(): Promise<ProjectionWakeIntentSummary>;
   summarizeProjectionWakeIntentBreakdown(): Promise<readonly ProjectionWakeIntentBreakdownEntry[]>;
@@ -401,7 +369,6 @@ export type PostgresWorkSignalStore = Readonly<{
 
 const DEFAULT_WAKE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_READINESS_TTL_MS = 10 * 60 * 1000;
-const DEFAULT_WAITER_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_WAKE_ENQUEUE_LOCK_TIMEOUT_MS = 2_000;
 const DEFAULT_ORPHANED_WAKE_TRANSACTION_MIN_AGE_MS = 60_000;
 const MAX_ORPHANED_WAKE_TRANSACTIONS_PER_CLEANUP = 10;
@@ -539,22 +506,6 @@ const CHECKPOINT_READINESS_COLUMNS = `
   expires_at
 `;
 
-const CHECKPOINT_WAITER_COLUMNS = `
-  waiter_id,
-  checkpoint_key,
-  source_context_name,
-  target_context_name,
-  projection_name,
-  required_position,
-  required_cursor,
-  origin,
-  correlation_id,
-  metadata,
-  created_at,
-  expires_at,
-  satisfied_at
-`;
-
 export function createPostgresWorkSignalStore(
   db: PgQueryable | PgTransactionalPool,
   options: WorkSignalStoreOptions = {},
@@ -562,7 +513,6 @@ export function createPostgresWorkSignalStore(
   const now = options.now ?? (() => new Date());
   const defaultWakeTtlMs = options.defaultWakeTtlMs ?? DEFAULT_WAKE_TTL_MS;
   const defaultReadinessTtlMs = options.defaultReadinessTtlMs ?? DEFAULT_READINESS_TTL_MS;
-  const defaultWaiterTtlMs = options.defaultWaiterTtlMs ?? DEFAULT_WAITER_TTL_MS;
   const enqueueLockTimeoutMs = Math.max(
     1,
     Math.floor(options.enqueueLockTimeoutMs ?? DEFAULT_WAKE_ENQUEUE_LOCK_TIMEOUT_MS),
@@ -1136,105 +1086,6 @@ export function createPostgresWorkSignalStore(
       return result.rowCount ?? 0;
     },
 
-    async addCheckpointWaiter(input) {
-      assertSafeWorkSignalStoreMetadata(input.metadata);
-      const createdAt = now();
-      const expiresAt = input.expiresAt ?? addMs(createdAt, defaultWaiterTtlMs);
-      const waiterId = input.waiterId ?? createInternalId("projection-checkpoint-waiter");
-      const requiredPosition = toPostgresInteger(input.requiredPosition);
-
-      return runWorkSignalWrite(db, async (client) => {
-        await query(
-          client,
-          `
-          INSERT INTO platform_projection_checkpoint_waiters (
-            waiter_id,
-            checkpoint_key,
-            source_context_name,
-            target_context_name,
-            projection_name,
-            required_position,
-            required_cursor,
-            origin,
-            correlation_id,
-            metadata,
-            created_at,
-            expires_at
-          )
-          VALUES (
-            $1,
-            $2,
-            $3,
-            $4,
-            $5,
-            $6::bigint,
-            $7,
-            $8,
-            $9,
-            $10::jsonb,
-            $11::timestamptz,
-            $12::timestamptz
-          )
-          ON CONFLICT (waiter_id)
-          DO UPDATE SET
-            required_position = GREATEST(
-              platform_projection_checkpoint_waiters.required_position,
-              EXCLUDED.required_position
-            ),
-            required_cursor = CASE
-              WHEN EXCLUDED.required_position >= platform_projection_checkpoint_waiters.required_position
-                THEN EXCLUDED.required_cursor
-              ELSE platform_projection_checkpoint_waiters.required_cursor
-            END,
-            correlation_id = COALESCE(EXCLUDED.correlation_id, platform_projection_checkpoint_waiters.correlation_id),
-            metadata = platform_projection_checkpoint_waiters.metadata || EXCLUDED.metadata,
-            expires_at = GREATEST(platform_projection_checkpoint_waiters.expires_at, EXCLUDED.expires_at)
-          `,
-          [
-            waiterId,
-            input.checkpointKey,
-            input.sourceContextName,
-            input.targetContextName,
-            input.projectionName,
-            requiredPosition,
-            input.requiredCursor ?? null,
-            input.origin,
-            input.correlationId ?? null,
-            JSON.stringify(input.metadata ?? {}),
-            formatTimestamp(createdAt),
-            formatTimestamp(expiresAt),
-          ],
-        );
-
-        await query(
-          client,
-          `
-          UPDATE platform_projection_checkpoint_waiters waiters
-          SET satisfied_at = COALESCE(waiters.satisfied_at, now())
-          FROM platform_projection_checkpoint_readiness readiness
-          WHERE waiters.waiter_id = $1
-            AND readiness.checkpoint_key = waiters.checkpoint_key
-            AND readiness.source_context_name = waiters.source_context_name
-            AND readiness.ready_position >= waiters.required_position
-            AND readiness.expires_at > now()
-          `,
-          [waiterId],
-        );
-
-        const result = await query<CheckpointWaiterRow>(
-          client,
-          `
-          SELECT ${CHECKPOINT_WAITER_COLUMNS}
-          FROM platform_projection_checkpoint_waiters
-          WHERE waiter_id = $1
-          `,
-          [waiterId],
-        );
-
-        return mapCheckpointWaiterRow(requireSingleRow(result.rows));
-      });
-    },
-
     async cleanupExpiredWorkSignals(input = {}) {
       const before = input.before ?? now();
       const limit = Math.max(1, Math.min(input.limit ?? DEFAULT_CLEANUP_LIMIT, 10_000));
@@ -1770,22 +1621,6 @@ type CheckpointReadinessRow = {
   expires_at: Date | string;
 };
 
-type CheckpointWaiterRow = {
-  waiter_id: string;
-  checkpoint_key: string;
-  source_context_name: string;
-  target_context_name: string;
-  projection_name: string;
-  required_position: string | number | bigint;
-  required_cursor: string | null;
-  origin: WorkSignalWakeOrigin;
-  correlation_id: string | null;
-  metadata: unknown;
-  created_at: Date | string;
-  expires_at: Date | string;
-  satisfied_at: Date | string | null;
-};
-
 type ProjectionWakeIntentSummaryRow = {
   queued_count: number | string;
   claimed_count: number | string;
@@ -1873,23 +1708,5 @@ function mapCheckpointReadinessRow(row: CheckpointReadinessRow): CheckpointReadi
     metadata: readJsonRecord(row.metadata),
     recordedAt: toDate(row.recorded_at),
     expiresAt: toDate(row.expires_at),
-  };
-}
-
-function mapCheckpointWaiterRow(row: CheckpointWaiterRow): CheckpointWaiterRecord {
-  return {
-    waiterId: row.waiter_id,
-    checkpointKey: row.checkpoint_key,
-    sourceContextName: row.source_context_name,
-    targetContextName: row.target_context_name,
-    projectionName: row.projection_name,
-    requiredPosition: toBigInt(row.required_position),
-    requiredCursor: row.required_cursor,
-    origin: row.origin,
-    correlationId: row.correlation_id,
-    metadata: readJsonRecord(row.metadata),
-    createdAt: toDate(row.created_at),
-    expiresAt: toDate(row.expires_at),
-    satisfiedAt: toNullableDate(row.satisfied_at),
   };
 }

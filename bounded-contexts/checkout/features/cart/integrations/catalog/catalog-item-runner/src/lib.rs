@@ -83,13 +83,15 @@ pub const REPLAY: Replay = Replay {
     lease: LEASE,
     event_types: &EVENT_TYPES,
     checkpoint_stride: NonZeroUsize::new(100).unwrap(),
-    cascades: Cascades::Disabled,
-    // The incumbent's: one fact about an option rewrites every card of a blueprint at once.
+    // Of 100 cards each (see `rewrite`). The worker registers the same budget.
+    cascades: Cascades::Bounded {
+        budget: NonZeroU32::new(500).unwrap(),
+    },
+    // The incumbent's.
     statement_seconds: NonZeroU32::new(30).unwrap(),
     idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
     transaction_seconds: None,
-    // Two such statements fit, one for each of an option's larger blueprints.
-    pass_timeout: Duration::from_secs(60),
+    pass_timeout: Duration::from_secs(40),
     rejected: "catalog mirror mutation rejected",
     interrupted: "catalog mirror transaction interrupted",
 };

@@ -98,7 +98,7 @@ Scheduler observer events separate claim, completion (ran vs. already satisfied)
 
 ### Wake Pipeline Metrics
 
-The platform worker emits `chase_sets_projection_wake_*` metrics from the relay and scheduler log observers: relay catch-up passes (count, duration, events), fan-out outcomes (enqueued/skipped/failed with reason and lane, enqueued intent counts, notification age), and wake-intent outcomes (per outcome/lane/origin/target with queue age and processing duration), plus `chase_sets_projection_freshness_wake_requests_total` and `chase_sets_projection_freshness_work_signal_errors_total` from the API freshness audit, which stay at zero because the API enqueues no wakes. The Projection Wake Pipeline Grafana dashboard (`chase-sets-projection-wake-pipeline`) charts these series, and the `platform-worker-wake-alerts` provisioning group alerts on fan-out failures, attempts-exhausted intents, hot-lane queue age p95, and work-signal error rate. Emission-side notification metrics (`chase_sets_projection_wake_notifications_total`) land with the per-context event-store emission observer seam.
+The platform worker emits `chase_sets_projection_wake_*` metrics from the relay and scheduler log observers: relay catch-up passes (count, duration, events), fan-out outcomes (enqueued/skipped/failed with reason and lane, enqueued intent counts, notification age), and wake-intent outcomes (per outcome/lane/origin/target with queue age and processing duration). The Projection Wake Pipeline Grafana dashboard (`chase-sets-projection-wake-pipeline`) charts these series, and the `platform-worker-wake-alerts` provisioning group alerts on fan-out failures, attempts-exhausted intents, and hot-lane queue age p95. Emission-side notification metrics (`chase_sets_projection_wake_notifications_total`) land with the per-context event-store emission observer seam.
 
 ## API Waits And Checkpoint Readiness
 
@@ -106,8 +106,8 @@ Read-after-write freshness waits do not use the work-signal store:
 
 1. The read-consistency middleware checks projection checkpoints against the commit receipt and, while a dependency is behind, polls them again until the route's timeout. It enqueues no wake, registers no waiter and holds no listener connection. The relay's wake for the write, or the worker's next poll, is what moves the checkpoint.
 2. Checkpoint readiness is recorded from durable checkpoints only: wake-driven scheduler completions record it, and polling-path projection runs record it for subscriptions whose checkpoints advanced. Empty-batch skip-ahead checkpoint advances do not record readiness. Readiness rows are cleared when a projection group resets for a revision rebuild or an operator rebuild so stale positions cannot outlive their checkpoints, and bounded readiness TTLs reap anything cleared out-of-band. No API process reads these rows or listens for their notification.
-3. The read-after-write freshness audit record still carries a wake-request count and a work-signal error, always zero and absent, because the native API host writes the same record. Public freshness-timeout responses redact raw projection errors and internal checkpoint topology; the audit record keeps the detail.
-4. The `api-wait` origin remains a valid value of a wake intent and `platform_projection_checkpoint_waiters` remains in the schema with its cleanup; nothing writes either.
+3. Public freshness-timeout responses redact raw projection errors and internal checkpoint topology; the audit record keeps the detail.
+4. The `api-wait` origin remains a valid value of a wake intent and nothing writes it. Nothing adds a row to `platform_projection_checkpoint_waiters` either, but the table must stay for now: the worker marks and deletes its rows, and the wake status counts them, in the TypeScript and the native hosts. Remove those statements from both in one release, and drop the table in a later one, when no older worker or API can run.
 
 ## Boundaries
 
