@@ -405,7 +405,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    seconds it is 500.
 7. An answer holds the seller's statement, then the printing of the card where one is confirmed or the card may
    settle it, and then the card until it is written. Both APIs and the worker hold them in this order. So
-   nothing an answer rests on changes under it, and two printings never come onto one card at once.
+   nothing an answer rests on changes under it, and two printings that are confirmed or that the card settles
+   never come onto one card at once.
 
 ## How a seller's own record is taken in
 
