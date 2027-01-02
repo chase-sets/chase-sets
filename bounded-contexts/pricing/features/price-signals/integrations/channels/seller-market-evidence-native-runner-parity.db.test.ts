@@ -499,6 +499,16 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
     ),
     ["req_1 103 acc_a chn_a 1 1"],
   ],
+  // Listings that were asked for in one printing and language, or in one language only.
+  [
+    admitted("req_only", subjects.a, {
+      products: [
+        product(105, { listings: answer([ask()], { printing: "Holofoil", language: "English" }) }),
+        product(106, { listings: answer([ask()], { language: "Japanese" }) }),
+      ],
+    }),
+    ["req_only 105 acc_a chn_a 1 1", "req_only 106 acc_a chn_a 1 1"],
+  ],
   [admitted("req_2", subjects.b, { currencyCode: "EUR" }), ["req_2 101 acc_b chn_b 1 1"]],
   [admitted("req_leaving", subjects.leaving), ["req_leaving 101 acc_a chn_leaving 1 1"]],
   // PostgreSQL reads a number, a flag and a text for its column, and rounds an amount to the cent.
@@ -522,7 +532,11 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
             ],
             { coverage: 2 },
           ),
-          listings: answer([ask({ sellerOrdinal: "2", printing: true, deliveredAmount: 10 })], { coverage: "" }),
+          listings: answer([ask({ sellerOrdinal: "2", printing: true, deliveredAmount: 10 })], {
+            coverage: "",
+            printing: 7,
+            language: null,
+          }),
         }),
       ],
     }),
@@ -617,6 +631,7 @@ const unread: readonly (readonly [string, readonly string[], unknown, unknown])[
   ["coverage", ["products", "0", "sales", "coverage"], { pages: 1 }, "complete"],
   ["rows", ["products", "0", "listings", "rows"], { 0: ask() }, []],
   ["language", ["products", "0", "listings", "rows", "0", "language"], { code: "en" }, "English"],
+  ["printing of all", ["products", "0", "listings", "printing"], ["Holofoil"], "Holofoil"],
 ];
 function placed([type, payload, stream]: Fact, path: readonly string[], value: unknown): Fact {
   const copy = structuredClone(payload);

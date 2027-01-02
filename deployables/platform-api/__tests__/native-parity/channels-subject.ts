@@ -84,7 +84,10 @@ export const channels: Subject = {
     fulfillment: [
       `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,
     ],
-    inventory: ["SELECT ON event_store_events, inventory_holds, inventory_switch_cutover_baselines"],
+    inventory: [
+      // Which card a SKU is, for how much of the stock is looked at.
+      "SELECT ON event_store_events, inventory_holds, inventory_switch_cutover_baselines, inventory_channel_sku_links",
+    ],
     marketplace: [
       "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
       "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",

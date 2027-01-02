@@ -26,7 +26,8 @@ closure has reached Pricing.
 
 Otherwise it writes one row per product to `pricing_seller_market_captures`,
 with the product's sales in `pricing_seller_market_sales` and its asks in
-`pricing_seller_market_asks`. A capture that is there already keeps the rows it
+`pricing_seller_market_asks`. The capture keeps the one printing and the one
+language its asks were read for, and none where they are of all. A capture that is there already keeps the rows it
 came with. One that is new and observed the card's asks deletes the asks the same
 seller read for that card, in that currency, more than a day before it. One whose
 listings' coverage is `unknown` or `inconsistent` deletes none, whatever its sales

@@ -327,7 +327,11 @@ What the extension relies on, and so what a change here must keep:
     Channels can resolve: in one event, or in as many as hold the cards whole. In the same transaction Channels
     remembers the newest sale of each card. A read of the newest sales alone tells those from a day before that one
     on. Where it does not reach back to it, and 90 days after the last full read, the card is read in full again.
-20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other.
+20. After a whole answer the next request waits 20 seconds for each page of sales, and 15 minutes after any other. On
+    the day after a connection was first asked, it waits 90 seconds at least. Exactly five sales that are said to be
+    all of them may be what somebody is shown who is not signed in: they are told with the coverage `unknown` and count
+    as no read of the card. A row that could not be read makes the coverage of its half `unknown` too, and one among
+    the sales has the card read in full again.
 21. A body of more than 1 MiB or of a length that is not said goes on as it came, before the connection is held. So
     does one that would need more memory than one request may have, one that only JavaScript reads as JSON, an order
     that was sold on the last day of the year 9999, and a sale before the year 1000.
@@ -389,7 +393,13 @@ What the extension relies on, and so what a change here must keep:
 37. Which SKUs to read is asked of Inventory between two transactions of Channels'. Where Inventory fails the claim is
     answered without any, and a SKU it gave out comes again when its lease of two minutes is over. This is not
     logged here; the TypeScript writes a warning.
-38. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
+38. A card's prices are read for the SKUs Channels knows and for those of the seller's newest Live export that are in
+    stock and that Inventory has matched to it, whatever its listing's state, the dearest card first. They are looked
+    up before the claim's transaction, and only where prices may be asked for. Where all of a card's SKUs have one
+    printing or one language, `X-Channel-Market-Evidence-Listings` names it beside the request. Where Inventory fails
+    the claim goes on with the SKUs Channels knows. An export with more SKUs than there is room for in memory is
+    answered as anything else is that needs too much.
+39. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
     counted, and nothing has been changed.
 
 A pairing goes through both runtimes as it likes, since neither keeps anything of it in memory:
@@ -544,7 +554,8 @@ In the other contexts it needs `SELECT` on:
 1. Auth: `auth_connector_grants` but for its hashes, and `UPDATE` to end a grant.
 2. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
-3. Inventory: `event_store_events`, `inventory_holds` and `inventory_switch_cutover_baselines`.
+3. Inventory: `event_store_events`, `inventory_holds`, `inventory_switch_cutover_baselines` and
+   `inventory_channel_sku_links`, which says for `market-coverage` which cards the SKUs of the newest export are.
 4. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
 5. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
    `settlement_order_fulfillment_sources`.

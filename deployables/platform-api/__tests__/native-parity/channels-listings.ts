@@ -272,6 +272,7 @@ export const cards = {
   unlinked: 905,
   tooFar: 906,
   bare: 907,
+  matched: 910,
 } as const;
 const card = (n: number) => id("cat", n);
 const stock = (n: number, card: string, change: Row = {}) => ({
@@ -443,6 +444,7 @@ export const rows: Readonly<Record<string, readonly Row[]>> = {
     reference(cards.byListing, "product:504"),
     reference(cards.unlinked, "product:505", { link_state: "unlinked" }),
     reference(cards.tooFar, "product:9999999999"),
+    reference(cards.matched, "product:506"),
   ],
   channels_external_product_reference_facts: [
     sku(cards.fresh, "sku:9001"),
@@ -459,6 +461,8 @@ export const rows: Readonly<Record<string, readonly Row[]>> = {
     asked(3, { 503: ago(hour) }, { expires_at: ago(8 * day) }),
     asked(4, { 503: ago(hour) }, { admitted_at: null, admitted_digest: null }),
     asked(5, { 503: ago(hour) }, { connection_id: named(setup) }),
-    asked(6, null),
+    // Five sales of a card are all of them only as far as is known.
+    asked(6, null, { five_sales_products: "{501,503}" }),
+    asked(7, null, { five_sales_products: "{504}", admitted_at: ago(25 * hour) }),
   ],
 };

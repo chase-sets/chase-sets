@@ -33,8 +33,8 @@ const posture = (pages: number) => ({
   salesConditions: [],
   salesLanguages: [],
   salesVariants: [],
-  salesListingType: "All",
-  listingsVerifiedOnly: false,
+  salesListingType: "ListingWithoutPhotos",
+  listingsVerifiedOnly: true,
   listingsPageSize: 50,
   listingsPageBudget: 2,
   listingsDeliveredCeiling: "10000.00",
@@ -230,6 +230,19 @@ const tells = (bench: Bench, name: string, { request }: Wish, right: string) =>
     [request],
   );
 
+/** How far the sales and the listings of each card are told to be all, and which listings they are of. */
+const scoped = (bench: Bench, name: string, { request }: Wish, right: string) =>
+  is(
+    bench,
+    `what is told of ${name}`,
+    right,
+    `SELECT string_agg(concat_ws(' ', one->>'providerProductId', one#>>'{sales,coverage}', one#>>'{listings,coverage}',
+        one#>>'{listings,printing}', one#>>'{listings,language}'), '; ' ORDER BY stream_version, place) AS stands
+      FROM event_store_events, jsonb_array_elements(payload->'products') WITH ORDINALITY AS each (one, place)
+      WHERE stream_id = 'channels.seller-market-evidence-' || $1`,
+    [request],
+  );
+
 /** What both sides have stored. */
 async function alike(bench: Bench, when: string) {
   await standing(bench, when);
@@ -318,9 +331,35 @@ export async function priced(bench: Bench) {
     );
     await after("a sale that is still to come", strange, [
       "answered next in 40 of 101",
-      "101 sold 1 whole in 90, 202 sold 1 whole in 90",
+      "101 sold 1 whole in 90, 202 sold 1 whole in 0",
       "101: 2+2, 202: 0+2",
     ]);
+
+    // Five sales are what somebody who is not signed in is shown, so they count as no read of the sales.
+    const only = { 202: { printing: "Holofoil", language: "English" }, 303: { printing: "Normal" } };
+    const five = await wants(bench, of, { more: { listings_only: JSON.stringify(only) } });
+    await brought(
+      "a card of five sales",
+      sent(five, batch(five, [shown(101, { sold: [12] }), shown(202, { sold: every(5, 1) })])),
+    );
+    await after("a card of five sales", five, [
+      "answered next in 40 of 101",
+      "101 sold 1 whole in 90, 202 sold 1 whole in 0",
+      "101: 1+2, 202: 5+2",
+    ]);
+    await scoped(
+      bench,
+      `a card of five sales, ${door}`,
+      five,
+      "101 complete complete; 202 unknown complete Holofoil English",
+    );
+    await is(
+      bench,
+      `cards of five sales, ${door}`,
+      "202",
+      `SELECT array_to_string(five_sales_products, ' ') AS stands FROM ${requests} WHERE request_id = $1::uuid`,
+      [five.request],
+    );
 
     const large = await wants(bench, of, { cards: [101, 202, 303] });
     const much = { sold: every(100, 24), listed: 0, isLong: true };
