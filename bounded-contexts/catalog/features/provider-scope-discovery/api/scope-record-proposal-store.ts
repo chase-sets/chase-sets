@@ -144,17 +144,18 @@ export async function getCanonicalScopeRecordProposal(
  */
 export async function markCanonicalScopeRecordProposalAccepted(
   db: PgQueryable,
-  input: Readonly<{ proposalId: string; acceptedScopeRecordId: string }>,
+  input: Readonly<{ proposalId: string; acceptedScopeRecordId: string; tcgdexCreation?: JsonObject | undefined }>,
 ): Promise<CanonicalScopeRecordProposalRecord | null> {
   const result = await db.query<ProposalRow>(
     `UPDATE catalog_scope_record_proposals
      SET review_status = 'accepted',
          accepted_scope_record_id = $2,
+         evidence = evidence || $3::jsonb,
          updated_at = now()
      WHERE proposal_id = $1
        AND review_status = 'proposed'
      RETURNING *`,
-    [input.proposalId, input.acceptedScopeRecordId],
+    [input.proposalId, input.acceptedScopeRecordId, JSON.stringify({ tcgdexCreation: input.tcgdexCreation })],
   );
   return result.rows[0] ? toProposalRecord(result.rows[0]) : null;
 }

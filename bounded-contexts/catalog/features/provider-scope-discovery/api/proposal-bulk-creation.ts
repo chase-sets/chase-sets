@@ -1,5 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { RowLeaseLostError, withRowLease, type RowLease } from "@chase-sets/event-core-postgres/row-lease";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { catalogSyncFanoutLeaseTable } from "../../operator-session/read-model/set-name-request-schema";
@@ -129,16 +130,27 @@ export async function createScopesFromProposals(
     for (const item of input.items) {
       const proposal = proposalsById.get(item.proposalId);
       const identity = { proposalId: item.proposalId, name: proposal?.name ?? null };
-      const setFacts = facts.get(item.proposalId);
+      const answer = facts.get(item.proposalId);
       stopped ||= performance.now() >= deadline || leaseLost(lease);
-      if (stopped || (!setFacts && asked.has(item.proposalId))) {
+      if (stopped || (!answer && asked.has(item.proposalId))) {
         outcomes.push({ ...identity, outcome: "not-started" });
         continue;
       }
-      if (setFacts && !setFacts.ok) {
-        outcomes.push({ ...identity, outcome: "refused", refusal: setFacts.refusal });
+      if (
+        answer &&
+        !answer.ok &&
+        !(
+          answer.refusal.code === "scope_record_proposal_set_not_listed" &&
+          (item.officialSetCode || proposal?.officialSetCode) &&
+          (item.releaseDate || proposal?.releaseDate)
+        )
+      ) {
+        outcomes.push({ ...identity, outcome: "refused", refusal: answer.refusal });
         continue;
       }
+      // Remember the decision with acceptance: a retry can finish the mapping without asking again.
+      const setFacts = answer?.ok ? answer : undefined;
+      const tcgdexCreation = answer && !answer.ok ? { missing: true } : setFacts?.choice;
       const filled = {
         ...item,
         officialSetCode:
@@ -148,7 +160,7 @@ export async function createScopesFromProposals(
       try {
         outcomes.push({
           ...identity,
-          ...(await createOneAgainOnConflict(deps, ports, input, filled, { knownScopes, lease })),
+          ...(await createOneAgainOnConflict(deps, ports, input, filled, { knownScopes, lease, tcgdexCreation })),
         });
       } catch (error) {
         stopped = true;
@@ -197,7 +209,11 @@ async function createOne(
   ports: CanonicalScopeRecordProposalAcceptancePorts,
   input: CreationInput,
   item: ScopeCreationItem,
-  batch: Readonly<{ knownScopes: Map<string, UnprojectedScope | null>; lease: RowLease }>,
+  batch: Readonly<{
+    knownScopes: Map<string, UnprojectedScope | null>;
+    lease: RowLease;
+    tcgdexCreation: JsonObject | null | undefined;
+  }>,
 ): Promise<OutcomeOf<ScopeCreationOutcome>> {
   const result = await acceptCanonicalScopeRecordProposal(deps, ports, {
     proposalId: item.proposalId,
@@ -210,6 +226,7 @@ async function createOne(
     actor: input.actor,
     context: input.context,
     knownScopes: batch.knownScopes,
+    ...(batch.tcgdexCreation ? { tcgdexCreation: batch.tcgdexCreation } : {}),
     confirmCreationLease: batch.lease.confirm,
   });
   if (!result.ok) {
@@ -245,7 +262,7 @@ async function settleMappings(
       deps,
       providerScopeMappingStreamId({ scopeRecordId: proposal.scopeRecordId, ...unit }),
     );
-    const own = ownMappingObservation(source.events, proposal.name);
+    const own = ownMappingObservation(source.events, proposal.name, proposal.evidence.tcgdexCreation);
     own.otherNames.filter((name) => name !== proposal.name).forEach((name) => otherNames.add(name));
 
     const streamId = providerScopeMappingStreamId({ scopeRecordId, ...unit });

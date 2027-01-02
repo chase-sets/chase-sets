@@ -1603,7 +1603,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("the cadences", 3887, 0x0509_4c0a_2832_2b6e),
             ("schedules and observations", 17053, 0xd7a3_e465_0a48_b1bb),
             ("the matches", 25753, 0xe92a_5420_0ad4_d32d),
-            ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
+            ("proposed scope records", 9781, 0x0db4_0dd6_2daf_3b3e),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),
             ("a mapping's decisions", 16558, 0x2336_4c3b_1a2e_151c),
             ("product domains", 4616, 0xf04c_3be8_5d50_82ca),

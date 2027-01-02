@@ -1,16 +1,16 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { catalogScopeUnqualifiedLanguageCode } from "../../scope-registry/domain/contract";
 import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
-import type { TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
+import { TcgdexSetNotFound, type TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
+import type { CreationProposal } from "../read-model/proposal-queries";
 import type { CanonicalScopeRecordProposalAcceptRefusal } from "./proposal-acceptance";
-import type { CanonicalScopeRecordProposalRecord } from "./scope-record-proposal-store";
 
 export type TcgdexSetFactsReader = (
   input: Readonly<{ languageCode: string; setId: string }>,
 ) => Promise<TcgdexSetFacts>;
 
 export type ProposalSetFacts =
-  | Readonly<{ ok: true; officialSetCode: string | null; releaseDate: string | null }>
+  | Readonly<{ ok: true; officialSetCode: string | null; releaseDate: string | null; choice?: JsonObject }>
   | Readonly<{ ok: false; refusal: Pick<CanonicalScopeRecordProposalAcceptRefusal, "code" | "details"> }>;
 
 const CONCURRENT_READS = 5;
@@ -25,7 +25,7 @@ const TCGDEX_APP_ONLY_SERIES_ID = "tcgp";
  */
 export async function readProposalSetFacts(
   readTcgdexSetFacts: TcgdexSetFactsReader,
-  proposals: readonly CanonicalScopeRecordProposalRecord[],
+  proposals: readonly CreationProposal[],
   isLate: () => boolean,
 ): Promise<Readonly<{ asked: ReadonlySet<string>; facts: ReadonlyMap<string, ProposalSetFacts> }>> {
   const reads = proposals.flatMap((proposal) => {
@@ -36,7 +36,20 @@ export async function readProposalSetFacts(
   const queue = [...reads];
   const readNext = async (): Promise<void> => {
     for (let read = queue.shift(); read && !isLate(); read = queue.shift()) {
-      facts.set(read.proposal.proposalId, await readOne(readTcgdexSetFacts, read.set));
+      const { proposal, set } = read;
+      let answer = await readOne(readTcgdexSetFacts, set);
+      const newer = proposal.renamedSet;
+      if (set.languageCode === "en" && newer?.languageCode === "en" && newer.previousId === set.setId) {
+        // Scans can stop between two sets. A later scan is not proof that the first id disappeared.
+        if (!answer.ok && answer.refusal.code === "scope_record_proposal_set_not_listed") {
+          if (isLate()) continue;
+          answer = await readOne(readTcgdexSetFacts, { languageCode: set.languageCode, setId: newer.setId });
+          if (answer.ok) answer = { ...answer, choice: newer };
+        } else if (answer.ok) {
+          answer = { ...answer, choice: { ...set, unitKey: newer.unitKey, previousId: set.setId } };
+        }
+      }
+      facts.set(proposal.proposalId, answer);
     }
   };
   await Promise.all(Array.from({ length: CONCURRENT_READS }, readNext));
@@ -54,6 +67,9 @@ async function readOne(
       ? { ok: false, refusal: { code: "scope_record_proposal_never_printed", details } }
       : { ok: true, officialSetCode, releaseDate };
   } catch (error) {
+    if (error instanceof TcgdexSetNotFound) {
+      return { ok: false, refusal: { code: "scope_record_proposal_set_not_listed", details } };
+    }
     if (error instanceof CatalogIntegrationRolloutControlError) {
       return { ok: false, refusal: { code: "scope_record_proposal_provider_stopped", details } };
     }
@@ -63,9 +79,7 @@ async function readOne(
 }
 
 /** The TCGdex set this proposal is named after, or the only one it observed. */
-function tcgdexSet(
-  proposal: CanonicalScopeRecordProposalRecord,
-): Readonly<{ languageCode: string; setId: string }> | null {
+function tcgdexSet(proposal: CreationProposal): Readonly<{ languageCode: string; setId: string }> | null {
   if (proposal.productDomain !== "pokemon" || proposal.scopeKind === "series") {
     return null;
   }
@@ -80,5 +94,7 @@ function tcgdexSet(
   }
   const sets = [...observed.values()];
   const own = sets.length === 1 ? sets : sets.filter((set) => set.label === proposal.name);
-  return own.length === 1 ? { languageCode: own[0]!.languageCode, setId: own[0]!.setId } : null;
+  if (own.length !== 1) return null;
+  const { languageCode, setId } = own[0]!;
+  return { languageCode, setId };
 }

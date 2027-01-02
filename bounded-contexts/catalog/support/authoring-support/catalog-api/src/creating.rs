@@ -6,8 +6,8 @@ pub use crate::acceptance::Proposal;
 use crate::{
     Stop,
     acceptance::{
-        self, Accept, Asked, BUSY, Given, NEVER_PRINTED, PROVIDER_STOPPED, PROVIDER_UNAVAILABLE,
-        REASONS, Turn, is_overtaken,
+        self, Accept, Asked, BUSY, Given, NEVER_PRINTED, NOT_LISTED, PROVIDER_STOPPED,
+        PROVIDER_UNAVAILABLE, REASONS, Turn, is_overtaken,
     },
     command::Commands,
     repointing,
@@ -57,6 +57,13 @@ pub struct Item {
 }
 
 impl Item {
+    fn can_fill(&self, why: Unsaid, proposal: Option<&Proposal>) -> bool {
+        let known = |name: &str| proposal.is_some_and(|one| !one.text(name).is_empty());
+        matches!(why, Unsaid::NotListed)
+            && (self.given.code.is_some() || known("officialSetCode"))
+            && (self.given.released.is_some() || known("releaseDate"))
+    }
+
     /// What the body of a request asks for. None for one that says anything else.
     pub fn sent(body: &Value) -> Option<Vec<Self>> {
         let body = body.as_object()?;
@@ -120,6 +127,7 @@ pub struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unsaid {
     NeverPrinted,
+    NotListed,
     Stopped,
     Unavailable,
 }
@@ -127,7 +135,8 @@ pub enum Unsaid {
 /// What came of asking a provider about a proposal. One that nobody had to ask about has none.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    Facts(Facts),
+    /// The facts, with the chosen observation when two English ids shared a name.
+    Facts(Facts, Option<Value>),
     /// The reason, and what was asked about.
     Nothing(Unsaid, Value),
     /// There was no time left to ask.
@@ -178,24 +187,29 @@ impl Creating<'_> {
             let (name, more) = match said.get(&item.id) {
                 _ if is_over => outcome("not-started", Value::Null),
                 Some(Said::Late) => outcome("not-started", Value::Null),
-                Some(Said::Nothing(why, details)) => {
+                Some(Said::Nothing(why, details)) if !item.can_fill(*why, proposal) => {
                     let why = match why {
                         Unsaid::NeverPrinted => &NEVER_PRINTED,
+                        Unsaid::NotListed => &NOT_LISTED,
                         Unsaid::Stopped => &PROVIDER_STOPPED,
                         Unsaid::Unavailable => &PROVIDER_UNAVAILABLE,
                     };
                     outcome("refused", json!({ "error": why.told(details) }))
                 }
                 said => {
-                    let facts = match said {
-                        Some(Said::Facts(facts)) => Some(facts),
-                        _ => None,
+                    // A retry must finish the same mapping even though it no longer asks TCGdex.
+                    let missing = json!({ "missing": true });
+                    let (facts, tcgdex_creation) = match said {
+                        Some(Said::Nothing(Unsaid::NotListed, _)) => (None, Some(&missing)),
+                        Some(Said::Facts(facts, choice)) => (Some(facts), choice.as_ref()),
+                        _ => (None, None),
                     };
                     let asked = Asked::Create(item.filled(proposal, facts));
                     let accept = Accept {
                         commands: &commands,
                         id: &item.id,
                         asked: &asked,
+                        tcgdex_creation,
                     };
                     let made = match one(&accept, &mut turn).await {
                         // Someone else wrote to one of the streams. What there is now decides.
@@ -292,6 +306,29 @@ pub mod tests {
     pub fn words() -> [String; 2] {
         let unclear = unclear().body["error"]["message"].clone();
         [unclear.as_str().unwrap().into(), FAILED.into()]
+    }
+
+    #[test]
+    fn only_a_missing_set_can_be_filled_in_and_it_needs_both_fields() {
+        let mut item = Item::all(
+            &json!([{"proposalId":"p","officialSetCode":"TG","releaseDate":"2022-02-25"}]),
+        )
+        .unwrap()
+        .remove(0);
+        let known = a_proposal(json!({}));
+        assert!(item.can_fill(Unsaid::NotListed, None));
+        for why in [Unsaid::Unavailable, Unsaid::NeverPrinted, Unsaid::Stopped] {
+            assert!(!item.can_fill(why, Some(&known)));
+        }
+        let day = item.given.released.take();
+        assert!(!item.can_fill(Unsaid::NotListed, None));
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
+        item.given.released = day;
+        item.given.code = None;
+        assert!(!item.can_fill(Unsaid::NotListed, None));
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
+        item.given.released = None;
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
     }
 
     #[test]

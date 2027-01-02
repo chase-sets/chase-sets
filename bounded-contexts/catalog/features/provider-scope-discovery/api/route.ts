@@ -188,6 +188,7 @@ const acceptRefusalMessageKeys = {
   scope_record_proposal_attribute_missing: "catalog.features.providerScopeDiscovery.api.route.accept.attribute.missing",
   scope_record_proposal_creation_busy: "catalog.features.providerScopeDiscovery.api.route.create.busy",
   scope_record_proposal_never_printed: "catalog.features.providerScopeDiscovery.api.route.create.never.printed",
+  scope_record_proposal_set_not_listed: "catalog.features.providerScopeDiscovery.api.route.create.set.not.listed",
   scope_record_proposal_provider_stopped: "catalog.features.providerScopeDiscovery.api.route.create.provider.stopped",
   scope_record_proposal_provider_unavailable:
     "catalog.features.providerScopeDiscovery.api.route.create.provider.unavailable",

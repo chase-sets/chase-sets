@@ -7,6 +7,7 @@ import {
   fetchTcgdexSetObservationPayloads,
   listTcgdexLanguageOptions,
   normalizeTcgdexImageAsset,
+  TcgdexSetNotFound,
   type TcgdexObservationPayload,
 } from "./tcgdex-client";
 import type { DecodedPicture } from "../seeding/product-asset-normalization";
@@ -65,6 +66,7 @@ describe("TCGdex client", () => {
       releaseDate: null,
     });
     await expect(read("base2", { id: "base3" })).rejects.toThrow("answered with another set");
+    await expect(read("base2", {}, 404)).rejects.toBeInstanceOf(TcgdexSetNotFound);
     await expect(read("base2", {}, 503)).rejects.toThrow("failed with 503");
   });
 

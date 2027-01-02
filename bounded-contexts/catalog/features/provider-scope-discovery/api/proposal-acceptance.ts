@@ -85,6 +85,7 @@ export type CanonicalScopeRecordProposalAcceptRefusal = Readonly<{
     | "scope_record_proposal_attribute_missing"
     | "scope_record_proposal_creation_busy"
     | "scope_record_proposal_never_printed"
+    | "scope_record_proposal_set_not_listed"
     | "scope_record_proposal_provider_stopped"
     | "scope_record_proposal_provider_unavailable";
   details: JsonObject;
@@ -201,6 +202,7 @@ export async function acceptCanonicalScopeRecordProposal(
     knownScopes?: Map<string, UnprojectedScope | null>;
     /** Throws when the caller no longer holds the lease under which the key and name were checked. */
     confirmCreationLease?: () => Promise<void>;
+    tcgdexCreation?: JsonObject;
   }>,
 ): Promise<CanonicalScopeRecordProposalAcceptResult> {
   for (let attempt = 1; ; attempt += 1) {
@@ -392,6 +394,7 @@ async function transitionAndRepoint(
     (await markCanonicalScopeRecordProposalAccepted(deps.db, {
       proposalId: proposal.proposalId,
       acceptedScopeRecordId: targetScopeRecordId,
+      tcgdexCreation: input.tcgdexCreation,
     })) ?? (await getCanonicalScopeRecordProposal(deps.db, proposal.proposalId));
   if (!transitioned || transitioned.reviewStatus === "rejected") {
     return refuse(409, "scope_record_proposal_rejected", { proposalId: proposal.proposalId });
@@ -835,7 +838,8 @@ async function repointProposalMappings(
 
     const targetStreamId = providerScopeMappingStreamId({ scopeRecordId: input.targetScopeRecordId, ...unit });
     const target = await readMapping(deps, targetStreamId);
-    const own = ownMappingObservation(source.events, input.proposal.name).proposed ?? {
+    const own = ownMappingObservation(source.events, input.proposal.name, input.proposal.evidence.tcgdexCreation)
+      .proposed ?? {
       coordinates: sourceState.coordinates,
       confidence: sourceState.confidence ?? "generated",
       provenance: sourceState.provenance,
@@ -955,6 +959,7 @@ export async function readMapping(
 export function ownMappingObservation(
   events: readonly ProviderScopeMappingEvent[],
   proposalName: string,
+  tcgdexCreation?: unknown,
 ): Readonly<{ proposed: ProviderScopeMappingProposedEvent["data"] | null; otherNames: readonly string[] }> {
   const bySet = new Map<string, ProviderScopeMappingProposedEvent["data"]>();
   for (const event of events) {
@@ -964,7 +969,30 @@ export function ownMappingObservation(
   }
   const observed = [...bySet.values()];
   const own = observed.length === 1 ? observed : observed.filter((data) => observedName(data) === proposalName);
-  const proposed = own.length === 1 ? own[0]! : null;
+  let proposed = own.length === 1 ? own[0]! : null;
+  if (isJsonObject(tcgdexCreation) && observed[0]?.providerKey === "tcgdex") {
+    const { unitKey, languageCode, previousId, setId, observationHash, parents } = tcgdexCreation;
+    if (tcgdexCreation.missing === true) proposed = null;
+    else if (unitKey === observed[0].unitKey && typeof setId === "string" && typeof previousId === "string") {
+      const matching = (id: string) =>
+        own.find((row) => row.coordinates.setId === id && row.coordinates.language.languageCode === languageCode);
+      proposed = matching(setId) ?? null;
+      const previous = matching(previousId);
+      // Discovery normally wrote the new mapping too. A protected source mapping can still name the old ID.
+      if (!proposed && previous && typeof observationHash === "string" && Array.isArray(parents)) {
+        proposed = {
+          ...previous,
+          coordinates: {
+            ...previous.coordinates,
+            setId,
+            seriesId: parents.length === 1 && typeof parents[0] === "string" ? parents[0] : null,
+          },
+          provenance: { ...previous.provenance, sourceId: observationHash, mappingFingerprint: observationHash },
+          evidence: { ...previous.evidence, externalId: setId, observationHash, parents },
+        };
+      }
+    }
+  }
   return { proposed, otherNames: observed.filter((data) => data !== proposed).map(observedName) };
 }
 
