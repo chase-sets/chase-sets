@@ -302,11 +302,14 @@ describeDb("connector-feed-steady-state / connector-feed-connection-state-matrix
     expect(after.e1).toEqual(before.e1);
     expect(after.e2).not.toEqual(before.e2);
     expect(after.e3).toHaveLength(before.e3.length + 1);
-    expect(warned).not.toHaveBeenCalled();
+    expect(warned.mock.calls).toEqual([
+      ["[channels] a connector claim came before its connection's row", { connectionId: target.connectionId }],
+    ]);
     await h.projectConnection();
     const later = await h.request("claim", body);
     expect(later.status).toBe(200);
     expect((await later.json()).reservation.operations).toHaveLength(1);
+    expect(warned).toHaveBeenCalledTimes(1);
   });
   it("still refuses a paused connection's work and another account's pairing while the row is missing", async () => {
     await h.pause();

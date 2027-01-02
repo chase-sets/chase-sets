@@ -192,7 +192,8 @@ impl Refusal {
     }
 }
 
-/// The extension is not told what went wrong, so the log is. None of these says a value from a request or a row.
+/// The extension is not told what went wrong, so the log is. What is said here never holds a value from a request or a
+/// row.
 fn unavailable(why: impl std::fmt::Display) -> Refusal {
     tracing::warn!(%why, "Something an extension asked for failed.");
     Refusal::Unavailable
@@ -440,14 +441,22 @@ impl Connector {
 
     /// `recordConnectorAudit`: one row for each request. Without it the request is no success, whatever came of it.
     async fn note(&self, route: &str, identity: &Identity, reason: &str) -> Result<(), Failed> {
+        let connection = identity.connection.as_deref();
         if reason == Refusal::Unavailable.code() {
-            let connection = identity.connection.as_deref();
             tracing::warn!(
                 route,
                 connection,
                 "An extension was answered as unavailable."
             );
         }
+        let noted = self.noted(route, identity, reason).await;
+        if let Err(why) = &noted {
+            tracing::warn!(%why, route, connection, "What an extension asked for was not noted.");
+        }
+        noted
+    }
+
+    async fn noted(&self, route: &str, identity: &Identity, reason: &str) -> Result<(), Failed> {
         let (id, at) = (grants::uuid()?, now());
         let outcome = match reason {
             ACCEPTED => ACCEPTED,

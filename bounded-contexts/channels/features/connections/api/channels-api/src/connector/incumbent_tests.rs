@@ -379,7 +379,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "    async claim(",
             "\n    },\n",
-            0xd926_253a_5b2d_268b,
+            0x299d_0d24_2342_193a,
         ),
         (
             CLAIMED,

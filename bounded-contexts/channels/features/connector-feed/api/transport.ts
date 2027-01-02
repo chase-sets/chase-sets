@@ -339,8 +339,12 @@ export function createConnectorTransport(
         );
       } catch (error) {
         // The connection's own events admitted this claim, but its projected row can be seconds behind them, for
-        // example during a release. Nothing can wait for a connection without one, so the connector asks again.
+        // example during a release. Nothing can be handed out until it is there, so the connector asks again. The
+        // warning passes too, unless the projection has stopped.
         if (!(error instanceof OutboundSyncError) || error.code !== "connection-not-found") throw error;
+        console.warn("[channels] a connector claim came before its connection's row", {
+          connectionId: input.connectionId,
+        });
         return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, connectionState };
       }
       if (!reservation && !admission.paused && insufficient())

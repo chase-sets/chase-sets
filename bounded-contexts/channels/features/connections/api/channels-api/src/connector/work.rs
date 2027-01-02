@@ -11,6 +11,7 @@ use super::{
     pairings::RETRY,
     skus::{Scope, is_ours},
     taken::{CHANGES, TRACKED, Taken, UNTRACKED, Wanted},
+    unavailable,
 };
 use crate::{
     Row, configuration::Which, count, holds, iso, manual::bind::Said, manual::compose, read_on,
@@ -588,7 +589,7 @@ impl Turn<'_> {
         if is_orders_turn && given.reservation.is_none() && given.orders.is_none() {
             // A row that was there a moment ago is never taken away.
             let Taken::Given(reservation) = self.reserves(most, kinds).await? else {
-                return Err(Refusal::Unavailable);
+                return Err(unavailable("the row of a connection is gone"));
             };
             given.reservation = reservation;
         }

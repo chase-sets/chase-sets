@@ -10,6 +10,7 @@ use super::{
     history::{self, Read},
     policy::bearer,
     skus::{self, Answers},
+    unavailable,
 };
 use crate::{configuration::Which, manual::snapshot::LOCK};
 use chase_sets_api_mounts::{Answer, Call, Failed, LARGEST_BODY};
@@ -279,7 +280,7 @@ impl Connector {
             Ok(body) => body,
             // One that would need too much here is handed on by the host.
             Err(answer) if answer.status == StatusCode::PAYLOAD_TOO_LARGE => return Ok(false),
-            Err(_) => return Err(Refusal::Unavailable),
+            Err(_) => return Err(unavailable("an upload could not be read")),
         };
         let sent = Sent::of(&body, limits);
         let which = Which {

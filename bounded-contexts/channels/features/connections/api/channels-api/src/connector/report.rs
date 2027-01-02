@@ -3,7 +3,7 @@
 //! about to upload, and asks before it puts that on sale. An order pull goes on to the TypeScript API.
 
 use super::{
-    ACCEPTED, Connector, Identity, Refusal, claims, finish, grants,
+    ACCEPTED, Connector, Identity, Refusal, claims, finish, grants, unavailable,
     ingest::{closed, is_opaque},
     policy::bearer,
     runs::{self, Begin, By, Move},
@@ -597,7 +597,7 @@ impl Connector {
             Ok(body) => body,
             // One that would need too much here is handed on by the host.
             Err(answer) if answer.status == StatusCode::PAYLOAD_TOO_LARGE => return Ok(Done::Left),
-            Err(_) => return Err(Refusal::Unavailable),
+            Err(_) => return Err(unavailable("a report could not be read")),
         };
         let said = match sent(&body) {
             Ok(said) => said,
@@ -636,7 +636,7 @@ impl Connector {
                     Ok(Taken::Settled) => Ok(Done::Settled),
                     Ok(Taken::Elsewhere) => Err(Stop::Done(Done::Left)),
                     Ok(Taken::Refused(why)) => Err(Stop::Done(Done::refused(why))),
-                    Err(_) => Err(Stop::Refusal(Refusal::Unavailable)),
+                    Err(why) => Err(Stop::Refusal(unavailable(format_args!("{why:?}")))),
                 }
             }
         };

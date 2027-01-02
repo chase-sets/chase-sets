@@ -3,7 +3,7 @@
 //! sorting of its `held-raises.ts`. A reservation is one export of the seller's Live inventory, one order that has
 //! shipped, or changes of listings that are all of one kind.
 
-use super::{Connector, Refusal, finish, grants};
+use super::{Connector, Refusal, finish, grants, unavailable};
 use crate::{
     NAME as CHANNELS, Row, column, count,
     holds::Held,
@@ -264,7 +264,7 @@ pub enum Taken {
     /// None where nothing may be taken now.
     Given(Option<Value>),
     /// The connection's own events let the extension in, but its row is not written yet, for example during a release.
-    /// Nothing can wait for it then, and the extension asks again.
+    /// Nothing can be handed out until it is there, and the extension asks again.
     TooSoon,
 }
 
@@ -281,7 +281,12 @@ impl Connector {
         db.begin().await?;
         let environment = match standing(&mut db, wanted.connection).await {
             Ok(Some(environment)) => environment,
-            Ok(None) => return finish(db, Ok(Taken::TooSoon)).await,
+            Ok(None) => {
+                // It passes, unless what writes the rows has stopped.
+                let connection = wanted.connection;
+                tracing::warn!(connection, "An extension came before its connection's row.");
+                return finish(db, Ok(Taken::TooSoon)).await;
+            }
             Err(refusal) => return finish(db, Err(refusal)).await,
         };
         let connection = wanted.connection.to_owned();
@@ -301,7 +306,7 @@ impl Connector {
                 let given = given(&mut db, wanted, &environment, &sources).await;
                 given.map(Taken::Given)
             }
-            Err(_) => Err(Refusal::Unavailable),
+            Err(why) => Err(unavailable(format_args!("{why:?}"))),
         };
         finish(db, given).await
     }
@@ -317,7 +322,7 @@ async fn standing(db: &mut Session, connection: &str) -> Result<Option<String>, 
         return Err(Refusal::NotAllowed);
     }
     if text(row, "provider_key")? != TCGPLAYER {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("the connection is not one of TCGplayer's"));
     }
     Ok(Some(text(row, "environment")?.to_owned()))
 }
@@ -374,7 +379,7 @@ async fn export(db: &mut Session, of: &Reservation<'_>) -> Result<Option<Value>,
         return Ok(None);
     };
     if !live_export::is_as_asked(row) {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("an export that waits is not as it was asked for"));
     }
     if !live_export::fits_lease(of.wanted.lease_ms) {
         return Ok(None);
@@ -394,7 +399,7 @@ async fn export(db: &mut Session, of: &Reservation<'_>) -> Result<Option<Value>,
     ]
     .map(Said::from);
     if db.query(TAKE_EXPORT, &Said::all(&params)).await?.len() != 1 {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("an export changed while it was taken"));
     }
     Ok(Some(json!({
         "operationId": operation,
@@ -427,10 +432,12 @@ async fn shipped(
         return Ok(None);
     };
     if WriteBack::read(row).is_none() {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("how an order is sent cannot be read"));
     }
     let payload = column(row, "payload")?.as_object();
-    let mut payload = payload.ok_or(Refusal::Unavailable)?.clone();
+    let mut payload = payload
+        .ok_or_else(|| unavailable("how an order is sent cannot be read"))?
+        .clone();
     let kind = text(row, "operation_kind")?;
     if kind == UNTRACKED && !of.wanted.has_letter_messages {
         payload = write_back::without_message(payload);
@@ -453,7 +460,7 @@ async fn shipped(
     ]
     .map(Said::from);
     if db.query(TAKE_SHIPPED, &Said::all(&params)).await?.len() != 1 {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("how an order is sent changed while it was taken"));
     }
     Ok(Some(json!({
         "operationId": operation,
@@ -722,7 +729,7 @@ async fn taken(
     .map(Said::from);
     let claimed = read_on(db, TAKE, &Said::all(&params)).await?;
     if claimed.len() != sent.len() {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("a change of a listing changed while it was taken"));
     }
     let mut told = Vec::with_capacity(claimed.len());
     for mut row in claimed {
