@@ -80,10 +80,14 @@ describe("a scheduled provider scope refresh with a profile it cannot read", () 
         profileVersions: () => profilesWithout("ygojson", missing),
       });
 
-      const summary = await harness.runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+      const first = await harness.runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+      const second = await harness.runtime.processScheduledRefresh({ context: TEST_CONTEXT });
 
-      expect(summary).toMatchObject({ providersDue: 2, failures: 1 });
-      expect(summary.providers.map(({ providerKey, status }) => [providerKey, status])).toEqual([
+      expect([first, second].map(({ providersDue, failures }) => [providersDue, failures])).toEqual([
+        [1, 1],
+        [1, 0],
+      ]);
+      expect([...first.providers, ...second.providers].map(({ providerKey, status }) => [providerKey, status])).toEqual([
         ["ygojson", "failed"],
         ["ygoprodeck", "succeeded"],
       ]);
@@ -142,13 +146,14 @@ function scheduledHarness(input: {
   profileVersions: () => readonly CatalogProviderIntegrationProfileVersionRecord[];
 }) {
   let claims = 0;
+  const due = [...input.due];
   const requests: string[] = [];
   const completionWrites: Array<{ providerKey: unknown; status: unknown; error: unknown }> = [];
   const db = {
     async query(sql: string, params: readonly unknown[] = []) {
       if (sql.includes("SET next_run_at") && sql.includes("RETURNING")) {
         claims += 1;
-        return { rows: input.due.map(claimedScheduleRow) };
+        return { rows: due.splice(0, 1).map(claimedScheduleRow) };
       }
       if (sql.includes("SET last_run_completed_at")) {
         completionWrites.push({ providerKey: params[0], status: params[2], error: params[4] });
