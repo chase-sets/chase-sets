@@ -520,23 +520,22 @@ function settledDeployRun(run, checkedAt) {
 }
 
 // A rerun raises the attempt and restarts the run, so a kept fact matches one finished attempt only.
+// An entry of the wrong shape is read again.
 function reusableDeployFact(run, facts) {
-  const runId = String(run.id);
-  const fact = Object.hasOwn(facts, runId) ? facts[runId] : null;
-  const objects = (values) =>
-    Array.isArray(values) && values.every((value) => value !== null && typeof value === "object");
+  const fact = Object.hasOwn(facts, run.id) ? facts[run.id] : null;
   if (
-    !fact ||
     !finishedDeployRun(run) ||
-    fact.attempt !== run.run_attempt ||
+    fact?.attempt !== run.run_attempt ||
     fact.conclusion !== run.conclusion ||
-    fact.startedAt !== run.run_started_at ||
-    !objects(fact.jobs) ||
-    !objects(fact.releaseArtifacts) ||
-    !fact.jobs.every((job) => job.steps === undefined || objects(job.steps))
+    fact.startedAt !== run.run_started_at
   )
     return null;
-  return { jobs: fact.jobs.map(deployJobFacts), releaseArtifacts: fact.releaseArtifacts.map(releaseRecordFacts) };
+  try {
+    if (![...fact.jobs, ...fact.releaseArtifacts].every(plainObject)) return null;
+    return { jobs: fact.jobs.map(deployJobFacts), releaseArtifacts: fact.releaseArtifacts.map(releaseRecordFacts) };
+  } catch {
+    return null;
+  }
 }
 
 // Every field the delivery-health numbers read from a deploy job.

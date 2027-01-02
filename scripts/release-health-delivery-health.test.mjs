@@ -2996,7 +2996,10 @@ describe("facts kept from the previous record", () => {
     expect(reads(firstFixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
     expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
 
-    const secondFixture = transport(history(), { previous: previousRecord(first.facts) });
+    // Only a finished run is taken from the file, whatever the file says about a running one.
+    const running = { attempt: 1, conclusion: null, startedAt: iso(49), jobs: [], releaseArtifacts: [] };
+    const written = { ...first.facts, deployRuns: { ...first.facts.deployRuns, 403: running } };
+    const secondFixture = transport(history(), { previous: previousRecord(written) });
     const second = await collect(secondFixture);
     expect(reads(secondFixture.ledger, "jobs")).toEqual([403]);
     expect(reads(secondFixture.ledger, "artifacts")).toEqual([403, 9001]);
@@ -3043,10 +3046,7 @@ describe("facts kept from the previous record", () => {
     ["facts without runs", { facts: { deployRuns: null } }],
     ["facts written after this collection's cutoff", { facts: { generatedAt: "2026-07-18T12:00:01.000Z" } }],
     ["facts without a time", { facts: { generatedAt: undefined } }],
-    [
-      "a run entry of the wrong shape",
-      { facts: { deployRuns: { 400: { jobs: [null] }, 401: 7, 402: { jobs: "x" } } } },
-    ],
+    ["a run entry of the wrong shape", { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 402: { jobs: "x" } } } }],
   ])("reads every run as before when the previous record is %s", async (_name, overrides) => {
     const first = await collect(transport(history()));
     const kept = overrides.facts
