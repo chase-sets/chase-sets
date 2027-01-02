@@ -182,7 +182,7 @@ const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress)\.mjs$/,
 ];
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
@@ -196,7 +196,7 @@ const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
@@ -208,7 +208,7 @@ const cortenPublicBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/public\//,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local

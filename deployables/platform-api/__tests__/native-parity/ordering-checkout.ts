@@ -887,7 +887,7 @@ export async function evidenceWindows(bench: Bench) {
 /** Nobody checks out before launch, or learns what it would come to, whatever is asked. */
 export async function closed(bench: Bench) {
   const { databases } = bench;
-  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();

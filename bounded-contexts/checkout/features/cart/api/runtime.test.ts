@@ -68,7 +68,7 @@ function readyLine(overrides: Partial<CheckoutCartLineRow> = {}): CheckoutCartLi
 }
 
 describe("checkout cart runtime", () => {
-  it("marks the Cart handler set as Inline Apply eligible", () => {
+  it("declares inlineApply for the Cart handler set", () => {
     const { eventStore } = createInMemoryEventStore();
     const runtime = createCheckoutCartRuntime({
       eventStore,

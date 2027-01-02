@@ -232,7 +232,7 @@ export async function histories(bench: Bench) {
 /** Nobody checks out before launch, and the carrier isn't asked then. */
 export async function closed(bench: Bench) {
   const n = await begin(bench, 351);
-  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();

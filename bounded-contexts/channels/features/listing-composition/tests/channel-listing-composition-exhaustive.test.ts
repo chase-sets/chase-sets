@@ -652,6 +652,31 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
     }
   });
 
+  it("wants the same of a listing while its connection is paused, so a pause takes nothing down", () => {
+    const whilePaused = (input: ChannelListingCompositionInput): ChannelListingCompositionInput => ({
+      ...input,
+      connection: { ...input.connection, connectionStatus: "paused" },
+    });
+    const published = {
+      ...listingInput(),
+      link: { kind: "existing", state: completePublishedLink },
+    } as const;
+    expect(composeChannelListingPublication(whilePaused(published))).toMatchObject({
+      kind: "publishable",
+      intent: "update",
+    });
+    const cases = reasonCases();
+    for (const reason of channelPublicationBlockingReasons) {
+      if (reason === "connection-not-active") continue;
+      for (const link of [{ kind: "none" }, published.link] as const) {
+        const active = { ...cases[reason](), link };
+        expect(composeChannelListingPublication(whilePaused(active)), reason).toEqual(
+          composeChannelListingPublication(active),
+        );
+      }
+    }
+  });
+
   it("keeps every independent guard's delist/blocked result while the exact clamp pause is held fixed", () => {
     const cases = reasonCases();
     const governing = channelPublicationBlockingReasons.filter(
@@ -887,7 +912,7 @@ function reasonCases(): Record<ChannelPublicationBlockingReason, () => ChannelLi
       input.providerCatalogItemReference = { kind: "ambiguous", candidateCount: 2 };
     }),
     "connection-not-active": mutate((input) => {
-      input.connection.connectionStatus = "paused";
+      input.connection.connectionStatus = "disconnected";
     }),
     "listing-not-active": mutate((input) => {
       if (input.listing.kind !== "present") throw new Error("expected listing facts");

@@ -349,7 +349,6 @@ export function createSettlementLiabilityReconciliationRunners({
 }
 
 type CreateSettlementJobRunnersConfig = Readonly<{
-  settlementPayoutReconciliationJobLaneCount: number;
   workerId: string;
   leaseTtlMs: number;
   settlementPayoutReconciliationJobWorkflowMaxActiveClaims: number;
@@ -368,7 +367,7 @@ export function createSettlementJobRunners({
 
   return createDurableJobLaneRunners({
     workflowName: "settlement.payout-reconciliation-jobs",
-    laneCount: input.settlementPayoutReconciliationJobLaneCount,
+    laneCount: 1,
     runLane: async (lane) => ({
       processed: await processNextPayoutReconciliationJob({
         claimOwnerId: `${input.workerId}:${lane.laneName}`,

@@ -192,20 +192,19 @@ const marketplaceOf = (side: Side) =>
   });
 
 /** The worker's own runner of a lane over one runtime's databases, whose services have read nothing yet. */
-function incumbent(side: Side, workerId: string, of: string) {
+function incumbent(side: Side, workerId: string) {
   const inventory = inventoryModule.createServices(createProjectionAwarePool(side.inventory), {});
   const runners = pricingModule.workerJobFactories.createBulkRepriceIngestionJobRunners({
     services: { pricing: pricingOf(side), marketplace: marketplaceOf(side), inventory },
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      pricingBulkRepriceJobLaneCount: 2,
       pricingBulkRepriceJobWorkflowMaxActiveClaims: 1,
       pricingBulkRepriceJobMaxActiveClaimsPerJob: 1,
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   } as never);
-  const found = runners.filter((runner) => runner.name === of);
+  const found = runners.filter((runner) => runner.name === lane);
   expect(found.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return found[0]!;
 }
@@ -702,14 +701,14 @@ it.skipIf(!config)(
         return ask(each(keys), listing.seller);
       };
 
-      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; of?: string }>;
+      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; lease?: string }>;
       // The incumbent runs until its lane is idle, as the worker keeps it running.
-      const ts = async (side: Side = inc, { worker = WORKER, signal, of = lane }: Turn = {}) => {
-        const runner = incumbent(side, worker, of);
+      const ts = async (side: Side = inc, { worker = WORKER, signal, lease = lane }: Turn = {}) => {
+        const runner = incumbent(side, worker);
         for (let processed = 0; ; ) {
           const turn = await tryRunWithRenewedLease(
             createPostgresWorkerLeasePort(side.control),
-            { leaseName: "job:" + of, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
+            { leaseName: "job:" + lease, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
             (context) => runner.runOnce(context),
           );
           if (!turn.acquired) return "contended";
@@ -1126,21 +1125,21 @@ it.skipIf(!config)(
         await gone();
         console.info("f: a claim and a lease taken over");
 
-        // A lane beside this one, which only the incumbent has, takes another seller's upload meanwhile. A second
-        // worker with this lane waits its turn.
+        // Somebody with a lease of their own takes another seller's upload meanwhile. A second worker with this
+        // lane waits its turn.
         const mine = await upload(["one", "two"]);
         const beside = await upload(["three", "four"], { seller: "acc_second" });
         const first = start();
         await until("a price under way", asleep);
         const [second, other] = await Promise.all([
           probe({ owner: "another-worker" }),
-          ts(native, { worker: "another-worker", of: lane.replace("lane-1", "lane-2") }),
+          ts(native, { worker: "another-worker", lease: "another-lease" }),
         ]);
         note("g-lanes", await first.receipt(), second, other, await state(mine), await state(beside), await ts());
         note("g-lanes-prices", (await news()).split("; ").sort().join("; "));
         await parity("outcome");
         await gone();
-        console.info("g: two lanes at once");
+        console.info("g: two uploads at once");
 
         // Both workers know the lane during a handover. Each goes on with an upload the other began.
         await sized(1, 1);
@@ -1538,7 +1537,7 @@ it.skipIf(!config)(
 // brackets what a batch recorded of its listings.
 const RECEIPTS: string[] = [
   "a-every=ran 1 1 1 0 | processed 1 | lst_active 12.00 USD; lst_draft 12.50 USD; lst_euro 12.00 EUR; lst_paused 12.00 USD; lst_by-sku 12.00 USD; lst_by-option 12.00 USD; [7 succeeded, 6 error]",
-  "a-every-rows=2 applied lst_active; 3 applied lst_draft; 4 unchanged lst_same; 5 failed lst_gone: Withdrawn listings cannot be updated.; 6 failed lst_nowhere: Listing not found.; 7 failed lst_taken: Listing not found.; 8 failed: Listing 'lst_others' was not found for this account.; 9 failed: Listing 'lst_unknown' was not found for this account.; 10 failed lst_cheap: The sales fee is more than this price, so a sale would cost you money. Enter a higher price.; 11 failed lst_uncovered: Price edit fee locks must cover listed quantity.; 12 applied lst_euro; 13 failed lst_coin: Price currency code must be a three-letter ISO-4217 code.; 14 applied lst_paused; 15 failed lst_shown-paused: Listing 'lst_shown-paused' is 'paused' and not eligible for repricing.; 16 failed lst_priceless: Listing 'lst_priceless' has an incomplete price and needs seller-authored currency.; 17 applied lst_by-sku; 18 applied lst_by-option; 19 failed: Seller SKU 'twice' maps to more than one item for this account.; 20 failed: Seller SKU 'unstocked' is registered but has no matching inventory item.; 21 failed: Seller SKU 'theirs' is registered but has no matching inventory item.; 22 failed: Seller SKU 'unlisted' has no active listing to reprice.; 23 failed: Seller SKU 'unknown' is not registered for this account.; 24 failed lst_active: Listing 'lst_active' already has a price update from an earlier row in this upload.; 25 failed lst_by-sku: Listing 'lst_by-sku' already has a price update from an earlier row in this upload.; 26 failed lst_by-sku: Listing 'lst_by-sku' already has a price update from an earlier row in this upload.; 27 failed: Row must include a sellerSku or a listingId.; 28 failed: Row is missing a new price.; 29 failed: New price '1.234' is not a valid positive money amount at or below 9999999999.99.; 30 failed: New price '0' is not a valid positive money amount at or below 9999999999.99.; 31 failed: New price '99999999999.00' is not a valid positive money amount at or below 9999999999.99.; 32 failed: New price '-1' is not a valid positive money amount at or below 9999999999.99.; 33 failed lst_un named: This ID is invalid. Check it and try again.",
+  "a-every-rows=2 applied lst_active; 3 applied lst_draft; 4 unchanged lst_same; 5 failed lst_gone: Withdrawn listings cannot be updated.; 6 failed lst_nowhere: Listing not found.; 7 failed lst_taken: Listing not found.; 8 failed: Listing 'lst_others' was not found for this account.; 9 failed: Listing 'lst_unknown' was not found for this account.; 10 failed lst_cheap: The sales fee is more than this price, so a sale would cost you money. Enter a higher price.; 11 failed lst_uncovered: Price edit fee locks must cover listed quantity.; 12 applied lst_euro; 13 failed lst_coin: Price currency code must be a three-letter ISO-4217 code.; 14 applied lst_paused; 15 failed lst_shown-paused: Listing 'lst_shown-paused' is 'paused' and not eligible for repricing.; 16 failed lst_priceless: Listing 'lst_priceless' has an incomplete price and needs seller-authored currency.; 17 applied lst_by-sku; 18 applied lst_by-option; 19 failed: Seller SKU 'twice' maps to more than one item for this account.; 20 failed: Seller SKU 'unstocked' is registered but has no matching inventory item.; 21 failed: Seller SKU 'theirs' is registered but has no matching inventory item.; 22 failed: Seller SKU 'unlisted' has no active listing to reprice.; 23 failed: Seller SKU 'unknown' is not registered for this account.; 24 failed lst_active: Listing 'lst_active' already has a price update from an earlier row in this upload.; 25 failed lst_by-sku: Listing 'lst_by-sku' already has a price update from an earlier row in this upload.; 26 failed lst_by-sku: Listing 'lst_by-sku' already has a price update from an earlier row in this upload.; 27 failed: Row must include a sellerSku or a listingId.; 28 failed: Row is missing a new price.; 29 failed: New price '1.234' has more than two decimals.; 30 failed: New price '0' is not a valid positive money amount at or below 9999999999.99.; 31 failed: New price '99999999999.00' is not a valid positive money amount at or below 9999999999.99.; 32 failed: New price '-1' is not a valid positive money amount at or below 9999999999.99.; 33 failed lst_un named: This ID is invalid. Check it and try again.",
   "a-inputless=ran 1 1 1 0 | processed 1 | ",
   "a-inputless-job=completed completed 0/0 attempt 1 (0 0 0 0 of 0) | completed completed 0/0 attempt 1 (0 0 0 0 of 0)",
   "b-waves=ran 1 1 1 0 | processed 1 | lst_one 12.00 USD; lst_two 12.00 USD; [2 succeeded]; lst_one 13.00 USD; lst_three 13.00 USD; [2 succeeded]; lst_four 12.00 USD; [1 succeeded]",
@@ -1609,11 +1608,11 @@ const RECEIPTS: string[] = [
   "k-upload-policy=ran 1 0 0 1 | processed 1 | failed failed 1/1 attempt 1 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (0 0 1 0 of 1) | 1 failed: We stopped before this row and didn't change its price. You can upload it again. | ",
   "k-spent=ran 1 0 0 1 | processed 0 | failed failed 0/1 attempt 10 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (0 0 0 1 of 1) | 1 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again. | ",
   "k-midway=ran 1 0 0 1 | processed 1 | lst_one 12.00 USD; lst_two 12.00 USD; [2 succeeded]",
-  "k-midway-job=failed failed 5/7 attempt 1 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (2 0 3 2 of 7) | 1 applied lst_one; 2 applied lst_two; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 failed: We stopped before this row and didn't change its price. You can upload it again.; 6 failed: New price '1.234' is not a valid positive money amount at or below 9999999999.99.; 7 failed: We stopped before this row and didn't change its price. You can upload it again.",
+  "k-midway-job=failed failed 5/7 attempt 1 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (2 0 3 2 of 7) | 1 applied lst_one; 2 applied lst_two; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 failed: We stopped before this row and didn't change its price. You can upload it again.; 6 failed: New price '1.234' has more than two decimals.; 7 failed: We stopped before this row and didn't change its price. You can upload it again.",
   "k-midway-later=ran 1 0 0 1 | processed 1 | lst_one 12.00 USD; lst_two 12.00 USD; [2 succeeded]",
-  "k-midway-later-job=failed failed 3/7 attempt 2 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (2 0 1 4 of 7) | 1 applied lst_one; 2 applied lst_two; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 6 failed: New price '1.234' is not a valid positive money amount at or below 9999999999.99.; 7 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.",
+  "k-midway-later-job=failed failed 3/7 attempt 2 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (2 0 1 4 of 7) | 1 applied lst_one; 2 applied lst_two; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 6 failed: New price '1.234' has more than two decimals.; 7 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.",
   "k-midway-spent=ran 1 0 0 1 | processed 0 | ",
-  "k-midway-spent-job=failed failed 2/7 attempt 10 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (1 0 1 5 of 7) | 1 applied lst_one; 2 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 6 failed: New price '1.234' is not a valid positive money amount at or below 9999999999.99.; 7 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.",
+  "k-midway-spent-job=failed failed 2/7 attempt 10 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (1 0 1 5 of 7) | 1 applied lst_one; 2 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 3 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 4 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 5 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.; 6 failed: New price '1.234' has more than two decimals.; 7 unconfirmed: We couldn't confirm this price. Check the listing before you upload it again.",
   "k-given-back=ran 1 0 0 1 | processed 0 | ",
   "k-given-back-job=failed failed 1/2 attempt 10 We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again. (0 0 1 1 of 2) | 1 unconfirmed lst_one: We couldn't confirm this price. Check the listing before you upload it again.; 2 failed: We stopped before this row and didn't change its price. You can upload it again.",
   "k-given-back-but-once=ran 1 0 0 1 | processed 0 | ",

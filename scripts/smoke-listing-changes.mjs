@@ -1,5 +1,6 @@
-// What somebody does who sells a card: stock it, list it, change the price and the quantity, pause it, put it back on
-// sale and withdraw it. The staging money smoke does so as the seller it registered itself.
+// What somebody does who sells a card: plan to be away, be away and come back, stock the card, have a price proposed for
+// it, list it, change the price, the quantity and the limit for one Order, pause it, put it back on sale and withdraw it.
+// The staging money smoke does so as the seller it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
@@ -8,6 +9,7 @@ import { createReadAfterWriteReceiptFromCommitReceipt, decodeCommitReceipt } fro
 
 const LISTINGS = "/api/marketplace/account/listings";
 const AVAILABILITY = "/api/marketplace/account/listing-availability";
+const UNLISTED = "/api/marketplace/account/unlisted-stock";
 const STOCK = "/api/inventory/items";
 const READS = 30;
 const CHANGES_MS = 300_000;
@@ -22,6 +24,8 @@ const NEED_A_PHOTO = ["chc_seed_condition_mint", "chc_seed_condition_pristine"];
 const PRICE = "249.00";
 const LOWER_PRICE = "248.00";
 const OTHERS_ASK_LESS_THAN = 200;
+const UNITS_PER_ORDER = 1;
+const DAY_MS = 86_400_000;
 const PLACE = {
   name: "Staging Smoke",
   line1: "1 Market Street",
@@ -37,8 +41,9 @@ const PLACE = {
  * What is told names no account, listing or card.
  *
  * The seller's shop is away before anything is stocked and stays so, which keeps the listing from search, alerts and
- * checkouts also while it is on sale. Only its own address shows it, as not for sale now. Whatever fails, the listing is
- * withdrawn and the stock emptied at the end.
+ * checkouts also while it is on sale. Only its own address shows it, as not for sale now. Nor may the shop open once the
+ * listing is withdrawn: alerts go by what the shop is when they read a listing, also when they read it all again. Whatever
+ * fails, the listing is withdrawn and the stock emptied at the end.
  */
 export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, registered, mayList }) {
   const mode = readEnv("SMOKE_LISTING_CHANGES", env);
@@ -55,7 +60,9 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
   const listing = { id: `lst_${ulid()}`, itemId: null, isAskedFor: false, isMade: false };
   const { step, outcome } = steps();
 
-  const reads = await step(() => sell(withLimit(CHANGES_MS), registered.accountId, listing, pause));
+  const changing = withLimit(CHANGES_MS);
+  await step(() => beAway(changing, pause));
+  const reads = await step(() => sell(changing, registered.accountId, listing, pause, step));
   const ending = withLimit(ENDING_MS);
   await step(() => withdraw(ending, listing, pause));
   await step(() => emptyStock(ending, listing, pause));
@@ -72,9 +79,10 @@ const stockAttempt = () => ({ "Inventory-Mutation-Attempt": randomUUID() });
  */
 const readAfter = (receipt) => createReadAfterWriteReceiptFromCommitReceipt(receipt, Date.now() - 5_000);
 
-/** Leaves the listing on sale, of a shop that is away. */
-async function sell({ send, ask }, accountId, listing, pause) {
-  const until = async (label, path, isShown, named = () => ({})) => {
+/** Reads a page until it shows the change, and tells how many reads that took. */
+const reading =
+  ({ send }, pause) =>
+  async (label, path, isShown, named = () => ({})) => {
     for (let read = 1; ; read += 1) {
       const answer = await send(label, path, { named: named() });
       if (answer.status !== 404 && answer.code !== "projection_freshness_timeout") assertStatus(label, answer, 200);
@@ -83,6 +91,46 @@ async function sell({ send, ask }, accountId, listing, pause) {
       await pause();
     }
   };
+
+/**
+ * Plans an absence that is far ahead and drops the plan, then sets the shop to away and opens it again. All of it before
+ * there is any stock. Setting the shop to away drops a plan too, so none is left where a step fails.
+ */
+async function beAway(asked, pause) {
+  const until = reading(asked, pause);
+  const day = (days) => new Date(Date.now() + days * DAY_MS).toISOString();
+  const window = { startsAt: day(30), endsAt: day(37), reasonCategory: "travel" };
+  await asked.ask("planning to be away", `${AVAILABILITY}/away-window`, { body: window, named: attempt() });
+  await until("the planned absence", AVAILABILITY, (told) => Boolean(told?.away_window_starts_at));
+  await asked.ask("dropping that plan", `${AVAILABILITY}/away-window`, { method: "DELETE", named: attempt() });
+  await until("the dropped plan", AVAILABILITY, (told) => told?.away_window_starts_at === null);
+  await asked.ask("being away", `${AVAILABILITY}/disable`, { body: { reasonCategory: "travel" }, named: attempt() });
+  await until("the absence", AVAILABILITY, (told) => told?.status === "unavailable");
+  await asked.ask("opening the shop again", `${AVAILABILITY}/enable`, { body: {}, named: attempt() });
+  await until("the shop that is open again", AVAILABILITY, (told) => told?.status === "available");
+}
+
+/** Has prices proposed for the stock and sets its own. Confirming would put the stock on sale under ids nobody knows here. */
+async function reviewStock(asked, itemId, pause) {
+  await asked.ask("asking for prices of the stock", UNLISTED, { body: {} });
+  let review;
+  await reading(asked, pause)("the prices of the stock", UNLISTED, (told) => {
+    review = told?.review;
+    return review?.status === "ready";
+  });
+  const prices = [{ inventoryItemId: itemId, priceAmount: PRICE }];
+  const body = { revision: review.revision, prices };
+  await asked.ask("setting a price for the stock", `${UNLISTED}/prices`, { body });
+  const { items } = (await asked.ask("the stock that is ready to list", `${UNLISTED}/items`)) ?? {};
+  const isPriced =
+    items?.length === 1 && items[0].inventoryItemId === itemId && Number(items[0].priceAmount) === Number(PRICE);
+  assert(isPriced, "Expected the stock to be ready to list at the price that was set.");
+}
+
+/** Leaves the listing with the shop away. */
+async function sell(asked, accountId, listing, pause, step) {
+  const { send, ask } = asked;
+  const until = reading(asked, pause);
 
   // Alerts go by what Discovery knows of the seller, which another group writes. Discovery takes a new account for one
   // whose shop is open, whatever it read of the shop before, so the account has to be there first.
@@ -128,6 +176,7 @@ async function sell({ send, ask }, accountId, listing, pause) {
   listing.itemId = stocked.inventoryItemId;
   const inStock = `/api/marketplace/account/listing-inventory?inventoryItemId=${encodeURIComponent(listing.itemId)}`;
   const readsUntilStocked = await until("the stock to list", inStock, (told) => told?.items?.length === 1);
+  await step(() => reviewStock(asked, listing.itemId, pause));
 
   const made = {
     body: {
@@ -150,7 +199,8 @@ async function sell({ send, ask }, accountId, listing, pause) {
   const isNow = (expected) => (told) =>
     told?.status === expected.status &&
     Number(told.price_amount) === Number(expected.price) &&
-    told.quantity_cap === expected.quantity;
+    told.quantity_cap === expected.quantity &&
+    (told.max_units_per_order ?? null) === (expected.perOrder ?? null);
   const reads = {};
   const shows = async (name, label, expected) => {
     reads[name] = await until(label, page, isNow(expected));
@@ -166,12 +216,29 @@ async function sell({ send, ask }, accountId, listing, pause) {
   const feeQuoteFingerprint = quote?.fee_quote_fingerprint;
   assert(feeQuoteFingerprint, "Expected the fee at the new price to be quoted.");
   await change("changing the quantity", "quantity-cap", { quantityCap: UNITS, feeQuoteFingerprint });
-  const changed = { price: LOWER_PRICE, quantity: UNITS };
+  await change("limiting the units of an order", "purchase-limits", { maxUnitsPerOrder: UNITS_PER_ORDER });
+  const changed = { price: LOWER_PRICE, quantity: UNITS, perOrder: UNITS_PER_ORDER };
   await shows("readsUntilChanged", "the changed listing", { ...changed, status: "active" });
   await change("pausing the listing", "pause");
   await shows("readsUntilPaused", "the paused listing", { ...changed, status: "paused" });
   await putOnSale("putting the listing back on sale", { send, page, pause });
   await shows("readsUntilBackOnSale", "the listing back on sale", { ...changed, status: "active" });
+
+  // The same two changes as somebody makes them who has many listings.
+  const together = async (label, path, body, expected) => {
+    const told = await ask(label, `${LISTINGS}/${path}`, { body: { batchId: `smoke-${randomUUID()}`, ...body } });
+    const isDone = told?.items?.length === 1 && told.items[0].outcome === expected;
+    assert(isDone, `Expected ${label} to say that the one listing was changed.`);
+  };
+  const updates = [{ listingId: listing.id, priceAmount: PRICE, priceCurrencyCode: "USD" }];
+  await together("changing several prices", "prices/bulk", { updates }, "applied");
+  const several = { family: "listing.pause", listingIds: [listing.id] };
+  await together("pausing several listings", "batch", several, "succeeded");
+  await shows("readsUntilChangedTogether", "the listing changed with others", {
+    ...changed,
+    price: PRICE,
+    status: "paused",
+  });
   return { readsUntilStocked, ...reads };
 }
 

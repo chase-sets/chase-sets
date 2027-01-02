@@ -275,6 +275,7 @@ describe("the platform API's native host in its pod", () => {
       "authenticity",
       "catalog",
       "catalog-promotions",
+      "channel-connector",
       "channels",
       "checkout",
       "collections",
@@ -325,11 +326,11 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiStreamRoutes).toEqual(routes);
   });
 
-  it("tells pages of changes, pairs a seller's extension and gives it its work in previews only", () => {
-    const { "channel-connector": databases, realtime, ...others } = nativeApiPreviewContexts;
-    expect(databases).toBeDefined();
+  it("tells pages of changes in previews only, and nowhere in production pairs a seller's extension", () => {
+    const { realtime, ...others } = nativeApiPreviewContexts;
     expect(realtime).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
+    expect(nativeApiProductionContexts).not.toHaveProperty("channel-connector");
   });
 
   it("signs people in and registers them in previews only, and tells staging's who they are", () => {

@@ -13,6 +13,7 @@ pub mod bound;
 pub mod claims;
 pub mod exports;
 pub mod held;
+pub(crate) mod in_place;
 #[cfg(feature = "native-postgres")]
 pub mod pass;
 #[cfg(feature = "native-postgres")]

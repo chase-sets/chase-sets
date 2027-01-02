@@ -436,6 +436,9 @@ export async function behind(bench: Bench) {
     onChannel(last!),
     toMillisecond(0),
   ]);
+  // Statistics that the server took by itself while the rows above were still coming tell it of a few. It then compares
+  // every change with every lane, some seconds for each of the ten looks.
+  await everywhere(bench, `ANALYZE ${operations}, channel_outbound_lanes, channels_channel_listing_links`, []);
   await comes(bench, "a lower quantity behind many", of, { ...all, history: "granted" }, "update 1@99");
   await alike(bench, "after many that waited");
   for (const table of [operations, "channel_outbound_lanes", "channels_channel_listing_links"])
@@ -570,6 +573,24 @@ export async function stopped(bench: Bench) {
     await comes(bench, "a change after that", of, all, "update 5@105");
   }
   await alike(bench, "after every hold");
+}
+
+/** A pause keeps what waits and what is under way. Both go on when it is over. */
+export async function paused(bench: Bench) {
+  for (const door of doors) {
+    const of = await ready(bench, door);
+    await wants(bench, of, [{}, { is: [3, 250] }, { change: delist }]);
+    await comes(bench, "one change before a pause", of, { ...all, maxOperations: 1 }, "update 5@105");
+    await held.goesOn(bench, of.connection, "paused");
+    await comes(bench, "a claim in the pause", of, all, "is paused");
+    await comes(bench, "another claim in the pause", of, { capabilities: ["delist"] }, "is paused");
+    await alike(bench, `in a pause, ${door}`);
+    await held.goesOn(bench, of.connection, "resumed");
+    await comes(bench, "what is no longer for sale after the pause", of, { capabilities: ["delist"] }, "delist");
+    await comes(bench, "what waited in the pause", of, all, "update 3@250");
+    await comes(bench, "no more after the pause", of, all, "nothing");
+  }
+  await alike(bench, "after every pause");
 }
 
 /** What waited for the seller to sign in is tried again once they have. */

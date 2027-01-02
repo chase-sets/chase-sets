@@ -233,7 +233,7 @@ When a doc, the glossary and the code disagree, settle on one term or fact and n
 - [ADR 0022: Platform-Covered Resolution Ownership And Contracts](./adr/0022-platform-covered-resolution-contracts.md)
 - [ADR 0023: ReturnShipment Aggregate And Platform Return-Facility Directory](./adr/0023-return-shipment-aggregate.md)
 - [ADR 0024: Recovered Return Inventory And Protection Recovery](./adr/0024-recovered-return-inventory-and-value.md)
-- [ADR 0025: Write-Path Inline Projection Apply](./adr/0025-write-path-inline-projection-apply.md)
+- [ADR 0025: Write-Path Inline Projection Apply](./adr/0025-write-path-inline-projection-apply.md) (superseded)
 - [ADR 0026: Market-Price Methodology](./adr/0026-market-price-methodology.md)
 - [ADR 0027: Representative Catalog Observation Packs](./adr/0027-representative-catalog-observation-packs.md)
 - [ADR 0029: My Collection Composition And Saved List Ownership](./adr/0029-my-collection-composition-and-saved-list-ownership.md)

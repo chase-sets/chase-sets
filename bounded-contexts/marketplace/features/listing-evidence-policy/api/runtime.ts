@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { escapeLikePattern, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { isPolicyConcurrencyConflict, POLICY_CHANGED_MESSAGE } from "@chase-sets/platform-policy/replacement";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
@@ -26,9 +26,19 @@ export type ListingEvidencePolicySelectorOption = Readonly<{
   parentId?: string | null;
 }>;
 
+/** What the cards and products are narrowed to. Those named by their ids are told besides the ones that match. */
+export type ListingEvidencePolicySelectorSearch = Readonly<{
+  search?: string | null | undefined;
+  catalogItemIds?: readonly string[] | undefined;
+  productIds?: readonly string[] | undefined;
+}>;
+
 export type ListingEvidencePolicySelectorCatalog = Readonly<{
   catalogItems: readonly ListingEvidencePolicySelectorOption[];
+  /** Whether more cards match than are told. */
+  hasMoreCatalogItems: boolean;
   products: readonly ListingEvidencePolicySelectorOption[];
+  hasMoreProducts: boolean;
   blueprints: readonly ListingEvidencePolicySelectorOption[];
   categories: readonly ListingEvidencePolicySelectorOption[];
   dimensions: readonly ListingEvidencePolicySelectorOption[];
@@ -137,14 +147,70 @@ async function listPolicyDocuments(db: PgQueryable) {
   return result.rows;
 }
 
-async function loadSelectorCatalog(db: PgQueryable): Promise<ListingEvidencePolicySelectorCatalog> {
+/** How many cards, and how many products, are told of those that match. */
+const MOST_LISTED = 50;
+
+/** The cards `chosen` says. A subtitle has the set and the number. */
+const catalogItemsSql = (chosen: string) =>
+  `SELECT item.catalog_item_id AS id, CONCAT_WS(', ', item.title, NULLIF(item.subtitle, '')) AS label
+     FROM marketplace_catalog_items item
+    WHERE ${chosen}
+    ORDER BY item.title, item.subtitle, item.catalog_item_id
+    LIMIT $2`;
+
+/** The products in anybody's stock that `chosen` says, each by its card and then its options. */
+const productsSql = (chosen: string) =>
+  `SELECT found.id, CONCAT_WS(', ', COALESCE(found.title, found.id), NULLIF(found.subtitle, ''), named.options) AS label
+     FROM (SELECT product.id, product.selected_options, item.title, item.subtitle
+             FROM (SELECT DISTINCT ON (product_id) product_id AS id, catalog_catalog_item_id, selected_options
+                     FROM marketplace_supply_items
+                    ORDER BY product_id, item_id) product
+             LEFT JOIN marketplace_catalog_items item ON item.catalog_item_id = product.catalog_catalog_item_id
+            WHERE ${chosen}
+            ORDER BY item.title, item.subtitle, product.id
+            LIMIT $2) found
+     LEFT JOIN LATERAL (
+       SELECT string_agg(COALESCE(NULLIF(option.label, ''), option.code, selected.choice->>'optionId'), ', '
+                         ORDER BY selected.place) AS options
+         FROM jsonb_array_elements(found.selected_options) WITH ORDINALITY AS selected(choice, place)
+         LEFT JOIN marketplace_catalog_dimension_options option ON option.option_id = selected.choice->>'optionId'
+     ) named ON true
+    ORDER BY found.title, found.subtitle, found.id`;
+
+const MATCHES_SQL = "CONCAT_WS(' ', item.title, item.subtitle) ILIKE ALL ($1::text[])";
+
+/** The first that match, those named by their ids that are not among them, and whether more match. */
+async function listedChoices(
+  db: PgQueryable,
+  sql: (chosen: string) => string,
+  idSql: string,
+  patterns: readonly string[],
+  ids: readonly string[],
+) {
+  const [matching, named] = await Promise.all([
+    db.query<{ id: string; label: string }>(sql(MATCHES_SQL), [patterns, MOST_LISTED + 1]),
+    ids.length === 0
+      ? { rows: [] }
+      : db.query<{ id: string; label: string }>(sql(`${idSql} = ANY($1::text[])`), [ids, ids.length]),
+  ]);
+  const listed = matching.rows.slice(0, MOST_LISTED);
+  const isListed = new Set(listed.map(({ id }) => id));
+  return {
+    choices: [...listed, ...named.rows.filter(({ id }) => !isListed.has(id))],
+    hasMore: matching.rows.length > MOST_LISTED,
+  };
+}
+
+async function loadSelectorCatalog(
+  db: PgQueryable,
+  asked: ListingEvidencePolicySelectorSearch,
+): Promise<ListingEvidencePolicySelectorCatalog> {
+  // Each word is looked for by itself, so a title, a set and a number can stand in any order.
+  const words = (asked.search ?? "").split(/\s+/u).filter((word) => word !== "");
+  const patterns = words.map((word) => `%${escapeLikePattern(word)}%`);
   const [items, products, blueprints, categories, dimensions, options] = await Promise.all([
-    db.query<{ id: string; label: string }>(
-      `SELECT catalog_item_id AS id, title AS label FROM marketplace_catalog_items ORDER BY title, catalog_item_id`,
-    ),
-    db.query<{ id: string; label: string }>(
-      `SELECT DISTINCT product_id AS id, product_id AS label FROM marketplace_supply_items ORDER BY product_id`,
-    ),
+    listedChoices(db, catalogItemsSql, "item.catalog_item_id", patterns, asked.catalogItemIds ?? []),
+    listedChoices(db, productsSql, "product.id", patterns, asked.productIds ?? []),
     db.query<{ id: string; label: string }>(
       `SELECT blueprint_id AS id, name AS label FROM marketplace_catalog_blueprints ORDER BY name, blueprint_id`,
     ),
@@ -161,8 +227,10 @@ async function loadSelectorCatalog(db: PgQueryable): Promise<ListingEvidencePoli
     ),
   ]);
   return {
-    catalogItems: items.rows,
-    products: products.rows,
+    catalogItems: items.choices,
+    hasMoreCatalogItems: items.hasMore,
+    products: products.choices,
+    hasMoreProducts: products.hasMore,
     blueprints: blueprints.rows,
     categories: categories.rows,
     dimensions: dimensions.rows,
@@ -448,7 +516,7 @@ export function createListingEvidencePolicyRuntime(
   }
 
   return {
-    loadSelectorCatalog: () => loadSelectorCatalog(deps.db),
+    loadSelectorCatalog: (asked: ListingEvidencePolicySelectorSearch = {}) => loadSelectorCatalog(deps.db, asked),
     async getOverview(): Promise<ListingEvidencePolicyOverview> {
       const resolved = await deps.policies.resolvePolicy(marketplaceListingEvidencePolicy);
       const currentDocument = resolved.documentId ? await deps.policies.getPolicyDocument(resolved.documentId) : null;

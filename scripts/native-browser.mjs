@@ -6,9 +6,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { parse } from "yaml";
+import { isNativeWorkerAlone } from "./dev-native-worker.mjs";
+import { resolveDevDiscoveryHost } from "./dev-system-config.mjs";
 
 // Runs one of the required browser suites (.github/workflows/native-browser.yml) with the API's native host in front of
-// the TypeScript API, and tells how much of the API the host answered and which routes it left. The specs are those of
+// the TypeScript API, and tells how much of the API the host answered and which routes it left. With
+// CHASE_SETS_DEV_NATIVE_WORKER=alone the worker runs without Node besides. The specs are those of
 // the required job, read from its own step, so the two cannot drift apart.
 
 const requiredChecks = fileURLToPath(new URL("../.github/workflows/platform-pr.yml", import.meta.url));
@@ -59,8 +62,9 @@ export function answerIn(line) {
 
 /** What a stand-in for a provider says it was asked. */
 export const askedIn = (line) =>
-  /\[provider-stand-ins\] (\w+ was asked \w+ \S+)/u.exec(stripVTControlCharacters(line))?.[1];
+  /\[provider-stand-ins\] ([\w-]+ was asked \w+ \S+)/u.exec(stripVTControlCharacters(line))?.[1];
 
+const told = (memory) => (memory ? `${memory} MiB at most` : "not measured");
 const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
 
 /**
@@ -68,7 +72,7 @@ const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
  * The host names each route it leaves once, with the reason, and each request it refuses. Where no rule of the host has
  * the route, only the TypeScript API knows its pattern.
  */
-export function handoverReport(suite, { handovers, answers, minutes, memory, asked = [] }) {
+export function handoverReport(suite, { handovers, answers, minutes, memory, asked = [], worker }) {
   const counts = new Map();
   const add = (reason, { method, route }, by, label) => {
     const key = [route, method, label].join("\u0000");
@@ -90,7 +94,10 @@ export function handoverReport(suite, { handovers, answers, minutes, memory, ask
     "",
     `The native host answered ${own} of ${all} requests itself${all ? ` (${percent(own, all)})` : ""}, ` +
       `left ${left.length} to the TypeScript API and refused ${refused}.`,
-    `The suite took ${minutes.toFixed(1)} minutes. The host's memory was ${memory ? `${memory} MiB at most` : "not measured"}.`,
+    `The suite took ${minutes.toFixed(1)} minutes. The host's memory was ${told(memory)}.`,
+    worker
+      ? `The worker ran without Node. Its memory was ${told(worker.memory)}.`
+      : "The worker was the TypeScript one.",
   ];
   if (asked.length > 0) {
     const times = Map.groupBy(asked, (one) => one);
@@ -131,6 +138,7 @@ function peakMemory(binary) {
 }
 
 async function main(suite) {
+  const isWorkerAlone = isNativeWorkerAlone();
   const { run, system } = suiteCommand(readFileSync(requiredChecks, "utf8"), suite);
   // The specs know a run for one pull request and one for the merge queue. This one is for no pull request either.
   const given = mkdtempSync(path.join(tmpdir(), "native-browser-"));
@@ -145,10 +153,13 @@ async function main(suite) {
   const asked = [];
   const started = performance.now();
   let memory = 0;
+  const worker = isWorkerAlone ? { memory: 0 } : undefined;
   const watch = setInterval(() => {
     memory = Math.max(memory, peakMemory(process.env.PLATFORM_API_NATIVE_BINARY));
+    if (worker) worker.memory = Math.max(worker.memory, peakMemory(resolveDevDiscoveryHost().binary));
   }, 5_000);
   let wasInFront = false;
+  let wasAlone = false;
   const ended = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) => resolve(code ?? 1));
@@ -156,6 +167,7 @@ async function main(suite) {
   for await (const line of createInterface({ input: child.stdout })) {
     console.log(line);
     wasInFront ||= line.includes("platform-api answers through its native host:");
+    wasAlone ||= line.includes("platform-worker runs without Node");
     const handover = handoverIn(line);
     if (handover) handovers.push(handover);
     const answer = answerIn(line);
@@ -167,10 +179,11 @@ async function main(suite) {
   clearInterval(watch);
   rmSync(given, { recursive: true, force: true });
   const minutes = (performance.now() - started) / 60_000;
-  const report = handoverReport(suite, { handovers, answers, minutes, memory, asked });
+  const report = handoverReport(suite, { handovers, answers, minutes, memory, asked, worker });
   console.log(report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
   if (!wasInFront) throw new Error("the native host was not in front of the API, so the report says nothing");
+  if (wasAlone !== isWorkerAlone) throw new Error("the worker did not run as it was asked to");
   return code;
 }
 

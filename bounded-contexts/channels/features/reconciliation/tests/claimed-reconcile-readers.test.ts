@@ -209,6 +209,7 @@ describe("claimed-reconcile-production-day-after", () => {
     const db = {
       query: vi.fn(async (sql: string, values: unknown[]) => {
         if (sql.includes("WITH newest")) return { rows: options.sentRows ?? [] };
+        if (sql.includes("in_place_at")) return { rows: [] };
         if (sql.includes("count(*)")) return { rows: [{ count: String(options.storedRows) }] };
         if (sql.includes("external_key=ANY")) {
           keyReads.push(values[2]);
