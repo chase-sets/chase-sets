@@ -20,7 +20,8 @@ const STORE = "discovery_search_unfiltered_counts";
 const SUMMARIES = "'field'::text AS kind";
 const CATEGORIES = "COUNT(DISTINCT item.catalog_item_id)";
 const LOCK = "pg_try_advisory_xact_lock";
-const READER = "stored_counts_reader";
+// Roles are the server's, not the database's, so each run names its own.
+const READER = `stored_counts_reader_${randomBytes(8).toString("hex")}`;
 
 // A test that waits for an answer that does not come fails soon, and lets go of what it holds.
 vi.setConfig({ testTimeout: 30_000 });
@@ -35,6 +36,7 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
   let two: PgTransactionalPool;
   // The same for a role that may read every table and write none.
   let reader: PgTransactionalPool;
+  let readerCreated = false;
   const failures = vi.fn();
   // A test that fails while it holds counts must not leave a transaction open for the ones after it.
   const releases: (() => void)[] = [];
@@ -171,10 +173,8 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
     const readerUrl = new URL(databaseUrls.discovery);
     readerUrl.username = READER;
     readerUrl.password = randomBytes(24).toString("hex");
-    await asAdmin(async (admin) => {
-      await admin.query(`DO $$ BEGIN CREATE ROLE ${READER} LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`);
-      await admin.query(`ALTER ROLE ${READER} PASSWORD '${readerUrl.password}'`);
-    });
+    await asAdmin((admin) => admin.query(`CREATE ROLE ${READER} LOGIN PASSWORD '${readerUrl.password}'`));
+    readerCreated = true;
     await pool.query(
       `GRANT USAGE ON SCHEMA public TO ${READER}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${READER}`,
     );
@@ -195,13 +195,16 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
   afterAll(async () => {
     if (reader) await closeMultiContextTestPools({ reader });
     if (two) await closeMultiContextTestPools({ two });
-    if (pool) {
-      await pool.query(
-        `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${READER}; REVOKE ALL ON SCHEMA public FROM ${READER}`,
-      );
-      await asAdmin((admin) => admin.query(`DROP ROLE ${READER}`));
+    try {
+      if (readerCreated) {
+        await pool.query(
+          `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${READER}; REVOKE ALL ON SCHEMA public FROM ${READER}`,
+        );
+        await asAdmin((admin) => admin.query(`DROP ROLE ${READER}`));
+      }
+    } finally {
+      if (pool) await closeMultiContextTestPools({ discovery: pool });
     }
-    if (pool) await closeMultiContextTestPools({ discovery: pool });
   });
 
   it("keeps the table unlogged, so a restored database starts without counts", async () => {
