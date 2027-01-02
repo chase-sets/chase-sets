@@ -159,6 +159,64 @@ export async function enqueueAllCatalogItemDisplayIdentityRecomputeWork(
   );
 }
 
+/** What a Display Template is for, as its events and its definition say it. */
+export type DisplayTemplateRecomputeTarget = Readonly<{ kind: string; id?: string | null }>;
+
+/**
+ * Queues the items that Display Templates with these targets can name. A Blueprint's template names only the items of
+ * that Blueprint. Any other target can cover items of several Blueprints, so it queues every item.
+ */
+export async function enqueueDisplayTemplateTargetRecomputeWork(
+  db: PgQueryable,
+  targets: readonly DisplayTemplateRecomputeTarget[],
+  reason: DisplayIdentityRecomputeReason,
+  source: DisplayIdentityRecomputeSource = {},
+): Promise<number> {
+  const blueprintIds = targets.flatMap((target) => (target.kind === "blueprint" && target.id ? [target.id] : []));
+  if (blueprintIds.length === 0 || blueprintIds.length < targets.length) {
+    return enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, reason, source);
+  }
+
+  const result = await db.query<{ catalog_item_id: string }>(
+    `SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = ANY($1::text[]) ORDER BY catalog_item_id ASC`,
+    [[...new Set(blueprintIds)]],
+  );
+  return enqueueCatalogItemDisplayIdentityRecomputeWork(
+    db,
+    result.rows.map((row) => row.catalog_item_id),
+    reason,
+    source,
+  );
+}
+
+/**
+ * Queues the items a Display Template's event can rename. The target is read from the template's own stream as it was
+ * at that event, because most of its events do not carry it. A revision also queues the items of the target before it,
+ * which may lose their words.
+ */
+export async function enqueueDisplayTemplateEventRecomputeWork(
+  db: PgQueryable,
+  event: Readonly<{ type: string; streamId: string; streamVersion: number }>,
+  source: DisplayIdentityRecomputeSource = {},
+): Promise<number> {
+  const result = await db.query<{ target_kind: string | null; target_id: string | null }>(
+    `SELECT payload->'target'->>'kind' AS target_kind, payload->'target'->>'id' AS target_id
+     FROM event_store_events
+     WHERE stream_id = $1
+       AND stream_version <= $2
+       AND event_type IN ('catalog.display-template.created', 'catalog.display-template.revised')
+     ORDER BY stream_version DESC
+     LIMIT $3`,
+    [event.streamId, event.streamVersion, event.type === "catalog.display-template.revised" ? 2 : 1],
+  );
+  return enqueueDisplayTemplateTargetRecomputeWork(
+    db,
+    result.rows.map((row) => ({ kind: row.target_kind ?? "", id: row.target_id })),
+    "display-template-changed",
+    source,
+  );
+}
+
 export async function processCatalogItemDisplayIdentityRecomputeBatch(
   db: PgQueryable,
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,

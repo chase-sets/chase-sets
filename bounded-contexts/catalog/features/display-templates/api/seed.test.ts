@@ -41,7 +41,31 @@ describe("seedDisplayTemplates", () => {
         }),
       }),
     );
-    expect(db.queueTouched).toBe(true);
+    expect(db.queuedFor).toEqual([[catalogSeedIds.blueprints.pokemonCardSingle]]);
+  });
+
+  it("queues the items a template was for before as well when its target changes", async () => {
+    const db = seedDb(
+      matchingSeedRows({
+        [catalogSeedIds.displayTemplates.pokemonSealedProduct]: { target_id: "bpr_before" },
+      }),
+    );
+
+    await seedDisplayTemplates({ db, displayTemplates: { commandHandler: vi.fn(async () => undefined) } } as never);
+
+    expect(db.queuedFor).toEqual([["bpr_before", catalogSeedIds.blueprints.pokemonSealedProduct]]);
+  });
+
+  it("queues every item when a changed template was for all of them", async () => {
+    const db = seedDb(
+      matchingSeedRows({
+        [catalogSeedIds.displayTemplates.pokemonSealedProduct]: { target_kind: "global", target_id: null },
+      }),
+    );
+
+    await seedDisplayTemplates({ db, displayTemplates: { commandHandler: vi.fn(async () => undefined) } } as never);
+
+    expect(db.queuedFor).toEqual(["every item"]);
   });
 
   it("creates and publishes missing seed templates even when other template rows exist", async () => {
@@ -68,7 +92,7 @@ describe("seedDisplayTemplates", () => {
         command: { type: "PublishDisplayTemplate" },
       }),
     );
-    expect(db.queueTouched).toBe(true);
+    expect(db.queuedFor).toEqual([[catalogSeedIds.blueprints.pokemonSealedProduct]]);
   });
 
   it("creates One Piece templates with product-line naming and shared set references", async () => {
@@ -438,6 +462,7 @@ function matchingSeedRows(overrides: Record<string, Partial<SeedRow>> = {}): See
 function seedDb(rows: SeedRow[], projectionRows: SeedRow[] = rows) {
   return {
     queueTouched: false,
+    queuedFor: [] as unknown[],
     async query<T>(sql: string, values: readonly unknown[] = []): Promise<{ rows: T[] }> {
       if (sql.includes("FROM event_store_events")) {
         const streamId = String(values[0]);
@@ -477,6 +502,7 @@ function seedDb(rows: SeedRow[], projectionRows: SeedRow[] = rows) {
 
       if (sql.includes("FROM catalog_items")) {
         this.queueTouched = true;
+        this.queuedFor.push(values[0] ?? "every item");
         return { rows: [] };
       }
 

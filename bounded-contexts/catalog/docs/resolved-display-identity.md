@@ -89,7 +89,7 @@ Any resolver input change must enqueue bounded, idempotent recomputation work fo
 
 The trigger set includes:
 
-- Display Template create, revise, publish, deprecate, and archive
+- Display Template create, revise, publish, deprecate, and archive. A template for a Blueprint queues the items of that Blueprint, and of the one it was for before when a revision moves it. Any other template can cover items of several Blueprints and queues every item.
 - Catalog Item create, metadata revise, field value set/clear, category assign/remove, blueprint assign, publish, retire, and archive
 - Field create/configure/activate/deprecate/archive when the field key is used by affected items
 - Reference Record create/revise/publish/deprecate/archive, including relationship graph dependents up to the resolver expansion depth

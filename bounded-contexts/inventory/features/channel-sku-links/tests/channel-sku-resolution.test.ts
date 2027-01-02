@@ -865,6 +865,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       expect(resolve(print("MP18-EN131"), "Unlimited")).toMatchObject(asks("Unlimited"));
       expect(resolve(print("DB2-EN227"), "1st Edition")).toMatchObject(asks("1st Edition"));
       expect(resolve(print("MP18-EN131"), "Normal")).toMatchObject(asks("Normal"));
+      // Nor does the card settle its own edition once the seller has another printing on it.
+      expect(resolve(print("MP18-EN131", { holdsOtherPrinting: true }), "1st Edition")).toMatchObject(
+        asks("1st Edition"),
+      );
     });
 
     it("still asks when the print came in both editions or is not listed", () => {
@@ -901,9 +905,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       const item = print("MP18-EN131", { productSchema: seededCardSchema() });
       const sku = { ...facts, condition: "NM", printing: "1st Edition" };
       expect(resolveChannelSku(sku, item, [], undefined, "MP18-EN131")).toEqual(heldOnForm(null));
-      expect(resolveChannelSku(sku, item, [], allRaw, "MP18-EN131")).toEqual(
-        confirmedRaw(seededConditionId["near-mint"]!),
-      );
+      expect(resolveChannelSku(sku, item, [], allRaw, "MP18-EN131")).toEqual({
+        ...confirmedRaw(seededConditionId["near-mint"]!),
+        printingSettledByCard: true,
+      });
     });
 
     it("keeps the seller's own confirmation of another edition", () => {
