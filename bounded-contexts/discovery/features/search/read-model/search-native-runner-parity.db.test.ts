@@ -800,6 +800,8 @@ it.skipIf(!config)(
             )
           ).rows[0]!.n;
         expect([await optioned("Poor"), await optioned("Gem 2")]).toEqual([0, 502]);
+        // The incumbent's retry of the refused slice left the cursor of an applied event behind.
+        await inc.query("DELETE FROM event_projection_cascade_progress");
         await append("blueprint-case", "blueprint.dimensions-set", {
           dimensionRules: [{ dimensionId: "grade", allowedOptionIds: ["mint", "poor"] }],
         });
