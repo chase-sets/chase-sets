@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { SettlementApiEnv } from "../../../api";
 import type { OperatorAccountsPort } from "./operator-accounts";
 import { createPayoutReviewHoldRoutes } from "./payout-review-hold-route";
@@ -47,6 +49,7 @@ function createApp(
     await next();
   });
   app.route("/", createPayoutReviewHoldRoutes(services));
+  app.onError(errorHandler);
   return { app, services, store };
 }
 
@@ -58,6 +61,22 @@ const json = (method: "POST" | "DELETE", body: unknown) => ({
 });
 
 describe("payout review hold routes", () => {
+  it.each([
+    ["place", "POST"],
+    ["release", "DELETE"],
+  ] as const)("does not refuse a change that may be stored: %s", async (service, method) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { app, services } = createApp(["payout-review-holds.manage"]);
+      services[service].mockRejectedValue(await lostCommitAnswer());
+      const response = await app.request(path, json(method, { reason: "Synthetic review" }));
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ error: { code: "internal_error" } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("round-trips place, read and release", async () => {
     const { app } = createApp(["payout-review-holds.manage"]);
     const reason = "Synthetic review";

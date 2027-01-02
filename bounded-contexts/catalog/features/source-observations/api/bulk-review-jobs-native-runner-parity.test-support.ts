@@ -29,6 +29,7 @@ import { counting } from "./worker-counts-parity.test-support";
 
 const name = "catalog_bulk_review_jobs_runner_parity";
 export const lane = "job:catalog.source-observation-bulk-jobs.lane-1";
+export const secondLane = "job:catalog.source-observation-bulk-jobs.lane-2";
 /** Both runtimes claim units as this worker, unless a case says otherwise. */
 export const WORKER = "bulk-review-jobs-worker";
 export const channels = ["platform_event_store_commits", "catalog_source_observation_durable_job_events"] as const;
@@ -264,15 +265,15 @@ export function under<T>(settings: Readonly<Record<string, string>>, make: () =>
 }
 
 /** The worker's own runner of a lane, over these services. */
-function incumbent(catalog: Services, workerId: string, name: string) {
+function incumbent(catalog: Services, workerId: string, name: string, lanes: number) {
   const runners = catalogModule.workerJobFactories.createCatalogBulkJobRunners({
     services: { catalog },
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      sourceObservationBulkJobLaneCount: 1,
-      sourceObservationBulkJobWorkflowMaxActiveClaims: 1,
-      sourceObservationBulkJobMaxActiveClaimsPerJob: 1,
+      sourceObservationBulkJobLaneCount: lanes,
+      sourceObservationBulkJobWorkflowMaxActiveClaims: lanes,
+      sourceObservationBulkJobMaxActiveClaimsPerJob: lanes,
       sourceObservationIntegrationJobLaneCount: 1,
       sourceObservationIntegrationJobWorkflowMaxActiveClaims: 1,
       sourceObservationIntegrationJobMaxActiveClaimsPerJob: 1,
@@ -293,9 +294,14 @@ function incumbent(catalog: Services, workerId: string, name: string) {
 export async function drained(
   catalog: Services,
   plane: PgTransactionalPool,
-  { worker = WORKER, signal, name = lane }: { worker?: string; signal?: AbortSignal; name?: string } = {},
+  {
+    worker = WORKER,
+    signal,
+    name = lane,
+    lanes = 1,
+  }: { worker?: string; signal?: AbortSignal; name?: string; lanes?: number } = {},
 ) {
-  const runner = incumbent(catalog, worker, name);
+  const runner = incumbent(catalog, worker, name, lanes);
   for (let processed = 0, idle = 0; ; ) {
     const turn = await tryRunWithRenewedLease(
       createPostgresWorkerLeasePort(plane),
@@ -529,6 +535,12 @@ export type ProbeInput = {
   hosted?: boolean;
   settings?: Record<string, string>;
   pictures?: Record<string, string>;
+  /** Which lane has a pass, the first unless it says so, or both at once in one process. */
+  lane?: 1 | 2 | 12;
+  /** How many units may be claimed at a time, in all and of one job. */
+  claims?: readonly [number, number];
+  /** How far behind a reader of a set's cards is at each read, which is the last one again after the last. */
+  behind?: readonly number[];
 };
 export type Pass = Readonly<{
   receipt: () => Promise<string>;

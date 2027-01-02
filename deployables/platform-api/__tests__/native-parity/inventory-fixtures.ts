@@ -529,6 +529,117 @@ const listed = (n: number, listing: number, state: string, days: number): Row =>
   at: ago(days * day),
 });
 
+/**
+ * Purchases of cards that were corrected, and so became other items. Each is in a currency of its own and
+ * paid by one sale in it, so what is told of that currency is what the purchase cost.
+ */
+type CorrectedEntry = Readonly<{
+  name: string;
+  /** The receipt and the entry it goes on from; none for the purchase. */
+  from?: readonly [receipt: string, entry: string];
+  /** Which of the items the card has been. */
+  item: number;
+  quantity?: number;
+  cents: number | null;
+  change?: Row;
+}>;
+const bought = (cents: number, quantity = 1): CorrectedEntry => ({ name: "r1", item: 1, quantity, cents });
+const became = (name: string, entry: string, itemNo: number, cents: number, of = "r1"): CorrectedEntry => ({
+  name,
+  from: [of, entry],
+  item: itemNo,
+  cents,
+});
+const costs = (name: string, entry: string, itemNo: number, cents: number | null, of: string): CorrectedEntry => ({
+  name,
+  from: [of, entry],
+  item: itemNo,
+  cents,
+});
+const twice = [
+  bought(1_000, 2),
+  became("r2", "r1", 2, 500),
+  costs("c2", "r2", 2, 600, "r2"),
+  became("r3", "c2", 3, 600, "r2"),
+];
+const lastCost = (cents: number | null, change: Row = {}): CorrectedEntry => ({
+  ...costs("c3", "r3", 3, cents, "r3"),
+  change,
+});
+export const correctedCards: Readonly<
+  Record<string, Readonly<{ entries: readonly CorrectedEntry[]; cost: number | null; isListed?: boolean }>>
+> = {
+  AUD: { entries: [bought(1_000), became("r2", "r1", 2, 1_000), costs("c2", "r2", 2, 1_500, "r2")], cost: 1_500 },
+  // Only the new item was ever on sale.
+  BRL: { entries: [bought(1_000), became("r2", "r1", 2, 1_000)], cost: 1_000, isListed: true },
+  // One of two cards was corrected twice, and its cost changed after each.
+  CAD: { entries: [...twice, lastCost(700)], cost: 1_200 },
+  CHF: { entries: [...twice, lastCost(700, { cost_status: "estimated" })], cost: null },
+  CNY: { entries: [...twice, lastCost(null, { cost_status: "unknown" })], cost: null },
+  CZK: { entries: [...twice, lastCost(700, { currency_code: "XTS" })], cost: null },
+  // The cost of the earlier item changes after its card left it.
+  DKK: {
+    entries: [
+      bought(1_000),
+      became("r2", "r1", 2, 1_000),
+      costs("c1", "r1", 1, 1_200, "r1"),
+      costs("c2", "r2", 2, 1_500, "r2"),
+    ],
+    cost: 1_500,
+  },
+  GBP: {
+    entries: [
+      bought(2_000, 2),
+      became("r2", "r1", 2, 1_000),
+      { ...costs("c1", "r1", 1, 1_200, "r1"), quantity: 2 },
+      costs("c2", "r2", 2, 1_500, "r2"),
+    ],
+    cost: 1_700,
+  },
+  // Every card left, and what they cost now is all there is to know.
+  HKD: {
+    entries: [
+      { ...bought(1_000, 2), change: { cost_status: "estimated" } },
+      became("r2", "r1", 2, 450),
+      became("r3", "r1", 3, 650),
+    ],
+    cost: 1_100,
+  },
+  // The cards that left were worth more than the receipt.
+  INR: { entries: [bought(1_000, 3), became("r2", "r1", 2, 700), became("r3", "r1", 3, 400)], cost: 1_100 },
+  // An entry of another receipt is not one of these.
+  KRW: { entries: [bought(1_000), became("r2", "r1", 2, 1), costs("x", "r2", 2, 9, "other")], cost: 1 },
+};
+const correctedRows = Object.entries(correctedCards).map(([currency, { entries, isListed }], at) => {
+  const itemOf = (n: number) => item(900 + at * 10 + n);
+  const nameOf = (name: string) => `${currency}-${name}`;
+  return {
+    items: [1, 2, 3].map((n) => ({ item_id: itemOf(n), account_id: accounts.recovery })),
+    sale: sold(50 + at, {
+      account_id: accounts.recovery,
+      item_id: itemOf(1),
+      currency_code: currency,
+      gross_cents: 100_000,
+      sold_at: ago(19 * day),
+    }),
+    receipts: entries.map((entry, n) =>
+      receipt(nameOf(entry.name), {
+        receipt_id: nameOf(entry.from?.[0] ?? entry.name),
+        corrects_entry_id: entry.from ? nameOf(entry.from[1]) : null,
+        item_id: itemOf(entry.item),
+        quantity: entry.quantity ?? 1,
+        currency_code: currency,
+        total_cents: entry.cents,
+        ...(entry.from ? { occurred_at: null, occurrence_source: null } : {}),
+        recorded_at: ago((14 - n) * day),
+        ...entry.change,
+      }),
+    ),
+    listing: { listing_id: id("lst", 50 + at), item_id: itemOf(2), account_id: accounts.recovery },
+    states: isListed ? [listed(50 + at, 50 + at, "active", 4)] : [],
+  };
+});
+
 async function seedTables(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
     ["inventory_catalog_items", cardRows],
@@ -587,10 +698,11 @@ async function seedTables(db: PgTransactionalPool) {
         { item_id: item(items.held), account_id: accounts.owner },
         { item_id: item(items.alike), account_id: accounts.owner },
         { item_id: item(items.ofStranger), account_id: accounts.stranger },
+        ...correctedRows.flatMap((of) => of.items),
       ],
     ],
-    ["inventory_turnaround_sales", sales],
-    ["inventory_turnaround_receipt_entries", receipts],
+    ["inventory_turnaround_sales", [...sales, ...correctedRows.map((of) => of.sale)]],
+    ["inventory_turnaround_receipt_entries", [...receipts, ...correctedRows.flatMap((of) => of.receipts)]],
     [
       "inventory_turnaround_listings",
       [
@@ -598,6 +710,7 @@ async function seedTables(db: PgTransactionalPool) {
         { listing_id: id("lst", 2), item_id: item(items.held), account_id: accounts.owner },
         // Another's listing of an item that is not theirs.
         { listing_id: id("lst", 3), item_id: item(items.alike), account_id: accounts.stranger },
+        ...correctedRows.map((of) => of.listing),
       ],
     ],
     [
@@ -607,6 +720,7 @@ async function seedTables(db: PgTransactionalPool) {
         listed(2, 1, "inactive", 16),
         listed(3, 2, "active", 13),
         listed(4, 3, "active", 11),
+        ...correctedRows.flatMap((of) => of.states),
       ],
     ],
     ...fileTables,

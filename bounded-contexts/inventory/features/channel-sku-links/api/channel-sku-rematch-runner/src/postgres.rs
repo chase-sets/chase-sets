@@ -356,6 +356,7 @@ async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, 
         schema: text("product_schema")?,
         variant: text("card_variant")?,
         number: text("card_number")?,
+        blueprint: text("blueprint_id")?,
     };
     let target = card.target(options.as_deref(), product_item);
     target.map(Some).map_err(|_| Error::State)
