@@ -17,6 +17,9 @@ promiseTable:
         "bounded-contexts/inventory/features/import-batches/domain/import-source-adapters.test.ts",
         "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
       ]
+  - claim: The first price or stock change reaches TCGplayer only after the browser extension has read which TCGplayer seller is signed in.
+    issues: ["#12625"]
+    tests: ["bounded-contexts/channels/features/connector-client/tests/staged-basis.test.ts"]
   - claim: The eBay importer accepts listing and variation identifiers, custom labels, catalog identifiers, quantities, and prices as mapping candidates without silently publishing rows.
     issues: ["#4085"]
     tests:
@@ -75,6 +78,12 @@ The importer also carries a `Seller SKU` when present. When it is absent in a TC
 A price on a row with stock needs its currency. If your file has prices and no `Currency` column, add one with a code such as `USD`. A row without a price needs no currency. For a sold-out row with a quantity of 0, or a row that takes stock away, you can keep the price or leave it blank: either way the row only changes stock.
 
 An unedited TCGplayer inventory and pricing export, with columns such as `TCGplayer Id`, `Total Quantity`, and `Add to Quantity`, is the exception. It is read for stock only, so it needs no currency and you can leave its prices as they are. Upload it with **Replace stock**. Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.
+
+## Connect TCGplayer with the browser extension
+
+If you also connect TCGplayer in [Channels](/account/channels) and start syncing, your first price or stock change goes to TCGplayer only after the extension has read your TCGplayer orders or market prices once. That read tells us which TCGplayer seller is signed in, so your changes go to the right store.
+
+Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. We send it once the read is done, which can take several minutes. You don't need to change the price again.
 
 ## Move eBay inventory
 
