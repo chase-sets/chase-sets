@@ -405,7 +405,8 @@ Where it differs from the TypeScript:
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
    For a code, the TypeScript gives the tokens in Auth before it asks Channels. So where the pairing is over already, it
    has used up the code when it refuses, and this has not. Both answer 400 `invalid-credential`. For a refresh token
-   both ask Channels first.
+   both ask Channels first. An exchange stops here when Auth has not been asked for the tokens after 20 seconds, and
+   waits up to 20 seconds for a statement in Channels and 5 for one in Auth. The TypeScript has no such limits.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
 5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
