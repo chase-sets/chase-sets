@@ -239,6 +239,25 @@ describe("native crate test scope", () => {
     expect(select(runner, before, undefined)).toEqual([runner]);
     expect(select(runner, before, "<<<<<<< HEAD\n" + before)).toEqual([runner]);
     expect(selectNativeCrates(inputs, [runner + "/Cargo.lock"])).toEqual([runner]);
+    // Nor does one that lacks the crate itself or a package that it names.
+    const unrelated = (text) => select(runner, text, text + "\n" + locked([["new", "0.1.0"]]));
+    expect(unrelated(before)).toEqual([]);
+    expect(unrelated(before.replace('"a-runner"', '"renamed"'))).toEqual([runner]);
+    expect(unrelated(before.replace('name = "serde"', 'name = "renamed"'))).toEqual([runner]);
+    // Two sources of one version: cargo names the source where the package is used, without its commit.
+    const sourced = (one, two) =>
+      locked([["a-runner", "0.1.0", "d 1.0.0 (git+https://example.test/one?rev=1)"]]) +
+      [
+        ["one", one],
+        ["two", two],
+      ]
+        .map(
+          ([repository, commit]) =>
+            `\n[[package]]\nname = "d"\nversion = "1.0.0"\nsource = "git+https://example.test/${repository}?rev=1#${commit}"\n`,
+        )
+        .join("");
+    expect(select(runner, sourced("aaa", "bbb"), sourced("aaa", "ccc"))).toEqual([]);
+    expect(select(runner, sourced("aaa", "bbb"), sourced("ccc", "bbb"))).toEqual([runner]);
     expect(select("infrastructure/shared", undefined, locked([["shared", "0.1.0"]]))).toEqual([
       "infrastructure/shared",
     ]);

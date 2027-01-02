@@ -348,23 +348,27 @@ function readLock(text) {
   return byName;
 }
 
-// Every package a crate reaches in a lock file and what each uses, without the short forms cargo writes.
+// Every package a crate reaches in a lock file and what each uses, without the short forms cargo writes. A lock
+// file that lacks the crate or a package it names is stale or not understood: the answer then equals no other.
 function lockedClosure(byName, name) {
   const identity = (each) => [each.name, each.version, each.source, each.checksum].join(" ");
   const reached = new Map();
   const pending = [...(byName.get(name) ?? [])];
+  if (pending.length === 0) return Symbol(name);
   while (pending.length > 0) {
     const from = pending.pop();
     if (reached.has(identity(from))) continue;
-    // "name", "name version" or "name version (source)", as short as it is unique.
-    const uses = (from.dependencies ?? []).flatMap((written) => {
+    // "name", "name version" or "name version (source)", as short as it is unique. A Git source lacks its commit.
+    const named = (from.dependencies ?? []).map((written) => {
       const [wanted, version, source] = written.split(" ");
       return (byName.get(wanted) ?? []).filter(
         (each) =>
           (version === undefined || each.version === version) &&
-          (source === undefined || `(${each.source})` === source),
+          (source === undefined || `(${each.source?.replace(/#.*$/, "")})` === source.replace(/#.*$/, "")),
       );
     });
+    if (named.some((found) => found.length === 0)) return Symbol(from.name);
+    const uses = named.flat();
     reached.set(identity(from), sorted(uses.map(identity)));
     pending.push(...uses);
   }
@@ -503,7 +507,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const crateInputs = await nativeCrateInputs();
     const base = process.env.CHANGED_FILES_BASE;
     const before = (file) => {
-      const shown = base && spawnSync("git", ["show", base + ":" + file], { cwd: rootDir, encoding: "utf8" });
+      const shown =
+        base && spawnSync("git", ["show", base + ":" + file], { cwd: rootDir, encoding: "utf8", maxBuffer: 16e6 });
       return shown && shown.status === 0 ? shown.stdout : undefined;
     };
     const after = (file) => {
