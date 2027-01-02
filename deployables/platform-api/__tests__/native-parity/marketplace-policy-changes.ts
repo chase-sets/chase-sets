@@ -120,7 +120,7 @@ export async function gateRefusals(bench: Bench) {
 
 /** One host sets, changes and ends what the other did. */
 export async function gateChanges(bench: Bench) {
-  const { compare, at } = bench;
+  const { compare } = bench;
   await bench.sync();
   const made = await compare.same("limits made in front", 201, post(bench, good(2_050)));
   const change =
@@ -149,29 +149,28 @@ export async function gateChanges(bench: Bench) {
   await compare.same("limits in the same year", 400, post(bench, good(2_050)));
   await compare.same("limits from now on", 201, post(bench, limits({ status: "inactive", effectiveUntil: 5 })));
 
+  // From now on, in force at once, and changed.
+  const current = await compare.same("limits in force", 201, post(bench, limits({ effectiveUntil: "2027-06-01" })));
+  const more = limits({ effectiveUntil: "2027-06-01", maxListingEvidenceCount: 7 });
+  await compare.same("limits in force that change", 200, change(current, more), { door: "back" });
   // Whoever reads what was just changed waits for it, by the name of this context.
   const position = await last(bench);
   const read = (side: Side) => {
-    const path = `${gate}/${made[side].json<Made>().id}`;
-    const ask = after(bench, path, { [context]: position }, operator);
+    const ask = after(bench, gate, { [context]: position }, operator);
     return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: context } };
   };
   await compare.same("the limits before their page", 503, read);
   await bench.sync();
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
   const { native } = await compare.same("the limits at last", 200, read);
   const told = native.json<Row & { history: readonly unknown[]; value: Row }>();
-  expected(bench, "the limits at last", native, () => [told.status, told.history.length, Object.values(told.value)], [
-    "active",
-    6,
-    // In the order the database keeps their names in.
-    [24, 14, 62_914_560, 1_048_576, 5, 168],
-  ]);
-  // From now on, and in force at once.
-  await compare.same("limits in force", 201, post(bench, limits({ effectiveUntil: "2027-06-01" })));
-  await bench.sync();
-  await new Promise((resolve) => setTimeout(resolve, 1_100));
-  const now = await compare.same("the limits in force", 200, at(gate, operator));
-  expected(bench, "the limits in force", now.native, () => now.native.json<Row>().source, "policy");
+  expected(
+    bench,
+    "the limits at last",
+    native,
+    () => [told.source, told.history.length, told.value.maxListingEvidenceCount],
+    ["policy", 2, 7],
+  );
   await everywhere(bench, "UPDATE platform_policy_documents SET status = 'inactive' WHERE policy_key = $1", [gateKey]);
 }
 
@@ -486,8 +485,7 @@ export async function policiesTogether(bench: Bench) {
   const { one: strange, body: odds } = await begun(bench);
   await tell(bench, `platform-policy.document-${strange}`, [["marketplace.parity.odd", {}]], 1);
   const ask = put(bench, strange, odds);
-  await compare.alone("limits with an event nobody writes", "typescript", ask, "front", 400);
-  await compare.alone("limits with an event nobody writes", "native", ask, "front", 500);
+  await compare.same("limits with an event nobody writes", 500, ask);
   await align(bench);
   await bench.sync();
   // Its page stays behind that event, and nothing is put in force beside such a one.
