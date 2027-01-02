@@ -7,7 +7,7 @@ import type { SearchFacetCache, SearchFacets } from "./search-facet-cache";
  * Names the statements that count an unfiltered search, and the shape of what they answer.
  * Counts stored under another name are never read, so a change to either takes a new name.
  */
-export const UNFILTERED_COUNTING_RULE = "2027-01-01";
+export const UNFILTERED_COUNTING_RULE = "2027-01-02";
 
 // Stored counts this old are not shown: the request counts instead.
 const SHOWN_FOR_SECONDS = 86_400;

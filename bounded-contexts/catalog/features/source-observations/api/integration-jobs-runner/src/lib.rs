@@ -15,6 +15,7 @@ pub mod postgres;
 pub mod profile;
 pub mod record;
 pub mod run;
+pub mod scrydex;
 pub mod scryfall;
 pub mod sync;
 pub mod target;
