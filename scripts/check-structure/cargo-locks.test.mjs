@@ -1,5 +1,11 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { staleCargoLocks, unsharedCargoCrates } from "./cargo-locks.mjs";
+import { parse as parseYaml } from "yaml";
+import { repoRoot } from "../lib/repo.mjs";
+import { cargoLockViolations, staleCargoLocks } from "./cargo-locks.mjs";
 
 const manifest = (name, rest = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\n${rest}`;
 const locked = (name, dependencies = []) =>
@@ -121,24 +127,84 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
   it("names a crate and a lock file outside the workspace the root declares", () => {
     const reader = "bounded-contexts/shop/reader";
     const picture = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
-    const files = [
-      reader + "/Cargo.toml",
-      reader + "/Cargo.lock",
-      picture + "/Cargo.toml",
-      picture + "/Cargo.lock",
-      "deployables/platform-api/native/Cargo.toml",
-      "deployables/platform-api/native/Cargo.lock",
-    ];
-    const found = (members, rootFiles = ["Cargo.toml", "Cargo.lock"]) =>
-      unsharedCargoCrates({
-        files: [...rootFiles, ...files],
-        read: () => `[workspace]\nmembers = ${JSON.stringify(members)}\n`,
-      });
-    expect(found([], [])).toEqual([]);
-    expect(found([])).toEqual([
+    const pilot = "deployables/corten-pilot";
+    const tree = (members, changes = {}) => ({
+      "Cargo.toml": `[workspace]\nmembers = ${JSON.stringify(members)}\n`,
+      "Cargo.lock": members.map((each) => locked(path.posix.basename(each))).join(""),
+      [reader + "/Cargo.toml"]: manifest("reader"),
+      [picture + "/Cargo.toml"]: manifest("picture-maker", "[profile.dev]\nopt-level = 1\n"),
+      [picture + "/Cargo.lock"]: locked("picture-maker"),
+      [pilot + "/Cargo.toml"]: '[workspace]\nmembers = ["web"]\n',
+      [pilot + "/Cargo.lock"]: locked("web"),
+      [pilot + "/web/Cargo.toml"]: manifest("web"),
+      ...changes,
+    });
+    const found = (contents) => {
+      const files = Object.keys(contents).filter((file) => contents[file] !== undefined);
+      return cargoLockViolations({ files, read: (file) => contents[file] });
+    };
+    expect(found(tree([reader]))).toEqual([]);
+    // Without a Cargo.toml in the root, each crate may have a lock file of its own.
+    const unshared = { "Cargo.toml": undefined, "Cargo.lock": undefined, [reader + "/Cargo.lock"]: locked("reader") };
+    expect(found(tree([], unshared))).toEqual([]);
+
+    const violations = (members, changes) => found(tree(members, changes));
+    expect(violations([])).toEqual([
       expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.toml: add "bounded-contexts\/shop\/reader" to /),
+    ]);
+    expect(violations([reader], { [reader + "/Cargo.lock"]: locked("reader") })).toEqual([
       expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.lock: .*delete this one/),
     ]);
-    expect(found([reader])).toEqual([expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.lock: /)]);
+    expect(
+      violations([reader], { [reader + "/Cargo.toml"]: manifest("reader", "[profile.dev.package.sha2]\n") }),
+    ).toEqual([expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.toml: cargo ignores \[profile\]/)]);
+    expect(violations([reader], { [picture + "/Cargo.lock"]: undefined })).toEqual([
+      expect.stringMatching(/picture-maker\/Cargo\.toml: .*which is missing/),
+    ]);
+    const tool = { "deployables/new/Cargo.toml": manifest("new"), "deployables/new/Cargo.lock": locked("new") };
+    expect(violations([reader], tool)).toEqual([
+      expect.stringMatching(/^deployables\/new\/Cargo\.toml: only crates under .*`ownLockFiles`/),
+      expect.stringMatching(/^deployables\/new\/Cargo\.lock: only crates under .*`ownLockFiles`/),
+    ]);
+    expect(violations([reader], { "Cargo.toml": "<<<<<<< HEAD\n" })).toContainEqual(
+      expect.stringMatching(/^a Cargo\.toml cannot be read at line 1/),
+    );
+  });
+
+  it("fails as a command with the lock file and the repair, and passes once it is repaired", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "cargo-locks-"));
+    try {
+      const write = (file, contents) => {
+        mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+        writeFileSync(path.join(root, file), contents);
+      };
+      const check = () =>
+        spawnSync(process.execPath, [path.join(repoRoot, "scripts/check-structure/cargo-locks.mjs")], {
+          cwd: root,
+          encoding: "utf8",
+        });
+      for (const [file, contents] of Object.entries(host)) write(file, contents);
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      execFileSync("git", ["add", "."], { cwd: root, stdio: "ignore" });
+      expect(check()).toMatchObject({ status: 0, stdout: "", stderr: "" });
+      write("host/Cargo.lock", locked("host", ["runner"]) + locked("runner"));
+      const found = check();
+      expect(found.status).toBe(1);
+      expect(found.stdout).toBe(
+        "::error title=Cargo.lock::host/Cargo.lock: runner lacks serde; write it again with " +
+          "`cargo metadata --format-version 1 --manifest-path host/Cargo.toml` and discard what that prints\n",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("runs in merge groups before the job that every other check waits for has selected them", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const steps = workflow.jobs["change-scope"].steps;
+    const index = steps.findIndex((step) => step.run === "node ./scripts/check-structure/cargo-locks.mjs");
+    expect(steps[index].if).toBe("github.event_name == 'merge_group'");
+    expect(steps[index]["continue-on-error"]).toBeUndefined();
+    expect(index).toBeLessThan(steps.findIndex((step) => step.id === "scope"));
   });
 });

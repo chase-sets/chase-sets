@@ -26,6 +26,11 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  countedTablesSql,
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -235,12 +240,16 @@ const checkpoint = async (db: PgQueryable) =>
   (
     await all(
       db,
-      `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner
+      `SELECT c.last_global_position AS pos,r.last_global_position AS marker
         FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
         WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='commercial-terms' AND subscription_version=1`,
       [key, projectionName],
     )
   )[0]!;
+const owner = async (db: PgQueryable) =>
+  (
+    await all(db, "SELECT lease_owner_id AS owner FROM event_subscription_checkpoints WHERE checkpoint_key=$1", [key])
+  )[0]!.owner;
 // Timestamps as the server renders them and values as stored jsonb text.
 const documents = (db: PgQueryable) =>
   all(
@@ -262,19 +271,8 @@ const ledger = (db: PgQueryable) =>
     db,
     "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
   );
-// The row count of every table: a handler that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
-  const tables = await all(
-    db,
-    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
-  );
-  return all(
-    db,
-    tables
-      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
-      .join(" UNION ALL "),
-  );
-}
+// The row count of every table that has any: a handler that wrote anywhere else would show.
+const counts = (db: PgQueryable) => all(db, countedTablesSql);
 // Every deterministic column. Only error_message differs by design: the native
 // runner records a fixed rejection, the incumbent the message of its error.
 const quarantine = async (db: PgQueryable) => ({
@@ -379,12 +377,17 @@ it.skipIf(!config)(
     if (!config) throw new Error("missing commercial terms policy fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
-      const { source, native, control, inc, otherControl, passwords } = await setup(
-        pools.admin,
-        config.marker,
-        config.major,
-      );
-      const store = createPostgresEventStore({ pool: source });
+      const fixture = await setup(pools.admin, config.marker, config.major);
+      const { source, native, control, otherControl, passwords } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_terms_policy_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -440,26 +443,36 @@ it.skipIf(!config)(
           ...{ ...window, actorUserId: "usr_shared", ...data },
         });
 
-      const ts = (db = inc, c = otherControl) =>
-        leased(c, "terms-policy-incumbent", (ctx) =>
-          incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
-        );
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "terms-policy-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "terms-policy-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "terms-policy-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
+      // TypeScript keeps an account type that is a number as one. Without it the
+      // source was mended, and what the native side stores is the text.
+      const mendedType = (rows: Record<string, unknown>[]) =>
+        recorded.alone
+          ? rows.map((row) => ({
+              ...row,
+              value: String(row.value).replace('"accountType": 5,', '"accountType": "5",'),
+            }))
+          : rows;
       async function parity() {
-        expect(await documents(native)).toEqual(await documents(inc));
-        expect(await history(native)).toEqual(await history(inc));
+        expect(await documents(native)).toEqual(mendedType(await documents(inc)));
+        expect(await history(native)).toEqual(mendedType(await history(inc)));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantine(native)).toEqual(await quarantine(inc));
         expect(await counts(native)).toEqual(await counts(inc));
-        const reached = async (db: PgQueryable) => {
-          const { owner: _, ...row } = await checkpoint(db);
-          return row;
-        };
-        expect(await reached(native)).toEqual(await reached(inc));
+        expect(await checkpoint(native)).toEqual(await checkpoint(inc));
+        expect(await generations(native)).toEqual(await generations(inc));
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
@@ -471,7 +484,7 @@ it.skipIf(!config)(
       await withProbe(config, passwords, async (probe) => {
         const both = async (tag: string) => {
           note(tag, await probe());
-          await ts();
+          await ts(tag);
           await parity();
         };
         // Recovery steps until one settles or refuses, starting after `first`.
@@ -481,13 +494,15 @@ it.skipIf(!config)(
             steps.push(await probe({ step: "recover" }));
           return steps.join(",");
         };
-        const incumbentSync = () =>
-          leased(otherControl, "terms-policy-incumbent", (ctx) =>
-            syncProjectionGroup(incumbent(inc, source).group, ctx),
-          ).then(
-            () => "completed",
-            (error: unknown) => (error instanceof Error ? error.message : "rejected"),
-          );
+        const incumbentSync = (label: string) =>
+          recorded
+            .ran(label, () =>
+              leased(otherControl, "terms-policy-incumbent", async (ctx) => {
+                await syncProjectionGroup(incumbent(inc, source).group, ctx);
+                return "completed";
+              }),
+            )
+            .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
         const lost = async () => {
           for (const db of [native, inc])
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
@@ -502,6 +517,7 @@ it.skipIf(!config)(
         };
         const valueOf = (row: Record<string, unknown>) => JSON.parse(String(row.value)) as unknown;
 
+        if (recorded.alone) expect(await recoverUntilSettled()).toMatch(/completed$/u);
         await both("empty");
 
         // A schedule becomes a document keyed by its account type and an
@@ -594,16 +610,19 @@ it.skipIf(!config)(
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await reschedule("cts_b", { label: "By the incumbent" });
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control)).processed));
-        await ts();
+        if (recorded.alone) await probe();
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await owner(native)).toBe("terms-policy-incumbent");
+        }
+        await ts("b-incumbent");
         expect(await token(control)).toBeGreaterThan(before);
-        expect(await checkpoint(native)).toMatchObject({ owner: "terms-policy-incumbent" });
         await parity();
         await reschedule("cts_b", { label: "Natively" });
         const handedBack = await token(control);
         await both("b");
         expect(await token(control)).toBeGreaterThan(handedBack);
-        expect(await checkpoint(native)).toMatchObject({ owner: "terms-policy-native" });
+        expect(await owner(native)).toBe("terms-policy-native");
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // Another worker's lease keeps a pass away, and of two workers at once one applies.
@@ -614,9 +633,18 @@ it.skipIf(!config)(
         const pair = await Promise.all([probe(), probe({ second: true })]);
         expect(pair.filter((receipt) => /^applied \d+ 1$/u.test(receipt))).toHaveLength(1);
         expect(pair.filter((receipt) => /^contended$|^applied \d+ 0$/u.test(receipt))).toHaveLength(1);
-        await ts();
+        await ts("x");
         await parity();
         console.info("x: one worker at a time");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = await rows();
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        await both("r");
+        expect(await rows()).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // A lost recovery marker replays every fact over the rows that are left,
         // and an operator's rebuild does so for a current group.
@@ -627,10 +655,9 @@ it.skipIf(!config)(
         }
         await lost();
         note("c-steps", await recoverUntilSettled());
-        note("c-incumbent", await incumbentSync());
+        note("c-incumbent", await incumbentSync("c"));
         await parity();
         expect(await rows()).toEqual(settled);
-        expect(await generations(native)).toEqual(await generations(inc));
         note("c-generations", JSON.stringify((await generations(native)).map((g) => [g.state, g.projection_revision])));
         note("c-current", await probe({ step: "recover" }));
         note("c-rebuild", await recoverUntilSettled(await probe({ step: "rebuild" })));
@@ -694,11 +721,21 @@ it.skipIf(!config)(
         await both("j");
         console.info("j: a document changes only with its ledger row");
 
+        /** Writes a member of a stored fact as the text TypeScript makes of it. */
+        const asText = (position: number, member: string) =>
+          source.query(
+            "UPDATE event_store_events SET payload=jsonb_set(payload,ARRAY[$2],to_jsonb(payload->>$2)) WHERE global_position=$1",
+            [position, member],
+          );
         // A value that is no text where the group stores one stops it before the
         // fact, and quarantines nothing. An operator hands it to the incumbent.
-        const handedOver = async (tag: string, write: () => Promise<number>) => {
+        // Without one the source has to be mended.
+        const left: [number, string][] = [];
+        const handedOver = async (tag: string, member: string, write: () => Promise<number>) => {
           const applied = await ledger(native);
           const position = await write();
+          left.push([position, member]);
+          recorded.mended(position);
           note(tag, await probe());
           expect((await checkpoint(native)).pos).toBe(String(position - 1));
           const stalled = await ledger(native);
@@ -707,15 +744,18 @@ it.skipIf(!config)(
             { global_position: String(position), status: "transient" },
           ]);
           expect((await quarantine(native)).blocked).toEqual([]);
-          note(tag + "-incumbent", String((await ts(native, control)).processed));
+          if (recorded.alone) {
+            await asText(position, member);
+            await probe();
+          } else note(tag + "-incumbent", String(await pass(native, control)));
           note(tag + "-after", await probe());
-          await ts();
+          await ts(tag);
           await parity();
         };
-        await handedOver("d-status", () => schedule("cts_d", { status: 5 }));
-        await handedOver("d-type", () => schedule("cts_e", { accountType: 5 }));
-        await handedOver("d-id", () => schedule("cts_f", { scheduleId: 5 }));
-        await handedOver("d-revised-id", () => reschedule("cts_f", { scheduleId: 5 }));
+        await handedOver("d-status", "status", () => schedule("cts_d", { status: 5 }));
+        await handedOver("d-type", "accountType", () => schedule("cts_e", { accountType: 5 }));
+        await handedOver("d-id", "scheduleId", () => schedule("cts_f", { scheduleId: 5 }));
+        await handedOver("d-revised-id", "scheduleId", () => reschedule("cts_f", { scheduleId: 5 }));
         console.info("d: what the native group leaves to the incumbent");
 
         // A payload that is no object stalls either side before the fact until
@@ -727,7 +767,7 @@ it.skipIf(!config)(
         note("s", await probe());
         note(
           "s-incumbent",
-          await ts().then(
+          await ts("s").then(
             () => "applied",
             () => "stalled",
           ),
@@ -760,10 +800,14 @@ it.skipIf(!config)(
 
         const retried = async (tag: string, streamId: string) => {
           note(tag, await probe({ retry: streamId }));
-          const { state } = await leased(otherControl, "terms-policy-incumbent", (ctx) =>
-            incumbent(inc, source).runner.retryBlockedStream(streamId, ctx),
+          note(
+            tag + "-incumbent",
+            await recorded.ran(tag, () =>
+              leased(otherControl, "terms-policy-incumbent", async (ctx) =>
+                String((await incumbent(inc, source).runner.retryBlockedStream(streamId, ctx)).state),
+              ),
+            ),
           );
-          note(tag + "-incumbent", String(state));
           await parity();
         };
         await retried("e-retry", scheduleOf("cts_q3"));
@@ -788,31 +832,23 @@ it.skipIf(!config)(
         // first value the native group leaves to the incumbent, and goes on from
         // there once the source holds its text.
         await lost();
-        note("h-stalled", await recoverUntilSettled());
-        for (const [id, member] of [
-          ["cts_d", "status"],
-          ["cts_e", "accountType"],
-          ["cts_f", "scheduleId"],
-        ] as const)
-          await source.query(
-            "UPDATE event_store_events SET payload=jsonb_set(payload,$2::text[],to_jsonb(payload->>$3::text)) WHERE stream_id=$1",
-            [scheduleOf(id), [member], member],
-          );
+        if (!recorded.alone) note("h-stalled", await recoverUntilSettled());
+        for (const [position, member] of left) await asText(position, member);
         note("h-steps", await recoverUntilSettled());
-        note("h-incumbent", await incumbentSync());
-        expect(await generations(native)).toEqual(await generations(inc));
+        note("h-incumbent", await incumbentSync("h"));
         note("h-generations", JSON.stringify((await generations(native)).map((g) => [g.state, g.rebuilding])));
         await parity();
         console.info("h: a replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
       // An applied receipt is the checkpoint reached and the facts processed.
-      expect(receipts).toEqual([
+      const expected = [
         "empty=applied 0 0",
         "a=applied 20 16",
         "b-incumbent=1",
         "b=applied 22 1",
         "x=contended",
+        "r=applied 23 19",
         "c-steps=reset,completed",
         "c-incumbent=completed",
         'c-generations=[["active",1]]',
@@ -854,7 +890,17 @@ it.skipIf(!config)(
         "h-steps=recovery stalled",
         `h-incumbent=Projection group 'commercial-terms.${projectionName}' cannot complete rebuild with blocked streams.`,
         'h-generations=[["rebuilding",true]]',
-      ]);
+      ];
+      // Without TypeScript nothing is handed to it, and the replay starts from a mended source.
+      const handed = /^(b-incumbent|d-(status|type|id|revised-id)-incumbent|h-stalled)=/u;
+      expect(receipts).toEqual(
+        recorded.alone
+          ? expected
+              .filter((receipt) => !handed.test(receipt))
+              .map((receipt) => receipt.replace(/^h-steps=/u, "h-steps=reset,"))
+          : expected,
+      );
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }

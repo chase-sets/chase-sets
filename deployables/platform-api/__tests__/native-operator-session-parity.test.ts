@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const session = () => import("./native-parity/operator-session");
 const requests = () => import("./native-parity/operator-requests");
 const setNames = () => import("./native-parity/operator-set-names");
+const setProducts = () => import("./native-parity/operator-set-products");
 
 describeParity(
   "the native host keeps the grant of the operators' extension as the TypeScript API does",
@@ -27,7 +28,12 @@ describeParity(
     "sets nobody asked for": async () => (await setNames()).lists,
     "what answers a request": async () => (await setNames()).answers,
     "sets that cannot be kept": async () => (await setNames()).unkept,
-    "what is left to the TypeScript API": async () => (await session()).relayed,
+    "what is a part of a set's products": async () => (await setProducts()).parts,
+    "products that are not there": async () => (await setProducts()).nothing,
+    "which Items take a set's cards": async () => (await setProducts()).links,
+    "which Items take cards with a rarity": async () => (await setProducts()).rarities,
+    "which Items take the finishes of a card": async () => (await setProducts()).shared,
+    "cards that cannot be kept": async () => (await setProducts()).unlinked,
     logs: async () => (await session()).logs,
   },
 );

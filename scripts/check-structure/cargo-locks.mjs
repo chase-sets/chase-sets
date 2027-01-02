@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { gitListingOptions } from "../lib/git-listing.mjs";
 import { parseCargoToml, TomlError } from "./cargo-toml.mjs";
 
@@ -166,24 +167,55 @@ const ownLockFiles = [
 
 // Once the root has a Cargo.toml, the crates under bounded-contexts/ and infrastructure/ are its members and use the
 // Cargo.lock beside it. Names the lock files and the crates that are on their own instead.
-export function unsharedCargoCrates({ files, read }) {
+function unsharedCargoCrates({ files, read }) {
   if (!files.includes("Cargo.toml")) return [];
   const members = new Set(parseCargoToml(read("Cargo.toml")).root.workspace?.members ?? []);
+  const isShared = (file) => /^(?:bounded-contexts|infrastructure)\//.test(file);
   const repair =
     "then run `cargo metadata --format-version 1` in the root, discard what that prints and commit Cargo.lock";
+  const alone =
+    "only crates under bounded-contexts/ and infrastructure/ share the Cargo.lock in the root; move the crate there, or " +
+    "give it a lock file and name that in `ownLockFiles` in scripts/check-structure/cargo-locks.mjs";
+  const ownDirectories = ownLockFiles.map((file) => path.posix.dirname(file));
   const found = [];
   for (const file of files) {
     const name = path.posix.basename(file);
     const crate = path.posix.dirname(file);
-    if (name === "Cargo.lock" && file !== "Cargo.lock" && !ownLockFiles.includes(file)) {
-      found.push(`${file}: crates share the Cargo.lock in the root; delete this one, ${repair}`);
-    }
-    if (name !== "Cargo.toml" || !/^(?:bounded-contexts|infrastructure)\//.test(file)) continue;
-    if (!members.has(crate) && !ownLockFiles.includes(crate + "/Cargo.lock")) {
-      found.push(`${file}: add "${crate}" to \`members\` in the root Cargo.toml, ${repair}`);
+    if (crate === ".") continue;
+    const own = ownDirectories.find((each) => crate === each || crate.startsWith(each + "/"));
+    if (name === "Cargo.lock") {
+      if (ownLockFiles.includes(file)) continue;
+      found.push(
+        isShared(file)
+          ? `${file}: crates share the Cargo.lock in the root; delete this one, ${repair}`
+          : `${file}: ${alone}`,
+      );
+    } else if (own !== undefined) {
+      if (crate === own && !files.includes(own + "/Cargo.lock")) {
+        found.push(`${file}: this crate ships from a Cargo.lock of its own, which is missing`);
+      }
+    } else if (!isShared(file)) {
+      found.push(`${file}: ${alone}`);
+    } else {
+      if (!members.has(crate)) found.push(`${file}: add "${crate}" to \`members\` in the root Cargo.toml, ${repair}`);
+      if (parseCargoToml(read(file)).root.profile) {
+        found.push(`${file}: cargo ignores [profile] in a member; move it to the root Cargo.toml`);
+      }
     }
   }
   return found;
+}
+
+// What the structure check and, in a merge group, a step of its own refuse.
+export function cargoLockViolations(cargoFiles) {
+  const stale = staleCargoLocks(cargoFiles);
+  try {
+    return [...stale, ...unsharedCargoCrates(cargoFiles)];
+  } catch (error) {
+    if (error instanceof TomlError)
+      return [...stale, `a Cargo.toml cannot be read at line ${error.line}: ${error.message}`];
+    throw error;
+  }
 }
 
 export function trackedCargoFiles(root) {
@@ -193,4 +225,10 @@ export function trackedCargoFiles(root) {
     gitListingOptions({ cwd: root, encoding: "utf8" }),
   );
   return { files: files.split("\0").filter(Boolean), read: (file) => readFileSync(path.join(root, file), "utf8") };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const found = cargoLockViolations(trackedCargoFiles(process.cwd()));
+  for (const each of found) console.log(`::error title=Cargo.lock::${each}`);
+  if (found.length > 0) process.exitCode = 1;
 }
