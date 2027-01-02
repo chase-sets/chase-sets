@@ -48,7 +48,8 @@ async function operator(width, theme, js) {
       { name: "chase_sets_session", value: session, url: origin },
       { name: "chase_sets_color_mode", value: theme, url: origin },
     ]);
-    const result = await page.goto(path, { waitUntil: "domcontentloaded" });
+    // Without a script only `load` waits for the styles.
+    const result = await page.goto(path, { waitUntil: "load" });
     assert.equal(result.status(), status, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.evaluate(() => document.fonts.ready);
