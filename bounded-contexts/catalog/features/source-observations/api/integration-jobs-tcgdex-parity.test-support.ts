@@ -7,6 +7,7 @@ import {
   wait,
   type ProbeInput,
   type Reply,
+  type Settings,
   type World,
 } from "./integration-jobs-native-runner-parity.test-support";
 
@@ -302,7 +303,7 @@ export type Bench = Readonly<{
   control: PgTransactionalPool;
   provider: { says: (world: World) => void; heard: () => string[] };
   imported: (scope: JsonObject, more?: { run?: string; payload?: JsonObject; row?: string }) => Promise<string>;
-  both: (tag: string, job: string) => Promise<void>;
+  both: (tag: string, job: string, settings?: Settings) => Promise<void>;
   note: (tag: string, ...said: string[]) => void;
   copy: () => Promise<unknown>;
   gone: () => Promise<unknown>;

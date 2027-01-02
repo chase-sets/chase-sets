@@ -67,6 +67,11 @@ const CONFLICT: Resolution = Excluded("catalog-reference-conflict");
 /// `channelSkuPrintingConfirmationDimensionId`: no Catalog dimension.
 pub const PRINTING_CONFIRMATION: &str = "channel-sku:printing";
 
+/// `channelSkuPrintingConfirmationOptionId`: two printings are the same one where these are.
+pub fn confirmation(printing: &str) -> String {
+    format!("printing:{}", key(printing))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Form,
@@ -233,7 +238,7 @@ pub fn resolve(
         {
             let confirmation = Choice {
                 dimension: PRINTING_CONFIRMATION.to_owned(),
-                option: format!("printing:{}", key(&facts.printing)),
+                option: confirmation(&facts.printing),
             };
             if !seller.contains(&confirmation) {
                 return NeedsYou {
@@ -385,7 +390,7 @@ fn needs_details(schema: Option<&Schema>, selected: Vec<Choice>) -> Resolution {
 
 /// `sameCardNumber`: a listing with another card number is another card. A side
 /// that is missing or has no digits proves nothing.
-fn same_number(listing: Option<&str>, item: Option<&str>) -> bool {
+pub fn same_number(listing: Option<&str>, item: Option<&str>) -> bool {
     let (Some(listing), Some(item)) = (listing.and_then(number_parts), item.and_then(number_parts))
     else {
         return true;

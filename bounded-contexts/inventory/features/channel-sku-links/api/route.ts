@@ -66,6 +66,22 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     );
   });
 
+  /**
+   * The seller's one answer for the printing questions on their page. It always says what became of
+   * each listing: a listing that changed meanwhile or needs a look of its own is no failure of the rest.
+   */
+  app.post("/tcgplayer/confirm-printings", async (c) => {
+    const input = body(await c.req.json().catch(() => null));
+    const skus = Array.isArray(input?.skus) ? input.skus.map(body) : null;
+    if (!skus?.every((sku) => typeof sku?.skuId === "string" && typeof sku.revision === "number"))
+      return c.json(refused, 400);
+    const result = await services.confirmPrintings({
+      accountId: c.get("actor").accountId,
+      skus: skus.map((sku) => ({ skuId: sku!.skuId as string, revision: sku!.revision as number })),
+    });
+    return result.kind === "confirmed" ? c.json(result) : c.json({ ...refused, reason: result.reason }, 400);
+  });
+
   app.post("/tcgplayer/:skuId/answer", async (c) => {
     const input = body(await c.req.json().catch(() => null));
     if (!input || typeof input.optionId !== "string" || typeof input.revision !== "number") return c.json(refused, 400);
@@ -75,7 +91,10 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
       revision: input.revision,
       optionId: input.optionId,
     });
-    return result.kind === "answered" ? c.json(result) : c.json({ ...refused, reason: result.reason }, 409);
+    if (result.kind === "answered") return c.json(result);
+    // `another-printing`: the card holds the seller's SKUs of another printing, so asking again does not help.
+    const code = result.reason === "another-printing" ? "channel_sku_another_printing" : refused.error.code;
+    return c.json({ error: { code }, reason: result.reason }, 409);
   });
 
   app.post("/tcgplayer/:skuId/ignore", async (c) => {

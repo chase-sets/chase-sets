@@ -585,6 +585,8 @@
       "NATIVE_CATALOG_PICTURE_REGION": "nyc3",
       "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": "b",
       "NATIVE_CATALOG_PRODUCTION": "off",
+      "NATIVE_CATALOG_SCRYDEX_KEY": "",
+      "NATIVE_CATALOG_SCRYDEX_TEAM": "",
       "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
       "NATIVE_EASYPOST_API_KEY": "a",
       "NATIVE_EASYPOST_MODE": "test",
@@ -1367,6 +1369,8 @@
         "NATIVE_CATALOG_PICTURE_REGION": null,
         "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": null,
         "NATIVE_CATALOG_PRODUCTION": null,
+        "NATIVE_CATALOG_SCRYDEX_KEY": null,
+        "NATIVE_CATALOG_SCRYDEX_TEAM": null,
         "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": null,
         "NATIVE_EASYPOST_API_KEY": null,
         "NATIVE_EASYPOST_MODE": null,
@@ -2834,6 +2838,37 @@
       "name": "a key for Scrydex",
       "env": {
         "SCRYDEX_API_KEY": "a"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {}
+    },
+    {
+      "name": "an account at Scrydex in staging",
+      "env": {
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_SCRYDEX_KEY": "a",
+        "NATIVE_CATALOG_SCRYDEX_TEAM": "b"
+      }
+    },
+    {
+      "name": "an account at Scrydex in production",
+      "env": {
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
+        "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
       },
       "begins": [],
       "ends": [],
