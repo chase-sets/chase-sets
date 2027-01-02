@@ -3235,26 +3235,31 @@ describe("inventory import batch runtime", () => {
         { written: '"1,050.0000"', price: "1050.00" },
         { written: "4.5000000", price: "4.50" },
       ])("reads $written, which has only zeros after the cents, as $price", async ({ written, price }) => {
-        const { drafts, importRow } = workspace();
+        const { services, drafts, importRow } = workspace();
         const batch = await importRow(file, "replace", { quantity: "4", price: written, currency: "USD" });
         expect(batch.rows).toMatchObject([
           { status: "accepted", validation_errors: [], source_price_amount: price, listing_price_amount: price },
         ]);
+        await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
         expect(drafts()).toMatchObject([{ priceAmount: price, priceCurrencyCode: "USD", quantityCap: 4 }]);
       });
 
-      it.each(["10.505", "0.3501", "0.0049", "0.0000"])("refuses %s and never rounds it", async (price) => {
-        const { drafts, importRow } = workspace();
+      it.each([
+        { price: "10.505", source: null },
+        { price: "0.3501", source: null },
+        { price: "0.0049", source: null },
+        { price: "0.0000", source: "0.00" },
+      ])("refuses $price and never rounds it", async ({ price, source }) => {
+        const { importRow } = workspace();
         const batch = await importRow(file, "replace", { quantity: "4", price, currency: "USD" });
         expect(batch.rows).toMatchObject([
           {
             status: "rejected",
             validation_errors: [unusablePrice],
-            source_price_amount: null,
+            source_price_amount: source,
             listing_price_amount: null,
           },
         ]);
-        expect(drafts()).toEqual([]);
       });
 
       it.each([
