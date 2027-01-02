@@ -22,6 +22,8 @@ if (!adminDatabaseUrl && process.env.CI) {
 }
 const describeDb = adminDatabaseUrl ? describe : describe.skip;
 
+/** A page with more events than this is applied one event at a time, each in its own transaction. */
+const CHECKPOINT_BATCH = 3;
 /** The run waits in this item's handler, before it moves its checkpoint. */
 const HELD_ITEM = "held";
 let held: Readonly<{ reached: () => void; release: Promise<void> }>;
@@ -47,7 +49,7 @@ const itemsModule = (inlineApply: boolean) =>
         createProjectionHandlerSet({
           projectionName: "items.pages",
           inlineApply,
-          checkpointBatchSize: 10,
+          checkpointBatchSize: CHECKPOINT_BATCH,
           handlers: {
             "items.item-recorded": async (event, context) => {
               const itemId = String(event.data.itemId);
@@ -99,7 +101,11 @@ describeDb("freshness of applied events while the checkpoint is behind", () => {
       "items.item-applied",
       eventTypes.map((eventType, index) => ({ eventType, payload: { itemId: `item-${index}` } })),
     );
-    await append(pool, "items.item-held", [{ eventType: "items.item-recorded", payload: { itemId: HELD_ITEM } }]);
+    await append(
+      pool,
+      "items.item-held",
+      [HELD_ITEM, "later-1", "later-2"].map((itemId) => ({ eventType: "items.item-recorded", payload: { itemId } })),
+    );
     let release: () => void = () => undefined;
     const reached = new Promise<void>((resolve) => {
       held = { reached: resolve, release: new Promise<void>((open) => (release = open)) };
