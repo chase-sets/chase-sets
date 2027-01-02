@@ -355,7 +355,7 @@ describe("Economics override runtime", () => {
       {
         scope: { kind: "native-marketplace" },
         currency: "usd",
-        factName: "fulfillment-cost",
+        factName: "turnaroundDays",
         value: 11,
         expectedVersion: 0,
         setAt: "2026-09-07T06:01:00Z",
