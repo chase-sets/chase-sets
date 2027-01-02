@@ -178,6 +178,30 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
 }
 
 /**
+ * Where each price held back by its movement limit would end if the inputs stayed as they are: the same round without
+ * that limit. For a preview, so a card that needs several rounds is visible; a live round never uses it.
+ */
+export function planSettledPrices(
+  round: RepricingRoundInputs,
+  evaluations: readonly RepricingListingEvaluation[],
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): ReadonlyMap<string, string> {
+  const limited = new Set(evaluations.filter(({ clamps }) => clamps.maxMove).map(({ listingId }) => listingId));
+  if (limited.size === 0) return new Map();
+  const unlimited = round.listings.map((listing) => ({
+    ...listing,
+    rules: listing.rules.map((rule) => ({ ...rule, directive: { ...rule.directive, maxMovePercent: null } })),
+  }));
+  return new Map(
+    planRepricingRound({ ...round, listings: unlimited }, capturedAt, policy).flatMap(
+      ({ listingId, targetPriceAmount }) =>
+        limited.has(listingId) && targetPriceAmount !== null ? [[listingId, targetPriceAmount] as const] : [],
+    ),
+  );
+}
+
+/**
  * Whether the listing's matched goal or guardrail requires Economics.
  * Rule matching reads only listing and market
  * inputs, never the Economics being decided.

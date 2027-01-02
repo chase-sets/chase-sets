@@ -131,6 +131,46 @@ describeDb("repricing durable dry runs", () => {
     180_000,
   );
 
+  it("prices drafts in a dry run only, and says where a price held back by its movement limit would end", async () => {
+    await seedDryRunListings(pools.pricing, 4, 4);
+    await pools.pricing.query(
+      `UPDATE pricing_market_listing_inputs SET
+         status = CASE right(listing_id, 1) WHEN '1' THEN 'active' WHEN '4' THEN 'withdrawn' ELSE 'draft' END,
+         price_amount = CASE right(listing_id, 1) WHEN '3' THEN 16 ELSE price_amount END`,
+    );
+    const services = runtime();
+    const [rule] = dryRunBody.rules;
+    const body = { ...dryRunBody, rules: [{ ...rule!, directive: { ...rule!.directive, maxMovePercent: 10 } }] };
+    const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body }, dryRunContext);
+    await expect(services.processNextDryRunJob(claim("drafts"))).resolves.toBe(1);
+    expect((await services.getDryRun("acc_7910", run!.dryRunId))?.summary).toMatchObject({
+      listingsEvaluated: 3,
+      drafts: 2,
+      outcomes: { changed: 3 },
+    });
+    const [active, limited, near] = await services.listDryRunTraces("acc_7910", run!.dryRunId);
+    // Every rule ends at its fallback of 15.00: two steps of 10% from 20.00 don't reach it, one from 16.00 does.
+    expect(active).toMatchObject({ targetPriceAmount: "18.00", settledPriceAmount: "15.00" });
+    expect(active).not.toHaveProperty("draft");
+    expect(limited).toMatchObject({ targetPriceAmount: "18.00", settledPriceAmount: "15.00", draft: true });
+    expect(near).toMatchObject({ targetPriceAmount: "15.00", draft: true });
+    expect(near).not.toHaveProperty("settledPriceAmount");
+    // The same rules as a live policy reach only the listing that is on sale.
+    await pools.pricing.query(
+      `INSERT INTO pricing_repricing_policies (policy_id, seller_account_id, name, status, scope_kind, rules,
+         max_changes_per_day, created_at, updated_at)
+       VALUES ('rpp_live', 'acc_7910', 'Live', 'active', 'all-listings', $1::jsonb, 250, now(), now())`,
+      [JSON.stringify(body.rules)],
+    );
+    const live = await loadRepricingRoundInputsPage(pools.pricing, {
+      ...roundCapture(),
+      products: ["0", "1", "2", "3"].map((n) => ({ catalogItemId: `cat_0000000${n}`, productId: `prod_0000000${n}` })),
+    });
+    expect([...live.values()].flatMap(({ listings }) => listings.map(({ listingStatus }) => listingStatus))).toEqual([
+      "active",
+    ]);
+  });
+
   it.each(["after-page-1", "after-trace-insert"])(
     "real lease-loss interleaving resumes without lost/duplicate traces: %s",
     async (barrier) => {

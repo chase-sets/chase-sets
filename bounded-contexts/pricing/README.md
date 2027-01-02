@@ -78,6 +78,10 @@ four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced a
 can additionally read Demand Curves, Economics and one page-wide basket query. Live admission,
 including budget, revision checks, pause recovery, cooldown and Spiral Breaker, is unchanged.
 
+A dry run also prices the seller's drafts, which live rounds leave alone. Its summary counts them as `drafts` and their
+traces carry `draft: true`. A price held back by `maxMovePercent` also gets `settledPriceAmount`: what the same round
+gives without that limit, so where later rounds would take it while the inputs stay the same.
+
 Dry runs never request a Marketplace gateway or append domain events. Their outcomes are `changed`,
 `pause-requested`, `notify-only`, and `skipped`; skip reasons come only from evaluation, not live
 admission (`budget-exhausted`, `manual-edit-conflict`, `domain-no-op`, `policy-precondition-failed`,

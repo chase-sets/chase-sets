@@ -1049,6 +1049,9 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 if summary.listings_evaluated == 0 {
                     <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
                 }
+                if summary.drafts.is_some_and(|drafts| drafts > 0) {
+                    <p class={Muted}>{t.editor_preview_drafts_help()}</p>
+                }
                 if !view.current {
                     <div class={Callout::WARNING} role="status" data-repricing-stale="true">
                         <p>{p.repricing_changed()}</p>
@@ -1075,6 +1078,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     />
                 </dl>
                 <dl class={Facts}>
+                    if let Some(drafts) = summary.drafts.filter(|drafts| *drafts > 0) {
+                        <div>
+                            <dt>{t.editor_preview_drafts()}</dt>
+                            <dd data-repricing-drafts="true">{count(t, drafts)}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{t.activity_clamp_floor()}</dt>
                         <dd>{count(t, flag("floor-binding"))}</dd>
@@ -1154,7 +1163,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <tbody>
                             for trace in traces {
                                 <tr>
-                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>{&trace.listing_id}</th>
+                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>
+                                        {&trace.listing_id}
+                                        if trace.draft {
+                                            <span class={Hint}>{t.editor_preview_draft()}</span>
+                                        }
+                                    </th>
                                     <td data-label={t.editor_preview_result()}>{result(t, trace)}</td>
                                     <td data-label={t.editor_anchor()}>
                                         <StartingPrice
@@ -1168,6 +1182,11 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                                         <NumericValue
                                             value={&money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
                                         />
+                                        if let Some(settled) = trace.settled_price_amount.as_deref() {
+                                            <span class={Hint} data-repricing-settled="true">
+                                                {t.editor_preview_settled(&money(t, settled, rule_currency(run, trace.rule_index))).to_string()}
+                                            </span>
+                                        }
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
                                             <span class={Hint}>{reason}</span>
                                         }

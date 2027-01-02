@@ -8707,6 +8707,8 @@ pub struct RepricingDryRunSummary {
     pub delta_buckets: BTreeMap<String, u64>,
     pub within_tolerance: u64,
     pub listings_evaluated: u64,
+    /// How many of them are drafts; none from a run made before Pricing priced drafts.
+    pub drafts: Option<u64>,
 }
 
 /// A dry run (`RepricingDryRun`): the body it evaluated, as the API keeps it.
@@ -8786,6 +8788,11 @@ pub struct RepricingTrace {
     #[serde(default)]
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
+    /// In a preview: where a price held back by the largest change would end after further checks.
+    pub settled_price_amount: Option<String>,
+    /// In a preview: the listing is still a draft.
+    #[serde(default)]
+    pub draft: bool,
     pub current_price_amount: String,
 }
 

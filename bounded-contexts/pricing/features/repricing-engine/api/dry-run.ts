@@ -10,7 +10,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { planRepricingRound, planSettledPrices, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -38,6 +38,8 @@ import {
 export type RepricingDryRunBody = RepricingCandidate["body"];
 export type RepricingDryRunSummary = Readonly<{
   listingsEvaluated: number;
+  /** How many of them are drafts; absent from runs made before drafts were priced. */
+  drafts?: number;
   outcomes: Readonly<Record<string, number>>;
   skipReasons: Readonly<Record<string, number>>;
   flags: Readonly<Record<string, number>>;
@@ -354,8 +356,13 @@ export function createRepricingDryRunServices(
           }
           for (const round of rounds.values()) {
             const evaluations = planRepricingRound(round, capturedAt, policy);
+            const settledPrices = planSettledPrices(round, evaluations, capturedAt, policy);
+            const drafts = new Set(
+              round.listings.flatMap(({ listingId, listingStatus }) => (listingStatus === "draft" ? [listingId] : [])),
+            );
             const roundTraces: RepricingPolicyListingTrace[] = [];
             for (const evaluation of evaluations) {
+              const settledPriceAmount = settledPrices.get(evaluation.listingId);
               const outcome =
                 evaluation.action === "update-price"
                   ? "changed"
@@ -364,8 +371,8 @@ export function createRepricingDryRunServices(
                     : evaluation.action === "notify-only"
                       ? "notify-only"
                       : "skipped";
-              roundTraces.push(
-                traceFromEvaluation(
+              roundTraces.push({
+                ...traceFromEvaluation(
                   evaluation,
                   outcome,
                   evaluation.skipReason,
@@ -379,7 +386,9 @@ export function createRepricingDryRunServices(
                         : undefined
                     : undefined,
                 ),
-              );
+                ...(settledPriceAmount === undefined ? {} : { settledPriceAmount }),
+                ...(drafts.has(evaluation.listingId) ? { draft: true as const } : {}),
+              });
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(
@@ -488,11 +497,12 @@ export function createRepricingDryRunServices(
         const completed = await db.query<RepricingDryRun>(
           `WITH items AS MATERIALIZED (
              SELECT item.outcome, item.skip_reason, item.flags, item.delta_cents,
-               item.trace->>'currentPriceAmount' AS current_price_amount
+               item.trace->>'currentPriceAmount' AS current_price_amount, item.trace ? 'draft' AS draft
              FROM pricing_repricing_dry_run_traces AS item
              WHERE item.seller_account_id = $1 AND item.dry_run_id = $2
            ), summary AS (SELECT jsonb_build_object(
              'listingsEvaluated', (SELECT count(*) FROM items),
+             'drafts', (SELECT count(*) FROM items WHERE items.draft),
              'withinTolerance', (SELECT count(*) FROM items WHERE items.skip_reason = 'within-tolerance'),
              'outcomes', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
                (SELECT items.outcome AS key, count(*) AS n FROM items GROUP BY items.outcome) AS counts), '{}'::jsonb),
