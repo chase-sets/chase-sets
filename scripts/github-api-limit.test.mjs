@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { API_LIMIT_WINDOW_MS, apiLimit } from "./github-api-limit.mjs";
+import { parse } from "yaml";
+import { API_LIMIT_WAIT_MS, apiLimit } from "./github-api-limit.mjs";
+import { OPERATOR_RELEASE_WORKFLOWS } from "./wait-for-operator-release.mjs";
 
 const START = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -15,7 +18,7 @@ const usedUp = (minutes, { status = 403, ...headers } = {}) =>
   });
 
 /** A limit on a clock that only moves while it sleeps. */
-function clocked(options = {}) {
+function clocked() {
   let clock = START;
   const sleeps = [];
   const logs = [];
@@ -23,8 +26,8 @@ function clocked(options = {}) {
     sleeps.push(ms);
     clock += ms;
   };
-  const limit = apiLimit({ now: () => clock, sleep, log: (line) => logs.push(line), ...options });
-  return { limit, sleeps, logs, minutes: () => (clock - START) / MINUTE };
+  const limit = apiLimit({ now: () => clock, sleep, log: (line) => logs.push(line) });
+  return { limit, pass: (ms) => (clock += ms), sleeps, logs, minutes: () => (clock - START) / MINUTE };
 }
 
 describe("waiting for GitHub's API limit", () => {
@@ -57,18 +60,21 @@ describe("waiting for GitHub's API limit", () => {
     expect([...sleeps, ...logs]).toEqual([]);
   });
 
-  it("stops at its bound, which covers a whole window by default", async () => {
-    for (const [options, bound] of [
-      [{}, API_LIMIT_WINDOW_MS / MINUTE],
-      [{ limitMs: 10 * MINUTE }, 10],
-    ]) {
-      const { limit, logs, minutes } = clocked(options);
-      while (await limit(usedUp(200)));
-      expect(minutes()).toBe(bound);
-      expect(logs.at(-1)).toMatch(/cannot wait any longer/);
-      expect(await limit(usedUp(200, { "retry-after": "1" }))).toBe(false);
-    }
-    expect(API_LIMIT_WINDOW_MS).toBeGreaterThan(60 * MINUTE);
+  it("stops 30 minutes after the first refusal, however late that comes", async () => {
+    const world = clocked();
+    world.pass(40 * MINUTE);
+    while (await world.limit(usedUp(200)));
+    expect(world.minutes()).toBe(70);
+    expect(world.logs.at(-1)).toMatch(/cannot wait any longer/);
+    expect(await world.limit(usedUp(200, { "retry-after": "1" }))).toBe(false);
+  });
+
+  it("fits into the job that waits twice", () => {
+    const deploy = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    // 30 minutes are for the release checks themselves.
+    expect(deploy.jobs["resolve-release"]["timeout-minutes"] * MINUTE).toBeGreaterThan(
+      2 * API_LIMIT_WAIT_MS + 30 * MINUTE,
+    );
   });
 });
 
@@ -80,9 +86,13 @@ describe("the automatic dispatch", () => {
     const server = createServer(async (request, response) => {
       let body = "";
       for await (const chunk of request) body += chunk;
+      if (request.method === "GET") {
+        requests.push(`look at ${request.url.match(/workflows\/([^/]+)/)[1]}`);
+        return response.end(JSON.stringify({ workflow_runs: [] }));
+      }
       requests.push([request.method, request.url, request.headers.authorization, JSON.parse(body)]);
       const [status, headers] = answers.shift();
-      response.writeHead(status, headers).end();
+      return response.writeHead(status, headers).end();
     }).listen(0, "127.0.0.1");
     await once(server, "listening");
     try {
@@ -116,14 +126,18 @@ describe("the automatic dispatch", () => {
     },
   ];
 
-  it("names its own run, and is sent again only after a limit refused it", async () => {
+  it("names its own run, and after a refusal by the limit looks for an operator run before it is sent again", async () => {
     expect(await dispatch([[204, {}]])).toEqual({ status: 0, stderr: "", requests: [request] });
     const past = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" };
     const limited = await dispatch([
       [403, past],
       [204, {}],
     ]);
-    expect(limited).toMatchObject({ status: 0, requests: [request, request] });
+    expect(limited.status).toBe(0);
+    expect([limited.requests[0], limited.requests.at(-1)]).toEqual([request, request]);
+    const looks = limited.requests.slice(1, -1);
+    expect(looks).toHaveLength(12);
+    expect(new Set(looks)).toEqual(new Set(OPERATOR_RELEASE_WORKFLOWS.map((name) => `look at ${name}`)));
   }, 30_000);
 
   it.each([403, 422, 500])("is not repeated after HTTP %s", async (status) => {

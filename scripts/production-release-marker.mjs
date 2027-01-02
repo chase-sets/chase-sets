@@ -485,27 +485,6 @@ export async function readCompletePages(api, path, field) {
   throw new Error(`${field} authority exceeded ten-page bound`);
 }
 
-// The push token is minted just before this script starts and lives for an hour. A wait that ends within 50 minutes
-// leaves it ten for the checks and the push. A limit that is still used up by then fails the step.
-const apiLimitWaitMs = 50 * 60_000;
-
-export function markerApiLimit({ sleep = delay, now, log } = {}, runCommand = command) {
-  let loginAgeMs = Infinity;
-  return apiLimit({
-    limitMs: apiLimitWaitMs,
-    now,
-    log,
-    sleep: async (ms) => {
-      await sleep(ms);
-      loginAgeMs += ms;
-      if (loginAgeMs < 30 * 60_000) return;
-      // The job's registry login lives for an hour too. Without a new one the registry reads below decide.
-      loginAgeMs = 0;
-      await runCommand("doctl", ["registry", "login", "--expiry-seconds", "3600"]).catch(() => {});
-    },
-  });
-}
-
 // The delays sit between the three reads; no read follows the last failure.
 const authorityReadBackoffMs = [1_000, 2_000];
 
@@ -536,7 +515,7 @@ export function githubApi(
     fetch: fetchImpl = globalThis.fetch,
     sleep = delay,
     log = (line) => console.error(line),
-    limit = markerApiLimit({ sleep, log }),
+    limit = async () => false,
   } = {},
 ) {
   requireThat(
@@ -1171,12 +1150,13 @@ export function markerIo(identity, env, assertFresh, runCommand = command, publi
 }
 
 // The authority reader is the only injected boundary; every other effect stays the production adapter.
-export async function main(action, env, authorityRead = {}) {
+export async function main(action, env, { waitForApiLimit = false, ...authorityRead } = {}) {
   const publisherToken = takePublisherToken(env);
   let identity;
   let knownProduction = "unknown";
   try {
-    const limit = markerApiLimit(authorityRead);
+    // The push token is minted just before this step and lives for an hour, which covers this wait.
+    const limit = waitForApiLimit ? apiLimit(authorityRead) : async () => false;
     const api = githubApi(env, { ...authorityRead, limit });
     const runId = Number(env.GITHUB_RUN_ID);
     const attempt = Number(env.GITHUB_RUN_ATTEMPT);
@@ -1392,7 +1372,8 @@ export async function output(fields, env) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main(process.argv[2], process.env).catch(async (error) => {
+  const waitForApiLimit = process.argv.includes("--wait-for-api-limit");
+  main(process.argv[2], process.env, { waitForApiLimit }).catch(async (error) => {
     await output(
       error.marker ?? {
         marker_updated: "false",

@@ -18,7 +18,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     # Long only while an operator run waits to start or GitHub's API limit is used up.
-    timeout-minutes: 190
+    timeout-minutes: 220
     permissions:
       actions: write
       contents: read
@@ -56,7 +56,7 @@ jobs:
 
       - name: Dispatch automatic release
         if: steps.candidate.outputs.admitted == 'true'
-        timeout-minutes: 66
+        timeout-minutes: 105
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}

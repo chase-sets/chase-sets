@@ -5,7 +5,6 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
-import { API_LIMIT_WINDOW_MS } from "./github-api-limit.mjs";
 import { main, OPERATOR_RELEASE_WORKFLOWS, waitForOperatorRelease } from "./wait-for-operator-release.mjs";
 
 const MINUTE = 60_000;
@@ -209,8 +208,8 @@ it("runs between the admission and the dispatch and can never stop the dispatch"
   const others = release.steps.filter((candidate) => candidate !== step);
   const dispatch = others.pop();
   for (const other of others) expect(other["timeout-minutes"]).toBe(5);
-  // The dispatch waits for GitHub's API limit as well.
-  expect(dispatch["timeout-minutes"] * MINUTE).toBeGreaterThanOrEqual(API_LIMIT_WINDOW_MS + 5 * MINUTE);
+  // When GitHub's API limit refuses the dispatch, it looks for an operator run again, for as long as the first time.
+  expect(dispatch["timeout-minutes"]).toBeGreaterThanOrEqual(step["timeout-minutes"]);
   expect(release["timeout-minutes"]).toBeGreaterThanOrEqual(
     step["timeout-minutes"] + dispatch["timeout-minutes"] + others.length * 5,
   );

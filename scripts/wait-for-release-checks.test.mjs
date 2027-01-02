@@ -27,7 +27,7 @@ function harness(...reads) {
     lines,
     waits,
     requests,
-    readCheckRuns: (repository, sha) => {
+    readCheckRuns: async (repository, sha) => {
       requests.push([repository, sha]);
       const result = reads[Math.min(requests.length, reads.length) - 1];
       if (result instanceof Error) throw result;
@@ -88,12 +88,24 @@ describe("wait for release checks", () => {
   it("gives the check its 30 minutes on top of a wait for GitHub's API limit", async () => {
     const seams = harness([]);
     const { readCheckRuns } = seams;
+    seams.readCheckRuns = async (repository, sha, limit) => {
+      if (seams.requests.length === 0)
+        await limit(new Response("{}", { status: 403, headers: { "retry-after": "1195" } }));
+      return readCheckRuns(repository, sha);
+    };
+    await expect(waitForReleaseChecks({ ...release, waitForApiLimit: true }, seams)).rejects.toThrow("Timed out");
+    expect(seams.waits).toEqual([1_200_000, ...Array(60).fill(30_000)]);
+  });
+
+  it("counts a slow read as part of the 30 minutes", async () => {
+    const seams = harness([]);
+    const { readCheckRuns } = seams;
     seams.readCheckRuns = async (...request) => {
-      if (seams.requests.length === 0) await seams.sleep(3_000_000);
+      if (seams.requests.length === 0) await seams.sleep(1_200_000);
       return readCheckRuns(...request);
     };
-    await expect(waitForReleaseChecks(release, seams)).rejects.toThrow("Timed out waiting");
-    expect(seams.waits).toEqual([3_000_000, ...Array(60).fill(30_000)]);
+    await expect(waitForReleaseChecks({ ...release, waitForApiLimit: true }, seams)).rejects.toThrow("Timed out");
+    expect(seams.waits).toEqual([1_200_000, ...Array(20).fill(30_000)]);
   });
 
   it("refuses when the checks cannot be read", async () => {
@@ -119,21 +131,21 @@ describe("wait for release checks", () => {
 
 describe("release check step", () => {
   const steps = [
-    ["platform-production.yml", "resolve-release"],
-    ["platform-staging-reset.yml", "reset-staging"],
-  ].map(([file, job]) => {
+    ["platform-production.yml", "resolve-release", " --wait-for-api-limit"],
+    ["platform-staging-reset.yml", "reset-staging", ""],
+  ].map(([file, job, limit]) => {
     const workflow = parse(readFileSync(path.resolve(".github/workflows", file), "utf8"));
-    return { file, steps: workflow.jobs[job].steps };
+    return { file, limit, steps: workflow.jobs[job].steps };
   });
 
-  it.each(steps)("waits for the resolved release commit in $file", ({ steps: jobSteps }) => {
+  it.each(steps)("waits for the resolved release commit in $file", ({ limit, steps: jobSteps }) => {
     const index = jobSteps.findIndex((step) => step.name === "Validate release checks");
     const step = jobSteps[index];
     expect(step.if).toBeUndefined();
     expect(step["continue-on-error"]).toBeUndefined();
     expect(step.env.GH_TOKEN).toBe("${{ github.token }}");
     expect(step.run).toBe(
-      'node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"',
+      `node ./scripts/wait-for-release-checks.mjs --release-commit "\${{ steps.release.outputs.release_commit }}"${limit}`,
     );
     expect(jobSteps.findIndex((candidate) => candidate.uses?.startsWith("actions/checkout@"))).toBeLessThan(index);
     expect(jobSteps.findIndex((candidate) => candidate.id === "release")).toBeLessThan(index);
@@ -145,7 +157,7 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
   afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true })));
 
   /** Runs the command against a server that gives these answers in turn, and then the last one again. */
-  async function runCommand(answers, { throughSymlink = false } = {}) {
+  async function runCommand(answers, { throughSymlink = false, options = [] } = {}) {
     const requests = [];
     const server = createServer((request, response) => {
       requests.push([request.url, request.headers.authorization]);
@@ -161,7 +173,7 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
       script = path.join(directory, "repository", script);
     }
     try {
-      const child = spawn(process.execPath, [script, "--release-commit", commit], {
+      const child = spawn(process.execPath, [script, "--release-commit", commit, ...options], {
         env: {
           PATH: process.env.PATH,
           GH_TOKEN: "synthetic",
@@ -193,10 +205,12 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
     });
   });
 
-  it("asks again when GitHub's API limit refused the read", async () => {
+  it("asks again after a refusal by GitHub's API limit only when it is told to", async () => {
     const limited = [403, {}, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" }];
-    const result = await runCommand([limited, page(1, run())]);
-    expect(result).toMatchObject({ status: 0, requests: [request(1), request(1)] });
+    const answers = [limited, page(1, run())];
+    expect(await runCommand(answers)).toMatchObject({ status: 1, requests: [request(1)] });
+    const waited = await runCommand(answers, { options: ["--wait-for-api-limit"] });
+    expect(waited).toMatchObject({ status: 0, requests: [request(1), request(1)] });
   }, 30_000);
 
   it("exits 1 when the check failed or GitHub cannot be read", async () => {
