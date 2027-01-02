@@ -293,7 +293,7 @@ export const ordered = (bench: Bench, connection: number) =>
 
 let wentOn = 0;
 /** The connection goes on as this kind of event says. */
-export async function goesOn(bench: Bench, connection: number, kind: "paused" | "disconnected") {
+export async function goesOn(bench: Bench, connection: number, kind: "paused" | "resumed" | "disconnected") {
   const event = `${id("evt", connection)}_${++wentOn}`;
   for (const side of sides)
     await bench.databases.on(side, context).query(
