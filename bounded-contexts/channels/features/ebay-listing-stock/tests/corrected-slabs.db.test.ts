@@ -320,6 +320,12 @@ describe("where else a graded card is for sale", () => {
     expect(await refusal()).toBe("ebay-unread");
     await check(20);
     expect(await refusal()).toBeNull();
+    // The seller put its quantity up again there. Taking it off sale here says nothing about that.
+    await check(20, [], {
+      rows: [{ certificate: null, quantity: 1, status: "managed" }],
+      assigned: [{ inventoryItemId: "inv_old", externalListingId: ebayListing }],
+    });
+    expect(await refusal()).toBe("ebay-live");
   });
 
   it("lets the seller's own eBay listing stay, while the last hour's reading shows it", async () => {
@@ -342,7 +348,11 @@ describe("where else a graded card is for sale", () => {
     const same = { certificate: "12345678", status: "duplicate" };
     await check(5, ["inv_old"], { rows: [same, same] });
     expect(await refusal()).toBe("ebay-live");
-    await check(5, ["inv_old"], { rows: [same] });
+    // It lost its number there, and another listing has it.
+    await query(`UPDATE channels_ebay_listing_stock SET listing='{"title":"Dragonite PSA 9"}'`);
+    await check(5, ["inv_old"], { rows: [same, { certificate: null, title: "Dragonite PSA 9" }] });
+    expect(await refusal()).toBe("ebay-live");
+    await check(5, ["inv_old"], { rows: [same, { certificate: null, title: "Charizard" }] });
     expect(await port().readChannels(card)).toEqual({
       refusal: null,
       ownListing: true,

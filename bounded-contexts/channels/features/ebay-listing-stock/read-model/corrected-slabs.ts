@@ -77,7 +77,7 @@ async function readCard(
            AND link.listing_id=sale.listing_id AND link.publish_state='delisted') AS delisted_at
        FROM channels_ebay_sale_links sale WHERE sale.account_id=$1 AND sale.inventory_item_id=$2),
      stock AS (
-       SELECT origin.connection_id,origin.listing_id FROM channels_ebay_listing_stock origin
+       SELECT origin.connection_id,origin.listing_id,origin.listing->>'title' AS title FROM channels_ebay_listing_stock origin
        WHERE origin.account_id=$1 AND origin.item_id=$2 AND origin.status='added' AND NOT ${managedSql}),
      origin AS (
        SELECT origin.*,binding.current_connection_id,EXISTS (SELECT 1 FROM stock
@@ -105,18 +105,21 @@ async function readCard(
            AND begun.at>coalesce(needed.since,'-infinity') AND begun.at>now()-make_interval(secs => $4)
            /* A reading that was not clear about the seller's own listing leaves it as it was seen before. */
            AND (NOT needed.own OR needed.seen_at>=date_trunc('milliseconds',begun.at)) AS read,
-         CASE WHEN needed.own THEN found.same>1 ELSE found.same>0 OR found.unclear>0
+         CASE WHEN needed.own THEN found.same>1 OR (found.same=1 AND found.own_unnumbered) ELSE found.same>0 OR found.unclear>0
            OR coalesce(scan.payload->'heldItems' ? $2,false)
            OR EXISTS (SELECT 1 FROM jsonb_array_elements(scan.payload->'assigned') link
              WHERE link->>'inventoryItemId'=$2 AND NOT EXISTS (SELECT 1 FROM sale
                WHERE sale.external_listing_id=link->>'externalListingId'
-                 AND (sale.ended_at IS NOT NULL OR sale.delisted_at IS NOT NULL))) END AS live
+                 AND sale.ended_at IS NOT NULL)) END AS live
        FROM needed LEFT JOIN channels_ebay_seller_bindings binding ON binding.binding_id=needed.binding_id
        LEFT JOIN channels_ebay_listing_checks listing_check ON listing_check.binding_id=binding.binding_id
          AND listing_check.connection_id=binding.current_connection_id
        CROSS JOIN LATERAL (SELECT listing_check.deadline_at-interval '15 minutes' AS at) begun
        CROSS JOIN LATERAL (
          SELECT count(*) FILTER (WHERE seen->>'certificate'=ANY($5::text[])) AS same,
+           /* Then the number is on another listing than the seller's own. */
+           coalesce(bool_or(coalesce(seen->>'certificate','') !~ '[1-9]'
+             AND EXISTS (SELECT 1 FROM stock WHERE stock.title=seen->>'title')),false) AS own_unnumbered,
            count(*) FILTER (WHERE NOT (
              (cardinality($5::text[])>0 AND coalesce(seen->>'certificate','') ~ '[1-9]')
              OR coalesce(seen->>'status','') IN ('managed','linked')
