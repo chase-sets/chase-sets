@@ -669,6 +669,11 @@
           "pages": ["marketplace:/account/channels/publication", "marketplace:/account/channels/publication/{id}"]
         },
         {
+          "id": "channel-listings-to-fix",
+          "task": "Some of your cards are for sale here but not on your other marketplaces. Find out why, and fix one.",
+          "pages": ["marketplace:/account/channels/listings-to-fix"]
+        },
+        {
           "id": "channel-differences",
           "task": "Another marketplace shows a different quantity than your stock. Find it and settle it.",
           "pages": ["marketplace:/account/channels/{id}/differences"]
