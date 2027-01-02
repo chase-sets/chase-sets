@@ -3361,6 +3361,10 @@ async function seedSlab() {
     })),
   }));
   await pools.inventory.query(
+    `INSERT INTO inventory_storage_locations (storage_location_id,account_id,name,ship_from_code)
+     VALUES ('location-1','account-1','Shelf','US')`,
+  );
+  await pools.inventory.query(
     `INSERT INTO inventory_catalog_items (catalog_item_id,title,status,product_schema) VALUES ('catalog-1','Card','active',$1)`,
     [
       JSON.stringify({
