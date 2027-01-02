@@ -1024,10 +1024,10 @@ const nativeApiDatabase = (context) =>
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
-// Whether accounts can add money, which Payments and Settlement read. The TypeScript API gets these from the same lists
-// of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
+// Whether accounts can add money, which Payments and Settlement read, and where staging keeps photos and evidence files.
+// The TypeScript API gets these from the same lists of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
 // names a setting its component lacks.
-const nativeApiFundingSettings = (...lists) => {
+const nativeApiListedSettings = (...lists) => {
   const runtimeValues = readPlatformRuntimeValues(repoRoot);
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
 };
@@ -1123,14 +1123,14 @@ export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { 
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: [
-    ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+    ...nativeApiListedSettings("stagingPrepaidBalanceEnv", "stagingListingPhotoEnv"),
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
   ],
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
-  more: nativeApiFundingSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
+  more: nativeApiListedSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
   connections: nativeApiProductionConnections,
 });
 
@@ -1330,7 +1330,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionPrepaidBalanceEnv,
     productionWalletFundingEnv,
     stagingEbayEnv,
-    stagingWorkerListingPhotoEnv,
+    stagingListingPhotoEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -1389,8 +1389,9 @@ export function buildPlatformHelmValues(options = {}) {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
     // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
-    // The worker keeps the photos it brings in from eBay in staging's Catalog bucket, as production's does by itself.
-    const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
+    // Both keep the photos of listings, and the evidence files of returns and support cases, in staging's Catalog
+    // bucket, as production's do by themselves.
+    const apiEnv = [...stagingEbayEnv, ...stagingListingPhotoEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
@@ -1407,7 +1408,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
-              ...stagingWorkerListingPhotoEnv,
+              ...stagingListingPhotoEnv,
               ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
@@ -1418,7 +1419,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
-        ...stagingWorkerListingPhotoEnv,
+        ...stagingListingPhotoEnv,
         ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
