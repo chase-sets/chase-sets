@@ -66,6 +66,7 @@ type StripeExternalAccount = Readonly<{
 
 type StripeAccountResponse = Readonly<{
   id?: string;
+  closed?: boolean | null;
   metadata?: Readonly<Record<string, string>> | null;
   dashboard?: string | null;
   email?: string | null;
@@ -444,17 +445,25 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   }
 
   const stripeBalance = account.configuration?.recipient?.capabilities?.stripe_balance;
-  const transferCapabilityStatus = statusToCapabilityStatus(
+  // A closed account is never paid, whatever else the answer still says of it.
+  const capabilityStatus = (status: string | null | undefined) =>
+    account.closed === true ? "inactive" : statusToCapabilityStatus(status);
+  const transferCapabilityStatus = capabilityStatus(
     stripeBalance?.stripe_transfers?.status ?? account.capabilities?.transfers,
   );
-  const payoutCapabilityStatus = statusToCapabilityStatus(
+  const payoutCapabilityStatus = capabilityStatus(
     stripeBalance?.payouts?.status ??
       account.capabilities?.payouts ??
       (account.payouts_enabled === true ? "active" : account.payouts_enabled === false ? "inactive" : undefined),
   );
-  const blockingRequirements = [...new Set(collectBlockingRequirements(account))].sort((left, right) =>
-    left.localeCompare(right),
-  );
+  // Payouts that Stripe calls active need a destination we can see: without one, a change of it goes unnoticed.
+  const lacksDestination =
+    payoutCapabilityStatus === "active" &&
+    Array.isArray(account.external_accounts?.data) &&
+    payoutDestinations(account).length === 0;
+  const blockingRequirements = [
+    ...new Set([...collectBlockingRequirements(account), ...(lacksDestination ? ["external_account"] : [])]),
+  ].sort((left, right) => left.localeCompare(right));
   const advisoryRequirements = [...new Set(collectAdvisoryRequirements(account))]
     .filter((requirement) => !blockingRequirements.includes(requirement))
     .sort((left, right) => left.localeCompare(right));
@@ -522,15 +531,18 @@ function isWholeDestination(destination: StripeExternalAccount) {
   );
 }
 
-function payoutDestinationFingerprint(account: StripeAccountResponse) {
-  const destinations = [...(account.external_accounts?.data ?? [])]
+function payoutDestinations(account: StripeAccountResponse) {
+  return [...(account.external_accounts?.data ?? [])]
     .filter((destination) => destination.object === "bank_account" || destination.object === "card")
     .sort((left, right) => {
       const rank = (destination: StripeExternalAccount) =>
         isPayoutDefault(destination) ? 0 : destination.default_for_currency === true ? 1 : 2;
       return rank(left) - rank(right) || String(left.id ?? "").localeCompare(String(right.id ?? ""));
     });
-  const destination = destinations[0];
+}
+
+function payoutDestinationFingerprint(account: StripeAccountResponse) {
+  const destination = payoutDestinations(account)[0];
   const id = destination?.id?.trim();
   if (!destination || !id) {
     return null;
@@ -751,7 +763,7 @@ export function createStripeConnectMoneyMovementGateway(
       include.set("include[1]", "requirements");
       include.set("include[2]", "defaults");
 
-      const account = await stripeRequest<StripeAccountResponse & Readonly<{ closed?: boolean | null }>>(
+      const account = await stripeRequest<StripeAccountResponse>(
         `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
         {
           method: "GET",
@@ -1522,7 +1534,7 @@ async function findOwnersAccount(
 ): Promise<Readonly<{ account: ProviderPayoutReadiness | null; complete: boolean }>> {
   const { references, complete } = await listOwnersAccounts(accountId, ownerSince, request);
   // A closed (v2) or deleted (v1) account can't be paid, so it is not the owner's account.
-  const accounts: readonly (StripeAccountResponse & Readonly<{ closed?: boolean | null; deleted?: boolean }>)[] =
+  const accounts: readonly (StripeAccountResponse & Readonly<{ deleted?: boolean }>)[] =
     await Promise.all(references.map((reference) => strategy.retrieveAccount(reference)));
   const [account, ...others] = accounts.filter(({ closed, deleted }) => closed !== true && deleted !== true);
   if (others.length > 0) {

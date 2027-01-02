@@ -24,11 +24,14 @@ function stripeSignature(rawBody: string, secret: string, timestamp = 1_776_000_
   return `t=${timestamp},v1=${signature}`;
 }
 
-/** Answers for an account without a bank account or card, so that a test needs only what it is about. */
-function withoutDestinations(answer: typeof fetch): typeof fetch {
+/** Answers for an account that has a bank account, so that a test needs only what it is about. */
+function withDestination(answer: typeof fetch): typeof fetch {
   return async (input, init) =>
     String(input).endsWith("/external_accounts?limit=100")
-      ? Response.json({ data: [], has_more: false })
+      ? Response.json({
+          data: [{ id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "4242", status: "new" }],
+          has_more: false,
+        })
       : answer(input, init);
 }
 
@@ -43,7 +46,7 @@ describe("money movement adapters", () => {
     ["future_error", undefined, true],
   ])("maps %s with %s by deadline on retrieval and subscribed webhook", async (code, deadline, blocking) => {
     const now = Math.floor(Date.now() / 1000);
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async () =>
         Response.json({
           id: "acct_endive",
@@ -98,7 +101,7 @@ describe("money movement adapters", () => {
     "keeps %s capabilities inactive without inventing remediable requirements",
     async (code) => {
       const now = Math.floor(Date.now() / 1000);
-      globalThis.fetch = withoutDestinations(
+      globalThis.fetch = withDestination(
         vi.fn(async () =>
           Response.json({
             id: "acct_endive",
@@ -599,7 +602,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = withoutDestinations(fetchMock as typeof fetch);
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -706,7 +709,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = withoutDestinations(fetchMock as typeof fetch);
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -750,7 +753,7 @@ describe("money movement adapters", () => {
     async (accountsApi) => {
       const opened: string[] = [];
       let owner: string | null = "acc_owner";
-      globalThis.fetch = withoutDestinations(
+      globalThis.fetch = withDestination(
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const path = new URL(String(input)).pathname;
           if (path === "/v1/account_sessions" || path === "/v1/account_links") {
@@ -869,7 +872,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = withoutDestinations(fetchMock as typeof fetch);
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1181,7 +1184,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = withoutDestinations(fetchMock as typeof fetch);
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1208,7 +1211,7 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter maps restricted capabilities to blocked provider-neutral readiness", async () => {
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) === "https://stripe.test/v1/balance_settings") {
           return new Response(JSON.stringify({}), {
@@ -1277,7 +1280,7 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter maps Accounts v2 requirement entries into payout setup blockers", async () => {
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) === "https://stripe.test/v1/balance_settings") {
           return new Response(JSON.stringify({}), {
@@ -1368,7 +1371,7 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter treats capability status details with required provider info as setup blockers", async () => {
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (String(input) === "https://stripe.test/v1/balance_settings") {
           return new Response(JSON.stringify({}), {
@@ -1945,7 +1948,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = withoutDestinations(fetchMock as typeof fetch);
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -2040,7 +2043,7 @@ describe("money movement adapters", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-12T13:21:00.000Z"));
     const calls: string[] = [];
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async (input: RequestInfo | URL) => {
         calls.push(String(input));
         expect(String(input)).toBe(
@@ -2107,7 +2110,7 @@ describe("money movement adapters", () => {
         transferCapabilityStatus: "active",
         payoutCapabilityStatus: "pending",
         payoutDestinationStatus: "missing",
-        payoutDestinationFingerprint: null,
+        payoutDestinationFingerprint: "ba_1:bank_account:US:usd:4242:new",
         payoutAccountDashboard: "none",
         lossesCollector: "application",
         feesCollector: "application",
@@ -2258,7 +2261,7 @@ describe("money movement adapters", () => {
     "keeps an account reference inside its own path segment in Accounts %s mode",
     async (accountsApi, path) => {
       const requests: string[] = [];
-      globalThis.fetch = withoutDestinations(
+      globalThis.fetch = withDestination(
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
           requests.push(`${init?.method} ${url}`);
@@ -2370,7 +2373,7 @@ describe("one payout account per seller", () => {
   ) {
     const requests: string[] = [];
     const queries: Record<string, string>[] = [];
-    globalThis.fetch = withoutDestinations(
+    globalThis.fetch = withDestination(
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input));
         requests.push(`${init?.method} ${url.pathname}`);

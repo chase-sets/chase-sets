@@ -26,7 +26,7 @@ Production does not go back to `v1`. Stripe recommends Accounts v2 for Connect, 
 
 Everything else uses the same v1 requests for both: payout schedule, Account Sessions, Account Links, platform balance, transfers, payouts, and the list that finds an account that was made but never recorded.
 
-The list is read up to five pages of 100, and no further than the default for US dollars, the currency of payouts. If Stripe gives no readable list, or leaves out something that tells one bank account or card from another, the whole reading fails and nothing is recorded. It is never taken for an account without a payout destination. A seller with more than 500 entries and no default for US dollars among them can't be read at all.
+The list is read up to five pages of 100, and no further than the default for US dollars, the currency of payouts. If Stripe gives no readable list, or leaves out something that tells one bank account or card from another, the whole reading fails and nothing is recorded. It is never taken for an account without a payout destination. An account whose payouts Stripe calls active, but whose list names no bank account or card, counts as missing one and is not paid. Neither is a closed account. A seller with more than 500 entries and no default for US dollars among them can't be read at all.
 
 A destination counts as changed when its Stripe id, kind, country, currency or last four digits differ. Stripe's own status for it does not count.
 

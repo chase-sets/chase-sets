@@ -54,6 +54,30 @@ describe.each(["v1", "v2"] as const)("payout destination of an Accounts %s accou
     expect((await read()).payoutDestinationFingerprint).toBeNull();
   });
 
+  it("must be there before an account with active payouts counts as ready", async () => {
+    const capabilities =
+      accountsApi === "v1"
+        ? { capabilities: { transfers: "active", payouts: "active" } }
+        : {
+            configuration: {
+              recipient: {
+                capabilities: { stripe_balance: { stripe_transfers: { status: "active" }, payouts: { status: "active" } } },
+              },
+            },
+          };
+    const unknownKind = { id: "x_1", object: "another_kind" };
+    for (const [data, expected] of [
+      [[bank], { payoutDestinationStatus: "ready" }],
+      [[], { payoutDestinationStatus: "missing", onboardingStatus: "pending" }],
+      [[unknownKind], { payoutDestinationStatus: "missing", onboardingStatus: "pending" }],
+    ] as const) {
+      const { read } = stripe(accountsApi, () => ({ data, has_more: false }), capabilities);
+      const readiness = await read();
+      expect(readiness).toMatchObject(expected);
+      expect(readiness.blockingRequirements.includes("external_account")).toBe(data[0] !== bank);
+    }
+  });
+
   it("is the default for US dollars, the currency of payouts", async () => {
     const data = [
       { ...bank, id: "ba_0", currency: "eur", default_for_currency: true },
@@ -88,8 +112,18 @@ describe("payout destinations of an Accounts v2 account", () => {
   });
 
   it("are not asked for when the account is closed", async () => {
-    const { read, requests } = stripe("v2", () => ({}), { closed: true });
-    expect((await read()).payoutDestinationFingerprint).toBeNull();
+    const active = { status: "active" };
+    const { read, requests } = stripe("v2", () => ({}), {
+      closed: true,
+      configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: active, payouts: active } } } },
+    });
+    // A closed account isn't paid, even if the answer still calls its payouts active.
+    expect(await read()).toMatchObject({
+      payoutDestinationFingerprint: null,
+      payoutDestinationStatus: "pending",
+      transferCapabilityStatus: "inactive",
+      payoutCapabilityStatus: "inactive",
+    });
     expect(requests).toEqual(["/v2/core/accounts/acct_1"]);
   });
 

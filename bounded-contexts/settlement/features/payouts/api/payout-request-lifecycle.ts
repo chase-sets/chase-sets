@@ -332,12 +332,13 @@ export function createPayoutRequestLifecycle(
   async function currentPayoutReadiness(
     accountId: AccountId,
     readiness: PayoutReadinessSnapshot,
+    requestedAtMs: number,
     context: EventStoreContext,
   ) {
     const mustKnowDestination =
       destinationFrictionPolicy.enabled &&
       payoutSetupIsComplete(readiness) &&
-      !payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy);
+      !payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy, requestedAtMs);
     if (!mustKnowDestination) {
       return refreshPayoutReadinessWhenStalenessIsOnlyBlocker(accountId, readiness, context);
     }
@@ -551,7 +552,7 @@ export function createPayoutRequestLifecycle(
     const amount = assertPayoutAmountWithinPolicy(params.amount, currencyCode, payoutBoundsPolicy);
     try {
       // Before the payout is stored, so a request refused here gives its key back and can be sent again as it is.
-      readiness = await currentPayoutReadiness(params.accountId, readiness, context);
+      readiness = await currentPayoutReadiness(params.accountId, readiness, Date.parse(requestedAt), context);
     } catch (error) {
       // Our own refusals name something the seller has to settle in payout setup. Anything else may pass by itself.
       const unavailable = !(error instanceof SettlementDomainError) || error instanceof PayoutSetupUnavailableError;
@@ -626,7 +627,12 @@ export function createPayoutRequestLifecycle(
       });
       throw new SettlementDomainError("Payout setup requirements must be resolved before requesting a payout.");
     }
-    const coolingWindowEndsAt = payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy);
+    // By the time used above: a wait that ends in between would let a request through that never asked the provider.
+    const coolingWindowEndsAt = payoutDestinationCoolingWindowEndsAt(
+      readiness,
+      destinationFrictionPolicy,
+      Date.parse(requestedAt),
+    );
     if (coolingWindowEndsAt) {
       await recordOperation({
         kind: "payout-request-blocked-by-destination-friction",
