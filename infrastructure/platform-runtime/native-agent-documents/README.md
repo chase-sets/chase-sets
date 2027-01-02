@@ -1,8 +1,8 @@
 # Agent documents
 
 The native API host's answers under `/.well-known`, which tell an agent where it can shop here and how it signs
-in. Anyone may read them, and nothing stored is in them. The mount is called `agent-documents`. No environment
-names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answering all three.
+in. Anyone may read them, and nothing stored is in them. The mount is called `agent-documents`. Previews
+and staging name it in `PLATFORM_API_NATIVE_CONTEXTS`; in production the TypeScript API answers all three.
 
 | Path                                      | What it tells                                                    |
 | ----------------------------------------- | ---------------------------------------------------------------- |
@@ -19,8 +19,10 @@ names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answer
    `CHASE_SETS_TRUST_FORWARDED_HEADERS=true` the first `X-Forwarded-Host` and `X-Forwarded-Proto`. Only a local host
    is told of in plaintext. A host with characters that no name or address has is left to the TypeScript API.
 3. **The keys** come from `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: a JSON array of the public JWKs to publish, the
-   current one first. The TypeScript API works the current one out of `UCP_BUSINESS_SIGNING_PRIVATE_JWK`; this host
-   is never given that key. Without the setting `/.well-known/ucp` stays with the TypeScript API.
+   current one first. It is `[]` where the business has no key, and then the profile has no `keys`, as at the
+   TypeScript API. That one works the current key out of `UCP_BUSINESS_SIGNING_PRIVATE_JWK`; this host is never given
+   it. `scripts/lib/ucp-public-signing-keys.mjs` does the same where a release writes staging's Secret. Without the
+   setting `/.well-known/ucp` stays with the TypeScript API.
 
 A key may say `kty`, `crv`, `x`, `y`, `kid`, `alg` and `use`, and has to be an EC key on P-256, P-384 or P-521 with
 an id. The host does not start with any other member, such as the private `d`, and says which setting is wrong
