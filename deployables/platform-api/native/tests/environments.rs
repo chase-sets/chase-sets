@@ -1006,7 +1006,7 @@ fn production_makes_no_change_natively() {
 }
 
 /// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
-/// Previews count the calls of agents' tools there, and `no_environment_answers_with_a_stream` holds their streams back.
+/// Previews count the calls of agents' tools there, and their open streams.
 #[test]
 fn only_previews_count_natively() {
     assert!(configured(PREVIEW).streams.is_some());
@@ -1032,12 +1032,12 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
 
 /// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
 #[test]
-fn no_environment_answers_with_a_stream() {
-    for values in [STAGING, PREVIEW, PRODUCTION] {
+fn only_previews_answer_with_streams() {
+    for (values, all) in [(STAGING, 0), (PREVIEW, ROUTES.len()), (PRODUCTION, 0)] {
         let config = configured(values);
         let rules = config.ownership.answered();
         let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
-        assert_eq!(streams.count(), 0);
+        assert_eq!(streams.count(), all);
     }
 }
 

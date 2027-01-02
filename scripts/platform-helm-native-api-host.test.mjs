@@ -97,6 +97,7 @@ const crates = {
   "policy-console": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
+  realtime: "deployables/platform-api/native",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
@@ -104,14 +105,15 @@ const mountFiles = {
   "agent-tools": "agent_tools.rs",
   "operator-session": "lib.rs",
   "policy-console": "policy_console.rs",
+  realtime: "realtime/mod.rs",
 };
-/** The sources of a mount without its tests. That of agents' tools is a part of the host itself. */
+/** The sources of the mounts that are a part of the host itself. */
+const parts = { "agent-tools": ["agent_tools.rs", "agent_tools/**/*.rs"], realtime: ["realtime/*.rs"] };
+/** The sources of a mount without its tests. */
 const sourcesOf = (context) =>
-  globSync(
-    context === "agent-tools"
-      ? ["agent_tools.rs", "agent_tools/**/*.rs"].map((files) => `${crates[context]}/src/${files}`)
-      : `${crates[context]}/src/**/*.rs`,
-  ).filter((file) => !file.endsWith("tests.rs"));
+  globSync((parts[context] ?? ["**/*.rs"]).map((files) => `${crates[context]}/src/${files}`)).filter(
+    (file) => !file.endsWith("tests.rs"),
+  );
 /** The context whose projections the reads of a mount that is no context wait for, or null where none waits. */
 const waited = {
   "agent-tools": null,
@@ -119,6 +121,7 @@ const waited = {
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
+  realtime: null,
 };
 const waitsAs = (context) => (context in waited ? waited[context] : context);
 const waiting = (answered) => Object.keys(answered).filter((context) => waitsAs(context) !== null);
@@ -298,16 +301,25 @@ describe("the platform API's native host in its pod", () => {
     const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, confirm, ...stock, ...payouts];
     const except = ["GET /api/marketplace/items", ...apart, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
-    expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
+    expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
-  it("signs people in, registers them and answers agents' calls in previews only", () => {
-    const { auth, "agent-tools": tools, ...others } = nativeApiPreviewContexts;
+  it("knows every stream of a context, for an environment that answers agents' calls before it has streams", () => {
+    const streams = readFileSync("deployables/platform-api/native/src/streams.rs", "utf8");
+    const [, listed] = /^pub const ROUTES: \[&str; \d+\] = \[([^\]]*)\];$/mu.exec(streams);
+    const routes = [...listed.matchAll(/"([^"]+)"/gu)].map(([, route]) => `GET ${route}`);
+    expect(nativeApiStreamRoutes).toEqual(routes);
+  });
+
+  it("signs people in, registers them, answers agents' calls and tells pages of changes in previews only", () => {
+    const { auth, "agent-tools": tools, realtime, ...others } = nativeApiPreviewContexts;
     expect(auth).toBeDefined();
     expect(tools).toBeDefined();
+    expect(realtime).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
     expect(nativeApiProductionContexts).not.toHaveProperty("agent-tools");
+    expect(nativeApiProductionContexts).not.toHaveProperty("realtime");
   });
 
   it("answers its contexts in production with the TypeScript API's own settings and no others", () => {

@@ -783,6 +783,8 @@ export const nativeApiMounts = {
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
+  // Where open streams are counted. It reads what five contexts keep for pages, where the host has their databases.
+  realtime: ["control"],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
@@ -801,18 +803,20 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in, registering and the tools of agents are tried there before staging
-// names them.
+// Those a preview's host answers. Signing in, registering, the tools of agents and streams of events are tried there
+// before staging names them.
 export const nativeApiPreviewContexts = {
   // Each tool also needs the routes that it does the same as.
   "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
+  // What tells an open page that something it shows has changed.
+  realtime: [],
   ...nativeApiContexts,
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
 // deployables/platform-api/native/src/streams.rs). A host that counts the calls of agents' tools with the
-// TypeScript API would answer these too, so it is told to leave them.
+// TypeScript API would answer these too, so an environment that is not to have them yet names them as exceptions.
 export const nativeApiStreamRoutes = [
   "GET /api/catalog/bulk-authoring-jobs/{jobId}/events",
   "GET /api/catalog/source-observations/bulk-jobs/{jobId}/events",
@@ -826,8 +830,8 @@ export const nativeApiStreamRoutes = [
   "GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events",
 ];
 
-// What a preview leaves to the TypeScript API: nothing but those.
-export const nativeApiPreviewExcept = [...nativeApiStreamRoutes];
+// What a preview leaves to the TypeScript API by name: nothing.
+export const nativeApiPreviewExcept = [];
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
@@ -993,6 +997,8 @@ const nativeApiContextSettings = {
     "STRIPE_PUBLISHABLE_KEY",
     ...listingPhotoSettings,
   ],
+  // Who isn't signed in is counted by their address.
+  realtime: ["CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1072,6 +1078,9 @@ function nativeApiResources(contexts) {
   return { requests, limits: { ...limits, memory: "auth" in contexts ? "160Mi" : limits.memory } };
 }
 
+/** Whether the host counts open streams or the calls of agents' tools, for which it has to count as the other API does. */
+const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
+
 /** The same host where it answers contexts itself. */
 export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
   const databases = nativeApiReads(contexts, except);
@@ -1084,9 +1093,9 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
-        // Streams stay with the TypeScript API until they are turned on by themselves. Where the tools of agents are
-        // answered, the exceptions say so instead (`nativeApiStreamRoutes`).
-        ...(databases.has("control") && !("agent-tools" in contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        // Streams stay with the TypeScript API where neither they nor the tools of agents are turned on. Where only the
+        // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
+        ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },

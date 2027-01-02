@@ -79,6 +79,14 @@ deploys.
   streams, configured topic families, route tuning, retention, wake-signal status,
   and per-context outbox heads during incidents. Where the native host holds the
   streams, it tells the active streams, topics and outbox heads only.
+- Previews hold streams in the API's native host (container `platform-api-native`),
+  staging and production in the TypeScript API. `realtime` in
+  `PLATFORM_API_NATIVE_CONTEXTS` decides for `/api/realtime`, and the
+  [host's settings](../../deployables/platform-api/native/README.md#streams) for
+  the job streams. Both hosts count their streams in the same place. To hand
+  `/api/realtime` back, take `realtime` out of the contexts in
+  `scripts/render-platform-helm-values.mjs`, render and release. Open pages
+  connect again and go on from the event they had last.
 - During frequent deployments, watch `process_draining`,
   `too_many_realtime_streams`, and reconnect rates. A brief 429 window can occur
   after forced process exit while stream limiter TTLs expire; clients should retry
