@@ -8,7 +8,13 @@ import {
 } from "../../listing-composition/domain/allocation";
 import { applyChannelPriceIncrease } from "../../listing-composition/domain/price-increase";
 
-import { ebayCertificate, ebayCondition, ebayConditionKey, identifyingCertificate } from "../domain/condition";
+import {
+  ebayCertificate,
+  ebayCondition,
+  ebayConditionKey,
+  identifyingCertificate,
+  unnamedGrader,
+} from "../domain/condition";
 import { EbaySetupError } from "../domain/setup-material";
 import type { Stock, Scan, EbayOffer } from "../domain/listing-matches";
 import type { SetupSelection } from "../domain/setup-selection";
@@ -74,8 +80,10 @@ export async function matchingStock(
   if (rows.length > 5000) throw new EbaySetupError("incomplete");
   return rows.map(({ target, options, mode, partitions, cap, withhold, increase, ...row }) => {
     const standard = ebayCondition(options, row.graded);
+    const unnamed = row.graded ? unnamedGrader(options) : null;
     return {
       ...row,
+      ...(unnamed ? { unnamedGrader: unnamed } : {}),
       condition: target ?? (standard && ebayConditionKey(standard)),
       // What the listing would be published at here, so the review counts a raised price as a change.
       priceUsd:

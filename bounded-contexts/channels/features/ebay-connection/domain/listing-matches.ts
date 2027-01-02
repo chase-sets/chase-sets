@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { identifyingCertificate } from "./condition";
+import { identifyingCertificate, titleNamesGrader } from "./condition";
 import { EbaySetupError } from "./setup-material";
 import type { EbayOfferBlocker, EbayUnknownQuantity } from "./offer-details";
 import { ebaySku, ebayVariation } from "./sku";
@@ -58,6 +58,9 @@ export type Stock = Readonly<{
   condition: string | null;
   graded: boolean;
   certificate: string | null;
+  // The slab's grading company when eBay has no name for it: its condition fits any such company's slab. Absent
+  // otherwise, which keeps the proof of stock without one unchanged.
+  unnamedGrader?: string;
   quantity: number;
   priceUsd: string | null;
   title: string;
@@ -165,6 +168,10 @@ function sameCondition(stocked: string | null, listed: string | null) {
   return stocked !== null && (listed === null ? !stocked.startsWith("[") : stocked === listed);
 }
 
+/** Whether a listing's title leaves no doubt about a slab whose grading company eBay can't name. */
+export const graderFits = (item: Stock, title: string | null) =>
+  item.unnamedGrader === undefined || titleNamesGrader(title, item.unnamedGrader);
+
 // The scan itself is the committed link. A publication identity is installed
 // on the listing stream only after the seller approves the management preview.
 export function matchEbayListings(
@@ -262,7 +269,8 @@ export function matchEbayListings(
           identifyingCertificate(offer.certificate) !== null) &&
         item.quantity === offer.quantity &&
         item.graded === Boolean(offer.certificate) &&
-        item.certificate === offer.certificate,
+        item.certificate === offer.certificate &&
+        graderFits(item, base.title),
     );
     const previousLink = active.find(
       (link) =>
@@ -282,7 +290,13 @@ export function matchEbayListings(
     const available = candidates.filter(
       (item) => !active.some((link) => link.listingId === item.listingId || link.inventoryItemId === item.itemId),
     );
-    const dismissal = digest([offer, identity.map((item) => [item.listingId, item.itemId])]);
+    // A title from the search can decide a match too, so a corrected one asks the seller again.
+    const searched = offer.title === null && identity.some((item) => item.unnamedGrader !== undefined);
+    const dismissal = digest([
+      offer,
+      identity.map((item) => [item.listingId, item.itemId]),
+      ...(searched ? [base.title] : []),
+    ]);
     return { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal };
   });
   const assigned: Assignment[] = [];
@@ -407,7 +421,8 @@ export function matchEbayListings(
             sameCondition(item.condition, single.condition) &&
             item.quantity === single.quantity &&
             item.graded === (single.certificate !== null) &&
-            item.certificate === single.certificate,
+            item.certificate === single.certificate &&
+            graderFits(item, listing.title),
         )
       : [];
     return { listing, identity, candidates };
