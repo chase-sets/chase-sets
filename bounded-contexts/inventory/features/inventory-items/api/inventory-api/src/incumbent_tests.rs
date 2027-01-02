@@ -29,6 +29,7 @@ const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
+const CORRECTION_ROUTES: &str = include_str!("../../slab-correction-route.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
 const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
@@ -2181,13 +2182,14 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 const BASE: &str = "/api/inventory";
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 14] = [
+const PARTS: [(&str, &str); 15] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
     ("inventoryMutationReadRoutes", ATTEMPT_ROUTES),
     ("inventoryStorageLocationRoutes", LOCATION_ROUTES),
     ("inventoryImportBatchRoutes", IMPORT_ROUTES),
     ("ledgerRoutes", LEDGER_ROUTES),
     ("inventoryItemRoutes", ROUTES),
+    ("inventorySlabCorrectionRoutes", CORRECTION_ROUTES),
     ("inventoryStockIntakeRoutes", INTAKE_ROUTES),
     ("inventoryChannelStockAllocationRoutes", ALLOCATION_ROUTES),
     ("inventoryChannelSkuLinkRoutes", SKU_ROUTES),
@@ -2196,6 +2198,14 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryHoldRoutes", HOLD_ROUTES),
     ("inventoryTurnaroundRoutes", TURNAROUND_ROUTES),
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
+];
+
+/// The routes the TypeScript API keeps: correcting a card asks Channels where it is for sale, ends its
+/// listings and makes a new draft, all in that process.
+const LEFT: [&str; 3] = [
+    "GET /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -2248,13 +2258,27 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here.
+/// The same without those it keeps, each of which has to be one of them.
+fn expected(methods: &[&str]) -> Vec<String> {
+    let mut offered = offered(methods);
+    let is_asked = |left: &&str| {
+        let (method, _) = left.split_once(' ').unwrap();
+        methods.contains(&method.to_lowercase().as_str())
+    };
+    for left in LEFT.iter().filter(is_asked) {
+        let at = offered.iter().position(|route| route == left);
+        offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
+    }
+    offered
+}
+
+/// A read the TypeScript gains must be moved here, or named as one it keeps.
 #[test]
 fn every_read_is_here() {
     let paths = here(true).map(|rule| format!("GET {}", rule.path));
     let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
-    assert_eq!(paths, offered(&["get"]));
+    assert_eq!(paths, expected(&["get"]));
 }
 
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
@@ -2275,7 +2299,7 @@ fn every_change_is_here() {
     });
     let mut named: Vec<String> = named.collect();
     named.sort_unstable();
-    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+    assert_eq!(named, expected(&["post", "put", "patch", "delete"]));
 }
 
 #[test]

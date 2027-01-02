@@ -62,7 +62,8 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
-Every route is here, and a test fails when one is not. The host relays the stream
+Every route is here but the three of a graded card's correction, `GET` and `POST /items/{id}/slab-correction`
+and `POST /items/{id}/slab-correction/draft`. A test fails when another is not. The host relays the stream
 `GET /import-batches/jobs/{jobId}/events` while it is not told where
 [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
 (`PLATFORM_CONTROL_DATABASE_URL`).
@@ -416,8 +417,12 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 
 ## Before the TypeScript routes go
 
-One thing is left to them that this host has to do itself first: a file above the limits of "How a file is sent". The
-largest request the TypeScript API takes is 18 MiB, which is a file of 8 MiB as text in JSON.
+Two things are left to them that this host has to do itself first:
+
+1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB, which is a
+   file of 8 MiB as text in JSON.
+2. Correcting the company, grade and number of a graded card. It also ends the card's listings, makes a new draft
+   and asks Channels where else the card is for sale, which the TypeScript API does in its own process.
 
 ## Database access
 
