@@ -766,7 +766,7 @@ fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem, notes: Vec<String>) -> impl Rend
                 if let Some(printing) = item.printing() {
                     <p class={TilePrinting {}}>{printing}</p>
                 }
-                for note in &notes {
+                for note in notes.iter() {
                     <p class={TileNote {}}>{note}</p>
                 }
             </div>
