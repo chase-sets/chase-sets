@@ -331,6 +331,32 @@ fn a_photo_is_known_by_its_bytes_and_counts_while_it_is_shown() {
 }
 
 #[test]
+fn a_photo_that_was_recorded_without_an_answer_is_added_whatever_came_after() {
+    let one = Limits { count: 1, ..LAUNCH };
+    let recorded = (
+        "photos-added",
+        json!({ "evidence": [photo("lpho_1", "a", 0)] }),
+    );
+    for after in [
+        None,
+        Some(("published", json!({ "listingId": "lst_1" }))),
+        Some(("withdrawn", json!({ "listingId": "lst_1" }))),
+        Some(("photo-removed", json!({ "photoId": "lpho_1" }))),
+    ] {
+        let events = [created(json!([])), recorded.clone()];
+        let events: Vec<_> = events.into_iter().chain(after).collect();
+        let draft = draft(&events);
+        let added = Some(Outcome::Added("lpho_1".into()));
+        assert_eq!(draft.judge_again("lpho_1", "a", &one), added, "{events:?}");
+        // One that was not recorded is judged as at first.
+        for hash in ["a", "b"] {
+            let again = draft.judge_again("lpho_2", hash, &one);
+            assert_eq!(again, draft.judge(hash, &one), "{events:?}");
+        }
+    }
+}
+
+#[test]
 fn an_older_photo_is_read_with_what_it_was_stored_without() {
     let hash = "0123456789abcdef0123";
     let read = photos::hydrated(&photo("lpho_1", hash, 0)).unwrap();
