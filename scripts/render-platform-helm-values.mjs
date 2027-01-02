@@ -564,6 +564,8 @@ export const doksStagingNativeProjectionGroups = [
   // worker that has to ask a tax provider may not list them.
   "offer-accept",
   "offer-batch-end",
+  // What the catalog providers reported, for the source review pages and promotions.
+  "source-observe",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [

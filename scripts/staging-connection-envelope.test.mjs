@@ -505,7 +505,7 @@ describe("staging aggregate direct backend envelope", () => {
         input.productionNativeProjectionGroups,
         "magic-link-email",
         "payment-source,coverage-reserve,coverage-recover",
-        "desired-state,order-reserve,channel-sold,label-postage,offer-accept,offer-batch-end",
+        "desired-state,order-reserve,channel-sold,label-postage,offer-accept,offer-batch-end,source-observe",
       ].join(","),
     );
     // The widest group has eight sources, the target and control. Those after it are market and market-trades, with six

@@ -824,6 +824,7 @@ describe("render platform Helm values", () => {
       "label-postage",
       "offer-accept",
       "offer-batch-end",
+      "source-observe",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
