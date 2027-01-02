@@ -540,8 +540,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "private curve",
             include_str!("../../seller-market-curve.ts"),
-            7511,
-            0x3a46_149b_dd22_db85,
+            7746,
+            0x221f_ec68_5630_df87,
         ),
         (
             "market names",
@@ -564,8 +564,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market evidence",
             include_str!("../../../../price-signals/read-model/seller-market-evidence-queries.ts"),
-            11445,
-            0x99c2_8b68_af30_2a92,
+            11890,
+            0x68bf_9a38_e259_f581,
         ),
         (
             "answer coverage",

@@ -368,6 +368,34 @@ fn evidence_that_is_old_or_too_little_builds_no_curve() {
 }
 
 #[test]
+fn asks_of_another_printing_or_language_alone_build_no_curve() {
+    let whole = private_curve(&evidence(), "Near Mint", 6);
+    let asked = |variant: Option<&str>, language: Option<&str>| {
+        let mut own = evidence();
+        own["supply"]["variant"] = json!(variant);
+        own["supply"]["language"] = json!(language);
+        private_curve(&own, "Near Mint", 6)
+    };
+    for (variant, language) in [
+        (None, None),
+        (Some("Foil"), None),
+        (None, Some("English")),
+        (Some("Foil"), Some("English")),
+    ] {
+        assert_eq!(asked(variant, language), whole, "{variant:?} {language:?}");
+    }
+    for (variant, language) in [
+        (Some("Normal"), None),
+        (None, Some("Japanese")),
+        (Some("Foil"), Some("Japanese")),
+        (Some("Normal"), Some("English")),
+        (Some("foil"), None),
+    ] {
+        assert_eq!(asked(variant, language), None, "{variant:?} {language:?}");
+    }
+}
+
+#[test]
 fn as_many_sales_are_taken_for_the_sellers_own_as_can_be() {
     let excluded = |market: &[(i64, i64, i64)], own: &[(i64, i64, i64)]| {
         let sold = |&(hours, quantity, cents): &(i64, i64, i64)| {

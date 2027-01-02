@@ -142,6 +142,8 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
          SELECT jsonb_build_object(
            'capturedAt', floor(extract(epoch FROM captured_at) * 1000)::bigint,
            'complete', listings_coverage = 'complete',
+           'variant', listings_printing,
+           'language', listings_language,
            'asks', COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
                'condition', provider_condition,

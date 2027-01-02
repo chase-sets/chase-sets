@@ -331,6 +331,11 @@ export function marketPage(seed: number): MarketPage {
       );
   }
   for (const capture of captures) if (chance(0.1)) capture.sales_status = pick(["unavailable", "not-requested"]);
+  // Some reads asked for the asks of one printing or one language.
+  for (const capture of captures) {
+    if (chance(0.3)) capture.listings_printing = pick([...sharedVariants, ...ownVariants]);
+    if (chance(0.3)) capture.listings_language = pick(["English", "English", "Japanese"]);
+  }
 
   return {
     ...page,

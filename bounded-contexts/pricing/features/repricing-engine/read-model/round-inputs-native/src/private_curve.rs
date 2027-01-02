@@ -115,6 +115,10 @@ struct Supply {
     captured_at: i64,
     /// Whether the read saw every ask.
     complete: bool,
+    /// The only printing and language the read asked for, when it was not every
+    /// one.
+    variant: Option<String>,
+    language: Option<String>,
     asks: Vec<Ask>,
 }
 
@@ -164,6 +168,15 @@ impl Evidence {
     fn sales_like<'a>(&'a self, name: &'a Name) -> impl Iterator<Item = &'a Sale> {
         let alike = self.sales.iter().filter(|sale| sale.name.is_like(name));
         alike.flat_map(|sale| repeat_n(sale, sale.occurrences))
+    }
+}
+
+impl Supply {
+    /// Whether the read asked for a name's variant and language. Asks of others
+    /// alone don't say that this one has none.
+    fn is_of(&self, name: &Name) -> bool {
+        let asked = |only: &Option<String>, own| only.as_ref().is_none_or(|only| only == own);
+        asked(&self.variant, &name.variant) && asked(&self.language, &name.language)
     }
 }
 
@@ -217,7 +230,7 @@ pub fn build(
     let target = policy.rank(&name.condition)?;
     let supply = evidence.supply.as_ref()?;
     let fresh_for = policy.fresh_for_hours * HOUR;
-    if supply.captured_at < now - fresh_for {
+    if supply.captured_at < now - fresh_for || !supply.is_of(name) {
         return None;
     }
 
@@ -256,7 +269,8 @@ pub fn build(
             })
             .collect(),
         own_seller_excluded: Some(true),
-        // Asks were read cheapest first, over every printing and language together.
+        // Asks were read cheapest first, over every printing and language the read
+        // asked for together.
         read_through: Some(amount(
             supply
                 .asks
