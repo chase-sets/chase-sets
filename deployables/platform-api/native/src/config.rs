@@ -968,13 +968,15 @@ mod tests {
     #[test]
     fn a_host_asks_only_the_ebay_it_was_meant_to() {
         const NAMED: &str = "NATIVE_EBAY_ENVIRONMENT";
+        // No path of a route holds it, which the configuration shows.
+        const SECRET: &str = "sealedsealed";
         const URLS: [(&str, &str); 2] = [
             ("DATABASE_URL", "postgresql://api:secret@shared/all"),
             ("CHANNELS_CREDENTIAL_KEYRING_JSON", " "),
         ];
         let ebay = [
             ("EBAY_APPLICATION_CLIENT_ID", "client"),
-            ("EBAY_APPLICATION_CLIENT_SECRET", "sealed"),
+            ("EBAY_APPLICATION_CLIENT_SECRET", SECRET),
             ("EBAY_OAUTH_RUNAME", "ru-name"),
             ("EBAY_PRODUCTION_CONNECTION_ENABLED", "true"),
         ];
@@ -990,7 +992,7 @@ mod tests {
         };
         for (deployment, named) in [("production", "production"), ("staging", "sandbox")] {
             let told = started(deployment, named).unwrap();
-            assert!(!format!("{told:?}").contains("sealed"));
+            assert!(!format!("{told:?}").contains(SECRET));
         }
         for (deployment, named) in [
             ("staging", "production"),
@@ -1000,7 +1002,7 @@ mod tests {
         ] {
             let refused = started(deployment, named).unwrap_err();
             assert!(matches!(refused, ConfigRefused::UnusableSetting(name, _) if name == NAMED));
-            assert!(!format!("{refused} {refused:?}").contains("sealed"));
+            assert!(!format!("{refused} {refused:?}").contains(SECRET));
         }
     }
 
