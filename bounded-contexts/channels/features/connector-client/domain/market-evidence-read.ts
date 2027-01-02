@@ -18,10 +18,12 @@ import type { SellerMarketEvidenceSubmission } from "../../connector-feed/domain
 import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type ObservedListing } from "./market-evidence";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
-// Reads one issued request in the seller's own browser. The signed-in session is used only to
-// learn which TCGplayer seller is signed in; prices and listings are public and are read without
-// it. Nothing read here is stored, logged or sent anywhere except the one answer to the request,
-// and the seller's own listings are removed before any other seller is numbered.
+// Reads one issued request in the seller's own browser. Its TCGplayer session is used for two
+// things: to learn which seller is signed in, and to read a card's latest sales, because TCGplayer
+// shows fewer of them without a sign-in (salesShownSignedOut). Listings are read without it. The
+// session itself never leaves the browser. Nothing read here is stored, logged or sent anywhere
+// except the one answer to the request, and the seller's own listings are removed before any other
+// seller is numbered.
 
 export type MarketEvidenceEndpoint = "session" | "sales" | "listings";
 type Ports = {
@@ -174,14 +176,14 @@ export async function readSellerMarketEvidence(
           offset,
           limit: posture!.salesPageSize,
         },
-        "omit",
+        "include",
       );
       requestedAt ??= at;
       const page = result.ok ? salesPage(result.json) : null;
       if (!page) {
         if (meta.pagesFetched === 0)
           return {
-            ...unavailable(result.ok ? "other" : result.httpStatusClass, requestedAt),
+            ...unavailable("include", result.ok ? "other" : result.httpStatusClass, requestedAt),
             pagesFetched: 0,
             returnedCount: 0,
             firstReportedTotal: null,
@@ -232,7 +234,7 @@ export async function readSellerMarketEvidence(
     return {
       status: "observed",
       httpStatusClass: "none",
-      credentialsMode: "omit",
+      credentialsMode: "include",
       requestedAt,
       responseObservedAt,
       rejectedRows,
@@ -266,6 +268,8 @@ export async function readSellerMarketEvidence(
             term: {
               sellerStatus: "Live",
               channelId: 0,
+              // A listing with its own photo is often another card under this one's name.
+              listingType: ["standard"],
               ...(posture!.listingsVerifiedOnly ? { "verified-seller": true } : {}),
             },
             range: { quantity: { gte: 1 } },
@@ -283,7 +287,7 @@ export async function readSellerMarketEvidence(
       if (!page) {
         if (pagesFetched === 0)
           return {
-            ...unavailable(result.ok ? "other" : result.httpStatusClass, requestedAt),
+            ...unavailable("omit", result.ok ? "other" : result.httpStatusClass, requestedAt),
             pagesFetched: 0,
             returnedCount: 0,
             reportedTotal: null,
@@ -400,11 +404,15 @@ export async function readSellerMarketEvidence(
   }
 }
 
-function unavailable(httpStatusClass: Exclude<HttpStatusClass, "none">, requestedAt: string | null) {
+function unavailable(
+  credentialsMode: "omit" | "include",
+  httpStatusClass: Exclude<HttpStatusClass, "none">,
+  requestedAt: string | null,
+) {
   return {
     status: "unavailable" as const,
     httpStatusClass,
-    credentialsMode: "omit" as const,
+    credentialsMode,
     requestedAt,
     responseObservedAt: null,
     rejectedRows: 0,

@@ -197,6 +197,17 @@ export type MarketReadState = Readonly<{
 }>;
 
 /**
+ * Someone who is not signed in to TCGplayer sees only a card's five newest sales and is told that five
+ * is all there are. This comes from the notes of a seller's own pricing tool; Chase Sets has not
+ * checked it. A card with exactly five sales looks the same, and no price is better than one from a
+ * part of the sales, so such a read counts as no read of the sales.
+ */
+const salesShownSignedOut = 5;
+export function salesMayBeSignedOutView({ sales }: SecondaryProduct): boolean {
+  return sales.status === "observed" && sales.coverage === "complete" && sales.returnedCount === salesShownSignedOut;
+}
+
+/**
  * Whether both reads of a card were answered. A page that failed part way leaves coverage unknown. A
  * reported total that contradicts the rows, or changed between two pages, leaves it inconsistent.
  */
@@ -205,6 +216,11 @@ export function marketProductRead({ sales, listings }: SecondaryProduct): boolea
     (endpoint) =>
       endpoint.status === "observed" && endpoint.coverage !== "unknown" && endpoint.coverage !== "inconsistent",
   );
+}
+
+/** The products whose sales were left out for `salesMayBeSignedOutView`, as their ids. */
+export function marketProductsWithFiveSales(products: readonly SecondaryProduct[]): readonly string[] {
+  return products.filter(salesMayBeSignedOutView).map(({ productId }) => String(productId));
 }
 
 /**
@@ -218,6 +234,9 @@ export function settleMarketRead(
   read: Readonly<{ full: boolean; known: MarketReadState | null; capturedAt: Date; now: Date }>,
 ): Readonly<{ product: SecondaryProduct; state: MarketReadState | null }> {
   const { full, known, capturedAt, now } = read;
+  // Its asks are still good. Its sales are published as a read that is not known to be whole, which sets no price.
+  if (salesMayBeSignedOutView(product))
+    return { product: { ...product, sales: { ...product.sales, coverage: "unknown" } }, state: null };
   const soldAt = (sale: SecondaryProduct["sales"]["rows"][number]) => Date.parse(sale.orderDate);
   const { rows, coverage } = product.sales;
   const latestKnown = known?.latestSaleAt?.getTime() ?? null;
@@ -249,8 +268,10 @@ export function settleMarketRead(
 // bounded samples are valid checks; a broken page or a refused row is not.
 export function marketProductChecks(products: readonly SecondaryProduct[], admittedAt: Date) {
   const checks: Record<string, string> = {};
-  for (const { productId, sales, listings } of products) {
+  for (const product of products) {
+    const { productId, sales, listings } = product;
     if (
+      salesMayBeSignedOutView(product) ||
       [sales, listings].some(
         (endpoint) =>
           endpoint.status !== "observed" ||

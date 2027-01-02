@@ -55,7 +55,9 @@ export const marketUnansweredBackoffMs = 86_400_000;
 
 /**
  * The endpoint policy of every issued request: recent sales and the cheapest live asks from
- * every seller. Price history is never requested, so the connector needs no history host.
+ * every seller. Sales of listings with their own photo are left out, because such a listing is often
+ * another card under this one's name. Price history is never requested, so the connector needs no
+ * history host.
  */
 export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Object.freeze({
   salesOffset: 0,
@@ -65,7 +67,7 @@ export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Ob
   salesConditions: [],
   salesLanguages: [],
   salesVariants: [],
-  salesListingType: "All",
+  salesListingType: "ListingWithoutPhotos",
   listingsVerifiedOnly: false,
   listingsPageSize: 50,
   listingsPageBudget: 2,

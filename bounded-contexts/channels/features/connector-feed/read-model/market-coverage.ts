@@ -16,7 +16,13 @@ export async function readMarketCoverage(
   now: Date,
   matched: readonly MatchedSku[] = [],
 ) {
-  const { rows } = await db.query<{ total: number; fresh: number; unmatched: number; latest: Date | null }>(
+  const { rows } = await db.query<{
+    total: number;
+    fresh: number;
+    unmatched: number;
+    five_sales: number;
+    latest: Date | null;
+  }>(
     `WITH stock AS (
        SELECT DISTINCT catalog_item_id FROM channels_inventory_item_facts
        WHERE account_id=$1 AND total_quantity > 0
@@ -38,14 +44,22 @@ export async function readMarketCoverage(
        CROSS JOIN LATERAL jsonb_each_text(r.product_checks) c
        WHERE r.account_id=$1 AND r.connection_id=$2 AND r.admitted_at IS NOT NULL
          AND r.expires_at >= $3::timestamptz
+     ), five_sales AS (
+       SELECT DISTINCT r.catalog_items->>p.product_id AS catalog_item_id, p.product_id
+       FROM channel_seller_market_evidence_requests r
+       CROSS JOIN LATERAL unnest(r.five_sales_products) AS p(product_id)
+       WHERE r.account_id=$1 AND r.connection_id=$2 AND r.admitted_at > $4::timestamptz
      ), matched AS (
-       SELECT catalog_item_id, max(observed_at) AS checked_at
+       SELECT catalog_item_id, max(observed_at) AS checked_at,
+         bool_or(five_sales.product_id IS NOT NULL) AS five_sales
        FROM eligible LEFT JOIN observations USING (catalog_item_id, product_id)
+       LEFT JOIN five_sales USING (catalog_item_id, product_id)
        GROUP BY 1
      )
      SELECT count(stock.catalog_item_id)::int AS total,
        count(stock.catalog_item_id) FILTER (WHERE matched.catalog_item_id IS NULL)::int AS unmatched,
        count(*) FILTER (WHERE checked_at > $4::timestamptz)::int AS fresh,
+       count(*) FILTER (WHERE matched.five_sales AND (checked_at > $4::timestamptz) IS NOT TRUE)::int AS five_sales,
        max(checked_at) AS latest
      FROM channel_connections connection
      LEFT JOIN stock ON true
@@ -69,6 +83,8 @@ export async function readMarketCoverage(
     fresh: row.fresh,
     notChecked: row.total - row.fresh - row.unmatched,
     unmatched: row.unmatched,
+    /** Of those not checked: read, but their sales were left out (`salesMayBeSignedOutView`). */
+    fiveSales: row.five_sales,
     latestMinutes: row.latest ? Math.max(0, Math.floor((now.getTime() - row.latest.getTime()) / 60_000)) : null,
   };
 }

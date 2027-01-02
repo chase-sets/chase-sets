@@ -23,6 +23,7 @@ import {
   buildSellerMarketEvidenceRequest,
   marketProductChecks,
   marketProductRead,
+  marketProductsWithFiveSales,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceCurrency,
   sellerMarketEvidencePayload,
@@ -340,7 +341,7 @@ export async function admitSellerMarketEvidence(
   const products = batch.products as readonly SecondaryProduct[];
   await db.query(
     `UPDATE channel_seller_market_evidence_requests
-     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5
+     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5,five_sales_products=$6::text[]
      WHERE request_id=$1::uuid`,
     [
       submission.requestId,
@@ -351,6 +352,7 @@ export async function admitSellerMarketEvidence(
         salesPages: products.reduce((pages, product) => pages + product.sales.pagesFetched, 0),
         allRead: products.every(marketProductRead),
       }),
+      marketProductsWithFiveSales(products),
     ],
   );
   const subject = await sellerMarketEvidenceSubject(db, scope, now);
