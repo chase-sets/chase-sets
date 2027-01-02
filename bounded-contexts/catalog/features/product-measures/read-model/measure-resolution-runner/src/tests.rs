@@ -55,6 +55,7 @@ fn taken(item: &Item, profiles: &[Profile]) -> Vec<(String, String)> {
 
 #[test]
 fn only_the_reactions_facts_with_an_object_payload_are_applied() {
+    assert!(EVENT_TYPES.contains(&"catalog.catalog-item.blueprint-assigned"));
     for kind in EVENT_TYPES {
         assert_eq!(subscribed(&fact(1, kind, json!({}))), Ok(true));
         assert_eq!(subscribed(&fact(1, kind, json!([]))), Err(Stop::Data));
@@ -190,7 +191,7 @@ fn the_rules_are_the_incumbent_text() {
             queries,
             "export const optionApplicabilitySql",
             "export async function listProductMeasureProfiles(",
-            0x42c9_994e_e505_7d6a,
+            0x3ade_d072_02c0_fdf7,
         ),
         (
             queries,

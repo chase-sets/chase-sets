@@ -26,6 +26,8 @@ pub const WORTH_A_SHELF: usize = 3;
 pub const NEWEST_SETS: usize = 6;
 /// Kinds of products a game's page names.
 const KINDS: usize = 4;
+/// Sets a list has before it offers to narrow them, or parts them by year.
+pub const MANY: usize = 12;
 
 /// What the list of a game's sets is narrowed to: a part of a name, or a code.
 #[derive(Clone, Debug, Default, Fields, Route)]
@@ -82,19 +84,28 @@ pub fn today() -> String {
     jiff::Timestamp::now().strftime("%Y-%m-%d").to_string()
 }
 
-/// The sets of one series, in the order of the list.
+/// The sets of one series or one year, in the order of the list.
 #[derive(Debug, PartialEq)]
 pub struct Era<'a> {
-    /// `None` for the sets of no series.
+    /// `None` for the sets of no series or without a date.
     pub name: Option<&'a str>,
     pub sets: Vec<&'a SetSummary>,
 }
 
-/// The sets by their series, the series of the newest set first and the sets of none last.
+/// The sets by their series, the series of the newest set first and the sets of none last. Where most sets
+/// have none, the few that do would stand above the newest ones: a long list is parted by year then, and a
+/// short one not at all.
 fn eras<'a>(sets: &[&'a SetSummary]) -> Vec<Era<'a>> {
+    let series = |set: &&'a SetSummary| set.series.as_deref().filter(|name| !name.trim().is_empty());
+    let year = |set: &&'a SetSummary| set.release_date.as_deref().and_then(|date| date.get(..4));
+    let by_series = sets.iter().filter(|set| series(set).is_some()).count() * 2 >= sets.len();
     let mut eras: Vec<Era<'a>> = Vec::new();
     for set in sets {
-        let name = set.series.as_deref().filter(|name| !name.trim().is_empty());
+        let name = match (by_series, sets.len() > MANY) {
+            (true, _) => series(set),
+            (false, true) => year(set),
+            (false, false) => None,
+        };
         match eras.iter_mut().find(|era| era.name == name) {
             Some(era) => era.sets.push(set),
             None => eras.push(Era { name, sets: vec![set] }),
@@ -142,7 +153,7 @@ pub struct GameScreen {
 }
 
 impl GameScreen {
-    /// The sets below the newest, by their series.
+    /// The sets below the newest, by their series or year.
     pub fn eras(&self) -> Vec<Era<'_>> {
         eras(&self.sets.iter().collect::<Vec<_>>())
     }
@@ -195,6 +206,13 @@ pub(crate) async fn page(
         .collect();
     kinds.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     kinds.truncate(KINDS);
+    let item_count = whole.and_then(|whole| whole.total);
+    // The only kind there is, is everything.
+    if let [only] = &kinds[..]
+        && Some(only.count) == item_count
+    {
+        kinds.clear();
+    }
     let find = route.find.find.unwrap_or_default().trim().to_owned();
     let listed: Vec<SetSummary> = if find.is_empty() {
         sets.iter().filter(|set| !is_part(set, &sets)).cloned().collect()
@@ -205,7 +223,7 @@ pub(crate) async fn page(
         set_count: sets.iter().filter(|set| !is_part(set, &sets)).count(),
         newest: released(&sets, &today(), NEWEST_SETS).into_iter().cloned().collect(),
         kinds,
-        item_count: whole.and_then(|whole| whole.total),
+        item_count,
         for_sale_count: offered.total.unwrap_or(offered.items.len() as u64),
         for_sale: offered.items,
         find,
@@ -314,6 +332,25 @@ mod tests {
             eras.iter().map(|era| format!("{}: {}", era.name.unwrap_or("-"), slugs(era))).collect::<Vec<_>>()
         };
         assert_eq!(named(eras(&all)), ["Second: new,other", "First: old", "-: loose,blank"]);
+    }
+
+    #[test]
+    fn sets_stand_by_year_where_few_have_a_series() {
+        let dated = |n: usize, date: &str| set(&format!("s{n}"), "a", None, Some(date), None);
+        let mut sets: Vec<SetSummary> = (1..=7).map(|n| dated(n, "2026-03-01")).collect();
+        sets.extend((8..=12).map(|n| dated(n, "2025-03-01T00:00:00.000Z")));
+        sets.push(set("undated", "a", None, None, None));
+        sets.push(set("neo", "a", Some("Neo"), Some("2000-12-16"), None));
+        let named = |sets: &[SetSummary]| {
+            eras(&sets.iter().collect::<Vec<_>>())
+                .iter()
+                .map(|era| (era.name.map(str::to_owned), era.sets.len()))
+                .collect::<Vec<_>>()
+        };
+        let year = |year: &str, sets| (Some(year.to_owned()), sets);
+        assert_eq!(named(&sets), [year("2026", 7), year("2025", 5), year("2000", 1), (None, 1)]);
+        // A short list says each year on its tiles and needs no parts.
+        assert_eq!(named(&sets[4..]), [(None, 10)]);
     }
 
     #[test]

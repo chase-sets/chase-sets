@@ -381,7 +381,9 @@ async fn look<S: Store>(
     };
     let session = acquired(store, wanted).await?;
     let target = held(&session)?;
-    if target.blueprint() != blueprint || !target::same_language(target, language) {
+    if !target::accepts(store, blueprint, target.blueprint()).await?
+        || !target::same_language(target, language)
+    {
         return Ok(None);
     }
     let baseline = session.evidence.item_history(id);

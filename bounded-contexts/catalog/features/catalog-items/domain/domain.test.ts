@@ -151,14 +151,21 @@ describe("CatalogItem aggregate", () => {
       expect(events[0].type).toBe("catalog.catalog-item.blueprint-assigned");
     });
 
-    it("rejects blueprint assignment after publish", () => {
+    it("requires proof for the current blueprint after publication and keeps it out of the event", () => {
+      const command = { type: "AssignBlueprintToCatalogItem" as const, blueprintId: "bpr_other" as BlueprintId };
+      expect(decide(decideCatalogItem, activeState(), { ...command, extendsBlueprintId: bpId })).toEqual([
+        { type: "catalog.catalog-item.blueprint-assigned", data: { blueprintId: command.blueprintId } },
+      ]);
+      expect(() =>
+        decide(decideCatalogItem, activeState(), { ...command, extendsBlueprintId: "bpr_stale" as BlueprintId }),
+      ).toThrow(/adds options/);
       expectDomainError(
         () =>
           decide(decideCatalogItem, activeState(), {
             type: "AssignBlueprintToCatalogItem" as const,
             blueprintId: "bpr_other" as BlueprintId,
           }),
-        "Blueprint may only be assigned while draft.",
+        "A published item can only move to an active blueprint that adds options without changing or removing any existing choices.",
       );
     });
 

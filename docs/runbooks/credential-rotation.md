@@ -91,6 +91,7 @@ Each `agentTier.accounts` row is classified from its `tokenExpiresOn` alone with
 | `digitalocean-account` | `GET https://api.digitalocean.com/v2/account`                               | 200        | 401                  | 403 and anything else                                            |
 | `spaces-list-buckets`  | SigV4 `GET /` on `https://nyc3.digitaloceanspaces.com` (root pair)           | 2xx        | `InvalidAccessKeyId` | `SignatureDoesNotMatch`, `AccessDenied`, other 4xx               |
 | `spaces-bucket`        | SigV4 `GET /<bucket>?list-type=2&max-keys=0`, path-style (scoped pairs)      | 2xx        | `InvalidAccessKeyId` | `SignatureDoesNotMatch`, `AccessDenied`, other 4xx               |
+| `spaces-bucket-bundle` | Same scoped request after validating both fields of the JSON bundle        | 2xx        | Malformed bundle or `InvalidAccessKeyId` | Same as `spaces-bucket`                                         |
 | `github-token`         | `GET https://api.github.com/user`                                           | 200        | 401                  | anything else; a malformed expiry header; expiry within an hour of `Date` |
 
 Network errors and 5xx are unknown for every kind. A secret absent from an environment is "absent", never dead. Spaces requests sign region `nyc3`, service `s3`, with `x-amz-content-sha256` set to the SHA-256 of the empty body. The `github-token` check reads `GitHub-Authentication-Token-Expiration` (`YYYY-MM-DD HH:MM:SS (UTC|±HHMM)`); an absent header means the token does not expire.
@@ -122,7 +123,7 @@ The run summary table lists every live name per scope with its update date, age,
 
 Examples:
 
-- `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID`: prompts for the access key, then `STAGING_RUNTIME_SPACES_SECRET_KEY`, checks the pair against staging's bucket, and writes both to `staging`.
+- Before staging switches to the bundle, `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID` checks the legacy pair against staging's bucket and writes both to `staging`. Once the bundle is set, changing either legacy secret no longer changes what runs.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.
@@ -143,17 +144,19 @@ Staging and previews each have a storage key of their own for what runs there: C
 
 | Environment | GitHub secrets | Bucket |
 | --- | --- | --- |
-| `staging` | `STAGING_RUNTIME_SPACES_ACCESS_ID`, `STAGING_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-staging-catalog-assets` |
+| `staging` | `STAGING_RUNTIME_SPACES_BUNDLE`, or the legacy `STAGING_RUNTIME_SPACES_ACCESS_ID` and `STAGING_RUNTIME_SPACES_SECRET_KEY` when the bundle is unset | `chase-sets-staging-catalog-assets` |
 | `preview` | `PREVIEW_RUNTIME_SPACES_ACCESS_ID`, `PREVIEW_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-preview-catalog-assets` |
 
-The deploy writes them into the runtime Secret as `CATALOG_ASSET_S3_ACCESS_KEY_ID` and `CATALOG_ASSET_S3_SECRET_ACCESS_KEY`, which listing photos read too. It stops before it changes the Secret when one of them is missing, and takes no other key instead. Terraform and its state keep `SPACES_ACCESS_ID` and `SPACES_SECRET_KEY`.
+Staging expects one JSON object with `accessKeyId` and `secretAccessKey`, both nonempty printable ASCII strings without whitespace. The same character rule applies to the legacy pair. Staging deploy and representative commerce refuse a malformed or incomplete bundle before changing staging. They name the offending field, never its value, and do not fall back to a legacy field. Credential health checks only the selected pair against the staging bucket. The deploy writes the two values into one runtime Secret as `CATALOG_ASSET_S3_ACCESS_KEY_ID` and `CATALOG_ASSET_S3_SECRET_ACCESS_KEY`, which listing photos read too. Terraform and its state keep `SPACES_ACCESS_ID` and `SPACES_SECRET_KEY`.
 
-To rotate one:
+To adopt the bundle, run `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_BUNDLE` and enter the complete JSON pair at the hidden prompt. Use the existing staging pair if both values are available; otherwise create a new staging-only key as below. Keep the legacy pair installed and its provider key valid while a staging deploy and the representative commerce refresh verify uptake. Credential health alone verifies access to the bucket, not which key the pods use.
+
+For manual rotation of an existing pair:
 
 1. Create a key with `doctl spaces keys create <name> --grants 'bucket=<bucket>;permission=readwrite'`. DigitalOcean shows the secret once, so pass the output on without printing it.
-2. Store the pair with `credential:rotate`.
+2. Store the pair with `credential:rotate`. For staging, once the bundle is in use, give `--secret STAGING_RUNTIME_SPACES_BUNDLE` the complete compact JSON object as one value. Do not update the fallback names.
 3. Release staging, or start new previews. Pods keep the key they started with. A preview that is already up keeps it until its branch is deployed again.
-4. Delete the old key once no running pod uses it and the smoke of that release has passed.
+4. Delete the old key once no running pod uses it and the smoke of that release has passed. If staging's legacy secrets still hold that key, they are now a dead pair. Update both to the live pair if staging still needs that fallback, or delete both and keep the bundle installed. Removing the bundle or reverting to a workflow that reads only the legacy pair will fail with a dead or absent fallback.
 
 ## Automatic DigitalOcean Token Rotation
 

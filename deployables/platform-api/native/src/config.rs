@@ -93,6 +93,10 @@ const READ_BY_CHANGES: &[(&str, &[&str])] = &[
         chase_sets_checkout_api::READ_BY_CHANGES,
     ),
     (
+        chase_sets_inventory_api::NAME,
+        chase_sets_inventory_api::READ_BY_CHANGES,
+    ),
+    (
         chase_sets_marketplace_api::NAME,
         chase_sets_marketplace_api::READ_BY_CHANGES,
     ),
@@ -438,6 +442,10 @@ impl Config {
 
         let photos = chase_sets_platform_operations_api::photos_left(set);
         for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
+            ownership.hand_back(&method, path);
+        }
+        let makes_changes = ownership.makes_changes(chase_sets_inventory_api::NAME);
+        for (method, path) in chase_sets_inventory_api::corrections_left(makes_changes, set) {
             ownership.hand_back(&method, path);
         }
 
@@ -1397,6 +1405,48 @@ mod tests {
             native(&[&bucket[..], &program].concat()),
             ([true; 2], [true; 3])
         );
+    }
+
+    #[test]
+    fn a_graded_card_is_corrected_here_only_where_its_photos_can_go_along() {
+        const ITEM: &str = "/api/inventory/items/one";
+        let native = |more: &[(&str, &str)]| {
+            let owned = built("inventory", more).ownership;
+            let is_native = |(method, rest): (Method, &str)| {
+                let path = format!("{ITEM}/slab-correction{rest}");
+                owned
+                    .route(&method, &path, None, &HeaderMap::new())
+                    .is_some()
+            };
+            // What an item is does not depend on any of it.
+            let item = owned.route(&Method::GET, ITEM, None, &HeaderMap::new());
+            assert!(item.is_some());
+            let routes = [
+                (Method::GET, ""),
+                (Method::POST, ""),
+                (Method::POST, "/draft"),
+            ];
+            routes.map(is_native)
+        };
+        let bucket = [
+            ("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", "s3"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_BUCKET", "photos"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_REGION", "auto"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID", "id"),
+            ("MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY", "secret"),
+            (
+                "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL",
+                "https://localhost",
+            ),
+        ];
+        assert_eq!(native(&[]), [false; 3]);
+        assert_eq!(native(&bucket[..5]), [false; 3]);
+        assert_eq!(native(&bucket), [true; 3]);
+        let but = |except| native(&[&bucket[..], &[(EXCEPT, except)]].concat());
+        // What a card can become is asked of databases that only who makes changes opens.
+        assert_eq!(but("inventory:writes"), [false; 3]);
+        let one = "POST /api/inventory/items/{id}/slab-correction";
+        assert_eq!(but(one), [true, false, true]);
     }
 
     #[test]

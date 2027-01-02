@@ -10,6 +10,7 @@ use crate::{
     text,
 };
 use chase_sets_catalog_admin_item_runner::history::FieldValue;
+use chase_sets_catalog_authoring_jobs_runner::extension::{CLOSED, Extension, INCOMPATIBLE, SAME};
 use chase_sets_catalog_authoring_jobs_runner::item::State;
 use chase_sets_catalog_product_selection::Selected;
 use chase_sets_owner_writes::predicate;
@@ -494,6 +495,7 @@ pub enum Command {
     Create(String, About),
     Revise(About),
     AssignBlueprint(String),
+    ExtendBlueprint(String, Extension),
     SetField(String, Value),
     /// With the Fields that an item in use has to have a value for.
     ClearField(String, Option<Vec<String>>),
@@ -542,7 +544,25 @@ impl Command {
             must(now.status != "removed", &told)
         };
         match self {
-            Self::AssignBlueprint(_) => is("draft", "Blueprint may only be assigned while draft.")?,
+            Self::AssignBlueprint(ref to) if now.is_active() => {
+                return Err(Refused(
+                    if now.blueprint_id.as_deref() == Some(to.as_str()) {
+                        SAME
+                    } else {
+                        INCOMPATIBLE
+                    }
+                    .into(),
+                ));
+            }
+            Self::AssignBlueprint(_) => is("draft", CLOSED)?,
+            Self::ExtendBlueprint(ref to, ref proof) => {
+                must(now.is_active(), INCOMPATIBLE)?;
+                if let Some(reason) =
+                    Extension::refusal(Some(proof), now.blueprint_id.as_deref(), to)
+                {
+                    return Err(Refused(reason.into()));
+                }
+            }
             Self::Archive => must(
                 now.is_draft() || now.is_active(),
                 "Only draft or active items can be archived.",
@@ -554,7 +574,9 @@ impl Command {
         Ok(Some(match self {
             Self::Create(..) => unreachable!("an item is created above"),
             Self::Revise(about) => (REVISED, about.payload(Some(&now.described))?),
-            Self::AssignBlueprint(id) => (BLUEPRINT_ASSIGNED, json!({ "blueprintId": id })),
+            Self::AssignBlueprint(id) | Self::ExtendBlueprint(id, _) => {
+                (BLUEPRINT_ASSIGNED, json!({ "blueprintId": id }))
+            }
             Self::SetField(id, value) => (FIELD_SET, json!({ "fieldId": id, "value": value })),
             Self::ClearField(id, required) => {
                 now.can_lose(&id, required.as_deref())?;
@@ -764,7 +786,7 @@ mod tests {
         let blueprint = || Command::AssignBlueprint("bpr_1".into());
         let mut active = published();
         for (command, told) in [
-            (blueprint(), "Blueprint may only be assigned while draft."),
+            (blueprint(), SAME),
             (Command::Remove, "Only draft items can be removed."),
         ] {
             assert_eq!(active.refuses(command), told);

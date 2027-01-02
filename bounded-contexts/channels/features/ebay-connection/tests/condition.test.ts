@@ -14,6 +14,10 @@ const slab = (company: string, awarded: string) => [
 ];
 
 describe("the eBay condition a product is sold in", () => {
+  it("does not match a wrapped card as a raw card or a new sealed product", () => {
+    expect(ebayCondition([{ dimensionId: form.dimensionId, optionId: form.optionIds.wrapped }], false)).toBeNull();
+  });
+
   it("states raw cards on eBay's four-step card scale", () => {
     const steps = Object.entries(condition.optionIds).map(([name, id]) => [name, ebayCondition(raw(id), false)]);
     const ungraded = (value: string) => ({ condition: "USED_VERY_GOOD", descriptors: [["40001", value]] });

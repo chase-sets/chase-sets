@@ -458,6 +458,11 @@ describe("platform ephemeral verification workflow", () => {
     expect(proof.run).toContain("native-api-alone-proof.mjs");
     // The money smoke asks the host too, and signs its webhooks with the secrets that were made for this run.
     expect(named("Stripe money smoke")).not.toHaveProperty("if");
+    // It pays with a test card there, and nowhere else.
+    expect(named("Stripe money smoke").env).toMatchObject({
+      STAGING_SMOKE_WALLET_FUNDING_AMOUNT: "${{ inputs.native_api_alone && '10.00' || '' }}",
+      SMOKE_CARD_PAYMENT: "${{ inputs.native_api_alone }}",
+    });
     expect(named("Apply verification Kubernetes runtime secrets").run).toContain(
       'echo "::add-mask::$secret"\n    export "$name=$secret"\n    echo "$name=$secret" >> "$GITHUB_ENV"',
     );

@@ -370,6 +370,7 @@ export async function refreshed(bench: Bench) {
     await looks("it is somebody else's", 400, {}, [is(api, other)], 0);
     await looks("it is another one", 400, {}, [is(api, moved)], 0);
     await looks("it is another one of nobody", 400, {}, [is(api, { ...moved, ...nobody })], 0);
+    await looks("it is another one of somebody else's", 400, {}, [is(api, { ...moved, ...other })], 0);
     await looks("a first one names nobody", 400, null, [none, made, is(api, nobody), kept], 0);
     await looks("a first one is somebody else's", 400, null, [none, made, is(api, other), kept], 0);
     await looks("a first one by another name", 200, null, [none, made, is(api, moved), kept], 1);

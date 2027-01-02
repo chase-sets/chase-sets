@@ -15,9 +15,10 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub const EVENT_TYPES: [&str; 5] = [
+pub const EVENT_TYPES: [&str; 6] = [
     "catalog.catalog-item.published",
     "catalog.catalog-item.category-assigned",
+    "catalog.catalog-item.blueprint-assigned",
     "catalog.catalog-item.category-removed",
     "catalog.catalog-item.field-value-set",
     "catalog.catalog-item.field-value-cleared",

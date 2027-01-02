@@ -127,15 +127,16 @@ async function readByProduct(db: PgQueryable, products: readonly PickProduct[]) 
      LEFT JOIN LATERAL (
        SELECT string_agg(opt.label,' ' ORDER BY selection.position) AS label
        FROM jsonb_array_elements(product.selected_options) WITH ORDINALITY AS selection(value,position)
-       JOIN catalog_dimensions dim ON dim.dimension_id=selection.value->>'dimensionId' AND dim.key<>'form'
+       JOIN catalog_dimensions dim ON dim.dimension_id=selection.value->>'dimensionId'
        JOIN catalog_dimension_options opt ON opt.dimension_id=dim.dimension_id
          AND opt.option_id=selection.value->>'optionId'
+       WHERE dim.key<>'form' OR opt.option_id=$3
      ) choice ON true
      LEFT JOIN LATERAL (
        SELECT field->>'value' AS value FROM jsonb_array_elements(item.field_values) AS field
        WHERE field->>'fieldId'=$2 LIMIT 1
      ) variant ON true`,
-    [JSON.stringify(products), catalogSeedIds.fields.cardVariant],
+    [JSON.stringify(products), catalogSeedIds.fields.cardVariant, catalogSeedIds.dimensions.form.optionIds.wrapped],
   );
   return rows.map((row) => ({ ...row, language: languageNames.of(row.language) ?? row.language }));
 }

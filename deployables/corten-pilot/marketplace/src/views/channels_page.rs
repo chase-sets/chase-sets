@@ -4143,8 +4143,10 @@ fn dark_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
 }
 
 /// Why Channels refused an export (`tcgplayerRowRefusalReasons`), in words that say what to send instead.
-fn refused_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
+fn refused_words(t: ChannelsMsg, surface: &str, reason: Option<&str>) -> &'static str {
     match reason {
+        // A file is made from the Staged export's rows, so sending it again can't help.
+        Some("empty-export") if surface == "staged" => t.manual_sync_receipt_refused_empty_staged(),
         Some("empty-export") => t.manual_sync_receipt_refused_empty(),
         Some("record-limit-exceeded") => t.manual_sync_receipt_refused_too_long(),
         Some("header-mismatch" | "header-missing-required-column" | "header-duplicate-column") => {
@@ -4244,6 +4246,7 @@ fn ManualSync<'a>(
             </div>
             <Fold title={t.manual_sync_fallback_summary()} note={None} open={unfolded}>
                 <div class={FoldBody}>
+                    <p>{t.manual_sync_staged_only()}</p>
                     <Steps label={p.channels_sync_steps()} layout={StepsLayout::Row} steps={&steps} />
                     if recovery {
                         <div class={Callout::WARNING} role="status">
@@ -4294,6 +4297,12 @@ fn ManualSync<'a>(
                             <dt>{t.manual_sync_metric_composed()}</dt>
                             <dd>{p.number(panel.composed_listing_count)}</dd>
                         </div>
+                        if let Some(left_out) = run.map(SyncRun::not_in_staged).filter(|count| *count > 0) {
+                            <div>
+                                <dt>{t.manual_sync_metric_not_in_staged()}</dt>
+                                <dd>{p.number(left_out as u64)}</dd>
+                            </div>
+                        }
                         if let Some(run) = run {
                             // Channels ends any open run whose time runs out, one waiting for its check too.
                             if OPEN_RUN_STATES.contains(&run.state.as_str()) {
@@ -4609,7 +4618,7 @@ fn Receipt<'a>(t: ChannelsMsg, p: Pilot, receipt: &'a IngestReceipt) -> impl Ren
                 if received {
                     {t.manual_sync_receipt_ingested_description(p.number(outcome.parsed_row_count.unwrap_or_default()))}
                 } else {
-                    {refused_words(t, outcome.reason.as_deref())}
+                    {refused_words(t, &receipt.surface, outcome.reason.as_deref())}
                 }
             </p>
             <p>{t.manual_sync_receipt_file_name()}": "{&probe.file_name}</p>

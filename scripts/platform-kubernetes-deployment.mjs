@@ -10,6 +10,7 @@ import {
   buildDoksIngressValues,
   buildPlatformHelmValues,
   buildPlatformHelmProductionValues,
+  buildPlatformHelmPreviewValues,
   buildPlatformHelmStagingValues,
   buildPreviewDoksIngressValues,
   chartPreviewValuesRelativePath,
@@ -486,12 +487,17 @@ const nativeApiStripeSettings = {
 
 /**
  * A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is, and
- * asks Stripe with the sandbox key that the component has.
+ * asks Stripe with the sandbox key that the component has. It and the worker hold money that is added by card, which
+ * other previews don't, so that the smoke can pay with a test card and have the money back.
  */
 function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
   if (deploymentEnvironment !== "preview") throw new Error("--native-api-alone is for previews only.");
   const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
   const host = "components.platform-api.nativeHost";
+  const held = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
+  // Its place is behind the settings that the worker of every preview has, since a place among them would replace one.
+  const { env } = buildPlatformHelmPreviewValues().components["platform-worker"];
+  const added = `components.platform-worker.env[${env.length}]`;
   return [
     "--set",
     `${host}.alone=true`,
@@ -500,6 +506,10 @@ function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
     ...Object.entries(nativeApiStripeSettings).flatMap(([as, setting]) => [
       "--set-string",
       `${host}.componentEnvAs.${as}=${setting}`,
+    ]),
+    ...[`${host}.env.${held}=true`, `${added}.name=${held}`, `${added}.value=true`].flatMap((one) => [
+      "--set-string",
+      one,
     ]),
   ];
 }

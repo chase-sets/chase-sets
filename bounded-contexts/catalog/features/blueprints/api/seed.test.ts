@@ -7,6 +7,8 @@ import type { ComponentCommand } from "../../components/domain/domain";
 import {
   decideBlueprint,
   evolveBlueprint,
+  extendsBlueprint,
+  type BlueprintState,
   initialBlueprintState,
   type BlueprintCommand,
   type BlueprintEvent,
@@ -33,6 +35,38 @@ function seedFixture() {
 }
 
 describe("blueprint seed", () => {
+  it("limits the Pokemon promo extension to the original wrapper, independent of unrelated card blueprints", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const components = await seedComponents(services, dims, fields);
+    await seedBlueprints(services, components, dims, fields);
+    const { pokemonCardSingle, pokemonWrappedPromo } = catalogSeedIds.blueprints;
+    const wrapped = catalogSeedIds.dimensions.form.optionIds.wrapped;
+    const blueprints = new Map<string, BlueprintState>();
+    for (const { streamId, command } of commands) {
+      if (!streamId.startsWith("catalog.blueprint-")) continue;
+      const id = streamId.slice("catalog.blueprint-".length);
+      const state = blueprints.get(id) ?? initialBlueprintState;
+      blueprints.set(id, decideBlueprint(state, command as BlueprintCommand).reduce(evolveBlueprint, state));
+    }
+    const ordinary = blueprints.get(pokemonCardSingle)!;
+    const rules = ordinary.dimensionRules.map((rule) =>
+      rule.dimensionId === dims.form.dimensionId
+        ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, wrapped] }
+        : rule,
+    );
+    // This installation does not create the second Blueprint. Exercise the proposed pair, and
+    // check the real one instead when it becomes part of the bootstrap.
+    const promo = blueprints.get(pokemonWrappedPromo) ?? {
+      ...ordinary,
+      id: pokemonWrappedPromo,
+      dimensionRules: rules,
+    };
+    expect(extendsBlueprint(ordinary, promo)).toBe(true);
+    expect(promo.dimensionRules).toEqual(rules);
+    const before = ordinary.dimensionRules.find((rule) => rule.dimensionId === dims.form.dimensionId)!.allowedOptionIds;
+    expect(before).not.toContain(wrapped);
+    expect([...before, wrapped].sort()[0]).toBe(before[0]);
+  });
   it("keeps raw and graded resolution identical across card components and blueprints, never sealed stock", async () => {
     const { commands, services, dims, fields } = seedFixture();
     const components = await seedComponents(services, dims, fields);

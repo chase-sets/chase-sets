@@ -67,6 +67,11 @@ it.skipIf(!target)(
        FROM generate_series(1, 61) AS n`,
       );
       await db.query(
+        `UPDATE discovery_search_items
+            SET field_filter_values = '[{"fieldId":"fld_seed_card_variant","value":"error-no-symbol","valueLabel":"Error - No Symbol"}]'::jsonb
+          WHERE catalog_item_id IN ('card_match', 'card_draft', 'card_decoy')`,
+      );
+      await db.query(
         `INSERT INTO discovery_market_accounts (account_id, seller_listing_availability_status)
        VALUES ('fixture-seller', 'available')`,
       );
@@ -142,6 +147,9 @@ it.skipIf(!target)(
                   release_date: "2025-08-01",
                   reference_card_count: 7,
                   item_count: 62,
+                  editions: [
+                    { key: "error-cards", name: "Error Cards", item_count: 1, field_values: ["error-no-symbol"] },
+                  ],
                 }
               : {
                   slug: "empty-expansion",

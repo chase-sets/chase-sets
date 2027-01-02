@@ -37,6 +37,7 @@ const leaseName = "projection-group:catalog." + projectionName;
 const eventTypes = [
   "catalog.catalog-item.published",
   "catalog.catalog-item.category-assigned",
+  "catalog.catalog-item.blueprint-assigned",
   "catalog.catalog-item.category-removed",
   "catalog.catalog-item.field-value-set",
   "catalog.catalog-item.field-value-cleared",
@@ -1275,6 +1276,25 @@ it.skipIf(!config)(
         expect((await published("e")).slice(-2).map(({ type }) => type)).toEqual(["noted", "resolved"]);
         console.info("y: facts that publish nothing share a transaction");
 
+        // The reaction, without a sweep, follows the item's new Blueprint. A draft item needs
+        // nothing, but an active one must wait for its Blueprint to be published and projected.
+        const promo = [{ dimensionId: "form", required: true, allowedOptionIds: ["raw", "wrapped"] }];
+        await blueprint("bp_promo", promo, ["form"], "draft");
+        await profile("promo", snapshot("mv_promo"), { blueprint: "bp_promo", precedence: 1 });
+        await item("draft_promo", { status: "draft", blueprint: "bp_promo" });
+        await happened("draft_promo", "blueprint-assigned");
+        await both("move-draft");
+        expect(await published("draft_promo")).toEqual([]);
+        await item("promo", { blueprint: "bp_promo" });
+        await happened("promo", "blueprint-assigned");
+        await waits("move-wait");
+        await blueprint("bp_promo", promo, ["form"]);
+        await both("move-active");
+        expect((await published("promo"))[0]?.products?.map((p) => [p.productId, p.measureVersion])).toEqual([
+          ["promo::form:raw", "mv_promo"],
+          ["promo::form:wrapped", "mv_promo"],
+        ]);
+
         // With a blocked stream neither side completes a rebuild.
         await profile("text", snapshot("mv_text"));
         await blueprint("bp_list", [], []);
@@ -1402,6 +1422,12 @@ const RECEIPTS: string[] = [
   "y5-overtaken=applied 465 26",
   "y5-transactions=26",
   "y5-again=applied 465 0",
+  "move-draft=applied 466 1",
+  "move-draft-incumbent=processed 1",
+  "move-wait=waiting",
+  "move-wait-incumbent=Blueprint bp_promo of Catalog Item promo is not projected as published yet.",
+  "move-active=applied 467 1",
+  "move-active-incumbent=processed 1",
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'catalog.catalog-product-measure-resolution' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

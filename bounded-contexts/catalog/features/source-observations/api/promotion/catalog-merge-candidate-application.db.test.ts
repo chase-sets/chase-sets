@@ -63,7 +63,8 @@ import {
 import * as promotionImageFallback from "./promotion-image-fallback";
 import { createPostgresPromotionTargetExclusion } from "./promotion-target-exclusion";
 import type { PromotionTargetExclusion } from "./promotion-target-exclusion";
-import type { PromotionTargetDiscovery } from "./promotion-target-discovery";
+import { foldPromotionTargetSource, type PromotionTargetDiscovery } from "./promotion-target-discovery";
+import { acquireSourceObservationTarget } from "./source-observation-target-exclusion";
 import {
   magicCandidate,
   magicObservation,
@@ -1142,12 +1143,19 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         throw new Error("Synthetic promotion target exclusion does not detach references");
       },
       sharedReferences: async () => new Set(),
-      async acquire({ selectTarget }) {
+      async acquire({ selectTarget, observationId }) {
         const evidence: PromotionTargetDiscovery = {
           items: new Map([[targetId, item]]),
           histories: new Map([[itemStream, rows(itemStream)]]),
           bindings: new Map(),
-          sources: new Map(),
+          sources: observationId
+            ? new Map([
+                [
+                  observationId,
+                  foldPromotionTargetSource(observationId, rows(sourceObservationStreamId(observationId))),
+                ],
+              ])
+            : new Map(),
           keys: new Map(),
           shared: new Map(),
         };
@@ -1248,6 +1256,34 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       itemEvents: () => itemEvents,
       recordItem,
       recordObservation,
+      single(expectedBlueprintId: string) {
+        const { observation } = members[0]!;
+        return acquireSourceObservationTarget({
+          deps: ports.deps,
+          boundary: promotionTargetExclusion,
+          observation: { ...observationRow(observation), source_payload: null },
+          revision: observation,
+          profileVersions: ports.profileVersions,
+          selectedTargetId: targetId,
+          expectedBlueprintId,
+          context,
+          validateAuthority: vi.fn(),
+        });
+      },
+      recordBlueprint(blueprintId: string, allowedOptionIds: string[], other = false) {
+        streams.set(`catalog.blueprint-${blueprintId}`, [
+          { type: "catalog.blueprint.created", data: { blueprintId, key: blueprintId } },
+          ...(other
+            ? [{ type: "catalog.blueprint.fields-set", data: { fieldRules: [{ fieldId: "other", required: false }] } }]
+            : []),
+          {
+            type: "catalog.blueprint.dimensions-set",
+            data: { dimensionRules: [{ dimensionId: "form", required: true, allowedOptionIds }] },
+          },
+          { type: "catalog.blueprint.product-resolution-rules-set", data: { canonicalDimensionOrder: ["form"] } },
+          { type: "catalog.blueprint.published", data: {} },
+        ]);
+      },
       recordOtherCandidate(otherId: string) {
         streams.set(catalogMergeCandidateStreamId(otherId), created);
       },
@@ -1704,6 +1740,29 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("adds a picture when application refreshes an existing Item without an asset set", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture());
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expectCatalogPicture(fixture, "scryfall");
+  });
+
+  it("refreshes the same published Item after it moved to a Blueprint with another form", async () => {
+    const original = magic.profile.catalogFieldMapping.blueprintKey as BlueprintId;
+    const extended = "bp_synthetic_extended" as BlueprintId;
+    const fixture = await arrange(
+      [member("scryfall", "magic-card-print")],
+      [
+        ...itemWithoutPicture(),
+        { type: "catalog.catalog-item.published", data: { blueprintId: original } },
+        { type: "catalog.catalog-item.blueprint-assigned", data: { blueprintId: extended } },
+      ],
+    );
+    fixture.recordBlueprint(original, ["raw", "graded"]);
+    fixture.recordBlueprint(extended, ["raw", "graded", "wrapped"]);
+    fixture.recordBlueprint("another", ["raw"], true);
+    await expect(fixture.single("another")).rejects.toThrow("promotion-target-incompatible-item");
+    await expect(fixture.single(original)).resolves.toMatchObject({ targetId: existingId });
+
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expect(fixture.plan().catalogItemId).toBe(existingId);
+    expect(fixture.item()).toMatchObject({ id: existingId, blueprintId: extended, status: "active" });
     expectCatalogPicture(fixture, "scryfall");
   });
 
@@ -2645,6 +2704,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     return fixture;
   }
 
+  function moveAfterImport(fixture: Awaited<ReturnType<typeof arrange>>, compatible: boolean) {
+    const extended = "bp_moved" as BlueprintId;
+    fixture.recordBlueprint(fixture.item().blueprintId!, ["raw", "graded"]);
+    fixture.recordBlueprint(extended, ["raw", "graded", "wrapped"], !compatible);
+    fixture.recordItem([{ type: "catalog.catalog-item.blueprint-assigned", data: { blueprintId: extended } }]);
+  }
+
+  it.each([true, false])(
+    "only backfills the card back in the same product line (compatible: %s)",
+    async (compatible) => {
+      const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
+      moveAfterImport(fixture, compatible);
+      await fixture.apply("job_synthetic_after_move");
+      expect(Boolean(fixture.item().imageFallback)).toBe(compatible);
+    },
+  );
+
   it("sets an already-applied candidate's missing card back when its source has no picture", async () => {
     const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
     const plan = fixture.plan();
@@ -3228,6 +3304,17 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const before = fixture.itemEvents().length;
       await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
       expect(fixture.itemEvents().slice(before)).toEqual([filled]);
+    });
+
+    it.each([true, false])("only backfills rarity in the same product line (compatible: %s)", async (compatible) => {
+      const prints = { ...stored, english: [] as JsonObject[] };
+      const fixture = await promoted(prints);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      moveAfterImport(fixture, compatible);
+      prints.english.push(english);
+      const before = fixture.itemEvents().length;
+      await fixture.apply("job_synthetic_after_move");
+      expect(fixture.itemEvents().slice(before)).toEqual(compatible ? [filled] : []);
     });
 
     it("finishes the fill when the same unit runs again after it stopped", async () => {

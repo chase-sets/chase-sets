@@ -2253,7 +2253,7 @@
         {
           "name": "catalog.assign-blueprint",
           "title": "Assign Blueprint",
-          "description": "Operator assign blueprint.",
+          "description": "Assign a blueprint. On a published item you can only add choices, and you can't undo the change.",
           "availability": "available",
           "serviceId": "catalog",
           "risk": "sensitive",

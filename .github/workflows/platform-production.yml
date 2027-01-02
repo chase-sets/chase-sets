@@ -1274,6 +1274,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate staging runtime storage credentials
+        env:
+          STAGING_RUNTIME_SPACES_BUNDLE: ${{ secrets.STAGING_RUNTIME_SPACES_BUNDLE }}
+          STAGING_RUNTIME_SPACES_ACCESS_ID: ${{ secrets.STAGING_RUNTIME_SPACES_ACCESS_ID }}
+          STAGING_RUNTIME_SPACES_SECRET_KEY: ${{ secrets.STAGING_RUNTIME_SPACES_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          # Keep the workflow's resolver when staging recovery checks out an older release.
+          storage="$RUNNER_TEMP/staging-runtime-spaces"
+          mkdir -p "$storage"
+          git archive "$GITHUB_SHA" scripts/staging-runtime-spaces.mjs scripts/lib/credential-bundle.mjs | tar -x -C "$storage"
+          cd "$storage"
+          node scripts/staging-runtime-spaces.mjs validate
+
       - name: Check out release commit
         run: |
           set -euo pipefail
@@ -1655,17 +1669,19 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.STAGING_RUNTIME_SPACES_ACCESS_ID }}
-          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.STAGING_RUNTIME_SPACES_SECRET_KEY }}
+          STAGING_RUNTIME_SPACES_BUNDLE: ${{ secrets.STAGING_RUNTIME_SPACES_BUNDLE }}
+          STAGING_RUNTIME_SPACES_ACCESS_ID: ${{ secrets.STAGING_RUNTIME_SPACES_ACCESS_ID }}
+          STAGING_RUNTIME_SPACES_SECRET_KEY: ${{ secrets.STAGING_RUNTIME_SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           # The release can be older than this script, so it comes from the workflow's commit.
-          applier="$RUNNER_TEMP/runtime-secret"
+          applier="$RUNNER_TEMP/staging-runtime-spaces"
           mkdir -p "$applier"
           git archive "$GITHUB_SHA" scripts/apply-runtime-secret.mjs | tar -x -C "$applier"
           cd "$applier"
-          node scripts/apply-runtime-secret.mjs staging "$GITHUB_WORKSPACE"
+          node scripts/staging-runtime-spaces.mjs apply \
+            node scripts/apply-runtime-secret.mjs staging "$GITHUB_WORKSPACE"
 
       - name: Reconcile staging managed Postgres CA trust
         id: staging_managed_postgres_ca

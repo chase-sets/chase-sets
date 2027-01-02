@@ -14,7 +14,7 @@ export type DiscoverySetEdition = Readonly<{
 /** The editions in the order they were printed, each by Catalog's words for its items' printing. */
 const EDITIONS = [
   { key: "1st-edition", name: "1st Edition", printings: ["1st Edition"] },
-  { key: "shadowless", name: "Shadowless", printings: ["Shadowless", "Shadowless - Red Cheeks"] },
+  { key: "shadowless", name: "Shadowless", printings: ["Shadowless"] },
   // Cards not imported since they are called Unlimited have the name of their finish.
   {
     key: "unlimited",
@@ -26,6 +26,7 @@ const EDITIONS = [
 const ONLY_EDITION = "unlimited";
 /** The prints that did not come in a booster pack. Catalog's words for each start the same. */
 const SPECIAL_PRINTS = { key: "special-prints", name: "Special Prints", printing: "Special Print - " } as const;
+const ERROR_CARDS = { key: "error-cards", name: "Error Cards", printing: "Error - " } as const;
 
 const SET_PRINTINGS = `SELECT printing ->> 'value' AS value, btrim(printing ->> 'valueLabel') AS label, count(*)::int AS items
      FROM (
@@ -42,8 +43,7 @@ type PrintingRow = Readonly<{ value: string; label: string; items: number }>;
 
 /**
  * The editions a release was printed in. Catalog calls a card Unlimited only beside another edition of it, so a
- * release without another edition has none: nobody tells its cards apart by one. Its special prints come last, with or
- * without editions before them.
+ * release without another edition has none. Errors and special prints have their own groups even without editions.
  */
 export async function readSetEditions(
   db: PgQueryable,
@@ -65,7 +65,13 @@ export async function readSetEditions(
     SPECIAL_PRINTS.name,
     rows.filter((row) => row.label.startsWith(SPECIAL_PRINTS.printing)),
   );
-  return [...(editions.some(({ key }) => key !== ONLY_EDITION) ? editions : []), ...special];
+  // Shadowless Red Cheeks predates the error prefix. It is not needed to complete Shadowless.
+  const errors = editionOf(
+    ERROR_CARDS.key,
+    ERROR_CARDS.name,
+    rows.filter((row) => row.label.startsWith(ERROR_CARDS.printing) || row.label === "Shadowless - Red Cheeks"),
+  );
+  return [...(editions.some(({ key }) => key !== ONLY_EDITION) ? editions : []), ...errors, ...special];
 }
 
 function editionOf(key: string, name: string, own: readonly PrintingRow[]): readonly DiscoverySetEdition[] {

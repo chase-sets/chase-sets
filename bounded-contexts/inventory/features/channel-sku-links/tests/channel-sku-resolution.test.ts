@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { normalizeProductSelection, resolveProductSelection } from "@chase-sets/product-selection";
 import {
   tcgplayerAnyPrintingSynonyms,
   tcgplayerConditionSynonyms,
@@ -68,7 +69,7 @@ const holofoilOrFoil = dimension("dim_printing", "Printing", [
 
 /** Catalog's seeded card blueprint: Form, then Condition for raw cards or grading for graded ones. */
 const seeded = catalogSeedIds.dimensions;
-function seededCardSchema(): InventoryProductSchema {
+function seededCardSchema(wrapped = false): InventoryProductSchema {
   const option = (optionId: string, code: string, label: string) => ({ optionId, code, label });
   const form: InventoryProductDimension = {
     dimensionId: seeded.form.dimensionId,
@@ -78,6 +79,7 @@ function seededCardSchema(): InventoryProductSchema {
     allowedOptions: [
       option(seeded.form.optionIds.raw, "raw", "Raw"),
       option(seeded.form.optionIds.graded, "graded", "Graded"),
+      ...(wrapped ? [option(seeded.form.optionIds.wrapped, "original-wrapper", "Sealed in original wrapper")] : []),
     ],
   };
   const ids = seeded.condition.optionIds;
@@ -554,6 +556,52 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     },
   });
 
+  it("keeps raw and slab products and the default, and accepts the wrapper alone only on a moved promo", () => {
+    const old = seededCardSchema();
+    const promo = seededCardSchema(true);
+    const select = (schema: InventoryProductSchema, selection: typeof raw) =>
+      resolveProductSelection({ catalogItemId: "cat_eevee", schema, selection });
+    const condition = { dimensionId: seeded.condition.dimensionId, optionId: seeded.condition.optionIds.nearMint };
+    const company = { dimensionId: seeded.gradingCompany.dimensionId, optionId: seeded.gradingCompany.optionIds.psa };
+    const grade = { dimensionId: seeded.grade.dimensionId, optionId: seeded.grade.optionIds.gemMint10 };
+    const wrapper = { dimensionId: seeded.form.dimensionId, optionId: seeded.form.optionIds.wrapped };
+    for (const selection of [
+      [...raw, condition],
+      [...graded, company, grade],
+    ]) {
+      expect(select(old, selection).problem).toBeNull();
+      expect(select(promo, selection)).toEqual(select(old, selection));
+    }
+    expect(normalizeProductSelection(promo, {})).toEqual(normalizeProductSelection(old, {}));
+    expect(select(old, [wrapper]).problem).not.toBeNull();
+    expect(select(promo, [wrapper])).toMatchObject({
+      problem: null,
+      productId: `cat_eevee::${seeded.form.dimensionId}:${wrapper.optionId}|${seeded.condition.dimensionId}:-|${seeded.gradingCompany.dimensionId}:-|${seeded.grade.dimensionId}:-`,
+    });
+    for (const extra of [condition, company, grade]) expect(select(promo, [wrapper, extra]).problem).not.toBeNull();
+  });
+
+  it("keeps linked and unlinked TCGplayer promos on the same raw or slab choices after the move", () => {
+    const promo = target({ productSchema: seededCardSchema(true), cardVariant: "Standard Set" });
+    const nm = { ...facts, condition: "NM", printing: "Normal" };
+    const id = seeded.condition.optionIds.nearMint;
+    expect(resolveChannelSku(nm, promo)).toEqual(heldOnForm(id));
+    expect(resolveChannelSku(nm, promo, [], allRaw)).toEqual(confirmedRaw(id));
+    const slab = [
+      ...graded,
+      { dimensionId: seeded.gradingCompany.dimensionId, optionId: seeded.gradingCompany.optionIds.psa },
+      { dimensionId: seeded.grade.dimensionId, optionId: seeded.grade.optionIds.gemMint10 },
+    ];
+    for (const selected of [rawProduct(id).selectedOptions, slab]) {
+      const previous = resolveChannelSku(nm, seededTarget(), selected);
+      expect(previous.kind).toBe("matched");
+      expect(resolveChannelSku(nm, promo, selected)).toEqual(previous);
+    }
+    for (const condition of ["Unopened", "Sealed"]) {
+      expect(resolveChannelSku({ ...nm, condition }, promo, [], allRaw)).toMatchObject({ kind: "excluded" });
+    }
+  });
+
   it("maps every TCGplayer condition name and abbreviation to its seeded condition once the seller says their listings are raw", () => {
     for (const { optionKey, providerValues } of tcgplayerConditionSynonyms) {
       for (const providerValue of providerValues) {
@@ -745,6 +793,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Standard Set Foil", ["Holofoil", "Holo", "Unlimited Holofoil"]],
         ["Shadowless", ["Unlimited", "Unlimited Holofoil"]],
         ["Shadowless - Red Cheeks", ["Unlimited", "Unlimited Holofoil"]],
+        ["Error - Red Cheeks (1st Edition)", ["1st Edition"]],
+        ["Error - No Symbol", ["Holofoil", "Unlimited Holofoil"]],
+        ["Error - Holo Cutout", ["Holofoil", "Unlimited Holofoil"]],
+        ["Error - No Holo", ["Normal", "Unlimited", "Holofoil", "Unlimited Holofoil"]],
         ["1999-2000 Print", ["Unlimited", "Unlimited Holofoil"]],
         ["1st Edition", ["1st Edition", "1st Edition Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
@@ -771,6 +823,9 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Standard Set", ["Holofoil", "Reverse Holofoil", "1st Edition", "Unlimited Holofoil"]],
         ["Standard Set Foil", ["Normal", "Reverse Holofoil", "Foil Etched", "Unlimited", "1st Edition Holofoil"]],
         ["Shadowless", ["Normal", "Holofoil", "1st Edition", "1st Edition Holofoil"]],
+        ["Error - Red Cheeks (1st Edition)", ["Unlimited", "1st Edition Holofoil"]],
+        ["Error - No Symbol", ["Normal", "1st Edition Holofoil", "Reverse Holofoil"]],
+        ["Error - No Holo", ["1st Edition", "1st Edition Holofoil", "Reverse Holofoil"]],
         ["1st Edition", ["Normal", "Holofoil", "Unlimited", "Unlimited Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
         ["Parallel Set - Energy Foil", ["Normal", "Holofoil"]],

@@ -1,14 +1,37 @@
 //! Which Item a candidate becomes or joins. `acquireCandidateTarget`.
 use super::{
     Refusal,
-    discovery::Evidence,
+    discovery::{Evidence, Reads},
     item::Item,
     keys::{self, Key, Pair},
     list, text,
 };
+use chase_sets_catalog_api::decisions::Blueprint;
 use chase_sets_projection_runner::js;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
+
+/// Unchanged imports need no extra reads. Other targets must be in the same product line.
+pub async fn accepts<S: Reads>(
+    store: &mut S,
+    expected: Option<&str>,
+    actual: Option<&str>,
+) -> Result<bool, S::Error> {
+    if expected == actual {
+        return Ok(true);
+    }
+    let Some((from, to)) = expected.zip(actual) else {
+        return Ok(false);
+    };
+    let read = |events: &[super::Entry]| {
+        Blueprint::read(events.iter().map(|e| (e.kind.as_str(), &e.payload)))
+    };
+    let current = read(&store.stream(&format!("catalog.blueprint-{from}")).await?);
+    let next = read(&store.stream(&format!("catalog.blueprint-{to}")).await?);
+    Ok(current
+        .zip(next)
+        .is_some_and(|(a, b)| a.same_import_line(&b, from, to)))
+}
 
 /// How many of the keys an Item holds its refusal names.
 const NAMED: usize = 10;
@@ -52,36 +75,40 @@ impl Wanted<'_> {
     }
 
     /// `selectTarget`
-    pub fn select(&self, evidence: &Evidence) -> Result<String, Refusal> {
+    pub async fn select<S: Reads>(
+        &self,
+        store: &mut S,
+        evidence: &Evidence,
+    ) -> Result<String, S::Error> {
         let owners = self.owners(evidence)?;
         if let Some(bound) = self.bound {
             let elsewhere = owners.iter().filter(|owner| *owner != bound);
             let elsewhere: Vec<&str> = elsewhere.map(String::as_str).collect();
             if !elsewhere.is_empty() {
-                return Err(Refusal::refused("bound-elsewhere", &elsewhere.join(", ")));
+                return Err(Refusal::refused("bound-elsewhere", &elsewhere.join(", ")).into());
             }
             return Ok(bound.to_owned());
         }
         if owners.len() > 1 {
-            return Err(ambiguous(owners));
+            return Err(ambiguous(owners).into());
         }
         let Some(owner) = owners.into_iter().next() else {
             let own = keys::candidate_target(self.candidate);
             if evidence.item(&own).is_some() {
-                return Err(Refusal::refused("unplanned-target-history", &own));
+                return Err(Refusal::refused("unplanned-target-history", &own).into());
             }
-            return self.unless_moved(evidence, own);
+            return Ok(self.unless_moved(evidence, own)?);
         };
         let item = &evidence.items[&owner];
         if !item.is_open() {
-            return Err(Refusal::blocked("inactive-target", &owner));
+            return Err(Refusal::blocked("inactive-target", &owner).into());
         }
-        let is_one = item.blueprint() == Some(self.blueprint);
+        let is_one = accepts(store, Some(self.blueprint), item.blueprint()).await?;
         if !is_one || !same_language(item, self.language()) {
             let detail = self.incompatible(evidence, &owner, item)?;
-            return Err(Refusal::blocked("incompatible-target", &detail));
+            return Err(Refusal::blocked("incompatible-target", &detail).into());
         }
-        self.unless_moved(evidence, owner)
+        Ok(self.unless_moved(evidence, owner)?)
     }
 
     fn language(&self) -> &str {

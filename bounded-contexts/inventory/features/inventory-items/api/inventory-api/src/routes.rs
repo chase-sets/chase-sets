@@ -5,13 +5,15 @@ use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
     files, holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
     location_changes, locations, new_items, offline_sales, printings, recovered, recovered_changes,
-    restock, returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
+    restock, returned, seller_skus, slab_correction::Corrections, stock_intake, switching,
+    switching_changes, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Relayed, Rule, Subscription, Waits,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_marketplace_api::for_inventory;
 use http::Method;
 use std::sync::Arc;
 
@@ -62,10 +64,15 @@ const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
 const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const SKU_START_OVER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/start-over";
 const TURNAROUND: &str = "/api/inventory/turnaround";
+const CORRECTION: &str = "/api/inventory/items/{id}/slab-correction";
+const CORRECTED_DRAFT: &str = "/api/inventory/items/{id}/slab-correction/draft";
 
 pub(crate) const MARKETPLACE: &str = "marketplace";
 pub(crate) const PRICING: &str = "pricing";
 pub(crate) const CHECKOUT: &str = "checkout";
+pub(crate) const CHANNELS: &str = "channels";
+const TERMS: &str = "commercial-terms";
+const IDENTITY: &str = "identity";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -163,6 +170,7 @@ pub static CONTEXT: Context = Context {
             read(SKUS, STOCK, Waits::All),
             read(SKU_ITEMS, STOCK, Waits::All),
             read(TURNAROUND, STOCK, Waits::All),
+            read(CORRECTION, STOCK, Waits::All),
             change(Method::POST, LOCATIONS, STOCK_CHANGES),
             change(Method::PATCH, LOCATION, STOCK_CHANGES),
             change(Method::POST, ITEMS, STOCK_CHANGES),
@@ -191,6 +199,8 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, SWITCHING, STOCK_CHANGES),
             change(Method::POST, ACTIVATE, STOCK_CHANGES),
             change(Method::POST, SELLER_SKUS, STOCK_CHANGES),
+            change(Method::POST, CORRECTION, STOCK_CHANGES),
+            change(Method::POST, CORRECTED_DRAFT, STOCK_CHANGES),
         ],
         // A file that this host has no room for. The TypeScript API takes up to 18 MiB.
         relayed: &[Relayed {
@@ -218,18 +228,53 @@ pub static CONTEXT: Context = Context {
             "inventory-turnaround-publication-projection": "marketplace" "v1";
         },
     },
-    // Where the requests are that rest on a seller's stock, what a card is worth, and what a buyer's
-    // checkout may keep.
-    reads: &[MARKETPLACE, PRICING, CHECKOUT],
-    settings: &[],
+    // Where the requests are that rest on a seller's stock and the listings of a card, what a card is
+    // worth, what a buyer's checkout may keep, where else a card is for sale, and what its listing costs
+    // the seller.
+    reads: &[MARKETPLACE, PRICING, CHECKOUT, CHANNELS, TERMS, IDENTITY],
+    settings: &SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// Of `reads`, the databases that no wait asks, and no read but that of a card whose details can be corrected. It
+/// goes with the changes: see [`corrections_left`].
+pub const READ_BY_CHANGES: &[&str] = &[CHANNELS, TERMS, IDENTITY];
+
+/// Where the photos are that a corrected card brings along.
+const SETTINGS: [Setting; 8] = {
+    let mut settings = [Setting {
+        name: "",
+        is_needed: false,
+    }; 8];
+    let mut at = 0;
+    while at < settings.len() {
+        settings[at].name = for_inventory::SETTINGS[at];
+        at += 1;
+    }
+    settings
+};
+
+/// The routes of a card's correction, where this host can't answer them: without the bucket that the TypeScript API
+/// keeps listings' photos in, or where that API makes all changes of this context.
+pub fn corrections_left(
+    makes_changes: bool,
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let is_left = !makes_changes || !for_inventory::is_open(setting);
+    let routes = [
+        (Method::GET, CORRECTION),
+        (Method::POST, CORRECTION),
+        (Method::POST, CORRECTED_DRAFT),
+    ];
+    routes.into_iter().filter(move |_| is_left)
+}
 
 struct Routes {
     db: Pool,
     marketplace: Pool,
     pricing: Pool,
     checkout: Pool,
+    corrections: Corrections,
 }
 
 impl Routes {
@@ -239,6 +284,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             pricing: hosted.database(PRICING),
             checkout: hosted.database(CHECKOUT),
+            corrections: Corrections::new(hosted),
         }
     }
 }
@@ -294,6 +340,7 @@ impl Routes {
             SKUS => channel_skus::review(db, account).await,
             SKU_ITEMS => channel_skus::items(db, caller, query).await,
             TURNAROUND => turnaround::report(db, account).await,
+            CORRECTION => self.corrections.view(caller, named("id")).await,
             _ => Err(unhandled()),
         }
     }
@@ -308,9 +355,19 @@ impl Routes {
         let sku = call.params.get("skuId").to_owned();
         let role = acting.as_ref().map(|acting| acting.role_key.as_str());
         let dbs = [&self.db, &self.marketplace];
-        // These go through a whole file. One that needs more than a request may have is left to the
-        // TypeScript API as long as nothing of it is stored.
-        if [IMPORTS, IMPORT_ROW, IMPORT_COMMIT, SWITCHING, ACTIVATE].contains(&rule.path) {
+        // These go through a whole file, or ask several contexts. One that needs more than a request may
+        // have is left to the TypeScript API as long as nothing of it is stored. A corrected card's photos are
+        // also copied in the bucket; the other host writes the same files under the same keys.
+        let large = [
+            IMPORTS,
+            IMPORT_ROW,
+            IMPORT_COMMIT,
+            SWITCHING,
+            ACTIVATE,
+            CORRECTION,
+            CORRECTED_DRAFT,
+        ];
+        if large.contains(&rule.path) {
             changes_only_databases();
         }
         match (&rule.method, rule.path) {
@@ -355,6 +412,8 @@ impl Routes {
             (&Method::POST, SWITCHING) => switching_changes::take(&self.db, call).await,
             (&Method::POST, ACTIVATE) => switching_changes::activate(&self.db, call).await,
             (&Method::POST, SELLER_SKUS) => seller_skus::resolve(&self.db, call).await,
+            (&Method::POST, CORRECTION) => self.corrections.correct(call, &id).await,
+            (&Method::POST, CORRECTED_DRAFT) => self.corrections.draft(call, &id).await,
             _ => Err(unhandled()),
         }
     }
@@ -367,7 +426,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mutations::NAMED;
+    use crate::{mutations::NAMED, slab_correction};
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query, Unread};
     use http::{HeaderMap, HeaderValue, StatusCode};
     use std::{collections::HashMap, time::Duration};
@@ -385,6 +444,21 @@ mod tests {
         body: Body,
         named: Option<&'static str>,
     ) -> Result<Answer, Failed> {
+        let may = vec![
+            "inventory.view",
+            "recovered-inventory.view",
+            "listings.manage",
+        ];
+        sent_by(may, rule, query, body, named).await
+    }
+
+    async fn sent_by(
+        permissions: Vec<&'static str>,
+        rule: &'static Rule,
+        query: &str,
+        body: Body,
+        named: Option<&'static str>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -393,7 +467,11 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, MARKETPLACE, PRICING, CHECKOUT].map(|name| (name, pool.clone()))),
+            [NAME]
+                .iter()
+                .chain(CONTEXT.reads)
+                .map(|name| (*name, pool.clone()))
+                .collect(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -401,7 +479,7 @@ mod tests {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
             account_id: "acc_1".into(),
-            permissions: vec!["inventory.view", "recovered-inventory.view"],
+            permissions,
         };
         let path = rule.path.split('/').map(|segment| match segment {
             "{id}" if rule.path == RELEASE => "hld_1",
@@ -450,6 +528,8 @@ mod tests {
             SELLER_SKUS,
             INTAKE_COST,
             CHECKOUT_MORE,
+            CORRECTION,
+            CORRECTED_DRAFT,
             // Each of its lines has a name.
             CHECKOUT_BATCH,
         ];
@@ -671,9 +751,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_record_is_a_file_with_a_name() {
-        let mut rules = CONTEXT.mount.rules.iter();
-        let taking = rules.find(|rule| rule.method != Method::GET && rule.path == SWITCHING);
-        let taking = taking.unwrap();
+        let taking = change_of(SWITCHING);
         for (named, status, code) in [
             (None, 400, "invalid-attempt"),
             (Some("again"), 400, "invalid-attempt"),
@@ -688,6 +766,50 @@ mod tests {
         let refused = sent(taking, "", large, None).await.unwrap();
         assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(refused.body["error"]["reason"], "file-limit");
+    }
+
+    /// The change a route makes, where a read has the same path.
+    fn change_of(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.method != Method::GET && rule.path == path);
+        rule.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_card_is_corrected_by_two_options_and_maybe_a_number() {
+        for body in [
+            "{",
+            "null",
+            r#"{"companyOptionId":"psa"}"#,
+            r#"{"companyOptionId":"psa","gradeOptionId":"ten","certificationNumber":1}"#,
+            r#"{"companyOptionId":"psa","gradeOptionId":"ten","quantity":1}"#,
+        ] {
+            let refused = sent(change_of(CORRECTION), "", holding(body), None).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            let error = &refused.body["error"];
+            assert_eq!(error["code"], "validation_failed", "{body}");
+            assert_eq!(error["message"], slab_correction::NO_DETAILS, "{body}");
+        }
+        let whole = r#"{"companyOptionId":"psa","gradeOptionId":"ten"}"#;
+        // A draft asks for nothing, so nothing of a body is looked at.
+        for (path, body) in [(CORRECTION, whole), (CORRECTED_DRAFT, "{")] {
+            let made = sent(change_of(path), "", holding(body), None).await;
+            assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_is_corrected_by_who_may_change_its_listings() {
+        for path in [CORRECTION, CORRECTED_DRAFT] {
+            let may = vec!["inventory.manage", "listings.view"];
+            let refused = sent_by(may, change_of(path), "", holding("{"), None).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+            let error = &refused.body["error"];
+            assert_eq!(error["code"], "authorization_forbidden", "{path}");
+            assert_eq!(error["message"], slab_correction::FORBIDDEN, "{path}");
+        }
     }
 
     #[tokio::test]

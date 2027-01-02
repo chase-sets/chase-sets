@@ -6,6 +6,7 @@ use super::{Handler, command, get, records};
 use crate::{
     Candidate, Refusal, Unread, come,
     edit::{EDIT_NONE, Operation, Row, edited},
+    extension::{Blueprint, Extension, MISSING_SIZE},
     item::{STREAM, State},
     lifecycle::{self, Action, CHOOSE_ONE, Subject},
     progress,
@@ -28,6 +29,34 @@ pub(super) const EDIT: &str = "catalog.authoring.items.edit";
 /// How many records a part has, but for the first, which has one: the incumbent
 /// says how far a job has come after its first record and every ten from there.
 pub(super) const PART: usize = 10;
+
+async fn extension(
+    handler: &Handler<'_>,
+    from: &str,
+    to: &str,
+) -> Result<Option<Extension>, Error> {
+    let read =
+        |events: &[Fact]| Blueprint::read(events.iter().map(|e| (e.kind.as_str(), &e.payload)));
+    let current = read(
+        &handler
+            .target_stream(&format!("catalog.blueprint-{from}"))
+            .await?,
+    );
+    let next = read(
+        &handler
+            .target_stream(&format!("catalog.blueprint-{to}"))
+            .await?,
+    );
+    let Some(proof) = current
+        .zip(next)
+        .and_then(|(a, b)| a.extension(&b, from, to))
+    else {
+        return Ok(None);
+    };
+    let statement = handler.prepare(MISSING_SIZE).await?;
+    let missing = handler.query(&statement, &[&from, &to]).await?;
+    Ok(Some(proof.with_sizes(missing.is_empty())))
+}
 
 const BEGUN: &str =
     "SELECT EXISTS (SELECT FROM catalog_authoring_bulk_work_units WHERE job_id = $1)";
@@ -170,7 +199,21 @@ impl<'a> Whole<'a> {
         };
         let rows: Result<HashMap<String, Row>, Error> = rows.iter().map(read).collect();
         let rows = rows?;
-        let candidates = ids.iter().map(|id| operation.candidate(id, rows.get(id)));
+        let mut proofs = HashMap::new();
+        for row in rows.values() {
+            if let Some((from, to)) = operation.change_of(&row.status, row.blueprint.as_deref())
+                && !proofs.contains_key(from)
+            {
+                proofs.insert(from, extension(handler, from, to).await?);
+            }
+        }
+        let candidates = ids.iter().map(|id| {
+            let row = rows.get(id);
+            let proof = row
+                .and_then(|row| proofs.get(row.blueprint.as_deref()?))
+                .and_then(Option::as_ref);
+            operation.candidate(id, row, proof)
+        });
         Ok(candidates.collect::<Result<_, _>>()?)
     }
 
@@ -241,10 +284,18 @@ impl<'a> Whole<'a> {
             }
             Task::Edit(operation) => {
                 let stream = format!("{STREAM}{}", candidate.id());
+                // Re-read the rules. The command also checks the item's stream still names this source.
+                let proof = match operation.change_of(
+                    candidate.text("status"),
+                    candidate.0["blueprint_id"].as_str(),
+                ) {
+                    Some((from, to)) => extension(handler, from, to).await?,
+                    None => None,
+                };
                 let mut left = None;
                 let decide = |history: &[Fact]| {
                     let state = State::read(history)?;
-                    let decided = operation.decide(&state)?;
+                    let decided = operation.decide(&state, proof.as_ref())?;
                     if let Ok((kind, payload)) = &decided {
                         left = Some(state.after(kind, payload)?);
                     }

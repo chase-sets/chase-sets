@@ -63,7 +63,13 @@ describe("credential inventory check (AC1)", () => {
   it("passes on the repository inventory, workflows and actions", () => {
     expect(checkCredentialInventory(resolve("."))).toEqual([]);
     const { inventory } = validateCredentialInventory(repositoryInventory);
-    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(30);
+    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(31);
+    expect(inventory.byName.get("STAGING_RUNTIME_SPACES_BUNDLE")).toMatchObject({
+      scope: ["staging"],
+      optional: true,
+      pairedWith: [],
+      liveness: { kind: "spaces-bucket-bundle", bucket: "chase-sets-staging-catalog-assets" },
+    });
     expect(
       inventory.entries.filter(({ name, optional }) => optional && /^DIGITALOCEAN_OAUTH_.+_BUNDLE$/.test(name)),
     ).toHaveLength(12);
@@ -192,7 +198,7 @@ describe("credential inventory check (AC1)", () => {
     [
       "a bucket on a non-bucket check",
       { liveness: { kind: "digitalocean-account", bucket: "evidence-bucket" } },
-      "ALPHA_TOKEN: liveness bucket is required for spaces-bucket and only there",
+      "ALPHA_TOKEN: liveness bucket is required for spaces-bucket or spaces-bucket-bundle and only there",
     ],
     [
       "an uninventoried environment",
@@ -230,7 +236,9 @@ describe("credential inventory check (AC1)", () => {
         entry("SPACES_SECRET_KEY", { pairedWith: ["SPACES_ACCESS_ID"] }),
       ]),
     ).errors;
-    expect(errors).toEqual(["SPACES_ACCESS_ID: liveness bucket is required for spaces-bucket and only there"]);
+    expect(errors).toEqual([
+      "SPACES_ACCESS_ID: liveness bucket is required for spaces-bucket or spaces-bucket-bundle and only there",
+    ]);
   });
 
   it("requires a Spaces liveness entry to pair with exactly one same-scope secret key", () => {
@@ -276,6 +284,10 @@ const tierSecrets = [
   ...spacesPair("REPOSITORY_SPACES", "repository-bucket", "repository"),
   ...spacesPair("SEED_SPACES", "cs-dev-seed-packs", ["staging"]),
   ...spacesPair("SHARED_SPACES", "shared-bucket", ["staging"]),
+  entry("SHARED_SPACES_BUNDLE", {
+    scope: ["staging"],
+    liveness: { kind: "spaces-bucket-bundle", bucket: "shared-bucket" },
+  }),
   entry("SES_AWS_ACCESS_KEY_ID"),
   entry("SPACES_ACCESS_ID", { liveness: { kind: "spaces-list-buckets" }, pairedWith: ["SPACES_SECRET_KEY"] }),
   entry("SPACES_SECRET_KEY", { pairedWith: ["SPACES_ACCESS_ID"] }),
@@ -461,6 +473,13 @@ describe("agent tier in the credential inventory (AC1)", () => {
       [
         "agentTier SHARED_SPACES_ACCESS_ID: bucket shared-bucket is also used by production-scoped PRODUCTION_SPACES_ACCESS_ID",
         "agentTier SHARED_SPACES_SECRET_KEY: bucket shared-bucket is also used by production-scoped PRODUCTION_SPACES_ACCESS_ID",
+      ],
+    ],
+    [
+      "a Spaces bundle whose bucket a production-scoped entry uses",
+      withKeys("SHARED_SPACES_BUNDLE"),
+      [
+        "agentTier SHARED_SPACES_BUNDLE: bucket shared-bucket is also used by production-scoped PRODUCTION_SPACES_ACCESS_ID",
       ],
     ],
     [

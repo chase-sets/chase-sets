@@ -1204,6 +1204,7 @@ describe("treats every image and deploy input as deployable", () => {
         "scripts/resolve-release-commit.mjs",
         "scripts/terraform-plan-inspection.mjs",
         "scripts/ci-image-sources.mjs",
+        "scripts/staging-runtime-spaces.mjs",
         "scripts/terraform-state-database-urls.mjs",
       ]),
     );

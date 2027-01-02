@@ -4043,11 +4043,13 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(refreshStep).toContain("mkdir -p artifacts/representative-commerce-state");
     expect(refreshStep).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
+      'pnpm --dir "$GITHUB_WORKSPACE" --filter @chase-sets/app-platform-api run representative-commerce-state:production',
     );
     expect(uploadStep).toContain("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a");
     expect(uploadStep).toContain("name: representative-commerce-state-${{ github.run_id }}-${{ github.run_attempt }}");
-    expect(uploadStep).toContain("path: artifacts/representative-commerce-state");
+    expect(uploadStep).toContain(
+      "path: artifacts/representative-commerce-state/representative-commerce-state-evidence.json",
+    );
     expect(uploadStep).toContain("if-no-files-found: error");
   });
 
@@ -6660,7 +6662,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(exportManagedPostgresAuthorityAction).toContain('--github-env "$GITHUB_ENV"');
     expect(platformRepresentativeWorkflow).toContain("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND: s3");
     expect(platformRepresentativeWorkflow).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
+      'pnpm --dir "$GITHUB_WORKSPACE" --filter @chase-sets/app-platform-api run representative-commerce-state:production',
     );
     expect(workflowJob(platformProductionWorkflow, "deploy-production")).not.toContain(
       "representative-commerce-state:production",

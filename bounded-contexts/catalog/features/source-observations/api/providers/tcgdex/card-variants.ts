@@ -298,6 +298,7 @@ function namedByEdition(variants: readonly PokemonCardVariant[]): readonly Pokem
 const sharedPrintings: Readonly<Record<string, TcgplayerSharedPrinting>> = {
   holofoil: "foil",
   "1st-edition": "1st-edition",
+  "error-red-cheeks-1st-edition": "1st-edition",
   "reverse-holo": "reverse-holofoil",
 };
 
@@ -322,8 +323,10 @@ export function tcgdexCardReferencesByVariant(input: {
   );
   const versions = cardVersions(profile, card);
   const specialHoloKey = onlyHolo(profile, card) ? normalizeVariantKey(profile, "holo") : null;
-  const sharedProducts = new Set<string>();
   const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
+  const ordinaryProducts = new Set<string>();
+  const product = (reference: SourceObservationExternalCatalogItemReference) =>
+    `${reference.providerKey}:${reference.externalKey}`;
 
   for (const variant of input.cardVariants) {
     const scope = variantRuleByVariantKey(profile, variant.key) ?? {
@@ -353,17 +356,37 @@ export function tcgdexCardReferencesByVariant(input: {
       const [externalKey, ...others] = new Set(used.map((reference) => reference.externalKey));
       return externalKey && others.length === 0 ? [{ providerKey, externalKey }] : [];
     });
+    referencesByVariant.set(variant.key, references);
+    if (!variant.key.startsWith("error-") && variant.key !== "shadowless-red-cheeks") {
+      for (const reference of references) ordinaryProducts.add(product(reference));
+    }
+  }
+
+  // A SKU's printing cannot distinguish an error from its corrected copy. Existing prints keep their
+  // products. Only TCGplayer can split the Red Cheeks product by edition.
+  const redCheeks = referencesByVariant.get("shadowless-red-cheeks") ?? [];
+  const sharedProducts = new Set<string>();
+  for (const variant of input.cardVariants) {
+    const references = (referencesByVariant.get(variant.key) ?? []).filter((reference) => {
+      if (!variant.key.startsWith("error-") && variant.key !== "shadowless-red-cheeks") return true;
+      if (ordinaryProducts.has(product(reference))) return false;
+      return (
+        variant.key !== "error-red-cheeks-1st-edition" ||
+        reference.providerKey === "tcgplayer" ||
+        !redCheeks.some((other) => product(other) === product(reference))
+      );
+    });
     referencesByVariant.set(
       variant.key,
-      references.flatMap((reference) => {
-        if (reference.providerKey !== "tcgplayer") return [reference];
+      references.map((reference) => {
+        if (reference.providerKey !== "tcgplayer") return reference;
         if (!sharedProducts.has(reference.externalKey)) {
           sharedProducts.add(reference.externalKey);
-          return [reference];
+          return reference;
         }
         const printing = sharedPrintings[variant.key];
         const productId = reference.externalKey.slice("product:".length);
-        return [printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference];
+        return printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference;
       }),
     );
   }

@@ -340,6 +340,7 @@
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.blueprint-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.field-value-set",
         "catalog.catalog-item.field-value-cleared"
