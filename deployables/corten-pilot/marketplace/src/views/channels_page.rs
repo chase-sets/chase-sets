@@ -772,7 +772,11 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                     <li>
                         <p class={Strong}>
                             if panel.stock {
-                                <a href={url::StockItem { id: &choice.inventory_item_id, place: Default::default(), check: Default::default() }}>{title}</a>
+                                <a
+                                    href={url::StockItem { id: &choice.inventory_item_id, place: Default::default(), check: Default::default() }}
+                                >
+                                    {title}
+                                </a>
                             } else {
                                 {title}
                             }
@@ -787,7 +791,15 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                                 <input type="hidden" name={f.product_id} value={&question.product_id}>
                                 <input type="hidden" name={f.sku_id} value={&question.sku_id}>
                                 <input type="hidden" name={f.inventory_item_id} value={&choice.inventory_item_id}>
-                                <button type="submit" class={outline()} name={f.outcome} value="card" aria-label={p.orders_to_check_this_one_named(title)}>{p.orders_to_check_this_one()}</button>
+                                <button
+                                    type="submit"
+                                    class={outline()}
+                                    name={f.outcome}
+                                    value="card"
+                                    aria-label={p.orders_to_check_this_one_named(title)}
+                                >
+                                    {p.orders_to_check_this_one()}
+                                </button>
                             </form>
                         }
                     </li>
