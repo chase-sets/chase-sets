@@ -152,8 +152,7 @@ fn varies(headers: &mut HeaderMap) {
 mod tests {
     use super::*;
 
-    const POLICY: &str =
-        include_str!("../../../../infrastructure/platform-runtime/mcp-http.ts");
+    const POLICY: &str = include_str!("../../../../infrastructure/platform-runtime/mcp-http.ts");
 
     /// When this changes, carry it over, and then take the hash the failure names.
     #[test]
@@ -175,22 +174,50 @@ mod tests {
         let shop = Some("https://api.example");
         for (origin, own, expected) in [
             ("https://api.example", shop, Some("https://api.example")),
-            ("https://API.example:443/", shop, Some("https://api.example")),
+            (
+                "https://API.example:443/",
+                shop,
+                Some("https://api.example"),
+            ),
             ("http://api.example", shop, None),
             ("https://api.example:8443", shop, None),
             ("https://chasesets.com", shop, Some("https://chasesets.com")),
-            ("https://a.b.ChaseSets.com.", None, Some("https://a.b.chasesets.com.")),
-            ("https://admin.chasesets.test:6181", shop, Some("https://admin.chasesets.test:6181")),
+            (
+                "https://a.b.ChaseSets.com.",
+                None,
+                Some("https://a.b.chasesets.com."),
+            ),
+            (
+                "https://admin.chasesets.test:6181",
+                shop,
+                Some("https://admin.chasesets.test:6181"),
+            ),
             ("http://chasesets.com", shop, None),
             ("https://notchasesets.com", shop, None),
             ("https://chasesets.com.example", shop, None),
             ("http://localhost:3000", shop, None),
             ("http://localhost:3000", None, None),
-            ("http://localhost:3000", Some("http://a.localhost:1"), Some("http://localhost:3000")),
-            ("http://[::1]:3000", Some("http://127.0.0.1"), Some("http://[::1]:3000")),
-            ("https://chasesets.com", Some("http://localhost"), Some("https://chasesets.com")),
+            (
+                "http://localhost:3000",
+                Some("http://a.localhost:1"),
+                Some("http://localhost:3000"),
+            ),
+            (
+                "http://[::1]:3000",
+                Some("http://127.0.0.1"),
+                Some("http://[::1]:3000"),
+            ),
+            (
+                "https://chasesets.com",
+                Some("http://localhost"),
+                Some("https://chasesets.com"),
+            ),
         ] {
-            assert_eq!(told(origin, own).as_deref(), expected, "{origin} at {own:?}");
+            assert_eq!(
+                told(origin, own).as_deref(),
+                expected,
+                "{origin} at {own:?}"
+            );
         }
     }
 
@@ -207,7 +234,11 @@ mod tests {
             "chrome-extension://chasesets.com",
             "\u{e9}",
         ] {
-            assert_eq!(told(origin, Some("https://chasesets.com")), None, "{origin}");
+            assert_eq!(
+                told(origin, Some("https://chasesets.com")),
+                None,
+                "{origin}"
+            );
         }
     }
 
@@ -215,7 +246,10 @@ mod tests {
     fn only_agents_routes_have_a_rule_of_their_own() {
         let sent = || {
             let mut headers = HeaderMap::new();
-            headers.insert(header::ORIGIN, HeaderValue::from_static("https://a.example"));
+            headers.insert(
+                header::ORIGIN,
+                HeaderValue::from_static("https://a.example"),
+            );
             headers.insert(SITE, HeaderValue::from_static("cross-site"));
             headers
         };
@@ -242,7 +276,10 @@ mod tests {
         headers.insert(VARY, HeaderValue::from_static("accept-encoding"));
         for _ in 0..2 {
             allow(&mut headers, HeaderValue::from_static("https://a.example"));
-            assert_eq!(text_of(&headers, "vary").unwrap(), "accept-encoding, Origin");
+            assert_eq!(
+                text_of(&headers, "vary").unwrap(),
+                "accept-encoding, Origin"
+            );
         }
         assert_eq!(headers.len(), 7);
     }

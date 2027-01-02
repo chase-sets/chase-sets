@@ -105,6 +105,8 @@ struct Service {
 
 /// A tool or a resource, and what decides who sees it.
 pub struct Capability {
+    /// A tool's name. Empty for a resource.
+    name: String,
     /// As its service tells of it.
     told: String,
     /// As a list of its own kind does, which has only what is available.
@@ -159,6 +161,7 @@ impl Capability {
     fn new(one: &Value, is_read: bool, listed: impl FnOnce(&Value) -> Value) -> Self {
         let is_available = one["availability"] == AVAILABLE;
         Self {
+            name: text(&one["name"]),
             told: stringify(one),
             listed: is_available.then(|| stringify(&listed(one))),
             boundary: Boundary::of(one, is_read),
@@ -423,12 +426,19 @@ impl Catalog {
         self.offers.iter()
     }
 
-    /// The resource at this address, and what the address names, where it is answered here.
-    pub fn resource(&self, uri: &str) -> Option<(&Offer, Map<String, Value>)> {
+    /// Whether there is a tool of this name, answered here or not.
+    pub fn has_tool(&self, name: &str) -> bool {
+        let mut tools = self.services.iter().flat_map(|one| &one.tools);
+        tools.any(|tool| tool.name == name)
+    }
+
+    /// What the address of a resource names, and the resource where it is answered here. None for an address that
+    /// no resource has.
+    pub fn resource(&self, uri: &str) -> Option<(Option<&Offer>, Map<String, Value>)> {
         let mut found = self.addresses.iter();
         let (named, at) =
             found.find_map(|(template, at)| named(template, uri).map(|named| (named, at)))?;
-        Some((&self.offers[(*at)?], named))
+        Some((at.map(|at| &self.offers[at]), named))
     }
 
     /// The services that have anything for the caller, with only that.

@@ -37,7 +37,7 @@ use chase_sets_projection_runner::js;
 use corten::http::{Method, StatusCode};
 use opentelemetry::{KeyValue, global, metrics::Counter};
 use profiles::{Profiles, Unresolved};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use talk::Talk;
 use url::Url;
@@ -510,11 +510,15 @@ impl AgentCommerce {
         let body = if operation.method == Method::GET {
             Value::Null
         } else {
-            match call.body.read().await.map(|sent| coerce::parse(&sent)) {
-                Ok(Some(asked)) => asked,
-                // What does not read as JSON here may in JavaScript.
-                Ok(None) => return Ok(Answer::relayed()),
+            let sent = match call.body.read().await {
+                Ok(sent) => sent,
                 Err(refused) => return Ok(refused),
+            };
+            match coerce::parse(&sent) {
+                Some(asked) => asked,
+                None if coerce::is_no_json(&sent) => json!({}),
+                // JavaScript reads some that is no JSON here.
+                None => return Ok(Answer::relayed()),
             }
         };
         let asked = Wanted {
@@ -601,7 +605,6 @@ impl Answers for AgentCommerce {
 #[cfg(test)]
 mod tests {
     use super::{validity::tests::profile, *};
-    use serde_json::json;
 
     #[test]
     fn a_request_names_one_address_or_none() {
