@@ -313,16 +313,17 @@ async function askedEditions(bench: Bench) {
   const { compare, at } = bench;
   type Edition = Readonly<{ key: string; item_count: number }>;
   type Page = Readonly<{ item_count: number; items: Lines; editions: readonly Edition[]; edition: Edition | null }>;
-  const all = "1st-edition=2,shadowless=2,unlimited=3";
+  const all = "1st-edition=2,shadowless=2,unlimited=3,1999-2000=1";
   for (const [query, edition, count] of [
-    ["", undefined, 9],
-    ["?edition=", undefined, 9],
-    ["?edition&edition=unlimited", undefined, 9],
+    ["", undefined, 10],
+    ["?edition=", undefined, 10],
+    ["?edition&edition=unlimited", undefined, 10],
     ["?%65dition=shadowless", "shadowless", 2],
     ["?edition=1st-edition", "1st-edition", 2],
     ["?edition=1st%2Dedition&edition=unlimited", "1st-edition", 2],
     ["?edition=shadowless", "shadowless", 2],
     ["?other=1&edition=unlimited", "unlimited", 3],
+    ["?edition=1999-2000", "1999-2000", 1],
   ] as const) {
     const name = `the editions of a set with "${query}"`;
     const answers = await compare.same(name, 200, at(`/sets/edition-set${query}`, "nobody"));

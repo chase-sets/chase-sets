@@ -81,6 +81,7 @@ export const catalogCardVariantPrintings = [
   { label: "Standard Set Foil", printingKeys: ["holofoil", "unlimited-holofoil"] },
   { label: "Shadowless", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "Shadowless - Red Cheeks", printingKeys: ["unlimited", "unlimited-holofoil"] },
+  { label: "1999-2000 Print", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "1st Edition", printingKeys: ["first-edition", "first-edition-holofoil"] },
   { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },
   { label: "Parallel Set", printingKeys: ["reverse-holofoil"] },
