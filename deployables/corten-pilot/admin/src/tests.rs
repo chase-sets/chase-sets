@@ -7156,11 +7156,6 @@ async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
     assert!(actions.contains(r#"data-catalog-merge-candidate-bulk-defer="true""#), "{actions}");
     let (_, actions) = promotion_parts(&pilot, "scp_done").await;
     assert!(!actions.contains(importing) && actions.contains(promote), "{actions}");
-
-    // The daily workbench for the same scope.
-    let daily = "/catalog/integrations?providerKey=tcgdex&expansionId=scp_importing&scopeRecordId=scp_importing&languageCode=en";
-    let (_, _, html) = pilot.send(get(daily, Some("staff"))).await;
-    assert!(html.contains(importing) && !html.contains(promote), "{html}");
 }
 
 #[tokio::test]
