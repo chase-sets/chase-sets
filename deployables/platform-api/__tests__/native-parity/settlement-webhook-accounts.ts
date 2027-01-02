@@ -19,7 +19,7 @@ import {
   type Row,
 } from "./settlement-webhook";
 import { comesBack } from "./settlement-webhook-payouts";
-import { keys, type Reply } from "./stripe";
+import { keys, page, type Reply } from "./stripe";
 import { event, outcomeOf, statusOf, type Outcome } from "./stripe-deliveries";
 import { crowded, deaths, writesIn, type Death } from "./writes";
 
@@ -131,6 +131,20 @@ export async function accounts(bench: Bench) {
       await hears(bench, `${api}: ${name} to the second look`, n, second, "handler-failure", [is(api, n), reply]);
       await hears(bench, `${api}: ${name}, and sent again`, n, second, "taken", again(is(api, n)));
     }
+    // The second interface is asked for the bank accounts by themselves, after each look at the account.
+    for (const [name, banks] of api === "v2"
+      ? ([
+          ["a list of bank accounts that fails", [refusal(500)]],
+          ["a list of bank accounts that breaks off", [page([bank], true), { ends: "unsaid" }]],
+          ["a list of bank accounts without its end", [{ body: { data: [] } }]],
+        ] as const satisfies readonly (readonly [string, readonly Reply[]])[])
+      : []) {
+      const unsaid = (n: number): Reply => ({ ...is(api, n), banks });
+      await case_(name, "handler-failure", {}, unsaid);
+      const second = newsOf(api, namesOf(n).connected);
+      await hears(bench, `${api}: ${name} to the second look`, n, second, "handler-failure", [is(api, n), unsaid(n)]);
+      await hears(bench, `${api}: ${name}, and sent again`, n, second, "taken", again(is(api, n)));
+    }
     const other = is(api, n, { metadata: { chase_sets_account_id: callers.owner } });
     const gone = newsOf(api, namesOf(n).connected);
     await hears(bench, `${api}: somebody else's by the second look`, n, gone, "handler-failure", [is(api, n), other]);
@@ -172,10 +186,10 @@ export async function accounts(bench: Bench) {
   const card = { object: "card", id: "card_1", country: null, currency: "usd", last4: "4242" };
   for (const api of ["v1", "v2"] as const) {
     await bench.keepAccountsWith(api);
-    const goes = async (what: string, own: Row, change: Row, times: number, page: Row = own) => {
+    const goes = async (what: string, own: Row, change: Row, times: number, shown: Row = own) => {
       const name = `${api}: ${what}`;
       n += 1;
-      await setup(bench, n, page, own);
+      await setup(bench, n, shown, own);
       const report = newsOf(api, namesOf(n).connected);
       await hears(bench, name, n, report, "taken", again(is(api, n, change)));
       await letters(bench, name, namesOf(n).account, times);

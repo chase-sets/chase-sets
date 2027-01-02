@@ -427,6 +427,10 @@ export async function races(bench: Bench) {
     ({ status, text }) => status === 400 && !/too low for this payout|Your payout wasn't requested/.test(text),
   );
   for (const { text } of others) compare.note(many, `says ${text}`);
+  const unsure = answers.filter(
+    ({ status, text }) => status === 503 && !text.includes("payout_destination_unavailable"),
+  );
+  for (const { text } of unsure) compare.note(many, `says ${text}`);
   const sent = done.filter(({ status }) => status === "in-transit").map((payout) => payout.id);
   const isSound = sent.length > 0 && sent.length <= 5 && sent.length === done.length;
   compare.note(many, isSound ? null : `${sent.length} of ${done.length} were sent`);
