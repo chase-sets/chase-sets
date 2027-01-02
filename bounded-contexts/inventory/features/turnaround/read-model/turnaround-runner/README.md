@@ -19,7 +19,10 @@ an existing row alone.
 - `inventory.item.created` inserts the item and its account, then the stock
   receipt entry when the payload carries a receipt whose quantity is not
   `<= 0`. The entry is keyed by the fact's id and carries the acquisition time
-  and source only when `acquisitionOccurrence.kind` is `"occurred"`.
+  and source only when `acquisitionOccurrence.kind` is `"occurred"`. A creation
+  with `correctedFromItemId`, whatever its value, writes the item alone: the
+  card was bought once, and the item it was before has that receipt. The
+  receipt isn't looked at then, so one that could not be read stops nothing.
 - `inventory.item.adjusted` inserts the same receipt entry, and nothing else.
 - `inventory.receipt.cost-corrected` inserts a new entry naming the entry it
   replaces, with no acquisition time.
@@ -58,13 +61,13 @@ while a table outside the group holds a foreign key to any of them.
 ## Evidence boundary
 
 Unit tests check the settings against the contract and group, the statement
-text against `projection.ts`, `moneyToCents`, and the planned statements and
-binds. They do not establish database parity. The opt-in
+text against `projection.ts`, the rules of `facts.ts` by their hash,
+`moneyToCents`, and the planned statements and binds. They do not establish database parity. The opt-in
 [`turnaround-native-runner-parity.db.test.ts`](../turnaround-native-runner-parity.db.test.ts)
 runs the native runner against the subscription Inventory's worker builds from
 its handler set, and compares all three tables, the application ledger,
 quarantine, generations and receipts. It covers creations with and without a
-positive receipt, re-creation, adjustments with absent, null and false
+positive receipt, re-creation, a corrected card, adjustments with absent, null and false
 quantities, a correction, sales with and without amounts and with a gross past
 2^53, the prefix and type filters, handback in both directions, a lost
 recovery marker, an operator rebuild, a truncate refused by a foreign-key

@@ -306,10 +306,22 @@ affinity:
 {{- /*
   A preview release's worker runs the native Discovery host, which connects only
   verified: it trusts the CA preview-postgres.yaml issues for this release, for
-  this release's preview Postgres host only. So does a service's native host that opens databases.
+  this release's preview Postgres host only. So does a service's native host that opens databases, and a
+  Job's native command.
 */ -}}
-{{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (eq .name "platform-worker") -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
+{{- /*
+  job.nativeCommand runs in place of the component's command, without Node. It gets the signal of a pod that has
+  to end, and needs the time to let the worker come back.
+*/ -}}
+{{- $nativeCommand := "" -}}
+{{- if eq $component.kind "job" -}}
+{{- $nativeCommand = default "" $component.job.nativeCommand -}}
+{{- end -}}
+{{- if and $nativeCommand (not (hasKey $component "terminationGracePeriodSeconds")) -}}
+{{- fail "job.nativeCommand requires terminationGracePeriodSeconds, which must cover letting the worker come back" -}}
+{{- end -}}
+{{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (or (eq .name "platform-worker") (ne $nativeCommand "")) -}}
 {{- /*
   With nativeHost.enabled, a service's pod also runs that service's Rust host. It takes the
   component's port, answers what it owns and relays the rest over loopback to the component's
@@ -384,7 +396,11 @@ containers:
       - "sh"
       - "-lc"
     args:
-      {{- if $isQuiesceJob }}
+      {{- if and $isQuiesceJob $nativeCommand }}
+      - {{ printf "exec /usr/local/bin/chase-sets-platform-api workers-stopped -- %s" $nativeCommand | quote }}
+      {{- else if $nativeCommand }}
+      - {{ printf "exec %s" $nativeCommand | quote }}
+      {{- else if $isQuiesceJob }}
       - {{ printf "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- %s" $component.command | quote }}
       {{- else }}
       - {{ $component.command | quote }}

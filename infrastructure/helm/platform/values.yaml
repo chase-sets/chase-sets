@@ -1030,6 +1030,7 @@ components:
       # Fail the hook inside Helm's 15m rollout timeout so atomic rollback sees a Kubernetes Job failure instead of a generic Helm condition timeout.
       activeDeadlineSeconds: 890
       ttlSecondsAfterFinished: 600
+      nativeCommand: ""
       hook:
         enabled: true
         events:

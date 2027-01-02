@@ -51,6 +51,8 @@ const ACROSS: c_int = 0;
 /// `limitInputPixels` and `limitInputChannels`, as sharp has them.
 pub const MOST_PIXELS: i64 = 0x3FFF * 0x3FFF;
 const MOST_BANDS: i32 = 5;
+/// What sharp says of a picture with more pixels than that.
+pub const TOO_LARGE: &str = "Input image exceeds pixel limit";
 /// The longest side of a WebP picture.
 const LONGEST: i32 = 16_383;
 /// `TRIM_THRESHOLD`
@@ -330,7 +332,7 @@ impl Api {
             }
         };
         if i64::from(image.width()) * i64::from(image.height()) > self.most_pixels {
-            return Err("Input image exceeds pixel limit".into());
+            return Err(TOO_LARGE.into());
         }
         if image.bands() > MOST_BANDS {
             return Err("Input image exceeds channel limit".into());

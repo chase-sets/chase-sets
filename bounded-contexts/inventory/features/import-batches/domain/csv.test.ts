@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, parseImportCsv } from "./csv";
+import {
+  buildNativeInventoryExportCsv,
+  buildNativeInventoryImportCsvTemplate,
+  ImportCsvError,
+  importRowWithinLimits,
+  parseImportCsv,
+  parseImportCsvWithHeaders,
+} from "./csv";
 
 describe("parseImportCsv", () => {
   it("reports spreadsheet positions without renumbering durable rows or splitting quoted newlines", () => {
@@ -42,6 +49,57 @@ describe("parseImportCsv", () => {
 
     expect(rows).toHaveLength(1);
     expect(rows[0]?.values.rowNote).toBe("front clean, back whitening");
+  });
+
+  it("refuses a row of more than 256 KiB and reads the others", () => {
+    const most = 256 * 1_024;
+    const rows = parseImportCsv(
+      [
+        "sku,note",
+        `A,${"x".repeat(most - 2)}`,
+        `B,${"x".repeat(most - 1)}`,
+        `C,"${"\u00e9".repeat(most / 2)}"`,
+        "D,",
+      ].join("\r\n"),
+    );
+    expect(rows.map((row) => [row.rowNumber, row.values.sku, row.refusal !== undefined])).toEqual([
+      [2, "A", false],
+      [3, "", true],
+      [4, "", true],
+      [5, "D", false],
+    ]);
+    expect(rows[1]?.refusal).toBe(
+      "Row 3 is larger than 256 KiB, the most one row may have. Shorten it, then import it again.",
+    );
+  });
+
+  it("reads a long row of a record that counts only whole", () => {
+    const note = "x".repeat(300 * 1_024);
+    const { rows } = parseImportCsvWithHeaders(`sku,note\nA,${note}`);
+    expect(rows).toEqual([{ rowNumber: 2, values: { sku: "A", note } }]);
+  });
+
+  it("refuses a file whose column names are more than a row may have", () => {
+    const names = (count: number) => Array.from({ length: count }, (_, at) => `c${at}`).join(",");
+    expect(parseImportCsv(names(2_000))).toEqual([]);
+    for (const text of [`\n${names(2_001)}\n1`, `\n${"a".repeat(256 * 1_024 + 1)}\n1`]) {
+      expect(() => parseImportCsv(text)).toThrow(
+        new ImportCsvError("size", 2, "Import CSV has too many or too long headers."),
+      );
+    }
+  });
+});
+
+describe("importRowWithinLimits", () => {
+  it("refuses a row that was read before by its columns and its size", () => {
+    const wide = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`c${at}`, "1"]));
+    const row = (values: Record<string, string>) => importRowWithinLimits({ rowNumber: 7, values }).refusal;
+    expect(row(wide(2_000))).toBeUndefined();
+    expect(row(wide(2_001))).toBe(
+      "Row 7 has more than 2,000 columns, the most one row may have. Leave out those you don't need, then import it again.",
+    );
+    expect(row({ note: "x".repeat(256 * 1_024 - 4) })).toBeUndefined();
+    expect(row({ note: "x".repeat(256 * 1_024 - 3) })).toContain("Row 7 is larger than 256 KiB");
   });
 });
 

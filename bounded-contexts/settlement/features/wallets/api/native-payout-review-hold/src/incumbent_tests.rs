@@ -62,7 +62,7 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_RUNTIME,
             "  async function run(",
             "\n  }\n",
-            0x3393_ad06_1120_d258,
+            0x2189_6d45_6c12_2762,
         ),
         (
             HOLD_RUNTIME,
