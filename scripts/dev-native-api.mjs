@@ -63,7 +63,8 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
       `DATABASE_URL_${context.toUpperCase().replaceAll("-", "_")}`,
       verifiedSandboxDatabaseUrl(url, ca),
     ]);
-    const given = { ...settings, ...definition.env };
+    // The host has to be told whether a proxy is in front. Where the API isn't, callers reach both directly.
+    const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...settings, ...definition.env };
     const native = {
       name: "platform-api-native",
       command: host.binary,

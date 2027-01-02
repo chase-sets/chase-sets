@@ -811,7 +811,8 @@ Besides the routes that are left to it, this host needs first:
 contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
 `PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
-`platform-health`: the browser tests wait until the API says that it is ready.
+`platform-health`: the browser tests wait until the API says that it is ready. Streams of events are counted
+where the TypeScript API counts them, so the host answers those of the contexts it has too.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand

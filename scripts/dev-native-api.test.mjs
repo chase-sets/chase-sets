@@ -75,6 +75,8 @@ describe("the API's native host in the development stack", () => {
     expect(told.DEPLOYMENT_ENVIRONMENT).toBe("local");
     // Streams are counted in the same place by both hosts, as in a preview.
     expect(told.REALTIME_STREAM_LIMITER).toBe("postgres");
+    // It doesn't start without this one, and nobody has to add it.
+    expect(told.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("false");
     expect(told.STRIPE_PUBLISHABLE_KEY).toMatch(/^pk_/u);
   });
 });
