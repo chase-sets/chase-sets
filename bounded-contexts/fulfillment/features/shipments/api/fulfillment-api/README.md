@@ -577,8 +577,8 @@ may take is in the [README of evidence pictures](../../../../../platform-operati
 Without a bucket it can use, it leaves the four routes that need one to the TypeScript API, and without the program,
 or while that draws a sample otherwise than the TypeScript does, the one that takes a picture in. It does so too where
 that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STORAGE_KIND`, which it falls back to
-in production: give this host that bucket under the names above. No environment gives it a bucket or the program
-today, so all four are still relayed.
+in production: give this host that bucket under the names above. Staging gives it the bucket and not the
+program, so there only taking a picture in is relayed. The other environments give it neither.
 
 ## What Checkout asks
 

@@ -2,10 +2,7 @@
   "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
     "DIGITALOCEAN_REGISTRY_TOKEN": "digitalocean-ops"
   },
-  "name:Resolve registry identity": {
-    "DIGITALOCEAN_REGISTRY_TOKEN": "digitalocean-ops"
-  },
-  "name:Cleanup registry tags": {
+  "name:Delete old registry manifests": {
     "DIGITALOCEAN_REGISTRY_TOKEN": "digitalocean-ops"
   }
 }
