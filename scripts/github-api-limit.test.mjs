@@ -142,7 +142,7 @@ describe.skipIf(process.platform === "win32")("the automatic dispatch", () => {
         "node",
         `echo "node $*" >> calls\nexit "$(echo ${helperExits.join(" ")} | cut -d' ' -f"$(grep -c ^node calls)")"`,
       );
-      const { status } = spawnSync("bash", ["-c", run], {
+      const { status } = spawnSync("bash", ["-c", run.replace(/\$\{\{.*?\}\}/g, "value")], {
         cwd: directory,
         env: {
           PATH: `${directory}:${process.env.PATH}`,

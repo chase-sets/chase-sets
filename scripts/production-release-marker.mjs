@@ -893,8 +893,25 @@ export function assertExclusiveMarkerWriter(census, currentRunId) {
   );
 }
 
+/** A census that had to wait for GitHub's API limit is read again from the start: its earlier pages are old by then. */
+export async function readMarkerWriters(env, limit, fetchImpl = globalThis.fetch) {
+  for (;;) {
+    let waited = false;
+    const fetch = async (...request) => {
+      const response = await fetchImpl(...request);
+      waited = await limit.answered(response);
+      return response;
+    };
+    try {
+      return await readGitHubProductionWriterCensus({ env, fetch });
+    } catch (error) {
+      if (!waited) throw error;
+    }
+  }
+}
+
 async function assertWriters(env, options, limit) {
-  assertExclusiveMarkerWriter(await readGitHubProductionWriterCensus({ env, limit }), env.GITHUB_RUN_ID);
+  assertExclusiveMarkerWriter(await readMarkerWriters(env, limit), env.GITHUB_RUN_ID);
   assertNoActiveHelmOperation(await readHelmOperationCensus({ ...options, spawn: readOnlySpawn }));
 }
 

@@ -1341,8 +1341,6 @@ export function assertNoActiveHelmOperation(census) {
 
 // Runs start and finish while pages are read; a pass that observed that movement is unknown, never a census.
 class MovingRunCensusError extends Error {}
-// Ends a census that waited for GitHub's API limit: what it read before the wait no longer describes now.
-class WaitedRunCensusError extends Error {}
 const productionWriterCensusPassLimit = 5;
 const productionWriterCensusRetryDelayMs = 1_000;
 const productionWriterCensusServerErrorRereads = 2;
@@ -1650,7 +1648,6 @@ async function readActionsRunCensus(options, workflowFiles, finish = (runs) => r
         await retryTransport(error);
         continue;
       }
-      if (await options.limit?.answered(response)) throw new WaitedRunCensusError("waited for GitHub's API limit");
       const metadata = censusResponseMetadata(path, response);
       requests.push(metadata);
       if (response.ok) {
@@ -1695,16 +1692,8 @@ async function readActionsRunCensus(options, workflowFiles, finish = (runs) => r
 
   let census;
   try {
-    while (!census) {
-      try {
-        const runs = await readStableActiveRunCensus(readApi, sleep, workflowFiles, passes);
-        census = await finish(runs, { env, currentRunId, repository, readApi, checkedAt: options.checkedAt });
-      } catch (error) {
-        if (!(error instanceof WaitedRunCensusError)) throw error;
-        passes.length = 0;
-        reads.length = 0;
-      }
-    }
+    const runs = await readStableActiveRunCensus(readApi, sleep, workflowFiles, passes);
+    census = await finish(runs, { env, currentRunId, repository, readApi, checkedAt: options.checkedAt });
   } catch (error) {
     const refusalClass = censusRefusalClass(error, passes);
     const message = censusRefusalMessage(refusalClass, error, passes);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   admitPriorProductionJob,
   admitExecutorRun,
@@ -18,6 +18,7 @@ import {
   assertRegistryIdentity,
   githubApi,
   markerApiLimit,
+  readMarkerWriters,
   main,
   publishReleaseMarker,
   readCompletePages,
@@ -1259,6 +1260,8 @@ describe("bounded GitHub authority reads", () => {
   });
 
   describe("when GitHub's API limit is used up", () => {
+    afterEach(() => vi.restoreAllMocks());
+
     const limited =
       (minutes, status = 403) =>
       () =>
@@ -1288,6 +1291,49 @@ describe("bounded GitHub authority reads", () => {
       // The wait can outlast the job's registry login.
       expect(read.runCommand.mock.calls).toEqual([["doctl", ["registry", "login", "--expiry-seconds", "3600"]]]);
       expectNoLeak(read.log.mock.calls.flat().join("\n"));
+    });
+
+    // Two census passes: the first one is refused on its last read, after it saw no other writer.
+    const census = (minutes) => {
+      const requests = [];
+      const own = {
+        id: 1,
+        name: "Platform Deploy",
+        path: ".github/workflows/platform-production.yml",
+        status: "in_progress",
+      };
+      const late = { ...own, id: 2, path: ".github/workflows/platform-production-stale-helm-recovery.yml" };
+      const fetch = vi.fn(async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        const scope = `${pathname.split("/").at(-2)} ${searchParams.get("status")}`;
+        requests.push(scope);
+        if (requests.length === 10) return limited(minutes)();
+        const runs = scope === "platform-production.yml in_progress" ? [own] : [];
+        if (requests.length > 10 && scope === "platform-production-stale-helm-recovery.yml requested")
+          runs.push({ ...late, name: "Platform Production Stale Helm Recovery", status: "requested" });
+        return Response.json({ total_count: runs.length, workflow_runs: runs });
+      });
+      const read = authority({});
+      const limit = markerApiLimit(authorityEnv, read.deps, async () => {});
+      vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const env = { ...authorityEnv, GITHUB_RUN_ID: "1", GITHUB_WORKFLOW: "Platform Deploy" };
+      return { requests, sleep: read.sleep, found: readMarkerWriters(env, limit, fetch) };
+    };
+
+    it("reads the whole writer census again after a wait, and sees a writer that came meanwhile", async () => {
+      const { requests, sleep, found } = census(30);
+      const { writerRuns } = await found;
+      expect(writerRuns.map(({ id }) => id)).toEqual([1, 2]);
+      expect(sleep).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(20);
+      expect(requests.slice(10)).toEqual(requests.slice(0, 10));
+    });
+
+    it("refuses the writer census when the limit resets too late", async () => {
+      const { requests, sleep, found } = census(51);
+      await expect(found).rejects.toThrow("failed with HTTP 403");
+      expect(sleep).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(10);
     });
 
     it("refuses at once when the limit resets after the push token could expire", async () => {
