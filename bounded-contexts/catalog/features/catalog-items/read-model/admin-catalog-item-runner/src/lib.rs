@@ -185,8 +185,8 @@ pub enum Action {
     },
     /// Delete a removed draft's pages.
     Removed(String),
-    /// Queue every item's recompute.
-    Templates,
+    /// Queue the recompute of the items the template is for, of both targets when it was revised.
+    Template { revised: bool },
     Dependents(Dependents, &'static str),
 }
 
@@ -198,6 +198,20 @@ pub const BLUEPRINT_CHANGED: &str = "blueprint-changed";
 pub const CATEGORY_CHANGED: &str = "category-changed";
 pub const FIELD_CHANGED: &str = "field-changed";
 pub const REFERENCE_CHANGED: &str = "reference-record-changed";
+
+/// What a display template is for: a kind, and the id of the one it names.
+pub type Target = (Option<String>, Option<String>);
+
+/// The Blueprints that hold every item templates with these targets can name, or `None`
+/// where any item can be one: `enqueueDisplayTemplateTargetRecomputeWork`.
+pub fn blueprints(targets: &[Target]) -> Option<Vec<String>> {
+    let ids = targets.iter().map(|(kind, id)| {
+        let id = id.as_deref().filter(|id| !id.is_empty());
+        id.filter(|_| kind.as_deref() == Some("blueprint"))
+    });
+    let ids: Vec<&str> = ids.collect::<Option<_>>()?;
+    (!ids.is_empty()).then(|| unique(ids))
+}
 
 /// The incumbent's handling of a stored fact, or `None` for another type.
 pub fn plan(row: &Fact) -> Result<Option<Action>, Stop> {
@@ -246,7 +260,9 @@ fn route(row: &Fact, data: &Map<String, Value>) -> Result<Action, Stop> {
                     | "metadata-revised"
             ),
         },
-        ("display-template", _) => Action::Templates,
+        ("display-template", _) => Action::Template {
+            revised: change == "revised",
+        },
         ("blueprint", _) => Action::Dependents(
             Dependents::Blueprint(id(BLUEPRINT_STREAM_PREFIX)?),
             BLUEPRINT_CHANGED,
