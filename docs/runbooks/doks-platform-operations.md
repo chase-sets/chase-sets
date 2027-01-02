@@ -250,7 +250,7 @@ The source run is the Platform Deploy run whose release commit equals the tag He
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish finds the failure through **Platform Delivery Failure Signatures**, which then calls the receipt workflow, so look for the receipt in the run of that name. The receipt workflow also has an hourly schedule. Each time it publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 
@@ -813,6 +813,8 @@ A restore-point fork copies the passwords its source had when it was created. Af
 ## Ingress, Certificates, And Load Balancer
 
 Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview wildcard resources are managed by `scripts/doks-cluster-addons.mjs`. Application Ingress resources live in the platform chart.
+
+Platform Deploy sets `DOKS_ADDONS_SKIP_UNCHANGED=true` on its two add-on steps. It is a variable and not an argument because the workflow can run an older commit's copy of the script, which ignores it and installs. A release that installs an add-on writes a digest of that upgrade's arguments, chart files and values files into the Helm revision's description. The next release reads the latest revision of each add-on in its plan (`helm history <release> --max 1`) and installs nothing when every one is `deployed`, carries exactly the digest this release would write, and is under 24 hours old. In every other case it runs the whole plan as before: a read that fails or takes over 30 seconds, a rollback, a manual or maintenance upgrade, or any changed input. The first release after 24 hours therefore reinstalls every add-on, and that is what repairs an object edited in the cluster without a Helm revision; until then such an edit stays. A skip also leaves out Helm's wait for the add-on workloads to be ready, so for up to 24 hours no release checks that the ingress controller, cert-manager and Argo Rollouts pods are ready; only the release's own requests through the ingress would show a broken controller. In production the DNS-01 token Secret is applied at every release, skipped or not; staging's token is applied by its own release step. A `force_deploy` release and the maintenance workflows never skip and write no digest, so the release after them installs again.
 
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run

@@ -245,6 +245,17 @@ impl Calls {
         self.natives.contains_key(name)
     }
 
+    /// What is answered on this host, and what contexts offer but this host leaves to the TypeScript API.
+    pub fn names_in(hosted: &Hosted) -> [Vec<&'static str>; 2] {
+        let calls = Self::new(hosted);
+        let tools = OFFERED.iter().flat_map(|of| of.tools);
+        let mut names: Vec<_> = tools.map(|tool| tool.name).collect();
+        names.sort_unstable();
+        let is_answered = |name: &&'static str| calls.as_ref().is_some_and(|it| it.has(name));
+        let (answered, left) = names.into_iter().partition(is_answered);
+        [answered, left]
+    }
+
     /// `admitMcpCapability`: an operator acts as what Identity says they are, everybody else as who they
     /// come as.
     async fn admits(

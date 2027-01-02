@@ -85,7 +85,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalCommercialTermsPolicies(",
             "\n}\n",
-            0x9f7c_d42a_625e_f847,
+            0x471e_6be2_2223_20c3,
         ),
         (
             PUBLISHED,
@@ -260,8 +260,8 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (CHECKOUT_ROUTES, VALUE, FUNCTION, 0xf2b1_1cd7_fcd4_c2c5),
         (CHECKOUT_ROUTES, COMMAND, FUNCTION, 0xe607_4390_3598_2e71),
-        (CHECKOUT_ROUTES, MAKE, ROUTE, 0xc363_5e24_2b6c_77c0),
-        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0x5ec6_9686_3a30_31eb),
+        (CHECKOUT_ROUTES, MAKE, ROUTE, 0xe506_2323_5dfc_76d9),
+        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0x6187_c627_93c7_acb2),
         (AUTHENTICITY_ROUTES, VALUE, FUNCTION, 0x313a_3a10_0128_54a1),
         (
             AUTHENTICITY_ROUTES,
@@ -269,8 +269,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0xe607_4390_3598_2e71,
         ),
-        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0x5242_df93_cb76_29dc),
-        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0x893f_9c54_1a3b_7a6b),
+        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0x9791_cf02_01d9_44d5),
+        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0xd1ba_0786_b215_3132),
         (RESOLUTION_ROUTES, ACCESS, FUNCTION, 0xcc00_9b4d_4a47_5862),
         (
             RESOLUTION_ROUTES,

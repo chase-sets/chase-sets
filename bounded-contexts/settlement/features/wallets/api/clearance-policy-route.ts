@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import type { SettlementApiEnv } from "../../../api";
 import { settlementClearancePolicy, type SettlementClearancePolicyValue } from "../domain/clearance-policy";
 
@@ -149,6 +150,7 @@ export function createClearancePolicyRoutes(policies: PolicyRuntime) {
       );
       return c.json({ id: result.documentId, version: result.version }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
@@ -182,6 +184,7 @@ export function createClearancePolicyRoutes(policies: PolicyRuntime) {
       );
       return c.json({ id: result.documentId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });

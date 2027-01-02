@@ -4,6 +4,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { identityConsentPolicyPublications, type ConsentActivationAuthorityReader } from "../domain/consent-bundle";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, UserId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { IdentityApiEnv } from "../../../api";
 import { IdentityDomainError } from "../../../support/runtime-support/common";
 import {
@@ -148,7 +149,7 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
           );
           return c.json(after, 201);
         } catch (error) {
-          if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
+          if (isStoreConflict(error)) {
             if (attempt === 1) throw error;
             continue;
           }

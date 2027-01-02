@@ -721,6 +721,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  auth: ["identity", "marketplace", "public-presence"],
+  // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
+  authenticity: [],
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
@@ -777,7 +780,11 @@ export const nativeApiContexts = {
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
 export const nativeApiMounts = {
+  // How many calls run at once, what became of each, and the answers that are told again.
+  "agent-tools": ["control"],
+  authenticity: [],
   "catalog-promotions": [],
+  "channel-connector": [],
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
@@ -799,15 +806,37 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in and registering are tried there before staging names them.
+// Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
-  auth: ["identity", "marketplace", "public-presence"],
+  // Each tool also needs the routes that it does the same as.
+  "agent-tools": [],
   ...nativeApiContexts,
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
 };
+
+// The routes of these contexts that answer with a stream of events (`ROUTES` in
+// deployables/platform-api/native/src/streams.rs). A host that counts the calls of agents' tools with the
+// TypeScript API would answer these too, so it is told to leave them.
+export const nativeApiStreamRoutes = [
+  "GET /api/catalog/bulk-authoring-jobs/{jobId}/events",
+  "GET /api/catalog/source-observations/bulk-jobs/{jobId}/events",
+  "GET /api/catalog/source-observations/integration-jobs/{jobId}/events",
+  "GET /api/inventory/import-batches/jobs/{jobId}/events",
+  "GET /api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
+  "GET /api/marketplace/account/recommendation-jobs/{jobId}/events",
+  "GET /api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
+  "GET /api/marketplace/google-shopping/sync-jobs/{jobId}/events",
+  "GET /api/platform/projections/operations/{operationId}/events",
+  "GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events",
+];
+
+// What a preview leaves to the TypeScript API: nothing but those.
+export const nativeApiPreviewExcept = [...nativeApiStreamRoutes];
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
 // there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
 // who reads how it stands may end a pairing.
 export const manualSyncRoutes = [
@@ -822,6 +851,15 @@ export const manualSyncRoutes = [
   "POST /runs/{runId}/validation-cancelled",
   "POST /runs/{runId}/verify",
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
+
+// Signing in with a company begins and ends with a GET that stores something, so `auth:writes` leaves these out.
+export const socialSignInRoutes = [
+  "GET /api/auth/admin/pilot/social/google/start",
+  "GET /api/auth/admin/social/google/start",
+  "GET /api/auth/social/{provider}/callback",
+  "GET /api/auth/social/{provider}/start",
+];
+
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
@@ -846,6 +884,10 @@ export const nativeApiStagingExcept = [
   // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
+  ...socialSignInRoutes,
+  // Only who registers asks this, and registering stays with the TypeScript API.
+  "GET /api/auth/registration-consent",
+  "auth:writes",
 ];
 
 // Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
@@ -882,6 +924,8 @@ export const nativeApiProductionExcept = [
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
+  // How many calls run at once is counted with the TypeScript API, so both are told where.
+  "agent-tools": ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
   // The internal secret says that a guest's request comes from our own servers, and makes the key that signs what
   // somebody agrees to who registers.
   auth: [
@@ -1058,15 +1102,16 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
-        // Streams stay with the TypeScript API until they are turned on by themselves.
-        ...(databases.has("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        // Streams stay with the TypeScript API until they are turned on by themselves. Where the tools of agents are
+        // answered, the exceptions say so instead (`nativeApiStreamRoutes`).
+        ...(databases.has("control") && !("agent-tools" in contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }
 
-export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { except: nativeApiPreviewExcept });
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: [
@@ -1277,6 +1322,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionPrepaidBalanceEnv,
     productionWalletFundingEnv,
     stagingEbayEnv,
+    stagingWorkerListingPhotoEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -1335,6 +1381,7 @@ export function buildPlatformHelmValues(options = {}) {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
     // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
+    // The worker keeps the photos it brings in from eBay in staging's Catalog bucket, as production's does by itself.
     const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
@@ -1352,6 +1399,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
+              ...stagingWorkerListingPhotoEnv,
               ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
@@ -1362,6 +1410,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
+        ...stagingWorkerListingPhotoEnv,
         ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
@@ -1613,6 +1662,15 @@ const previewApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
 };
 
+// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
+// release does in the databases"). The time to end covers the tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1639,6 +1697,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
             resources: previewResources(name),
             ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
+            ...(name === "platform-bootstrap" ? nativeBootstrap : {}),
           },
         ]),
     ),

@@ -552,6 +552,11 @@ export function createCatalogScopeSyncStateRuntime({
         // Settled reuse carries completion on the link, not access to another actor's job.
         const jobSnapshot =
           childJob && jobMatchesContext(childJob, context) ? toSourceObservationIntegrationJob(childJob) : null;
+        // Runs from before each unit had its own browser request may name one job for two units.
+        const askedUnitKey = jobSnapshot?.scope.ingestionUnitKey;
+        if (askedUnitKey && askedUnitKey !== link.unitKey) {
+          return { ...link, errorMessage: "This unit was not asked for. Sync it again.", status: "failed", job: null };
+        }
         return {
           ...link,
           status: catalogSyncRunChildStatus(link, jobSnapshot),

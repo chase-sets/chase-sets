@@ -21,7 +21,9 @@ use tokio_postgres::{
 };
 
 pub(crate) mod engage;
-pub use engage::{Found, Take, Unconfirmed, follow, leaves_any, moved, sale, take, unconfirmed};
+pub use engage::{
+    Found, Take, Unconfirmed, engage, follow, leaves_any, moved, sale, take, unconfirmed,
+};
 
 const MARKETPLACE: &str = "marketplace";
 

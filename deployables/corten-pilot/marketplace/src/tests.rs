@@ -1479,6 +1479,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = imports_api(&method, &uri, &headers, &body) {
         return answer;
     }
+    if let Some(answer) = slab_correction(&method, &uri, &body) {
+        return answer;
+    }
     if let Some(answer) = inventory_items(&stand, &method, &uri, &headers, &body) {
         return answer;
     }
@@ -22813,6 +22816,12 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             Some("44") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Failed."),
             _ => Json(inventory_detail()).into_response(),
         },
+        ("GET", "/inv_graded") => {
+            let mut item = inventory_detail();
+            item["item_id"] = json!("inv_graded");
+            item["product_summary"] = json!("Form: Graded | Grading Company: CGC | Grade: 9.5");
+            Json(item).into_response()
+        }
         ("GET", "/inv_gone") => refusal(StatusCode::NOT_FOUND, "inventory_item_not_found", "Inventory item not found."),
         ("GET", id) if id.starts_with("/inv_p") => {
             let mut item = printed_stock(id["/inv_p".len()..].parse().unwrap());
@@ -23393,6 +23402,183 @@ async fn a_sale_that_may_be_recorded_keeps_its_key_and_says_so() {
 }
 
 const STOCK_ITEM: &str = "/account/inventory/items/inv_1";
+
+/// Inventory's correction of a graded card, `inv_slab_<case>`: a CGC 9.5 that can be a CGC 10 too. The number
+/// sent decides what comes of it.
+fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+    let path = uri.path().strip_prefix("/api/inventory/items/inv_slab_")?;
+    let (case, step) = path.split_once("/slab-correction")?;
+    if method == Method::POST && step == "/draft" {
+        return Some(
+            Json(json!({ "listingId": (case != "unlisted").then_some("lst_new"), "unfinished": case == "photoless" }))
+                .into_response(),
+        );
+    }
+    if method == Method::POST {
+        let sent: Value = serde_json::from_str(body).unwrap();
+        return Some(match sent["certificationNumber"].as_str() {
+            Some("used") => Json(json!({ "outcome": "refused", "reason": "certificate" })).into_response(),
+            Some("same") => Json(json!({ "outcome": "refused", "reason": "unchanged" })).into_response(),
+            Some("wait") => Json(json!({ "outcome": "refused", "reason": "unconfirmed" })).into_response(),
+            Some("listed") => Json(json!({ "outcome": "refused", "reason": "ebay-live" })).into_response(),
+            Some("lost") => refusal(StatusCode::BAD_GATEWAY, "internal_error", "Failed."),
+            _ => Json(json!({
+                "outcome": "corrected", "itemId": "inv_slab_new", "listing": { "listingId": "lst_new", "unfinished": false }
+            }))
+            .into_response(),
+        });
+    }
+    let choice = |grade: &str| json!({ "companyOptionId": "chc_cgc", "company": "CGC", "gradeOptionId": format!("chc_{grade}"), "grade": grade, "current": grade == "9.5" });
+    let later = (case == "old").then_some("inv_slab_new");
+    Some(
+        Json(json!({
+            "title": "Dragonite", "subtitle": "Fossil #4", "company": "CGC", "grade": "9.5", "certificationNumber": "12345678",
+            "choices": [choice("9.5"), choice("10")],
+            "refusal": match case {
+                "old" => Some("already-corrected"),
+                "plain" | "new" | "stopped" | "photoless" | "unlisted" => None,
+                reason => Some(reason),
+            },
+            "earlierItemId": (case == "new").then_some("inv_slab_old"), "laterItemId": later,
+            "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless" | "unlisted") },
+            "channels": { "ownListing": case == "new", "ebayConnectionId": (case != "ebay-disconnected").then_some("chn_ebay") },
+        }))
+        .into_response(),
+    )
+}
+
+#[tokio::test]
+async fn a_graded_card_s_correction_says_first_what_it_does() {
+    let pilot = Pilot::new().await;
+    let at = |case: &str| format!("/account/inventory/items/inv_slab_{case}/correct");
+    let (status, _, html) = pilot.send(get(&at("plain"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for shown in [
+        "Dragonite, Fossil #4",
+        "Its listing ends. A new draft takes its place, with the same price and photos.",
+        "It gets the sales fee in effect now.",
+        "Your stock count stays the same.",
+        "Save correction",
+    ] {
+        assert!(words.contains(shown), "{shown}: {words}");
+    }
+    assert!(html.contains(r#"value="chc_cgc|chc_9.5" selected"#) && html.contains(r#"value="chc_cgc|chc_10""#), "{html}");
+    assert!(html.contains(r#"value="12345678""#), "{html}");
+    assert!(!words.contains("watchers") && !words.contains("Make the draft"), "{words}");
+
+    // A card that can’t be corrected says why and has no form.
+    for (case, why) in [
+        ("held", "This card is on hold."),
+        ("old", "It continues as another item."),
+        ("unconfirmed", "isn’t confirmed yet. Try again in a few minutes."),
+        ("order", "An order for this card is still open."),
+        ("ebay-managed", "Once eBay shows it as ended, you can correct the card."),
+        ("channel", "Take it off sale there first"),
+        ("ebay-disconnected", "Connect eBay again"),
+        ("ebay-ended", "confirm that you still have the card"),
+        ("ebay-unread", "in the last hour"),
+        ("ebay-unclear", "didn’t give a clear answer"),
+        ("ebay-live", "may still be for sale on eBay"),
+        ("something-new", "This card can’t be corrected."),
+    ] {
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
+        assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
+    }
+    // What eBay stands in the way of has a link to the page where the seller settles it.
+    for (case, to) in [
+        ("ebay-managed", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unread", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unclear", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-live", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-ended", "/account/channels/ebay/cards"),
+        ("ebay-disconnected", "/account/channels/ebay"),
+    ] {
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
+        assert!(html.contains(&format!("href=\"{to}\"")), "{case}: {html}");
+    }
+    let (_, _, html) = pilot.send(get(&at("old"), Some("slab_lister"))).await;
+    assert!(html.contains(r#"href="/account/inventory/items/inv_slab_new/correct""#), "{html}");
+    // Someone who may not change listings only reads it.
+    let (status, _, html) = pilot.send(get(&at("stopped"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains(r#"name="choice""#) && !text(&html).contains("Make the draft"), "{html}");
+}
+
+#[tokio::test]
+async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
+    let pilot = Pilot::new().await;
+    let path = "/account/inventory/items/inv_slab_plain/correct";
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", "choice=chc_cgc|chc_10&number= 12345678 ", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/inventory/items/inv_slab_new/correct");
+    let sent: Value = serde_json::from_str(&pilot.writes()[0].body).unwrap();
+    assert_eq!(sent, json!({ "companyOptionId": "chc_cgc", "gradeOptionId": "chc_10", "certificationNumber": "12345678" }));
+    let (_, _, html) = pilot.send(get("/account/inventory/items/inv_slab_new/correct", Some("slab_lister"))).await;
+    assert!(
+        html.contains(r#"href="/account/listings/lst_new""#) && html.contains(r#"href="/account/inventory/items/inv_slab_old""#)
+    );
+    assert!(text(&html).contains("This card came from your own eBay listing"), "{html}");
+
+    for (number, code, said, button) in [
+        ("wait", StatusCode::UNPROCESSABLE_ENTITY, "isn’t confirmed yet", "Save correction"),
+        // Only the new number is on another eBay listing, so the card itself shows nothing.
+        ("listed", StatusCode::UNPROCESSABLE_ENTITY, "may still be for sale on eBay", "Check your eBay listings"),
+        (
+            "used",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Another card in your stock has this certification number.",
+            "Save correction",
+        ),
+        ("same", StatusCode::UNPROCESSABLE_ENTITY, "These are the details it has now.", "Save correction"),
+        ("lost", StatusCode::BAD_GATEWAY, "You won’t get a second card.", "Save correction"),
+    ] {
+        let (status, _, html) =
+            pilot.send(post(path, "slab_lister", &format!("choice=chc_cgc|chc_10&number={number}"), false)).await;
+        assert_eq!(status, code, "{number}: {html}");
+        assert!(text(&html).contains(said) && text(&html).contains(button), "{number}: {html}");
+        // What was chosen and typed is kept.
+        assert!(html.contains(r#"value="chc_cgc|chc_10" selected"#), "{number}: {html}");
+        assert!(html.contains(&format!(r#"value="{number}""#)), "{number}: {html}");
+    }
+    let writes = pilot.writes().len();
+    let (status, _, html) = pilot.send(post(path, "slab_lister", "choice=&number=", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Choose a company and grade from the list."), "{html}");
+    assert_eq!(pilot.writes().len(), writes, "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_correction_that_stopped_makes_its_draft_again() {
+    let pilot = Pilot::new().await;
+    let path = "/account/inventory/items/inv_slab_stopped/correct";
+    let (_, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
+    assert!(text(&html).contains("The old listing has ended.") && html.contains(r#"value="draft""#), "{html}");
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", "intent=draft", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
+    assert!(pilot.writes()[0].path.ends_with("/inv_slab_stopped/slab-correction/draft"));
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+draft+is+ready"), "{headers:?}");
+    // A card that had no listing gets no draft.
+    let (_, headers, _) =
+        pilot.send(post("/account/inventory/items/inv_slab_unlisted/correct", "slab_lister", "intent=draft", false)).await;
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+card+is+corrected"), "{headers:?}");
+    let (status, _, html) =
+        pilot.send(post("/account/inventory/items/inv_slab_photoless/correct", "slab_lister", "intent=draft", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We couldn’t finish the draft.") && html.contains(r#"value="draft""#), "{html}");
+}
+
+#[tokio::test]
+async fn only_a_graded_card_s_page_leads_to_its_correction() {
+    let pilot = Pilot::new().await;
+    for (id, session, leads) in
+        [("inv_graded", "slab_lister", true), ("inv_graded", "seller", false), ("inv_1", "slab_lister", false)]
+    {
+        let (status, _, html) = pilot.send(get(&format!("/account/inventory/items/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(html.contains(&format!(r#"href="/account/inventory/items/{id}/correct""#)), leads, "{id} {session}: {html}");
+    }
+}
 
 /// marketplace's `pending` and `unverified`: a read after a write the API has not caught up to
 /// is the page saying the item is still updating, which reads it again; one that failed for good
@@ -40189,7 +40375,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
                 result("2", json!("certificate")),
                 result("3", json!("location")),
                 result("4", json!("card")),
-                result("5", json!("unchecked"))
+                result("5", json!("unchecked")),
+                result("7", json!("grade"))
             ]);
         }
         _ => {}
@@ -40763,6 +40950,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "Its certificate number is already in your inventory.",
                 "That storage location can’t be used.",
                 "Choose another card.",
+                "We can’t add this card with this grader and grade yet. Nothing was added.",
                 "Your last eBay check didn’t see it for sale.",
                 "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
@@ -40771,7 +40959,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(words.matches("Not added").count(), 6, "{words}");
             assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }

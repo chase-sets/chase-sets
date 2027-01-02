@@ -21,12 +21,14 @@ pub mod policy_console;
 pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_bootstrap;
 pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
 pub mod session_capability;
 pub mod streams;
+mod unported;
 pub mod wakes;
 pub mod workers_stopped;
 
@@ -113,6 +115,12 @@ impl Started {
 pub fn app(config: config::Config) -> App {
     let native = Native::new(&config);
     built(config, native).0
+}
+
+/// The tools and resources of agents that a host with these settings answers, and those it could but leaves to the
+/// TypeScript API. None where it leaves all of `/mcp`. For tests.
+pub fn called(config: &config::Config) -> Option<[Vec<&'static str>; 2]> {
+    Native::new(config).called()
 }
 
 fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {

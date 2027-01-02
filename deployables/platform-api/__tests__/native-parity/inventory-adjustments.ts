@@ -303,6 +303,40 @@ export const shown = async (bench: Bench, name: string, n: number, total: number
   bench.compare.note(name, is === total ? null : `has ${is}, not ${total}`);
 };
 
+/** What a card cost is changed on the item it is now, once its details were corrected. */
+export async function correctedCards(bench: Bench) {
+  await stockUp(bench);
+  const { compare } = bench;
+  const costs = async (n: number, at: number, attempt = next()) => {
+    const [typescript, native] = await Promise.all(sides.map((side) => eventAt(bench, side, stockEvents(n), at)));
+    const entries = { typescript: typescript!, native: native! };
+    const body = { quantityDelta: 0, reason, reasonCode: "correction", receiptCost: actual("3") };
+    return (side: Side) => adjust(bench, n, { ...body, correctsEntryId: entries[side] }, { attempt });
+  };
+  for (const [name, at] of [
+    ["the cost of a card that is another item", 1],
+    ["the cost of the card after it", 3],
+  ] as const) {
+    const ask = await costs(stock.slab, at);
+    const before = await count(bench);
+    for (const door of ["front", "back"] as const) {
+      const title = `${name}, ${door}`;
+      says(bench, title, await compare.same(title, 400, ask, { door }), "details were corrected");
+    }
+    compare.note(name, (await count(bench)) === before ? null : "stored events");
+  }
+  for (const [name, n, version] of [
+    ["the cost of the item it is now", stock.slabNow, 1],
+    ["the cost of two, of which one is another item", stock.slabOfTwo, 3],
+  ] as const) {
+    const attempt = next();
+    const ask = await costs(n, 1, attempt);
+    const answers = await changedTo(bench, name, ask, version, { status: "receipt-cost-corrected" });
+    await again(bench, name, 200, ask, answers);
+    await pairReceipts(bench, attempt);
+  }
+}
+
 export async function changed(bench: Bench) {
   await stockUp(bench);
   const { compare } = bench;

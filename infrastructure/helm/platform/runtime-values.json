@@ -300,6 +300,38 @@
       "value": "true"
     }
   ],
+  "stagingWorkerListingPhotoEnv": [
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND",
+      "value": "s3"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_BUCKET",
+      "value": "chase-sets-staging-catalog-assets"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_REGION",
+      "value": "nyc3"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT",
+      "value": "https://nyc3.digitaloceanspaces.com"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL",
+      "value": "https://assets.staging.chasesets.com"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
+      "secret": true,
+      "secretKey": "CATALOG_ASSET_S3_ACCESS_KEY_ID"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
+      "secret": true,
+      "secretKey": "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"
+    }
+  ],
   "stagingPrepaidBalanceEnv": [
     {
       "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
@@ -2110,6 +2142,7 @@
         "backoffLimit": 0,
         "activeDeadlineSeconds": 890,
         "ttlSecondsAfterFinished": 600,
+        "nativeCommand": "",
         "hook": {
           "enabled": true,
           "events": ["pre-install", "pre-upgrade"],

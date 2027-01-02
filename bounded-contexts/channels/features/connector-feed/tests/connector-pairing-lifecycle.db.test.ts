@@ -72,12 +72,13 @@ const ports: ChannelConnectionHostPorts = {
     }),
   },
 };
-function feed(service = oauth) {
+function feed(service = oauth, beforeConnectionLock?: () => Promise<void>) {
   return createConnectorFeedRuntime({
     db: pools.channels,
     eventStore: createPostgresEventStore({ pool: pools.channels }),
     oauth: service,
     now: () => clock,
+    beforeConnectionLock,
   });
 }
 async function code() {
@@ -573,6 +574,113 @@ describeDb("connector-pairing-lifecycle", () => {
     await expect(feed().exchange(refresh)).rejects.toMatchObject({ code: "invalid-credential" });
   });
 
+  describe("a refresh that can't be finished", () => {
+    const refreshHttp = (runtime: ReturnType<typeof feed>, sent: object) =>
+      createConnectorCredentialRoutes(runtime, pools.channels).request("http://localhost/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sent),
+      });
+    const refreshOf = ({ registration, tokens }: Awaited<ReturnType<typeof pair>>) => ({
+      grant_type: "refresh_token",
+      client_id: registration.client_id,
+      refresh_token: tokens.refresh_token,
+    });
+
+    it("leaves the access and the refresh token good while Channels can't answer", async () => {
+      const paired = await pair();
+      const refresh = refreshOf(paired);
+      const away = feed(oauth, async () => {
+        throw new Error("Connection terminated unexpectedly");
+      });
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const response = await refreshHttp(away, refresh);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: "unavailable" });
+      }
+      expect(await oauth.resolveToken(paired.tokens.access_token)).not.toBeNull();
+      expect((await feed().detail(target)).state).toBe("paired");
+
+      const refreshed = await refreshHttp(feed(), refresh);
+      expect(refreshed.status).toBe(200);
+      expect(await refreshed.json()).toMatchObject({ connection_id: target.connectionId });
+      expect(await oauth.resolveToken(paired.tokens.access_token)).toBeNull();
+    });
+
+    it("asks Channels nothing for a refresh that Auth would refuse", async () => {
+      const refresh = refreshOf(await pair());
+      const asked = vi.fn(async () => {});
+      for (const [sent, error] of [
+        [{ ...refresh, client_id: "cc_client_another" }, "invalid-credential"],
+        [{ ...refresh, refresh_token: "cc_rt_unknown" }, "invalid-credential"],
+        [{ ...refresh, code: "cc_code_extra" }, "invalid-request"],
+        [{ ...refresh, extra: "field" }, "invalid-request"],
+      ] as const) {
+        const response = await refreshHttp(feed(oauth, asked), sent);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error });
+      }
+      expect(asked).not.toHaveBeenCalled();
+      expect((await refreshHttp(feed(oauth, asked), refresh)).status).toBe(200);
+    });
+
+    it("refuses a refresh whose token another one used up before Channels was asked", async () => {
+      const refresh = refreshOf(await pair());
+      const exchange = vi.fn(oauth.exchange);
+      const late = feed({
+        ...oauth,
+        exchange,
+        refreshGrant: async (input) => {
+          const grant = await oauth.refreshGrant(input);
+          expect((await refreshHttp(feed(), refresh)).status).toBe(200);
+          return grant;
+        },
+      });
+      const response = await refreshHttp(late, refresh);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-credential" });
+      expect(exchange).not.toHaveBeenCalled();
+      expect((await feed().detail(target)).state).toBe("paired");
+    });
+
+    it("leaves the refresh token good while Auth can't answer", async () => {
+      const refresh = refreshOf(await pair());
+      const away = feed({
+        ...oauth,
+        exchange: async () => {
+          throw new Error("Connection terminated unexpectedly");
+        },
+      });
+      expect((await refreshHttp(away, refresh)).status).toBe(503);
+      expect((await refreshHttp(feed(), refresh)).status).toBe(200);
+    });
+
+    it("refuses a pairing Channels has closed before Auth gives anything", async () => {
+      const paired = await pair();
+      await pools.channels.query("UPDATE channel_connector_pairings SET state = 'closed', closed_at = now()");
+      const exchange = vi.fn(oauth.exchange);
+      const response = await refreshHttp(feed({ ...oauth, exchange }), refreshOf(paired));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-credential" });
+      expect(exchange).not.toHaveBeenCalled();
+    });
+
+    it("refuses a pairing that ends while its refresh is under way", async () => {
+      const paired = await pair();
+      const runtime = feed({
+        ...oauth,
+        exchange: async (input) => {
+          const { pairingId, revision } = await feed().detail(target);
+          await feed().unpair(target, pairingId!, revision!, seller);
+          return oauth.exchange(input);
+        },
+      });
+      const response = await refreshHttp(runtime, refreshOf(paired));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-credential" });
+      expect((await feed().detail(target)).state).toBe("unpaired");
+    });
+  });
   it.each(["active", "paused"] as const)(
     "connector-authority-operation-matrix: %s retains only ingest after membership loss",
     async (status) => {

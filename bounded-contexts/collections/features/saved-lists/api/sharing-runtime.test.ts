@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { SavedListCommandId, SavedListId, SavedListOwnerSnapshot } from "../domain/contracts";
 import { createSavedListCapabilityService } from "../domain/unlisted-capability";
 import {
@@ -171,5 +172,23 @@ describe("Saved List sharing runtime", () => {
         { ...context, audit: { ...context.audit, forAccountId: "acc_other" as AccountId } },
       ),
     ).rejects.toBeInstanceOf(SavedListSharingAuthorizationError);
+  });
+
+  it("does not report another version when its own change may be stored", async () => {
+    const { runtime, eventStore } = setup();
+    const lost = await lostCommitAnswer();
+    vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(lost);
+    await expect(
+      runtime.changeDisclosure(
+        {
+          commandId: commandId("lost"),
+          listId,
+          ownerAccountId,
+          expectedVersion: 0,
+          disclosure: { showTrackedQuantities: false, showCurrentEstimatedValue: true },
+        },
+        context,
+      ),
+    ).rejects.toBe(lost);
   });
 });

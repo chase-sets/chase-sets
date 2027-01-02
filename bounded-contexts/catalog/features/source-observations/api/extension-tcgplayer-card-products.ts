@@ -48,14 +48,22 @@ const decideProductLink: typeof decideCatalogItem = (state, command) => {
   return decideCatalogItem(state, command);
 };
 
-/** The Item streams each key is linked on now. The read model moves a key to whichever Item is linked last. */
+/**
+ * The Item streams each key is linked on now. The read model moves a key to whichever Item is linked last.
+ * Each key is looked up by itself: with one condition over all keys PostgreSQL may read every link there is.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/15404
+ */
 async function linkedStreams(db: PgQueryable, externalKeys: readonly string[]) {
   const { providerKey: provider, externalKey: key } = promotionReferenceExpressions;
   const { rows } = await db.query<{ external_key: string; stream_id: string; event_type: string }>(
-    `SELECT DISTINCT ON (${key}, stream_id) ${key} AS external_key, stream_id, event_type
-       FROM event_store_events
-      WHERE ${promotionReferencePredicates.item} AND ${provider} = $1 AND ${key} = ANY($2::text[])
-      ORDER BY ${key}, stream_id, stream_version DESC`,
+    `SELECT asked.external_key, held.stream_id, held.event_type
+       FROM unnest($2::text[]) AS asked (external_key)
+      CROSS JOIN LATERAL (
+        SELECT DISTINCT ON (stream_id) stream_id, event_type
+          FROM event_store_events
+         WHERE ${promotionReferencePredicates.item} AND ${provider} = $1 AND ${key} = asked.external_key
+         ORDER BY stream_id, stream_version DESC
+      ) held`,
     [providerKey, externalKeys],
   );
   const [linked] = promotionReferenceItemEventTypes.item;
@@ -158,6 +166,16 @@ export async function linkTcgplayerCardProducts(
     evolve: evolveCatalogItem,
     decide: decideProductLink,
   });
+  const itemsWithAnotherProduct = new Set(
+    matches
+      .filter(({ product, catalogItemId }) =>
+        references.some(
+          (held) =>
+            held.catalog_item_id === catalogItemId && held.external_key.split(":")[1] !== String(product.productId),
+        ),
+      )
+      .map(({ product, catalogItemId }) => `${catalogItemId}|${product.productId}`),
+  );
   let recorded = 0;
   const refused: CardProductMatches["exclusions"][number][] = [];
   for (const { product, catalogItemId, externalKey } of matches) {
@@ -166,6 +184,8 @@ export async function linkTcgplayerCardProducts(
       refused.push({ product, code: "marketplace-product-on-another-item" });
       continue;
     }
+    // Its stream has the key, so there is nothing to decide, unless it has another product too.
+    if (holders.has(externalKey) && !itemsWithAnotherProduct.has(`${catalogItemId}|${product.productId}`)) continue;
     try {
       const { newEvents } = await commandHandler({
         streamId,

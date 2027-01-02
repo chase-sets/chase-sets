@@ -19,6 +19,8 @@ LEFT JOIN LATERAL (
     'job', CASE WHEN child.job_id IS NOT NULL THEN jsonb_build_object(
       'status', child.status,
       'phase', child.progress->>'phase',
+      'asked_unit', CASE WHEN jsonb_typeof(child.payload->'scope'->'ingestionUnitKey') = 'string'
+                    THEN child.payload->'scope'->>'ingestionUnitKey' END,
       'extension_scope', COALESCE(child.payload->'scope'->>'execution' IN
         ('extension-set-names', 'extension-sealed-products'), false),
       'lease_expired', COALESCE(

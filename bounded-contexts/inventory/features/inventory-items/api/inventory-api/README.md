@@ -62,7 +62,8 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
-Every route is here, and a test fails when one is not. The host relays the stream
+Every route is here but the three of a graded card's correction, `GET` and `POST /items/{id}/slab-correction`
+and `POST /items/{id}/slab-correction/draft`. A test fails when another is not. The host relays the stream
 `GET /import-batches/jobs/{jobId}/events` while it is not told where
 [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
 (`PLATFORM_CONTROL_DATABASE_URL`).
@@ -81,7 +82,8 @@ files have rows that only their seller can put right, and needs `SELECT` on `inv
 seller](../../../../../channels/features/ebay-connection/api/ebay-seller-api/README.md) ask it which graded cards are
 in stock, and add those a seller confirms from their listings at eBay. A listing always comes to the same item, which is
 made with the message for its draft listing or not at all, by the same rules as `POST /items`. Only one is added for an
-account at a time.
+account at a time. What stands in the way is told in one word: the `location`, the `certificate`, the `grade` where
+the card can be graded and leaves out this grading company or this grade beside it, and the `card` for all else.
 
 ## What agents read
 
@@ -141,7 +143,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    is refused in words. The same call may be sent again where the key is an attempt's.
 8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
    to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
-   while their list is native too. A file with a row numbered above 2,147,483,647 is refused.
+   while their list is native too.
 
 ## Who may do what
 
@@ -215,6 +217,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
+   Once a graded card's details were corrected, the card is another item, and what it cost is changed
+   there. A lot of several can still be changed here, for the cards that stayed.
 2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`).
    An owner, a manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below
@@ -414,8 +418,12 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 
 ## Before the TypeScript routes go
 
-One thing is left to them that this host has to do itself first: a file above the limits of "How a file is sent". The
-largest request the TypeScript API takes is 18 MiB, which is a file of 8 MiB as text in JSON.
+Two things are left to them that this host has to do itself first:
+
+1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB, which is a
+   file of 8 MiB as text in JSON.
+2. Correcting the company, grade and number of a graded card. It also ends the card's listings, makes a new draft
+   and asks Channels where else the card is for sale, which the TypeScript API does in its own process.
 
 ## Database access
 
@@ -531,10 +539,7 @@ For its changes it also needs:
     it as well. Nothing reads either.
 25. A row's version on a day the calendar does not have, or in the year 0, is 400 `invalid_row_facts`
     here. The TypeScript refuses it with another code, or not before it looks for the row. No row has one.
-26. A row of a file whose source or stored columns cannot be read is 500 here, as in 9. The TypeScript
-    answers 400 with a general text. It does the same for a fix that waited 5 seconds for another one,
-    which is 409 `conflict` here and can be sent again. Both hold for a file that is sent or put into
-    stock too, where the TypeScript also answers 400 while its database fails. That is 500 here.
+26. A row of a file with a stored column that cannot be read is 500 here, as in 9.
 27. A request that sends a file and names one thing twice is 400 here.
 28. The export says which items it has, in which order, and which options have a column at one moment. It
     then reads 500 items at a time, each page once the one before it is on its way, so an item that

@@ -449,7 +449,7 @@ fn the_decisions_are_the_incumbents() {
                 "export function prepareInventoryImportSnapshot(",
                 "export async function loadInventoryImportSnapshotHeader(",
             ),
-            "be4ec0402cfd255a907dac5bf595d9617bffbe6b9666a51b960701bfba784b47",
+            "7a31627bdb370c76b1eede97fb327910f1285c808ca25f7b85590289a7c5cd5f",
         ),
         (
             "importRowWithinLimits",

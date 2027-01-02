@@ -27,10 +27,8 @@ pub use asked::{Order, Ran, run_now};
 
 const CATALOG: &str = "catalog";
 
-/// No provider's turn starts later in a pass than this. One whose lists take their
-/// longest is then still kept and recorded before the pass times out.
-const STARTING: Duration = Duration::from_secs(15);
-/// How long one provider's lists may take together.
+/// How long one provider's lists may take together. What they say is then still kept and
+/// recorded before the pass times out.
 const READING: Duration = Duration::from_secs(40);
 /// Nothing more of a list is stored once a pass has run this long.
 const KEEPING: Duration = Duration::from_secs(60);
@@ -51,15 +49,16 @@ impl ScopeRefresh {
     };
 }
 
-/// The providers `claimDueProviderRefreshes` would claim, the longest due first.
+/// The provider `claimDueProviderRefreshes` would claim: the one that is due the longest.
 const DUE: &str = "SELECT provider_key
      FROM catalog_provider_refresh_schedule
      WHERE schedule_enabled = true
        AND manual_only = false
        AND paused = false
        AND (next_run_at IS NULL OR next_run_at <= $1::text::timestamptz)
-     ORDER BY next_run_at NULLS FIRST, provider_key";
-/// `claimDueProviderRefreshes` of one provider.
+     ORDER BY next_run_at NULLS FIRST, provider_key
+     LIMIT 1";
+/// `claimDueProviderRefreshes` of that provider.
 const CLAIM: &str = "UPDATE catalog_provider_refresh_schedule
      SET next_run_at = $1::text::timestamptz + make_interval(secs => interval_ms / 1000.0),
          last_run_started_at = $1::text::timestamptz,
@@ -147,9 +146,12 @@ pub fn keep(settings: Settings) -> bool {
 /// One leased pass of `catalog.provider-scope-refresh`, after the host has named the
 /// settings.
 ///
-/// Of the pass it returns, `due` counts the providers whose turn it was, `ran` those it
-/// was done with and `acted` those whose lists it kept. `failed` names each other one;
-/// why is on its schedule row. Those it did not reach stay due.
+/// A pass takes the turn of one provider, so that a worker holds the lists of one at a time.
+/// The others that are due stay so for later passes.
+///
+/// Of the pass it returns, `due` is 1 where it was a provider's turn, `ran` where it was
+/// done with it and `acted` where it kept its lists. `failed` names it otherwise; why is
+/// on its schedule row.
 pub async fn run_scope_refresh(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -167,20 +169,17 @@ pub async fn run_scope_refresh(
                     by: "schedule".into(),
                     context: None,
                 };
-                let due = turns(handler, &pass).await?;
+                let due = turn(handler, &pass).await?;
                 Ok((pass, due, counted(handler, settings).await?))
             })
             .await?;
-        let mut done = Tally::of(due.len());
-        if counted && !due.is_empty() {
+        let mut done = Tally::of(usize::from(due.is_some()));
+        if counted && due.is_some() {
             let waits = Fault::Failed("in-force".into());
             done.count("provider-send-window", Err(waits))?;
             return Ok(done.into());
         }
-        for provider in &due {
-            if steps.elapsed() >= STARTING {
-                break;
-            }
+        if let Some(provider) = &due {
             done.count(provider, refresh(steps, settings, &pass, provider).await)?;
         }
         Ok(done.into())
@@ -400,10 +399,11 @@ async fn reconcile(handler: &Handler<'_>) -> Result<(), Error> {
         .map(drop)
 }
 
-async fn turns(handler: &Handler<'_>, pass: &Pass) -> Result<Vec<String>, Error> {
+/// Whose turn it is. None where no provider is due.
+async fn turn(handler: &Handler<'_>, pass: &Pass) -> Result<Option<String>, Error> {
     let due = handler.prepare(DUE).await?;
     let rows = handler.query(&due, &[&pass.began]).await?;
-    rows.iter().map(|row| get(row, 0)).collect()
+    rows.first().map(|row| get(row, 0)).transpose()
 }
 
 /// Whether a send window counts the requests that leave now, so that none may from here.

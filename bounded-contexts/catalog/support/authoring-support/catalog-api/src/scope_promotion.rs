@@ -1,7 +1,7 @@
 //! How far the promotion of a set is, whoever started it, and how many of its promoted cards need
-//! another one. `source-observation-scope-promotion.ts`.
+//! another one, and whether an import of it has to end first. `source-observation-scope-promotion.ts`.
 
-use crate::review_jobs::STOPPED;
+use crate::{review_jobs::STOPPED, set_imports};
 use chase_sets_api_mounts::{
     Answer, Caller, Failed,
     rows::{self, Bind},
@@ -45,8 +45,10 @@ pub async fn read(db: &Pool, scope: &str, caller: &Caller) -> Result<Answer, Fai
     let binds = [Bind::Text(scope), Bind::Text(PROMOTING[1])];
     let newer = rows::all(db, NEWER, &binds).await?.pop();
     let newer = newer.and_then(|mut row| row.remove("newer"));
+    let importing = set_imports::is_open(db, scope).await?;
     Ok(Answer::ok(json!({
         "promotion": told.map(Value::Object),
         "newerCards": newer.unwrap_or(json!(0)),
+        "importing": importing,
     })))
 }

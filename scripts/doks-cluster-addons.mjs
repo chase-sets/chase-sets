@@ -2,7 +2,7 @@
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -325,7 +325,10 @@ export function applyDoksDnsTokenSecret(options = {}) {
 function runStep(step, spawnImpl, captureOutput = false) {
   return new Promise((resolve, reject) => {
     const [command, ...args] = step.command;
-    const child = spawnImpl(command, args, { stdio: captureOutput ? ["ignore", "pipe", "ignore"] : "inherit" });
+    const child = spawnImpl(command, args, {
+      stdio: captureOutput ? ["ignore", "pipe", "ignore"] : "inherit",
+      ...(step.signal ? { signal: step.signal } : {}),
+    });
     let output = "";
     if (captureOutput) {
       child.stdout.setEncoding("utf8");
@@ -467,7 +470,58 @@ function assertArgoRolloutsChartArchive() {
   }
 }
 
-export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = process.env } = {}) {
+const addonInputsPrefix = "doks-addon-inputs sha256:";
+const addonInstallKeptForMs = 24 * 60 * 60 * 1000;
+const addonReadTimeoutMs = 30_000;
+
+// The bytes of a file, or of every file under a directory by its path within it.
+function pathDigests(target) {
+  const files = [];
+  const visit = (current) => {
+    if (statSync(current).isDirectory()) {
+      for (const name of readdirSync(current).sort()) visit(path.join(current, name));
+    } else {
+      const digest = createHash("sha256").update(readFileSync(current)).digest("hex");
+      files.push([path.relative(target, current).split(path.sep).join("/"), digest]);
+    }
+  };
+  visit(target);
+  return files;
+}
+
+// What a release writes into each Helm revision it installs: the upgrade's arguments, with every local chart and
+// values file replaced by the digests of its bytes. Helm keeps the text with the revision, so a later release can
+// read whether what is installed came from the inputs it has.
+export function addonInputsDescription(command) {
+  const inputs = command.map((arg) => (path.isAbsolute(arg) ? pathDigests(arg) : arg));
+  return `${addonInputsPrefix}${createHash("sha256").update(JSON.stringify(inputs)).digest("hex")}`;
+}
+
+// Says why the plan has to run. Says nothing only when the latest revision of every add-on is deployed, was
+// installed by a release from these same inputs, and is under a day old: the first release after that installs
+// again, which repairs whatever changed in the cluster meanwhile. A read that fails or takes too long is a reason.
+async function addonInstallReason(upgrades, run, kubeContext, now) {
+  const signal = AbortSignal.timeout(addonReadTimeoutMs);
+  const reasons = await Promise.all(
+    upgrades.map(async ({ command }) => {
+      const release = command[command[2] === "--install" ? 3 : 2];
+      const read = ["helm", "history", release, "--namespace", command[command.indexOf("--namespace") + 1]];
+      read.push("--max", "1", "--output", "json", ...(kubeContext ? ["--kube-context", kubeContext] : []));
+      try {
+        const history = JSON.parse(await run({ name: `read ${release} Helm history`, command: read, signal }, true));
+        const age = now - Date.parse(history[0].updated);
+        if (history.length !== 1 || history[0].status !== "deployed") return `${release} is not deployed`;
+        if (history[0].description !== addonInputsDescription(command)) return `${release} has other inputs`;
+        return age >= 0 && age < addonInstallKeptForMs ? undefined : `${release} was not installed in the last day`;
+      } catch {
+        return `${release} could not be read`;
+      }
+    }),
+  );
+  return reasons.find((reason) => reason !== undefined);
+}
+
+export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = process.env, now = Date.now } = {}) {
   const options = parseArgs(argv);
   const steps = planClusterAddons(options);
 
@@ -504,17 +558,29 @@ export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = p
       ? await assertExistingProductionArgoRollouts(run)
       : undefined;
 
+  // A release asks through its environment, not with an argument: the workflow can run an older commit's copy of
+  // this script, which would refuse an argument it does not know and ignores a variable.
+  const skipUnchanged = env.DOKS_ADDONS_SKIP_UNCHANGED === "true" && options.existingIngressOnly !== true;
+  const upgrades = steps.filter(({ command }) => command[1] === "upgrade");
+  const reason = skipUnchanged ? await addonInstallReason(upgrades, run, productionContext, now()) : "asked";
+  if (skipUnchanged) console.log(`==> ${reason ? `installing: ${reason}` : "every add-on is as installed"}`);
+
   for (const step of steps) {
-    console.log(`==> ${step.name}`);
-    await run(
-      productionContext && step.command[1] === "upgrade"
-        ? { ...step, command: [...step.command, "--kube-context", productionContext] }
-        : step,
-    );
+    if (reason) {
+      console.log(`==> ${step.name}`);
+      const command = [...step.command];
+      if (upgrades.includes(step)) {
+        if (skipUnchanged) command.push("--description", addonInputsDescription(step.command));
+        if (productionContext) command.push("--kube-context", productionContext);
+      }
+      await run({ ...step, command });
+    }
 
     // The environment-scoped DNS-01 solver reads this Secret, so it must
     // exist before the next step installs the ClusterIssuer that references
     // it. The token is piped over stdin and never appears in argv or output.
+    // It is applied even when nothing is installed, so that a rotated token reaches the cluster. Only the full
+    // plan has this step: staging's release installs one component, and a workflow step of its own applies its token.
     if (step.name === "install cert-manager") {
       console.log(`==> apply ${options.environment} DNS-01 token secret`);
       const applied = await applyDoksDnsTokenSecret({
@@ -526,7 +592,7 @@ export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = p
     }
   }
 
-  console.log(`DOKS cluster ingress add-ons installed for ${options.environment}.`);
+  console.log(`DOKS cluster ingress add-ons ${reason ? "installed" : "unchanged"} for ${options.environment}.`);
   return 0;
 }
 

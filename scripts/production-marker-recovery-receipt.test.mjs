@@ -457,8 +457,8 @@ describe("production marker recovery receipt workflow", () => {
     expired: false,
     workflow_run: { head_branch: "main", head_repository_id: 1, repository_id: 1, ...patch },
   });
-  const finished = (name, event) => ({ workflow_run: { id: 9, name, event, conclusion: "success" } });
-  const mergeGroup = finished("Platform PR", "merge_group");
+  // The event of the workflow that calls this one.
+  const mergeGroup = { workflow_run: { id: 9, name: "Platform PR", event: "merge_group", conclusion: "failure" } };
 
   it("publishes the receipt an operator asks for", async () => {
     runs = [failedRun(101), failedRun(102, { conclusion: "cancelled" })];
@@ -490,22 +490,12 @@ describe("production marker recovery receipt workflow", () => {
     );
   }, 30_000);
 
-  it("does nothing for an ordinary pull request, and never lets one replace a waiting pass", async () => {
-    runs = [failedRun(101)];
-    const pullRequest = finished("Platform PR", "pull_request");
-    expect(await fire("workflow_run", pullRequest)).toEqual({});
-    const group = (event_name, event) =>
-      interpolate(workflow.concurrency.group, {
-        github: { event_name, event, run_id: 7 },
-        inputs: event.inputs ?? {},
-      });
+  it("runs one automatic pass at a time, apart from the run an operator names", () => {
+    const group = (inputs) => interpolate(workflow.concurrency.group, { inputs });
     const prefix = "platform-production-marker-recovery-receipt-";
-    expect(group("workflow_run", pullRequest)).toBe(`${prefix}ignored-7`);
-    expect(group("workflow_run", mergeGroup)).toBe(`${prefix}automatic`);
-    expect(group("workflow_run", finished("Platform Deploy", "workflow_dispatch"))).toBe(`${prefix}automatic`);
-    expect(group("schedule", {})).toBe(`${prefix}automatic`);
-    expect(group("workflow_dispatch", { inputs: { source_run_id: "101" } })).toBe(`${prefix}101`);
-  }, 30_000);
+    expect(group({})).toBe(`${prefix}automatic`);
+    expect(group({ source_run_id: "101" })).toBe(`${prefix}101`);
+  });
 
   it("refuses a run id that is not a number", async () => {
     await expect(fire("workflow_dispatch", { inputs: { source_run_id: "101/../102" } })).rejects.toThrow(
@@ -514,13 +504,20 @@ describe("production marker recovery receipt workflow", () => {
   }, 30_000);
 
   it("listens to an event GitHub sends while automatic deploys are dispatched with GITHUB_TOKEN", async () => {
-    const [deploy, pullRequests, candidate] = await Promise.all(
-      ["platform-production.yml", "platform-pr.yml", "platform-release-candidate.yml"].map(readWorkflow),
+    const [deploy, pullRequests, candidate, signatures] = await Promise.all(
+      [
+        "platform-production.yml",
+        "platform-pr.yml",
+        "platform-release-candidate.yml",
+        "platform-merge-group-failure-signatures.yml",
+      ].map(readWorkflow),
     );
     const dispatch = candidate.jobs["dispatch-release-candidate"].steps.at(-1);
     expect(dispatch.run).toContain("node ./scripts/dispatch-automatic-release.mjs");
     expect(dispatch.env.GH_TOKEN).toBe("${{ github.token }}");
-    expect(workflow.on.workflow_run.workflows).toEqual([deploy.name, pullRequests.name]);
+    expect(workflow.on).toHaveProperty("workflow_call");
+    expect(signatures.jobs.receipts.permissions).toEqual(workflow.jobs.find.permissions);
+    expect(signatures.on.workflow_run.workflows).toEqual(expect.arrayContaining([deploy.name, pullRequests.name]));
     expect(pullRequests.on).toHaveProperty("merge_group");
     expect(workflow.on.schedule).toHaveLength(1);
   });
