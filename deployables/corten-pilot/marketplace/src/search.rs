@@ -11,8 +11,9 @@
 //! address with those filters applied and the words left, marked `interpreted` so they are not
 //! read again.
 //!
-//! The home page (`/`) is the same route, as marketplace's index route is: with nothing asked it
-//! shows the four featured categories and the three newest items in place of the results.
+//! The home page (`/`) is the same route, as marketplace's index route is. With nothing asked, both
+//! show what there is to discover in place of the results (`HomeShelf`): the games, what is for sale,
+//! the newest sets and what buyers want.
 //!
 //! Load more is a GET form (`LoadMore`). With JavaScript it is a patch: the API's next page after
 //! the cursor, added after the rows the page has (`view::Append`), however many pages that takes.
@@ -35,7 +36,7 @@
 //!
 //! With JavaScript, Load more also sends itself as the reader comes within 900px of it
 //! (`search.near`, marketplace's `AUTO_LOAD_ROOT_MARGIN`), except after a failed load.
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use corten::{
     LiveResponse,
@@ -48,10 +49,11 @@ use platform::realtime::Tick;
 use serde::Serialize;
 
 use crate::{
-    api::{Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, segment},
+    api::{ApiError, Caller, Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, SetSummary, segment},
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     category_names::{self, NamedCategory},
+    games::{self, GameTile},
     items::{Market, Raw},
     printing, saving,
     text::{ItemMsg, Pilot, SearchMsg},
@@ -64,6 +66,66 @@ use crate::{
 /// first document load, making a later phone-tab navigation reuse the same public inputs.
 fn cacheable_public_read(session: Option<&corten::Caller<Session>>, headers: &HeaderMap) -> bool {
     session.is_none() && !headers.contains_key(header::AUTHORIZATION)
+}
+
+/// A page's public reads: shared for a moment between visitors nobody knows, and somebody's own for
+/// the rest.
+pub(crate) struct PublicReads<'a> {
+    config: &'a Config,
+    /// `None` when this request may share.
+    own: Option<Caller<'a>>,
+}
+
+impl<'a> PublicReads<'a> {
+    pub fn new(config: &'a Config, session: Option<&corten::Caller<Session>>, headers: &'a HeaderMap) -> Self {
+        let own = (!cacheable_public_read(session, headers)).then(|| config.platform.caller(headers, config.proto, None));
+        PublicReads { config, own }
+    }
+
+    pub async fn search(&self, query: &str) -> Result<SearchResults, ApiError> {
+        match &self.own {
+            Some(caller) => caller.search(query).await,
+            None => cached_search(self.config, query).await,
+        }
+    }
+
+    async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
+        match &self.own {
+            Some(caller) => caller.categories().await,
+            None => cached_categories(self.config).await,
+        }
+    }
+
+    async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError> {
+        match &self.own {
+            Some(caller) => caller.category(slug).await,
+            None => cached_category(self.config, slug).await,
+        }
+    }
+
+    /// Every set of every game. Who asks makes no difference to it, so everybody shares it.
+    pub async fn sets(&self) -> Result<Arc<Vec<SetSummary>>, ApiError> {
+        const KEY: &str = "sets";
+        if let Some(sets) = self.config.sets_cache.get(KEY) {
+            return Ok(sets);
+        }
+        let sets = Arc::new(self.config.anonymous().sets().await?);
+        self.config.sets_cache.insert(KEY, sets.clone());
+        Ok(sets)
+    }
+
+    /// The items `terms` finds for a shelf of the home page, or none when there are too few of them, or
+    /// when they cannot be read.
+    async fn shelf(&self, terms: &Terms) -> Vec<SearchItem> {
+        match self.search(&terms.api_query("", games::SHELF)).await {
+            Ok(found) if found.items.len() >= games::WORTH_A_SHELF => found.items,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                tracing::warn!("a shelf's read failed: {error}");
+                Vec::new()
+            }
+        }
+    }
 }
 
 async fn cached_search(config: &Config, query: &str) -> Result<SearchResults, crate::api::ApiError> {
@@ -241,6 +303,8 @@ impl Default for Terms {
 }
 
 pub const RELEVANCE: &str = "relevance";
+/// The sort by when an item was added.
+pub const NEWEST: &str = "newest";
 /// The parameter Load more adds: how many more results than a page to show.
 pub const MORE: &str = "more";
 /// The parameter Load more sends with JavaScript: the API's cursor for the next page.
@@ -782,16 +846,58 @@ pub(crate) async fn suggest(
     Ok(Json(Suggestions { items }))
 }
 
-/// Featured categories the home page shows (`HOME_FEATURED_CATEGORY_LIMIT`).
+/// Featured categories the home page shows while it has no games (`HOME_FEATURED_CATEGORY_LIMIT`).
 const HOME_CATEGORIES: usize = 4;
-/// New arrivals the home page shows (`HOME_NEW_ARRIVALS_LIMIT`).
-const HOME_ARRIVALS: usize = 3;
 
-/// The home page's merchandising, in place of the results: the first categories by their order
-/// and the newest items.
+/// What there is to discover, in place of the results. Each part is empty when there is too little of
+/// it, and is then left out.
+#[derive(Default)]
 pub struct HomeShelf {
+    pub games: Vec<GameTile>,
+    /// The first categories by their order, when the games are not known.
     pub featured: Vec<NamedCategory>,
-    pub arrivals: Vec<crate::api::SearchItem>,
+    pub for_sale: Vec<SearchItem>,
+    /// The newest sets of every game.
+    pub releases: Vec<SetSummary>,
+    /// Items with an open offer.
+    pub wanted: Vec<SearchItem>,
+    /// Whose picture the introduction may show: what is for sale, else items of the newest set.
+    pub pictured: Vec<SearchItem>,
+}
+
+impl HomeShelf {
+    async fn read(reads: &PublicReads<'_>, categories: &[NamedCategory]) -> Self {
+        let wanted = Terms { activity: Activity::Offers, sort: NEWEST.to_owned(), ..Terms::default() };
+        let for_sale = games::for_sale(Vec::new());
+        let (sets, for_sale, wanted) = tokio::join!(reads.sets(), reads.shelf(&for_sale), reads.shelf(&wanted));
+        let sets = sets.unwrap_or_else(|error| {
+            tracing::warn!("the sets' read failed: {error}");
+            Arc::default()
+        });
+        let games = games::games(&sets);
+        let mut featured = if games.is_empty() { categories.to_vec() } else { Vec::new() };
+        featured.sort_by_key(|c| c.category.display_order);
+        featured.truncate(HOME_CATEGORIES);
+        let releases: Vec<SetSummary> =
+            games::released(&sets, &games::today(), games::NEWEST_SETS).into_iter().cloned().collect();
+        let pictured = match releases.first().filter(|_| for_sale.is_empty()) {
+            Some(set) => {
+                let filter =
+                    Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() };
+                reads.shelf(&Terms { filters: vec![filter], ..Terms::default() }).await
+            }
+            None => for_sale.clone(),
+        };
+        HomeShelf { games, featured, for_sale, releases, wanted, pictured }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.games.is_empty()
+            && self.featured.is_empty()
+            && self.for_sale.is_empty()
+            && self.releases.is_empty()
+            && self.wanted.is_empty()
+    }
 }
 
 /// `/categories/{slug}`, or `/search` for none, with `terms` but its category and page
@@ -809,7 +915,7 @@ pub struct SearchScreen {
     pub categories: Vec<NamedCategory>,
     /// `None` when the read failed.
     pub results: Option<SearchResults>,
-    /// On the home page with nothing asked (`isHomeLanding`), when there is something to show.
+    /// With nothing asked, when there is something to show.
     pub shelf: Option<HomeShelf>,
     pub home: bool,
     /// Add matching products to Buy Cart's sheet, open (without JavaScript); `None` draws it empty
@@ -894,7 +1000,7 @@ async fn show(
     }
     let terms = Terms::read(&raw);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let use_cache = cacheable_public_read(session.as_ref(), &headers);
+    let reads = PublicReads::new(&config, session.as_ref(), &headers);
     // Load more with JavaScript: only the next page, after the rows the page has. The form is on
     // a page whose category is already its slug's path, so nothing is resolved or moved.
     if let Some(script) = req.action()
@@ -916,13 +1022,12 @@ async fn show(
             if asked.is_empty() {
                 return None;
             }
-            let result = if use_cache { cached_category(&config, &asked).await } else { caller.category(&asked).await };
-            result.unwrap_or_else(|error| {
+            reads.category(&asked).await.unwrap_or_else(|error| {
                 tracing::warn!("the category's read failed: {error}");
                 None
             })
         },
-        async { if use_cache { cached_categories(&config).await } else { caller.categories().await } }
+        reads.categories()
     );
     let categories = category_names::named(all.unwrap_or_else(|error| {
         tracing::warn!("the categories' read failed: {error}");
@@ -981,26 +1086,13 @@ async fn show(
             return req.redirect_with_notice(&to, p.item_saved_lost());
         }
     };
-    let landing = home && !terms.focused(&category);
+    let landing = !terms.focused(&category);
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = terms.api_query(&category, limit);
-    let newest = Terms { sort: "newest".to_owned(), ..Terms::default() }.api_query("", HOME_ARRIVALS);
-    let (results, arrivals) = tokio::join!(
-        async { if use_cache { cached_search(&config, &query).await } else { caller.search(&query).await } },
-        async {
-            if !landing {
-                return Vec::new();
-            }
-            let result = if use_cache { cached_search(&config, &newest).await } else { caller.search(&newest).await };
-            match result {
-                Ok(newest) => newest.items,
-                Err(error) => {
-                    tracing::warn!("the new arrivals' read failed: {error}");
-                    Vec::new()
-                }
-            }
-        },
-    );
+    let (results, shelf) = tokio::join!(reads.search(&query), async {
+        if landing { Some(HomeShelf::read(&reads, &categories).await) } else { None }
+    });
+    let shelf = shelf.filter(|shelf| !shelf.is_empty());
     let results = match results {
         Ok(results) => Some(results),
         Err(error) => {
@@ -1026,13 +1118,6 @@ async fn show(
     let failed = results.is_none();
     // A category the path names that does not exist shows no results, as marketplace's does.
     let category = if slug.is_some() { category } else { String::new() };
-    let shelf = landing.then(|| {
-        let mut featured = categories.clone();
-        featured.sort_by_key(|c| c.category.display_order);
-        featured.truncate(HOME_CATEGORIES);
-        HomeShelf { featured, arrivals }
-    });
-    let shelf = shelf.filter(|s| !s.featured.is_empty() || !s.arrivals.is_empty());
     let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None, kept };
     let status = if failed { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     render(&req, viewer, &screen, failed, status)

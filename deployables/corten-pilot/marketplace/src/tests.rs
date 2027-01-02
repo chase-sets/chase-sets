@@ -4482,6 +4482,7 @@ impl Pilot {
             search_results_cache: Default::default(),
             search_categories_cache: Default::default(),
             search_category_cache: Default::default(),
+            sets_cache: Default::default(),
             // Longer than a loaded machine needs, so that only a test of the wait runs into it.
             printings_wait: std::time::Duration::from_secs(10),
         };
