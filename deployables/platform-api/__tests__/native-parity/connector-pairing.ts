@@ -226,6 +226,35 @@ export async function away(
   await rename(`${table}_away`, table);
 }
 
+/**
+ * The native host asks Channels before Auth replaces a code or a refresh token, and the TypeScript API after it. So
+ * where Channels refused or failed, the native host has used nothing up. Once that is seen, both have the same again.
+ */
+export async function spared({ compare, databases }: Bench, name: string, connection: number, door: Door) {
+  if (door !== "front") return;
+  const columns = ["revision", "code_hash", "access_hash", "access_expires_at", "refresh_hash", "expires_at"] as const;
+  const [typescript, native] = await Promise.all(
+    (["typescript", "native"] as const).map(async (side) => {
+      const sql = `SELECT ${columns.map((column) => `${column}::text`).join(", ")} FROM auth_connector_grants
+        WHERE connection_id = $1 ORDER BY created_at DESC LIMIT 1`;
+      const { rows } = await databases.on(side, "auth").query<Record<string, string | null>>(sql, [named(connection)]);
+      return rows[0]!;
+    }),
+  );
+  const [theirs, ours] = [Number(typescript!.revision), Number(native!.revision)];
+  compare.note(name, theirs === ours + 1 ? null : `left revision ${theirs} and ${ours} of the grant`);
+  const set = columns.map((column, n) => {
+    const type = column === "revision" ? "int" : column.endsWith("_at") ? "timestamptz" : "text";
+    return `${column} = $${n + 2}::${type}`;
+  });
+  await databases
+    .on("native", "auth")
+    .query(`UPDATE auth_connector_grants SET ${set.join(", ")} WHERE connection_id = $1`, [
+      named(connection),
+      ...columns.map((column) => typescript![column] ?? null),
+    ]);
+}
+
 /** SQL on what Auth keeps, on both sides. */
 export const inAuth = async ({ databases }: Bench, sql: string, ...values: unknown[]) => {
   for (const side of sides) await databases.on(side, "auth").query(sql, values);

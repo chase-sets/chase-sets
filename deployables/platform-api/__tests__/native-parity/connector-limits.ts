@@ -242,10 +242,11 @@ export async function unanswered(bench: Bench) {
     for (const drop of undo) await drop();
     await given(bench, held.byCode(client, await held.authorized(bench, client, door)), door);
 
-    // Auth has given the tokens by then, and nobody is told of them.
+    // In the TypeScript Auth has given the tokens by then, and nobody is told of them.
     await away(context, "channel_connector_pairings", () =>
       fails("a refresh without Channels", held.byRefresh(client, refresh)),
     );
+    await held.spared(bench, "a refresh without Channels", connection, door);
     await refuses(bench, "that refresh again", 400, "invalid-credential", held.byRefresh(client, refresh), door);
     await refuses(bench, "the access before it", 400, "invalid-credential", held.revoking(access), door);
     await shows(bench, connection, "paired", door);
@@ -460,10 +461,7 @@ export async function troubled(bench: Bench) {
     await allows(false);
     try {
       hosts.cut();
-      // New tokens are stored in Auth before Channels is asked, in both. So without Channels' database a refresh is no
-      // success either, and the access it replaced is over.
-      const chosen = name === "auth" ? asks : asks.filter(([what]) => what !== "a refresh");
-      await all(`while the database of ${name} takes no connection`, chosen);
+      await all(`while the database of ${name} takes no connection`);
     } finally {
       await allows(true);
     }
@@ -505,7 +503,14 @@ export async function troubled(bench: Bench) {
     gone.closeAllConnections();
     gone.close();
   }
+  await blocked.blocking(
+    bench,
+    holding(connection),
+    () => all("while its connection is locked", [["a refresh", held.byRefresh(client, refresh)]]),
+    context,
+  );
   await shows(bench, connection, "paired");
+  // None of the refreshes that failed has used up the token, or ended the access.
   await compare.same("a claim after all that", 200, claims(access, connection));
   await given(bench, held.byRefresh(client, refresh));
 }

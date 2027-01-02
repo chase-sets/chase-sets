@@ -245,9 +245,16 @@ What the extension relies on, and so what a change here must keep:
    still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
    a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
 2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
-   So an exchange is never handed on. One lock or statement is waited for up to 20 seconds, which does not bound the
-   request: several waits can add up to more, and a shortage of connections or memory after Auth has committed costs
-   the seller the pairing.
+   So an exchange is never handed on, and it is made in this order:
+   1. Look the code or the refresh token up in Auth. Change nothing.
+   2. In one transaction of Channels, lock the connection, check that the pairing lets this grant in, and release the
+      work that waited for it.
+   3. In one transaction of Auth, check the code or the refresh token again under its lock and replace it with the new
+      tokens. If more than 20 seconds have gone by, stop before this.
+
+   Whatever fails before the third step is committed leaves the old token good, and the answer is 503
+   `{"error":"unavailable"}`. So an extension that asks again after a 503 keeps its pairing. Once the third step is
+   committed the old token is used up, and who gets no answer then has to pair again.
 3. New tokens are exactly `access_token`, `refresh_token`, `token_type`, `expires_in`, `scope` and
    `connection_id`, with the three scopes in their order.
 4. The browser is sent back to the extension's own address with `code` and `state`, or with
@@ -379,8 +386,8 @@ A pairing goes through both runtimes as it likes, since neither keeps anything o
 2. Whoever changes a pairing locks the stream of the connection, the connection and its last pairing, in this order,
    and asks Auth after that. Auth commits first. What fails afterwards leaves a pairing whose grant has ended, or a
    grant that no pairing names. The next look closes the first, and the next code ends the second.
-3. An exchange commits in Auth before the pairing is looked at. One that fails after that has cost the extension its
-   access, and never leaves two that are good.
+3. An exchange looks at the pairing before Auth gives the new tokens, and never leaves two that are good. It holds
+   nothing of Channels while it waits for Auth. A pairing that ends in between ends its grant, so Auth then refuses.
 4. The `GET` of a pairing closes one that is over. Each revision of a pairing is an event of
    `channels.connector-pairing-{pairingId}`.
 5. Each request is one row of `channel_connector_audit`, with the connection and the pairing it turned out to be
@@ -394,6 +401,8 @@ Where it differs from the TypeScript:
    answer, which is `private, no-cache`, and no row in the audit.
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
+   And the TypeScript replaces the tokens in Auth before it asks Channels. So where the pairing is over already, it has
+   used up the code or the refresh token when it refuses, and this has not. Both answer 400 `invalid-credential`.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
 5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
