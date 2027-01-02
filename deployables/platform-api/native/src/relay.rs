@@ -7,6 +7,7 @@
 use crate::{
     errors,
     native::{HandedOver, Matched, Native, SLOW},
+    pages,
     observe::Handovers,
     ownership::{Left, Ownership, Why},
 };
@@ -399,7 +400,13 @@ where
         {
             *request.uri_mut() = asked;
         }
-        request.extensions_mut().insert(Matched { native, owned });
+        let page = pages::taken(owned.rule.path, request.headers_mut());
+        let matched = Matched {
+            native,
+            owned,
+            page,
+        };
+        request.extensions_mut().insert(matched);
         let answering = self.inner.call(request);
         Box::pin(async move {
             let mut response = answering.await?;

@@ -67,14 +67,12 @@ pub const fn optional(method: Method, path: &'static str) -> Rule {
     }
 }
 
-/// Which pages of others may ask, and what their browsers are told, is the TypeScript API's to say.
-/// Agents do not send these headers.
-pub const fn from_a_page(method: Method, path: &'static str, header: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::Header(header)),
-    }
+/// What a browser asks before it sends a page's request. pages.rs has the answer, so none of the mount's
+/// handlers sees it.
+pub const fn asked_before(path: &'static str) -> Rule {
+    let mut rule = optional(Method::OPTIONS, path);
+    rule.access = Access::Open;
+    rule
 }
 
 pub static CONTEXT: Context = Context {
@@ -85,19 +83,16 @@ pub static CONTEXT: Context = Context {
             optional(Method::GET, TOOLS),
             optional(Method::GET, RESOURCES),
             optional(Method::POST, TALK),
+            asked_before(SERVICES),
+            asked_before(TOOLS),
+            asked_before(RESOURCES),
+            asked_before(TALK),
         ],
-        relayed: &[
-            from_a_page(Method::GET, SERVICES, "origin"),
-            from_a_page(Method::GET, TOOLS, "origin"),
-            from_a_page(Method::GET, RESOURCES, "origin"),
-            from_a_page(Method::POST, TALK, "origin"),
-            from_a_page(Method::POST, TALK, "sec-fetch-site"),
-            Relayed {
-                method: Method::POST,
-                path: TALK,
-                asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
-            },
-        ],
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: TALK,
+            asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
+        }],
         projections: &[],
     },
     reads: &[],
