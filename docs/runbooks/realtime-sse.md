@@ -87,6 +87,8 @@ deploys.
   `/api/realtime` back, take `realtime` out of the contexts in
   `scripts/render-platform-helm-values.mjs`, render and release. Open pages
   connect again and go on from the event they had last.
+- `pnpm run smoke:platform` opens the public stream and waits up to 20 seconds
+  for its first event, which finds a server or a proxy that holds it back.
 - During frequent deployments, watch `process_draining`,
   `too_many_realtime_streams`, and reconnect rates. A brief 429 window can occur
   after forced process exit while stream limiter TTLs expire; clients should retry
