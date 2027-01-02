@@ -9,6 +9,7 @@
 //! |---|---|
 //! | `GET /account/same-earnings` | totals, the choices, and a page of listings with each channel's price |
 use corten::{
+    FieldName,
     http::{HeaderMap, StatusCode},
     i18n::Currency,
     prelude::*,
@@ -76,7 +77,7 @@ fn bps(text: &str) -> Option<i64> {
 
 /// A number the seller may correct: its field, the figure used while it is empty and what was typed.
 pub struct Figure {
-    pub name: &'static str,
+    pub name: FieldName<String>,
     pub label: &'static str,
     pub published: Option<i64>,
     pub percent: bool,
@@ -106,12 +107,12 @@ struct Reader {
 }
 
 impl Reader {
-    fn percent(&mut self, name: &'static str, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
+    fn percent(&mut self, name: FieldName<String>, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
         let value = typed(text).map(bps);
         self.keep(name, label, published, text, true, value)
     }
 
-    fn amount(&mut self, name: &'static str, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
+    fn amount(&mut self, name: FieldName<String>, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
         let value = typed(text).map(|text| {
             let cents = self.p.parse_money(text, Currency::new("USD"))?;
             i64::try_from(cents.0).ok().filter(|cents| (0..=100_000_000).contains(cents))
@@ -121,7 +122,7 @@ impl Reader {
 
     fn keep(
         &mut self,
-        name: &'static str,
+        name: FieldName<String>,
         label: &'static str,
         published: Option<i64>,
         text: &Option<String>,
@@ -159,7 +160,8 @@ fn screen(p: Pilot, place: Place, setup: EarningsSetup) -> EarningsScreen {
     rules.lowest_price_minor = reader.amount(f.lowest, p.same_earnings_lowest(), None, &place.lowest).filter(|cents| *cents > 0);
     let rest = reader.amount(f.rest, p.same_earnings_rest(), Some(rules.rest_of_order_minor), &place.rest);
     rules.rest_of_order_minor = rest.unwrap_or_default();
-    let tax = reader.percent(f.tax, p.same_earnings_tax(), Some(rules.fees.tcgplayer.buyer_tax_bps), &place.tax).unwrap_or_default();
+    let tax =
+        reader.percent(f.tax, p.same_earnings_tax(), Some(rules.fees.tcgplayer.buyer_tax_bps), &place.tax).unwrap_or_default();
     let general = std::mem::take(&mut reader.figures);
 
     let fees = &mut rules.fees.tcgplayer;
@@ -204,11 +206,21 @@ fn screen(p: Pilot, place: Place, setup: EarningsSetup) -> EarningsScreen {
     postage(&mut reader, fees, names, [&place.ebay_letter, &place.ebay_parcel, &place.ebay_free]);
 
     let offset = place.offset.as_deref().and_then(|at| at.parse::<u64>().ok()).unwrap_or(0) / PAGE * PAGE;
-    EarningsScreen { place, request, general, tcgplayer, ebay: reader.figures, ebay_unread, preview: None, offset, refused: false }
+    EarningsScreen {
+        place,
+        request,
+        general,
+        tcgplayer,
+        ebay: reader.figures,
+        ebay_unread,
+        preview: None,
+        offset,
+        refused: false,
+    }
 }
 
 /// What the buyer pays for postage on a channel. Free from $0 is never free.
-fn postage(reader: &mut Reader, fees: &mut ChannelFees, names: [&'static str; 3], texts: [&Option<String>; 3]) {
+fn postage(reader: &mut Reader, fees: &mut ChannelFees, names: [FieldName<String>; 3], texts: [&Option<String>; 3]) {
     let p = reader.p;
     let paid = &mut fees.buyer_postage;
     let letter = reader.amount(names[0], p.same_earnings_letter(), Some(paid.letter_minor), texts[0]);
@@ -227,7 +239,7 @@ impl EarningsScreen {
 
     /// An eBay Store's fees that the seller has not typed yet.
     pub fn missing(&self) -> bool {
-        let needed = |figure: &&Figure| figure.name != Place::FIELDS.ebay_free;
+        let needed = |figure: &&Figure| Place::FIELDS.ebay_free != figure.name;
         self.ebay_unread && self.ebay.iter().filter(needed).any(|figure| figure.published.is_none() && figure.typed.is_empty())
     }
 
@@ -263,11 +275,7 @@ pub(crate) async fn page(
             <SameEarningsPage p={p} screen={&screen} />
         </Layout>
     };
-    if screen.wrong() || screen.refused {
-        req.page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page)
-    } else {
-        req.page(page)
-    }
+    if screen.wrong() || screen.refused { req.page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page) } else { req.page(page) }
 }
 
 fn refused(error: &ApiError) -> bool {

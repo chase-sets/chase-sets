@@ -279,11 +279,11 @@ pub mod url {
         PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, ReturnLabel, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
+    pub use same_earnings::SameEarnings;
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
     pub use sell_list::{SellList, SellListEvidence};
-    pub use same_earnings::SameEarnings;
     pub use seller_listings::{SellerListing, SellerListingPhotos, SellerListings, SellerListingsLive};
     pub use sessions::{SessionPage, SessionRevoke, SessionSwitch, Sessions};
     pub use sets::{Set, SetEdition};

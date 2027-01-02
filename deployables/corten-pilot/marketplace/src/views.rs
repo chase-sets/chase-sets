@@ -94,6 +94,7 @@ mod repricing_page;
 mod return_label_page;
 mod review_card;
 mod reviews_page;
+mod same_earnings_page;
 mod save_dialog;
 mod search_page;
 mod security_page;
@@ -117,7 +118,6 @@ mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
-mod same_earnings_page;
 mod withdraw_page;
 
 pub use account_frame::{AccountHeader, to_account};
@@ -193,6 +193,7 @@ pub use repricing_page::{
 pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
+pub use same_earnings_page::SameEarningsPage;
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
 pub use security_page::SecurityPage;
@@ -216,7 +217,6 @@ pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
-pub use same_earnings_page::SameEarningsPage;
 pub use withdraw_page::WithdrawPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.

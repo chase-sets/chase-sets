@@ -2,6 +2,7 @@
 //! each channel, the seller's choices and fees as one GET form, and the listings with the price,
 //! the fees, what the seller keeps and what a buyer pays on each channel.
 use corten::{
+    FieldName,
     i18n::{Currency, Decimal},
     prelude::*,
 };
@@ -121,10 +122,22 @@ fn LimitCounts<'a>(p: Pilot, counts: &'a std::collections::BTreeMap<String, u64>
 fn Amounts(p: Pilot, price: i64, fees: i64, keeps: i64, alone: i64) -> impl Render {
     html! {
         <dl class={Figures}>
-            <div><dt>{p.same_earnings_price()}</dt><dd class={Strong}>{dollars(p, price)}</dd></div>
-            <div><dt>{p.same_earnings_fees()}</dt><dd>{dollars(p, fees)}</dd></div>
-            <div><dt>{p.same_earnings_keep()}</dt><dd class={Strong}>{dollars(p, keeps)}</dd></div>
-            <div><dt>{p.same_earnings_alone()}</dt><dd>{dollars(p, alone)}</dd></div>
+            <div>
+                <dt>{p.same_earnings_price()}</dt>
+                <dd class={Strong}>{dollars(p, price)}</dd>
+            </div>
+            <div>
+                <dt>{p.same_earnings_fees()}</dt>
+                <dd>{dollars(p, fees)}</dd>
+            </div>
+            <div>
+                <dt>{p.same_earnings_keep()}</dt>
+                <dd class={Strong}>{dollars(p, keeps)}</dd>
+            </div>
+            <div>
+                <dt>{p.same_earnings_alone()}</dt>
+                <dd>{dollars(p, alone)}</dd>
+            </div>
         </dl>
     }
 }
@@ -194,7 +207,7 @@ fn Choices<'a>(p: Pilot, screen: &'a EarningsScreen) -> impl Render {
 
 /// Which channel's price stays.
 #[component(css = SameEarningsPage)]
-fn Reference<'a>(name: &'static str, label: &'a str, chosen: &'a str, p: Pilot) -> impl Render {
+fn Reference<'a>(name: FieldName<String>, label: &'a str, chosen: &'a str, p: Pilot) -> impl Render {
     html! {
         <label class={Field}>
             <span>{label}</span>

@@ -5384,9 +5384,7 @@ fn same_earnings_api(session: &str, uri: &Uri, body: &str) -> Option<Response> {
     let sent: Value = serde_json::from_str(body).unwrap();
     let offset = sent["offset"].as_u64().unwrap();
     let none = session == "earnings_none";
-    let earnings = |price: i64, alone: i64, limit: Value| {
-        json!({"priceMinor": price, "feesMinor": 12, "keepsMinor": price - 12, "aloneMinor": alone, "limit": limit})
-    };
+    let earnings = |price: i64, alone: i64, limit: Value| json!({"priceMinor": price, "feesMinor": 12, "keepsMinor": price - 12, "aloneMinor": alone, "limit": limit});
     let total = |price: i64, stopped: u64| {
         json!({
             "priceMinor": price, "feesMinor": 100, "keepsMinor": price - 100, "aloneMinor": price + 50,
@@ -47814,7 +47812,10 @@ async fn a_sellers_own_fees_replace_the_published_ones_on_every_page() {
     let asked = asked_earnings(&pilot);
     let rules = &asked["rules"];
     assert_eq!(asked["reference"], json!({"raw": "ebay", "graded": "ebay"}));
-    assert_eq!((&rules["mostBelowBps"], &rules["lowestPriceMinor"], &rules["restOfOrderMinor"]), (&json!(1000), &json!(25), &json!(1250)));
+    assert_eq!(
+        (&rules["mostBelowBps"], &rules["lowestPriceMinor"], &rules["restOfOrderMinor"]),
+        (&json!(1000), &json!(25), &json!(1250))
+    );
     assert_eq!(rules["fees"]["tcgplayer"]["itemFees"], json!([{"bps": 950, "capMinor": 7500}, {"bps": 250, "capMinor": 7500}]));
     assert_eq!(rules["fees"]["tcgplayer"]["buyerPostage"]["freeFromMinor"], Value::Null, "0 is never free");
     assert_eq!(rules["fees"]["ebay"]["orderFeeMinor"], 35);
