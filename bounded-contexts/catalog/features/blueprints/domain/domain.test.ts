@@ -3,6 +3,7 @@ import {
   decideBlueprint,
   evolveBlueprint,
   extendsBlueprint,
+  sameImportLine,
   initialBlueprintState,
   type BlueprintEvent,
 } from "./domain";
@@ -72,6 +73,23 @@ describe("Blueprint aggregate", () => {
       ),
     };
     expect(extendsBlueprint(before, after)).toBe(true);
+    const withField = { ...before, fieldRules: [{ fieldId: fieldA, required: true }] };
+    expect(sameImportLine(withField, { ...after, fieldRules: [{ fieldId: fieldA, required: false }] })).toBe(true);
+    expect(sameImportLine({ ...before, status: "deprecated" }, after)).toBe(true);
+    expect(
+      sameImportLine(
+        {
+          ...before,
+          dimensionRules: before.dimensionRules.map((rule) => ({
+            ...rule,
+            allowedOptionIds: [...rule.allowedOptionIds, "another_company" as OptionId],
+          })),
+        },
+        after,
+      ),
+    ).toBe(true);
+    expect(sameImportLine(withField, after)).toBe(false);
+    expect(sameImportLine(before, { ...after, canonicalDimensionOrder: [dimB, dimA] })).toBe(false);
     expect(extendsBlueprint(after, before)).toBe(false);
     expect(extendsBlueprint(before, { ...before, id: after.id })).toBe(false);
     for (const status of ["draft", "deprecated", "archived"] as const) {

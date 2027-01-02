@@ -466,6 +466,18 @@ function onlyAddsAllowedOptions(
   );
 }
 
+/** Imports need the same product line and the same facts to write, not synchronized publication or options. */
+export function sameImportLine(a: BlueprintState, b: BlueprintState): boolean {
+  return (
+    JSON.stringify(a.componentIds) === JSON.stringify(b.componentIds) &&
+    JSON.stringify(a.fieldRules.map((r) => r.fieldId).sort()) ===
+      JSON.stringify(b.fieldRules.map((r) => r.fieldId).sort()) &&
+    JSON.stringify(a.dimensionRules.map((r) => r.dimensionId)) ===
+      JSON.stringify(b.dimensionRules.map((r) => r.dimensionId)) &&
+    JSON.stringify(a.canonicalDimensionOrder) === JSON.stringify(b.canonicalDimensionOrder)
+  );
+}
+
 /** A move may add products, never change a product or remove one. Both snapshots come from their streams. */
 export function extendsBlueprint(current: BlueprintState, next: BlueprintState): boolean {
   return (

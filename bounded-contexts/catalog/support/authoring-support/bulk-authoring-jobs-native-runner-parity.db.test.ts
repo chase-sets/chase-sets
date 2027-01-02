@@ -1390,12 +1390,16 @@ it.skipIf(!config)(
           await move("blueprints", id, "draft");
         }
         await item("itm_promo", { status: "active", blueprint: "bp_loose" });
+        await item("itm_published_late", { status: "draft", blueprint: "bp_loose" });
         await project();
-        const promo = chosen(["itm_promo"]);
+        await onItem("itm_published_late", "published", { blueprintId: "bp_loose" });
+        const promo = chosen(["itm_promo", "itm_published_late"]);
         const forward = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, promo);
         await copy();
         await both("d-promo", false);
-        expect(await outcomes(native, forward)).toBe("itm_promo succeeded");
+        expect(await outcomes(native, forward)).toBe(
+          "itm_promo succeeded; itm_published_late failed A published item can only move to an active blueprint that adds options without changing or removing any existing choices.",
+        );
         await project();
         const back = await edit({ action: "assignBlueprint", blueprintId: "bp_loose" }, promo);
         await copy();

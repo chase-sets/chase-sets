@@ -580,6 +580,54 @@ fn an_address_that_was_worked_out_gives_way_to_a_later_one() {
     }
 }
 
+pub(super) fn move_card(world: &mut World, compatible: bool) {
+    let (stream, current) = item(world);
+    for id in [current.blueprint().unwrap(), "bp_moved"] {
+        let bp = format!("catalog.blueprint-{id}");
+        world.add(&bp, "catalog.blueprint.created", json!({"blueprintId":id}));
+        world.add(
+            &bp,
+            "catalog.blueprint.dimensions-set",
+            json!({"dimensionRules":[{"dimensionId":"form","allowedOptionIds":[id]}]}),
+        );
+    }
+    if !compatible {
+        world.add(
+            "catalog.blueprint-bp_moved",
+            "catalog.blueprint.fields-set",
+            json!({"fieldRules":[{"fieldId":"other"}]}),
+        );
+    }
+    world.add(
+        &stream,
+        "catalog.catalog-item.blueprint-assigned",
+        json!({"blueprintId":"bp_moved"}),
+    );
+}
+
+#[test]
+fn a_picture_backfill_follows_only_a_move_in_the_same_product_line() {
+    for compatible in [false, true] {
+        let mut world = pokemon(Value::Null);
+        assert_eq!(run(&mut world).status, "promoted");
+        move_card(&mut world, compatible);
+        let mut changed = world.streams[RECORD][0].payload.clone();
+        changed["normalized"]["imageBaseUrl"] = BASE.into();
+        changed["sourceRecordHash"] = "h2".into();
+        world.add(RECORD, "catalog.source-observation.changed", changed);
+        let result = run_with(&mut world, "job_2", &Ok(Some(picture("a"))), 9);
+        assert_eq!(
+            matches!(result, Ok(Step::End(ref told)) if told.status == "promoted"),
+            compatible,
+            "{result:?}"
+        );
+        assert_eq!(
+            item(&world).1.told["productAssetSets"] == json!([picture("a")]),
+            compatible
+        );
+    }
+}
+
 #[test]
 fn an_applied_pokemon_card_gets_the_picture_its_record_names_later() {
     let mut world = pokemon(Value::Null);
