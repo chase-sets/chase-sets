@@ -158,4 +158,25 @@ describe("Discovery suggestion packaged parity scope", () => {
   it.each(["", undefined, "not JSON", "[]", "[null]"])("builds when the change set is unavailable: %s", (files) => {
     expect(shouldRunDiscoverySuggestionImage(files)).toBe(true);
   });
+
+  it("runs for the root's Cargo files only when its own crates are built from something that moved", () => {
+    const lock = (serde, regex) =>
+      `[[package]]\nname = "chase-sets-discovery-suggestions"\nversion = "0.1.0"\ndependencies = ["chase-sets-managed-postgres"]\n
+[[package]]\nname = "chase-sets-managed-postgres"\nversion = "0.1.0"\ndependencies = ["serde"]\n
+[[package]]\nname = "other"\nversion = "0.1.0"\ndependencies = ["regex"]\n
+[[package]]\nname = "regex"\nversion = "${regex}"\n
+[[package]]\nname = "serde"\nversion = "${serde}"\n`;
+    const runs = (file, before, after) => {
+      const texts = { before: () => before, after: () => after };
+      const runsHere = shouldRunDiscoverySuggestionParity(JSON.stringify([file]), texts);
+      expect(classifyChanges({ changedFiles: [file], texts }).dbTestsRequired).toBe(runsHere);
+      return runsHere;
+    };
+    expect(runs("Cargo.lock", lock("1.0.0", "1.0.0"), lock("1.0.0", "1.0.1"))).toBe(false);
+    expect(runs("Cargo.lock", lock("1.0.0", "1.0.0"), lock("1.0.1", "1.0.0"))).toBe(true);
+    expect(runs("Cargo.lock", undefined, lock("1.0.0", "1.0.0"))).toBe(true);
+    const manifest = (members) => `[workspace]\nresolver = "3"\nmembers = ${JSON.stringify(members)}\n`;
+    expect(runs("Cargo.toml", manifest(["a"]), manifest(["a", "b"]))).toBe(false);
+    expect(runs("Cargo.toml", manifest(["a"]), manifest(["a"]).replace("3", "2"))).toBe(true);
+  });
 });

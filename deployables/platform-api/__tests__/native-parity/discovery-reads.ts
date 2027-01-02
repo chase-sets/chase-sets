@@ -407,6 +407,7 @@ export async function callers(bench: Bench) {
     ["GET", "/items/cards/sets", 400],
     ["GET", alike(pikachu), 200],
     ["GET", alike("nothing"), 404],
+    ["GET", "/sets", 200],
     ["GET", "/sets/scarlet-violet", 200],
   ]);
   await everyCaller(bench, "accounts.view", [

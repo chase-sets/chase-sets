@@ -77,7 +77,10 @@ it.skipIf(!target)(
 
       const app = new Hono().route(
         "/api/marketplace/sets",
-        discoveryBrowseRoutes({ getSetBySlug: (slug) => getDiscoveryBrowseSetPageBySlug(db, slug) }),
+        discoveryBrowseRoutes({
+          getSetBySlug: (slug) => getDiscoveryBrowseSetPageBySlug(db, slug),
+          listSets: async () => [],
+        }),
       );
       const visibleItemIds = [
         "card_match",

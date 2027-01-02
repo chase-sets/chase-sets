@@ -159,8 +159,9 @@ classification.
 ## Delivery-board Status is derived, never hand-written
 
 The board's **Status** field is a projection of facts that already live on the
-issue. Project Status Sync (`scripts/project-status-sync.mjs`) is manual only and
-is not required to start or finish work. It overwrites a hand-set Status. In
+issue. An operator with authorized project access can run
+`scripts/project-status-sync.mjs` locally; there is no Actions workflow. It is
+not required to start or finish work. It overwrites a hand-set Status. In
 particular, a native **Epic** projects to `Epic` and a non-Epic carrying
 `status:tracking-only` projects to `Tracking`.
 

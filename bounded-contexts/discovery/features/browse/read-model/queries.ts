@@ -7,6 +7,7 @@ import {
 } from "../../../support/item-support/reference-records";
 import { EMPTY_QUERY_VOCABULARY } from "../../search/domain/query-vocabulary-policy";
 import { searchDiscoveryItems, type DiscoverySearchItemRow } from "../../search/read-model/queries";
+import { releaseDateFromAttributes } from "./set-directory";
 import { readSetEditions, type DiscoverySetEdition } from "./set-editions";
 import { readSetSections, type DiscoverySetRelease, type DiscoverySetSection } from "./set-sections";
 
@@ -167,13 +168,4 @@ function referenceCardCountFromAttributes(attributes: unknown): number | null {
 
 function gameNameForReference(reference: ReferenceRecordRef): string | null {
   return findAncestorReferenceByTypeKey(reference, PRODUCT_LINE_TYPE_KEY)?.name ?? null;
-}
-
-function releaseDateFromAttributes(attributes: unknown): string | null {
-  if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) {
-    return null;
-  }
-
-  const value = (attributes as Record<string, unknown>)["release-date"];
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
