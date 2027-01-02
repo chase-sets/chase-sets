@@ -341,7 +341,9 @@ export async function ways(bench: Bench) {
   await inForce(bench, leases, { leaseMs: 300_000 });
   await forgotten();
   for (const door of doors) {
-    const { connection, listings } = await ready(bench);
+    // The last of them has waited longest.
+    const waited = [1, 2, 3].map((days) => ({ own: { enqueued_at: ago(days * day) } }));
+    const { connection, listings } = await ready(bench, waited);
     const run = await composes(bench, "a run by policy", connection, { door, leaseMs: 300_000 });
     is(bench, "a run by policy", became(run, listings), [
       [1, "composed"],
