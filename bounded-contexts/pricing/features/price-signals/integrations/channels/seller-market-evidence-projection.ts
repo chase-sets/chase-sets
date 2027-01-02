@@ -83,8 +83,8 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
         const inserted = await db.query(
           `INSERT INTO pricing_seller_market_captures (request_id,provider_product_id,seller_account_id,connection_id,
              subject,catalog_item_id,currency_code,captured_at,sales_status,sales_coverage,listings_status,listings_coverage,
-             recorded_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+             recorded_at,listings_printing,listings_language)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
            ON CONFLICT (request_id,provider_product_id) DO NOTHING RETURNING request_id`,
           [
             ...key,
@@ -99,6 +99,8 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
             product.listings.status,
             product.listings.coverage,
             event.timing.recordedAt,
+            product.listings.printing ?? null,
+            product.listings.language ?? null,
           ],
         );
         // A replayed event leaves the first projection as it was.

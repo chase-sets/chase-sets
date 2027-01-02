@@ -45,14 +45,17 @@ import {
 describeDb("seller market evidence admission", () => {
   /** The card Inventory matched each of the seller's SKUs to, or null for one they ignored. */
   const matches = new Map<number, string | null>();
+  const names = new Map<number, Readonly<{ printing: string | null; language: string | null }>>();
   const readProducts = vi.fn<ChannelSkuReadPort["products"]>();
   beforeEach(() => {
     matches.clear();
+    names.clear();
     readProducts.mockReset().mockImplementation(async ({ accountId, skuIds }) =>
       skuIds.flatMap((skuId) => {
         const catalogItemId = accountId === target.accountId ? matches.get(Number(skuId)) : undefined;
         if (catalogItemId === undefined) return [];
-        return [{ skuId, product: catalogItemId === null ? null : { catalogItemId, selectedOptions: [] } }];
+        const product = catalogItemId === null ? null : { catalogItemId, selectedOptions: [] };
+        return [{ skuId, product, ...names.get(Number(skuId)) }];
       }),
     );
   });
@@ -632,6 +635,9 @@ describeDb("seller market evidence admission", () => {
     const header = response.headers.get("X-Channel-Market-Evidence");
     return {
       work: header ? parseSellerMarketEvidenceWork(JSON.parse(header)) : null,
+      ...(response.headers.has("X-Channel-Market-Evidence-Listings") && {
+        only: JSON.parse(response.headers.get("X-Channel-Market-Evidence-Listings")!),
+      }),
       access: response.headers.get("X-Channel-Market-Evidence-Access"),
     };
   }
@@ -1174,6 +1180,59 @@ describeDb("seller market evidence admission", () => {
       await h.services.connectorFeed.readMarketCoverage("another-seller", target.connectionId, new Date()),
     ).toBeNull();
     expect(readProducts).not.toHaveBeenCalled();
+  });
+
+  it("asks for the asks of the seller's own printing and language, and says so with the answer", async () => {
+    const english = (printing: string) => ({ printing, language: "English" });
+    for (const [card, productId, skus] of [
+      [
+        "cat_foil",
+        101,
+        [
+          [1011, english("Holofoil")],
+          [1012, english("Holofoil")],
+        ],
+      ],
+      [
+        "cat_mixed",
+        202,
+        [
+          [2021, english("Normal")],
+          [2022, english("Holofoil")],
+        ],
+      ],
+      ["cat_unnamed", 303, [[3031, { printing: null, language: null }]]],
+    ] as const) {
+      await stock(card, productId, []);
+      for (const [skuId, name] of skus) {
+        matches.set(skuId, card);
+        names.set(skuId, name);
+      }
+    }
+    await exported(1, [
+      [1011, 1, 900],
+      [1012, 1, 900],
+      [2021, 1, 400],
+      [2022, 1, 400],
+      [3031, 1, 100],
+    ]);
+    const seen: unknown[] = [];
+    for (let turn = 0; turn < 3; turn++) {
+      const { work, only } = await claim("granted");
+      const { request } = work!;
+      expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+      const [event] = await facts(request);
+      const [{ listings }] = (event!.payload as ChannelSellerMarketEvidenceAdmittedPayload).products as [
+        ChannelSellerMarketEvidenceAdmittedPayload["products"][number],
+      ];
+      seen.push([productIds(request), only, { printing: listings.printing, language: listings.language }]);
+      later(60_000);
+    }
+    expect(seen).toEqual([
+      [[101], { 101: english("Holofoil") }, english("Holofoil")],
+      [[202], { 202: { language: "English" } }, { printing: undefined, language: "English" }],
+      [[303], undefined, { printing: undefined, language: undefined }],
+    ]);
   });
 
   it("still reads the cards Channels knows a SKU for while Inventory can't answer", async () => {

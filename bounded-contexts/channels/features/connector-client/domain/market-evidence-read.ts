@@ -10,6 +10,7 @@ import {
   type TcgplayerMarketObservationBatch,
 } from "@chase-sets/tcgplayer-market-observations";
 import {
+  isMarketLabel,
   sellerMarketEvidenceClockToleranceMs,
   sellerMarketEvidenceCoverageReconciles,
   type SellerMarketEvidenceWork,
@@ -57,7 +58,6 @@ const listingsUrl = (productId: number) => `https://mp-search-api.tcgplayer.com/
 /** Requests live 15 minutes on the server. Stop reading with a minute to spare for the answer. */
 const readWindowMs = 14 * 60_000;
 const bodyCapBytes = 1_048_576;
-const LABEL = /^[A-Za-z0-9 ()'&,./+-]{1,64}$/;
 const maxSaleQuantity = 100_000;
 const maxMoneyCents = 999_999_999;
 
@@ -244,6 +244,7 @@ export async function readSellerMarketEvidence(
   }
 
   async function readListings(productId: number, sellerKey: string): Promise<SecondaryProduct["listings"]> {
+    const only = work.listingsOnly?.[String(productId)];
     const size = posture!.listingsPageSize;
     const ceiling = moneyCents(posture!.listingsDeliveredCeiling)!;
     const observed: ObservedListing[] = [];
@@ -270,6 +271,8 @@ export async function readSellerMarketEvidence(
               channelId: 0,
               // A listing with its own photo is often another card under this one's name.
               listingType: ["standard"],
+              ...(only?.printing ? { printing: [only.printing] } : {}),
+              ...(only?.language ? { language: [only.language] } : {}),
               ...(posture!.listingsVerifiedOnly ? { "verified-seller": true } : {}),
             },
             range: { quantity: { gte: 1 } },
@@ -447,7 +450,7 @@ function listingsPage(value: unknown) {
 }
 
 function label(value: unknown): string | null {
-  return typeof value === "string" && LABEL.test(value) ? value : null;
+  return isMarketLabel(value) ? value : null;
 }
 
 /** A price as the contract's money text, or null when it is not a whole number of cents in range. */

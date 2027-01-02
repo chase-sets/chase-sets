@@ -13,6 +13,8 @@ import { ConnectorPairingError } from "./contracts";
 import {
   sellerMarketEvidenceClockToleranceMs,
   sellerMarketEvidenceCoverageReconciles,
+  type MarketListingsOnly,
+  type MarketListingsOnlyByProduct,
 } from "./seller-market-evidence-work";
 import {
   marketFullReadAfterMs,
@@ -58,6 +60,7 @@ export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;
   providerProductId: number;
   skuIds: readonly number[];
+  listingsOnly?: MarketListingsOnly;
 }>;
 export type SellerMarketEvidenceRequestInput = Readonly<{
   products: readonly SellerMarketEvidenceProduct[];
@@ -295,6 +298,7 @@ export function sellerMarketEvidencePayload(
   request: TcgplayerMarketObservationRequest,
   catalogItems: Readonly<Record<string, string>>,
   batch: ParsedSellerMarketEvidenceBatch,
+  listingsOnly: MarketListingsOnlyByProduct = {},
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId: request.requestId,
@@ -326,6 +330,7 @@ export function sellerMarketEvidencePayload(
         listings: {
           status: product.listings.status,
           coverage: product.listings.coverage,
+          ...listingsOnly[String(product.productId)],
           rows: product.listings.rows.map((listing) => ({
             sellerOrdinal: listing.sellerOrdinal,
             condition: listing.condition,

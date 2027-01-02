@@ -236,6 +236,19 @@ describeDb("seller-private market evidence", () => {
     ).toBeNull();
   });
 
+  it("keeps which printing and language a read's asks were asked for", async () => {
+    const supply = async () =>
+      (await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" })).supply;
+    const open = admitted("acc_seller_a", "req_open", "2026-10-07T10:00:00.000Z", [], ["5.00"]);
+    await project(open);
+    expect(await supply()).toMatchObject({ variant: null, language: null });
+    const narrow = admitted("acc_seller_a", "req_narrow", "2026-10-07T11:00:00.000Z", [], ["5.00"]);
+    const [product] = narrow.products;
+    const listings = { ...product!.listings, printing: "Holofoil", language: "English" };
+    await project({ ...narrow, products: [{ ...product!, listings }] });
+    expect(await supply()).toMatchObject({ variant: "Holofoil", language: "English" });
+  });
+
   it("counts a sale seen by several reads once and replays an event without a second copy", async () => {
     const sale = { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" };
     const first = admitted("acc_seller_a", "req_1", "2026-10-07T10:00:00.000Z", [sale, sale], ["5.00"]);

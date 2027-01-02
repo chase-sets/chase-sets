@@ -168,6 +168,18 @@ describe("seller market curve", () => {
     expect(whole.historyCapped).toBe(false);
   });
 
+  it("prices nothing from asks that were read for another printing or language only", () => {
+    const sales = [ago("10.00", 1), ago("11.00", 2), ago("12.00", 3)];
+    const readFor = (only: object) => {
+      const read = evidence(sales);
+      return build({ ...read, supply: { ...read.supply!, ...only } });
+    };
+    expect(readFor({ variant: "Normal", language: "English" })).not.toBeNull();
+    expect(readFor({ variant: null, language: null })).not.toBeNull();
+    expect(readFor({ variant: "Holofoil", language: null, asks: [] })).toBeNull();
+    expect(readFor({ variant: "Normal", language: "Japanese", asks: [] })).toBeNull();
+  });
+
   it("prices from a cut-off ask list while no unread price could earn more, and not otherwise", () => {
     const sales = Array.from({ length: 40 }, (_, index) => ago((8 + (index % 9) * 0.5).toFixed(2), 1 + index * 0.5));
     const asks = (amounts: readonly number[]) =>

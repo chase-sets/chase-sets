@@ -1,8 +1,16 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isMarketLabel, type MarketListingsOnly } from "../domain/seller-market-evidence-work";
 import type { ChannelSkuReadPort } from "../domain/sku-reads";
 
 /** One of the seller's in-stock SKUs, the card Inventory matched it to, and its copies at the seller's own price. */
-export type MatchedSku = Readonly<{ catalogItemId: string; skuId: string; valueMinor: string }>;
+export type MatchedSku = Readonly<{
+  catalogItemId: string;
+  skuId: string;
+  valueMinor: string;
+  /** What TCGplayer calls them, when Inventory knows. */
+  printing?: string | null;
+  language?: string | null;
+}>;
 
 const skusPerRead = 5_000;
 
@@ -38,12 +46,36 @@ export async function readMatchedSkus(
   const skuIds = [...values.keys()];
   const matched: MatchedSku[] = [];
   for (let start = 0; start < skuIds.length; start += skusPerRead)
-    for (const { skuId, product } of await readProducts({
+    for (const { skuId, product, printing, language } of await readProducts({
       accountId: scope.accountId,
       skuIds: skuIds.slice(start, start + skusPerRead),
     }))
-      if (product) matched.push({ catalogItemId: product.catalogItemId, skuId, valueMinor: values.get(skuId) ?? "0" });
+      if (product)
+        matched.push({
+          catalogItemId: product.catalogItemId,
+          skuId,
+          valueMinor: values.get(skuId) ?? "0",
+          printing,
+          language,
+        });
   return matched;
+}
+
+/**
+ * The one printing and the one language a card's asks are needed in, from its in-stock SKUs. A read has room
+ * for a card's cheapest asks only, and those are mostly of its cheapest printing. Each is left open when the
+ * SKUs differ in it or one has no known name.
+ */
+export function listingsOnlyFor(catalogItemId: string, matched: readonly MatchedSku[]): MarketListingsOnly | undefined {
+  const own = matched.filter((sku) => sku.catalogItemId === catalogItemId);
+  const one = (names: readonly (string | null | undefined)[]) => {
+    const [name] = names;
+    return isMarketLabel(name) && names.every((other) => other === name) ? name : undefined;
+  };
+  const printing = one(own.map((sku) => sku.printing));
+  const language = one(own.map((sku) => sku.language));
+  if (!printing && !language) return undefined;
+  return { ...(printing && { printing }), ...(language && { language }) };
 }
 
 /** The three columns of `matchedSkusSql`, as query arguments. */

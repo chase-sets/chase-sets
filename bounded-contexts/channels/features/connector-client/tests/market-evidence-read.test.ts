@@ -12,7 +12,10 @@ import {
   newestSalesMarketEvidencePosture,
   sellerMarketEvidencePosture,
 } from "../../connector-feed/domain/seller-market-evidence-pace";
-import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  parseMarketListingsOnly,
+  parseSellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
@@ -156,6 +159,21 @@ describe("seller market evidence reader", () => {
       sort: { field: "price+shipping", order: "asc" },
       filters: { term: { listingType: ["standard"] } },
     });
+  });
+
+  it("reads the asks of one printing and language where the request says so, and the sales of every one", async () => {
+    const h = harness({});
+    const listingsOnly = { 101: { printing: "Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    await readSellerMarketEvidence({ request, seller: null, listingsOnly }, connectionId, h.ports);
+    const terms = h.reads
+      .filter((read) => read.url.endsWith("/listings"))
+      .map((read) => (read.body as { filters: { term: Record<string, unknown> } }).filters.term);
+    expect(terms.map(({ printing, language }) => ({ printing, language }))).toEqual([
+      { printing: ["Holofoil"], language: ["English"] },
+      { printing: undefined, language: ["Japanese"] },
+    ]);
+    for (const read of h.reads.filter((entry) => entry.url.endsWith("/latestsales")))
+      expect(JSON.stringify(read.body)).not.toMatch(/Holofoil|Japanese/);
   });
 
   it("reads nothing past the session when another TCGplayer seller is signed in", async () => {
@@ -423,6 +441,17 @@ describe("seller market evidence work", () => {
   });
 });
 
+describe("the limits of a request's asks", () => {
+  it("reads only names TCGplayer writes, and no limit from anything else", () => {
+    const limits = { 101: { printing: "1st Edition Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    expect(parseMarketListingsOnly(JSON.stringify(limits))).toEqual(limits);
+    for (const header of [null, "", "null", "7", '"text"', "{"]) expect(parseMarketListingsOnly(header)).toEqual({});
+    expect(
+      parseMarketListingsOnly(JSON.stringify({ 101: { printing: "<b>", language: 7 }, 202: null, 303: [] })),
+    ).toEqual({ 101: {}, 202: {}, 303: {} });
+  });
+});
+
 describe("paired market evidence reads", () => {
   it("asks for access, then answers the issued request on an idle work poll without the seller's key", async () => {
     const f = await coordinatorFixture();
@@ -537,6 +566,7 @@ describe("paired market evidence reads", () => {
               headers: {
                 "X-Channel-Server-Time": claimTimes.at(-1)!,
                 "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: options.seller ?? null }),
+                "X-Channel-Market-Evidence-Listings": JSON.stringify({ 101: { printing: "Holofoil" } }),
               },
             },
           );
@@ -565,6 +595,7 @@ describe("paired market evidence reads", () => {
       "/v2/product/101/latestsales",
       "/v1/product/101/listings",
     ]);
+    expect(await m.reads.at(-1)!.json()).toMatchObject({ filters: { term: { printing: ["Holofoil"] } } });
     // What was observed is still answered; the limited listings read is reported unavailable.
     const ingest = m.platform.at(-1)!;
     expect(ingest.url).toMatch(/\/ingest$/);

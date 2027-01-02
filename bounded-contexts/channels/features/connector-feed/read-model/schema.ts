@@ -78,9 +78,12 @@ const marketProductChecksColumn = `ALTER TABLE channel_seller_market_evidence_re
  */
 const marketRequestPaceColumns = `ALTER TABLE channel_seller_market_evidence_requests
   ADD COLUMN IF NOT EXISTS next_request_at timestamptz, ADD COLUMN IF NOT EXISTS first_read boolean`;
-/** The products of an answer whose sales were left out because they may be a signed-out view. */
-const marketFiveSalesColumn = `ALTER TABLE channel_seller_market_evidence_requests
-  ADD COLUMN IF NOT EXISTS five_sales_products text[]`;
+/**
+ * The printing and language each product's asks were asked for in, by product id, and the products of an
+ * answer whose sales were left out because they may be a signed-out view.
+ */
+const marketReadScopeColumns = `ALTER TABLE channel_seller_market_evidence_requests
+  ADD COLUMN IF NOT EXISTS listings_only jsonb, ADD COLUMN IF NOT EXISTS five_sales_products text[]`;
 /**
  * What each card's last read found, so that later reads fetch and store only what is new. It goes
  * with the connection's pseudonym, which disconnect and account closure delete.
@@ -213,8 +216,8 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     statements: ["SET LOCAL lock_timeout = '5s'", marketRequestPaceColumns, marketProductReads],
   },
   {
-    migrationId: "20270102_channels_market_five_sales",
-    description: "Keep which products' sales were left out of a seller's answer because they may be a signed-out view.",
-    statements: ["SET LOCAL lock_timeout = '5s'", marketFiveSalesColumn],
+    migrationId: "20270102_channels_market_read_scope",
+    description: "Keep which printing and language a seller's request asks for, and which products' sales it left out.",
+    statements: ["SET LOCAL lock_timeout = '5s'", marketReadScopeColumns],
   },
 ];

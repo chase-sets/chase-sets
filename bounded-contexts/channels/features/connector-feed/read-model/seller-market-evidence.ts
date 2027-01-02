@@ -46,9 +46,9 @@ import {
   nextMarketRequestAt,
   sellerMarketEvidencePosture,
 } from "../domain/seller-market-evidence-pace";
-import type { SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
+import type { MarketListingsOnlyByProduct, SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 import { marketSkusSql } from "./market-skus";
-import { matchedSkuColumns, matchedSkusSql, type MatchedSku } from "./matched-skus";
+import { listingsOnlyFor, matchedSkuColumns, matchedSkusSql, type MatchedSku } from "./matched-skus";
 
 /** The live pairing and grant the request is issued to. A replaced or revoked grant cannot answer it. */
 export type SellerMarketEvidenceScope = Readonly<{
@@ -65,6 +65,7 @@ type RequestRow = {
   request: unknown;
   catalog_items: Record<string, string>;
   currency_code: string;
+  listings_only: MarketListingsOnlyByProduct | null;
   expires_at: Date;
   admitted_digest: string | null;
 };
@@ -86,8 +87,8 @@ export async function issueSellerMarketEvidenceRequest(
   await db.query(
     `INSERT INTO channel_seller_market_evidence_requests
        (request_id,connection_id,account_id,pairing_id,grant_id,request,catalog_items,currency_code,issued_at,expires_at,
-        first_read)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11)`,
+        first_read,listings_only)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11,$12::jsonb)`,
     [
       request.requestId,
       scope.connectionId,
@@ -100,6 +101,7 @@ export async function issueSellerMarketEvidenceRequest(
       now,
       new Date(now.getTime() + sellerMarketEvidenceRequestLifetimeMs),
       firstRead,
+      JSON.stringify(listingsOnlyByProduct(input.products)),
     ],
   );
   return request;
@@ -165,22 +167,32 @@ export async function claimSellerMarketEvidence(
   const firstRead = first.length > 0 && !(lastWasFirstRead && later.length > 0);
   const full = firstRead || later[0]!.full;
   const products = firstRead ? first : later[0]!.full ? later.slice(0, 1) : later.filter((product) => !product.full);
+  // A request names a product once. Another printing listed under it takes the next turn.
+  const named = products
+    .filter(
+      (product, index) =>
+        products.findIndex((other) => other.providerProductId === product.providerProductId) === index,
+    )
+    .map((product) => ({ ...product, listingsOnly: listingsOnlyFor(product.catalogItemId, matched) }));
   const request = await issueSellerMarketEvidenceRequest(
     db,
     scope,
-    {
-      // A request names a product once. Another printing listed under it takes the next turn.
-      products: products.filter(
-        (product, index) =>
-          products.findIndex((other) => other.providerProductId === product.providerProductId) === index,
-      ),
-      posture: full ? sellerMarketEvidencePosture : newestSalesMarketEvidencePosture,
-    },
+    { products: named, posture: full ? sellerMarketEvidencePosture : newestSalesMarketEvidencePosture },
     now,
     firstRead,
   );
-  return { request, seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null };
+  return {
+    request,
+    seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null,
+    listingsOnly: listingsOnlyByProduct(named),
+  };
 }
+const listingsOnlyByProduct = (products: readonly SellerMarketEvidenceProduct[]): MarketListingsOnlyByProduct =>
+  Object.fromEntries(
+    products.flatMap(({ providerProductId, listingsOnly }) =>
+      listingsOnly ? [[String(providerProductId), listingsOnly]] : [],
+    ),
+  );
 
 const dueProductSkus = marketSkusSql({
   catalogItemId: "products.catalog_item_id",
@@ -312,7 +324,7 @@ export async function admitSellerMarketEvidence(
     throw new ConnectorPairingError("authorization-refused");
   const [row] = (
     await db.query<RequestRow>(
-      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,expires_at,admitted_digest
+      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,listings_only,expires_at,admitted_digest
        FROM channel_seller_market_evidence_requests
        WHERE request_id=$1::uuid AND connection_id=$2 AND account_id=$3 FOR UPDATE`,
       [submission.requestId, scope.connectionId, scope.accountId],
@@ -364,7 +376,13 @@ export async function admitSellerMarketEvidence(
   await publish(
     splitSellerMarketEvidencePayload(
       {
-        ...sellerMarketEvidencePayload(subject, request, row.catalog_items, { ...batch, products: settled }),
+        ...sellerMarketEvidencePayload(
+          subject,
+          request,
+          row.catalog_items,
+          { ...batch, products: settled },
+          row.listings_only ?? {},
+        ),
         currencyCode: row.currency_code,
       },
       EVENT_STORE_MAX_PAYLOAD_BYTES,

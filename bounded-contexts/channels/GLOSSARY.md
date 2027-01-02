@@ -336,7 +336,9 @@ signed-in seller from TCGplayer, stops if it is not the bound seller, then reads
 recent sales with the TCGplayer session and the cheapest live asks without it;
 the session never leaves the browser. Listings with their own photo, and their
 sales, are not asked for, because such a listing is often another card under this
-one's name. An answer with exactly five sales counts as no read of the sales:
+one's name. When all the seller's in-stock SKUs of an item are of one printing or
+one language, the asks are read in that one only, so that the few pages read are
+not spent on others. An answer with exactly five sales counts as no read of the sales:
 TCGplayer may show no more to someone who is not signed in. Price history is
 never requested. Its own spacing, limits and stop on a refusal or slow-down apply
 on top.

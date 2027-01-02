@@ -900,6 +900,13 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         [ignoredItem.skuId, null],
       ]),
     );
+    // Each with what TCGplayer calls its printing and language.
+    const names = await pools.inventory.query<{ sku_id: string; printing: string; language: string }>(
+      "SELECT sku_id, facts->>'printing' AS printing, facts->>'language' AS language FROM inventory_channel_sku_links",
+    );
+    for (const row of decided)
+      expect(names.rows).toContainEqual({ sku_id: row.skuId, printing: row.printing, language: row.language });
+    expect(decided.map((row) => row.language)).toContain("English");
     expect(await service.readDecidedProducts({ accountId: "acc_other", skuIds: skus })).toEqual([]);
   });
 
