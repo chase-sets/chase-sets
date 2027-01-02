@@ -62,9 +62,10 @@ pub struct Left {
 }
 
 impl Left {
-    /// Whether no API has such a route. `unported` lists those that only the TypeScript API has.
+    /// Whether no API has such a route. `unported` lists those that only the TypeScript API has. A path that could
+    /// be read in two ways may mean a route, so it isn't one of these.
     pub const fn is_unknown(&self) -> bool {
-        self.route.is_none()
+        self.route.is_none() && matches!(self.why, Why::NoRule)
     }
 }
 

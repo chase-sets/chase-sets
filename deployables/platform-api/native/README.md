@@ -237,6 +237,7 @@ that is to show what is still missing. No environment sets it.
 An address that nobody has is answered 404 there, in the TypeScript API's words, and the log names the first of a kind
 (`platform-api.native.unknown-address`). The count has it as `no-rule`. The TypeScript API asks somebody who is not signed in
 to sign in first at such an address of some contexts, with 401. This host says 404 to everybody and doesn't look up who asks.
+A path that could be read in two ways stays a 501, since it may mean a route.
 So that a route which is only missing here isn't taken for one of these, `src/typescript-routes.json` holds all routes of
 the TypeScript API, and a test asks that each has a rule or stands in `src/unported.rs`. Whoever adds a route there renews the
 list with `native-typescript-routes.test.ts` (`-u`), and then ports the route or adds it to `src/unported.rs`.

@@ -812,6 +812,9 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
         "GET /api/lists/handed-back",
         "GET /api/lists/forecast",
         "GET /health",
+        // These could be read in two ways, and one may be a route.
+        "GET /api/lists/",
+        "GET /api/lists/%61",
         // What a handler leaves, and what there is no room for.
         "GET /api/lists/a/left",
         "POST /api/lists/a/left",
@@ -828,8 +831,6 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
     // Nobody has these.
     for line in [
         "PUT /api/lists",
-        "GET /api/lists/",
-        "GET /api/lists/%61",
         "GET /mcp",
         "GET /.well-known/openid-configuration",
         "GET /wp-login.php",
