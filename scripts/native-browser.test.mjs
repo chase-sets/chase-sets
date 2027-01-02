@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { answerIn, handoverIn, handoverReport, suiteCommand, suites } from "./native-browser.mjs";
+import { answerIn, askedIn, handoverIn, handoverReport, suiteCommand, suites } from "./native-browser.mjs";
 
 const workflow = readFileSync(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
 const line = (type, rest) =>
@@ -72,6 +72,12 @@ describe("browser suites with the API's native host in front", () => {
       "| 2 | relayed | not-enabled | GET | `/api/lists/:id` |",
       "| 1 | relayed | no-rule | GET | `/api/odd` |",
     ]);
+    const line = "[provider-stand-ins] stripe was asked POST /v1/customers";
+    expect(askedIn(`[WebServer] ${line}`)).toBe("stripe was asked POST /v1/customers");
+    expect(askedIn("[platform-api] stripe was asked POST /v1/customers")).toBeUndefined();
+    const asked = [askedIn(line), askedIn(line)];
+    const told = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0, asked });
+    expect(told).toContain("\n- stripe was asked POST /v1/customers: 2\n");
     const nothing = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0 });
     expect(nothing).toContain("answered 0 of 0 requests itself, left 0");
     expect(nothing).toContain("not measured");

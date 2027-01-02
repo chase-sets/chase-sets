@@ -22,8 +22,8 @@ use chase_sets_discovery_search_paging::{
 };
 use chase_sets_discovery_search_request::SearchRequest;
 use chase_sets_discovery_set_browse::{
-    GridResult, ReferenceBatch, ReferenceRecord, SetBrowseError, SetBrowseReads, SetGrid,
-    SetGridError, SetLookup, SetRecord, browse_set, read_set_grid,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SetBrowseError, SetBrowseReads,
+    SetGrid, SetGridError, SetLookup, SetPrintings, SetRecord, browse_set, read_set_grid,
 };
 use chase_sets_discovery_suggestions::{
     SERVED_SET_CODES, SUGGESTIONS, SuggestionRead, SuggestionRow, Vocabulary,
@@ -98,8 +98,9 @@ fn with_clauses(mut row: SearchRow) -> SearchRow {
     row
 }
 
-pub async fn set(db: &Pool, slug: &str) -> Result<Answer, Failed> {
-    let found = browse_set(&mut Reads::alone(db), slug).await;
+pub async fn set(db: &Pool, slug: &str, query: &Query) -> Result<Answer, Failed> {
+    let edition = query.get("edition").filter(|edition| !edition.is_empty());
+    let found = browse_set(&mut Reads::alone(db), slug, edition).await;
     let found = found.map_err(|error| match error {
         SetBrowseError::Read(failed) => failed,
         SetBrowseError::NullRelationship => unread(),
@@ -432,6 +433,15 @@ impl SetBrowseReads for Reads {
     ) -> Result<Vec<ReferenceRecord>, Failed> {
         let ids: Vec<&str> = read.ids.iter().map(String::as_str).collect();
         typed(rows::all(&self.db, read.statement(), &[Bind::Texts(&ids)]).await?)
+    }
+
+    async fn set_printings(
+        &mut self,
+        read: SetPrintings<'_>,
+    ) -> Result<Vec<PrintingCount>, Failed> {
+        let tokens = read.tokens();
+        let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        typed(rows::all(&self.db, read.statement(), &[Bind::Texts(&tokens)]).await?)
     }
 
     async fn search_grid(&mut self, read: SetGrid<'_>) -> Result<GridResult<SearchRow>, Failed> {

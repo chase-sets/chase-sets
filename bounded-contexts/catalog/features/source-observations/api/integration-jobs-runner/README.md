@@ -217,8 +217,11 @@ name. If it is there, the address of the file at pokemon-tcg-data is recorded, a
 that of the TypeScript.
 
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
-jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
+jumbo ones aside, are ball or Team Rocket patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
+If none of its other reverse foils is a plain one, the card's reverse foil is named by their look: energy
+symbols, fireworks or the set's logo, and `Parallel Set` for any other. Beside a plain one, a look with a name is a
+variant of its own. The cards of five English galleries get their gallery's rarity by number.
 
 A card that details an ordinary print with one 1st Edition stamp was also printed in the 1st Edition,
 whatever its mark says: TCGdex leaves that mark out for most Japanese sets that have one. The stamp counts

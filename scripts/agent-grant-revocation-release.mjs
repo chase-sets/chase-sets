@@ -7,9 +7,12 @@ import { pathToFileURL } from "node:url";
 
 const roles = ["platform-api", "platform-worker"];
 const nativeApi = "platform-api-native";
-// The native host stands beside the TypeScript API or in its place, in the same image. A worker pod that has no
-// TypeScript container cannot answer here yet, so it is no member and every census refuses it.
-const roleOf = new Map([...roles.map((role) => [role, role]), [nativeApi, "platform-api"]]);
+// A native host stands beside the TypeScript program or in its place, in the same image.
+const nativeRoles = new Map([
+  [nativeApi, "platform-api"],
+  ["platform-worker-native", "platform-worker"],
+]);
+const roleOf = new Map([...roles.map((role) => [role, role]), ...nativeRoles]);
 const environments = ["staging", "production"];
 // pnpm v11's automatic install runs a nested pnpm without the parent's flags.
 const podPnpmExec = [
@@ -42,9 +45,11 @@ const podStatusCommand = [
   activationCommand,
   "--status",
 ];
-// The native host answers these two questions in the same words. It cannot turn revocations on.
+// The API's native program answers these questions in the same words. It cannot turn revocations on. Every container of
+// the image has it, so it answers for the worker as well, as the API's TypeScript commands do.
 const nativeApiProgram = "/usr/local/bin/chase-sets-platform-api";
-const nativeStatusCommand = [nativeApiProgram, "activate-agent-grant-revocation", "--status"];
+const nativeRevocationCommand = [nativeApiProgram, "activate-agent-grant-revocation"];
+const nativeStatusCommand = [...nativeRevocationCommand, "--status"];
 const sessionGenerationScript = "scripts/report-session-generation-capability.mts";
 const nativeSessionGenerationCommand = [
   nativeApiProgram,
@@ -373,7 +378,7 @@ function captureSessionGenerationFloor(options, { run, now }) {
           "-c",
           container.name,
           "--",
-          ...(container.name === nativeApi
+          ...(nativeRoles.has(container.name)
             ? nativeSessionGenerationCommand
             : [...podPnpmExec, sessionGenerationScript]),
         ]),
@@ -662,27 +667,26 @@ async function activate(options, { run, spawn }) {
   const readPods = () => JSON.parse(run("kubectl", podListArgs(options.namespace)));
   const support = new Map();
   const initial = readPods();
-  // Only the TypeScript command turns revocations on, so nothing is fenced where a pod comes without it.
+  // Only the TypeScript command turns revocations on, so nothing is fenced where an API pod comes without it.
   if (initial.items.some((pod) => answeringContainer(pod)?.name === nativeApi))
     throw new Error("revocation_activation_command_missing");
   for (const pod of initial.items) {
-    for (const container of pod.spec.containers.filter((container) => roles.includes(container.name))) {
-      const output = lastJsonObject(
-        run("kubectl", [
-          "exec",
-          "-n",
-          options.namespace,
-          pod.metadata.name,
-          "-c",
-          container.name,
-          "--",
-          ...podPnpmExec,
-          activationCommand,
-          "--support",
-        ]),
-      );
-      support.set(pod.metadata.uid, output?.supportVersion);
-    }
+    const container = answeringContainer(pod);
+    if (!container) continue;
+    const output = lastJsonObject(
+      run("kubectl", [
+        "exec",
+        "-n",
+        options.namespace,
+        pod.metadata.name,
+        "-c",
+        container.name,
+        "--",
+        ...(nativeRoles.has(container.name) ? nativeRevocationCommand : [...podPnpmExec, activationCommand]),
+        "--support",
+      ]),
+    );
+    support.set(pod.metadata.uid, output?.supportVersion);
   }
   captureServingSet({ ...options, pods: initial, support, fenceId: "preflight" });
   const installed = installFloor(admissionResources({ ...options, minimumCommit, imageDigests, frozen: true }), run);
