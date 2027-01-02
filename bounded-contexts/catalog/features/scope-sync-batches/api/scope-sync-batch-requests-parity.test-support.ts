@@ -17,6 +17,7 @@ const NAMES = "tcgplayer:mtg:single-card:source-observation-import";
 const BOXES = "tcgplayer:mtg:sealed-product:source-observation-import";
 const DUELS = "tcgplayer:yugioh:single-card:source-observation-import";
 const PACKS = "tcgplayer:pokemon:sealed-product:source-observation-import";
+const DEX = "tcgdex:pokemon:single-card:source-observation-import";
 const CREATURES = "tcgplayer:pokemon:single-card:source-observation-import";
 const MONSTERS = "ygoprodeck:yugioh:single-card:reference-data";
 
@@ -329,10 +330,15 @@ export async function requestsOf({
   const twice = async (label: string) => {
     await gone();
     await recorded("scope_df", { ...set, product_domain: "pokemon" });
-    for (const unit of [PACKS, CREATURES])
+    for (const unit of [PACKS, CREATURES]) {
       await placed("scope_df", unit, { set_id: null, set_name: "Dragon Frontiers", product_line_id: "3" });
-    await listed("Dragon Frontiers", "1411", {}, CREATURES, "3");
-    await batch("two", [{ of: scopeOf("scope_df", { productDomain: "pokemon" }), providers: tcgplayer }]);
+      await listed("Dragon Frontiers", "1411", {}, unit, "3");
+    }
+    await placed("scope_df", DEX, { set_id: "ex15", set_name: "Dragon Frontiers" });
+    const providers = ["tcgdex", "tcgplayer"];
+    const selected = { requiredUnitKeys: [], selectedUnitKeys: [DEX, PACKS, CREATURES], excludedUnitKeys: [] };
+    const of = scopeOf("scope_df", { productDomain: "pokemon", providerParticipation: selected });
+    await batch("two", [{ of, providers }]);
     await both(label, stopped);
   };
   const answered = async (which: string) => {
@@ -341,7 +347,7 @@ export async function requestsOf({
     );
     await inc.query(
       `UPDATE ${JOBS} SET status='completed',progress=progress||'{"phase":"completed"}',result='{"requested":1,"imported":1,"observed":7,"failed":0,"outcomes":[]}',
-        started_at=created_at,completed_at=now(),updated_at=now() WHERE ${asks} AND ${which}`,
+        started_at=created_at,completed_at=now(),updated_at=now() WHERE job_kind<>'catalog-sync-scope' AND ${which}`,
     );
     await seen();
   };
@@ -353,7 +359,7 @@ export async function requestsOf({
   // A start that died between the two goes on with the second.
   const begun = async () => {
     await inc.query(
-      `UPDATE ${JOBS} SET result=NULL,status='queued',completed_at=NULL,updated_at=created_at,progress='{"phase":"processing","completed":0,"total":2,"currentName":null,"status":null}'
+      `UPDATE ${JOBS} SET result=NULL,status='queued',completed_at=NULL,updated_at=created_at,progress='{"phase":"processing","completed":0,"total":3,"currentName":null,"status":null}'
         WHERE job_kind='catalog-sync-scope'`,
     );
     await inc.query(`DELETE FROM ${STATE}`);
@@ -370,7 +376,7 @@ export async function requestsOf({
   // A run that names one job for both did not ask for the cards.
   await twice("p-one-for-both");
   await inc.query(
-    `UPDATE ${JOBS} run SET result=jsonb_set(run.result,'{childJobs,1,childJobId}',to_jsonb(job.job_id)) FROM ${JOBS} job
+    `UPDATE ${JOBS} run SET result=jsonb_set(run.result,'{childJobs,2,childJobId}',to_jsonb(job.job_id)) FROM ${JOBS} job
       WHERE run.job_kind='catalog-sync-scope' AND job.${asks} AND job.${ofCards.replace("=", "<>")}`,
   );
   await answered("true");
