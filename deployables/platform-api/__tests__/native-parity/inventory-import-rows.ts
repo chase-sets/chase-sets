@@ -659,8 +659,21 @@ export async function repeated(bench: Bench) {
 const locked = (made: Made) => (client: PgPoolClient) =>
   client.query("SELECT FROM inventory_import_batch_rows WHERE row_id = $1 FOR UPDATE", [made.row]);
 
+/** Nothing writes such a file or row. */
+async function misstored(bench: Bench) {
+  for (const [name, source, row] of [
+    ["a file of no known source", "another-shop", {}],
+    ["a row whose values are a text", "native-csv", { raw_row: '"text"' }],
+  ] as const) {
+    const made = await filed(bench, { source, row });
+    const ask = fix(bench, made, { with: { expectedRowFingerprint: `${source}|1` } });
+    await bench.compare.same(`a fix in ${name}`, 500, ask);
+  }
+}
+
 export async function heldUp(bench: Bench) {
   const { compare } = bench;
+  await misstored(bench);
   const made = await filed(bench);
   const attempt = next();
   await blocking(
