@@ -409,11 +409,9 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
   }
   for (const side of sides) {
     const stream = `catalog.provider-scope-mapping-${mappingId(recordOf(gallery), "tcgdex", unit)}`;
-    const { rows } = await bench.databases
-      .on(side, "catalog")
-      .query<{
-        id: string;
-      }>("SELECT payload->'coordinates'->>'setId' AS id FROM event_store_events WHERE stream_id = $1 AND event_type = 'catalog.provider-scope-mapping.proposed'", [stream]);
+    const { rows } = await bench.databases.on(side, "catalog").query<{
+      id: string;
+    }>("SELECT payload->'coordinates'->>'setId' AS id FROM event_store_events WHERE stream_id = $1 AND event_type = 'catalog.provider-scope-mapping.proposed'", [stream]);
     found(bench, `the set id on ${side}`, rows.map((row) => row.id).join(), current);
   }
 });
