@@ -696,6 +696,32 @@ fn its_list_of_single_editions_is_the_one_of_the_contracts() {
     assert_eq!(numbers.len(), 22_023);
 }
 
+/// How the contracts look a number up, which `single_edition` does in the same way.
+#[test]
+fn a_number_is_looked_up_as_in_the_contracts() {
+    const LOOKUP_TS: &str = include_str!(
+        "../../../../../../../contracts/tcgplayer-market-observations/yugioh-single-editions.ts"
+    );
+    const LOOKUP: [&str; 9] = [
+        r#"const byEdition = Object.entries(singleEditions.printedNumbers) as readonly ["#,
+        r#"YugiohSingleEdition, Readonly<Record<string, string>>, ][]; export function"#,
+        r#"yugiohSingleEdition(printedNumber: string): YugiohSingleEdition | null { const parts"#,
+        r#"= /^(.*?)([0-9]+)$/.exec(printedNumber); if (!parts) return null; const [, prefix,"#,
+        r#"digits] = parts as unknown as readonly [string, string, string]; const found ="#,
+        r#"byEdition.find( ([, prefixes]) => Object.hasOwn(prefixes, prefix) &&"#,
+        r#"prefixes[prefix]!.split(",").some((range) => { const [from, to = from] ="#,
+        r#"range.split("-") as [string, string?]; return digits.length === from.length && from"#,
+        r#"<= digits && digits <= to; }), ); return found ? found[0] : null; }"#,
+    ];
+    let (_, code) = LOOKUP_TS.split_once("const byEdition").expect("a list");
+    let (list, rest) = code.split_once("/**").expect("a comment");
+    let (_, function) = rest.split_once("*/").expect("a function");
+    let code = format!("const byEdition{list}{function}");
+    let code = code.lines().filter(|line| !line.trim().starts_with("//"));
+    let code: Vec<_> = code.flat_map(str::split_whitespace).collect();
+    assert_eq!(code.join(" "), LOOKUP.join(" "));
+}
+
 #[test]
 fn only_a_whole_printed_number_names_its_edition() {
     for (number, edition) in [
