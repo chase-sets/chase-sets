@@ -126,6 +126,16 @@ fn a_group_is_degraded_until_it_has_recovered() {
 }
 
 #[test]
+fn what_goes_well_is_known_and_not_said() {
+    let told = |event: &str| json!({ "event": event, "group": "cart" });
+    let (known, said) = heard(&[told("recovering"), told("completed")]);
+    assert_eq!(
+        (known.health()["status"].as_str(), said),
+        (Some("healthy"), Vec::new())
+    );
+}
+
+#[test]
 fn only_a_pass_that_is_slow_or_failed_is_said() {
     let ran = |outcome: &str, ms: u64| json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": ms, "processed": 3 });
     let (_, said) = heard(&[

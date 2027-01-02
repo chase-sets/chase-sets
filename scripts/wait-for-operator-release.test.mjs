@@ -206,8 +206,13 @@ it("runs between the admission and the dispatch and can never stop the dispatch"
   // 90 minutes for a run that does not start, then 5 for the last lookup.
   expect(step["timeout-minutes"]).toBeGreaterThan(95);
   const others = release.steps.filter((candidate) => candidate !== step);
+  const dispatch = others.pop();
   for (const other of others) expect(other["timeout-minutes"]).toBe(5);
-  expect(release["timeout-minutes"]).toBeGreaterThanOrEqual(step["timeout-minutes"] + others.length * 5);
+  // When GitHub's API limit refuses the dispatch, it looks for an operator run again, for as long as the first time.
+  expect(dispatch["timeout-minutes"]).toBeGreaterThanOrEqual(step["timeout-minutes"]);
+  expect(release["timeout-minutes"]).toBeGreaterThanOrEqual(
+    step["timeout-minutes"] + dispatch["timeout-minutes"] + others.length * 5,
+  );
 });
 
 it("knows and documents every workflow that shares the release group", () => {
