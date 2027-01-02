@@ -70,6 +70,31 @@ describe("parseBulkRepriceCsv", () => {
     expect(rows[1]!.validationErrors).toEqual([]);
   });
 
+  it.each([
+    { written: "0.3500", price: "0.35" },
+    { written: "1050.0000", price: "1050.00" },
+    { written: "9999999999.990", price: "9999999999.99" },
+  ])("reads $written, which has only zeros after the cents, as $price", ({ written, price }) => {
+    const csv = parseBulkRepriceCsv(["sellerSku,listingId,newPrice", `ABC-123,,${written}`].join("\n"));
+    const json = parseBulkRepriceJsonRows([{ sellerSku: "ABC-123", newPriceAmount: written }]);
+    for (const [row] of [csv, json]) expect(row).toMatchObject({ newPriceAmount: price, validationErrors: [] });
+  });
+
+  it.each(["10.505", "0.3501", "0.0049"])("refuses %s and never rounds it", (price) => {
+    const [row] = parseBulkRepriceCsv(["sellerSku,listingId,newPrice", `ABC-123,,${price}`].join("\n"));
+    expect(row).toMatchObject({
+      newPriceAmount: price,
+      validationErrors: [`New price '${price}' has more than two decimals.`],
+    });
+  });
+
+  it.each(["0.0000", "1.00000x", "5."])("refuses %s as no price, by the name it was given", (price) => {
+    const [row] = parseBulkRepriceCsv(["sellerSku,listingId,newPrice", `ABC-123,,${price}`].join("\n"));
+    expect(row!.validationErrors).toEqual([
+      `New price '${price}' is not a valid positive money amount at or below 9999999999.99.`,
+    ]);
+  });
+
   it("handles quoted fields with embedded commas", () => {
     const csv = ["sellerSku,listingId,newPrice", '"ABC, 123",,12.99'].join("\n");
     const rows = parseBulkRepriceCsv(csv);

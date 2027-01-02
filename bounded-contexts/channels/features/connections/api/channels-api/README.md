@@ -236,7 +236,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without order pulls | `connector/claims.rs`, `connector/work.rs`, `connector/taken.rs`, and the `due.rs` of `history`, `evidence` and `skus` |
 | `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
-| `POST /channel-connector/oauth/connections/{id}/report`, without a run | `connector/report.rs` |
+| `POST /channel-connector/oauth/connections/{id}/report` | `connector/report.rs`, with a run also `connector/runs.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
@@ -244,8 +244,11 @@ What the extension relies on, and so what a change here must keep:
    has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
    still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
    a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
-2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
-   So an exchange is never handed on, and it is made in this order:
+2. Its pairing is over when a refresh answers `invalid-request`, `invalid-credential`, `authorization-refused` or
+   `connection-not-found`. So none of these four may be told at `/oauth/token` for a problem that can pass. After any
+   other answer, or none in 30 seconds, it asks again with the same token, after 30 seconds and then ever later, up to
+   every 5 minutes. Older builds ask once, and after anything but new tokens the seller has to pair again. So an
+   exchange is never handed on, and it is made in this order:
    1. Look the code or the refresh token up in Auth. Change nothing.
    2. In one transaction of Channels, lock the connection, check that the pairing lets this grant in and that the grant
       is still at the revision of step 1, and release the work that waited for it. So an exchange whose token another
@@ -336,7 +339,10 @@ What the extension relies on, and so what a change here must keep:
     nothing was sent for waits again, or is dropped where a newer change waits. Where TCGplayer's Staged inventory was
     the reason it comes again after 5 minutes, and later each time the reason is the same: an hour for what is not
     linked or already there, a day for a full file, within six hours, or a week for that file. Such a reason holds for all
-    listings of a report. It is forgotten where the seller signed in again while the extension had them.
+    listings of a report. It is forgotten where the seller signed in again while the extension had them. One that is
+    already there is done as if it had been changed once the newest Live export shows it just as it is wanted. That
+    export is at most seven hours old, its time comes from the extension or the seller, and no run wrote anything for
+    the listing since, with five minutes allowed for the extension's clock.
 25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
     is told to Fulfillment by `channels.tracking-writeback.reported`.
 26. By the same route an extension says what it is about to upload, with how TCGplayer shows each listing and the digest

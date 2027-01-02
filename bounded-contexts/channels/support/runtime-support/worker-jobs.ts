@@ -229,7 +229,7 @@ export function createChannelsListingRecheckRunners({
   ];
 }
 
-type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
+type CreateChannelsOutboundRunnersConfig = Readonly<{ workerId: string }>;
 export function createChannelsOutboundRunners({
   services,
   config: input,
@@ -240,7 +240,7 @@ export function createChannelsOutboundRunners({
 
   return createDurableJobLaneRunners({
     workflowName: "channels.outbound-operations",
-    laneCount: input.channelsOutboundOperationLaneCount,
+    laneCount: 1,
     runLane: async (lane) => {
       const recovery = await candidate.outboundSync.recoverExpiredClaimedOperations().then(
         (recovered) => ({ kind: "recovered" as const, recovered }),
