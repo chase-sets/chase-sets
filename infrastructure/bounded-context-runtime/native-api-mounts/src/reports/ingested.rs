@@ -64,6 +64,10 @@ impl Counted {
 }
 
 impl<'a> Ingested<'a> {
+    /// Instead of a rule's name, for JSON that cannot be held here. The provider sends it again, and an alert asks for
+    /// this name, since only the TypeScript API can take it in.
+    pub const UNREADABLE: &'static str = "unreadable_json";
+
     /// One that ended with `class`.
     pub fn classed(
         endpoint: &'static str,

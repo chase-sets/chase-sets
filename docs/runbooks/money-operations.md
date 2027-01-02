@@ -915,6 +915,9 @@ response body, structured logs, and
   review or fraud warning named a payment of ours but a payment intent that is
   not that payment's. Nothing was recorded. Compare the event with the payment
   in Stripe by its provider event id.
+  On the native host the metric also says so, as
+  `invariant_code="unreadable_json"`; see
+  [Native webhooks](#native-webhooks).
 - `inbox-conflict`: the provider event was already recorded or won an insert
   race. The endpoint acknowledges it with 200 and no effect is replayed.
 
@@ -959,6 +962,31 @@ destination secret mismatch or an incomplete rotation. A handler-failure spike
 requires checking the provider event id in the correlated log before replaying
 anything. Do not manually insert inbox rows; use Stripe replay or the existing
 reconciliation path after the underlying issue is fixed.
+
+### Native webhooks
+
+Staging's native API host takes in what Stripe reports of payments and of
+Connect accounts. It reads what the TypeScript API read, keeps the same inbox
+and answers alike, so either of them takes up where the other stopped.
+
+After a release that changes which of the two answers, look at these for an hour:
+
+1. `chase_sets_stripe_webhook_ingestion_total` by `endpoint`, `failure_class`
+   and `outcome`. New `signature-invalid` counts mean that the host was given
+   another secret than the TypeScript API.
+2. `payments_provider_webhook_events` gains a row for each payment that is made
+   or refunded, and the deliveries in Stripe are answered with 200.
+
+The alert **Stripe report that the native API cannot read** means that a
+correctly signed report holds JSON that this host cannot hold. Stripe sends it
+again for up to three days. Give the webhook back to the TypeScript API before
+then: add `POST /api/payments/provider/webhooks` or
+`POST /api/settlement/provider/money-movement/webhooks` to
+`nativeApiStagingExcept`, render the values and release. Then resend the event in
+Stripe and check that it was recorded.
+
+To give back all that the host asks Stripe, take `asksStripe` away from
+`nativeApiStagingHost`.
 
 ## Failed Payout
 

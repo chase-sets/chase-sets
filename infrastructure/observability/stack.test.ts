@@ -1054,6 +1054,9 @@ describe("observability stack contracts", () => {
     expect(readStackFile("grafana/provisioning/alerting/stripe-webhook-alerts.yml")).toContain(
       "Stripe webhook retry/dead-letter growth",
     );
+    expect(readStackFile("grafana/provisioning/alerting/stripe-webhook-alerts.yml")).toContain(
+      "Stripe report that the native API cannot read",
+    );
   });
 
   it("keeps Grafana alert rule UIDs unique and within the provisioning limit", () => {

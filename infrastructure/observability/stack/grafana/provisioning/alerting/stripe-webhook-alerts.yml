@@ -108,3 +108,43 @@ groups:
           severity: warning
           context: payments-settlement
           signal: dead-letter-growth
+      # A series that is new has no increase yet, so one that was not there six hours ago counts too.
+      - uid: stripe-webhook-unreadable-json
+        title: Stripe report that the native API cannot read
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            model:
+              expr: sum by (deployment_environment, endpoint) (chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"} unless chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"} offset 6h) or sum by (deployment_environment, endpoint) (increase(chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"}[6h]))
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              refId: C
+              type: classic_conditions
+        for: 0m
+        noDataState: OK
+        annotations:
+          summary: The native API cannot read a report from Stripe
+          description: Its signature is right, but its JSON holds something the native API cannot hold, so it is refused and Stripe sends it again for up to three days. Take that webhook back to the TypeScript API before then. See Money Operations, Native Webhooks.
+        labels:
+          severity: critical
+          context: payments-settlement
+          signal: stripe-webhook-unreadable
+          runbook: money-operations

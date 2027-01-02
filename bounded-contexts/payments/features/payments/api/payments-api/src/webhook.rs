@@ -246,6 +246,7 @@ impl Ear<'_> {
             tracing::warn!(%reason, "A report from Stripe was not taken in.");
             Ingested {
                 cause: Some(trouble.cause()),
+                invariant: matches!(trouble, Trouble::Unreadable).then_some(Ingested::UNREADABLE),
                 ..Ingested::classed(NAME, Class::Failure, id, kind)
             }
             .record();

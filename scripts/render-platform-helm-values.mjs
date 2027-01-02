@@ -870,6 +870,32 @@ export const socialSignInRoutes = [
   "GET /api/auth/social/{provider}/start",
 ];
 
+/**
+ * The changes that ask Stripe, which an environment leaves with the TypeScript API until they were tried there. Once the
+ * host has the key it answers the reads that ask Stripe and takes in what Stripe reports.
+ */
+export const nativeApiStripeChanges = [
+  // Cards and bank accounts that accounts keep.
+  "POST /api/marketplace/account/payment-methods/reconcile",
+  "POST /api/marketplace/account/payment-methods/setup-sessions",
+  "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
+  "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+  // Where payouts go.
+  "POST /api/settlement/payout-setup/account-management-embedded-session",
+  "POST /api/settlement/payout-setup/embedded-session",
+  "POST /api/settlement/payout-setup/notification-banner-session",
+  "POST /api/settlement/payout-setup/refresh",
+  // Refunds that a person looks at, and what became of added money.
+  "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
+  "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
+  "POST /api/marketplace/admin/refunds/{refundId}/resume",
+  "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
+  "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+  // Payments.
+  "POST /api/marketplace/account/checkout/recover",
+  "POST /api/marketplace/account/payments",
+  "POST /api/marketplace/account/wallet-fundings",
+];
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
@@ -891,7 +917,8 @@ export const nativeApiStagingExcept = [
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
   "POST /api/inventory/checkout-reservations/batch",
-  // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
+  ...nativeApiStripeChanges,
+  // Asking for a payout, and what it would pay.
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
   ...socialSignInRoutes,
@@ -1105,8 +1132,24 @@ function nativeApiResources(contexts) {
 /** Whether the host counts open streams or the calls of agents' tools, for which it has to count as the other API does. */
 const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 
+/**
+ * What the host asks Stripe with, under the names it knows: the TypeScript API's own key, by reference to the same
+ * Secret. Without the key every route that asks Stripe stays with the TypeScript API.
+ */
+const nativeApiStripeKey = {
+  NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL",
+  NATIVE_STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY",
+};
+/** How payout accounts are kept there, and what its reports are signed with. */
+const nativeApiStripeSettings = [
+  "STRIPE_CONNECT_ACCOUNTS_API",
+  "STRIPE_CONNECT_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+];
+
 /** The same host where it answers contexts itself. */
-export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+export function nativeApiHostOf(contexts, { except = [], more = [], connections, asksStripe = false } = {}) {
   const databases = nativeApiReads(contexts, except);
   return {
     ...nativeApiRelay,
@@ -1121,7 +1164,13 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
         ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts, databases, more, connections),
+      componentEnv: nativeApiSettings(
+        contexts,
+        databases,
+        [...more, ...(asksStripe ? nativeApiStripeSettings : [])],
+        connections,
+      ),
+      ...(asksStripe ? { componentEnvAs: nativeApiStripeKey } : {}),
     },
   };
 }
@@ -1134,6 +1183,7 @@ export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
   ],
   connections: nativeApiStagingConnections,
+  asksStripe: true,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,

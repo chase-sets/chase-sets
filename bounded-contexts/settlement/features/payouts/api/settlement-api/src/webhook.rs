@@ -196,7 +196,12 @@ impl Books<'_> {
             Err(Refused::Malformed) => return refused(Class::Schema, None, None),
             Err(Refused::Unreadable) => {
                 Trouble::of("it is JSON that cannot be held here").log();
-                return refused(Class::Failure, None, None);
+                Ingested {
+                    invariant: Some(Ingested::UNREADABLE),
+                    ..Ingested::classed(NAME, Class::Failure, None, None)
+                }
+                .record();
+                return Class::Failure.answer();
             }
         };
         let event = match read(&stripe_s, self.stripe.accounts()) {

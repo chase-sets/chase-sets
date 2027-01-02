@@ -24,6 +24,7 @@ import {
   manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
+  nativeApiStripeChanges,
   socialSignInRoutes,
   nativeApiStreamRoutes,
 } from "./render-platform-helm-values.mjs";
@@ -149,8 +150,8 @@ const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" 
  */
 const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
 /**
- * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
- * then reads none of these for that, so giving it the key is what turns those requests on.
+ * What the host asks Stripe with. It asks nothing without a secret key under a name of its own, which staging alone
+ * gives it, and then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
 const stripe = [
@@ -256,6 +257,15 @@ describe("the platform API's native host in its pod", () => {
       ...(isCountedTogether(contexts) ? [] : ["REALTIME_STREAM_LIMITER"]),
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
+    // And so is the key for Stripe, under the names this host knows. Staging alone gives it, and with it what its
+    // reports are signed with.
+    const asked = { NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL", [stripeKey]: "STRIPE_SECRET_KEY" };
+    for (const [name, setting] of Object.entries(asked)) {
+      expect(native[name], name).toEqual(environment === "staging" ? api[setting] : undefined);
+      expect(native, name).not.toHaveProperty(setting);
+    }
+    expect(api.STRIPE_SECRET_KEY.valueFrom.secretKeyRef.key).toBe("STRIPE_SECRET_KEY");
+    own.push(...Object.keys(asked));
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
     expect(Object.fromEntries(shared)).toEqual(Object.fromEntries(shared.map(([name]) => [name, api[name]])));
     expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
@@ -316,7 +326,15 @@ describe("the platform API's native host in its pod", () => {
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
+    const kept = [
+      ...connections,
+      confirm,
+      ...stock,
+      ...nativeApiStripeChanges,
+      ...payouts,
+      ...signIn,
+      ...nativeApiStreamRoutes,
+    ];
     const except = [
       "GET /api/marketplace/items",
       ...[...photos, ...manualSyncRoutes, ...imports],
@@ -536,7 +554,7 @@ describe("the platform API's native host in its pod", () => {
     ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, nativeApiPreviewExcept],
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
-    (_environment, answered, build, some, except) => {
+    (environment, answered, build, some, except) => {
       const crated = Object.keys(answered).filter((context) => !(context in hostFiles));
       const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
       const usesGallery = (context) =>
@@ -574,12 +592,14 @@ describe("the platform API's native host in its pod", () => {
       );
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-      const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
+      const asksStripe = stripeKey in given;
+      const withheld = [...carrier, ...(asksStripe ? [] : stripe.filter((name) => !some.includes(name)))];
       // The sign-in of the connector's drill is one of Auth's changes.
       const ofDrill = nativeApiDrillSettings(answered, except);
       const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
-      expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
+      expect(asksStripe).toBe(environment === "staging");
+      expect(native.filter((name) => withheld.includes(name))).toEqual([]);
       // Streams stay with the TypeScript API, which counts them in that database. Where streams or agents' calls are
       // counted here too, both are told the same.
       const isControlRead = nativeApiReads(answered, except).has("control");

@@ -443,6 +443,7 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+    "POST /api/payments/provider/webhooks",
     "POST /api/platform/policy-console/{policyKey}/revisions",
     "POST /api/platform/projections/groups/{contextName}/rebuild",
     "POST /api/platform/projections/groups/{contextName}/{projectionName}/rebuild",
@@ -468,6 +469,7 @@ const CHANGES: &[&str] = &[
     "POST /api/settlement/clearance-policy",
     "POST /api/settlement/payout-bounds-policy",
     "POST /api/settlement/payouts/reconciliation/run",
+    "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet-adjustments",
     "POST /api/settlement/wallet-adjustments/preview",
     "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
@@ -986,6 +988,9 @@ fn is_given_control(values: &str) -> bool {
     values.lines().any(|line| line.trim() == named)
 }
 
+/// What the host asks Stripe with.
+const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -1030,7 +1035,14 @@ fn lacking(values: &str, absent: &str) -> Config {
     let has_drill = values.contains(VERIFIER)
         && is_named("PLATFORM_API_NATIVE_CONTEXTS", "auth")
         && !is_named("PLATFORM_API_NATIVE_EXCEPT", "auth:writes");
+    // It is told the key under a name of its own, so the chart lists that one apart.
+    let asks_stripe = setting(values, STRIPE_KEY).is_some();
     let var = |name: &str| match name {
+        STRIPE_KEY => asks_stripe.then(|| "sk_test_fixture".into()),
+        "STRIPE_PUBLISHABLE_KEY" if asks_stripe => Some("pk_test_fixture".into()),
+        "STRIPE_CONNECT_WEBHOOK_SECRET" | "STRIPE_WEBHOOK_SECRET" if is_given(values, name) => {
+            Some("whsec_fixture".into())
+        }
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         CONTROL if is_given_control(values) => {
             Some("postgresql://nobody@localhost:1/control".into())
@@ -1041,7 +1053,7 @@ fn lacking(values: &str, absent: &str) -> Config {
         "REALTIME_STREAM_LIMITER" => charted(values, name),
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
         VERIFIER => has_drill.then(|| "0".repeat(64)),
-        "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        "DEPLOYMENT_ENVIRONMENT" if has_drill || asks_stripe => Some("staging".into()),
         // The host leaves the search to the TypeScript API over a number that it cannot read.
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
@@ -1114,6 +1126,23 @@ fn the_connectors_drill_signs_in_in_staging_alone() {
 #[test]
 fn a_change_is_native_in_staging_only_where_that_was_decided() {
     assert_eq!(changes(STAGING), CHANGES);
+}
+
+/// Staging's host has the key and what the reports are signed with, so it also answers what it asks Stripe to read.
+#[test]
+fn only_staging_asks_stripe() {
+    for (values, is_asked) in [(STAGING, true), (PREVIEW, false), (PRODUCTION, false)] {
+        let paths: Vec<_> = reads(values)
+            .into_iter()
+            .flat_map(|(_, paths)| paths)
+            .collect();
+        for path in [
+            "/api/marketplace/payment-provider-mode",
+            "/api/settlement/payouts/platform-balance-forecast",
+        ] {
+            assert_eq!(paths.contains(&path), is_asked, "{path}");
+        }
+    }
 }
 
 /// A preview is where a change can be tried before staging makes it.
