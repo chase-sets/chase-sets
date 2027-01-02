@@ -415,11 +415,12 @@ nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters
    receipt and no other event.
 2. The same request again is told what came of it, once the history proves the receipt, and what the preferences
    are by then.
-3. `locale` and `timeZone` are stored in the one form there is of each, as the Node of the TypeScript API writes it
-   (`preference_forms.rs`). `native-forms.test.ts` holds both files of forms to that Node and has to be run again
-   when a newer Node knows others. Until then a time zone only that Node knows is refused here. A request goes to the TypeScript API where the two may differ: a language with an
-   extension or private part (`en-u-nu-latn`, `en-x-mine`), with `posix` or `lojban`, of five to eight letters, or
-   one of seven old or seldom used codes.
+3. `locale` and `timeZone` are stored in the one form there is of each, as the Node of the TypeScript API
+   writes it (`preference_forms.rs`). `native-forms.test.ts` holds both files of forms to that Node and has to
+   be run again when a newer Node knows others. Until then a time zone only that Node knows is refused here. A
+   request goes to the TypeScript API where the two may differ: a language with an extension or private part
+   (`en-u-nu-latn`, `en-x-mine`), with `posix` or `lojban`, of five to eight letters, or one of seven old or
+   seldom used codes.
 4. The answer sets the cookie `chase_sets_color_mode` for 400 days. It is `Secure` for every site but a local one
    that is asked without TLS. Which site that is, the proxy says where `CHASE_SETS_TRUST_FORWARDED_HEADERS` is `true`.
 
