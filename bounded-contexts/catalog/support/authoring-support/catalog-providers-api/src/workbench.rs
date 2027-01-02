@@ -167,10 +167,7 @@ pub async fn baseline(
         failures.push(surface::SCOPES);
         Vec::new()
     });
-    let asked = read::Query {
-        audience,
-        provider_send_window: None,
-    };
+    let asked = read::Query { audience };
     let mut overview = match overview::document(asking, caller, asked).await {
         Ok(Some((_, overview))) => overview,
         Ok(None) => return Ok(None),

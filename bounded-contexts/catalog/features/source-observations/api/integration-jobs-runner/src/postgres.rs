@@ -158,15 +158,12 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
-/// The setting that lets a provider send window be armed.
-pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-
 /// Every variable that `Settings::read` asks for, beside those that name the environment.
 pub fn settings() -> impl Iterator<Item = &'static str> {
     let stops = rollout::IMPORT_SETTINGS.into_iter();
     stops
         .chain(rollout::REAPPLIES)
-        .chain([rollout::WORKER_MODE, WINDOWS])
+        .chain([rollout::WORKER_MODE])
 }
 
 /// What the worker is set up with.
@@ -193,15 +190,11 @@ pub struct Settings {
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
-    /// asked here is counted against one, so the worker keeps the lane from the host there.
+    /// incumbent refuses too.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -1191,18 +1184,6 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn does_not_start_where_a_send_window_may_be_armed() {
-        let read = |value: Option<&'static str>| {
-            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
-            Settings::read(variable, None).err()
-        };
-        assert_eq!([read(None), read(Some("false"))], [None, None]);
-        for on in ["true", "", "1"] {
-            assert_eq!(read(Some(on)), Some(WINDOWS));
-        }
-    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

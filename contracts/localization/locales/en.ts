@@ -8675,6 +8675,8 @@ export const englishTranslations = {
   "inventory.routes.marketplace.accountInventoryRestockDecisions.title": "Returned stock | Marketplace",
   "inventory.shell.inventory.label": "Inventory",
   "inventory.shell.inventoryImports.label": "Import",
+  "inventory.slab.correction.invalid": "Choose the grading company and grade again.",
+  "inventory.slab.correction.unavailable": "Card details can't be changed right now.",
   "localization.currency.amountIn": "Amount in {currency}.",
   "localization.currency.decreaseAmount": "Decrease amount",
   "localization.currency.increaseAmount": "Increase amount",

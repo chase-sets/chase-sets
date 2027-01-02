@@ -41,6 +41,13 @@ const CHANGES: &[&str] = &[
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
+    "POST /api/authenticity/cases",
+    "POST /api/authenticity/cases/{id}/forward",
+    "POST /api/authenticity/cases/{id}/inbound-tracking",
+    "POST /api/authenticity/cases/{id}/inspection/start",
+    "POST /api/authenticity/cases/{id}/receive",
+    "POST /api/authenticity/cases/{id}/return",
+    "POST /api/authenticity/cases/{id}/verdict",
     "POST /api/catalog/alias-review/commands",
     "POST /api/catalog/attention-queue/commands",
     "POST /api/catalog/blueprints",
@@ -868,8 +875,6 @@ fn lacking(values: &str, absent: &str) -> Config {
         }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
-        // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         "REALTIME_STREAM_LIMITER" => charted(values, name),
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
@@ -977,6 +982,27 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
         .map(|&(name, paths)| (name, paths.to_vec()))
         .collect();
     assert_eq!(reads(PRODUCTION), decided);
+}
+
+/// Staging signs nobody in here. Signing in with another company begins and ends with a `GET`, so what leaves the
+/// changes to the TypeScript API does not cover it.
+#[test]
+fn staging_reads_who_somebody_is_and_signs_nobody_in() {
+    let all = reads(STAGING);
+    let (_, auth) = all.iter().find(|(name, _)| *name == "auth").unwrap();
+    assert_eq!(
+        auth,
+        &[
+            "/api/auth/admin/session",
+            "/api/auth/guest-checkout/contact",
+            "/api/auth/passkeys",
+            "/api/auth/password",
+            "/api/auth/session",
+            "/api/auth/sessions",
+            "/api/auth/sessions/{id}",
+            "/api/auth/social/providers",
+        ],
+    );
 }
 
 /// A read that follows a change waits for the events of it that a projection handles, and only the database of the
