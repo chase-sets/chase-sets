@@ -27,11 +27,12 @@ closure has reached Pricing.
 Otherwise it writes one row per product to `pricing_seller_market_captures`,
 with the product's sales in `pricing_seller_market_sales` and its asks in
 `pricing_seller_market_asks`. The capture keeps the one printing and the one
-language its asks were read for, and none where they are of all. A capture that is there already keeps the rows it
-came with. One that is new and observed the card's asks deletes the asks the same
-seller read for that card, in that currency, more than a day before it. One whose
-listings' coverage is `unknown` or `inconsistent` deletes none, whatever its sales
-say. The captures and sales of what is deleted stay.
+language its asks were read for, and an empty text where they are of all. One
+without either is an older worker's, and its asks set no price. A capture that is
+there already keeps the rows it came with. One that is new and observed the card's
+asks deletes the asks the same seller read for that card, in that currency, more
+than a day before it. One whose listings' coverage is `unknown` or `inconsistent`
+deletes none, whatever its sales say. The captures and sales of what is deleted stay.
 
 A withdrawal and a closure each leave a watermark, in
 `pricing_seller_market_subject_withdrawals` and

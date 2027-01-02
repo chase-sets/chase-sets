@@ -251,6 +251,9 @@ fn answer<'a>(product: &'a Value, name: &'static str) -> Result<&'a Value, Stop>
 pub fn capture(row: &Fact, seller: &Seller, product: &Value) -> Result<[Option<String>; 15], Stop> {
     let data = data(row)?;
     let (sales, listings) = (answer(product, "sales")?, answer(product, "listings")?);
+    // Empty where the asks are of every one. An older worker leaves none, and such asks set no price.
+    let only =
+        |name, member| Ok(bound(listings.get(name), member)?.or_else(|| Some(String::new())));
     Ok([
         bound(data.get("requestId"), "requestId")?,
         bound(product.get("providerProductId"), "providerProductId")?,
@@ -265,9 +268,8 @@ pub fn capture(row: &Fact, seller: &Seller, product: &Value) -> Result<[Option<S
         bound(listings.get("status"), "listings.status")?,
         bound(listings.get("coverage"), "listings.coverage")?,
         Some(row.recorded_at.clone()),
-        // None where the asks are of every one.
-        bound(listings.get("printing"), "listings.printing")?,
-        bound(listings.get("language"), "listings.language")?,
+        only("printing", "listings.printing")?,
+        only("language", "listings.language")?,
     ])
 }
 

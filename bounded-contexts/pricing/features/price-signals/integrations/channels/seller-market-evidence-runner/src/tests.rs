@@ -100,7 +100,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../seller-market-evidence-projection.ts"),
             "export function buildPricingSellerMarketEvidenceProjectionHandlers(",
             "",
-            0xc241_b935_59c6_f6c0,
+            0xa272_58a4_956c_3841,
         ),
         (
             include_str!(
@@ -262,8 +262,8 @@ fn a_capture_binds_each_member_as_postgresql_reads_it() {
             "unavailable",
             "complete",
             AT,
-            "NULL",
-            "NULL",
+            "",
+            "",
         ]
         .map(str::to_owned))
     );
