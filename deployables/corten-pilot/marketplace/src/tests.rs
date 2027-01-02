@@ -52,6 +52,8 @@ struct Stand {
     illustrated_catalog: bool,
     /// The list of every set fails, as before the API has it.
     no_sets: bool,
+    /// Counting a whole game takes this long for anyone.
+    counting: std::time::Duration,
     calls: Arc<Mutex<Vec<Call>>>,
     applied: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// The cart attempts the Checkout API kept, by id.
@@ -70,6 +72,11 @@ struct Stand {
     supply_behind: Arc<Mutex<usize>>,
     /// The policies a new account agrees to (`terms_asked`).
     terms: Arc<Mutex<Vec<Asked>>>,
+}
+
+/// Whether `path` asks for the count of a whole game.
+fn counts_a_game(path: &str) -> bool {
+    path.starts_with("/api/marketplace/items?") && path.contains("limit=1&")
 }
 
 /// A policy a new account agrees to: its key, version and href.
@@ -1137,8 +1144,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     // Counting a whole game takes `count_slow` far too long; what is for sale of it does not.
-    if session == "count_slow" && uri.path() == "/api/marketplace/items" && uri.query().is_some_and(|q| q.contains("limit=1&")) {
-        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    if counts_a_game(&uri.to_string()) {
+        let slow = if session == "count_slow" { std::time::Duration::from_secs(8) } else { stand.counting };
+        tokio::time::sleep(slow).await;
     }
     if session == "unlisted_slow" && uri.path() == UNLISTED_API {
         tokio::time::sleep(std::time::Duration::from_secs(8)).await;
@@ -4544,6 +4552,7 @@ impl Pilot {
             indexing: true,
             claim_token_entry: false,
             search_results_cache: Default::default(),
+            searches_under_way: Default::default(),
             search_categories_cache: Default::default(),
             search_category_cache: Default::default(),
             sets_cache: Default::default(),
@@ -12005,6 +12014,27 @@ async fn a_games_page_does_not_wait_for_a_slow_count() {
     let kinds = &kinds[..kinds.find("</nav>").unwrap()];
     assert!(text(kinds).contains("Everything") && !kinds.contains('('), "{kinds}");
     assert!(html.contains("game-newest") && html.contains("game-for-sale"), "{html}");
+}
+
+#[tokio::test]
+async fn visitors_who_come_while_a_game_is_counted_share_the_count() {
+    let counting = std::time::Duration::from_secs(5);
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, counting, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let counted = |html: &str| {
+        let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
+        text(&kinds[..kinds.find("</nav>").unwrap()]).contains('(')
+    };
+    for _ in 0..2 {
+        let (status, _, html) = pilot.send(get("/games/pokemon", None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!counted(&html), "{html}");
+    }
+    tokio::time::sleep(counting).await;
+    let (_, _, html) = pilot.send(get("/games/pokemon", None)).await;
+    assert!(counted(&html), "{html}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert_eq!(calls.iter().filter(|call| counts_a_game(&call.path)).count(), 1, "{calls:?}");
 }
 
 #[tokio::test]
