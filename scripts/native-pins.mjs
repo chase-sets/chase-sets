@@ -182,7 +182,11 @@ function createReader(root) {
   const locateSha = (file, start, at, sources) => {
     const named = [...read(file).slice(start, at).matchAll(SHA_ARGUMENT)];
     const values = named.map(({ 0: argument, index }) => valueOf(file, argument, start + index));
-    const textsIn = (some) => some.map((value) => value?.text).filter(Boolean).slice(-8);
+    const textsIn = (some) =>
+      some
+        .map((value) => value?.text)
+        .filter(Boolean)
+        .slice(-8);
     const last = values.findLastIndex((value) => value?.file);
     const ways = last < 0 ? [] : [{ source: values[last].file, texts: textsIn(values.slice(last + 1)) }];
     ways.push(...sources.map((source) => ({ source, texts: textsIn(values) })));
@@ -394,9 +398,7 @@ export function main(argv, { cwd = process.cwd(), log = console.log } = {}) {
   log(`${pins.length} pins read, ${stale.length} stale.`);
   const total = (some) => some.reduce((sum, { count }) => sum + count, 0);
   const affected = unread.filter((one) => one.affected);
-  log(
-    `Not read: ${total(unread)} hashes in other shapes or of data. The crates' own tests remain the check.`,
-  );
+  log(`Not read: ${total(unread)} hashes in other shapes or of data. The crates' own tests remain the check.`);
   if (affected.length > 0) log(`This branch may affect ${total(affected)} of them, so run the tests in:`);
   for (const { file, count } of affected) log(`  ${count} in ${file}`);
   return stale.length > 0 ? 1 : 0;
