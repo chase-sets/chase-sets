@@ -362,6 +362,11 @@ export async function operating(bench: Bench) {
           const what = `${tool} given ${JSON.stringify(given)}`;
           await same(bench.compare, what, 200, call(tool, given, callers["platform admin"]));
         }
+    if (when === during)
+      for (const search of ["card", " CARD ", "", "nobody's", 7]) {
+        const what = `${getSelectors} searched for ${JSON.stringify(search)}`;
+        await same(bench.compare, what, 200, call(getSelectors, { search }, callers["platform admin"]));
+      }
     await sameKept(bench, `what was kept of operators ${when}`);
   });
 }

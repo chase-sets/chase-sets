@@ -140,6 +140,75 @@ type Overview = Readonly<{
   documents: readonly Readonly<{ policyId: string; version: number; status: string; lifecycle: string }>[];
 }>;
 type Selectors = Readonly<Record<string, readonly Readonly<{ id: string; label: string }>[]>>;
+type Choices = Pick<Selectors, "catalogItems" | "products"> &
+  Readonly<{ hasMoreCatalogItems: boolean; hasMoreProducts: boolean }>;
+
+/** The cards and products a rule can name: the first of those a search finds, and those named by their ids. */
+async function choices(bench: Bench) {
+  const quarry = (n: number) => id("cat", 7_000 + n);
+  const ids = Array.from({ length: 60 }, (_, index) => quarry(index + 1));
+  const odd = quarry(61);
+  await everywhere(
+    bench,
+    `INSERT INTO marketplace_catalog_items (catalog_item_id, title, subtitle, status)
+     SELECT card, 'Quarry ' || lpad(n::text, 2, '0'),
+       CASE WHEN n <= 50 THEN 'Seam #' WHEN n < 60 THEN 'Pit #' ELSE '' END || CASE WHEN n < 60 THEN n::text ELSE '' END,
+       'active'
+     FROM unnest($1::text[]) WITH ORDINALITY AS cards(card, n)
+     UNION ALL SELECT $2, 'Quarry 5% of_a\\b', NULL, 'draft'`,
+    [ids, odd],
+  );
+  // Each is in two accounts' stock, the first with options and one of a card nobody knows.
+  await everywhere(
+    bench,
+    `INSERT INTO marketplace_supply_items
+       (item_id, account_id, catalog_catalog_item_id, product_id, selected_options, storage_location_id, total_quantity)
+     SELECT 'quarry_' || n || '_' || place, 'acc_' || place, card, card || '::',
+       CASE WHEN n = 1 THEN '[{"optionId":"opt_1"},{"optionId":"opt_2"},{"optionId":"opt_gone"}]'::jsonb ELSE '[]' END,
+       'loc_' || place, 0
+     FROM unnest($1::text[]) WITH ORDINALITY AS cards(card, n), generate_series(1, 2) AS place
+     WHERE n <= 55 OR n = 60`,
+    [[...ids.slice(0, 59), "cat_gone"]],
+  );
+  const found = async (
+    query: string,
+    right: readonly [readonly string[] | number, boolean, readonly string[] | number, boolean],
+  ) => {
+    const what = `what a rule can name by ${query}`;
+    const { native } = await bench.compare.same(what, 200, bench.at(`${selectors}?${query}`, operator));
+    const told = () => {
+      const { catalogItems, hasMoreCatalogItems, products, hasMoreProducts } = native.json<Choices>();
+      const as = (list: Choices["products"], wanted: readonly string[] | number) =>
+        typeof wanted === "number" ? list!.length : list!.map(({ label }) => label);
+      return [as(catalogItems, right[0]), hasMoreCatalogItems, as(products, right[2]), hasMoreProducts];
+    };
+    expected(bench, what, native, told, right);
+  };
+  const first = "Quarry 01, Seam #1";
+  const firstProduct = `${first}, Mint, good, opt_gone`;
+  await found("search=quarry", [50, true, 50, true]);
+  await found("search=", [50, true, 50, true]);
+  await found("search=%20%09", [50, true, 50, true]);
+  await found("search=seam%20QUARRY", [50, false, 50, false]);
+  await found("search=%2353&search=seam", [["Quarry 53, Pit #53"], false, ["Quarry 53, Pit #53"], false]);
+  await found("search=%2357+pit", [["Quarry 57, Pit #57"], false, [], false]);
+  await found("search=quarry+01", [[first], false, [firstProduct], false]);
+  for (const sign of ["5%25", "f_a", "a%5Cb"])
+    await found(`search=quarry+${sign}`, [["Quarry 5% of_a\\b"], false, [], false]);
+  await found("search=nobody%27s", [[], false, [], false]);
+  const named = [odd, quarry(1), quarry(60), "nobody", ""].map((card) => `&catalogItemId=${card}`).join("");
+  const products = ["cat_gone::", `${quarry(55)}::`, `${quarry(1)}::`].map(
+    (one) => `&productId=${encodeURIComponent(one)}`,
+  );
+  await found(`search=quarry+01${named}${products.join("")}`, [
+    [first, "Quarry 5% of_a\\b", "Quarry 60"],
+    false,
+    [firstProduct, "Quarry 55, Pit #55", "cat_gone::"],
+    false,
+  ]);
+  await everywhere(bench, "DELETE FROM marketplace_supply_items WHERE item_id LIKE 'quarry%'", []);
+  await everywhere(bench, "DELETE FROM marketplace_catalog_items WHERE catalog_item_id = ANY($1)", [[...ids, odd]]);
+}
 
 /** What a listing must show before it is published, as an operator sees it. */
 export async function evidencePolicies(bench: Bench) {
@@ -228,6 +297,7 @@ export async function evidencePolicies(bench: Bench) {
       ["opt_1", "Mint"],
     ],
   ]);
+  await choices(bench);
   await everyCaller(bench, "listing-evidence-policy.view", [
     ["GET", evidencePolicy, 200],
     ["GET", selectors, 200],

@@ -1,6 +1,6 @@
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SetBrowseError, SetBrowseReads,
-    SetGrid, SetLookup, SetPrintings, SetRecord, browse_set,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseError,
+    SetBrowseReads, SetGrid, SetLookup, SetPrintings, SetRecord, SetSections, browse_set,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -10,6 +10,7 @@ enum Call {
     Lookup(String),
     Printings(String),
     Batch(Vec<String>),
+    Sections(String),
     Grid(Option<Vec<String>>),
 }
 
@@ -20,6 +21,7 @@ struct Fixture {
     graph: HashMap<String, ReferenceRecord>,
     total: Option<usize>,
     printings: Vec<PrintingCount>,
+    sections: Vec<SectionRow>,
     fail_batch: bool,
 }
 
@@ -72,6 +74,16 @@ impl SetBrowseReads for Fixture {
         let [token] = read.tokens();
         self.calls.push(Call::Printings(token));
         Ok(self.printings.clone())
+    }
+
+    async fn set_sections(
+        &mut self,
+        read: SetSections<'_>,
+    ) -> Result<Vec<SectionRow>, Self::Error> {
+        assert_eq!(read.type_keys(), ["set", "expansion"]);
+        assert!(read.statement().contains("record.reference_record_id = $1"));
+        self.calls.push(Call::Sections(read.release_id.into()));
+        Ok(self.sections.clone())
     }
 
     async fn search_grid(
@@ -228,7 +240,7 @@ async fn uses_the_resolved_reference_for_the_grid_and_serializes_the_original_wi
             "reference_record_id":"ref_set", "type_key":"expansion", "key":"new",
             "slug":"new-set", "name":"New Set", "code":"  ABC ", "game":"Nearest Game",
             "release_date":" 2026-11-30 ", "reference_card_count":24, "status":"active",
-            "item_count":68, "editions":[], "edition":null, "items":["item-2","item-1"], "updated_at":"2026-11-30 00:00:00+00",
+            "item_count":68, "editions":[], "edition":null, "release":null, "sections":[], "items":["item-2","item-1"], "updated_at":"2026-11-30 00:00:00+00",
         })
     );
     assert_eq!(
@@ -239,6 +251,7 @@ async fn uses_the_resolved_reference_for_the_grid_and_serializes_the_original_wi
             Call::Batch(vec!["ref_set".into()]),
             Call::Batch(vec!["leaf".into(), "near".into(), "missing".into()]),
             Call::Batch(vec!["deep".into()]),
+            Call::Sections("ref_set".into()),
             Call::Grid(None),
         ]
     );
@@ -282,6 +295,52 @@ async fn an_edition_is_a_page_of_its_items_and_an_unknown_one_is_none() {
 }
 
 #[tokio::test]
+async fn a_section_names_its_release_and_both_name_the_sections() {
+    let row = |id: &str, slug: &str, name: &str, items| SectionRow {
+        reference_record_id: id.into(),
+        slug: slug.into(),
+        name: name.into(),
+        items,
+    };
+    let (id, mut gallery) = node("ref_set", "expansion", "Crown Zenith Galarian Gallery", &[]);
+    gallery.relationships = json!([
+        {"relationshipType": "part-of", "referenceId": "series"},
+        {"relationshipType": "section-of", "referenceId": "release"},
+    ]);
+    let mut asked = Fixture {
+        set: Some(set("active", json!({}))),
+        graph: HashMap::from([(id, gallery)]),
+        sections: vec![
+            row("release", "crown-zenith", "Crown Zenith", 0),
+            row("ref_set", "gallery", "Crown Zenith Galarian Gallery", 70),
+        ],
+        ..Fixture::default()
+    };
+    let page = browse_set(&mut asked, "gallery", None).await;
+    let page = serde_json::to_value(page.unwrap().unwrap()).unwrap();
+    assert!(asked.calls.contains(&Call::Sections("release".into())));
+    assert_eq!(
+        page["release"],
+        json!({"slug": "crown-zenith", "name": "Crown Zenith"})
+    );
+    let sections = json!([{"slug": "gallery", "name": "Galarian Gallery", "item_count": 70}]);
+    assert_eq!(page["sections"], sections);
+
+    let mut asked = Fixture {
+        set: Some(set("active", json!({}))),
+        sections: vec![
+            row("ref_set", "crown-zenith", "Crown Zenith", 0),
+            row("gallery", "gallery", "Crown Zenith Galarian Gallery", 70),
+        ],
+        ..Fixture::default()
+    };
+    let page = browse_set(&mut asked, "crown-zenith", None).await;
+    let page = serde_json::to_value(page.unwrap().unwrap()).unwrap();
+    assert_eq!(page["release"], Value::Null);
+    assert_eq!(page["sections"], sections);
+}
+
+#[tokio::test]
 async fn caps_reference_expansion_and_falls_back_to_page_count_only_without_a_total() {
     for (total, expected) in [(None, 2), (Some(0), 0)] {
         let mut fixture = Fixture {
@@ -311,9 +370,10 @@ async fn caps_reference_expansion_and_falls_back_to_page_count_only_without_a_to
             ),
             (None, None, None, None)
         );
-        assert_eq!(fixture.calls.len(), 8);
+        assert_eq!(fixture.calls.len(), 9);
         assert_eq!(fixture.calls[6], Call::Batch(vec!["d".into()]));
-        assert_eq!(fixture.calls[7], Call::Grid(None));
+        assert_eq!(fixture.calls[7], Call::Sections("ref_set".into()));
+        assert_eq!(fixture.calls[8], Call::Grid(None));
         assert!(fixture.graph.contains_key("too-far"));
     }
 }
