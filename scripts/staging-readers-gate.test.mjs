@@ -642,6 +642,8 @@ describe("the gate in a release", () => {
         GITHUB_WORKSPACE: process.cwd(),
         GITHUB_SHA: "HEAD",
         STAGING_READERS_GATE_MODE: mode,
+        PLATFORM_ADMIN_EMAIL: "",
+        PLATFORM_ADMIN_PASSWORD: "",
       },
     });
     const calls = existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "";
@@ -726,7 +728,8 @@ describe("the gate in a release", () => {
     const run = (mode) =>
       spawnSync(process.execPath, ["scripts/staging-readers-gate.mjs", root], {
         encoding: "utf8",
-        env: { ...process.env, STAGING_READERS_GATE_MODE: mode },
+        // Without the admin's sign-in, whatever this machine's environment holds: the script must not reach staging.
+        env: { ...process.env, STAGING_READERS_GATE_MODE: mode, PLATFORM_ADMIN_EMAIL: "", PLATFORM_ADMIN_PASSWORD: "" },
       });
 
     const reported = run("report");
@@ -742,8 +745,9 @@ describe("the gate in a release", () => {
     const upload = steps[gateAt + 1];
     expect(upload).toMatchObject({
       name: "Upload staging readers report",
-      if: "always() && steps.staging_readers_gate.conclusion != 'skipped'",
+      if: "${{ !cancelled() && steps.staging_readers_gate.conclusion != 'skipped' }}",
       "continue-on-error": true,
+      "timeout-minutes": 1,
       with: { name: "staging-readers-gate", path: EVIDENCE_PATH, "if-no-files-found": "ignore" },
     });
     const using = (name) => JSON.stringify(steps.find((step) => step.name === name));

@@ -1958,10 +1958,12 @@ jobs:
           fi
           exit "$status"
 
-      # Its own upload, so that a missing report can never fail the upload of the Buy Now evidence.
+      # Its own upload, so that a missing report can never fail the upload of the Buy Now evidence. It can
+      # neither fail the job nor hold it for more than a minute.
       - name: Upload staging readers report
-        if: always() && steps.staging_readers_gate.conclusion != 'skipped'
+        if: ${{ !cancelled() && steps.staging_readers_gate.conclusion != 'skipped' }}
         continue-on-error: true
+        timeout-minutes: 1
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: staging-readers-gate
