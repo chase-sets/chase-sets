@@ -697,13 +697,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function toObservations(",
             "\nexport async function normalizeTcgdexImageAsset(",
-            0x0c2c_bd15_a6a3_464e,
+            0x740b_9b2f_76a1_b275,
         ),
         (
             TCGDEX_CLIENT,
             "function sanitizeTcgdexCardPayload(",
             "\nfunction toJsonValue(",
-            0xc453_e85a_62db_6863,
+            0x1aea_e516_829c_b25c,
         ),
         (
             TCGDEX_CLIENT,
@@ -795,12 +795,6 @@ fn the_rules_are_the_incumbent_text() {
             "",
             "the pictures of single prints",
             0x30d7_ede0_1699_3446,
-        ),
-        (
-            TCGDEX_CLIENT,
-            "function buildImageDisclaimer(",
-            "\n}\n",
-            0x1086_2e3d_417f_907d,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0xaf32_339d_3d90_279a),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),

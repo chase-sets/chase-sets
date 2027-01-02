@@ -43,6 +43,7 @@ import type {
   PromotionTargetSession,
 } from "./promotion-target-exclusion";
 import type { CatalogPromotionCurrentItem } from "./promotion-display-identity";
+import { planAsCreated, plansWithAnyNote } from "./picture-note-plan";
 import { guardPromotionMaterial } from "./promotion-material-guards";
 import { canonicalPromotionReferenceText } from "./promotion-reference-canonicalization";
 import {
@@ -293,12 +294,14 @@ async function proveRetainedCreate(
           });
           if (
             plan.status === "planned" &&
-            matchesRetainedPromotionFingerprint(
-              plan.plan,
-              source.promotionPlanFingerprint,
-              version.profile.catalogFieldMapping.blueprintKey,
-              source.languageCode,
-              recordedFallbacks,
+            plansWithAnyNote(plan.plan, normalized).some((each) =>
+              matchesRetainedPromotionFingerprint(
+                each,
+                source.promotionPlanFingerprint!,
+                version.profile.catalogFieldMapping.blueprintKey,
+                source.languageCode,
+                recordedFallbacks,
+              ),
             )
           )
             matched = true;
@@ -325,18 +328,19 @@ async function proveRetainedCreate(
           promoteAsDraft,
         });
         if (plan.status !== "planned") continue;
-        const previousCommands = withoutImageFallback(plan.plan);
+        const created = planAsCreated(plan.plan, normalized, history);
+        const previousCommands = withoutImageFallback(created);
         const previousFingerprint =
-          previousCommands.length === plan.plan.commands.length
+          previousCommands.length === created.commands.length
             ? null
-            : catalogProviderPromotionPlanFingerprint({ ...plan.plan, commands: previousCommands });
+            : catalogProviderPromotionPlanFingerprint({ ...created, commands: previousCommands });
         const retainedLegacyCreate =
           previousFingerprint !== null &&
           (source.promotionPlanFingerprint === previousFingerprint ||
             [...evidence.bindings.values()].some(
               (binding) => binding?.execution?.planFingerprint === previousFingerprint,
             ));
-        const commands = retainedLegacyCreate ? previousCommands : plan.plan.commands;
+        const commands = retainedLegacyCreate ? previousCommands : created.commands;
         let state = initialCatalogItemState;
         const expected: CatalogItemEvent[] = [];
         for (const [index, command] of commands.entries()) {
@@ -363,8 +367,8 @@ async function proveRetainedCreate(
             currentItem: promotionCurrentItem(item),
             promoteAsDraft,
           });
-          if (refresh.status === "planned") {
-            const after = withoutImageFallback(refresh.plan).reduce(
+          for (const refreshed of refresh.status === "planned" ? plansWithAnyNote(refresh.plan, normalized) : []) {
+            const after = withoutImageFallback(refreshed).reduce(
               (state, command) => decideCatalogItem(state, command).reduce(evolveCatalogItem, state),
               item,
             );
@@ -372,7 +376,7 @@ async function proveRetainedCreate(
               isDeepStrictEqual(after, item) &&
               (!source.promotionPlanFingerprint ||
                 matchesRetainedPromotionFingerprint(
-                  refresh.plan,
+                  refreshed,
                   source.promotionPlanFingerprint,
                   version.profile.catalogFieldMapping.blueprintKey,
                   source.languageCode,

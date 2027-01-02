@@ -34,6 +34,7 @@ import {
   type CatalogPromotionDisplayIdentityOutcome,
   type CatalogPromotionCurrentItem,
 } from "./promotion-display-identity";
+import { pictureNoteOf } from "./picture-note";
 import { promotionImageFallbackCommand } from "./promotion-image-fallback";
 
 export type CatalogProviderPromotionMode = "create" | "refresh";
@@ -998,7 +999,7 @@ function pokemonCardCommands(input: {
       languageCode: input.normalized.languageCode,
       title: localizedText(input.metadata.title),
       subtitle: localizedText(input.metadata.subtitle),
-      description: localizedText(input.normalized.imageDisclaimer ?? ""),
+      description: localizedText(pictureNoteOf(input.normalized)),
     });
     commands.push({
       type: "AssignBlueprintToCatalogItem",
@@ -1010,7 +1011,7 @@ function pokemonCardCommands(input: {
       languageCode: input.normalized.languageCode,
       title: localizedText(input.metadata.title),
       subtitle: localizedText(input.metadata.subtitle),
-      description: localizedText(input.normalized.imageDisclaimer ?? ""),
+      description: localizedText(pictureNoteOf(input.normalized)),
     });
   }
 

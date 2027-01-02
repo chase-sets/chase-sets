@@ -1180,8 +1180,7 @@ fn a_card_is_recorded_without_its_prices() {
     assert_eq!(first["observationId"], "tcgdex_en_sv08_5_1");
     assert_eq!(second["externalKey"], "sv08.5-1:reverse-holo");
     assert_eq!(first["imageDisclaimer"], Value::Null);
-    let told = second["imageDisclaimer"].as_str().unwrap();
-    assert!(told.contains("represents the Reverse Foil variant"));
+    assert_eq!(second["imageDisclaimer"], OTHER_PRINT_NOTE);
     assert_eq!(first["sourcePayload"].get("pricing"), None);
     assert_eq!(
         first["sourcePayload"]["variants_detailed"],
@@ -1307,21 +1306,23 @@ fn a_card_that_tcgdex_has_no_picture_of_has_that_of_pokemon_tcg_data() {
         let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
         let [first, second] = payloads.unwrap().try_into().unwrap();
         assert!(first["imageDisclaimer"].is_null());
-        let said = second["imageDisclaimer"].as_str().unwrap();
-        let of = said.split_once(" provides one image for this").unwrap().0;
+        assert_eq!(second["imageDisclaimer"], OTHER_PRINT_NOTE);
         let [base, urls] = ["imageBaseUrl", "sourceImageUrls"].map(|of| first[of].clone());
-        (base, urls, of.to_owned())
+        (base, urls)
     };
     // The address is that of the file itself.
     let there = json!("https://images.pokemontcg.io/ecard2/H1_hires.png");
-    let told = (there.clone(), json!([there]), "Pokemon TCG Data".into());
+    let told = (there.clone(), json!([there]));
     assert_eq!(pictured(Value::Null), told);
     let named = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
     let urls = json!([format!("{named}/high.webp")]);
-    assert_eq!(
-        pictured(named.into()),
-        (named.into(), urls, "TCGDex".into())
-    );
+    assert_eq!(pictured(named.into()), (named.into(), urls));
+}
+
+#[test]
+fn the_note_on_a_picture_is_the_incumbents() {
+    let incumbent = include_str!("../../../providers/tcgdex/other-print-note.ts");
+    assert!(incumbent.contains(&format!("otherPrintNote = \"{OTHER_PRINT_NOTE}\";")));
 }
 
 #[test]
@@ -1354,11 +1355,7 @@ fn a_print_has_its_own_picture_where_there_is_one() {
     let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
     let machamp = payloads.unwrap().remove(0);
     assert_eq!(machamp["imageBaseUrl"], pictures::of_print("base1-8u"));
-    let said = machamp["imageDisclaimer"].as_str().unwrap();
-    assert!(
-        said.starts_with("There is no image of this print."),
-        "{said}"
-    );
+    assert_eq!(machamp["imageDisclaimer"], OTHER_PRINT_NOTE);
 }
 
 #[test]

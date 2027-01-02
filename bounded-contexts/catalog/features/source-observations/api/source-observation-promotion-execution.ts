@@ -64,6 +64,8 @@ import {
   type CatalogProviderPromotionCommandPlanResult,
 } from "./promotion/provider-promotion-command-planner";
 import { showsOperatorPicture } from "./promotion/operator-picture";
+import { refreshedPictureNote } from "./promotion/picture-note";
+import { planAsCreated, plansWithAnyNote, planWithNote } from "./promotion/picture-note-plan";
 import type { CatalogProviderDuplicatePreventionResolvedReference } from "./promotion/provider-duplicate-prevention-resolver";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -88,7 +90,11 @@ import {
  * Reference Record targets before writing alias facts.
  */
 type CatalogItemPromotionResult = SourceObservationPromotionProfileEvidence &
-  Readonly<{ referenceRecordIdsByTypeKey: Readonly<Record<string, string>> }>;
+  Readonly<{
+    referenceRecordIdsByTypeKey: Readonly<Record<string, string>>;
+    /** Of a plan that was not executed: its fingerprint with each picture note it may have been recorded with. */
+    recordablePlanFingerprints?: readonly string[];
+  }>;
 
 export async function createCatalogDraftFromObservation(input: {
   items: CatalogItemServices;
@@ -185,7 +191,13 @@ export async function createCatalogDraftFromObservation(input: {
     });
   }
 
-  return { ...promotionEvidenceFromPlan(plan), referenceRecordIdsByTypeKey };
+  return {
+    ...promotionEvidenceFromPlan(plan),
+    referenceRecordIdsByTypeKey,
+    ...(input.executeCommands === false
+      ? { recordablePlanFingerprints: recordablePlanFingerprints(plan, input.normalized) }
+      : {}),
+  };
 }
 
 export async function refreshCatalogItemFromObservation(input: {
@@ -287,7 +299,13 @@ export async function refreshCatalogItemFromObservation(input: {
     });
   }
 
-  return { ...promotionEvidenceFromPlan(plan), referenceRecordIdsByTypeKey };
+  return {
+    ...promotionEvidenceFromPlan(plan),
+    referenceRecordIdsByTypeKey,
+    ...(input.executeCommands === false
+      ? { recordablePlanFingerprints: recordablePlanFingerprints(plan, input.normalized) }
+      : {}),
+  };
 }
 
 /**
@@ -444,6 +462,16 @@ function promotionEvidenceFromPlan(
     promotionProfileVersion: plan.plan.profileVersion,
     promotionPlanFingerprint: plan.plan.planFingerprint,
   };
+}
+
+/** The fingerprints a promotion of this record may have recorded for this plan, whose picture note can differ. */
+export function recordablePlanFingerprints(
+  planned: CatalogProviderPromotionCommandPlanResult,
+  normalized: CatalogItemPromotableSourceObservationNormalized,
+): readonly string[] {
+  return planned.status === "planned"
+    ? plansWithAnyNote(planned.plan, normalized).map(({ planFingerprint }) => planFingerprint)
+    : [];
 }
 
 export function referenceDataPromotionEvidence(input: {
@@ -686,19 +714,51 @@ function showsRefusedAddress({ evidence, targetId }: PromotionTargetSession): bo
 
 /**
  * The plan for this picture, or the unfinished one without a picture when that is what was bound: TCGdex may have
- * added the file since. Only that plan can resume, and the next refresh adds the picture.
+ * added the file since. Only that plan can resume, and the next refresh adds the picture. An unfinished plan also
+ * resumes with the picture note it was bound with.
  */
 async function planAsBound(
   session: PromotionTargetSession | undefined,
   input: PlanWithoutPicture,
   picture: PicturePlanned,
 ): Promise<CatalogProviderPromotionCommandPlanResult> {
-  const plan = await planCatalogProviderPromotionCommands({ ...input, ...picture });
-  if (!session || !picture.productAssetSet) return plan;
+  const planOf = async (chosen: PicturePlanned) =>
+    withPictureNote(await planCatalogProviderPromotionCommands({ ...input, ...chosen }), session, input, chosen);
+  const plan = await planOf(picture);
+  if (!session) return plan;
   const bound = new Set(resumableExecutions(session, input.mode).map(({ planFingerprint }) => planFingerprint));
   if (bound.size === 0 || (plan.status === "planned" && bound.has(plan.plan.planFingerprint))) return plan;
-  const without = await planCatalogProviderPromotionCommands({ ...input, productAssetSet: null, picturePlan: "kept" });
-  return without.status === "planned" && bound.has(without.plan.planFingerprint) ? without : plan;
+  const others = picture.productAssetSet
+    ? [plan, await planOf({ productAssetSet: null, picturePlan: "kept" })]
+    : [plan];
+  for (const other of others) {
+    if (other.status !== "planned") continue;
+    const unfinished = plansWithAnyNote(other.plan, input.normalized).find((each) => bound.has(each.planFingerprint));
+    if (unfinished) return { ...other, plan: unfinished };
+  }
+  return plan;
+}
+
+/** The plan with the description its Item should have now. An Item that exists already is created as it was. */
+function withPictureNote(
+  planned: CatalogProviderPromotionCommandPlanResult,
+  session: PromotionTargetSession | undefined,
+  { mode, normalized }: PlanWithoutPicture,
+  { productAssetSet, picturePlan }: PicturePlanned,
+): CatalogProviderPromotionCommandPlanResult {
+  if (planned.status !== "planned" || normalized.kind !== "pokemon-card") return planned;
+  const item = session?.evidence.items.get(session.targetId);
+  const history = session?.evidence.histories.get(`catalog.item-${session.targetId}`) ?? [];
+  if (mode === "create") {
+    const isPictured = productAssetSet !== null || picturePlan === "unchecked";
+    const plan = isPictured ? planned.plan : planWithNote(planned.plan, "");
+    return { ...planned, plan: planAsCreated(plan, normalized, history) };
+  }
+  const isOperators = session !== undefined && showsOperatorPicture(session.targetId, session.evidence);
+  const note = refreshedPictureNote(normalized, item, history, {
+    shows: productAssetSet ? "records" : isOperators ? "operators" : picturePlan === "kept" ? "same" : "none",
+  });
+  return { ...planned, plan: planWithNote(planned.plan, note) };
 }
 
 /**
