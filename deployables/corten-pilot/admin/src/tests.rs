@@ -672,6 +672,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         .into_response();
     }
     if let Some(rest) = uri.path().strip_prefix(CATALOG) {
+        if method == Method::GET
+            && let Some(answer) = uri.query().and_then(|query| picks(rest, query))
+        {
+            return answer;
+        }
         return catalog_api(method, rest, &headers, &body);
     }
     let Some(rest) = uri.path().strip_prefix(POLICIES) else {
@@ -695,6 +700,27 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What a form picks from, 500 records at most: of one status where the query names one. There are
+/// more fields and active dimensions than that, but most of the fields are archived. The draft field
+/// comes before the active one.
+fn picks(rest: &str, query: &str) -> Option<Response> {
+    let status = query.strip_prefix("limit=500")?;
+    let status = if status.is_empty() { None } else { Some(status.strip_prefix("&status=")?) };
+    let mut active_field = catalog_field("fld_seed");
+    active_field["status"] = json!("active");
+    let (items, others) = match rest {
+        "/dimensions" => (json!([dimension("dim_seed", "active")]), if status == Some("draft") { 0 } else { 600 }),
+        "/fields" => (json!([catalog_field("fld_draft"), active_field]), if status.is_none() { 600 } else { 0 }),
+        "/categories" => (json!([catalog_category("ctg_seed")]), 0),
+        "/components" => (json!([catalog_component("cmp_seed")]), 0),
+        "/blueprints" => (catalog_blueprints()["items"].clone(), 0),
+        _ => return None,
+    };
+    let kept = |item: &&Value| status.is_none_or(|status| item["status"] == status);
+    let items: Vec<&Value> = items.as_array().unwrap().iter().filter(kept).collect();
+    Some(Json(json!({ "items": items, "total": items.len() + others })).into_response())
 }
 
 /// What Fulfillment counts an account still has to ship: `acc_1` has orders on both channels and
@@ -4690,8 +4716,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
-    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
-    // more than one read gives, so one is typed rather than some being out of reach.
+    // A rule's dialog is drawn when it is opened: its field is picked by name, however many are
+    // archived. The active dimensions are more than one read gives, so one is typed rather than some
+    // being out of reach.
     for (kind, dialog, offered, typed) in [
         ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
         ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
@@ -4702,6 +4729,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
             let (status, headers, html) = pilot.send(request).await;
             assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
             assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+            // The active records come before the drafts.
+            let draft = html.find(r#"<option value="fld_draft""#);
+            assert!(kind != "field-rules" || html.find(offered) < draft, "{at}: {html}");
         }
     }
 

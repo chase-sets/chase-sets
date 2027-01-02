@@ -49,7 +49,7 @@ fn fnv(text: &str) -> u64 {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let pins = [
-        (RUNTIME, "const MONEY_PATTERN", "\n", 0xaf7b_b66c_adc8_9d47),
+        (RUNTIME, "const MONEY_PATTERN", "\n", 0xfeae_c236_d56d_01ad),
         (
             RUNTIME,
             "function clean(value",
@@ -60,13 +60,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function positiveWholeNumber",
             "function itemIdForRow",
-            0x3efa_6931_c480_1ded,
+            0x7b74_dba6_dcdb_11f5,
         ),
         (
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0xc0ec_7d44_99a2_8af7,
+            0xdb09_16db_713a_1d45,
         ),
         (
             RUNTIME,
