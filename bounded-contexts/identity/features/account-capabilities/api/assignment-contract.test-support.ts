@@ -46,18 +46,23 @@ const registry = [
   },
 ] as const;
 
+export function assignmentRuntime(store: EventStore, overrides: Partial<typeof declaration> = {}, target = true) {
+  return createAccountCapabilityRuntime(
+    { eventStore: store, checkpointStore: {} as never, db: {} as never },
+    {
+      authority: parseCapabilityAdministrationAuthority(JSON.stringify({ ...declaration, ...overrides }), scope),
+      registry,
+      targetAccountInTenant: async () => target,
+      now: () => instant,
+    },
+  );
+}
+
+export const grantAssignment = (services: ReturnType<typeof assignmentRuntime>) =>
+  services.attemptAccountCapabilityAssignment("grant", actor, input, context);
+
 export function defineAssignmentContract(getStore: () => Promise<EventStore>) {
-  function runtime(store: EventStore, overrides: Partial<typeof declaration> = {}, target = true) {
-    return createAccountCapabilityRuntime(
-      { eventStore: store, checkpointStore: {} as never, db: {} as never },
-      {
-        authority: parseCapabilityAdministrationAuthority(JSON.stringify({ ...declaration, ...overrides }), scope),
-        registry,
-        targetAccountInTenant: async () => target,
-        now: () => instant,
-      },
-    );
-  }
+  const runtime = assignmentRuntime;
   const receipts = (store: EventStore) => store.readStream({ streamId: AUTHORITY_RECEIPT_STREAM });
   const assignments = (store: EventStore) => store.readStream({ streamId: assignmentStream });
   const audits = async (store: EventStore) =>

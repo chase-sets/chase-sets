@@ -10,7 +10,7 @@ import {
 import { ImportCsvError, parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import { EbayImportConflict, type EbayRowConflict } from "../domain/ebay-import-conflicts";
 import { listInventoryImportSourceProfiles, type InventoryImportSourceKey } from "../domain/import-source-profiles";
-import type { InventoryImportQuantityMode } from "../domain/import-source-adapters";
+import { getInventoryImportSourceAdapter, type InventoryImportQuantityMode } from "../domain/import-source-adapters";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import {
   parseSelectedOptionsInput,
@@ -20,6 +20,7 @@ import { withInventoryMutationAttempt } from "../../../support/runtime-support/m
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 
 function ebayProblem(conflict: EbayRowConflict) {
@@ -82,8 +83,9 @@ function unreadImport(error: unknown, csvText: string | undefined) {
   return t("inventory.features.importBatches.api.route.import.source.not.accepted");
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("inventory.features.importBatches.api.route.request.failed");
+/** Whether the import itself was refused. Any other fault says nothing about the file, and the import may be stored. */
+function isImportRefusal(error: unknown): error is InventoryDomainError | ImportCsvError {
+  return (error instanceof InventoryDomainError || error instanceof ImportCsvError) && !isCommitOutcomeUnknown(error);
 }
 
 function canReadJob(job: InventoryImportBatchJob | null, context: EventStoreContext): job is InventoryImportBatchJob {
@@ -242,19 +244,8 @@ function resolveRowFailure(error: unknown) {
     const status = error.code === "invalid_row_facts" || error.code === "missing_row_facts" ? 400 : 409;
     return { status, body: { error: { code: error.code, message: error.message } } } as const;
   }
-  return {
-    status: 400,
-    body: {
-      error: {
-        code: "validation_failed",
-        // Domain messages are fixed Inventory text; anything else (driver, parser) is never echoed.
-        message:
-          error instanceof InventoryDomainError
-            ? error.message
-            : t("inventory.features.importBatches.api.route.request.failed"),
-      },
-    },
-  } as const;
+  if (!isImportRefusal(error)) throw error;
+  return { status: 400, body: { error: { code: "validation_failed", message: error.message } } } as const;
 }
 
 export function inventoryImportBatchRoutes(services: InventoryImportBatchServices) {
@@ -283,11 +274,19 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
   app.post("/", async (c) => {
     const actor = c.get("actor");
     let csvText: string | undefined;
+    const unread = (error: unknown) =>
+      c.json({ error: { code: "validation_failed", message: unreadImport(error, csvText) } }, 400);
+    let body: Awaited<ReturnType<typeof parseCreateBatchRequest>>;
     try {
-      const body = await parseCreateBatchRequest(c);
+      body = await parseCreateBatchRequest(c);
       // Rows sent already read are what the import takes, whatever text came with them.
       if (body.parsedRows === undefined) csvText = body.csvText;
+      getInventoryImportSourceAdapter(body.sourceKey);
       if (c.req.raw.signal.aborted) throw new Error("Import request was aborted before acceptance.");
+    } catch (error) {
+      return unread(error);
+    }
+    try {
       const job = await services.enqueueCreateBatchJob(
         {
           accountId: actor.accountId as AccountId,
@@ -321,15 +320,8 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
           400,
         );
       }
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: unreadImport(error, csvText),
-          },
-        },
-        400,
-      );
+      if (!isImportRefusal(error)) throw error;
+      return unread(error);
     }
   });
 
@@ -421,15 +413,8 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
       );
       return c.json(toInventoryImportBatchJobStatus(job), 202);
     } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: errorMessage(error),
-          },
-        },
-        400,
-      );
+      if (!isImportRefusal(error)) throw error;
+      return c.json({ error: { code: "validation_failed", message: error.message } }, 400);
     }
   });
 

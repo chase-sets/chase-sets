@@ -8,6 +8,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { IdentityApiEnv } from "../../../api";
 import {
   activeSnapshot,
@@ -325,5 +326,29 @@ describe("terms of service consent route", () => {
     const response = await buildApp(deps).request("/consents/terms-of-service/accept", { method: "POST" });
     expect(response.status).toBe(200);
     expect(deps.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("does not record an acceptance again that may be stored", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const key = "identity.terms-of-service-active-version";
+      const deps = {
+        ...buildDeps([], recordingAuthorityReader({ [key]: () => activeSnapshot(key, "v1") })),
+        publication: {
+          ...identityConsentPolicyPublications["terms-of-service"],
+          consentActivatable: true,
+          version: "v1" as const,
+        },
+      };
+      deps.commandHandler.mockRejectedValue(await lostCommitAnswer());
+      const response = await buildApp(deps).request("/consents/terms-of-service/accept", {
+        method: "POST",
+        body: JSON.stringify({ version: "v1", contentFingerprint: deps.publication.contentFingerprint }),
+      });
+      expect(response.status).toBe(500);
+      expect(deps.commandHandler).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
