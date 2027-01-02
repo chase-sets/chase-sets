@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChannelFees, SameEarningsRules } from "./same-earnings";
+import { HIGHEST_REFERENCE_MINOR, type ChannelFees, type SameEarningsRules } from "./same-earnings";
 
 const bps = (most: number) => z.number().int().min(0).max(most);
 const minor = (most: number) => z.number().int().min(0).max(most);
@@ -35,7 +35,7 @@ export const earningsRequestSchema = z.strictObject({
   rules: z.strictObject({
     restOfOrderMinor: minor(PRICE),
     mostBelowBps: bps(9_900),
-    lowestPriceMinor: z.number().int().min(1).max(PRICE).nullable(),
+    lowestPriceMinor: z.number().int().min(1).max(HIGHEST_REFERENCE_MINOR).nullable(),
     fees: z.strictObject({ tcgplayer: channelFeesSchema, ebay: channelFeesSchema }),
   }),
 });

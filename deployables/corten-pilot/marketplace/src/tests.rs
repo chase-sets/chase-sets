@@ -5409,7 +5409,7 @@ fn same_earnings_api(session: &str, uri: &Uri, body: &str) -> Option<Response> {
         Json(json!({
             "totals": {
                 "listings": if none { 0 } else { 120 }, "units": if none { 0 } else { 607 },
-                "unpriced": {"currency": 0, "price": 0, "fee-terms": 0, "measure": if none { 0 } else { 1 }},
+                "unpriced": {"currency": 0, "price": 0, "too-high": 0, "fee-terms": 0, "measure": if none { 0 } else { 1 }},
                 "channels": {"tcgplayer": total(123456, 0), "ebay": total(130000, 0), "chase-sets": total(110000, 3)},
             },
             "listingsLeftOut": 0,
@@ -47780,7 +47780,7 @@ async fn a_seller_compares_what_every_channel_leaves_them() {
     let words = text(&html);
     for expected in [
         "This is a preview. It doesn’t change any price.",
-        "All 607 cards on each channel",
+        "All 607 cards left to sell, on each channel",
         "$1,234.56",
         "$1,100.00",
         "3 listings stop at the most you allow below.",

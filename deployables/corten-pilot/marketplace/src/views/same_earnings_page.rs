@@ -44,6 +44,7 @@ fn reason(p: Pilot, code: &str) -> &'static str {
     match code {
         "currency" => p.same_earnings_no_currency(),
         "price" => p.same_earnings_no_price(),
+        "too-high" => p.same_earnings_too_high(),
         "measure" => p.same_earnings_no_measure(),
         _ => p.same_earnings_no_fee_terms(),
     }
@@ -312,7 +313,7 @@ fn Row<'a>(p: Pilot, screen: &'a EarningsScreen, row: &'a EarningsRow) -> impl R
                         <div class={Channel}>
                             <h4 class={Name}>
                                 {channel_name(p, channel)}
-                                if channel == row.reference { {" "}<span class={Muted}>{p.same_earnings_stays()}</span> }
+                                if channel == row.reference && earnings.limit.is_none() { {" "}<span class={Muted}>{p.same_earnings_stays()}</span> }
                             </h4>
                             <Amounts
                                 p={p}

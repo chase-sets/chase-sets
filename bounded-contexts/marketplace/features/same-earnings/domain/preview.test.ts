@@ -59,23 +59,23 @@ const of = (changed: Partial<PricedListing> = {}) =>
 
 describe("the price preview", () => {
   it("keeps the TCGplayer price of a raw card and the eBay price of a graded one", () => {
-    expect(of()).toMatchObject({
+    expect(of().row).toMatchObject({
       reference: "tcgplayer",
       referencePriceMinor: 500,
-      channels: { tcgplayer: { priceMinor: 500 }, ebay: { priceMinor: 510 }, "chase-sets": { priceMinor: 406 } },
+      channels: { tcgplayer: { priceMinor: 500 }, ebay: { priceMinor: 510 }, "chase-sets": { priceMinor: 405 } },
     });
     const slab = of({
       graded: true,
       priceAmount: "36.99",
       measure: { ...card, unitHeightInches: 0.25, unitWeightOunces: 2, physicalFlags: ["rigid"] },
-    });
+    }).row;
     expect(slab).toMatchObject({ reference: "ebay", channels: { ebay: { priceMinor: 3_699 } } });
     // A slab ships in a parcel, so its buyer pays far more than the card's price when it is bought alone.
     expect(slab.channels!["chase-sets"].aloneMinor).toBeGreaterThan(slab.channels!["chase-sets"].priceMinor + 300);
   });
 
   it("charges the fee Commercial Terms would charge", () => {
-    for (const priceAmount of ["0.01", "0.46", "5.00", "836.12", "836.13", "2000.00"])
+    for (const priceAmount of ["0.25", "0.46", "5.00", "836.12", "836.13", "2000.00"])
       for (const [fixed, cap] of [
         ["0.00", "25.00"],
         ["0.20", "1.00"],
@@ -84,11 +84,13 @@ describe("the price preview", () => {
         const locked = { ...lock.terms, marketplaceSalesFeeFixedAmount: fixed, marketplaceSalesFeeCapAmount: cap };
         const here = previewListing({ ...listing, priceAmount, feeLocks: [{ ...lock, terms: locked }] }, terms, {
           ...defaultEarningsRequest,
-          // Never below the reference, so the Chase Sets price is the reference itself.
-          rules: { ...defaultEarningsRequest.rules, mostBelowBps: 0 },
-        }).channels!["chase-sets"];
+          // Never below the reference and with nothing beside it, so the whole order is this card at that price.
+          rules: { ...defaultEarningsRequest.rules, mostBelowBps: 0, restOfOrderMinor: 0 },
+        }).row.channels!["chase-sets"];
         const fee = Number(quoteLockedMarketplaceFeeTerms(locked, priceAmount).marketplaceSalesFeeUnitAmount);
-        expect(here.feesMinor, priceAmount).toBe(Math.round(fee * 100) + Math.ceil(here.priceMinor / 100));
+        // The allowance pays for Order Protection as far as it reaches.
+        const protection = Math.min(Math.ceil(here.priceMinor / 100), Math.floor(here.priceMinor / 20));
+        expect(here.feesMinor, priceAmount).toBe(Math.round(fee * 100) + protection);
       }
   });
 
@@ -100,16 +102,45 @@ describe("the price preview", () => {
       of({ priceAmount: "0.00" }),
       of({ feeLocks: [] }),
       of({ measure: null }),
+      of({ priceAmount: "250000.01" }),
     ];
-    expect(rows.map((row) => row.reason)).toEqual([null, "currency", "currency", "price", "fee-terms", "measure"]);
-    expect(rows.slice(1).every((row) => row.channels === null)).toBe(true);
+    expect(rows.map(({ row }) => row.reason)).toEqual([
+      null,
+      "currency",
+      "currency",
+      "price",
+      "fee-terms",
+      "measure",
+      "too-high",
+    ]);
+    expect(rows.slice(1).every(({ row }) => row.channels === null)).toBe(true);
     const totals = totalPreview(rows);
     expect(totals).toMatchObject({
-      listings: 6,
+      listings: 7,
       units: 3,
-      unpriced: { currency: 2, price: 1, "fee-terms": 1, measure: 1 },
-      channels: { tcgplayer: { priceMinor: 1_500 }, "chase-sets": { priceMinor: 1_218, limits: { "most-below": 0 } } },
+      unpriced: { currency: 2, price: 1, "too-high": 1, "fee-terms": 1, measure: 1 },
+      channels: { tcgplayer: { priceMinor: 1_500 }, "chase-sets": { priceMinor: 1_215, limits: { "most-below": 0 } } },
     });
+  });
+
+  it("charges each unit the fee it is locked at, oldest first, with one price that is enough for all", () => {
+    const at = (bps: number, unitCount: number) => ({
+      ...lock,
+      unitCount,
+      terms: { ...lock.terms, marketplaceSalesFeePercentageBps: bps },
+    });
+    const one = of({ units: 3, feeLocks: [at(100, 2), at(300, 5)] });
+    const here = one.row.channels!["chase-sets"];
+    const alone = of({ feeLocks: [at(300, 5)] }).row.channels!["chase-sets"];
+    expect(here.priceMinor).toBe(alone.priceMinor);
+    expect(here.feesMinor).toBeLessThan(alone.feesMinor);
+    expect(one.all!["chase-sets"]).toMatchObject({
+      priceMinor: 3 * here.priceMinor,
+      feesMinor: 2 * here.feesMinor + alone.feesMinor,
+      keepsMinor: 2 * here.keepsMinor + alone.keepsMinor,
+    });
+    // A lock whose units are all sold counts for nothing.
+    expect(of({ feeLocks: [at(3_000, 0), at(300, 1)] }).row.channels!["chase-sets"]).toEqual(alone);
   });
 
   it("refuses rules no price could follow, and unknown ones", () => {
@@ -127,6 +158,7 @@ describe("the price preview", () => {
       fees({ extra: 1 }),
       { ...defaultEarningsRequest, reference: { raw: "chase-sets", graded: "ebay" } },
       { ...defaultEarningsRequest, rules: { ...rules, lowestPriceMinor: 0 } },
+      { ...defaultEarningsRequest, rules: { ...rules, lowestPriceMinor: 25_000_001 } },
       { ...defaultEarningsRequest, rules: { ...rules, mostBelowBps: 10_000 } },
     ])
       expect(earningsRequestSchema.safeParse(wrong).success).toBe(false);

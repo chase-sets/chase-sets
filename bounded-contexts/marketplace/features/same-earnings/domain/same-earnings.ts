@@ -68,69 +68,91 @@ export type ChannelEarnings = Readonly<{
 
 const WHOLE = 10_000n;
 const HIGHEST_PRICE_MINOR = 100_000_000;
+/** Above this price the other channels could need more than any price allowed. */
+export const HIGHEST_REFERENCE_MINOR = 25_000_000;
 
 /** One ten-thousandth of a cent, so that sharing an amount out never needs a fraction. */
 type Points = bigint;
-type Sale = Readonly<{ fees: Points; postage: Points; keeps: Points }>;
+type Sale = Readonly<{ fees: Points; postage: Points; keeps: Points; buyerPays: Points }>;
 
+/**
+ * The price on every channel. `terms` are the Chase Sets terms of the units that are left, next to sell first: with
+ * more than one, the Chase Sets price is the one that is enough for each of them.
+ */
 export function sameEarningsPrices(
   reference: Readonly<{ channel: ReferenceChannel; priceMinor: number }>,
-  terms: ChaseSetsTerms,
+  terms: readonly [ChaseSetsTerms, ...ChaseSetsTerms[]],
   rules: SameEarningsRules,
 ): Readonly<Record<EarningsChannel, ChannelEarnings>> {
+  if (reference.priceMinor > HIGHEST_REFERENCE_MINOR) throw new RangeError("The price is too high to work from.");
   const rest = rules.restOfOrderMinor;
-  const on = (channel: EarningsChannel, price: number, restOfOrder = rest): Sale =>
-    channel === "chase-sets"
-      ? saleOnChaseSets(price, restOfOrder, terms)
-      : saleOnChannel(price, restOfOrder, terms, rules.fees[channel]);
-  const target = on(reference.channel, reference.priceMinor).keeps;
+  const lowest = rules.lowestPriceMinor;
+  // The seller's lowest price counts on the reference channel too, and everything else follows from there.
+  const raised = lowest !== null && reference.priceMinor < lowest;
+  const from = raised ? lowest : reference.priceMinor;
+  const mostBelow = Math.max(1, from - Number((BigInt(from) * BigInt(rules.mostBelowBps)) / WHOLE));
+  const floor = Math.max(mostBelow, lowest ?? 1);
+  const floorLimit: PriceLimit = lowest !== null && lowest >= mostBelow ? "lowest-price" : "most-below";
+  const on = (channel: ReferenceChannel, price: number, restOfOrder = rest): Sale =>
+    saleOnChannel(price, restOfOrder, terms[0], rules.fees[channel]);
+  const target = on(reference.channel, from).keeps;
 
-  const limited = (channel: EarningsChannel, wanted: number | null) => {
-    let priceMinor = wanted ?? HIGHEST_PRICE_MINOR;
-    let limit: PriceLimit | null = null;
-    const lowest = reference.priceMinor - Number((BigInt(reference.priceMinor) * BigInt(rules.mostBelowBps)) / WHOLE);
-    if (priceMinor < lowest) [priceMinor, limit] = [lowest, "most-below"];
-    if (rules.lowestPriceMinor !== null && priceMinor < rules.lowestPriceMinor)
-      [priceMinor, limit] = [rules.lowestPriceMinor, "lowest-price"];
-    if (channel === "chase-sets" && priceMinor > reference.priceMinor)
-      [priceMinor, limit] = [reference.priceMinor, "never-above-reference"];
-    return { priceMinor, limit };
-  };
-  const wanted = (channel: EarningsChannel): number | null => {
-    if (channel === "chase-sets") return lowestOnChaseSets(target, reference.priceMinor, rest, terms);
-    for (const [from, to] of stretches(rest, terms, rules.fees[channel])) {
-      const found = lowestWhere(from, to, (price) => on(channel, price).keeps >= target);
+  /** The lowest price from `start` that is enough on a channel. */
+  const enough = (channel: EarningsChannel, start: number): number | null => {
+    if (channel === "chase-sets") {
+      const prices = terms.map((each) => lowestOnChaseSets(target, start, from, rest, each));
+      return prices.includes(null) ? null : Math.max(...prices.map(Number));
+    }
+    for (const [first, last] of stretches(rest, terms[0], rules.fees[channel])) {
+      const found = lowestWhere(Math.max(first, start), last, (price) => on(channel, price).keeps >= target);
       if (found !== null) return found;
     }
     return null;
   };
+  const priced = (channel: EarningsChannel): Readonly<{ priceMinor: number; limit: PriceLimit | null }> => {
+    if (channel === reference.channel) return { priceMinor: from, limit: raised ? "lowest-price" : null };
+    const found = enough(channel, floor);
+    if (found === null) {
+      if (channel !== "chase-sets") throw new RangeError("No price is enough.");
+      return { priceMinor: from, limit: "never-above-reference" };
+    }
+    const lower = found === floor && floor > 1 ? enough(channel, 1) : null;
+    return { priceMinor: found, limit: lower !== null && lower < floor ? floorLimit : null };
+  };
   const told = (channel: EarningsChannel): ChannelEarnings => {
-    const { priceMinor, limit } =
-      channel === reference.channel
-        ? { priceMinor: reference.priceMinor, limit: null }
-        : limited(channel, wanted(channel));
-    const { fees, postage, keeps } = on(channel, priceMinor);
+    const { priceMinor, limit } = priced(channel);
     return {
-      priceMinor,
-      feesMinor: nearest(fees),
-      postageMinor: nearest(postage),
-      keepsMinor: nearest(keeps),
-      aloneMinor: priceMinor + nearest(on(channel, priceMinor, 0).postage),
+      ...(channel === "chase-sets"
+        ? chaseSetsEarnings(priceMinor, terms[0], rest)
+        : earnings(priceMinor, on(channel, priceMinor), on(channel, priceMinor, 0))),
       limit,
     };
   };
   return { "chase-sets": told("chase-sets"), tcgplayer: told("tcgplayer"), ebay: told("ebay") };
 }
 
-/** What Ordering charges on every order now, and when it sends one as a letter. */
-export type OrderSaleTerms = Readonly<{
-  orderProtectionBps: number;
-  letterMinor: number;
-  parcelMinor: number;
-  parcelIncludedOunces: number;
-  parcelExtraOunceMinor: number;
-  postagePolicy: PostagePolicy;
-}>;
+/** What a unit with these terms leaves at a Chase Sets price. */
+export function chaseSetsEarnings(
+  priceMinor: number,
+  terms: ChaseSetsTerms,
+  restOfOrderMinor: number,
+): Omit<ChannelEarnings, "limit"> {
+  return earnings(
+    priceMinor,
+    saleOnChaseSets(priceMinor, restOfOrderMinor, terms),
+    saleOnChaseSets(priceMinor, 0, terms),
+  );
+}
+
+function earnings(priceMinor: number, { fees, postage, keeps }: Sale, alone: Sale): Omit<ChannelEarnings, "limit"> {
+  return {
+    priceMinor,
+    feesMinor: nearest(fees),
+    postageMinor: nearest(postage),
+    keepsMinor: nearest(keeps),
+    aloneMinor: nearest(alone.buyerPays),
+  };
+}
 
 /** How Chase Sets would ship this card, from its measure and the postage rates in force. */
 export function chaseSetsPostage(
@@ -152,23 +174,28 @@ export function chaseSetsPostage(
   };
 }
 
-function saleOnChaseSets(price: number, rest: number, terms: ChaseSetsTerms, rounded = true): Sale {
-  const charged = (bps: number) => (rounded ? points(percentUp(price, bps)) : BigInt(price) * BigInt(bps));
-  const uncapped = charged(terms.salesFeeBps) + points(terms.salesFeeFixedMinor);
-  const salesFee =
-    terms.salesFeeCapMinor === null || uncapped < points(terms.salesFeeCapMinor)
-      ? uncapped
-      : points(terms.salesFeeCapMinor);
-  // The allowance pays for Order Protection first, and what is left lowers the buyer's postage.
-  const protection = charged(Math.min(terms.orderProtectionBps, terms.shippingAllowanceBps));
-  const towardPostageBps = Math.max(0, terms.shippingAllowanceBps - terms.orderProtectionBps);
-  const fullPostage = points(
-    terms.letterMinor !== null && price + rest <= terms.letterUpToMinor ? terms.letterMinor : terms.parcelMinor,
-  );
-  const allowance = BigInt(price + rest) * BigInt(towardPostageBps);
-  const postage = allowance < fullPostage ? shareOf(fullPostage - allowance, price, rest) : 0n;
-  const fees = salesFee + protection;
-  return { fees, postage, keeps: points(price) - fees + postage };
+function saleOnChaseSets(price: number, rest: number, terms: ChaseSetsTerms): Sale {
+  const uncapped = percentUp(price, terms.salesFeeBps) + terms.salesFeeFixedMinor;
+  const salesFee = terms.salesFeeCapMinor === null ? uncapped : Math.min(uncapped, terms.salesFeeCapMinor);
+  // As Ordering does for a whole order: the allowance pays for Order Protection first, and what is left lowers the
+  // buyer's postage. What it doesn't cover of either, the buyer pays; only the postage part comes to the seller.
+  const order = price + rest;
+  const allowance = Number((BigInt(order) * BigInt(terms.shippingAllowanceBps)) / WHOLE);
+  const protection = percentUp(order, terms.orderProtectionBps);
+  const paidProtection = Math.min(protection, allowance);
+  const buyerPostage = Math.max(0, chaseSetsPostageOf(order, terms) - (allowance - paidProtection));
+  const postage = shareOf(points(buyerPostage), price, rest);
+  const fees = points(salesFee) + shareOf(points(paidProtection), price, rest);
+  return {
+    fees,
+    postage,
+    keeps: points(price) - fees + postage,
+    buyerPays: points(price) + postage + shareOf(points(protection - paidProtection), price, rest),
+  };
+}
+
+function chaseSetsPostageOf(order: number, terms: ChaseSetsTerms): number {
+  return terms.letterMinor !== null && order <= terms.letterUpToMinor ? terms.letterMinor : terms.parcelMinor;
 }
 
 function saleOnChannel(price: number, rest: number, terms: ChaseSetsTerms, fees: ChannelFees): Sale {
@@ -185,7 +212,7 @@ function saleOnChannel(price: number, rest: number, terms: ChaseSetsTerms, fees:
     itemFees +
     ((itemTotal - lowerPart) * BigInt(fees.totalFeeBps) + lowerPart * BigInt(above?.bps ?? 0)) / WHOLE +
     shareOf(points(orderFee(price + rest, terms, fees)), price, rest);
-  return { fees: taken, postage, keeps: points(price) - taken + postage };
+  return { fees: taken, postage, keeps: points(price) - taken + postage, buyerPays: points(price) + postage };
 }
 
 function channelPostage(order: number, terms: ChaseSetsTerms, { buyerPostage }: ChannelFees): number {
@@ -203,11 +230,27 @@ function orderFee(order: number, terms: ChaseSetsTerms, fees: ChannelFees): numb
 }
 
 /**
- * Chase Sets rounds its own fees up to the cent, so one cent more on the price can leave a little less. Without that
- * rounding a higher price always leaves more, which gives the first price worth trying.
+ * Chase Sets rounds to whole cents, so one cent more on the price can leave a little less. Without that rounding a
+ * higher price always leaves more, and the rounding adds at most two cents, which gives the first price worth trying.
  */
-function lowestOnChaseSets(target: Points, highest: number, rest: number, terms: ChaseSetsTerms): number | null {
-  const first = lowestWhere(1, highest, (price) => saleOnChaseSets(price, rest, terms, false).keeps >= target);
+function lowestOnChaseSets(
+  target: Points,
+  lowest: number,
+  highest: number,
+  rest: number,
+  terms: ChaseSetsTerms,
+): number | null {
+  const unrounded = (price: number) => {
+    const order = BigInt(price + rest);
+    const uncapped = BigInt(price) * BigInt(terms.salesFeeBps) + points(terms.salesFeeFixedMinor);
+    const cap = terms.salesFeeCapMinor === null ? uncapped : points(terms.salesFeeCapMinor);
+    const paidProtection = BigInt(Math.min(terms.orderProtectionBps, terms.shippingAllowanceBps));
+    const discount = order * (BigInt(terms.shippingAllowanceBps) - paidProtection);
+    const full = points(chaseSetsPostageOf(price + rest, terms));
+    const postage = discount < full ? shareOf(full - discount, price, rest) : 0n;
+    return points(price) - (uncapped < cap ? uncapped : cap) - BigInt(price) * paidProtection + postage;
+  };
+  const first = lowestWhere(lowest, highest, (price) => unrounded(price) >= target - 2n * WHOLE);
   if (first === null) return null;
   for (let price = first; price <= highest; price += 1)
     if (saleOnChaseSets(price, rest, terms).keeps >= target) return price;

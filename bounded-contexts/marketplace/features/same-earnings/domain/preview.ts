@@ -1,12 +1,15 @@
 import { moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
-import { currentMarketplaceListingFeeLock, type MarketplaceListingFeeLock } from "../../listings/domain/fee-lock";
+import type { MarketplaceListingFeeLock } from "../../listings/domain/fee-lock";
 import type { EarningsRequest } from "./rules";
 import {
+  chaseSetsEarnings,
   chaseSetsPostage,
   earningsChannels,
+  HIGHEST_REFERENCE_MINOR,
   sameEarningsPrices,
   type ChannelEarnings,
+  type ChaseSetsTerms,
   type EarningsChannel,
   type OrderSaleTerms,
   type PriceLimit,
@@ -19,6 +22,7 @@ export type PricedListing = Readonly<{
   title: string | null;
   summary: string | null;
   graded: boolean;
+  /** Units left to sell. */
   units: number;
   priceAmount: string;
   currencyCode: string | null;
@@ -27,7 +31,9 @@ export type PricedListing = Readonly<{
 }>;
 
 /** Why a Listing gets no prices. Nothing is guessed for it. */
-export type NoEarningsReason = "currency" | "price" | "fee-terms" | "measure";
+export type NoEarningsReason = "currency" | "price" | "too-high" | "fee-terms" | "measure";
+
+type UnitSums = Readonly<{ priceMinor: number; feesMinor: number; keepsMinor: number; aloneMinor: number }>;
 
 export type PreviewRow = Readonly<{
   listingId: string;
@@ -37,8 +43,12 @@ export type PreviewRow = Readonly<{
   reference: ReferenceChannel;
   referencePriceMinor: number | null;
   reason: NoEarningsReason | null;
+  /** For the next unit to sell. */
   channels: Readonly<Record<EarningsChannel, ChannelEarnings>> | null;
 }>;
+
+/** A row, and the amounts of all its units: units locked at other terms cost another fee. */
+export type WorkedOut = Readonly<{ row: PreviewRow; all: Readonly<Record<EarningsChannel, UnitSums>> | null }>;
 
 export type PreviewTotals = Readonly<{
   listings: number;
@@ -60,7 +70,7 @@ export type PreviewTotals = Readonly<{
   >;
 }>;
 
-export function previewListing(listing: PricedListing, terms: OrderSaleTerms, request: EarningsRequest): PreviewRow {
+export function previewListing(listing: PricedListing, terms: OrderSaleTerms, request: EarningsRequest): WorkedOut {
   const { listingId, title, summary, units, measure } = listing;
   const channel = request.reference[listing.graded ? "graded" : "raw"];
   const cents = tryMoneyToCents(listing.priceAmount);
@@ -72,34 +82,79 @@ export function previewListing(listing: PricedListing, terms: OrderSaleTerms, re
     reference: channel,
     referencePriceMinor: cents === null || cents <= 0n ? null : Number(cents),
   };
-  const without = (reason: NoEarningsReason): PreviewRow => ({ ...row, reason, channels: null });
+  const without = (reason: NoEarningsReason): WorkedOut => ({ row: { ...row, reason, channels: null }, all: null });
   if (listing.currencyCode !== "USD") return without("currency");
   if (row.referencePriceMinor === null) return without("price");
+  if (row.referencePriceMinor > HIGHEST_REFERENCE_MINOR) return without("too-high");
   if (listing.feeLocks.length === 0) return without("fee-terms");
   if (measure === null) return without("measure");
-  const { terms: locked } = currentMarketplaceListingFeeLock(listing.feeLocks);
+  const postage = chaseSetsPostage(measure, terms);
+  const lots = unitLots(listing).map(({ units: count, lock }) => ({
+    units: count,
+    terms: {
+      salesFeeBps: lock.terms.marketplaceSalesFeePercentageBps,
+      salesFeeFixedMinor: Number(moneyToCents(lock.terms.marketplaceSalesFeeFixedAmount)),
+      salesFeeCapMinor:
+        lock.terms.marketplaceSalesFeeCapAmount === null
+          ? null
+          : Number(moneyToCents(lock.terms.marketplaceSalesFeeCapAmount)),
+      shippingAllowanceBps: lock.terms.shippingAllowancePercentageBps,
+      orderProtectionBps: terms.orderProtectionBps,
+      ...postage,
+    } satisfies ChaseSetsTerms,
+  }));
+  const [next, ...later] = lots.map((lot) => lot.terms);
+  if (!next) return without("fee-terms");
   const channels = sameEarningsPrices(
     { channel, priceMinor: row.referencePriceMinor },
-    {
-      salesFeeBps: locked.marketplaceSalesFeePercentageBps,
-      salesFeeFixedMinor: Number(moneyToCents(locked.marketplaceSalesFeeFixedAmount)),
-      salesFeeCapMinor:
-        locked.marketplaceSalesFeeCapAmount === null ? null : Number(moneyToCents(locked.marketplaceSalesFeeCapAmount)),
-      shippingAllowanceBps: locked.shippingAllowancePercentageBps,
-      orderProtectionBps: terms.orderProtectionBps,
-      ...chaseSetsPostage(measure, terms),
-    },
+    [next, ...later],
     request.rules,
   );
-  return { ...row, reason: null, channels };
+  const price = channels["chase-sets"].priceMinor;
+  return {
+    row: { ...row, reason: null, channels },
+    all: {
+      tcgplayer: sums([{ units, each: channels.tcgplayer }]),
+      ebay: sums([{ units, each: channels.ebay }]),
+      "chase-sets": sums(
+        lots.map((lot) => ({
+          units: lot.units,
+          each: chaseSetsEarnings(price, lot.terms, request.rules.restOfOrderMinor),
+        })),
+      ),
+    },
+  };
 }
 
-export function totalPreview(rows: readonly PreviewRow[]): PreviewTotals {
+/** The units left, with the terms each sells at: Ordering takes the oldest first. */
+function unitLots({ units, feeLocks }: PricedListing) {
+  let left = units;
+  const lots = feeLocks.flatMap((lock) => {
+    const taken = Math.min(lock.unitCount, left);
+    left -= taken;
+    return taken > 0 ? [{ units: taken, lock }] : [];
+  });
+  const newest = feeLocks.at(-1);
+  return left > 0 && newest ? [...lots, { units: left, lock: newest }] : lots;
+}
+
+function sums(lots: readonly Readonly<{ units: number; each: UnitSums }>[]): UnitSums {
+  const sum = (pick: (each: UnitSums) => number) => lots.reduce((total, lot) => total + pick(lot.each) * lot.units, 0);
+  return {
+    priceMinor: sum((each) => each.priceMinor),
+    feesMinor: sum((each) => each.feesMinor),
+    keepsMinor: sum((each) => each.keepsMinor),
+    aloneMinor: sum((each) => each.aloneMinor),
+  };
+}
+
+export function totalPreview(listings: readonly WorkedOut[]): PreviewTotals {
+  const rows = listings.map(({ row }) => row);
   const priced = rows.filter((row) => row.channels !== null);
   const unpriced = (reason: NoEarningsReason) => rows.filter((row) => row.reason === reason).length;
   const totalOf = (channel: EarningsChannel) => {
-    const sum = (pick: (earnings: ChannelEarnings) => number) =>
-      priced.reduce((total, row) => total + pick(row.channels![channel]) * row.units, 0);
+    const sum = (pick: (sums: UnitSums) => number) =>
+      listings.reduce((total, { all }) => total + (all === null ? 0 : pick(all[channel])), 0);
     const limited = (limit: PriceLimit) => priced.filter((row) => row.channels![channel].limit === limit).length;
     return {
       priceMinor: sum((each) => each.priceMinor),
@@ -119,6 +174,7 @@ export function totalPreview(rows: readonly PreviewRow[]): PreviewTotals {
     unpriced: {
       currency: unpriced("currency"),
       price: unpriced("price"),
+      "too-high": unpriced("too-high"),
       "fee-terms": unpriced("fee-terms"),
       measure: unpriced("measure"),
     },

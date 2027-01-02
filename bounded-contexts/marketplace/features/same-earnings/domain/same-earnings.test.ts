@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  chaseSetsEarnings,
   sameEarningsPrices,
   type ChannelFees,
   type ChaseSetsTerms,
@@ -44,16 +45,15 @@ const raw: ChaseSetsTerms = {
   parcelMinor: 499,
 };
 const slab: ChaseSetsTerms = { ...raw, letterMinor: null };
-const unlimited = { ...rules, mostBelowBps: 10_000 };
 
 describe("the same earnings on every channel", () => {
   it.each([
-    [46, 47, 37],
-    [500, 510, 406],
-    [3_000, 3_038, 2_673],
+    [46, 47, 36],
+    [500, 510, 405],
+    [3_000, 3_038, 2_672],
     [30_000, 30_294, 27_019],
   ])("prices a raw card at %i cents on TCGplayer", (priceMinor, onEbay, here) => {
-    const prices = sameEarningsPrices({ channel: "tcgplayer", priceMinor }, raw, rules);
+    const prices = sameEarningsPrices({ channel: "tcgplayer", priceMinor }, [raw], rules);
     expect([prices.tcgplayer, prices.ebay, prices["chase-sets"]].map((each) => each.priceMinor)).toEqual([
       priceMinor,
       onEbay,
@@ -67,58 +67,88 @@ describe("the same earnings on every channel", () => {
   });
 
   it("prices a graded card from eBay, and says what a buyer pays for the card alone", () => {
-    const prices = sameEarningsPrices({ channel: "ebay", priceMinor: 3_699 }, slab, rules);
+    const prices = sameEarningsPrices({ channel: "ebay", priceMinor: 3_699 }, [slab], rules);
     expect(prices.ebay).toMatchObject({ priceMinor: 3_699, aloneMinor: 3_699 });
     expect(prices["chase-sets"].priceMinor).toBeLessThan(3_699);
-    // A parcel for $4.99, less the 4% of the allowance that Order Protection leaves.
-    const here = prices["chase-sets"];
-    expect(here.aloneMinor).toBe(Math.round(here.priceMinor * 0.96 + 499));
+    // A parcel for $4.99, less what Order Protection leaves of the allowance.
+    const { priceMinor, aloneMinor } = prices["chase-sets"];
+    expect(aloneMinor).toBe(priceMinor + 499 - (Math.floor(priceMinor / 20) - Math.ceil(priceMinor / 100)));
   });
 
   it("is never above the reference, never further below it than allowed, and never below the seller's lowest price", () => {
     const at = (changed: Partial<SameEarningsRules>, terms = raw) =>
-      sameEarningsPrices({ channel: "tcgplayer", priceMinor: 500 }, terms, { ...rules, ...changed });
+      sameEarningsPrices({ channel: "tcgplayer", priceMinor: 500 }, [terms], { ...rules, ...changed });
     expect(at({ mostBelowBps: 1_000 })["chase-sets"]).toMatchObject({ priceMinor: 450, limit: "most-below" });
     expect(at({ lowestPriceMinor: 480 })["chase-sets"]).toMatchObject({ priceMinor: 480, limit: "lowest-price" });
-    expect(at({ lowestPriceMinor: 600 })).toMatchObject({
-      "chase-sets": { priceMinor: 500, limit: "never-above-reference" },
-      tcgplayer: { priceMinor: 500, limit: null },
-      ebay: { priceMinor: 600, limit: "lowest-price" },
+    // Above the reference price it raises that one as well, and the others follow from there.
+    const raised = at({ lowestPriceMinor: 600 });
+    expect(raised).toMatchObject({
+      "chase-sets": { priceMinor: 600, limit: "lowest-price" },
+      tcgplayer: { priceMinor: 600, limit: "lowest-price" },
     });
+    expect(raised.ebay.priceMinor).toBeGreaterThanOrEqual(600);
     expect(at({}, { ...raw, salesFeeBps: 3_000, salesFeeCapMinor: null })["chase-sets"]).toMatchObject({
       priceMinor: 500,
       limit: "never-above-reference",
     });
   });
 
-  it("finds the lowest price that is enough, as trying every price does", () => {
-    for (const restOfOrderMinor of [0, 300, 800, 4_900])
-      for (const terms of [raw, slab, { ...raw, salesFeeFixedMinor: 20 }])
-        for (const channel of ["tcgplayer", "ebay"] as const)
-          for (const priceMinor of [1, 2, 19, 46, 99, 250, 499, 500, 750, 931, 1_200, 4_199, 4_700, 5_100]) {
-            const tried = { ...unlimited, restOfOrderMinor };
-            const found = sameEarningsPrices({ channel, priceMinor }, terms, tried);
-            for (const other of (["chase-sets", "tcgplayer", "ebay"] as const).filter((each) => each !== channel)) {
-              const { priceMinor: price, limit } = found[other];
-              const label = `${channel} ${priceMinor} to ${other}, ${restOfOrderMinor} beside it`;
-              if (limit === "never-above-reference") continue;
-              expect(keeps(other, price, terms, tried), label).toBeGreaterThanOrEqual(
-                keeps(channel, priceMinor, terms, tried) - 1e-3,
-              );
-              for (let lower = 1; lower < price; lower += 1)
-                if (keeps(other, lower, terms, tried) > keeps(channel, priceMinor, terms, tried) + 1e-3)
-                  throw new Error(`${label}: ${lower} is enough, but ${price} was chosen`);
+  it("finds the lowest price that is allowed and enough, as trying every price does", () => {
+    const channels = ["chase-sets", "tcgplayer", "ebay"] as const;
+    const dearer = { ...raw, salesFeeBps: 600 };
+    for (const [mostBelowBps, lowestPriceMinor] of [
+      [10_000, null],
+      [2_500, null],
+      [500, null],
+      [2_500, 480],
+    ] as const)
+      for (const restOfOrderMinor of [0, 300, 800, 4_900])
+        for (const terms of [[raw], [slab], [raw, dearer], [{ ...raw, shippingAllowanceBps: 50 }]] as const)
+          for (const channel of ["tcgplayer", "ebay"] as const)
+            for (const priceMinor of [1, 2, 19, 46, 250, 499, 500, 670, 931, 1_200, 4_700, 5_100]) {
+              const tried = { ...rules, mostBelowBps, lowestPriceMinor, restOfOrderMinor };
+              const found = sameEarningsPrices({ channel, priceMinor }, terms, tried);
+              const from = Math.max(priceMinor, lowestPriceMinor ?? 1);
+              const floor = Math.max(1, from - Math.floor((from * mostBelowBps) / 1e4), lowestPriceMinor ?? 1);
+              const target = keeps(channel, from, terms[0], tried);
+              const isEnough = (other: EarningsChannel, price: number) =>
+                (other === "chase-sets" ? terms : [terms[0]]).every(
+                  (each) => keeps(other, price, each, tried) >= target - 1e-3,
+                );
+              for (const other of channels) {
+                const label = `${channel} ${priceMinor} to ${other}, ${restOfOrderMinor} beside it, floor ${floor}`;
+                let price = other === channel ? from : floor;
+                const highest = other === "chase-sets" ? from : Infinity;
+                while (price < highest && !isEnough(other, price)) price += 1;
+                expect(found[other].priceMinor, label).toBe(price);
+              }
             }
-          }
+  });
+
+  it("takes the next price that is enough when the lowest allowed one leaves less", () => {
+    // On TCGplayer $4.97 is enough, but 25% below $6.70 is $5.03, where the buyer's postage is gone.
+    const prices = sameEarningsPrices({ channel: "ebay", priceMinor: 670 }, [raw], { ...rules, restOfOrderMinor: 0 });
+    expect(prices.tcgplayer).toMatchObject({ priceMinor: 664, limit: null });
+    expect(prices.tcgplayer.keepsMinor).toBeGreaterThanOrEqual(prices.ebay.keepsMinor);
+  });
+
+  it("rounds an order's allowance and protection as Ordering does", () => {
+    // $4.06 alone: an allowance of 20 cents pays 5 cents of protection, and 15 cents of the $1.49 postage.
+    expect(chaseSetsEarnings(406, raw, 0)).toMatchObject({ postageMinor: 134, feesMinor: 13 + 5, aloneMinor: 540 });
+    // Half a percent covers 2 of the 5 cents, so the buyer pays the other 3.
+    expect(chaseSetsEarnings(406, { ...raw, shippingAllowanceBps: 50 }, 0)).toMatchObject({
+      postageMinor: 149,
+      aloneMinor: 406 + 149 + 3,
+    });
   });
 
   it("stays exact for the highest prices", () => {
     const { tcgplayer: there, ebay: other } = sameEarningsPrices(
-      { channel: "tcgplayer", priceMinor: 50_000_000 },
-      slab,
+      { channel: "tcgplayer", priceMinor: 25_000_000 },
+      [slab],
       rules,
     );
-    expect(there.keepsMinor).toBe(50_000_000 - 7_500 - 1_343_750 - 30);
+    expect(there.keepsMinor).toBe(25_000_000 - 7_500 - 671_875 - 30);
     expect(other.keepsMinor).toBeGreaterThanOrEqual(there.keepsMinor);
   });
 });
@@ -139,7 +169,9 @@ function keeps(
       terms.salesFeeCapMinor ?? Infinity,
     );
     const full = letter ? terms.letterMinor! : terms.parcelMinor;
-    return price - fee - Math.ceil(price / 100) + share * Math.max(0, full - order * 0.04);
+    const allowance = Math.floor((order * terms.shippingAllowanceBps) / 1e4);
+    const protection = Math.min(allowance, Math.ceil(order / 100));
+    return price - fee - share * protection + share * Math.max(0, full - (allowance - protection));
   }
   const { itemFees, totalFeeBps, totalFeeAbove, orderFeeMinor, orderFeeAbove, buyerTaxBps, buyerPostage } =
     fees[channel];

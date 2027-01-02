@@ -66,7 +66,30 @@ describeDb("the price preview on Postgres", () => {
       ["lst_sold", "acc_seller", "9.00", 1, "paused", "quantity-sold"],
       ["lst_gone", "acc_seller", "9.00", 1, "withdrawn", null],
       ["lst_other", "acc_other", "9.00", 1, "active", null],
+      ["lst_held", "acc_seller", "8.00", 1, "active", null],
+      ["lst_empty", "acc_seller", "8.00", 2, "paused", "inventory-capacity"],
+      ["lst_unknown", "acc_seller", "8.00", 2, "active", null],
     ] as const;
+    // Stock in hand: one of the three is held, and two other listings have nothing left.
+    const stock: Readonly<Record<string, number>> = { lst_mid: 3, lst_empty: 0, lst_cheap: 5 };
+    for (const [listingId, accountId] of listings)
+      if (listingId !== "lst_unknown")
+        await pool.query(
+          `INSERT INTO marketplace_supply_items (
+             item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity
+           ) VALUES ($1, $2, 'cat_one', 'cat_one::', 'loc_one', $3)`,
+          [listingId, accountId, stock[listingId] ?? 1],
+        );
+    for (const [holdId, itemId, status] of [
+      ["hld_mid", "lst_mid", "active"],
+      ["hld_held", "lst_held", "active"],
+      ["hld_old", "lst_dear", "released"],
+    ])
+      await pool.query(
+        `INSERT INTO marketplace_supply_holds (hold_id, account_id, item_id, quantity, status)
+         VALUES ($1, 'acc_seller', $2, 1, $3)`,
+        [holdId, itemId, status],
+      );
     for (const [listingId, accountId, price, units, status, pauseReason] of listings)
       await pool.query(
         `INSERT INTO marketplace_listing_pages (
@@ -97,11 +120,11 @@ describeDb("the price preview on Postgres", () => {
     const first = await at(0);
     const second = await at(2);
     expect(first.items.map((row) => [row.listingId, row.channels?.["chase-sets"].priceMinor])).toEqual([
-      ["lst_dear", 2_673],
-      ["lst_mid", 406],
+      ["lst_dear", 2_672],
+      ["lst_mid", 405],
     ]);
     expect(second.items.map((row) => [row.listingId, row.channels?.["chase-sets"].priceMinor])).toEqual([
-      ["lst_cheap", 37],
+      ["lst_cheap", 36],
     ]);
     expect([first.nextOffset, second.nextOffset]).toEqual([2, null]);
     expect(first.totals).toEqual(second.totals);
@@ -109,8 +132,8 @@ describeDb("the price preview on Postgres", () => {
       listingsLeftOut: 0,
       totals: {
         listings: 3,
-        units: 5,
-        channels: { tcgplayer: { priceMinor: 4_546 }, "chase-sets": { priceMinor: 2_673 + 3 * 406 + 37 } },
+        units: 4,
+        channels: { tcgplayer: { priceMinor: 4_046 }, "chase-sets": { priceMinor: 2_672 + 2 * 405 + 36 } },
       },
     });
     const other = await services.preview({
