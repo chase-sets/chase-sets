@@ -618,6 +618,14 @@ const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     "settlement.request-payout",
 ];
 
+/// Those of them that staging answers, whose host has the account at the carrier, a test account.
+const TOOLS_IN_STAGING_ALONE: &[&str] = &[
+    "checkout.select-saved-address",
+    "fulfillment.advance-shipment",
+    "fulfillment.purchase-label",
+    "fulfillment.void-label",
+];
+
 /// Those that staging leaves besides.
 const TOOLS_NOT_IN_STAGING: &[&str] = &[
     // With `auth:writes`.
@@ -688,18 +696,22 @@ const RISKY_TOOLS_IN_STAGING: &[&str] = &[
     "checkout.add-cart-line",
     "checkout.cancel-session",
     "checkout.remove-cart-line",
+    "checkout.select-saved-address",
     "checkout.update-cart-line",
     "discovery.enqueue-google-shopping-diagnostics-refresh",
     "discovery.enqueue-google-shopping-dry-run-full-sync",
     "discovery.enqueue-google-shopping-dry-run-maintenance-sync",
+    "fulfillment.advance-shipment",
     "fulfillment.cancel-shipment",
     "fulfillment.complete-return-intake",
     "fulfillment.correct-return-intake",
     "fulfillment.dispatch-shipment",
+    "fulfillment.purchase-label",
     "fulfillment.raise-shipment-exception",
     "fulfillment.reconcile-unidentified-return-package",
     "fulfillment.record-unidentified-return-package",
     "fulfillment.update-channel-shipping-preferences",
+    "fulfillment.void-label",
     "identity.add-user-contact-method",
     "identity.assign-account-badge",
     "identity.cancel-invitation",
@@ -1093,11 +1105,16 @@ fn lacking(values: &str, absent: &str) -> Config {
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
+    let is_carrier = |name: &str| ["EASYPOST_MODE", "EASYPOST_API_BASE_URL"].contains(&name);
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name);
         let is_one = is_one && !is_control(name) && !is_of_ebay(name);
         let is_one = is_one && name != VERIFIER && name != absent && is_given(values, name);
+        // The host has no account at the carrier with a mode or an address that it cannot read.
+        if is_one && is_carrier(name) {
+            return charted(values, name);
+        }
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -1348,6 +1365,7 @@ async fn agents_are_answered_by_every_tool_but_these() {
 
     let [answered, left] = called(&configured(STAGING)).unwrap();
     let mut both = [TOOLS_NOT_IN_PREVIEWS, TOOLS_NOT_IN_STAGING].concat();
+    both.retain(|name| !TOOLS_IN_STAGING_ALONE.contains(name));
     both.sort_unstable();
     assert_eq!(left, both);
     let risky = risky();
