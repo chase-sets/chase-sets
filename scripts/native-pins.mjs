@@ -178,27 +178,22 @@ function createReader(root) {
     // A helper other than `part` may cut its passage in a way of its own.
     return { sure: !closed || !call || call === "part", places: ways.map(([from, to]) => ({ source, from, to })) };
   };
-  /** The passages a SHA-256 may be of, by the files and texts named between `start` and it, likeliest first. */
+  /** The passages a SHA-256 may be of: first of the file named last before it, then of every file the tests include. */
   const locateSha = (file, start, at, sources) => {
     const named = [...read(file).slice(start, at).matchAll(SHA_ARGUMENT)];
     const values = named.map(({ 0: argument, index }) => valueOf(file, argument, start + index));
-    const textsIn = (some) =>
-      some
-        .map((value) => value?.text)
-        .filter(Boolean)
-        .slice(-8);
+    const placesIn = (source, some) => {
+      const texts = some.map((value) => value?.text).filter(Boolean).slice(-8);
+      const places = texts.flatMap((from, index) => [...texts.slice(index + 1), ""].map((to) => ({ from, to })));
+      return [...places, { from: "", to: "" }].flatMap((place) =>
+        [false, true].flatMap((unbroken) =>
+          (place.from ? [false, true] : [false]).map((after) => ({ source, ...place, after, unbroken })),
+        ),
+      );
+    };
     const last = values.findLastIndex((value) => value?.file);
-    const ways = last < 0 ? [] : [{ source: values[last].file, texts: textsIn(values.slice(last + 1)) }];
-    ways.push(...sources.map((source) => ({ source, texts: textsIn(values) })));
-    const places = ways.flatMap(({ source, texts }) => [
-      ...texts.flatMap((from, index) => [...texts.slice(index + 1), ""].map((to) => ({ source, from, to }))),
-      { source, from: "", to: "" },
-    ]);
-    return places.flatMap((place) =>
-      [false, true].flatMap((unbroken) =>
-        (place.from ? [false, true] : [false]).map((after) => ({ ...place, after, unbroken })),
-      ),
-    );
+    const beside = last < 0 ? [] : placesIn(values[last].file, values.slice(last + 1));
+    return [beside, sources.flatMap((source) => placesIn(source, values))];
   };
   /** Every file whose text a test file includes, by itself or through the modules around it. */
   const sourcesOf = (file) => {
@@ -245,6 +240,16 @@ export function readPins(root) {
       .map((pin) => ({ ...pin, was: history(pin, commits) }));
     return stale.find((pin) => pin.was.commit) ?? (sure ? stale[0] : undefined);
   };
+  /** Like `choose`, for a SHA-256. Readings that gave it once but no longer agree leave it unread. */
+  const chooseSha = (groups) => {
+    for (const candidates of groups) {
+      const fit = candidates.map(examine).flatMap((pin) => {
+        const was = changed.has(pin.source) ? history(pin, olds) : undefined;
+        return pin.held || was?.commit ? [{ ...pin, was }] : [];
+      });
+      if (fit.length > 0) return new Set(fit.map((pin) => pin.now)).size === 1 ? fit[0] : undefined;
+    }
+  };
   for (const file of files) {
     const text = read(file);
     const hashes = new Map();
@@ -252,8 +257,8 @@ export function readPins(root) {
     const digests = [...(text?.matchAll(SHA) ?? [])];
     if (hashes.size + digests.length === 0) continue;
     const sources = sourcesOf(file);
-    if (sources.length > 0) for (const { 0: hash, index } of digests) hashes.set(index, hash);
     const found = hashes.size;
+    let unreadDigests = 0;
     const take = (at, places, { sure, commits, ...rest }) => {
       if (!hashes.has(at)) return;
       const line = text.slice(0, at).split("\n").length;
@@ -271,20 +276,20 @@ export function readPins(root) {
       take(indices.groups.hash[0], places, { sure, length, lengthAt });
     }
     let start = 0;
-    for (const { index } of digests) {
-      const places = hashes.has(index)
-        ? locateSha(file, Math.max(start, text.lastIndexOf("\n}\n", index)), index, sources)
-        : [];
-      take(index, places, { commits: olds });
-      start = index + 64 + 1;
+    for (const { 0: hash, index: at } of sources.length > 0 ? digests : []) {
+      const line = text.slice(0, at).split("\n").length;
+      const groups = locateSha(file, Math.max(start, text.lastIndexOf("\n}\n", at)), at, sources);
+      const pin = chooseSha(groups.map((places) => places.map((place) => ({ file, line, at, hash, ...place }))));
+      if (pin) pins.push(pin);
+      else unreadDigests += 1;
+      start = at + hash.length + 1;
     }
     // Whatever surrounds it, a hash of a whole file that is named here pins that file.
     const whole = sources.map((source) => ({ source, from: "", to: "" }));
     for (const at of [...hashes.keys()]) take(at, whole, { commits: olds });
     const affected = sources.length === 0 || [file, ...sources].some((name) => changed.has(name));
-    if (hashes.size > 0 && (hashes.size < found || sources.length > 0)) {
-      unread.push({ file, count: hashes.size, affected });
-    }
+    const count = hashes.size + unreadDigests;
+    if (count > 0 && (hashes.size < found || sources.length > 0)) unread.push({ file, count, affected });
   }
   return { pins, unread };
 }

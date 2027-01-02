@@ -227,6 +227,33 @@ it.each([
   expect(tests()).toBe(test(CHANGED));
 });
 
+it("leaves a SHA-256 unread when it can't tell whether line breaks count", () => {
+  const digest = sha("return a + b");
+  const pin = crate(`(flat(between(RULES, "{\\n  ", ";")), "${digest}"),\n${PINS}`);
+  write(TESTS, pin);
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  expect(run().output).toContain("4 pins read, 0 stale.\nNot read: 0 ");
+  for (const text of ["a +\n    b", "a +\n    c"]) {
+    write("rules.ts", RULES.replace("a + b", text));
+    commit();
+    expect(run().output).toMatch(new RegExp(`3 pins read, 1 stale[\\s\\S]*tests in:\\n {2}1 in ${TESTS}$`));
+    expect(() => run("--accept", `${TESTS}:${digest}`)).toThrow("No stale pin is called");
+  }
+});
+
+it("reports a SHA-256 of the file named beside it, also when another file still has that text", () => {
+  const digest = sha(inner(RULES));
+  write("copy.ts", RULES);
+  const copy = 'const COPY: &str = include_str!("../../copy.ts");';
+  write(TESTS, crate(`${copy}\n(between(RULES, "export function total(", END), "${digest}"),`));
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  write("rules.ts", CHANGED);
+  commit();
+  expect(run().output).toContain(`now ${sha(inner(CHANGED))}`);
+});
+
 it("names the file of a SHA-256 it cannot read when the branch may affect it, and skips files that pin nothing", () => {
   write(TESTS, crate(`${PINS}\n    assert_eq!(digest("acc_1"), "${sha("acc_1")}");`));
   write("crate/src/data.rs", `const EMPTY: &str = "${sha("")}";\n`);
