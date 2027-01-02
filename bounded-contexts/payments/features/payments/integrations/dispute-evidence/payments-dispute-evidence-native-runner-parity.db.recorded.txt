@@ -10,7 +10,7 @@ event fulfillment.shipment.returned 1
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 12 events dd43f4e5
+## a, after 12 events 98bf0461
   11
 select payments_fulfillment_dispute_evidence_sources 394cf823
   {"r":"{\"shipment_id\":\"shp_1\",\"order_id\":\"ord_1\",\"buyer_account_id\":\"buy_1\",\"seller_account_id\":\"sel_1\",\"status\":\"delivered\",\"shipping_method\":\"ground\",\"carrier_name\":\"UPS\",\"tracking_identifier\":\"1Z\",\"shipping_destination_snapshot\":{\"name\": \"Bea\"},\"lines\":[],\"label_attached_at\":\"2026-12-01T01:00:00+00:00\",\"dispatched_at\":\"2026-12-01T02:00:00+00:00\",\"delivered_at\":\"2026-12-02T00:00:00+00:00\",\"updated_at\":\"2026-12-03T00:00:00+00:00\"}"}
@@ -36,7 +36,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations dce480ca
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 14 events 3afbc8cf
+## b, after 14 events 6c5489d6
   2
 select payments_fulfillment_dispute_evidence_sources 394cf823
   = 1-1
@@ -58,7 +58,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 14 events 3afbc8cf
+## r, after 14 events 6c5489d6
   13
 select payments_fulfillment_dispute_evidence_sources 394cf823
   = 1-4
@@ -73,7 +73,7 @@ select event_projection_group_generations dce480ca
 delete event_projection_recovery_markers d8a401fe
   changed 1
 
-## f, after 14 events 3afbc8cf
+## f, after 14 events 6c5489d6
   "completed"
 select payments_fulfillment_dispute_evidence_sources 394cf823
   = 1-2
@@ -88,7 +88,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations dce480ca
   = 1-1
 
-## d, after 22 events 0892fa10
+## d, after 22 events 0fd4bad3
   8
 select payments_fulfillment_dispute_evidence_sources 394cf823
   {"r":"{\"shipment_id\":\"q4\",\"order_id\":\"ord_1\",\"buyer_account_id\":\"buy_1\",\"seller_account_id\":\"sel_1\",\"status\":\"created\",\"shipping_method\":null,\"carrier_name\":null,\"tracking_identifier\":null,\"shipping_destination_snapshot\":null,\"lines\":[],\"label_attached_at\":null,\"dispatched_at\":null,\"delivered_at\":null,\"updated_at\":\"2026-12-01T00:00:00+00:00\"}"}
@@ -120,7 +120,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations dce480ca
   = 1-1
 
-## d-retry, after 22 events 0892fa10
+## d-retry, after 22 events 0fd4bad3
   "still-blocked"
 select payments_fulfillment_dispute_evidence_sources 394cf823
   = 1-5
@@ -139,7 +139,7 @@ select event_projection_group_generations dce480ca
 delete event_projection_recovery_markers d8a401fe
   changed 1
 
-## e, after 22 events 0892fa10
+## e, after 22 events 0fd4bad3
   threw "Projection group 'payments.payments-fulfillment-dispute-evidence-source-projection' cannot complete rebuild with blocked streams."
 select payments_fulfillment_dispute_evidence_sources 394cf823
   = 1-5
@@ -155,5 +155,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations dce480ca
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 22 events 0892fa10
+## end, after 22 events 0fd4bad3
   null

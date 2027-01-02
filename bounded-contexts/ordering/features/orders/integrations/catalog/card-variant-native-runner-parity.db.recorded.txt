@@ -7,7 +7,7 @@ event catalog.catalog-item.field-value-set 1132
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 15 events 51af5ded
+## a, after 15 events 28108a3e
   14
 select ordering_catalog_card_variants dbd4220a
   {"catalog_item_id":"bare","blueprint_id":null,"card_variant":null}
@@ -38,7 +38,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## o, after 47 events 9b7335a3
+## o, after 47 events dbb468e1
   32
 select ordering_catalog_card_variants dbd4220a
   = 1-4
@@ -94,17 +94,17 @@ select event_projection_group_generations 6eddd7fd
 select event_subscription_checkpoints 105ce1e6
   {"pos":"47","marker":"47","owner":"ordering-variant-incumbent","token":"3"}
 
-## m-1, after 1147 events e4270f17
+## m-1, after 1147 events c86d32fa
   500
 select event_subscription_checkpoints 105ce1e6
   {"pos":"547","marker":"547","owner":"ordering-variant-incumbent","token":"4"}
 
-## m-2, after 1147 events e4270f17
+## m-2, after 1147 events c86d32fa
   500
 select event_subscription_checkpoints 105ce1e6
   {"pos":"1047","marker":"1047","owner":"ordering-variant-incumbent","token":"5"}
 
-## m-3, after 1147 events e4270f17
+## m-3, after 1147 events c86d32fa
   100
 select event_subscription_checkpoints 105ce1e6
   {"pos":"1147","marker":"1147","owner":"ordering-variant-incumbent","token":"6"}
@@ -1260,7 +1260,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## b, after 1149 events ee788438
+## b, after 1149 events 4e12853f
   2
 select ordering_catalog_card_variants dbd4220a
   = 1-53
@@ -1280,7 +1280,7 @@ update event_subscription_checkpoints a08f7725
 update event_projection_recovery_markers 6d42ad8e
   changed 1
 
-## r, after 1149 events ee788438
+## r, after 1149 events 4e12853f
   30
 select ordering_catalog_card_variants dbd4220a
   = 1-54
@@ -1298,7 +1298,7 @@ insert ordering_catalog_card_variants 6569fd14
 delete event_projection_recovery_markers a3a98872
   changed 1
 
-## f, after 1149 events ee788438
+## f, after 1149 events 4e12853f
   "completed"
 select ordering_catalog_card_variants dbd4220a
   = 1-53
@@ -1317,7 +1317,7 @@ delete ordering_catalog_card_variants 3b660e26
 create refuse_variant 1713d03c
 create refuse_variant aacbe12d
 
-## t, after 1150 events b8f9cfa1
+## t, after 1150 events c659bbd8
   threw "busy"
 select event_subscription_checkpoints 105ce1e6
   {"pos":"1149","marker":"1149","owner":"ordering-variant-incumbent","token":"9"}
@@ -1328,7 +1328,7 @@ select event_projection_blocked_streams f7f54579
 select event_projection_poison_events 950348c5
 create refuse_variant ad1d3b2e
 
-## t-again, after 1150 events b8f9cfa1
+## t-again, after 1150 events c659bbd8
   1
 select ordering_catalog_card_variants dbd4220a
   = 1-1
@@ -1345,7 +1345,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## d, after 1153 events 962000b0
+## d, after 1153 events dace84f0
   3
 select ordering_catalog_card_variants dbd4220a
   = 1-4
@@ -1364,7 +1364,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## d-retry, after 1153 events 962000b0
+## d-retry, after 1153 events dace84f0
   "still-blocked"
 select ordering_catalog_card_variants dbd4220a
   = 1-55
@@ -1381,7 +1381,7 @@ select event_projection_group_generations 6eddd7fd
 delete event_projection_recovery_markers a3a98872
   changed 1
 
-## e, after 1153 events 962000b0
+## e, after 1153 events dace84f0
   threw "Projection group 'ordering.ordering-catalog-card-variant-projection' cannot complete rebuild with blocked streams."
 select ordering_catalog_card_variants dbd4220a
   = 1-55
@@ -1397,10 +1397,10 @@ select event_projection_group_generations 6eddd7fd
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 drop refuse_variant e7402f96
 
-## e-retry, after 1153 events 962000b0
+## e-retry, after 1153 events dace84f0
   "resolved"
 
-## e-again, after 1153 events 962000b0
+## e-again, after 1153 events dace84f0
   "completed"
 select ordering_catalog_card_variants dbd4220a
   = 1-53
@@ -1420,10 +1420,10 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## s-data, after 1154 events 54497f85
+## s-data, after 1154 events d5df96d0
   threw "Failed to read global events from Postgres event store."
 
-## s-mended, after 1154 events 11b52152
+## s-mended, after 1154 events 74d0ac91
   1
 select ordering_catalog_card_variants dbd4220a
   = 1-55
@@ -1440,7 +1440,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## q, after 1158 events 7329ebca
+## q, after 1158 events 54fc3be0
   4
 select ordering_catalog_card_variants dbd4220a
   = 1-4
@@ -1462,7 +1462,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## q-retry, after 1158 events 7329ebca
+## q-retry, after 1158 events 54fc3be0
   "still-blocked"
 select ordering_catalog_card_variants dbd4220a
   = 1-56
@@ -1478,5 +1478,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 6eddd7fd
   = 1-1
 
-## end, after 1158 events 7329ebca
+## end, after 1158 events 54fc3be0
   null

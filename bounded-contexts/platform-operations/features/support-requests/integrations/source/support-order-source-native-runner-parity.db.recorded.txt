@@ -7,7 +7,7 @@ event ordering.order.ready-for-fulfillment-recorded 3
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 9 events e5c682a2
+## a, after 9 events c970f9b7
   8
 select support_order_sources b556ffa7
   {"order_id":"ord_a","buyer_account_id":"buy_1","buyer_email":null,"seller_account_id":"sel_1","status":"ready-for-fulfillment","total_amount":"9.99","return_context":"[{\"lineId\": \"l1\", \"quantity\": 1, \"itemTitle\": \"Card l1\", \"listingId\": \"lst_l1\", \"gradedCard\": null, \"productSummary\": \"Near Mint\"}]","cancelled_at":null,"ready_at":"2026-12-02 10:00:00+00","updated":"now","ordered":true}
@@ -30,7 +30,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 3d7fe075
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 11 events af0f2d37
+## b, after 11 events a9e82b43
   2
 select support_order_sources b556ffa7
   {"order_id":"ord_a","buyer_account_id":"buy_1","buyer_email":null,"seller_account_id":"sel_1","status":"cancelled","total_amount":"9.99","return_context":"[{\"lineId\": \"l1\", \"quantity\": 1, \"itemTitle\": \"Card l1\", \"listingId\": \"lst_l1\", \"gradedCard\": null, \"productSummary\": \"Near Mint\"}]","cancelled_at":"2026-12-05 00:00:00+00","ready_at":"2026-12-02 10:00:00+00","updated":"cancelled","ordered":false}
@@ -51,7 +51,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 11 events af0f2d37
+## r, after 11 events a9e82b43
   10
 select support_order_sources b556ffa7
   = 1-4
@@ -66,7 +66,7 @@ select event_projection_group_generations 3d7fe075
 delete event_projection_recovery_markers 0601beda
   changed 1
 
-## f, after 11 events af0f2d37
+## f, after 11 events a9e82b43
   "completed"
 select support_order_sources b556ffa7
   = 1-4
@@ -79,7 +79,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 3d7fe075
   = 1-1
 
-## d, after 19 events a3e181b1
+## d, after 19 events 95e3d138
   8
 select support_order_sources b556ffa7
   {"order_id":"ord_a","buyer_account_id":"buy_1","buyer_email":null,"seller_account_id":"sel_1","status":"ready-for-fulfillment","total_amount":"9.99","return_context":"[{\"lineId\": \"l1\", \"quantity\": 1, \"itemTitle\": \"Card l1\", \"listingId\": \"lst_l1\", \"gradedCard\": null, \"productSummary\": \"Near Mint\"}]","cancelled_at":"2026-12-05 00:00:00+00","ready_at":"2026-12-06 00:00:00+00","updated":"ready","ordered":false}
@@ -112,7 +112,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 3d7fe075
   = 1-1
 
-## d-retry, after 19 events a3e181b1
+## d-retry, after 19 events 95e3d138
   "still-blocked"
 select support_order_sources b556ffa7
   = 1-4
@@ -131,7 +131,7 @@ select event_projection_group_generations 3d7fe075
 delete event_projection_recovery_markers 0601beda
   changed 1
 
-## e, after 19 events a3e181b1
+## e, after 19 events 95e3d138
   threw "Projection group 'platform-operations.support-order-source-projection' cannot complete rebuild with blocked streams."
 select support_order_sources b556ffa7
   = 1-4
@@ -147,5 +147,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 3d7fe075
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 19 events a3e181b1
+## end, after 19 events 95e3d138
   null

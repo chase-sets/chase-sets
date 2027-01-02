@@ -14,7 +14,7 @@ event fulfillment.return-shipment.requested.v2 2
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 14 events fede432c
+## a, after 14 events 6f0bca32
   13
 select support_return_label_sources 2e6f5ebe
   {"r":"{\"support_request_id\":\"sr_a\",\"return_shipment_id\":\"rsh_a\",\"status\":\"delivered\",\"label_status\":\"voided\",\"cost_payer\":\"buyer\",\"tracking_identifier\":\"1Z\",\"label_document_url\":null,\"postage_amount_cents\":812,\"postage_currency\":\"USD\",\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-02T00:00:00+00:00\"}"}
@@ -42,7 +42,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 58fe7974
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 16 events 1146696d
+## b, after 16 events bf0c8b7a
   2
 select support_return_label_sources 2e6f5ebe
   = 1-1
@@ -64,7 +64,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 16 events 1146696d
+## r, after 16 events bf0c8b7a
   15
 select support_return_label_sources 2e6f5ebe
   = 1-4
@@ -79,7 +79,7 @@ select event_projection_group_generations 58fe7974
 delete event_projection_recovery_markers d2e2d6ce
   changed 1
 
-## f, after 16 events 1146696d
+## f, after 16 events bf0c8b7a
   "completed"
 select support_return_label_sources 2e6f5ebe
   = 1-4
@@ -92,7 +92,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 58fe7974
   = 1-1
 
-## d, after 24 events 33487cba
+## d, after 24 events 5b9bf6a1
   8
 select support_return_label_sources 2e6f5ebe
   = 1-3
@@ -124,7 +124,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 58fe7974
   = 1-1
 
-## d-retry, after 24 events 33487cba
+## d-retry, after 24 events 5b9bf6a1
   "still-blocked"
 select support_return_label_sources 2e6f5ebe
   = 1-5
@@ -143,7 +143,7 @@ select event_projection_group_generations 58fe7974
 delete event_projection_recovery_markers d2e2d6ce
   changed 1
 
-## e, after 24 events 33487cba
+## e, after 24 events 5b9bf6a1
   threw "Projection group 'platform-operations.support-return-label-source-projection' cannot complete rebuild with blocked streams."
 select support_return_label_sources 2e6f5ebe
   = 1-5
@@ -159,5 +159,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 58fe7974
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 24 events 33487cba
+## end, after 24 events 5b9bf6a1
   null
