@@ -278,7 +278,11 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing
         chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
-        let label = sorts(t, terms, !screen.category.is_empty()).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
+        let label = sorts(t, terms, !screen.category.is_empty())
+            .iter()
+            .find(|(v, _)| *v == terms.sort)
+            .map_or(terms.sort.as_str(), |(_, l)| l)
+            .to_owned();
         chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
