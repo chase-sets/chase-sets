@@ -45,6 +45,10 @@ numbers.
 
 A signoff asserts:
 
+- **Logos and symbols of sets and games.** For every product domain they come
+  from Scrydex alone, as copies Catalog stores, under the written approval
+  recorded 2027-01-02. They are no evidence for a card or a set: see
+  [Logos And Symbols](../../../docs/runbooks/catalog-asset-storage.md#logos-and-symbols).
 - **Provider authority table.** Each game declares a provider-authority table
   with one row per provider and these columns: `Provider`, `Production role`,
   `Catalog authority` (the facts that provider is allowed to feed into Catalog

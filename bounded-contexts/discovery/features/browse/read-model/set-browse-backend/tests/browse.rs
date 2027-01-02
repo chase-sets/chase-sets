@@ -1,6 +1,7 @@
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseError,
-    SetBrowseReads, SetGrid, SetLookup, SetPrintings, SetRecord, SetSections, browse_set,
+    GridResult, Picture, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow,
+    SetBrowseError, SetBrowseReads, SetGrid, SetLookup, SetPrintings, SetRecord, SetSections,
+    browse_set,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -120,6 +121,12 @@ fn set(status: &str, attributes: Value) -> SetRecord {
         slug: "new-set".into(),
         name: "New Set".into(),
         attributes,
+        logo: Some(Picture {
+            url: "https://assets.test/logo.webp".into(),
+            width: 640,
+            height: 231,
+        }),
+        symbol: None,
         status: status.into(),
         updated_at: "2026-11-30 00:00:00+00".into(),
     }
@@ -239,6 +246,7 @@ async fn uses_the_resolved_reference_for_the_grid_and_serializes_the_original_wi
         json!({
             "reference_record_id":"ref_set", "type_key":"expansion", "key":"new",
             "slug":"new-set", "name":"New Set", "code":"  ABC ", "game":"Nearest Game",
+            "logo":{"url":"https://assets.test/logo.webp","width":640,"height":231}, "symbol":null,
             "release_date":" 2026-11-30 ", "reference_card_count":24, "status":"active",
             "item_count":68, "editions":[], "edition":null, "release":null, "sections":[], "items":["item-2","item-1"], "updated_at":"2026-11-30 00:00:00+00",
         })

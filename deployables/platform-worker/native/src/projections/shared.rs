@@ -482,6 +482,8 @@ groups! {
         streams: &[];
     "alert-page" => chase_sets_discovery_product_alert_page_runner,
         streams: &[];
+    "set-artwork" => chase_sets_discovery_reference_artwork_runner,
+        streams: &[];
     "listing-photo" => chase_sets_discovery_listing_photo_runner,
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,

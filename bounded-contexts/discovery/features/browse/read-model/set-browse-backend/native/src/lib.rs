@@ -24,6 +24,8 @@ const LOOKUP_COLUMNS: &[(&str, Type, bool)] = &[
     ("slug", Type::TEXT, false),
     ("name", Type::TEXT, false),
     ("attributes", Type::JSONB, false),
+    ("logo", Type::JSONB, true),
+    ("symbol", Type::JSONB, true),
     ("status", Type::TEXT, false),
     ("updated_at", Type::TEXT, false),
 ];

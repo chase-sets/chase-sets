@@ -1,6 +1,6 @@
-//! The filter counts that requests share. Counting reads every item that matches, so requests for
-//! the same filters wait for one count, and a count past its best is still told while one task counts
-//! anew. The items of a page are always read anew. `search-facet-cache.ts`.
+//! The counts that requests share: of a search's filters, and of what each set holds. Counting reads every
+//! item that matches, so requests for the same wait for one count, and a count past its best is still
+//! told while one task counts anew. The items of a page are always read anew. `search-facet-cache.ts`.
 
 use crate::recent::{Loading, Recent, load, lock};
 use chase_sets_api_mounts::Failed;
@@ -101,10 +101,10 @@ impl<V: Clone + Send + Sync + 'static> Counts<V> {
         let count = async move {
             let _place = match timeout(PATIENCE, places.acquire_owned()).await {
                 Ok(Ok(place)) => place,
-                _ => return Err(Failed("too many filters are being counted".into())),
+                _ => return Err(Failed("too many counts run at once".into())),
             };
             let told = timeout(LONGEST, count).await;
-            told.unwrap_or_else(|_| Err(Failed("counting a search's filters took too long".into())))
+            told.unwrap_or_else(|_| Err(Failed("a count took too long".into())))
         };
         let done = move |told: Option<Result<V, Failed>>| {
             let told = told.unwrap_or_else(|| Err(stopped()));
@@ -128,7 +128,7 @@ impl<V: Clone + Send + Sync + 'static> Counts<V> {
 }
 
 fn stopped() -> Failed {
-    Failed("counting a search's filters stopped".into())
+    Failed("a count stopped".into())
 }
 
 #[cfg(test)]

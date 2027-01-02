@@ -160,12 +160,19 @@ impl SetBrowseReadCapability for Fixture {
                     "current-set",
                     "The Set",
                     "",
+                    "",
+                    "",
                     "active",
                     "2026-01-02 00:00:00+00",
                 ]
                 .map(|value| Some(value.as_bytes().to_vec()))
                 .to_vec();
                 row[5] = Some(wire(json!({"code":" SE ","card-count":"7"}), &Type::JSONB));
+                row[6] = Some(wire(
+                    json!({"url":"https://assets.test/logo.webp","width":640,"height":231}),
+                    &Type::JSONB,
+                ));
+                row[7] = None;
                 match self.fault {
                     Fault::Parameter => types[0] = Type::INT4,
                     Fault::Column => columns[5].data_type = Type::TEXT,
@@ -299,6 +306,10 @@ async fn composes_the_reference_reads_with_the_shared_native_grid() {
     assert_eq!(page.slug, "current-set");
     assert_eq!(page.code.as_deref(), Some(" SE "));
     assert_eq!(page.game.as_deref(), Some("The Game"));
+    let logo = page.logo.as_ref().unwrap();
+    assert_eq!(logo.url, "https://assets.test/logo.webp");
+    assert_eq!((logo.width, logo.height), (640, 231));
+    assert!(page.symbol.is_none());
     assert_eq!(page.reference_card_count, Some(7));
     assert_eq!(page.item_count, 0);
     assert!(page.items.is_empty());

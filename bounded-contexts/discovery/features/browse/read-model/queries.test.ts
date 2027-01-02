@@ -176,6 +176,8 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     slug: "base-set",
     name: "Base Set",
     attributes: {},
+    logo: null,
+    symbol: null,
     status: "active",
     updated_at: "2026-07-01T00:00:00.000Z",
   };
@@ -188,6 +190,18 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     { value: "standard-foil", label: "Standard Set Foil", items: 16 },
     { value: "last-print", label: "1999-2000 Print", items: 102 },
   ];
+
+  it("shows the logo and symbol of a set, and neither of one without", async () => {
+    const logo = { url: "https://assets.test/logo.webp", width: 640, height: 231 };
+    const symbol = { url: "https://assets.test/symbol.webp", width: 256, height: 240 };
+    const db = queryDbSequence([[{ ...baseSet, logo, symbol }], []]);
+    const pictured = await getDiscoveryBrowseSetPageBySlug(db, "base-set");
+    expect(db.queries[0]?.sql).toContain("LEFT JOIN discovery_reference_artwork");
+    expect([pictured?.logo, pictured?.symbol]).toEqual([logo, symbol]);
+
+    const bare = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], []]), "base-set");
+    expect([bare?.logo, bare?.symbol]).toEqual([null, null]);
+  });
 
   it("gives each edition of a release its own count, and a page of its items alone", async () => {
     const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], printings]), "base-set");

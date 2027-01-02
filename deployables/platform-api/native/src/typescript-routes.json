@@ -1060,6 +1060,7 @@
   "PUT /api/catalog/product-contents/containers/{}",
   "PUT /api/catalog/product-measure-profiles/{}",
   "PUT /api/catalog/reference-records/{}",
+  "PUT /api/catalog/reference-records/{}/artwork",
   "PUT /api/catalog/reference-types/{}",
   "PUT /api/channels/publication/{}/settings",
   "PUT /api/channels/publication/{}/shipped-message",

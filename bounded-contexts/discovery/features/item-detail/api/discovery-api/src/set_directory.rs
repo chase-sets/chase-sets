@@ -1,12 +1,12 @@
 //! Every set that has something to look at: `set-directory.ts`.
 
-use crate::{counts::Counts, told};
+use crate::{counts::Counts, search::Statements, told};
 use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{self, Bind},
 };
 use chase_sets_discovery_search_paging::lexical::listing_visibility;
-use chase_sets_discovery_set_browse::{SET_TYPES, release_date, set_code};
+use chase_sets_discovery_set_browse::{Picture, SET_TYPES, release_date, set_code};
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, header::CACHE_CONTROL};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,8 @@ fn statement() -> String {
      SELECT sets.reference_record_id, sets.type_key, sets.slug, sets.name, sets.attributes,
        game.reference_record_id AS game_id, game.key AS game_key, game.name AS game_name, series.name AS series,
        sets.items, sets.listed,
-       release.reference_record_id AS release_id
+       release.reference_record_id AS release_id,
+       artwork.logo, artwork.symbol, game_artwork.logo AS game_logo
      FROM sets
      LEFT JOIN discovery_search_catalog_reference_records AS release
        ON release.reference_record_id = jsonb_path_query_first(
@@ -78,6 +79,8 @@ fn statement() -> String {
        AND release.slug <> '' AND release.type_key = ANY($1::text[])
      LEFT JOIN nearest AS game ON game.set_id = sets.reference_record_id AND game.type_key = 'product-line'
      LEFT JOIN nearest AS series ON series.set_id = sets.reference_record_id AND series.type_key = 'series'
+     LEFT JOIN discovery_reference_artwork AS artwork ON artwork.reference_record_id = sets.reference_record_id
+     LEFT JOIN discovery_reference_artwork AS game_artwork ON game_artwork.reference_record_id = game.reference_record_id
      ORDER BY sets.attributes ->> 'release-date' DESC NULLS LAST, sets.name, sets.reference_record_id"#
     )
 }
@@ -96,6 +99,9 @@ struct Row {
     items: u64,
     listed: u64,
     release_id: Option<String>,
+    logo: Option<Picture>,
+    symbol: Option<Picture>,
+    game_logo: Option<Picture>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -103,6 +109,7 @@ struct Game {
     id: String,
     key: String,
     name: String,
+    logo: Option<Picture>,
 }
 
 /// `DiscoverySetSummary`
@@ -119,11 +126,16 @@ struct Set {
     item_count: u64,
     for_sale_count: u64,
     release_id: Option<String>,
+    logo: Option<Picture>,
+    symbol: Option<Picture>,
 }
 
 impl From<Row> for Set {
     fn from(row: Row) -> Self {
-        let game = row.game_id.zip(row.game_key).zip(row.game_name);
+        let (game, logo) = (
+            row.game_id.zip(row.game_key).zip(row.game_name),
+            row.game_logo,
+        );
         Self {
             code: set_code(&row.attributes).map(str::to_owned),
             release_date: release_date(&row.attributes).map(str::to_owned),
@@ -131,20 +143,28 @@ impl From<Row> for Set {
             type_key: row.type_key,
             slug: row.slug,
             name: row.name,
-            game: game.map(|((id, key), name)| Game { id, key, name }),
+            game: game.map(|((id, key), name)| Game {
+                id,
+                key,
+                name,
+                logo,
+            }),
             series: row.series,
             item_count: row.items,
             for_sale_count: row.listed,
             release_id: row.release_id,
+            logo: row.logo,
+            symbol: row.symbol,
         }
     }
 }
 
 /// Counting reads every item, so everybody shares one count. After a minute the next reader starts a new one and is
-/// still told the old one, which is never more than ten minutes old.
-pub async fn sets(db: &Pool, counts: &Counts<Value>) -> Result<Answer, Failed> {
+/// still told the old one, which is never more than ten minutes old. It waits its turn with the counts of searches,
+/// which leave a connection to everything else.
+pub async fn sets(db: &Pool, counts: &Counts<Value>, turns: Statements) -> Result<Answer, Failed> {
     let db = db.clone();
-    let sets = counts.read("sets", || async move { counted(&db).await });
+    let sets = counts.read("sets", || async move { turns.next(counted(&db)).await });
     let mut answer = told(200, sets.await?)?;
     let kept = HeaderValue::from_static("public, max-age=60, stale-while-revalidate=300");
     answer.headers.push((CACHE_CONTROL, kept));

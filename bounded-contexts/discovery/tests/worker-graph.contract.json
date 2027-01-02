@@ -27,6 +27,27 @@
       "order": 0
     },
     {
+      "subscriptionName": "discovery.catalog-reference-artwork",
+      "handlerKind": "projection",
+      "projectionName": "discovery-reference-artwork-projection",
+      "sourceContextName": "catalog",
+      "targetContextName": "discovery",
+      "subscriptionVersion": 1,
+      "checkpointKey": "discovery-reference-artwork-projection:catalog:v1",
+      "handlers": {
+        "catalog.reference-artwork.set": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["catalog.reference-artwork.set"],
+      "streamPrefixes": "<undefined>",
+      "order": 8
+    },
+    {
       "subscriptionName": "discovery.catalog-category-projection",
       "handlerKind": "projection",
       "projectionName": "discovery-category-projection",
@@ -669,7 +690,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 5
+      "order": 6
     }
   ],
   "subscriptions": [
@@ -696,6 +717,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": "<undefined>"
+    },
+    {
+      "subscriptionName": "discovery.catalog-reference-artwork",
+      "handlerKind": "projection",
+      "sourceContextName": "catalog",
+      "projectionName": "discovery-reference-artwork-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "catalog.reference-artwork.set": "<function>"
+      },
+      "eventTypes": ["catalog.reference-artwork.set"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 8
     },
     {
       "subscriptionName": "discovery.catalog-category-projection",

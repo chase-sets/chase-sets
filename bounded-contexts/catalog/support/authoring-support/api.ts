@@ -17,6 +17,7 @@ import { productContentRoutes } from "../../features/product-contents/api/route"
 import { productMeasureProfileRoutes } from "../../features/product-measures/api/route";
 import { providerScopeMappingRoutes } from "../../features/provider-scope-mapping/api/route";
 import { providerScopeDiscoveryRoutes } from "../../features/provider-scope-discovery/api/route";
+import { referenceArtworkRoutes } from "../../features/reference-artwork/api/route";
 import { referenceDataRoutes } from "../../features/reference-data/api/route";
 import { catalogScopeRegistryRoutes, scopeRecordDetailFromRow } from "../../features/scope-registry/api/route";
 import { sourceObservationRoutes } from "../../features/source-observations/api/route";
@@ -94,6 +95,7 @@ export function buildCatalogAuthoringApi(services: CatalogServices) {
   app.route("/display-templates", displayTemplateRoutes(services.displayTemplates));
   app.route("/fields", fieldRoutes(services.fields, services.authoringBulkJobs));
   app.route("/", referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), services.authoringBulkJobs));
+  app.route("/", referenceArtworkRoutes(services.referenceArtwork));
   app.route("/components", componentRoutes(services.components, services.authoringBulkJobs));
   app.route("/blueprints", blueprintRoutes(services.blueprints, services.authoringBulkJobs));
   app.route("/categories", categoryRoutes(services.categories, services.authoringBulkJobs));

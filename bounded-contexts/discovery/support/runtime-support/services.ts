@@ -11,6 +11,7 @@ import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createDiscoveryBrowseRuntime, type DiscoveryBrowseServices } from "../../features/browse/api/runtime";
+import { buildDiscoveryReferenceArtworkProjectionHandlers } from "../../features/browse/integrations/catalog/reference-artwork";
 import { createDiscoveryCategoryRuntime, type DiscoveryCategoryServices } from "../../features/categories/api/runtime";
 import { createProductAlertRuntime, type ProductAlertServices } from "../../features/product-alerts/api/runtime";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "../../features/google-shopping-operations/api/projection";
@@ -112,6 +113,12 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       handlers: buildDiscoverySavedListPickerProjectionHandlers(db),
     }),
   ];
+  const referenceArtworkProjectors = [
+    createProjectionHandlerSet({
+      projectionName: "discovery-reference-artwork-projection",
+      handlers: buildDiscoveryReferenceArtworkProjectionHandlers(db),
+    }),
+  ];
   const embeddingConfig = ports.searchEmbeddingConfig;
   const embeddingRolloutEnabled = discoverySearchEmbeddingEnrichmentEnabled({
     [DISCOVERY_SEARCH_EMBEDDINGS_ENV_VAR]: embeddingConfig?.rolloutValue ?? undefined,
@@ -174,6 +181,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       ...categories.projectors,
       ...productAlerts.projectors,
       ...savedListPickerProjectors,
+      ...referenceArtworkProjectors,
       ...policies.projectors,
     ],
     db,

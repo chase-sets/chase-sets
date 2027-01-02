@@ -199,6 +199,10 @@ An Expansion that was printed as part of another one, such as Crown Zenith Galar
 
 Reference Records enrich Catalog Item information. They do not create Product variation and do not affect Product identity unless a Blueprint separately models variation through Dimensions and Options.
 
+## Reference Artwork
+
+The `Reference Artwork` of a Reference Record, such as a set or a game, is its logo and its symbol. Each is a picture that Catalog stores a copy of, or none. It has an event stream of its own, so a change of a picture does not refresh the cards of the set. It is no evidence for a card or a set and is not a Product Asset Set.
+
 ## Scope Registry Model
 
 A `Catalog Scope Record` is the canonical sync-facing projection of a Reference Record. Product-line, Series, Expansion, and Set Reference Records can become scope records for `pokemon`, `magic`, `yugioh`, `one-piece`, and `lorcana`. Pokemon uses `expansion` for leaf scope records; Magic, Yu-Gi-Oh!, One Piece, and Lorcana use `set`.

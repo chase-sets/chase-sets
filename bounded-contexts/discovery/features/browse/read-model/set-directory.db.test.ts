@@ -7,7 +7,10 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { discoverySchemaSql } from "../../../support/runtime-support/schema";
+import { buildDiscoveryReferenceArtworkProjectionHandlers } from "../integrations/catalog/reference-artwork";
+import { getDiscoveryBrowseSetPageBySlug } from "./queries";
 import { readSetDirectory } from "./set-directory";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -98,8 +101,8 @@ describeDb("the sets with something to look at", () => {
   it("names each with its game, series and release, and counts what it holds and what is for sale", async () => {
     const sets = await readSetDirectory(pools.discovery);
 
-    const game = { id: "ref_Game", key: "a-game", name: "A Game" };
-    const other = { id: "ref_other", key: "other", name: "Another Game" };
+    const game = { id: "ref_Game", key: "a-game", name: "A Game", logo: null };
+    const other = { id: "ref_other", key: "other", name: "Another Game", logo: null };
     expect(sets).toEqual([
       set({
         id: "ref_new",
@@ -132,6 +135,40 @@ describeDb("the sets with something to look at", () => {
       set({ id: "ref_undated", slug: "undated", name: "Undated", release_date: null }),
     ]);
   });
+
+  it("shows the logo and symbol of a set and the logo of its game, and follows what is changed and cleared", async () => {
+    const db = pools.discovery;
+    const apply = buildDiscoveryReferenceArtworkProjectionHandlers(db)["catalog.reference-artwork.set"]!;
+    const picture = (name: string) => ({ url: `https://assets.test/${name}.webp`, width: 640, height: 231 });
+    const set = async (referenceRecordId: string, logo: string | null, symbol: string | null) => {
+      const named = (name: string | null) =>
+        name && { ...picture(name), sourceUrl: "https://images.scrydex.com/pokemon/a-logo/logo", sourceHash: "0" };
+      const data = { referenceRecordId, logo: named(logo), symbol: named(symbol) };
+      await apply(buildTransportEvent("catalog.reference-artwork.set", data));
+    };
+    const shown = async () =>
+      (await readSetDirectory(db)).map((of) => [of.slug, of.logo, of.symbol, of.game?.logo ?? null]);
+
+    await set("ref_old", "old-logo", "old-symbol");
+    await set("ref_new", "new-logo", "new-mark");
+    await set("ref_Game", "game", null);
+    await set("ref_nobody", "nobody", null);
+    expect(await shown()).toEqual([
+      ["new-set", picture("new-logo"), picture("new-mark"), null],
+      ["part", null, null, picture("game")],
+      ["old-set", picture("old-logo"), picture("old-symbol"), picture("game")],
+      ["undated", null, null, null],
+    ]);
+    expect(await getDiscoveryBrowseSetPageBySlug(db, "new-set")).toMatchObject({
+      logo: picture("new-logo"),
+      symbol: picture("new-mark"),
+    });
+    expect(await getDiscoveryBrowseSetPageBySlug(db, "undated")).toMatchObject({ logo: null, symbol: null });
+
+    await set("ref_old", null, "new-symbol");
+    await set("ref_Game", null, null);
+    expect((await shown())[2]).toEqual(["old-set", null, picture("new-symbol"), null]);
+  });
 });
 
 function set({ id, ...rest }: Readonly<{ id: string; slug: string; name: string } & Record<string, unknown>>) {
@@ -145,6 +182,8 @@ function set({ id, ...rest }: Readonly<{ id: string; slug: string; name: string 
     item_count: 1,
     for_sale_count: 0,
     release_id: null,
+    logo: null,
+    symbol: null,
     ...rest,
   };
 }

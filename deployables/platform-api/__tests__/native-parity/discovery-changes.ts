@@ -129,6 +129,7 @@ const restOfCatalog: readonly Subscribed[] = [
   ["discovery-category-projection", 2],
   ["discovery-google-shopping-feed-row-projection", 2],
   ["discovery-search-item-projection", 9],
+  ["discovery-reference-artwork-projection", 1],
 ];
 const restOfMarketplace: readonly Subscribed[] = [
   ["discovery.offer-standing-projection", 1],

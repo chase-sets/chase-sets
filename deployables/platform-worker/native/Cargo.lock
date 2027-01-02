@@ -1711,6 +1711,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-reference-artwork-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-discovery-saved-list-picker-projection"
 version = "0.1.0"
 dependencies = [
@@ -3462,6 +3474,7 @@ dependencies = [
  "chase-sets-discovery-offer-standing-runner",
  "chase-sets-discovery-product-alert-notification-runner",
  "chase-sets-discovery-product-alert-page-runner",
+ "chase-sets-discovery-reference-artwork-runner",
  "chase-sets-discovery-saved-list-picker-runner",
  "chase-sets-discovery-search-runner",
  "chase-sets-discovery-voyage",

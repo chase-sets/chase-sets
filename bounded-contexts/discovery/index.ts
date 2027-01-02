@@ -18,6 +18,7 @@ import contextManifest from "./context.json" with { type: "json" };
 import { discoveryRetentionSweeps } from "./support/runtime-support/retention-policy";
 import type { DiscoveryServices } from "./support/runtime-support/services";
 import { buildDiscoveryApi } from "./api";
+import { buildDiscoveryReferenceArtworkProjectionHandlers } from "./features/browse/integrations/catalog/reference-artwork";
 import { buildDiscoveryItemDetailProjectionHandlers } from "./features/item-detail/read-model/projection";
 import { buildProductAlertNotificationProjectionHandlers } from "./features/product-alerts/integrations/notifications/notification-projector";
 import { buildProductAlertPageProjectionHandlers } from "./features/product-alerts/read-model/projection";
@@ -70,6 +71,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
         "discovery.discovery-product-alert-page-projection": () => buildProductAlertPageProjectionHandlers(services.db),
         "collections.discovery-saved-list-picker-projection": () =>
           buildDiscoverySavedListPickerProjectionHandlers(services.db),
+        "catalog.discovery-reference-artwork-projection": () =>
+          buildDiscoveryReferenceArtworkProjectionHandlers(services.db),
         // Applied only by the native Discovery host (nativeHost in context.json).
         "catalog.discovery-category-projection": () => ({}),
         "catalog.discovery-search-item-projection": () => ({}),

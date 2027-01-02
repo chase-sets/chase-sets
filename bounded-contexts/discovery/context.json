@@ -177,6 +177,16 @@
     },
     {
       "sourceContextName": "catalog",
+      "projectionName": "discovery-reference-artwork-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "discovery.catalog-reference-artwork",
+      "filterToEventTypes": true,
+      "eventTypes": ["catalog.reference-artwork.set"],
+      "order": 8,
+      "projectionHandlerSetNames": ["discovery-reference-artwork-projection"]
+    },
+    {
+      "sourceContextName": "catalog",
       "projectionName": "discovery-category-projection",
       "subscriptionVersion": 2,
       "subscriptionName": "discovery.catalog-category-projection",
@@ -582,6 +592,13 @@
       "ownedTables": ["discovery_saved_list_picker"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "discovery-reference-artwork-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["discovery_reference_artwork"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "discovery-product-alert-notification-projection",

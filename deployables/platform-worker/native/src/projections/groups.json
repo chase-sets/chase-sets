@@ -108,6 +108,7 @@
     "catalog.provider-scope-mapping.proposed",
     "catalog.provider-scope-mapping.rejected",
     "catalog.provider-scope-mapping.revoked",
+    "catalog.reference-artwork.set",
     "catalog.reference-record.aliases-resolved",
     "catalog.reference-record.archived",
     "catalog.reference-record.created",
@@ -5017,6 +5018,32 @@
             "handlerKind": "projection",
             "projectionName": "discovery-product-alert-page-projection",
             "sourceContextName": "discovery",
+            "targetContextName": "discovery",
+            "subscriptionVersion": 1,
+            "processedEvents": 0
+          }
+        ]
+      }
+    },
+    {
+      "group": "set-artwork",
+      "resetStrategy": "truncate-owned-tables",
+      "cascadeBudgets": [0],
+      "status": {
+        "projectionName": "discovery-reference-artwork-projection",
+        "handlerKind": "projection",
+        "projectionRevision": 1,
+        "targetContextName": "discovery",
+        "sourceContextNames": ["catalog"],
+        "ownedTables": ["discovery_reference_artwork"],
+        "requiredDuringBootstrap": false,
+        "subscriptions": [
+          {
+            "checkpointKey": "discovery-reference-artwork-projection:catalog:v1",
+            "subscriptionName": "discovery.catalog-reference-artwork",
+            "handlerKind": "projection",
+            "projectionName": "discovery-reference-artwork-projection",
+            "sourceContextName": "catalog",
             "targetContextName": "discovery",
             "subscriptionVersion": 1,
             "processedEvents": 0

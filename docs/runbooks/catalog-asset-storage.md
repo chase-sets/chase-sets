@@ -8,6 +8,7 @@ One Piece image evidence, and that of single Pokemon prints, is conservative by 
 | --- | --- | --- | --- |
 | Scrydex One Piece | Yes, when the approved API response contains an image URI and the provider-data signoff permits image evidence | Yes, only after Catalog downloads the image into a Product Asset Set | No |
 | Scrydex Pokemon | Yes, for the single prints listed in `tcgdex/scrydex-print-pictures.json` | Yes, only after Catalog downloads the image into a Product Asset Set | No |
+| Scrydex logos and symbols of sets and games | No | Yes, one picture at a time, when an operator names its address (see [Logos And Symbols](#logos-and-symbols)) | No |
 | TCGplayer One Piece | Yes, when the approved provider path returns product image URI evidence | Yes, only after Catalog downloads the image into a Product Asset Set | No |
 | Bandai official One Piece Card Game | Validation label only | No, unless a separate legal/source approval changes the source role | No |
 | Fallback, community, or comparison sources | No by default | No | No |
@@ -31,6 +32,25 @@ All generated files are stored as `image/webp`, preserve aspect ratio, preserve 
 
 Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes. The fingerprint is a hash of the decoded pixels the variants are made from. It does not cover the encoder settings, so a change to those alone also needs a new version name in the key. Variants made before a card's corners were cut are made again from the stored `source` object when the Item's applied merge candidate is next processed, so Catalog needs to read the bucket as well as write to it. The older variant objects stay in the bucket.
 
+## Logos And Symbols
+
+The logo and symbol of a set or a game belong to its Reference Record, for every product line. An operator with `catalog.manage` sets them, by `PUT /api/catalog/reference-records/{id}/artwork` or the agent tool `catalog.set-reference-artwork`:
+
+```json
+{
+  "logo": "https://images.scrydex.com/pokemon/sv8-logo/logo",
+  "symbol": "https://images.scrydex.com/pokemon/sv8-symbol/symbol"
+}
+```
+
+A picture that is left out of the request stays as it is, and `null` takes it away. The only source is Scrydex, which approved the use in writing (recorded 2027-01-02): `https://images.scrydex.com/{pokemon|magicthegathering|onepiece|lorcana}/{set}-logo/logo` and `.../{set}-symbol/symbol`. Catalog downloads the picture, cuts transparent edges, and stores one WebP with its transparency, at most 640 pixels wide for a logo and 256 for a symbol. Pages show that copy and never Scrydex's.
+
+**Look at each picture before you set it.** The set codes are Scrydex's own and distinguish upper and lower case. For a set it does not know, Scrydex answers with the logo of the game and status 200. Catalog knows those files by their hash and refuses them. It cannot tell when Scrydex gives a real set a file of its own that shows only the game's logo, as it does for Base Set (`pokemon/base1-logo`) and The Lord of the Rings (`magicthegathering/LTR-logo`). Leave the logo of such a set out.
+
+Catalog refuses another host or path, a redirect, a file over 2 MB or 16 megapixels, and anything that is not a picture, with `400`. When Scrydex does not answer within 15 seconds or fails, the answer is `502` and the same request can be sent again. Nothing is changed in any of these cases. A file that Catalog already has for that picture is not stored again, and the same request again records nothing. A picture that is replaced or cleared keeps its file in the bucket until somebody deletes it, and so does one that was stored by a request that then failed.
+
+A change can take up to ten minutes to show in the list of sets, because that list is kept as a whole between two counts, and a browser may show its own copy for a few minutes more. The page of a set shows it as soon as Discovery has read the event.
+
 ## Retention And Removal
 
 Production and staging Product Asset Sets are retained while referenced by a Source Observation, Catalog Item, or downstream projection. Preview assets expire after 90 days through the preview bucket lifecycle rule. Staging and production do not expire automatically because product imagery is catalog truth once promoted. DigitalOcean Spaces buckets are private at the bucket ACL level; Catalog writes each public object with object-level `public-read`, and public delivery goes through the environment CDN custom domain.
@@ -40,7 +60,7 @@ Takedown, source revocation, or policy/legal removal requests use the Catalog as
 1. Freeze new imports or promotions for the affected provider/unit if the source approval is in doubt.
 2. Locate Product Asset Sets by source provider key, source URL hash or host, source hash, storage key, public URL, Catalog Item id, or Source Observation id.
 3. Remove the Catalog Item image URLs and Product Asset Sets through Catalog commands so projections drop the public references.
-4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more.
+4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more. For the logo or symbol of a set or a game, set that picture to `null` first. Then, under `catalog/reference-artwork/{referenceRecordId}/`, delete only the objects whose names begin with `logo-` or with `symbol-`, whichever was cleared. Delete both only when both were cleared, because the other picture is still shown.
 5. Record redacted audit evidence with the source provider key, Catalog-owned storage keys or hashes, actor, reason, and removal timestamp.
 
 The target removal SLA is 30 days after an approved takedown/removal request, or sooner when legal/security requires it. Do not retain provider image bytes, screenshots, raw payload bodies, cookies, seller/account facts, prices, inventory, quantities, listings, or provider console captures in issue comments, fixtures, logs, metrics, traces, PR bodies, or UAT evidence.
@@ -99,6 +119,12 @@ The source asset uses:
 
 ```text
 catalog/source-observations/{providerKey}/{languageCode}/{externalKey}/source-{sourceHash12}.webp
+```
+
+The logo or symbol of a Reference Record uses, with a hash of the source file and one of the stored file:
+
+```text
+catalog/reference-artwork/{referenceRecordId}/{logo|symbol}-{sourceHash12}-{storedHash12}.webp
 ```
 
 The source hash keeps replay/idempotency stable while allowing a future provider image change to produce new object keys for review.

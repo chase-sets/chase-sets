@@ -1,0 +1,27 @@
+{
+  "slice": "reference-artwork",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the logo and symbol that identify a Reference Record, such as a set or a game, as copies in Catalog's asset storage.",
+    "expectedConsumers": ["Internal catalog module composition", "Discovery reference artwork projection"]
+  },
+  "mcpTools": [{ "name": "catalog.set-reference-artwork", "ownerSlice": "reference-artwork" }],
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.reference-artwork-command-snapshot",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/reference-artwork/api/route.ts:PUT /reference-records/:id/artwork"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives the logo and symbol the Reference Record now has, with the version of its artwork. Marketplace pages show them once Discovery has applied the event."
+      },
+      "proof": {
+        "authoritativeResponse": "The route responds with the command handler's evolved state, after the pictures are stored. No projection is read.",
+        "tests": ["bounded-contexts/catalog/features/reference-artwork/api/route.test.ts"]
+      }
+    }
+  ]
+}

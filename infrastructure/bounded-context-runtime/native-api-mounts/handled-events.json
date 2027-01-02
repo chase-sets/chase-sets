@@ -1169,6 +1169,11 @@
       ],
       "streamPrefixes": null
     },
+    "discovery-reference-artwork-projection:catalog:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["catalog.reference-artwork.set"],
+      "streamPrefixes": null
+    },
     "discovery-saved-list-picker-projection:collections:v1": {
       "projectionRevision": 1,
       "eventTypes": [

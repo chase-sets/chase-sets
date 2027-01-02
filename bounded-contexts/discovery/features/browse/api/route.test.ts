@@ -17,12 +17,14 @@ const SET_SUMMARY: DiscoverySetSummary = {
   slug: "surging-sparks",
   name: "Surging Sparks",
   code: "sv08",
-  game: { id: "ref_game", key: "pokemon-tcg", name: "Pokémon TCG" },
+  game: { id: "ref_game", key: "pokemon-tcg", name: "Pokémon TCG", logo: null },
   series: "Scarlet & Violet",
   release_date: "2024-11-08",
   item_count: 3,
   for_sale_count: 1,
   release_id: null,
+  logo: { url: "https://assets.test/logo.webp", width: 640, height: 231 },
+  symbol: null,
 };
 
 const SET_PAGE: DiscoveryBrowseSetPageRow = {
@@ -33,6 +35,8 @@ const SET_PAGE: DiscoveryBrowseSetPageRow = {
   name: "Surging Sparks",
   code: "sv08",
   game: "Pokémon TCG",
+  logo: { url: "https://assets.test/logo.webp", width: 640, height: 231 },
+  symbol: null,
   release_date: "2024-11-08",
   status: "active",
   item_count: 1,

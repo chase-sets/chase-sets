@@ -42,7 +42,16 @@ const CHANGES: &[&str] = &[
     "/api/marketplace/account/listings/{id}/target-price",
     "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",
 ];
-const LEFT: [(Method, &[&str]); 2] = [(Method::GET, READS), (Method::POST, CHANGES)];
+const REPLACEMENTS: &[&str] = &[
+    // To be ported.
+    "/api/catalog/reference-records/{id}/artwork",
+];
+
+const LEFT: [(Method, &[&str]); 3] = [
+    (Method::GET, READS),
+    (Method::POST, CHANGES),
+    (Method::PUT, REPLACEMENTS),
+];
 
 /// The route of such a request. None is one that is not listed.
 pub fn route_of(method: &Method, path: &str) -> Option<&'static str> {

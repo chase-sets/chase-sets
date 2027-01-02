@@ -13,6 +13,7 @@ import productContents from "./features/product-contents/metadata.json" with { t
 import productMeasures from "./features/product-measures/metadata.json" with { type: "json" };
 import providerScopeDiscovery from "./features/provider-scope-discovery/metadata.json" with { type: "json" };
 import providerScopeMapping from "./features/provider-scope-mapping/metadata.json" with { type: "json" };
+import referenceArtwork from "./features/reference-artwork/metadata.json" with { type: "json" };
 import referenceData from "./features/reference-data/metadata.json" with { type: "json" };
 import scopeRegistry from "./features/scope-registry/metadata.json" with { type: "json" };
 import scopeSyncBatches from "./features/scope-sync-batches/metadata.json" with { type: "json" };
@@ -92,6 +93,7 @@ export const contextManifest = {
     "provider-scope-mapping",
     "reference-type",
     "reference-record",
+    "reference-artwork",
     "scope-record",
     "scope-sync-batch",
     "operator-session",
@@ -114,6 +116,7 @@ export const contextManifest = {
     productMeasures.slice,
     providerScopeDiscovery.slice,
     providerScopeMapping.slice,
+    referenceArtwork.slice,
     referenceData.slice,
     scopeRegistry.slice,
     scopeSyncBatches.slice,
@@ -173,6 +176,7 @@ export const contextManifest = {
       ...categories.mcpTools,
       ...providerScopeDiscovery.mcpTools,
       ...referenceData.mcpWriteTools,
+      ...referenceArtwork.mcpTools,
       ...scopeRegistry.mcpTools,
       ...providerScopeMapping.mcpTools,
       ...scopeSyncBatches.mcpTools,
@@ -228,6 +232,7 @@ export const contextManifest = {
     "completion-report": completionReport.directoryIntent,
     "provider-scope-discovery": providerScopeDiscovery.directoryIntent,
     "source-observations": sourceObservations.directoryIntent,
+    "reference-artwork": referenceArtwork.directoryIntent,
     "reference-data": referenceData.directoryIntent,
     "authoring-support": {
       classification: "support",
@@ -248,6 +253,7 @@ export const contextManifest = {
         "product-measures",
         "provider-scope-discovery",
         "provider-scope-mapping",
+        "reference-artwork",
         "reference-data",
         "scope-registry",
         "scope-sync-batches",
@@ -289,7 +295,7 @@ export const contextManifest = {
       classification: "support",
       purpose:
         "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
-      expectedConsumers: ["product-contents", "scope-sync-batches"],
+      expectedConsumers: ["product-contents", "reference-artwork", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
@@ -310,6 +316,7 @@ export const contextManifest = {
         "product-measures",
         "provider-scope-discovery",
         "provider-scope-mapping",
+        "reference-artwork",
         "reference-data",
         "scope-registry",
         "scope-sync-batches",
@@ -449,6 +456,7 @@ export const contextManifest = {
     ...productContents.mutationConsistencyInventory,
     ...productMeasures.mutationConsistencyInventory,
     ...sourceObservations.mutationConsistencyInventory,
+    ...referenceArtwork.mutationConsistencyInventory,
     ...aliasEquivalence.mutationConsistencyInventory,
     ...attentionQueue.mutationConsistencyInventory,
     ...providerScopeMapping.mutationConsistencyInventory,

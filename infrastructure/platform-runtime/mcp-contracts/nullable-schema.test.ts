@@ -77,6 +77,8 @@ describe("nullable MCP input schema vocabulary", () => {
       "catalog.revise-category.input.parentCategoryId",
       "catalog.revise-item-metadata.input.subtitle",
       "catalog.revise-product-measure-profile.input.matchBlueprintId",
+      "catalog.set-reference-artwork.input.logo",
+      "catalog.set-reference-artwork.input.symbol",
       "channels.get-sale-earnings.output.items[].cost",
       "channels.get-sale-earnings.output.items[].earned",
       "channels.get-sale-earnings.output.items[].fees",

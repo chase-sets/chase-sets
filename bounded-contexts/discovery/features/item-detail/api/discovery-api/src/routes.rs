@@ -182,6 +182,7 @@ pub static CONTEXT: Context = Context {
             "discovery.offer-standing-projection": "marketplace" "v1";
             "discovery-product-alert-page-projection": "discovery" "v1";
             "discovery-saved-list-picker-projection": "collections" "v1";
+            "discovery-reference-artwork-projection": "catalog" "v1";
             "discovery-category-projection": "catalog" "v2";
             "discovery-item-detail-projection": "catalog" "v3";
             "discovery-search-item-projection": "catalog" "v9";
@@ -281,7 +282,7 @@ impl Routes {
             SITEMAP_PAGE => market::sitemap_page(db, given("kind"), given("page")).await,
             CATEGORIES => categories::all(db, query).await,
             CATEGORY => categories::single(db, given("slug")).await,
-            SETS => set_directory::sets(db, &self.sets).await,
+            SETS => set_directory::sets(db, &self.sets, self.searching.turns()).await,
             SET => search::set(db, given("slug"), query).await,
             ITEMS => {
                 let who = (call.caller.as_ref(), acting.as_ref());

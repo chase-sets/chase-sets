@@ -46,6 +46,10 @@ it.skipIf(!target)(
           '{"abbreviation":" ","card-count":0}', '[]', 'active', '2025-08-02T00:00:00Z')`,
       );
       await db.query(
+        `INSERT INTO discovery_reference_artwork (reference_record_id, logo, symbol)
+       VALUES ('ref_set', '{"url":"https://assets.test/logo.webp","width":640,"height":231}', NULL)`,
+      );
+      await db.query(
         `INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug)
        VALUES ('reference-record', 'retired-set', 'ref_set', 'starter-set'),
               ('reference-record', 'shadowed-set', 'ref_set', 'starter-set')`,
@@ -138,6 +142,8 @@ it.skipIf(!target)(
                   slug: "starter-set",
                   code: " SR ",
                   game: "Fixture Game",
+                  logo: { url: "https://assets.test/logo.webp", width: 640, height: 231 },
+                  symbol: null,
                   release_date: "2025-08-01",
                   reference_card_count: 7,
                   item_count: 62,
@@ -149,6 +155,8 @@ it.skipIf(!target)(
                   slug: "empty-expansion",
                   code: null,
                   game: null,
+                  logo: null,
+                  symbol: null,
                   release_date: null,
                   reference_card_count: null,
                   item_count: 0,

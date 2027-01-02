@@ -4,7 +4,7 @@ use crate::{
     NAME, maker,
     meaning::{Asked, Outcome, Told, told},
     routes::collation,
-    search::{Reads, Shared, Unserved, failed, vocabulary},
+    search::{Reads, Shared, Statements, Unserved, failed, vocabulary},
     signals::{self, Signals, Took},
 };
 use chase_sets_api_mounts::{
@@ -56,6 +56,11 @@ impl Searching {
             meaning: told(|name| hosted.setting(name).map(str::to_owned)),
             signals: Signals::for_service(),
         }
+    }
+
+    /// Where whatever else counts waits for its turn.
+    pub fn turns(&self) -> Statements {
+        self.shared.turns()
     }
 
     /// The items found. That somebody signed in searches is kept once for each session, and nobody

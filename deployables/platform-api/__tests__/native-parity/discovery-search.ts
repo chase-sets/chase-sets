@@ -249,17 +249,34 @@ export async function sets(bench: Bench) {
   const { compare, at } = bench;
   type Page = Readonly<{ reference_record_id: string; game: string | null; item_count: number; items: Lines }>;
   const game = "Pok\u00e9mon TCG";
-  type Summary = Readonly<{ slug: string; game: Readonly<{ name: string }> | null; item_count: number }>;
+  type Pictured = Readonly<{ url: string }> | null;
+  type Summary = Readonly<{
+    slug: string;
+    game: Readonly<{ name: string; logo: Pictured }> | null;
+    item_count: number;
+    logo: Pictured;
+    symbol: Pictured;
+  }>;
+  const file = (picture?: Pictured) => picture?.url.split("/").at(-1);
   const every = await compare.same("every set", 200, at("/sets", "nobody"));
   expected(
     bench,
     "every set",
     every,
-    `scarlet-violet,${game},3;many-set,,${many}`,
+    `scarlet-violet,${game},3,sv1-logo.webp,sv1-symbol.webp,game-logo.webp;many-set,,${many},,,`,
     (told: { sets: readonly Summary[] }) =>
       ["scarlet-violet", "many-set"]
         .map((slug) => told.sets.find((set) => set.slug === slug))
-        .map((set) => [set?.slug, set?.game?.name, set?.item_count].join())
+        .map((set) =>
+          [
+            set?.slug,
+            set?.game?.name,
+            set?.item_count,
+            file(set?.logo),
+            file(set?.symbol),
+            file(set?.game?.logo),
+          ].join(),
+        )
         .join(";"),
   );
   for (const [slug, found, named, count] of [
