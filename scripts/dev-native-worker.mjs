@@ -36,7 +36,8 @@ export const readPlatformWorkerSettings = () => readPlatformApiSettings(path.joi
 
 /**
  * Puts the program in the worker's place. It has no fakes for the payment and label providers, so it asks their
- * stand-ins, whatever keys are set: those of the API's native host where that has them, or its own.
+ * stand-ins, whatever keys are set: those of the API's native host where that has them, or its own. So does it for the
+ * bucket of the card pictures. Nobody asks Scrydex. All else is as the settings say.
  */
 export function putNativeWorkerInPlace(definitions, { binary, ca, sandbox, settings }) {
   const standIns = providerStandIns(sandbox.ports.platformApi);
@@ -74,7 +75,10 @@ export function putNativeWorkerInPlace(definitions, { binary, ca, sandbox, setti
             EASYPOST_API_KEY: given.EASYPOST_API_KEY,
             EASYPOST_MODE: given.EASYPOST_MODE,
             EASYPOST_API_BASE_URL: given.EASYPOST_API_BASE_URL,
-            // It keeps Catalog pictures in a bucket only.
+            // With an account there it would leave the Catalog's imports unserved, and so not start.
+            SCRYDEX_API_KEY: "",
+            SCRYDEX_TEAM_ID: "",
+            // It keeps card pictures in a bucket only.
             CATALOG_ASSET_STORAGE_KIND: "s3",
             CATALOG_ASSET_S3_BUCKET: "pictures",
             CATALOG_ASSET_S3_REGION: "stand-in",

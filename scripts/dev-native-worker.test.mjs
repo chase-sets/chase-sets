@@ -64,8 +64,13 @@ describe("the worker without Node in the development stack", () => {
     }
   });
 
-  it("asks the stand-ins for the providers and the bucket, whatever keys are set", () => {
-    const settings = { ...readPlatformWorkerSettings(), STRIPE_SECRET_KEY: "own", EASYPOST_API_KEY: "own" };
+  it("asks the stand-ins for Stripe, EasyPost and the card pictures' bucket, and never Scrydex, whatever keys are set", () => {
+    const settings = {
+      ...readPlatformWorkerSettings(),
+      STRIPE_SECRET_KEY: "own",
+      EASYPOST_API_KEY: "own",
+      SCRYDEX_API_KEY: "own",
+    };
     const [standIns, native] = place([worker], settings);
     const address = `http://127.0.0.1:${standIns.port}`;
     expect(native.env).toMatchObject({
