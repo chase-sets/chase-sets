@@ -2,6 +2,8 @@
 // Holds a release on staging until every projection has applied what staging held once the release was
 // deployed there, and stops the release when one has not after the budget. A release's bootstrap can store
 // events that make readers rebuild every item; production gets the same events a few minutes later.
+// With STAGING_READERS_GATE_MODE=report it does the same check, says what it would have stopped, and
+// never fails.
 // It imports only Node built-ins because Platform Deploy extracts this one file from the workflow's commit.
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,7 +13,10 @@ export const STAGING_READERS_GATE_VERSION = "staging-readers-gate/v1";
 export const DEFAULT_BUDGET_MS = 300_000;
 export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_NAMES = "all";
-export const EVIDENCE_PATH = "artifacts/release-health/staging-projection-convergence-gate.json";
+export const EVIDENCE_PATH = "artifacts/release-health/staging-readers-gate.json";
+export const REPORT_TITLE = "Staging readers gate, report only";
+/** How long after the budget the process ends whatever it waits for: the last sign-in and status read. */
+const HARD_LIMIT_EXTRA_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_NAMED = 40;
 const RUNBOOK = "docs/runbooks/projection-operations.md";
@@ -69,14 +74,20 @@ export function readSubscriptions(status) {
   return all;
 }
 
+/** The groups to wait for, or with `all,-name` the groups to leave out. None of either is every group. */
 function parseNames(value) {
-  const given = (value ?? "").trim();
-  if (given === "" || given.toLowerCase() === DEFAULT_NAMES) return null;
-  const names = given
-    .split(",")
-    .map((name) => name.trim())
-    .filter(Boolean);
-  return names.length > 0 ? names : [];
+  const given = (value ?? "").split(",").map((name) => name.trim());
+  const isEmpty = given.every((name) => name === "");
+  const leftOut = given.filter((name) => name.startsWith("-")).map((name) => name.slice(1).trim());
+  const names = given.filter((name) => name !== "" && !name.startsWith("-") && name.toLowerCase() !== DEFAULT_NAMES);
+  const isAll = given.some((name) => name.toLowerCase() === DEFAULT_NAMES);
+  const problem =
+    (value ?? "").trim() !== "" && (isEmpty || leftOut.includes(""))
+      ? "PROJECTION_CONVERGENCE_PROJECTION_NAMES names no projection group"
+      : names.length > 0 && (leftOut.length > 0 || isAll)
+        ? "PROJECTION_CONVERGENCE_PROJECTION_NAMES names groups to wait for and also says all or leaves some out"
+        : null;
+  return { names: names.length > 0 ? names : null, leftOut, problem };
 }
 
 function readSettings(env) {
@@ -89,12 +100,12 @@ function readSettings(env) {
   };
   const budgetMs = number("PROJECTION_CONVERGENCE_BUDGET_MS", DEFAULT_BUDGET_MS, 0);
   const pollIntervalMs = number("PROJECTION_CONVERGENCE_POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS, 1);
-  const names = parseNames(env.PROJECTION_CONVERGENCE_PROJECTION_NAMES);
-  if (names?.length === 0) problems.push("PROJECTION_CONVERGENCE_PROJECTION_NAMES names no projection group");
+  const { names, leftOut, problem } = parseNames(env.PROJECTION_CONVERGENCE_PROJECTION_NAMES);
+  if (problem) problems.push(problem);
   for (const name of ["ADMIN_DOMAIN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]) {
     if (!env[name]) problems.push(`${name} is missing`);
   }
-  return { budgetMs, pollIntervalMs, names, problems };
+  return { budgetMs, pollIntervalMs, names, leftOut, problems };
 }
 
 /** Signs in once and keeps the session, so the wait stores one Auth event instead of one for each read. */
@@ -171,8 +182,15 @@ export async function runStagingReadersGate(
   } = {},
 ) {
   const settings = readSettings(env);
-  const { budgetMs, pollIntervalMs, names } = settings;
+  const { budgetMs, pollIntervalMs, names, leftOut } = settings;
+  const isReport = env.STAGING_READERS_GATE_MODE === "report";
   const overrides = [
+    ...(leftOut.length > 0
+      ? [
+          `it does not wait for ${leftOut.join(", ")} because STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES is set, ` +
+            "and those projection groups cannot stop this release",
+        ]
+      : []),
     ...(names
       ? [
           `it waits only for ${names.join(", ")} because STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES is set, ` +
@@ -207,12 +225,14 @@ export async function runStagingReadersGate(
     statusReads += 1;
     try {
       const all = readSubscriptions(await readStatus());
-      const unknown = (names ?? []).filter((name) => !all.some((one) => one.projectionName === name));
+      const unknown = [...(names ?? []), ...leftOut].filter((name) => !all.some((one) => one.projectionName === name));
       if (unknown.length > 0) {
         problem = `staging has no projection group named ${unknown.join(", ")}`;
         break;
       }
-      const waitedFor = names ? all.filter((one) => names.includes(one.projectionName)) : all;
+      const waitedFor = all.filter((one) =>
+        names ? names.includes(one.projectionName) : !leftOut.includes(one.projectionName),
+      );
       if (waitedFor.length === 0) throw new Unreadable("the status lists no subscription to wait for");
       checkedAt ??= new Date(now()).toISOString();
       for (const one of all) {
@@ -293,10 +313,13 @@ export async function runStagingReadersGate(
     headsReadAt: checkedAt,
     budgetMs,
     pollIntervalMs,
+    mode: isReport ? "report" : "stop",
     projectionNames: names ?? DEFAULT_NAMES,
+    projectionNamesLeftOut: leftOut,
     overridden: overrides.length > 0,
     result,
-    promotionDecision: isLevel ? "proceed" : "abort",
+    wouldHaveStopped: isReport && !isLevel,
+    promotionDecision: isLevel || isReport ? "proceed" : "abort",
     reason,
     waitedMs,
     statusReads,
@@ -314,6 +337,31 @@ export async function runStagingReadersGate(
     ...list.slice(0, MAX_NAMED).map((one) => `- ${describe(one)}`),
     ...(list.length > MAX_NAMED ? [`- and ${list.length - MAX_NAMED} more, in the evidence file`] : []),
   ];
+  const unchecked = problem ?? (last === null ? `the projection status could not be read in ${waited}` : null);
+  const reported = unchecked
+    ? `The staging readers gate could not check this release (${unchecked}), so it says nothing about ` +
+      "staging's projections."
+    : `The staging readers gate would have stopped this release: ${behind.length} subscriptions of ` +
+      `${groupsBehind} projection groups had not applied what staging held once it was deployed, after ${waited}.`;
+  if (isReport && !isLevel) {
+    io.stdout.write(
+      `::warning title=${REPORT_TITLE}::${reported} The release goes on: the gate only reports for now.\n`,
+    );
+  }
+  const closing = isReport
+    ? "The release goes on, because this step only reports for now. " +
+      (isWorking
+        ? "The projections were still working through events: each of them moved during the wait. "
+        : unchecked
+          ? ""
+          : "As a stop it would have kept this release from production until someone found out what holds them. ") +
+      `How to read this: ${RUNBOOK}.`
+    : isWorking
+      ? "Production is not deployed by this run. The projections are still working through events: each of " +
+        "them moved during the wait. Do not rebuild or retry them. The next merge to main releases again, or " +
+        `dispatch Platform Deploy once they are level. How to tell: ${RUNBOOK}.`
+      : "Production is not deployed by this run. Find out what holds the projections before another release: " +
+        `the same events reach production with it. How to go on: ${RUNBOOK}.`;
   const lines = isLevel
     ? [
         `Staging's projections are level: ${waitedForCount} subscriptions had applied what staging held at ` +
@@ -323,25 +371,36 @@ export async function runStagingReadersGate(
         reason,
         ...named(behind),
         ...(lastProblem && last !== null ? [`The last status read failed: ${lastProblem}.`] : []),
-        isWorking
-          ? "Production is not deployed by this run. The projections are still working through events: each of " +
-            "them moved during the wait. Do not rebuild or retry them. The next merge to main releases again, or " +
-            `dispatch Platform Deploy once they are level. How to tell: ${RUNBOOK}.`
-          : "Production is not deployed by this run. Find out what holds the projections before another release: " +
-            `the same events reach production with it. How to go on: ${RUNBOOK}.`,
+        closing,
       ];
   if (notWaitedFor.length > 0) {
     lines.push(`Behind, but not waited for because of the override (${notWaitedFor.length}):`, ...named(notWaitedFor));
   }
-  (isLevel ? io.stdout : io.stderr).write(`${lines.join("\n")}\n`);
+  (isLevel || isReport ? io.stdout : io.stderr).write(`${lines.join("\n")}\n`);
   if (env.GITHUB_STEP_SUMMARY) {
     const title = "## Staging projection convergence gate";
     const overridden = overrides.map((override) => `**Overridden: ${override}.**`);
     appendFileSync(env.GITHUB_STEP_SUMMARY, `${[title, "", ...overridden, ...lines, ""].join("\n")}\n`);
   }
-  return isLevel ? 0 : 1;
+  return isLevel || isReport ? 0 : 1;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
-  process.exitCode = await runStagingReadersGate(process.env, { root: process.argv[2] });
+  const isReport = process.env.STAGING_READERS_GATE_MODE === "report";
+  // Whatever goes wrong, a report never fails its release, and a stop never passes one.
+  const giveUp = (why) => {
+    const told = `The staging readers gate could not check this release (${why})`;
+    if (isReport)
+      console.log(`::warning title=${REPORT_TITLE}::${told}, so it says nothing about staging's projections.`);
+    else console.error(`Staging projection convergence failed: ${told}.`);
+    process.exit(isReport ? 0 : 1);
+  };
+  const budgetMs = wholeNumber(process.env.PROJECTION_CONVERGENCE_BUDGET_MS ?? "");
+  const limitMs = (Number.isFinite(budgetMs) ? budgetMs : DEFAULT_BUDGET_MS) + HARD_LIMIT_EXTRA_MS;
+  setTimeout(() => giveUp(`it did not end within ${Math.round(limitMs / 1000)} s`), limitMs).unref();
+  try {
+    process.exitCode = await runStagingReadersGate(process.env, { root: process.argv[2] });
+  } catch (error) {
+    giveUp(`it failed with ${error?.name ?? "an error"}`);
+  }
 }

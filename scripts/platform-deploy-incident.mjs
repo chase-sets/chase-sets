@@ -199,6 +199,7 @@ export function redactDeployDiagnosticText(value) {
 export const STAGING_VERIFICATION_STEPS = Object.freeze([
   "Smoke check",
   "Staging Stripe money smoke",
+  "Check that staging's projections applied the release",
   "Await staging projection convergence",
   "Staging Buy Now freshness probes",
 ]);

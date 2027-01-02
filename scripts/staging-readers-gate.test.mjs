@@ -1,14 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
+import { classifyDeploymentRootCause, STAGING_VERIFICATION_STEPS } from "./platform-deploy-incident.mjs";
 import {
   DEFAULT_BUDGET_MS,
   DEFAULT_NAMES,
   DEFAULT_POLL_INTERVAL_MS,
   EVIDENCE_PATH,
+  REPORT_TITLE,
   runStagingReadersGate,
 } from "./staging-readers-gate.mjs";
 
@@ -387,6 +389,98 @@ describe("staging readers gate", () => {
     expect(run.record).toMatchObject({ overridden: true, budgetMs: 10_000 });
   });
 
+  it("leaves out the groups named with a minus, waits for every other one, and says so", async () => {
+    const env = { PROJECTION_CONVERGENCE_PROJECTION_NAMES: "all, -discovery-search-item-projection" };
+    const run = await gate([status(search(90, 100), session(7, 7))], env);
+
+    expect(run.exit).toBe(0);
+    expect(run.out).toContain("::warning title=Staging readers gate overridden::");
+    expect(run.out).toContain("it does not wait for discovery-search-item-projection because");
+    expect(run.out).toContain("Behind, but not waited for because of the override (1):");
+    expect(run.record).toMatchObject({
+      result: "level",
+      overridden: true,
+      projectionNames: DEFAULT_NAMES,
+      projectionNamesLeftOut: ["discovery-search-item-projection"],
+      subscriptionsWaitedFor: 1,
+    });
+
+    // Every group that is not left out still stops the release, and "all" may be left unsaid.
+    const others = { ...env, PROJECTION_CONVERGENCE_BUDGET_MS: "0" };
+    expect((await gate([status(search(90, 100), session(6, 7))], others)).exit).toBe(1);
+    const short = { PROJECTION_CONVERGENCE_PROJECTION_NAMES: "-discovery-search-item-projection" };
+    expect((await gate([status(search(90, 100), session(7, 7))], short)).record.subscriptionsWaitedFor).toBe(1);
+  });
+
+  describe("as a report", () => {
+    const report = { STAGING_READERS_GATE_MODE: "report" };
+    const warning = `::warning title=${REPORT_TITLE}::`;
+
+    it("says which projections would have stopped the release, and lets it go on", async () => {
+      const stuck = group("checkout-catalog-item-projection", "checkout", [sub("catalog", 62, 100)]);
+      const run = await gate([status(search(90, 100), stuck)], report);
+
+      expect(run.exit).toBe(0);
+      expect(run.err).toBe("");
+      expect(run.reads).toHaveLength(DEFAULT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
+      expect(run.out).toContain(
+        `${warning}The staging readers gate would have stopped this release: 2 subscriptions of 2 projection ` +
+          "groups had not applied what staging held once it was deployed, after 300 s. The release goes on",
+      );
+      expect(run.out).toContain("- checkout-catalog-item-projection (checkout) from catalog: 38 events behind");
+      expect(run.out).toContain("As a stop it would have kept this release from production");
+      expect(run.out).not.toContain("Production is not deployed by this run");
+      expect(run.summary).toContain("38 events behind position 100");
+      expect(run.record).toMatchObject({
+        mode: "report",
+        result: "behind",
+        wouldHaveStopped: true,
+        promotionDecision: "proceed",
+      });
+      expect(run.record.behind).toHaveLength(2);
+    });
+
+    it("warns about nothing when staging is level", async () => {
+      const run = await gate([status(search(100, 100))], report);
+
+      expect(run.exit).toBe(0);
+      expect(run.out).not.toContain("::warning");
+      expect(run.record).toMatchObject({ mode: "report", result: "level", wouldHaveStopped: false });
+    });
+
+    it.each([
+      ["it cannot sign in", [status(search(100, 100))], {}, () => ({}), "the sign-in gave no session"],
+      ["the status cannot be read", [503], {}, undefined, "the projection status answered HTTP 503"],
+      [
+        "a setting cannot be followed",
+        [status(search(100, 100))],
+        { PROJECTION_CONVERGENCE_BUDGET_MS: "five minutes" },
+        undefined,
+        "PROJECTION_CONVERGENCE_BUDGET_MS is not a whole number",
+      ],
+    ])("says that it could not check when %s, and lets the release go on", async (_, answers, env, signIn, why) => {
+      const run = await gate(answers, { ...report, ...env }, signIn);
+
+      expect(run.exit).toBe(0);
+      expect(run.err).toBe("");
+      expect(run.out).toContain(`${warning}The staging readers gate could not check this release (`);
+      expect(run.out).toContain("so it says nothing about staging's projections. The release goes on");
+      expect(run.out).toContain(why);
+      expect(run.out).not.toContain("would have stopped");
+      expect(run.record).toMatchObject({ mode: "report", wouldHaveStopped: true, promotionDecision: "proceed" });
+    });
+
+    it("stops the release with the same readings once the mode is stop, or is not given", async () => {
+      for (const env of [{ STAGING_READERS_GATE_MODE: "stop" }, {}, { STAGING_READERS_GATE_MODE: "Report" }]) {
+        const run = await gate([status(search(90, 100))], { ...env, PROJECTION_CONVERGENCE_BUDGET_MS: "0" });
+
+        expect(run.exit).toBe(1);
+        expect(run.out).not.toContain(REPORT_TITLE);
+        expect(run.record).toMatchObject({ mode: "stop", wouldHaveStopped: false, promotionDecision: "abort" });
+      }
+    });
+  });
+
   it.each([
     [
       { PROJECTION_CONVERGENCE_PROJECTION_NAMES: "no-such-projection" },
@@ -394,6 +488,13 @@ describe("staging readers gate", () => {
       1,
     ],
     [{ PROJECTION_CONVERGENCE_PROJECTION_NAMES: " , " }, "names no projection group", 0],
+    [{ PROJECTION_CONVERGENCE_PROJECTION_NAMES: "all,-" }, "names no projection group", 0],
+    [{ PROJECTION_CONVERGENCE_PROJECTION_NAMES: "all,-no-such-projection" }, "no projection group named", 1],
+    [
+      { PROJECTION_CONVERGENCE_PROJECTION_NAMES: "checkout.session-projection,-discovery-search-item-projection" },
+      "names groups to wait for and also says all or leaves some out",
+      0,
+    ],
     [{ PROJECTION_CONVERGENCE_BUDGET_MS: "five minutes" }, "PROJECTION_CONVERGENCE_BUDGET_MS is not a whole number", 0],
     [
       { PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: "0" },
@@ -417,8 +518,40 @@ describe("staging readers gate", () => {
 describe("the gate in a release", () => {
   const { jobs } = parse(readFileSync(".github/workflows/platform-production.yml", "utf8"));
   const steps = jobs["deploy-staging"].steps;
-  const gateAt = steps.findIndex((step) => step.id === "projection_convergence_gate");
+  const gateAt = steps.findIndex((step) => step.id === "staging_readers_gate");
   const gateStep = steps[gateAt];
+  const gitBash = "C:/Program Files/Git/bin/bash.exe";
+  const bash = process.platform === "win32" && existsSync(gitBash) ? gitBash : "bash";
+
+  /** Runs the step's own shell with a terraform and a node that end as told. */
+  function runStep(mode, { terraform = 0, node = 0 } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "staging-readers-gate-step-"));
+    roots.push(root);
+    for (const [name, exit] of [
+      ["terraform", terraform],
+      ["node", node],
+    ]) {
+      writeFileSync(
+        join(root, name),
+        `#!/bin/sh\necho "${name} $*" >> "${root.replaceAll("\\", "/")}/calls"\necho admin.example\nexit ${exit}\n`,
+      );
+      chmodSync(join(root, name), 0o755);
+    }
+    const result = spawnSync(bash, ["-c", gateStep.run], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${root}${delimiter}${process.env.PATH}`,
+        RUNNER_TEMP: root,
+        GITHUB_WORKSPACE: process.cwd(),
+        GITHUB_SHA: "HEAD",
+        STAGING_READERS_GATE_MODE: mode,
+      },
+    });
+    const calls = existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "";
+    return { status: result.status, out: result.stdout, calls };
+  }
 
   it("runs from the workflow's commit with the gate's own defaults, unless a variable says otherwise", () => {
     const setting = (name, fallback) => `\${{ vars.STAGING_PROJECTION_CONVERGENCE_${name} || '${fallback}' }}`;
@@ -427,22 +560,74 @@ describe("the gate in a release", () => {
       PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: setting("POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS),
       PROJECTION_CONVERGENCE_PROJECTION_NAMES: setting("PROJECTION_NAMES", DEFAULT_NAMES),
     });
-    expect(gateStep.run).toContain('git archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"');
-    expect(gateStep.run).toContain('cd "$gate"\nnode scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"');
+    expect(gateStep.run).toContain('archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"');
+    expect(gateStep.run).toContain('node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"');
     // Only this one file is extracted, so it can import nothing else of the repository.
     const imports = readFileSync("scripts/staging-readers-gate.mjs", "utf8").matchAll(/^import .* from "([^"]+)";$/gm);
     expect([...imports].map(([, from]) => from).filter((from) => !from.startsWith("node:"))).toEqual([]);
   });
 
-  it("keeps its evidence for the upload and for the classification of a failed staging deployment", () => {
-    const using = (name) => JSON.stringify(steps.find((step) => step.name === name));
-    expect(using("Upload staging Buy Now probe evidence")).toContain(EVIDENCE_PATH);
-    expect(using("Classify staging deployment failure")).toContain(`--diagnostics ${EVIDENCE_PATH}`);
+  it("only reports for now, beside the wait before the Buy Now probes, which stays as it was", () => {
+    expect(gateStep.env.STAGING_READERS_GATE_MODE).toBe("report");
+    expect(gateStep["continue-on-error"]).toBeUndefined();
+    const wait = steps[gateAt + 1];
+    expect(wait).toMatchObject({ id: "projection_convergence_gate", name: "Await staging projection convergence" });
+    expect(wait.run).toContain("pnpm run guest-buy-now:freshness-probe -- \\\n  --convergence-gate");
+    expect(wait.env.PROJECTION_CONVERGENCE_PROJECTION_NAMES).toContain("|| 'checkout.session-projection'");
+    expect(steps.findIndex((step) => step.id === "staging_kubernetes_deploy")).toBeLessThan(gateAt);
+    expect(steps.findIndex((step) => step.id === "buy_now_probes")).toBeGreaterThan(gateAt);
   });
 
-  it("cannot deploy production once the gate has stopped the release", () => {
-    expect(gateStep["continue-on-error"]).toBeUndefined();
-    expect(gateStep.run).not.toMatch(/\|\| true|set \+e/);
+  it("never fails the release as a report, whatever goes wrong, and fails it as a stop", () => {
+    const warning = `::warning title=${REPORT_TITLE}::The check of staging's projections did not run to its end`;
+
+    const fine = runStep("report");
+    expect(fine).toMatchObject({ status: 0 });
+    expect(fine.out).not.toContain("::warning");
+    expect(fine.calls).toContain("terraform output -raw admin_domain");
+    expect(fine.calls).toContain(`node scripts/staging-readers-gate.mjs ${process.cwd()}`);
+
+    const crashed = runStep("report", { node: 3 });
+    expect(crashed.status).toBe(0);
+    expect(crashed.out).toContain(`${warning} (exit 3)`);
+    const noDomain = runStep("report", { terraform: 1 });
+    expect(noDomain.status).toBe(0);
+    expect(noDomain.out).toContain(`${warning} (exit 70)`);
+    expect(noDomain.calls).not.toContain("node ");
+
+    expect(runStep("stop", { node: 1 })).toMatchObject({ status: 1 });
+    expect(runStep("stop", { terraform: 1 })).toMatchObject({ status: 70 });
+    expect(runStep("stop")).toMatchObject({ status: 0 });
+  });
+
+  it("ends by itself when the script fails, as a report without failing and as a stop with a failure", () => {
+    // The folder for the evidence cannot be made inside a file.
+    const root = mkdtempSync(join(tmpdir(), "staging-readers-gate-crash-"));
+    roots.push(root);
+    writeFileSync(join(root, "artifacts"), "");
+    const run = (mode) =>
+      spawnSync(process.execPath, ["scripts/staging-readers-gate.mjs", root], {
+        encoding: "utf8",
+        env: { ...process.env, STAGING_READERS_GATE_MODE: mode, ADMIN_DOMAIN: "" },
+      });
+
+    const reported = run("report");
+    expect(reported.status).toBe(0);
+    expect(reported.stdout).toContain(`::warning title=${REPORT_TITLE}::The staging readers gate could not check this`);
+    const stopped = run("stop");
+    expect(stopped.status).toBe(1);
+    expect(stopped.stderr).toContain("Staging projection convergence failed: ");
+  });
+
+  it("keeps its evidence for the upload, and out of the classification of a failed staging deployment", () => {
+    const using = (name) => JSON.stringify(steps.find((step) => step.name === name));
+    expect(using("Upload staging Buy Now probe evidence")).toContain(EVIDENCE_PATH);
+    // A report's record names what is behind, which must not explain a failure of another step.
+    expect(using("Classify staging deployment failure")).not.toContain(EVIDENCE_PATH);
+    expect(STAGING_VERIFICATION_STEPS).toContain(gateStep.name);
+  });
+
+  it("cannot deploy production once the gate stops a release", () => {
     // Production starts on an output that only a later step writes, and that step runs after no failure.
     const writers = steps.filter((step) => /\bdeployed=/.test(step.run ?? ""));
     expect(writers.map((step) => step.id)).toEqual(["staging_applied"]);

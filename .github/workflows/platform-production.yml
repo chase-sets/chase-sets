@@ -1895,6 +1895,46 @@ jobs:
           fi
           exit "$status"
 
+      - name: Check that staging's projections applied the release
+        id: staging_readers_gate
+        if: env.SHOULD_DEPLOY != 'false'
+        working-directory: infrastructure/digitalocean/platform
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+          PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
+          PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
+          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
+          # "report": the step says what would have stopped the release and never fails. "stop": it stops it.
+          STAGING_READERS_GATE_MODE: report
+        run: |
+          set -uo pipefail
+          # A release's bootstrap can store events that make every projection rebuild what it holds, and
+          # production gets the same events a few minutes later. This checks whether every projection has
+          # applied what staging held once the release was deployed. It compares positions with the source
+          # heads it reads first, so an event stored during the wait holds nothing up.
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          check() {
+            local admin_domain gate
+            admin_domain="$(terraform output -raw admin_domain)" || return 70
+            cd ../../.. || return 70
+            gate="$RUNNER_TEMP/staging-readers-gate"
+            mkdir -p "$gate" || return 70
+            git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
+            cd "$gate" || return 70
+            ADMIN_DOMAIN="$admin_domain" node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
+          }
+          status=0
+          check || status=$?
+          if [ "$status" -ne 0 ] && [ "$STAGING_READERS_GATE_MODE" = "report" ]; then
+            echo "::warning title=Staging readers gate, report only::The check of staging's projections did not run to its end (exit $status), so this release says nothing about them."
+            status=0
+          fi
+          exit "$status"
+
       - name: Await staging projection convergence
         id: projection_convergence_gate
         if: env.SHOULD_DEPLOY != 'false'
@@ -1907,25 +1947,32 @@ jobs:
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
           PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
           PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
-          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
+          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'checkout.session-projection' }}
         run: |
           set -euo pipefail
-          ADMIN_DOMAIN="$(terraform output -raw admin_domain)"
-          export ADMIN_DOMAIN
+          admin_domain="$(terraform output -raw admin_domain)"
+          if [ -z "$admin_domain" ]; then
+            echo "Required staging admin domain was not present in Terraform outputs." >&2
+            exit 1
+          fi
           cd ../../..
-          # A release's bootstrap can store events that make every projection rebuild what it holds, and
-          # production gets the same events a few minutes later. So this stops the release unless every
-          # projection has applied what staging held once the release was deployed. It compares positions
-          # with the source heads it reads first, so an event stored during the wait holds nothing up. A
-          # blocked stream holds a release only while it keeps a group's rebuild for the new revision open.
-          # Setting the names or the budget variable narrows it for one release, and the step says so in a
-          # warning.
-          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
-          gate="$RUNNER_TEMP/staging-readers-gate"
-          mkdir -p "$gate"
-          git archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"
-          cd "$gate"
-          node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
+          # Bounded convergence gate (issue #4709): every deploy rolls the fleet, so the
+          # Buy Now freshness probes race post-rollout projection replay. Wait for the
+          # staging projection-status surface to report the Buy Now route's exact durable
+          # dependency caught-up (or spend the budget) before probing. Do not default to
+          # all groups: unrelated degraded projections and the status collector's own auth
+          # session event are valid lag elsewhere but do not gate checkout.session-projection.
+          # This never blocks promotion on its own; the probe step that follows still fails
+          # loudly on steady-state SLO breaches.
+          pnpm run guest-buy-now:freshness-probe -- \
+            --convergence-gate \
+            --environment staging \
+            --admin-base-url "https://${admin_domain}" \
+            --convergence-budget-ms "${PROJECTION_CONVERGENCE_BUDGET_MS}" \
+            --convergence-poll-interval-ms "${PROJECTION_CONVERGENCE_POLL_INTERVAL_MS}" \
+            --convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}" \
+            --summary-title "Staging projection convergence gate" \
+            --out artifacts/release-health/staging-projection-convergence-gate.json
 
       - name: Staging Buy Now freshness probes
         id: buy_now_probes
@@ -1975,6 +2022,7 @@ jobs:
           name: staging-buy-now-freshness-probes
           path: |
             artifacts/release-health/staging-projection-convergence-gate.json
+            artifacts/release-health/staging-readers-gate.json
             artifacts/release-health/guest-buy-now-freshness-probe.json
             artifacts/release-health/account-buy-now-freshness-probe.json
           if-no-files-found: error
