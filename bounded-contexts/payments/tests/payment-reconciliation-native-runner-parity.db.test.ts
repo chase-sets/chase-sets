@@ -136,6 +136,21 @@ function schemaPool(raw: PgTransactionalPool, schema: Schema): PgTransactionalPo
   };
 }
 
+/** Runs the work while a session of its own holds what `busy` took, as another worker would. */
+async function holding<T>(pool: PgTransactionalPool, work: (busy: PgQueryable) => Promise<T>) {
+  const busy = await pool.connect();
+  try {
+    await busy.query("BEGIN");
+    const told = await work(busy);
+    await busy.query("COMMIT");
+    return told;
+  } catch (error) {
+    await busy.query("ROLLBACK");
+    throw error;
+  } finally {
+    busy.release();
+  }
+}
 /** `pool`, whose first transaction that says `words` is lost before it is committed. */
 function losing(pool: PgTransactionalPool, words: string): PgTransactionalPool {
   let lost = false;
@@ -1161,7 +1176,7 @@ it.skipIf(!config)(
           [native, () => probe()],
           [inc, () => incumbent(theirs)],
         ] as const) {
-          const { ran } = await withPgTransaction(db, async (busy) => {
+          const { ran } = await holding(db, async (busy) => {
             await busy.query("SELECT FROM payments_payment_creation_reservations WHERE payment_id=$1 FOR UPDATE", [
               begun,
             ]);
@@ -2012,7 +2027,7 @@ it.skipIf(!config)(
         await prepare();
         const killedHeld = madeSession("killedheld");
         stripe.says(killedHeld);
-        await withPgTransaction(wallets, async (busy) => {
+        await holding(wallets, async (busy) => {
           await busy.query(purse);
           const dying = start();
           await waits();
@@ -2026,8 +2041,8 @@ it.skipIf(!config)(
         await announce("killedfree", 40, { holds: true });
         await prepare();
         await comeDue([control]);
-        await withPgTransaction(native, async (reservation) => {
-          const { dying } = await withPgTransaction(wallets, async (busy) => {
+        await holding(native, async (reservation) => {
+          const { dying } = await holding(wallets, async (busy) => {
             await busy.query(purse);
             const dying = start();
             await waits();
@@ -2394,7 +2409,7 @@ it.skipIf(!config)(
           "GET pi_factsfree": [stands("factsfree", "succeeded")],
         });
         await prepare();
-        await withPgTransaction(native, async (busy) => {
+        await holding(native, async (busy) => {
           await busy.query("SELECT FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [
             "payments.payment-" + known("factslocked").id,
           ]);
