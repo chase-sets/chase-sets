@@ -3,7 +3,7 @@
 //! pictures from. All of it is safe to repeat: the same picture has the same names and bytes.
 use crate::promotion::{
     list,
-    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way},
+    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way, Why},
     text,
 };
 pub use chase_sets_object_storage::Settings as BucketSettings;
@@ -29,10 +29,15 @@ mod tests;
 /// Who asks. The hosts of some providers refuse a client that does not say.
 const AGENT: &str = "ChaseSets/1.0 (+https://chasesets.com)";
 const LARGEST: usize = 10 << 20;
-/// How long one request may take, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
+/// How long a picture may take to come, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
 const DEADLINE: Duration = Duration::from_secs(15);
-const LATE: &str = "deadline-exceeded";
+// `BoundedHttpObjectErrorCode`
+const ABSENT: &str = "not-found";
+const INVALID: &str = "response-invalid";
 const ENDLESS: &str = "response-too-large";
+const LATE: &str = "deadline-exceeded";
+const ASTRAY: &str = "redirect-refused";
+const CUT: &str = "transport-failed";
 /// What the incumbent says when a picture takes longer than it waits for one.
 const ABORTED: &str = "The operation was aborted due to timeout";
 /// `MAX_REDIRECTS`
@@ -64,7 +69,7 @@ pub struct Studio {
     /// memory as it is allowed.
     turn: Semaphore,
     limit: Duration,
-    /// How long a picture of TCGdex or of Lorcana may take to come, with every address it leads to.
+    /// How long a picture may take to come, with every address it leads to.
     patience: Duration,
 }
 
@@ -96,15 +101,46 @@ struct Miss {
     code: Option<&'static str>,
     status: Option<u16>,
     cause: Option<Cause>,
+    why: Why,
+}
+
+/// Why no address answered, of those a picture leads to.
+enum Unled {
+    /// The first one is not the provider's.
+    Unknown,
+    /// A later one is not.
+    Away,
+    /// There were too many.
+    Round,
+    Late,
+    Unreached,
 }
 
 impl Miss {
+    /// `BoundedHttpObjectError`
+    fn bounded(code: &'static str, status: Option<u16>) -> Self {
+        let why = match (code, status) {
+            (ABSENT, _) => Why::Absent,
+            (INVALID, Some(status)) => Why::Answered(status),
+            (INVALID, None) => Why::NoPicture,
+            (ENDLESS, _) => Why::TooLarge,
+            (LATE, _) => Why::Late,
+            (ASTRAY, _) => Why::Redirected,
+            _ => Why::Unreached,
+        };
+        Self {
+            why,
+            ..Self::coded(code, status)
+        }
+    }
+
     fn coded(code: &'static str, status: Option<u16>) -> Self {
         Self {
             words: code.into(),
             code: Some(code),
             status,
             cause: None,
+            why: Why::default(),
         }
     }
 
@@ -114,13 +150,20 @@ impl Miss {
             code: None,
             status: None,
             cause: None,
+            why: Why::default(),
         }
     }
 
     /// Asking again would not change it.
     fn settled(self) -> Self {
+        let why = match (self.why, self.status) {
+            (why @ (Why::Answered(_) | Why::TooLarge), _) => why,
+            (_, Some(status)) => Why::Answered(status),
+            (_, None) => Why::NoPicture,
+        };
         Self {
             cause: Some(Cause::Invalid),
+            why,
             ..self
         }
     }
@@ -129,6 +172,7 @@ impl Miss {
     fn passing(self) -> Self {
         Self {
             cause: Some(Cause::Passing),
+            why: Why::Unreached,
             ..self
         }
     }
@@ -218,6 +262,7 @@ impl Studio {
                 _ => Err(Unmade {
                     words: miss.words,
                     cause: miss.cause.filter(|_| is_tcgdex),
+                    why: miss.why,
                 }),
             }
         })
@@ -301,31 +346,33 @@ impl Studio {
         }
     }
 
-    /// Where a picture is asked for, if that is its provider's own address.
-    fn address(&self, provider: &str, address: &str) -> Result<Url, Miss> {
-        let url = Url::parse(address).ok();
-        let url = url.filter(|_| pictures::is_known(provider, address));
-        let url = url.ok_or_else(|| Miss::coded(pictures::REFUSED, None))?;
+    /// Where a picture is asked for at an address its provider may be asked at.
+    fn address(&self, address: &str) -> Result<Url, Unled> {
+        let url = Url::parse(address).map_err(|_| Unled::Unknown)?;
         let Some(base) = &self.stand_in else {
             return Ok(url);
         };
         let path = url.as_str().strip_prefix("https://").unwrap_or_default();
-        Url::parse(&format!("{base}/{path}")).map_err(|_| Miss::told(UNREACHED))
+        Url::parse(&format!("{base}/{path}")).map_err(|_| Unled::Unreached)
     }
 
     /// `fetchKnownPicture`: the answer of an address or of one it leads to, each looked at before it is
     /// asked.
-    async fn led(&self, provider: &str, address: &str) -> Result<Response, Miss> {
+    async fn led(&self, provider: &str, address: &str, accept: &str) -> Result<Response, Unled> {
         let unread = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded(LATE, None),
-            false => Miss::told(UNREACHED),
+            true => Unled::Late,
+            false => Unled::Unreached,
         };
         let mut address = address.to_owned();
-        for _ in 0..=REDIRECTS {
-            let url = self.address(provider, &address)?;
-            let request = self.client.get(url).header(ACCEPT, "*/*");
-            let reply = request.send().await;
-            let reply = reply.map_err(|error| unread(error).passing())?;
+        for redirects in 0..=REDIRECTS {
+            match redirects {
+                0 if !pictures::is_known(provider, &address) => return Err(Unled::Unknown),
+                1.. if !pictures::is_followed(provider, &address) => return Err(Unled::Away),
+                _ => {}
+            }
+            let url = self.address(&address)?;
+            let request = self.client.get(url).header(ACCEPT, accept);
+            let reply = request.send().await.map_err(unread)?;
             let to = reply.headers().get(LOCATION);
             let to = to.filter(|to| reply.status().is_redirection() && !to.is_empty());
             let Some(to) = to else {
@@ -335,12 +382,15 @@ impl Studio {
             let next = Url::parse(&address).and_then(|from| from.join(&to));
             address = next.map(String::from).unwrap_or_default();
         }
-        Err(Miss::told("A picture address redirected too many times."))
+        Err(Unled::Round)
     }
 
     async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
         match way {
-            Way::Bounded => self.bounded(self.address(provider, address)?).await,
+            Way::Bounded => {
+                let asked = timeout(self.patience, self.bounded(provider, address)).await;
+                asked.unwrap_or_else(|_| Err(Miss::bounded(LATE, None)))
+            }
             Way::Lorcana | Way::Tcgdex | Way::PokemonTcgData => {
                 let asked = timeout(self.patience, self.asked(way, provider, address)).await;
                 let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
@@ -352,6 +402,11 @@ impl Studio {
                     _ => miss,
                 });
                 asked.map_err(|miss| match way {
+                    // Only the pictures of TCGdex's cards are told apart.
+                    Way::Lorcana => Miss {
+                        why: Why::default(),
+                        ..miss
+                    },
                     Way::PokemonTcgData if miss.cause.is_some() || miss.code == Some(ENDLESS) => {
                         miss.settled()
                     }
@@ -362,7 +417,13 @@ impl Studio {
     }
 
     async fn asked(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
-        let reply = self.led(provider, address).await?;
+        let reply = self.led(provider, address, "*/*").await;
+        let reply = reply.map_err(|unled| match unled {
+            Unled::Unknown | Unled::Away => Miss::coded(pictures::REFUSED, None),
+            Unled::Round => Miss::told("A picture address redirected too many times."),
+            Unled::Late => Miss::coded(LATE, None).passing(),
+            Unled::Unreached => Miss::told(UNREACHED).passing(),
+        })?;
         let status = reply.status();
         let of = match way {
             Way::Tcgdex | Way::PokemonTcgData => "TCGdex asset",
@@ -371,14 +432,15 @@ impl Studio {
         if !status.is_success() {
             let status = status.as_u16();
             let words = format!("{of} request failed with {status} for {address}.");
-            let cause = match status {
-                404 => Cause::NotFound,
-                408 | 429 | 500.. => Cause::Passing,
-                _ => Cause::Invalid,
+            let (cause, why) = match status {
+                404 => (Cause::NotFound, Why::Absent),
+                408 | 429 | 500.. => (Cause::Passing, Why::Unreached),
+                _ => (Cause::Invalid, Why::Answered(status)),
             };
             return Err(Miss {
                 status: Some(status),
                 cause: Some(cause),
+                why,
                 ..Miss::told(words)
             });
         }
@@ -393,7 +455,7 @@ impl Studio {
             return Err(Miss::told(words));
         }
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded(ENDLESS, None),
+            Unread::Endless => Miss::bounded(ENDLESS, None),
             Unread::Late => Miss::coded(LATE, None),
             Unread::Cut => Miss::told("terminated").passing(),
         })?;
@@ -402,6 +464,7 @@ impl Studio {
             let words = format!("TCGdex high quality asset must be {wanted} for {address}.");
             return Err(Miss {
                 cause: Some(Cause::Invalid),
+                why: Why::Answered(status.as_u16()),
                 ..Miss::told(words)
             });
         }
@@ -409,28 +472,28 @@ impl Studio {
     }
 
     /// `readBoundedHttpObject`, and that it is a picture.
-    async fn bounded(&self, url: Url) -> Result<Vec<u8>, Miss> {
-        let request = self.client.get(url).header(ACCEPT, "image/*");
-        let failed = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded(LATE, None),
-            false => Miss::coded("transport-failed", None),
-        };
-        let reply = request.send().await.map_err(failed)?;
+    async fn bounded(&self, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
+        let reply = self.led(provider, address, "image/*").await;
+        let reply = reply.map_err(|unled| match unled {
+            Unled::Unknown => Miss::coded(pictures::REFUSED, None),
+            Unled::Away | Unled::Round => Miss::bounded(ASTRAY, None),
+            Unled::Late => Miss::bounded(LATE, None),
+            Unled::Unreached => Miss::bounded(CUT, None),
+        })?;
         let status = reply.status();
         match status.as_u16() {
-            301 | 302 | 303 | 307 | 308 => return Err(Miss::coded("transport-failed", None)),
-            404 => return Err(Miss::coded("not-found", Some(404))),
+            404 => return Err(Miss::bounded(ABSENT, Some(404))),
             // These have no body.
             code if !status.is_success() || [204, 205].contains(&code) => {
-                return Err(Miss::coded("response-invalid", Some(code)));
+                return Err(Miss::bounded(INVALID, Some(code)));
             }
             _ => {}
         }
         let kind = kind_of(&reply);
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded(ENDLESS, None),
-            Unread::Late => Miss::coded(LATE, None),
-            Unread::Cut => Miss::coded("transport-failed", None),
+            Unread::Endless => Miss::bounded(ENDLESS, None),
+            Unread::Late => Miss::bounded(LATE, None),
+            Unread::Cut => Miss::bounded(CUT, None),
         })?;
         if !kind.to_lowercase().starts_with("image/") {
             let words = "Catalog promotion image response must be an image.";

@@ -6,7 +6,6 @@ use super::market::{
     refresh_feed_row, refresh_seller_feed_rows, remember_slug_redirect,
 };
 use crate::decode::{self, LISTING_STREAM_PREFIX, ListingCreated, field, stream_id};
-use crate::listing_json::listing_json_object;
 use crate::{MARKETPLACE, MARKETPLACE_ORDER, scoring};
 use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
@@ -452,7 +451,6 @@ impl Marketplace {
 
     async fn listing_created(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let data = &row.payload;
-        let product = field(data, "productId")?;
         let catalog = field(data, "catalogItemId")?;
         let item = field(data, "inventoryItemId")?;
         let ListingCreated {
@@ -462,25 +460,6 @@ impl Marketplace {
             product_slug,
             measures,
         } = decode::listing_created(data)?;
-        // `listingJsonObject(snapshot) ?? load(...)`, bound as
-        // `listingJsonObjectParameter`: the object's JSON text, or SQL NULL.
-        let measures = match measures {
-            Some(snapshot) => Some(snapshot),
-            None => {
-                let binds = [Bind::value(catalog)?, Bind::value(product)?];
-                let stored = first_text(&query(handler, PRODUCT_MEASURES, &binds).await?, 0)?;
-                // The incumbent reads the jsonb value itself, so a stored JSON
-                // text is parsed once more, as a listing column's would be.
-                let stored = match stored {
-                    Some(text) => {
-                        Some(serde_json::from_str::<Value>(&text).map_err(|_| Error::State)?)
-                    }
-                    None => None,
-                };
-                listing_json_object(stored.as_ref()).map_err(|_| Error::State)?
-            }
-        };
-        let measures = measures.map(|snapshot| js::stringify(&Value::Object(snapshot)));
         let current = query(handler, CURRENT_SLUGS, &[Bind::text(listing_id)]).await?;
         let current_listing_slug = first_text(&current, 0)?;
         let current_product_slug = first_text(&current, 1)?;
