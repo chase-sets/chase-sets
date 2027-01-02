@@ -32,7 +32,12 @@ type LaneState = {
   retry: Record<string, RetryState>;
   inFlight: Reservation[];
 };
-type SchedulerState = { lanes: Partial<Record<TcgplayerHost, LaneState>>; legacyTimingMigrated?: boolean };
+type SchedulerState = {
+  lanes: Partial<Record<TcgplayerHost, LaneState>>;
+  legacyTimingMigrated?: boolean;
+  /** No market price is read until `due`, because TCGplayer turned a read away. */
+  marketStop?: Cooldown;
+};
 type Job = {
   endpoint: string;
   lane: TcgplayerSchedulerLane;
@@ -59,6 +64,8 @@ type Ports = {
 const objectStore = "scheduler-state";
 const stateKey = "platform";
 const maxCooldown = 3_600_000;
+/** How long market prices are left alone after TCGplayer turned one read away. Other work only backs off. */
+const marketStopMs = 86_400_000;
 const maxInFlight = 60_000;
 const retryBase = 30_000;
 const normalizedResponses = new WeakMap<Response, number | null>();
@@ -204,14 +211,14 @@ function initial(host: TcgplayerHost): LaneState {
     inFlight: [],
   };
 }
-function heal(cooldown: Cooldown, now: number): void {
+function heal(cooldown: Cooldown, now: number, longest = maxCooldown): void {
   if (!Number.isSafeInteger(cooldown.due) || (cooldown.setAt !== undefined && !Number.isSafeInteger(cooldown.setAt)))
     throw new TcgplayerSchedulerStateError();
   if (cooldown.setAt !== undefined && cooldown.setAt > now) {
     cooldown.due -= cooldown.setAt - now;
     cooldown.setAt = now;
   }
-  cooldown.due = Math.min(cooldown.due, now + maxCooldown);
+  cooldown.due = Math.min(cooldown.due, now + longest);
 }
 function readState(raw: unknown, now: number): SchedulerState {
   if (raw === undefined) return { lanes: {} };
@@ -238,6 +245,7 @@ function readState(raw: unknown, now: number): SchedulerState {
     lane.next = Math.min(lane.next, now + maxCooldown);
     if (hadLapsedReservation) lane.next = Math.max(lane.next, now + lane.delay);
   }
+  if (state.marketStop) heal(state.marketStop, now, marketStopMs);
   return state;
 }
 async function changeState<T>(
@@ -290,6 +298,20 @@ function aboutThisRequestOnly(status: number): boolean {
 }
 function retryable(status: number): boolean {
   return [401, 403, 429, 502, 503, 504].includes(status);
+}
+/** The hosts market prices are read from. Card details share the first one. */
+const marketHosts: readonly TcgplayerHost[] = ["mp-search-api", "mpapi"];
+/**
+ * TCGplayer refused this browser, asked it to slow down, or showed a page to prove it is a person. One such
+ * answer ends market price reads for a day. The seller check goes to a host that other work needs too, and
+ * there a refusal may just mean that nobody is signed in, so it counts only when it can't mean that.
+ */
+function turnsMarketAway(job: Job, host: TcgplayerHost, answer: Response): boolean {
+  if (job.lane === "catalog") return false;
+  const challenged = answer.headers.get("cf-mitigated") !== null;
+  if (!marketHosts.includes(host)) return job.lane === "market" && (challenged || answer.status === 429);
+  const page = answer.ok && /^text\/html\b/i.test(answer.headers.get("content-type") ?? "");
+  return challenged || page || answer.status === 403 || answer.status === 429;
 }
 function effectiveFloor(lane: LaneState): number {
   return Math.max(lane.minDelay, lane.floor);
@@ -492,6 +514,8 @@ export function createTcgplayerScheduler(ports: Ports) {
       ports.indexedDB,
       (raw, now) => {
         const state = readState(raw, now);
+        if (job.lane === "market" && state.marketStop && state.marketStop.due > now)
+          return { state, result: { delay: state.marketStop.due - now, refused: true } };
         const lane = (state.lanes[host] ??= initial(host));
         const defaults = configuredDefaults(host);
         lane.delay = lane.delay === tcgplayerLaneDefaults[host].delay ? defaults.delay : lane.delay;
@@ -524,6 +548,7 @@ export function createTcgplayerScheduler(ports: Ports) {
     let dispatched: number | undefined;
     let completed = false;
     let response: Response | undefined;
+    let turnedAway = false;
     let value: unknown;
     let granted = true;
     let wrongOrigin = false;
@@ -579,6 +604,7 @@ export function createTcgplayerScheduler(ports: Ports) {
         unsent = false;
         const retry = retryAfterSeconds(result.headers.get("retry-after"), serverNow());
         normalizedResponses.set(result, retry);
+        turnedAway = turnsMarketAway(job, host, result);
         dispatched ??= ports.now();
         return result;
       });
@@ -598,6 +624,7 @@ export function createTcgplayerScheduler(ports: Ports) {
           const state = readState(raw, now);
           const lane = (state.lanes[host] ??= initial(host));
           lane.inFlight = lane.inFlight.filter((r) => r.token !== token);
+          if (turnedAway) state.marketStop = { due: now + marketStopMs, setAt: now };
           if (dispatched !== undefined) lane.next = Math.max(lane.next, dispatched + lane.delay);
           if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
             const status = response?.status ?? 200;
@@ -764,6 +791,14 @@ export function createTcgplayerScheduler(ports: Ports) {
             }),
           };
         },
+        ports.now(),
+      );
+    },
+    /** Whether market prices are left alone for now, because TCGplayer turned a read away. */
+    marketStopped(): Promise<boolean> {
+      return changeState(
+        ports.indexedDB,
+        (raw, now) => ({ result: (readState(raw, now).marketStop?.due ?? 0) > now }),
         ports.now(),
       );
     },

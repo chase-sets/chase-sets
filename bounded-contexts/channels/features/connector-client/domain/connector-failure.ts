@@ -22,6 +22,8 @@ export const connectorFailureKinds = [
   "wrong-seller",
   /** TCGplayer did not answer a read, or its answer could not be used. */
   "read-failed",
+  /** TCGplayer turned a market price read away, so prices are left alone for a day. Nothing else waits for it. */
+  "market-refused",
 ] as const;
 export type ConnectorFailureKind = (typeof connectorFailureKinds)[number];
 
@@ -39,11 +41,16 @@ type ConnectorSuccess =
   | "read-public"
   /** TCGplayer answered a signed-in read and Chase Sets took the answer. */
   | "read"
+  /** Market prices may be read: no stop, or it is over. */
+  | "market-open"
   /** Chase Sets accepted a finished export or order pull, which only read from TCGplayer. */
   | "finished-read"
   /** Chase Sets accepted the result of a finished change. */
   | "finished";
 export type ConnectorEvent = ConnectorSuccess | ConnectorFailureKind;
+
+/** Work that finished says nothing about market prices. */
+const workFailures = connectorFailureKinds.filter((kind) => kind !== "market-refused");
 
 /** The failures each success ends. An idle run proves only that Chase Sets answers, so it ends no TCGplayer failure. */
 const ends: Readonly<Record<ConnectorSuccess, readonly ConnectorFailureKind[]>> = {
@@ -53,8 +60,9 @@ const ends: Readonly<Record<ConnectorSuccess, readonly ConnectorFailureKind[]>> 
   "signed-in": ["sign-in", "wrong-seller"],
   "read-public": ["result-not-confirmed", "read-failed"],
   read: ["result-not-confirmed", "read-failed", "sign-in", "wrong-seller"],
-  "finished-read": connectorFailureKinds.filter((kind) => kind !== "change-not-confirmed"),
-  finished: connectorFailureKinds,
+  "market-open": ["market-refused"],
+  "finished-read": workFailures.filter((kind) => kind !== "change-not-confirmed"),
+  finished: workFailures,
 };
 
 /**
@@ -75,7 +83,8 @@ const isFailure = (value: unknown): value is ConnectorFailureKind =>
 
 /**
  * The failure still standing after a run's events, in order: a later failure replaces it unless only the
- * standing one needs the seller, and a success may end it.
+ * standing one needs the seller, and a success may end it. Stopped price reads are a wait and not a fault, so
+ * they are said only while nothing else is wrong, with the time they were first said.
  */
 export function standingFailure(
   kept: KeptConnectorFailure | null,
@@ -86,7 +95,10 @@ export function standingFailure(
   let standing = kept?.connectionId === connectionId ? kept : null;
   for (const event of events) {
     if (isFailure(event)) {
-      if (!standing || !needsSeller.includes(standing.kind) || needsSeller.includes(event))
+      if (
+        !standing ||
+        (event !== "market-refused" && (!needsSeller.includes(standing.kind) || needsSeller.includes(event)))
+      )
         standing = { connectionId, kind: event, at };
     } else if (standing && ends[event].includes(standing.kind)) standing = null;
   }

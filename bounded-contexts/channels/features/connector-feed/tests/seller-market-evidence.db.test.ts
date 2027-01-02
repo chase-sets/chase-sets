@@ -649,6 +649,9 @@ describeDb("seller market evidence admission", () => {
     later(marketRefreshAfterMs);
     await h.refresh();
   }
+  /** The connection was first asked for prices more than a day ago, so its slower first day is over. */
+  const pastFirstDay = () =>
+    h.db.query("UPDATE channel_seller_market_evidence_requests SET issued_at=issued_at - interval '1 day'");
   type Override = NonNullable<Parameters<typeof evidenceBatch>[1]>["override"];
   /** Claims the next request, answers it and waits as long as its answer asks for. */
   async function read(override?: Override) {
@@ -762,6 +765,7 @@ describeDb("seller market evidence admission", () => {
     // A first read names one card, so no request holds the browser longer than four pages of sales.
     expect(first.request.products).toEqual([{ productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 }]);
     expect(first.request.products).toHaveLength(fullMarketRead.products);
+    await pastFirstDay();
     // An answerable request is outstanding: nothing new.
     later(60_000);
     expect((await claim("granted")).work).toBeNull();
@@ -814,7 +818,8 @@ describeDb("seller market evidence admission", () => {
       later(1);
     }
     // The browser may have read the page just before it answered, so the time since the request is no wait.
-    await answerLate(13 * minute, 20_000);
+    // On the first day the wait is longer than the pages it read ask for.
+    await answerLate(13 * minute, 90_000);
     // An answer with gaps is followed by the whole interval, also when it comes just before the request expires.
     await answerLate(14 * minute, 15 * minute, () => ({ listings: unavailableAsks }));
     // The previous release records no next time.
@@ -1090,7 +1095,7 @@ describeDb("seller market evidence admission", () => {
     h.services.connectorFeed.readMarketCoverage(target.accountId, target.connectionId, new Date());
 
   // Issue: https://github.com/chase-sets/chase-sets/issues/12497
-  it("reads cards that are not on sale from the SKUs Inventory matched, the most valuable first", async () => {
+  it("reads cards that are not on sale from the SKUs Inventory matched, the highest price first", async () => {
     for (const [card, productId] of [
       ["cat_cheap", 101],
       ["cat_dear", 202],
@@ -1116,7 +1121,7 @@ describeDb("seller market evidence admission", () => {
     expect(readProducts).not.toHaveBeenCalled();
     await exported(1, [[1011, 90, 9_000]]);
     await exported(2, [
-      [1011, 1, 100],
+      [1011, 20, 100],
       [2021, 1, 900],
       [3031, 2, 300],
       [3032, 1, 200, "Near Mint"],
@@ -1131,8 +1136,8 @@ describeDb("seller market evidence admission", () => {
     expect(await claim("required")).toEqual({ work: null, access: "required" });
     const requests = [await read(), await read(), await read(), await read()];
     expect(requests.flatMap((request) => request.products)).toEqual([
-      { productId: 303, skuIds: [3031, 3032], skuTargetCount: 2 },
       { productId: 202, skuIds: [2021], skuTargetCount: 1 },
+      { productId: 303, skuIds: [3031, 3032], skuTargetCount: 2 },
       { productId: 101, skuIds: [1011], skuTargetCount: 1 },
       { productId: 404, skuIds: [4041], skuTargetCount: 1 },
     ]);
@@ -1226,7 +1231,7 @@ describeDb("seller market evidence admission", () => {
         ChannelSellerMarketEvidenceAdmittedPayload["products"][number],
       ];
       seen.push([productIds(request), only, { printing: listings.printing, language: listings.language }]);
-      later(60_000);
+      later(90_000);
     }
     expect(seen).toEqual([
       [[101], { 101: english("Holofoil") }, english("Holofoil")],
@@ -1259,7 +1264,7 @@ describeDb("seller market evidence admission", () => {
     expect(first.request.products).toEqual([{ productId: 101, skuIds: [1012], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ total: 2, fresh: 1, notChecked: 1 });
-    later(60_000);
+    later(90_000);
     const second = (await claim("granted")).work!;
     expect(second.request.products).toEqual([{ productId: 101, skuIds: [1011], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(second.request))).status).toBe(202);

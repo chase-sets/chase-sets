@@ -15,6 +15,8 @@ export const lastFailureMessages: Readonly<Record<ConnectorFailureKind, string>>
   "wrong-seller":
     "This browser is signed in to a different TCGplayer seller account. Sign in with the account you connected to Chase Sets.",
   "read-failed": "TCGplayer didn't answer, or its answer couldn't be read. It tries again by itself.",
+  "market-refused":
+    "TCGplayer turned away a price check, so the extension leaves prices alone for a day. Orders and inventory keep syncing.",
 };
 
 /** The last failure in words with its time, or null for anything that is not one the background recorded. */

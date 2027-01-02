@@ -581,15 +581,16 @@ describe("paired market evidence reads", () => {
     return { f, issued, coordinator, platform, reads, sentAt, claimTimes, ready };
   }
 
-  it("backs off a rate-limited market origin and claims no market request while it cools down", async () => {
+  it("claims no market request for a day after TCGplayer limits one read, and says so", async () => {
+    let limited = true;
     const m = await grantedMarketFixture((input) =>
-      input.url.includes("auth-detail")
-        ? json({ seller: { sellerKey: "private-seller-key" } })
-        : input.url.includes("latestsales")
-          ? json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })
-          : new Response(null, { status: 429 }),
+      input.url.includes("auth-detail") || input.url.includes("latestsales") || !limited
+        ? healthy(input)
+        : new Response(null, { status: 429 }),
     );
-    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    const events: string[] = [];
+    const observe = (event: string) => events.push(event);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
     expect(m.reads.map((input) => new URL(input.url).pathname)).toEqual([
       "/account/auth-detail",
       "/v2/product/101/latestsales",
@@ -607,10 +608,23 @@ describe("paired market evidence reads", () => {
     expect(await m.ready(["listings"])).toBe(false);
     expect(await m.ready(["product"])).toBe(false);
     expect(await m.ready(["sales"])).toBe(true);
+    limited = false;
+    // Everything else goes on: the connector still asks for work on every visit.
+    for (const wait of [0, 86_400_000 - 60_000]) {
+      m.f.setNow(m.f.now() + wait);
+      const before = m.platform.length;
+      events.length = 0;
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
+      expect(await m.platform[before]!.json()).not.toHaveProperty("marketEvidence");
+      expect(m.reads).toHaveLength(3);
+      expect(events.filter((event) => event !== "answered")).toEqual(["market-refused"]);
+    }
+    m.f.setNow(m.f.now() + 60_000);
     const before = m.platform.length;
-    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
-    expect(await m.platform[before]!.json()).not.toHaveProperty("marketEvidence");
-    expect(m.reads).toHaveLength(3);
+    events.length = 0;
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
+    expect(await m.platform[before]!.json()).toMatchObject({ marketEvidence: "granted" });
+    expect(events).toContain("market-open");
   });
 
   // A listing change or an order that arrives meanwhile waits for this read, then for the next visit.
@@ -743,7 +757,7 @@ describe("paired market evidence reads", () => {
       );
       const events: string[] = [];
       await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
-      return events.filter((event) => event !== "answered");
+      return events.filter((event) => event !== "answered" && event !== "market-open");
     };
     expect(await observed(200)).toEqual(["signed-in", "read-failed"]);
     expect(await observed(401)).toEqual(["sign-in"]);

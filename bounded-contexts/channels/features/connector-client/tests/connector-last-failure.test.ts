@@ -295,6 +295,26 @@ describe("connector-last-failure", () => {
         expect(after(kind, read)).toBeNull();
     }
     expect(after("change-not-confirmed", "applied")).toBeNull();
+    for (const finished of ["live-export-complete", "applied"])
+      expect(after("market-refused", finished)).toMatchObject({ kind: "market-refused" });
+  });
+
+  it("says price checks stopped, since when, until they go on, and never in place of another problem", async () => {
+    const { standingFailure } = await import("../domain/connector-failure");
+    const first = "2026-10-07T12:00:00.000Z";
+    const later = "2026-10-07T13:00:00.000Z";
+    const stopped = { connectionId: "connection_A", kind: "market-refused", at: first } as const;
+    const next = (
+      ...[kept, ...events]: [Parameters<typeof standingFailure>[0], ...Parameters<typeof standingFailure>[1]]
+    ) => standingFailure(kept, events, "connection_A", later);
+    expect(standingFailure(null, ["answered", "market-refused"], "connection_A", first)).toEqual(stopped);
+    expect(next(stopped, "answered", "read", "finished", "market-refused")).toEqual(stopped);
+    expect(next(stopped, "market-open")).toBeNull();
+    for (const kind of ["read-failed", "sign-in"] as const) {
+      expect(next(stopped, kind)).toMatchObject({ kind, at: later });
+      expect(next({ ...stopped, kind }, "market-refused")).toMatchObject({ kind, at: first });
+      expect(next({ ...stopped, kind }, "market-open")).toMatchObject({ kind, at: first });
+    }
   });
 
   it.each([
@@ -535,9 +555,17 @@ describe("connector-last-failure", () => {
     // Card details are public: reading one says nothing about who is signed in to TCGplayer.
     expect(left("read-public")).toEqual(expect.arrayContaining(["sign-in", "wrong-seller", "change-not-confirmed"]));
     expect(left("read-public")).not.toContain("read-failed");
-    expect(left("read")).toEqual(["chase-sets-unavailable", "stopped", "work-not-started", "change-not-confirmed"]);
-    expect(left("finished")).toEqual([]);
-    expect(left("finished-read")).toEqual(["change-not-confirmed"]);
+    expect(left("read")).toEqual([
+      "chase-sets-unavailable",
+      "stopped",
+      "work-not-started",
+      "change-not-confirmed",
+      "market-refused",
+    ]);
+    // Price checks stay stopped whatever else goes well.
+    expect(left("finished")).toEqual(["market-refused"]);
+    expect(left("finished-read")).toEqual(["change-not-confirmed", "market-refused"]);
+    expect(left("market-open")).toEqual(connectorFailureKinds.filter((kind) => kind !== "market-refused"));
     expect(left("signed-in")).toEqual(connectorFailureKinds.filter((kind) => !/^(sign-in|wrong-seller)$/.test(kind)));
     expect(left("page-opened")).toEqual(connectorFailureKinds.filter((kind) => kind !== "change-not-confirmed"));
     // A failure of another connection is never carried over.
@@ -552,7 +580,7 @@ describe("connector-last-failure", () => {
     for (const kind of connectorFailureKinds)
       for (const next of connectorFailureKinds)
         expect(standingFailure({ connectionId: "connection_A", kind, at }, [next], "connection_A", later)).toEqual(
-          needsSeller.includes(kind) && !needsSeller.includes(next)
+          next === "market-refused" || (needsSeller.includes(kind) && !needsSeller.includes(next))
             ? { connectionId: "connection_A", kind, at }
             : { connectionId: "connection_A", kind: next, at: later },
         );

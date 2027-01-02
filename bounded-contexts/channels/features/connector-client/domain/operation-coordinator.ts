@@ -1727,8 +1727,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           skuAccess === "granted" && !(await budget.ready(input.connectionId, ["product"])) ? undefined : skuAccess;
         // Likewise, don't claim a market request while its endpoints are cooling down.
         const marketAccess = idle ? await ports.marketEvidenceAccess?.() : undefined;
+        // After TCGplayer turned one read away, no price is asked for until a day has passed.
+        const marketStopped = marketAccess === "granted" && (await budget.marketStopped());
+        if (marketAccess === "granted") input.observe?.(marketStopped ? "market-refused" : "market-open");
         const marketEvidence =
-          marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
+          marketStopped ||
+          (marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"])))
             ? undefined
             : marketAccess;
         const buyerMessages = idle ? await ports.buyerMessagesAccess?.() : undefined;
