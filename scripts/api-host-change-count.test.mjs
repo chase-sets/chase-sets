@@ -24,6 +24,10 @@ describe("the count of what each API host answered", () => {
     directory = mkdtempSync(join(tmpdir(), "api-host-count-"));
     const native =
       'INFO HTTP request completed. type="http.request.completed" method=PUT route="/api/inventory/items/:id"';
+    const calls = [
+      native.replace("PUT", "POST").replace("/api/inventory/items/:id", "/mcp"),
+      native.replace("PUT", "POST").replace("/api/inventory/items/:id", "/ucp/mcp"),
+    ];
     const typescript = '{"type":"http.request.completed","method":"POST","route":"/api/collections/saved-lists"}';
     const read = (route) => native.replace("PUT", "GET").replace("/api/inventory/items/:id", route);
     const reads = {
@@ -41,7 +45,7 @@ describe("the count of what each API host answered", () => {
       ...pods.flatMap((containers, index) => containers.map((container) => `    "pod-${index} ${container}") ;;`)),
       '    *) echo "container $2 is not valid for pod $pod" >&2; return 1 ;;',
       "  esac",
-      `  case "$2" in platform-api-native) echo '${[native, ...reads.native].join("\n")}' ;; *) echo '${[typescript, ...reads.typescript].join("\n")}' ;; esac`,
+      `  case "$2" in platform-api-native) echo '${[native, ...calls, ...reads.native].join("\n")}' ;; *) echo '${[typescript, ...reads.typescript].join("\n")}' ;; esac`,
       "}",
     ];
     writeFileSync(join(directory, "step.sh"), [...stub, step.run].join("\n"));
@@ -72,13 +76,20 @@ describe("the count of what each API host answered", () => {
       stock: count("its stock"),
       lists: count("saved lists"),
       reads: [Number(routes), left?.trimEnd()],
+      calls: /^Agents' tool calls .*: (\d+) answered by the native host, (\d+) by/m.exec(summary).slice(1).map(Number),
       absent: summary.match(/^No API pod .*$/gm),
     };
   }
 
   it("counts both while both are there", () => {
     const both = ["platform-api", "platform-api-native"];
-    expect(counted([both, both])).toEqual({ stock: [2, 0], lists: [0, 2], reads: [2, byTypeScript], absent: null });
+    expect(counted([both, both])).toEqual({
+      stock: [2, 0],
+      lists: [0, 2],
+      reads: [2, byTypeScript],
+      calls: [2, 0],
+      absent: null,
+    });
   });
 
   it("counts each pod by what it has while a release takes the TypeScript API away", () => {
@@ -86,6 +97,7 @@ describe("the count of what each API host answered", () => {
       stock: [2, 0],
       lists: [0, 1],
       reads: [2, byTypeScript],
+      calls: [2, 0],
       absent: null,
     });
   });
@@ -97,8 +109,8 @@ describe("the count of what each API host answered", () => {
   });
 
   it.each([
-    ["platform-api-native", "platform-api", { stock: [2, 0], lists: [0, 0], reads: [2, "- none"] }],
-    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 2], reads: [0, byTypeScript] }],
+    ["platform-api-native", "platform-api", { stock: [2, 0], lists: [0, 0], reads: [2, "- none"], calls: [2, 0] }],
+    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 2], reads: [0, byTypeScript], calls: [0, 0] }],
   ])("counts %s alone and says that %s is not there", (there, gone, counts) => {
     const absent = [`No API pod has the container ${gone}, so it answered none of these.`];
     expect(counted([[there], [there]])).toEqual({ ...counts, absent });

@@ -2012,6 +2012,7 @@ jobs:
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_LISTING_CHANGES: warn
           SMOKE_MARKETPLACE_READS: warn
+          SMOKE_AGENT_TOOLS: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2085,6 +2086,12 @@ jobs:
           tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
           tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
+
+          native="$(answered platform-api-native '"/mcp"')"
+          typescript="$(answered platform-api '"/mcp"')"
+          echo "Agents' tool calls since the money smoke began (18 expected, or more where one was asked for again): $native answered by the native host, $typescript by the TypeScript API." |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
 
           routes_read() {
             completed "$1" |
