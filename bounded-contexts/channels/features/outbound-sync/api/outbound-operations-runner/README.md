@@ -10,7 +10,9 @@ The smaller `runs` feature has only how the changes for a sync run are taken and
 and its operations end, without eBay's client. Channels' API composes and ends a seller's own
 run with it, and settles what a seller's extension reports of its work and, where it uploaded
 some, of the run of that (`postgres/reports.rs`). That happens on the API's transaction, which
-holds the connection, and a report that is not taken whole is rolled back there.
+holds the connection, and a report that is not taken whole is rolled back there. A change the
+extension found already made is done without an upload once the newest Live export shows it
+(`postgres/in_place.rs`).
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the
