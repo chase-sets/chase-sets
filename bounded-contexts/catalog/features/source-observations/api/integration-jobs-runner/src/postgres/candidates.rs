@@ -158,7 +158,7 @@ async fn places(claim: &mut Claim<'_, '_>, rows: &[&Row]) -> Result<(Units, Vec<
     let read = async |held: &mut Held<'_, '_>| {
         let mut units = Units::default();
         for provider in &providers {
-            for stored in versions(held, provider).await? {
+            for stored in versions(&**held, provider).await? {
                 let of = &stored.version;
                 units.add(&of.provider, &of.key, &of.version, &of.unit);
             }
