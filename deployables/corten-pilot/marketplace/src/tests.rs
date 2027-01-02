@@ -42663,7 +42663,7 @@ async fn a_manual_sync_with_nothing_to_send_says_why() {
         let connection = format!("/account/channels/{id}");
         let compose = post(&format!("{connection}/manual-sync"), "channeler", "intent=compose", false);
         let (status, _, html) = pilot.send(compose).await;
-        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let (head, unfolded, folded, _) = manual_fold(&html);
         let words = text(folded).replace("&#39;", "'");
         assert!(unfolded, "the answer is in view: {html}");

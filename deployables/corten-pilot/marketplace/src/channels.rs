@@ -1085,7 +1085,7 @@ pub(crate) async fn manual_sync(
     let outcome = match (form.intent.as_str(), form.run()) {
         ("compose", _) => match caller.compose_manual_sync(id).await {
             Ok(panel) if panel.nothing_to_send() => {
-                return manual_page(&req, &viewer, &config, &headers, id, ManualSaid::NothingToSend, StatusCode::OK).await;
+                return manual_page(&req, &viewer, &config, &headers, id, ManualSaid::NothingToSend, StatusCode::CONFLICT).await;
             }
             answered => answered.map(|_| ()),
         },
