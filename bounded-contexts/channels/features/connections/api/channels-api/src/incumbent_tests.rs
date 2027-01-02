@@ -152,6 +152,9 @@ const RUN_VALIDATION: &str = include_str!("../../../../tcgplayer-csv/domain/vali
 const STOCK: &str =
     include_str!("../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const EBAY_ROUTES: &str = include_str!("../../../../ebay-connection/api/route.ts");
+const EBAY_RUNTIME: &str = include_str!("../../../../ebay-connection/api/runtime.ts");
+const EBAY_SETTINGS: &str = include_str!("../../../../ebay-connection/domain/configuration.ts");
+const EBAY_SETUP: &str = include_str!("../../../../ebay-connection/read-model/setup-selection.ts");
 const STAFF_ROUTES: &str = include_str!("../../../../ebay-account-deletion/api/staff-route.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
@@ -1776,6 +1779,66 @@ fn the_typescript_is_the_one_this_follows() {
             0xcf7e_5d95_6042_62b1,
         ),
         (
+            EBAY_RUNTIME,
+            "const issuedHere =",
+            "\n",
+            0x35a6_4ced_6699_c427,
+        ),
+        (
+            EBAY_RUNTIME,
+            "async function revokeDisconnectedGrant(",
+            "\n  }\n",
+            0x9b84_794d_b21b_29d0,
+        ),
+        (
+            EBAY_RUNTIME,
+            "async function withSellerSetupCredential<",
+            "\n  }\n",
+            0x4dcc_35f1_c30f_3a08,
+        ),
+        (
+            EBAY_RUNTIME,
+            "credentialAuthority: {",
+            "\n    },\n",
+            0x9d94_01d7_2389_71f2,
+        ),
+        (
+            EBAY_RUNTIME,
+            "async disconnectEffect(",
+            "\n    },\n",
+            0xa421_d164_98f5_5a4b,
+        ),
+        (
+            EBAY_SETTINGS,
+            "export const ebaySetupDeclaration =",
+            "\n});\n",
+            0x77d3_11de_ffd3_cf42,
+        ),
+        (
+            EBAY_SETUP,
+            "export async function readSetupSelection(",
+            "",
+            0xdbc5_e637_4e0f_a3e5,
+        ),
+        (
+            POLICIES,
+            "if ([\"ebay.fulfillment\"",
+            "\n      }\n",
+            0x63c9_108c_e9ec_4a41,
+        ),
+        (
+            INDEX,
+            "        setupResolver: {",
+            "\n        },\n",
+            0x63a9_6107_fbd9_009b,
+        ),
+        (
+            INDEX,
+            "credentialAuthority: ports.credentialAuthority",
+            ",\n",
+            0x3f88_323d_39dd_45ea,
+        ),
+        (
             INDEX,
             "const readAdditionalOutboundHold: OutboundSyncRuntimeDependencies[",
             "\n    };\n",
@@ -2167,6 +2230,20 @@ fn what_is_queued_is_the_typescript_ones() {
         let told = format!("`{told}\n           RETURNING ${{operationColumns}}`");
         assert!(source.contains(&told), "{told}");
     }
+}
+
+/// What ends a seller's grant at eBay asks the TypeScript's statements, under the same lease.
+#[test]
+fn a_revocation_is_the_typescript_one() {
+    use chase_sets_channels_ebay::lease;
+    use connections::revoking::{BOUND, ENDED};
+    for statement in [BOUND, ENDED] {
+        let told = statement.replace("::text::timestamptz", "");
+        assert!(EBAY_RUNTIME.contains(&format!("\"{told}\"")), "{told}");
+    }
+    let key = lease::revocation("${bindingId}");
+    assert!(EBAY_RUNTIME.contains(&format!("=> `{key}`;")));
+    assert!(lease::TAKE.contains("channels_ebay_account_deletion_leases"));
 }
 
 /// The two that ask for runs that hold listings paused share what they read them from.

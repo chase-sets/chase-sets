@@ -35,6 +35,9 @@ pub mod for_ebay {
     pub use crate::closing::{Fence, Stop, stream};
 }
 
+/// Looks at what the host's environment says of eBay before the host starts.
+pub use connections::ebay::read as read_ebay;
+
 pub use attention::of_account as attention_of;
 pub use governed::GOVERNED as POLICIES;
 pub use routes::{CONTEXT, PROJECTIONS};

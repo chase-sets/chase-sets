@@ -1,7 +1,9 @@
 //! A seller's channel connections: `connections/api/route.ts` over `connections/read-model/queries.ts`,
 //! and one of them as its events tell it, `loadOwned` of `runtime.ts`.
 
+pub mod ebay;
 mod ending;
+pub mod revoking;
 
 use crate::{
     NAME, Row,
@@ -17,6 +19,7 @@ use chase_sets_channels_connection_runner::{
     ACTIVATED, CONNECTED, Connected, DISCONNECTED, PAUSED, RESUMED, activated, connected,
     connection_only,
 };
+use chase_sets_channels_ebay::Custody;
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, create_id, now,
     read_stream, room::changes_only_databases,
@@ -28,6 +31,7 @@ use chase_sets_policy_documents::{
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub const LIST: &str =
     "SELECT connection_id, account_id, provider_key, environment, status, created_at, bindings
@@ -487,6 +491,8 @@ pub struct Changing<'a> {
     pub fence: Fence<'a>,
     pub auth: &'a Pool,
     pub inventory: &'a Pool,
+    /// Without it the TypeScript API answers for the connections to eBay that are to sell or to end.
+    pub ebay: Option<&'a Arc<Custody>>,
     pub which: Which<'a>,
     pub context: &'a Context,
     pub commits: &'a Commits,
@@ -595,21 +601,23 @@ impl Changing<'_> {
             Err(untold) => return Ok(untold.answer()),
         };
         let provider = past.known.provider;
-        match (past.status, provider) {
+        let ebay = match (past.status, provider) {
             ("disconnected", _) => return Ok(conflict("connection-disconnected")),
-            // What it rests on besides, the TypeScript API knows.
-            ("pending-setup" | "active", EBAY) => {
-                changes_only_databases();
-                return Ok(Answer::relayed());
-            }
-            ("pending-setup", _) => {}
+            ("pending-setup" | "active", EBAY) => match self.ebay {
+                None => return Ok(left()),
+                custody => custody,
+            },
+            ("pending-setup", _) => None,
             _ => return Ok(conflict("invalid-transition")),
-        }
+        };
         if has_closed(self.fence.db, account)
             .await
             .map_err(|_| Stop::Failed)?
         {
             return Ok(conflict("invalid-transition"));
+        }
+        if let Some(custody) = ebay {
+            return Ok(self.unnamed(custody, &past));
         }
         if provider != TCGPLAYER {
             return Ok(conflict("provider-setup-not-registered"));
@@ -671,22 +679,21 @@ impl Changing<'_> {
             Ok(past) => past,
             Err(untold) => return Ok(untold.answer()),
         };
-        match (past.status, past.known.provider) {
+        let refused = match (past.status, past.known.provider) {
             ("disconnected", _) => return Ok(conflict("connection-disconnected")),
-            ("paused", TCGPLAYER) => {}
-            // Whether eBay still takes the seller's credential is the TypeScript API's to find out.
-            ("paused", EBAY) => {
-                changes_only_databases();
-                return Ok(Answer::relayed());
+            // Only eBay keeps a credential here.
+            ("paused", TCGPLAYER) if past.reference.is_some() => {
+                Some(conflict("credential-not-current"))
             }
+            ("paused", TCGPLAYER) => self.unready(past.places.is_empty()).await,
+            ("paused", EBAY) => match self.ebay {
+                None => return Ok(left()),
+                Some(custody) => self.unallowed(custody, &past).await,
+            },
             ("paused", _) => return Ok(conflict("provider-setup-not-registered")),
             _ => return Ok(conflict("invalid-transition")),
-        }
-        // Only eBay keeps one here.
-        if past.reference.is_some() {
-            return Ok(conflict("credential-not-current"));
-        }
-        if let Some(refused) = self.unready(past.places.is_empty()).await {
+        };
+        if let Some(refused) = refused {
             return Ok(refused);
         }
         let (chosen, seen): (Vec<&str>, Vec<i64>) = past.places.iter().copied().unzip();
@@ -723,6 +730,12 @@ fn only(kind: &'static str, id: &str) -> NewEvent {
         payload: json!({ "connectionId": id }),
         metadata: Value::Null,
     }
+}
+
+/// Leaves a change to the TypeScript API. Nothing was stored.
+fn left() -> Answer {
+    changes_only_databases();
+    Answer::relayed()
 }
 
 /// `routeError`

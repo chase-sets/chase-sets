@@ -14,8 +14,10 @@ chase-sets-channels-connection-health-runner = { path = "../../../connection-hea
 chase-sets-channels-connection-runner = { path = "../../read-model/connection-runner" }
 chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
 chase-sets-channels-drift-runner = { path = "../../../reconciliation/api/drift-reconciliation-runner" }
-# Ends the pairing of a seller's extension. Without its default it holds no client that asks eBay.
-chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client", default-features = false, features = ["native-postgres"] }
+# Ends the pairing of a seller's extension and a connection to eBay, and asks eBay to end what its seller allowed.
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client", features = ["native-postgres"] }
+# What a seller chose for eBay.
+chase-sets-channels-ebay-setup-check-runner = { path = "../../../ebay-connection/api/setup-check-runner", features = ["native-postgres"] }
 # Which TCGplayer listing a seller's own is.
 chase-sets-channels-live-export-snapshot-runner = { path = "../../../live-export-snapshot/api/live-export-snapshot-runner" }
 # How an order is read that is to be packed.
@@ -39,6 +41,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt"] }
 tokio-postgres = "0.7"
+tracing = "0.1"
 url = "2"
 
 [dev-dependencies]

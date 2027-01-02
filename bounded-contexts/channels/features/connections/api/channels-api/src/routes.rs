@@ -6,7 +6,7 @@ use crate::{
     attention,
     closing::{Fence, MARKETPLACE},
     configuration::{self, Which},
-    connections::{self, Changing},
+    connections::{self, Changing, ebay},
     coverage, differences, drift,
     earnings::{self, Books},
     history, holds, made_by, manual, operations, publication, sale_changes, sales,
@@ -15,6 +15,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Asked, Call, Commits, Context, Failed, Hosted, Mount,
     Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
+use chase_sets_channels_ebay::{Custody, settings as of_ebay};
 use chase_sets_event_store::{Context as By, Pool};
 use http::Method;
 use std::sync::Arc;
@@ -70,8 +71,6 @@ pub(crate) const SETTLEMENT: &str = "settlement";
 /// Which of a channel's two environments a new connection is to.
 const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 const NODE: &str = "NODE_ENV";
-/// To which of its environments eBay sellers can sign in at the TypeScript API, or `off`.
-const EBAY: &str = "NATIVE_EBAY_ENVIRONMENT";
 
 const fn setting(name: &'static str) -> Setting {
     Setting {
@@ -204,7 +203,17 @@ pub static CONTEXT: Context = Context {
         ORDERING,
         SETTLEMENT,
     ],
-    settings: &[setting(DEPLOYMENT), setting(NODE), setting(EBAY)],
+    settings: &[
+        setting(DEPLOYMENT),
+        setting(NODE),
+        setting(ebay::NAMED),
+        setting(of_ebay::CLIENT_ID),
+        setting(of_ebay::CLIENT_SECRET),
+        setting(of_ebay::RU_NAME),
+        setting(of_ebay::PRODUCTION),
+        setting(of_ebay::KEYRING),
+        setting(of_ebay::STAND_IN),
+    ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -214,18 +223,23 @@ struct Routes {
     /// Who holds the grants that rest on a connection.
     marketplace: Pool,
     environment: Option<&'static str>,
-    ebay: Option<String>,
+    /// None while the TypeScript API answers for what eBay has a say in.
+    ebay: Option<Arc<Custody>>,
     books: Books,
 }
 
 impl Routes {
+    /// # Panics
+    /// On settings the host did not look at before, which it does when it starts.
     fn new(hosted: &Hosted) -> Self {
+        let ebay = ebay::read(|name| hosted.setting(name));
+        let ebay = ebay.unwrap_or_else(|(name, why)| panic!("{name} {why}"));
         Self {
             db: hosted.database(NAME),
             auth: hosted.database(AUTH),
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
-            ebay: hosted.setting(EBAY).map(str::to_owned),
+            ebay: ebay.map(Arc::new),
             books: Books::of(hosted),
         }
     }
@@ -275,6 +289,7 @@ impl Routes {
                     },
                     auth: &self.auth,
                     inventory: &self.books.inventory,
+                    ebay: self.ebay.as_ref(),
                     which: Which {
                         id: call.params.get("id"),
                         ..which
@@ -344,6 +359,7 @@ impl Routes {
             PROVIDERS => {
                 let may_connect = caller.may("channels.manage");
                 let ebay = self.ebay.as_deref();
+                let ebay = ebay.map(|custody| ebay::environment(custody).unwrap_or("off"));
                 Ok(connections::providers(
                     query,
                     may_connect,
