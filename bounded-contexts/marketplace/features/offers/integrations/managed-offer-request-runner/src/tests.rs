@@ -139,3 +139,14 @@ fn another_type_asks_for_nothing_and_a_payload_that_is_no_object_stalls() {
         assert_eq!(request(&fact(ESTIMATED, payload)), Err(Stop::Data));
     }
 }
+
+/// The worker's host keeps an object's members as written, and so do these tests.
+#[test]
+fn work_does_not_depend_on_the_order_its_members_are_written_in() {
+    let asked = json!([{ "productId": "cat_1::finish:foil", "catalogItemId": "cat_1" }, "evt_1"]);
+    assert!(asked.to_string().starts_with(r#"[{"productId""#));
+    assert_eq!(
+        super::work(&asked),
+        "9016017b1c9c48c58573a2cc5421fcdf3f08f04c1d99ad4124972874e56fd938"
+    );
+}

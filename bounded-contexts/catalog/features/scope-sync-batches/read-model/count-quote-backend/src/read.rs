@@ -7,7 +7,7 @@ use serde_json::{
 
 use crate::{
     QuoteOwner, count_fingerprint,
-    fingerprint::{Fields, canonical_object, sha256},
+    fingerprint::{Fields, canonical_object, members_fingerprint},
     schema::{complete_evidence, instant_millis, string, valid_uuid},
     verify_owned_quote,
 };
@@ -39,14 +39,11 @@ pub struct CountAccountSlot {
 impl CountAccountSlot {
     pub fn from_configuration(environment: &str, account_revision: &str) -> Self {
         Self {
-            fingerprint: sha256(
-                &json!({
-                    "environment": environment,
-                    "provider": "scrydex",
-                    "revision": account_revision,
-                })
-                .to_string(),
-            ),
+            fingerprint: members_fingerprint([
+                ("environment", environment),
+                ("provider", "scrydex"),
+                ("revision", account_revision),
+            ]),
             permits_preparation: environment == "staging",
         }
     }
