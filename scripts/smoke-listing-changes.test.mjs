@@ -25,6 +25,9 @@ const offer = (id, { price = "17.99", graded = null, option = "chc_1" } = {}) =>
   graded_card: graded,
 });
 
+const receiptOf = (sourceContextName) =>
+  encodeURIComponent(JSON.stringify([{ sourceContextName, maxGlobalPosition: "7", eventIds: ["evt_1"] }]));
+
 /**
  * An API that keeps the changes and finds one that it made under the same name. What it tells of them is one read late.
  * `refuse` may answer a request instead, and `lose` makes the change and loses the answer.
@@ -42,9 +45,7 @@ async function run({
     offer("cat_mint", { option: "chc_seed_condition_mint" }),
     offer("cat_1"),
   ],
-  receipt = encodeURIComponent(
-    JSON.stringify([{ sourceContextName: "marketplace", maxGlobalPosition: "7", eventIds: ["evt_1"] }]),
-  ),
+  receipt = receiptOf("marketplace"),
   hasAccount = true,
   isBehind = false,
 } = {}) {
@@ -204,7 +205,10 @@ describe("listing change probe", () => {
   });
 
   it("sets the shop to away once Discovery knows the seller, and stocks nothing before Discovery has read that", async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const { asked } = await run();
+    clock.mockRestore();
     const at = (ending) => asked.findIndex(({ pathname }) => pathname.endsWith(ending));
     const page = asked.flatMap((one, index) =>
       one.pathname === `/api/marketplace/accounts/${registered.accountId}` ? [{ ...one, index }] : [],
@@ -219,14 +223,14 @@ describe("listing change probe", () => {
       expect(headers.get("Chase-Sets-Read-Target-Context")).toBe("discovery");
       const { observedAtMs, sources } = JSON.parse(decodeURIComponent(headers.get("Chase-Sets-Read-After-Write")));
       expect(sources).toEqual([{ sourceContextName: "marketplace", maxGlobalPosition: "7", eventIds: ["evt_1"] }]);
-      expect(Date.now() - observedAtMs).toBeGreaterThanOrEqual(5_000);
-      expect(Date.now() - observedAtMs).toBeLessThan(30_000);
+      expect(observedAtMs).toBe(now - 5_000);
     }
 
     for (const [options, made] of [
       [{ hasAccount: false }, 0],
       [{ isBehind: true }, 1],
       [{ receipt: null }, 1],
+      [{ receipt: receiptOf("inventory") }, 1],
     ]) {
       const { result, changes } = await run(options);
       expect(result.error).toMatch(/^Expected /);
@@ -312,6 +316,14 @@ describe("listing change probe", () => {
       "inventory/items/inv_1/adjustments",
     ]);
     expect(ran.item.units).toBe(0);
+  });
+
+  it.each([408, 409, 429])("asks again for a withdrawal that was refused for now with %s", async (status) => {
+    const ran = await run({
+      refuse: (path, _, times) => (path.endsWith("/withdraw") && times === 0 ? [status, "not_now"] : null),
+    });
+    expect(ran.result.status).toBe("ok");
+    expect(ran.listing.status).toBe("withdrawn");
   });
 
   it("empties the stock also where the listing could not be withdrawn, and tells both faults", async () => {

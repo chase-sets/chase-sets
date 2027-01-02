@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
 import { asking, assert, assertStatus, isStagingSmoke, productForSale } from "./lib/staging-smoke.mjs";
-import { createReadAfterWriteReceiptFromCommitReceipt } from "./platform-smoke-freshness.mjs";
+import { createReadAfterWriteReceiptFromCommitReceipt, decodeCommitReceipt } from "./platform-smoke-freshness.mjs";
 
 const LISTINGS = "/api/marketplace/account/listings";
 const AVAILABILITY = "/api/marketplace/account/listing-availability";
@@ -108,7 +108,9 @@ async function sell({ send, ask }, accountId, listing, pause) {
   const answer = await send("setting the shop to away", `${AVAILABILITY}/disable`, away);
   assertStatus("setting the shop to away", answer, 200);
   const isAway = answer.headers.get("Chase-Sets-Commit-Receipt");
-  assert(readAfter(isAway), "Expected setting the shop to away to say what it stored.");
+  // A read waits for nothing, and says nothing of it, where the receipt names no source that Discovery reads.
+  const isStored = decodeCommitReceipt(isAway).some(({ sourceContextName }) => sourceContextName === "marketplace");
+  assert(isStored, "Expected setting the shop to away to say what it stored.");
   await until("the shop that is away", AVAILABILITY, (told) => told?.status === "unavailable");
   await until(
     "the public page of the shop that is away",
@@ -201,7 +203,7 @@ async function surely({ send }, pause, { label, path, status = 200, isDone = () 
     const answer = await send(label, path, how).catch((error) => error);
     const isLost = answer instanceof Error;
     if (!isLost && (answer.status === status || isDone(answer))) return answer;
-    const mayPass = isLost || answer.status >= 500 || answer.status === 409;
+    const mayPass = isLost || answer.status >= 500 || [408, 409, 429].includes(answer.status);
     if (!mayPass || tries === TRIES) {
       if (isLost) throw answer;
       assertStatus(label, answer, status);
