@@ -69,7 +69,7 @@ const cases = [
           "https://images.scrydex.com/later.png",
         ],
       },
-      picture_url: "https://cdn.scrydex.com/card.png",
+      picture_url: null,
     },
   },
   {
@@ -77,16 +77,16 @@ const cases = [
     rows: [
       {
         ...observation,
-        provider_key: "scrydex",
-        normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
+        provider_key: "tcgdex",
+        normalized: { imageUrls: ["https://assets.tcgdex.net/card.png?#"] },
       },
     ],
     body: {
       ...observation,
       source_payload: publicObservation.source_payload,
-      provider_key: "scrydex",
-      normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
-      picture_url: "https://images.scrydex.com/card.png?#",
+      provider_key: "tcgdex",
+      normalized: { imageUrls: ["https://assets.tcgdex.net/card.png?#"] },
+      picture_url: "https://assets.tcgdex.net/card.png?#",
     },
   },
   {
