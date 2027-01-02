@@ -116,7 +116,12 @@ export type CreateCatalogItemCommand = Readonly<{
 export type AssignBlueprintToCatalogItemCommand = Readonly<{
   type: "AssignBlueprintToCatalogItem";
   blueprintId: BlueprintId;
+  /** Set by the command handler, never taken from a request. */
+  extendsBlueprintId?: BlueprintId;
 }>;
+
+export const incompatibleBlueprint =
+  "A published item can only move to an active blueprint that adds options without changing or removing any existing choices.";
 
 export type SetCatalogItemFieldValueCommand = Readonly<{
   type: "SetCatalogItemFieldValue";
@@ -555,7 +560,16 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       ];
     case "AssignBlueprintToCatalogItem":
       requireCreatedItem(state);
-      assert(state.status === "draft", "Blueprint may only be assigned while draft.");
+      if (state.status === "active") {
+        assert(
+          state.blueprintId !== null &&
+            command.extendsBlueprintId === state.blueprintId &&
+            command.blueprintId !== state.blueprintId,
+          incompatibleBlueprint,
+        );
+      } else {
+        assert(state.status === "draft", "Only draft or published items can change blueprint.");
+      }
 
       return [
         {

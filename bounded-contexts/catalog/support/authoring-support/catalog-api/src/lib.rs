@@ -89,6 +89,7 @@ pub mod decisions {
         references::{record_created, type_created},
         text::{locale, localized},
     };
+    pub use chase_sets_catalog_authoring_jobs_runner::extension::Blueprint;
 }
 
 /// What the other crates that answer routes of this context share with this one.

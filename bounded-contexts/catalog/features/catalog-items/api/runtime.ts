@@ -14,6 +14,7 @@ import {
 } from "../../../support/runtime-support/common";
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
 import type { BlueprintId, CategoryId } from "../../../ids";
+import { canExtendBlueprint } from "../../blueprints/api/extensions";
 import {
   createBulkLifecycleOperations,
   type BulkLifecycleOperations,
@@ -33,6 +34,7 @@ import {
   type CatalogItemPublicationDisplayIdentityEvidence,
   type CatalogItemPublicationReadiness,
   initialCatalogItemState,
+  incompatibleBlueprint,
   decideCatalogItem,
   evolveCatalogItem,
 } from "../domain/domain";
@@ -385,6 +387,21 @@ function createCatalogItemCommandHandler(
   aggregateCommandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,
 ): CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent> {
   return async (input) => {
+    if (input.command.type === "AssignBlueprintToCatalogItem") {
+      const { state, version } = await repository.load(input.streamId);
+      const { blueprintId } = input.command;
+      const extendsBlueprintId =
+        state.status === "active" &&
+        state.blueprintId &&
+        (await canExtendBlueprint(deps.eventStore, state.blueprintId, blueprintId))
+          ? state.blueprintId
+          : undefined;
+      return aggregateCommandHandler({
+        ...input,
+        expectedVersion: input.expectedVersion ?? version,
+        command: { type: "AssignBlueprintToCatalogItem", blueprintId, extendsBlueprintId },
+      });
+    }
     if (input.command.type === "ClearCatalogItemFieldValue" && input.command.requiredFieldIds !== undefined) {
       const { state, version } = await repository.load(input.streamId);
       if (state.status === "active") {
@@ -1178,6 +1195,13 @@ async function classifyBulkEditCandidates(
 ): Promise<BulkEditCatalogItemCandidate[]> {
   const rows = await listCatalogItemsForBulkEdit(deps.db, itemIds);
   const byId = new Map(rows.map((row) => [row.catalog_item_id, row]));
+  const allowed = new Set<string>();
+  if (operation.action === "assignBlueprint") {
+    const sources = new Set(rows.filter((row) => row.status === "active").map((row) => row.blueprint_id));
+    for (const source of sources) {
+      if (source && (await canExtendBlueprint(deps.eventStore, source, operation.blueprintId))) allowed.add(source);
+    }
+  }
 
   return itemIds.map((itemId) => {
     const row = byId.get(itemId);
@@ -1195,13 +1219,14 @@ async function classifyBulkEditCandidates(
       };
     }
 
-    return classifyBulkEditCandidate(row, operation);
+    return classifyBulkEditCandidate(row, operation, allowed);
   });
 }
 
 function classifyBulkEditCandidate(
   row: BulkEditCatalogItemRow,
   operation: BulkEditCatalogItemOperation,
+  allowed: ReadonlySet<string>,
 ): BulkEditCatalogItemCandidate {
   const candidate = {
     catalog_item_id: row.catalog_item_id,
@@ -1211,7 +1236,7 @@ function classifyBulkEditCandidate(
     category_ids: asStringArray(row.category_ids),
     tags: normalizeTags(asStringArray(row.tags)),
   };
-  const reason = bulkEditBlockedReason(candidate, operation);
+  const reason = bulkEditBlockedReason(candidate, operation, allowed);
 
   return {
     ...candidate,
@@ -1223,13 +1248,16 @@ function classifyBulkEditCandidate(
 function bulkEditBlockedReason(
   candidate: Omit<BulkEditCatalogItemCandidate, "outcome" | "reason">,
   operation: BulkEditCatalogItemOperation,
+  allowed: ReadonlySet<string>,
 ): string | null {
   if (operation.action === "assignBlueprint") {
-    if (candidate.status !== "draft") {
-      return `Blueprint assignment only applies to draft Catalog Items. Current status: ${candidate.status}.`;
+    if (candidate.status !== "draft" && candidate.status !== "active") {
+      return "Only draft or published items can change blueprint.";
     }
-
-    return candidate.blueprint_id === operation.blueprintId ? "Catalog Item already uses that blueprint." : null;
+    if (candidate.blueprint_id === operation.blueprintId) return "Catalog Item already uses that blueprint.";
+    return candidate.status === "active" && (!candidate.blueprint_id || !allowed.has(candidate.blueprint_id))
+      ? incompatibleBlueprint
+      : null;
   }
 
   if (candidate.status === "archived") {

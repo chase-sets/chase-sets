@@ -176,12 +176,12 @@ fn says_what_the_incumbent_says_of_items() {
     ] {
         assert!(services.contains(&format!("\"{words}\"")), "{words}");
     }
-    let blueprint = "`Blueprint assignment only applies to draft Catalog Items. Current status: ${candidate.status}.`";
-    assert!(services.contains(blueprint));
+    assert!(services.contains("incompatibleBlueprint"));
     for words in [
         item::UNCREATED,
         item::NO_DRAFT,
-        "Blueprint may only be assigned while draft.",
+        crate::extension::CLOSED,
+        crate::extension::INCOMPATIBLE,
         "Archived items cannot be modified.",
         "Removed draft items cannot be modified.",
         "Item already belongs to that category.",

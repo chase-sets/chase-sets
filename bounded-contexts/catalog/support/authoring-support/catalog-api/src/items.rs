@@ -19,9 +19,10 @@ use chase_sets_api_mounts::{
 use chase_sets_catalog_authoring_jobs_runner::{
     Candidate, Refusal,
     edit::{self, EDIT_NONE, Operation},
+    extension::{Blueprint, Extension},
     item::{REMOVE_NONE, STREAM, removal},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, read_stream};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -163,6 +164,22 @@ pub async fn by_gtin(db: &Pool, written: &str) -> Result<Option<Row>, Failed> {
 /// What an edit is judged by.
 const EDITED: &str = "SELECT catalog_item_id, title, blueprint_id, status, category_ids, tags FROM catalog_items WHERE catalog_item_id = ANY($1::text[])";
 
+async fn extension(db: &Pool, from: &str, to: &str) -> Result<Option<Extension>, Stop> {
+    let mut session = db.session().await?;
+    let mut rules = Vec::new();
+    for id in [from, to] {
+        let history =
+            read_stream(&mut session, &format!("catalog.blueprint-{id}"), usize::MAX).await?;
+        let Some(blueprint) =
+            Blueprint::read(history.iter().map(|e| (e.kind.as_str(), &e.payload)))
+        else {
+            return Ok(None);
+        };
+        rules.push(blueprint);
+    }
+    Ok(rules[0].extension(&rules[1], from, to))
+}
+
 /// `previewBulkEdit`
 pub async fn edit_preview(db: &Pool, sent: &Value) -> Result<Value, Stop> {
     let operation = operation(sent.get("operation"))?;
@@ -179,7 +196,21 @@ pub async fn edit_preview(db: &Pool, sent: &Value) -> Result<Value, Stop> {
             tags: row.get("tags")?.clone(),
         })
     })?;
-    let candidates = asked.iter().map(|id| operation.candidate(id, seen.get(id)));
+    let mut proofs = HashMap::new();
+    for row in seen.values() {
+        if let Some((from, to)) = operation.change_of(&row.status, row.blueprint.as_deref())
+            && !proofs.contains_key(from)
+        {
+            proofs.insert(from, extension(db, from, to).await?);
+        }
+    }
+    let candidates = asked.iter().map(|id| {
+        let row = seen.get(id);
+        let proof = row
+            .and_then(|row| proofs.get(row.blueprint.as_deref()?))
+            .and_then(Option::as_ref);
+        operation.candidate(id, row, proof)
+    });
     let candidates = candidates.collect::<Result<_, _>>().map_err(|_| unread())?;
     let mut told = previewed(mode, &ids, candidates);
     told["action"] = operation.action().into();
@@ -369,6 +400,13 @@ pub async fn command(
     };
     let stream = format!("{STREAM}{id}");
     let seen = commands.look::<Item>(&stream).await?;
+    if let Command::AssignBlueprint(to) = &command
+        && let Some(item) = seen.now.as_ref().filter(|item| item.is_active())
+        && let Some(from) = item.blueprint_id.as_deref().filter(|from| *from != to)
+        && let Some(proof) = extension(commands.db, from, to).await?
+    {
+        command = Command::ExtendBlueprint(to.clone(), proof);
+    }
     if let Command::ClearField(field, Some(required)) = &mut command
         && let Some(item) = seen.now.as_ref().filter(|item| item.is_active())
         && is_required(commands.db, item, field).await?
