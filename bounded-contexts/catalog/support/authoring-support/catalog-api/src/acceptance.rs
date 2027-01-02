@@ -115,6 +115,11 @@ pub const PROVIDER_UNAVAILABLE: Reason = Reason(
     "scope_record_proposal_provider_unavailable",
     "TCGdex gave no usable answer for this set. Nothing was changed. Try again later.",
 );
+pub const NOT_LISTED: Reason = Reason(
+    StatusCode::CONFLICT,
+    "scope_record_proposal_set_not_listed",
+    "TCGdex no longer lists this set under the id we know.",
+);
 
 impl Reason {
     /// What a caller is told of it.
@@ -236,7 +241,7 @@ impl Proposal {
 }
 /// `toProposalRecord` of rows.
 macro_rules! proposal {
-    ($rows:literal) => {
+    ($rows:literal $(, $extra:literal)?) => {
         concat!(
             r#"SELECT row_to_json(proposal) FROM (
                 SELECT proposal_id AS "proposalId", scope_record_id AS "scopeRecordId",
@@ -250,8 +255,9 @@ macro_rules! proposal {
                        to_char(first_proposed_at AT TIME ZONE 'UTC',
                                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "firstProposedAt",
                        to_char(updated_at AT TIME ZONE 'UTC',
-                               'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
-                FROM "#,
+                                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt""#,
+            $($extra,)?
+            " FROM ",
             $rows,
             ") AS proposal"
         )
@@ -261,7 +267,27 @@ macro_rules! proposal {
 const PROPOSAL: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = $1");
 
 /// `listScopeRecordProposalsById`
-const PROPOSALS: &str = proposal!("catalog_scope_record_proposals WHERE proposal_id = ANY($1)");
+const PROPOSALS: &str = proposal!(
+    "catalog_scope_record_proposals p WHERE proposal_id = ANY($1)",
+    r#",
+      (SELECT jsonb_agg(DISTINCT jsonb_build_object(
+               'unitKey', newer.unit_key, 'languageCode', newer.language_code,
+               'previousId', prior.external_id, 'setId', newer.external_id,
+               'observationHash', newer.observation_hash, 'parents', newer.parents)) -> 0
+        FROM jsonb_each(p.evidence) AS seen(key, data)
+        JOIN catalog_provider_scope_observations prior
+          ON prior.provider_key = 'tcgdex' AND prior.unit_key = seen.data->>'unitKey'
+         AND prior.scope_kind = p.scope_kind AND prior.external_id = seen.data->>'externalId'
+         AND prior.language_code = coalesce(nullif(seen.data->>'languageCode', ''), 'en')
+        JOIN catalog_provider_scope_observations newer
+          ON newer.provider_key = prior.provider_key AND newer.unit_key = prior.unit_key
+         AND newer.scope_kind = prior.scope_kind AND newer.language_code = prior.language_code
+         AND newer.label = prior.label AND newer.external_id <> prior.external_id
+         AND newer.scanned_at > prior.scanned_at
+       WHERE p.review_status = 'proposed' AND p.product_domain = 'pokemon' AND p.scope_kind = 'expansion'
+         AND seen.data->>'providerKey' = 'tcgdex' AND seen.data->>'label' = p.name AND prior.label = p.name
+      HAVING count(DISTINCT (prior.unit_key, prior.language_code, prior.external_id, newer.external_id)) = 1) AS "renamedSet" "#
+);
 
 /// Those of some proposals there are.
 pub async fn all(db: &Pool, ids: &[&str]) -> Result<Vec<Proposal>, Stop> {
@@ -278,7 +304,8 @@ pub async fn all(db: &Pool, ids: &[&str]) -> Result<Vec<Proposal>, Stop> {
 const MARK: &str = concat!(
     "WITH accepted AS (
          UPDATE catalog_scope_record_proposals
-         SET review_status = 'accepted', accepted_scope_record_id = $2, updated_at = now()
+         SET review_status = 'accepted', accepted_scope_record_id = $2, updated_at = now(),
+             evidence = evidence || $3::text::jsonb
          WHERE proposal_id = $1 AND review_status = 'proposed'
          RETURNING *
      ) ",
@@ -818,6 +845,7 @@ pub struct Accept<'a> {
     pub commands: &'a Commands<'a>,
     pub id: &'a str,
     pub asked: &'a Asked,
+    pub tcgdex_creation: Option<&'a Value>,
 }
 
 impl Accept<'_> {
@@ -904,7 +932,13 @@ impl Accept<'_> {
             }
         };
         if is_new {
-            let marked = open.rows(MARK, &[self.id, &scope]).await?;
+            let extra = self
+                .tcgdex_creation
+                .map(|set| json!({ "tcgdexCreation": set }))
+                .unwrap_or_else(|| json!({}));
+            let marked = open
+                .rows(MARK, &[self.id, &scope, &extra.to_string()])
+                .await?;
             proposal = match marked.into_iter().next() {
                 Some(row) => Proposal::read(row)?,
                 // Someone else decided about it first.
@@ -1043,6 +1077,7 @@ pub async fn command(
         commands,
         id,
         asked,
+        tcgdex_creation: None,
     };
     let accepted = accept.carry_out(&mut Turn::default()).await?;
     Ok(Some(accepted.into()))
@@ -1053,7 +1088,7 @@ pub mod tests {
     use super::*;
 
     /// The code of every reason, and what a caller is told of it.
-    pub fn reasons() -> [(&'static str, &'static str); 16] {
+    pub fn reasons() -> [(&'static str, &'static str); 17] {
         [
             MISSING,
             REJECTED,
@@ -1071,6 +1106,7 @@ pub mod tests {
             NEVER_PRINTED,
             PROVIDER_STOPPED,
             PROVIDER_UNAVAILABLE,
+            NOT_LISTED,
         ]
         .map(|Reason(_, code, told)| (code, told))
     }

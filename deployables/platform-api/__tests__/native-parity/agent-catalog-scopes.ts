@@ -291,7 +291,7 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
   const missing = code("attribute_missing");
   const cases: Readonly<Record<string, readonly [reply: Reply | undefined, becomes: string]>> = {
     "of-the-app": [set("of-the-app", { serie: { id: "tcgp" } }), code("never_printed")],
-    "not-there": [undefined, unavailable],
+    "not-there": [undefined, code("set_not_listed")],
     "is-busy": [{ status: 503 }, unavailable],
     "too-often": [{ status: 429 }, unavailable],
     "no-answer": [{}, unavailable],
@@ -325,6 +325,97 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
         asked: when === "what TCGdex answers" ? ids.length : ids.length - 3,
       },
     );
+
+  const manual = { officialSetCode: "STAFF", releaseDate: "2022-02-25" };
+  await make(
+    bench,
+    tcgdex,
+    "both fields only replace a missing set",
+    [
+      { proposalId: await pokemon(bench, "missing-date"), officialSetCode: "M" },
+      { proposalId: await pokemon(bench, "missing-both"), ...manual },
+      { proposalId: ids[Object.keys(cases).indexOf("of-the-app")], ...manual },
+      { proposalId: ids[Object.keys(cases).indexOf("is-busy")], ...manual },
+    ],
+    [code("set_not_listed"), "created", code("never_printed"), unavailable],
+    { asked: 4 },
+  );
+
+  const previous = "swsh9.5tg";
+  const current = "swsh9tg";
+  const label = "Brilliant Stars Trainer Gallery";
+  tcgdex.answer({ [current]: set(current, { name: label }) });
+  const gallery = await pokemon(bench, "gallery", { name: label, evidence: { a: seen(previous, { label }) } });
+  const from = "proposed-scope-gallery";
+  const source = mappingId(from, "tcgdex", unit);
+  for (const side of sides) {
+    const db = bench.databases.on(side, "catalog");
+    for (const [id, language, day] of [
+      [previous, "en", "2026-08-24"],
+      [current, "en", "2026-11-14"],
+      ["other", "ja", "2026-11-15"],
+      ["ambiguous", "en", "2026-11-15"],
+    ] as const) {
+      await insert(db, "catalog_provider_scope_observations", {
+        provider_key: "tcgdex",
+        unit_key: unit,
+        scope_kind: "expansion",
+        source_query_kind: "expansion",
+        language_code: language,
+        external_id: id,
+        label,
+        observation_hash: id,
+        scan_id: id,
+        scanned_at: day,
+      });
+    }
+  }
+  await make(bench, tcgdex, "two newer ids do not identify a replacement", [gallery], [code("set_not_listed")], {
+    asked: 1,
+  });
+  for (const side of sides)
+    await bench.databases
+      .on(side, "catalog")
+      .query(
+        "UPDATE catalog_provider_scope_observations SET scanned_at = '2026-08-24' WHERE provider_key = 'tcgdex' AND unit_key = $1 AND external_id = 'ambiguous'",
+        [unit],
+      );
+  await tell(
+    bench,
+    `catalog.provider-scope-mapping-${source}`,
+    [previous, current].map(
+      (setId) =>
+        [
+          "catalog.provider-scope-mapping.proposed",
+          observed(from, unit, {
+            providerKey: "tcgdex",
+            mappingId: source,
+            coordinates: { setId, language: { languageCode: "en" } },
+            evidence: { label, externalId: setId },
+          }),
+        ] as const,
+    ),
+  );
+  for (const retry of [false, true]) {
+    const [item] = await make(
+      bench,
+      tcgdex,
+      `TCGdex renamed a set, retry=${retry}`,
+      [gallery],
+      [retry ? "already-created" : "created"],
+      { asked: retry ? 0 : 1 },
+    );
+    found(bench, "only the current mapping is accepted", item?.mappingsAccepted, 1);
+  }
+  for (const side of sides) {
+    const stream = `catalog.provider-scope-mapping-${mappingId(recordOf(gallery), "tcgdex", unit)}`;
+    const { rows } = await bench.databases
+      .on(side, "catalog")
+      .query<{
+        id: string;
+      }>("SELECT payload->'coordinates'->>'setId' AS id FROM event_store_events WHERE stream_id = $1 AND event_type = 'catalog.provider-scope-mapping.proposed'", [stream]);
+    found(bench, `the set id on ${side}`, rows.map((row) => row.id).join(), current);
+  }
 });
 
 /** One that cannot be created does not keep the next from being created. */

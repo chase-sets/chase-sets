@@ -1,9 +1,9 @@
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { catalogScopeUnqualifiedLanguageCode } from "../../scope-registry/domain/contract";
 import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
-import type { TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
+import { TcgdexSetNotFound, type TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
+import type { CreationProposal } from "../read-model/proposal-queries";
 import type { CanonicalScopeRecordProposalAcceptRefusal } from "./proposal-acceptance";
-import type { CanonicalScopeRecordProposalRecord } from "./scope-record-proposal-store";
 
 export type TcgdexSetFactsReader = (
   input: Readonly<{ languageCode: string; setId: string }>,
@@ -25,7 +25,7 @@ const TCGDEX_APP_ONLY_SERIES_ID = "tcgp";
  */
 export async function readProposalSetFacts(
   readTcgdexSetFacts: TcgdexSetFactsReader,
-  proposals: readonly CanonicalScopeRecordProposalRecord[],
+  proposals: readonly CreationProposal[],
   isLate: () => boolean,
 ): Promise<Readonly<{ asked: ReadonlySet<string>; facts: ReadonlyMap<string, ProposalSetFacts> }>> {
   const reads = proposals.flatMap((proposal) => {
@@ -54,6 +54,9 @@ async function readOne(
       ? { ok: false, refusal: { code: "scope_record_proposal_never_printed", details } }
       : { ok: true, officialSetCode, releaseDate };
   } catch (error) {
+    if (error instanceof TcgdexSetNotFound) {
+      return { ok: false, refusal: { code: "scope_record_proposal_set_not_listed", details } };
+    }
     if (error instanceof CatalogIntegrationRolloutControlError) {
       return { ok: false, refusal: { code: "scope_record_proposal_provider_stopped", details } };
     }
@@ -63,9 +66,7 @@ async function readOne(
 }
 
 /** The TCGdex set this proposal is named after, or the only one it observed. */
-function tcgdexSet(
-  proposal: CanonicalScopeRecordProposalRecord,
-): Readonly<{ languageCode: string; setId: string }> | null {
+function tcgdexSet(proposal: CreationProposal): Readonly<{ languageCode: string; setId: string }> | null {
   if (proposal.productDomain !== "pokemon" || proposal.scopeKind === "series") {
     return null;
   }
@@ -80,5 +81,11 @@ function tcgdexSet(
   }
   const sets = [...observed.values()];
   const own = sets.length === 1 ? sets : sets.filter((set) => set.label === proposal.name);
-  return own.length === 1 ? { languageCode: own[0]!.languageCode, setId: own[0]!.setId } : null;
+  if (own.length !== 1) return null;
+  const { languageCode, setId } = own[0]!;
+  const newer = proposal.renamedSet;
+  return {
+    languageCode,
+    setId: newer?.previousId === setId && newer.languageCode === languageCode ? newer.setId : setId,
+  };
 }

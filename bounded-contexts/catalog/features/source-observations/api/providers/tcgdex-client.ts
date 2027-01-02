@@ -186,6 +186,8 @@ export type TcgdexSetFacts = Readonly<{
 
 const SET_FACTS_TIMEOUT_MS = 8_000;
 
+export class TcgdexSetNotFound extends Error {}
+
 /** Its set list carries neither a code nor a release date, so both come from the set itself. */
 export async function fetchTcgdexSetFacts(input: {
   profile: CatalogProviderIntegrationProfile;
@@ -201,6 +203,7 @@ export async function fetchTcgdexSetFacts(input: {
   const response = await (input.fetch ?? globalThis.fetch)(url, {
     signal: AbortSignal.timeout(SET_FACTS_TIMEOUT_MS),
   });
+  if (response.status === 404) throw new TcgdexSetNotFound(input.setId);
   if (!response.ok) {
     throw new Error(`TCGdex request failed with ${response.status} for ${url}.`);
   }

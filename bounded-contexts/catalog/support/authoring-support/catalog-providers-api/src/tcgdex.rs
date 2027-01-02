@@ -6,7 +6,7 @@ use chase_sets_api_mounts::rows::{self, Bind};
 use chase_sets_catalog_api::creating::{Facts, Proposal, Said, Unsaid};
 use chase_sets_catalog_provider_scope_refresh_runner::{
     Tcgdex as Profile,
-    http::Providers,
+    http::{Providers, Unread},
     scope::{Domain, Kind, UNQUALIFIED},
     text,
 };
@@ -83,10 +83,18 @@ impl Set {
         if seen.len() > 1 {
             seen.retain(|(_, label)| **label == *proposal.text("name"));
         }
-        match seen.len() {
-            1 => seen.pop().map(|(set, _)| set),
-            _ => None,
+        if seen.len() != 1 {
+            return None;
         }
+        let (mut set, _) = seen.pop()?;
+        let newer = &proposal.told["renamedSet"];
+        if newer["previousId"] == set.id
+            && newer["languageCode"] == set.language
+            && let Some(id) = newer["setId"].as_str()
+        {
+            set.id = id.into();
+        }
+        Some(set)
     }
 
     fn details(&self) -> Value {
@@ -183,6 +191,7 @@ async fn one(providers: &Providers, profile: &Profile, set: &Set) -> Said {
     let url = set.url(profile);
     let facts = match providers.read(&url, LONGEST, until, |_| false).await {
         Ok((_, body)) => facts(&body, &set.id).ok_or("it is not what was asked for".to_owned()),
+        Err(Unread::Refused(404, _)) => return Said::Nothing(Unsaid::NotListed, set.details()),
         Err(unread) => Err(format!("{unread:?}")),
     };
     match facts {
@@ -260,6 +269,19 @@ mod tests {
         }
         let set = Set::of(&Proposal::read(told).unwrap())?;
         Some((set.language, set.id))
+    }
+
+    #[test]
+    fn only_a_rename_of_the_chosen_set_and_language_changes_the_request() {
+        for (id, language, wanted) in [
+            ("base1", "en", "current"),
+            ("base1", "ja", "base1"),
+            ("other", "en", "base1"),
+        ] {
+            let proposal =
+                json!({"renamedSet":{"previousId":id,"languageCode":language,"setId":"current"}});
+            assert_eq!(set(proposal), Some(("en".into(), wanted.into())));
+        }
     }
 
     #[test]

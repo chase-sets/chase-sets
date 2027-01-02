@@ -30,13 +30,44 @@ const proposalColumns = `proposal_id AS "proposalId",
             first_proposed_at AS "firstProposedAt",
             updated_at AS "updatedAt"`;
 
+export type CreationProposal = CanonicalScopeRecordProposalRecord &
+  Readonly<{
+    renamedSet?: Readonly<{
+      unitKey: string;
+      languageCode: string;
+      previousId: string;
+      setId: string;
+      observationHash: string;
+      parents: string[];
+    }> | null;
+  }>;
+
+// A later scan matched by name writes a mapping but not another proposal. Only one strictly newer
+// coordinate can replace the original; two candidates are not evidence of which one took its place.
 export async function listScopeRecordProposalsById(
   db: PgQueryable,
   proposalIds: readonly string[],
-): Promise<readonly CanonicalScopeRecordProposalRecord[]> {
-  const result = await db.query<ProposalRow>(
-    `SELECT ${proposalColumns}
-     FROM catalog_scope_record_proposals
+): Promise<readonly CreationProposal[]> {
+  const result = await db.query<ProposalRow & Pick<CreationProposal, "renamedSet">>(
+    `SELECT ${proposalColumns},
+      (SELECT jsonb_agg(DISTINCT jsonb_build_object(
+               'unitKey', newer.unit_key, 'languageCode', newer.language_code,
+               'previousId', prior.external_id, 'setId', newer.external_id,
+               'observationHash', newer.observation_hash, 'parents', newer.parents)) -> 0
+        FROM jsonb_each(p.evidence) AS seen(key, data)
+        JOIN catalog_provider_scope_observations prior
+          ON prior.provider_key = 'tcgdex' AND prior.unit_key = seen.data->>'unitKey'
+         AND prior.scope_kind = p.scope_kind AND prior.external_id = seen.data->>'externalId'
+         AND prior.language_code = coalesce(nullif(seen.data->>'languageCode', ''), 'en')
+        JOIN catalog_provider_scope_observations newer
+          ON newer.provider_key = prior.provider_key AND newer.unit_key = prior.unit_key
+         AND newer.scope_kind = prior.scope_kind AND newer.language_code = prior.language_code
+         AND newer.label = prior.label AND newer.external_id <> prior.external_id
+         AND newer.scanned_at > prior.scanned_at
+       WHERE p.review_status = 'proposed' AND p.product_domain = 'pokemon' AND p.scope_kind = 'expansion'
+         AND seen.data->>'providerKey' = 'tcgdex' AND seen.data->>'label' = p.name AND prior.label = p.name
+      HAVING count(DISTINCT (prior.unit_key, prior.language_code, prior.external_id, newer.external_id)) = 1) AS "renamedSet"
+     FROM catalog_scope_record_proposals p
      WHERE proposal_id = ANY($1::text[])`,
     [proposalIds],
   );

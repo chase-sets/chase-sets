@@ -145,6 +145,48 @@ fn own<'a>(proposed: &'a [Value], name: &str) -> Option<&'a Value> {
     own.filter(|_| named.next().is_none())
 }
 
+/// A later scan can propose the same set by a new id without changing the original proposal.
+/// Use the observation that supplied the facts. A missing set needs an operator even on retry.
+fn for_creation(proposed: &[Value], proposal: &Proposal) -> Option<Value> {
+    let choice = &proposal.told["evidence"]["tcgdexCreation"];
+    let first = proposed.first()?;
+    let name = proposal.text("name");
+    if first["providerKey"] != "tcgdex" || !choice.is_object() {
+        return own(proposed, name).cloned();
+    }
+    if choice["missing"] == true {
+        return None;
+    }
+    if choice["unitKey"] != first["unitKey"] {
+        return own(proposed, name).cloned();
+    }
+    let sets = sets(proposed);
+    let matching = |key: &str| {
+        sets.iter().copied().find(|one| {
+            (sets.len() == 1 || observed(one) == Some(name))
+                && one["coordinates"]["setId"] == choice[key]
+                && one["coordinates"]["language"]["languageCode"] == choice["languageCode"]
+        })
+    };
+    if let Some(current) = matching("setId") {
+        return Some(current.clone());
+    }
+    // A protected mapping may still name the earlier observation.
+    let mut previous = matching("previousId")?.clone();
+    let parents = choice["parents"].as_array()?;
+    previous["coordinates"]["setId"] = choice["setId"].clone();
+    previous["coordinates"]["seriesId"] = match parents.as_slice() {
+        [Value::String(id)] => json!(id),
+        _ => Value::Null,
+    };
+    previous["provenance"]["sourceId"] = choice["observationHash"].clone();
+    previous["provenance"]["mappingFingerprint"] = choice["observationHash"].clone();
+    previous["evidence"]["externalId"] = choice["setId"].clone();
+    previous["evidence"]["observationHash"] = choice["observationHash"].clone();
+    previous["evidence"]["parents"] = choice["parents"].clone();
+    Some(previous)
+}
+
 /// The last word on each of the sets that were proposed.
 fn sets(proposed: &[Value]) -> Vec<&Value> {
     let mut sets: Vec<(&str, &Value)> = Vec::new();
@@ -312,8 +354,14 @@ pub async fn repoint(
             })),
             there => {
                 if there.is_none() {
-                    let own = own(&old.proposed, proposal.text("name"));
-                    let event = moved(own.unwrap_or(&now.proposal), proposal, scope, at, &actor)?;
+                    let own = for_creation(&old.proposed, proposal);
+                    let event = moved(
+                        own.as_ref().unwrap_or(&now.proposal),
+                        proposal,
+                        scope,
+                        at,
+                        &actor,
+                    )?;
                     new.append(commands, event).await?;
                 }
                 repointed.push(json!({
@@ -391,7 +439,8 @@ pub async fn settle(
             continue;
         }
         let sharing = sharing(commands, &unit, &now.proposal, [scope, was]).await?;
-        if let Some(why) = undecided(&now.proposal, proposal, own, &sharing) {
+        let selected = for_creation(&old.proposed, proposal);
+        if let Some(why) = undecided(&now.proposal, proposal, selected.as_ref(), &sharing) {
             mapped.undecided.push(json!({
                 "mappingId": new.id,
                 "providerKey": unit.0,
@@ -495,6 +544,25 @@ mod tests {
         mapped(json!({
             "coordinates": { "setId": set }, "evidence": { "label": label }, "confidence": confidence,
         }))
+    }
+
+    #[test]
+    fn creation_and_its_retry_use_the_same_renamed_set() {
+        let choice = json!({"unitKey":"cards","previousId":"old","setId":"new","languageCode":"en","observationHash":"current","parents":["swsh"]});
+        let proposal = a_proposal(json!({"evidence":{"tcgdexCreation":choice}}));
+        let event = |id: &str| {
+            mapped(
+                json!({"providerKey":"tcgdex","unitKey":"cards","coordinates":{"setId":id,"language":{"languageCode":"en"}}}),
+            )
+        };
+        let both = [event("old"), event("new")];
+        assert_eq!(for_creation(&both, &proposal), Some(event("new")));
+        let corrected = for_creation(&both[..1], &proposal).unwrap();
+        assert_eq!(corrected["coordinates"]["setId"], "new");
+        assert_eq!(corrected["coordinates"]["seriesId"], "swsh");
+        assert_eq!(corrected["provenance"]["sourceId"], "current");
+        let manual = a_proposal(json!({"evidence":{"tcgdexCreation":{"missing":true}}}));
+        assert!(for_creation(&both[..1], &manual).is_none());
     }
 
     #[test]

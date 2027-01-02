@@ -6,8 +6,8 @@ pub use crate::acceptance::Proposal;
 use crate::{
     Stop,
     acceptance::{
-        self, Accept, Asked, BUSY, Given, NEVER_PRINTED, PROVIDER_STOPPED, PROVIDER_UNAVAILABLE,
-        REASONS, Turn, is_overtaken,
+        self, Accept, Asked, BUSY, Given, NEVER_PRINTED, NOT_LISTED, PROVIDER_STOPPED,
+        PROVIDER_UNAVAILABLE, REASONS, Turn, is_overtaken,
     },
     command::Commands,
     repointing,
@@ -57,6 +57,12 @@ pub struct Item {
 }
 
 impl Item {
+    fn can_fill(&self, why: Unsaid) -> bool {
+        matches!(why, Unsaid::NotListed)
+            && self.given.code.is_some()
+            && self.given.released.is_some()
+    }
+
     /// What the body of a request asks for. None for one that says anything else.
     pub fn sent(body: &Value) -> Option<Vec<Self>> {
         let body = body.as_object()?;
@@ -120,6 +126,7 @@ pub struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unsaid {
     NeverPrinted,
+    NotListed,
     Stopped,
     Unavailable,
 }
@@ -178,9 +185,10 @@ impl Creating<'_> {
             let (name, more) = match said.get(&item.id) {
                 _ if is_over => outcome("not-started", Value::Null),
                 Some(Said::Late) => outcome("not-started", Value::Null),
-                Some(Said::Nothing(why, details)) => {
+                Some(Said::Nothing(why, details)) if !item.can_fill(*why) => {
                     let why = match why {
                         Unsaid::NeverPrinted => &NEVER_PRINTED,
+                        Unsaid::NotListed => &NOT_LISTED,
                         Unsaid::Stopped => &PROVIDER_STOPPED,
                         Unsaid::Unavailable => &PROVIDER_UNAVAILABLE,
                     };
@@ -192,10 +200,20 @@ impl Creating<'_> {
                         _ => None,
                     };
                     let asked = Asked::Create(item.filled(proposal, facts));
+                    // A retry must finish the same mapping even though it no longer asks TCGdex.
+                    let missing = json!({ "missing": true });
+                    let tcgdex_creation = match said {
+                        Some(Said::Nothing(Unsaid::NotListed, _)) => Some(&missing),
+                        Some(Said::Facts(_)) => proposal
+                            .map(|one| &one.told["renamedSet"])
+                            .filter(|set| set.is_object()),
+                        _ => None,
+                    };
                     let accept = Accept {
                         commands: &commands,
                         id: &item.id,
                         asked: &asked,
+                        tcgdex_creation,
                     };
                     let made = match one(&accept, &mut turn).await {
                         // Someone else wrote to one of the streams. What there is now decides.
@@ -292,6 +310,24 @@ pub mod tests {
     pub fn words() -> [String; 2] {
         let unclear = unclear().body["error"]["message"].clone();
         [unclear.as_str().unwrap().into(), FAILED.into()]
+    }
+
+    #[test]
+    fn only_a_missing_set_can_be_filled_in_and_it_needs_both_fields() {
+        let mut item = Item::all(
+            &json!([{"proposalId":"p","officialSetCode":"TG","releaseDate":"2022-02-25"}]),
+        )
+        .unwrap()
+        .remove(0);
+        assert!(item.can_fill(Unsaid::NotListed));
+        for why in [Unsaid::Unavailable, Unsaid::NeverPrinted, Unsaid::Stopped] {
+            assert!(!item.can_fill(why));
+        }
+        let day = item.given.released.take();
+        assert!(!item.can_fill(Unsaid::NotListed));
+        item.given.released = day;
+        item.given.code = None;
+        assert!(!item.can_fill(Unsaid::NotListed));
     }
 
     #[test]
