@@ -53,7 +53,6 @@ const nodeOnly = {
   WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS: loops,
   ...Object.fromEntries(
     [
-      "SOURCE_OBSERVATION_BULK_JOB",
       "CATALOG_AUTHORING_BULK_JOB",
       "SOURCE_OBSERVATION_INTEGRATION_JOB",
       "INVENTORY_IMPORT_BATCH_JOB",
@@ -326,6 +325,8 @@ const intervals = (config) => ({
 const laneCounts = (config) => ({
   CHANNELS_OUTBOUND_OPERATION_LANE_COUNT: config.channelsOutboundOperationLaneCount,
   SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: config.sourceObservationBulkJobLaneCount,
+  SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: config.sourceObservationBulkJobWorkflowMaxActiveClaims,
+  SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: config.sourceObservationBulkJobMaxActiveClaimsPerJob,
   CATALOG_AUTHORING_BULK_JOB_LANE_COUNT: config.catalogAuthoringBulkJobLaneCount,
   SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: config.sourceObservationIntegrationJobLaneCount,
   INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT: config.inventoryImportBatchJobLaneCount,
