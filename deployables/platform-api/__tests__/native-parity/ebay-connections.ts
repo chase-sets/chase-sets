@@ -6,7 +6,7 @@ import { alike } from "./channels-panel";
 import { all, one } from "./channels-reads";
 import { align, context, crowd, dies, doors, everywhere, leaves, stored as events } from "./channels-writes";
 import { until } from "./collections-failures";
-import { send } from "./compare";
+import { send, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { connectionOf, live, settings as usual, type Name } from "./ebay-connections-subject";
 import { briefly, grant, grantsAsked, meanwhile, sellerTokens } from "./ebay-grants";
@@ -17,26 +17,30 @@ const providers = `${all}/providers`;
 const here = JSON.stringify({ storageLocationIds: [shelves.main] });
 const [noCredential, noProvider] = ["credential-not-current", "provider-setup-not-registered"];
 
-/** Both sides have asked eBay this many times, for the same things. */
-function askedAlike({ compare }: Bench, name: string, right: number) {
+/**
+ * Both sides have asked eBay this many times, for the same things. Whoever came by the back door was answered by the
+ * TypeScript API on both, so it has asked twice as often and the host not at all.
+ */
+function askedAlike({ compare }: Bench, name: string, right: number, by: Door = "front") {
   const [typescript, native] = [grantsAsked("typescript"), grantsAsked("native")];
-  const at = typescript.findIndex((ask, n) => ask !== native[n]);
-  const isSame = at < 0 && typescript.length === native.length && native.length === right;
+  const counts = by === "front" ? [right, right] : [2 * right, 0];
+  const isSame = typescript.length === counts[0] && native.length === counts[1];
+  const asks = new Set([...typescript, ...native]);
   compare.note(
     `${name}, asked of eBay`,
-    isSame ? null : `${typescript.length} and ${native.length}, not ${right}: ${typescript[at]} is ${native[at]}`,
+    isSame && asks.size === Math.min(right, 1) ? null : `${typescript.length} and ${native.length}, not ${counts}`,
   );
 }
 
-/** Ends it, and has eBay asked this often on either side to end what its seller allowed. */
+/** Ends it, and has eBay asked this often to end what its seller allowed, by who answered at the door it ended at. */
 async function ended(
   bench: Bench,
   name: Name,
   asks: number,
-  { door = "front", stored = 1 }: Readonly<{ door?: "front" | "back"; stored?: number }> = {},
+  { door = "front", by = door, stored = 1 }: Readonly<{ door?: Door; by?: Door; stored?: number }> = {},
 ) {
   await settled(bench, `the end of ${name}`, connectionOf(name), "disconnect", { door, events: stored });
-  askedAlike(bench, `the end of ${name}`, asks);
+  askedAlike(bench, `the end of ${name}`, asks, by);
 }
 
 /** The channels there are, eBay among them where both sides have its settings. */
@@ -76,7 +80,6 @@ export async function resumes(bench: Bench) {
   const before = await events(bench);
   for (const [name, code] of [
     ["without-setup", "required-policy-incomplete"],
-    ["another-setup", "required-policy-incomplete"],
     ["damaged", noCredential],
     ["without-credential", noCredential],
     ["elsewhere", noCredential],
@@ -98,6 +101,8 @@ export async function resumes(bench: Bench) {
   for (const [name, door] of [
     ["resting", "front"],
     ["second", "back"],
+    // The choice as it is kept counts, whichever of them it is.
+    ["another-setup", "front"],
     ["as-changed", "front"],
   ] as const) {
     await settled(bench, `${name} that sells again`, connectionOf(name), "resume", { door });
@@ -119,7 +124,7 @@ export async function ends(bench: Bench) {
     grant();
     const [first, second] = n % 2 ? (["back", "front"] as const) : doors;
     await ended(bench, name, 1, { door: first });
-    for (const door of [second, first]) await ended(bench, name, 1, { door, stored: 0 });
+    for (const door of [second, first]) await ended(bench, name, 1, { door, by: first, stored: 0 });
     await compare.same(`${name}, as it is read`, 200, at(one(connectionOf(name)), "owner"));
     await align(bench);
   }
@@ -216,7 +221,8 @@ export async function meetings(bench: Bench) {
   await everywhere(
     bench,
     `CREATE FUNCTION parity_returns() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
-      UPDATE channels_ebay_seller_bindings SET current_connection_id = 'parity-returned'
+      UPDATE channels_ebay_seller_bindings
+        SET current_connection_id = 'parity-returned', credential_reference = 'parity-returned'
         WHERE 'ebay-revocation:' || binding_id = NEW.lease_key;
       RETURN NEW;
     END $$`,
