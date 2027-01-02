@@ -74,6 +74,7 @@ export function createConnectorTransportRoutes(services: ConnectorTransportRoute
         const failure = safeTransportFailure(error, operation);
         response = failure.response;
         reason = failure.reason;
+        if (reason === "unavailable") logUnavailable(operation, identity, error);
       }
       c.set("connectorReason", reason);
       try {
@@ -84,7 +85,8 @@ export function createConnectorTransportRoutes(services: ConnectorTransportRoute
           outcome: accepted ? "accepted" : "refused",
           reason,
         });
-      } catch {
+      } catch (error) {
+        logUnavailable(operation, identity, error);
         // Never acknowledge a request whose required audit could not be persisted.
         response = Response.json({ code: "unavailable" }, { status: 503 });
       }
@@ -179,6 +181,21 @@ function safeTransportFailure(
     };
   }
   return { reason: "unavailable", response: Response.json({ code: "unavailable" }, { status: 503 }) };
+}
+
+/** The answer says only "unavailable". The log says which error it was, never its text, which can hold stored data. */
+function logUnavailable(route: ConnectorOperation, identity: ConnectorIdentity | null, error: unknown): void {
+  console.warn("[channels] a connector request was answered as unavailable", {
+    route,
+    connectionId: identity?.connectionId ?? null,
+    error: errorCode(error) ?? (error instanceof Error ? errorCode(error.cause) : undefined) ?? "unexpected",
+    kind: error instanceof Error ? error.constructor.name : typeof error,
+  });
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return typeof code === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : undefined;
 }
 
 function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["claim"]>>): Response {
