@@ -78,12 +78,12 @@ fn cacheable_public_read(session: Option<&corten::Caller<Session>>, headers: &He
 
 /// The shared searches under way, by query. Nobody finds a failed one here: it is gone once it ends.
 #[derive(Clone, Default)]
-pub struct UnderWay(Arc<Mutex<HashMap<String, Search>>>);
+pub struct UnderWay(Arc<Mutex<HashMap<String, SharedSearch>>>);
 
-type Search = Arc<OnceCell<Option<SearchResults>>>;
+type SharedSearch = Arc<OnceCell<Option<SearchResults>>>;
 
 impl UnderWay {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Search>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, SharedSearch>> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
