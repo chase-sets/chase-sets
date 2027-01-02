@@ -14,7 +14,7 @@ use corten::{form::DrawZone, prelude::*};
 
 use super::{NONE, ids, kind, lifecycle, view_set, when};
 use crate::{
-    evidence::{Choice, EvidenceScreen, KINDS, Posted, Row, Selectors, VIEW_SETS, url},
+    evidence::{Choice, EvidenceScreen, KINDS, Posted, Row, Selectors, VIEW_SETS, is_searched, url},
     text::{Ops, Pilot},
     views::{Here, small, toned_by_name},
 };
@@ -22,10 +22,11 @@ use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    search::{SearchBox, SearchGlyph},
 };
 
-/// The selector kinds whose values the API lists; a kind with no values listed is typed.
-const LISTED: [&str; 6] = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];
+/// The selector kinds whose values the API lists whole; one with no values listed is typed.
+const LISTED: [&str; 4] = ["blueprint", "category", "option", "seller-risk"];
 
 #[component(css = ListingEvidencePage)]
 fn Pair<'a>(term: &'a str, value: String) -> impl Render {
@@ -57,6 +58,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
     let chosen = row.selector_kind.as_str();
     let listed = selectors.of(chosen);
     let typed = listed.is_empty() && (LISTED.contains(&chosen) || matches!(chosen, "seller-reviews" | "seller-badge"));
+    let searched = is_searched(chosen);
     let price = chosen == "price";
     let words = move |c: &Choice| {
         if chosen == "option" {
@@ -95,7 +97,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                             }
                         </select>
                     </label>
-                    if !listed.is_empty() {
+                    if searched || !listed.is_empty() {
                         <label class={Field}>
                             <span>{o.lep_selector_value()}</span>
                             <select name={f.selector_value}>
@@ -106,6 +108,11 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                                     <option value={&choice.id} selected={choice.id == row.selector_value}>{words(choice)}</option>
                                 }
                             </select>
+                            if searched && listed.is_empty() {
+                                <small class={Muted}>{p.evidence_none_found()}</small>
+                            } else if selectors.has_more(chosen) {
+                                <small class={Muted}>{p.evidence_more_found()}</small>
+                            }
                         </label>
                     } else if typed {
                         <label class={Field}>
@@ -196,6 +203,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
     let current = &screen.overview.current;
     let at = |value: Option<&str>, otherwise: &str| value.map_or_else(|| otherwise.to_owned(), |v| when(o, here, v));
     let removable = screen.draft.rows.len() > 1;
+    let searches = screen.draft.rows.iter().any(|row| is_searched(&row.selector_kind));
     let rewritable = |lifecycle: &str| matches!(lifecycle, "draft" | "validated");
     html! {
         <div class={Page}>
@@ -308,12 +316,48 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                 <section class={Card} aria-labelledby="lep-draft">
                     <h2 class={PartTitle {}} id="lep-draft">{o.lep_draft_title()}</h2>
                     <form class={Form} method="post" action={url::Evidence::default()} data-patch>
-                        <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
+                        // Enter in a field presses the form's first button.
+                        if searches {
+                            <button
+                                class={Default}
+                                type="submit"
+                                name={f.rerow}
+                                value="refresh"
+                                formnovalidate
+                                tabindex="-1"
+                                aria-hidden="true"
+                            >
+                                {p.evidence_search_apply()}
+                            </button>
+                        } else {
+                            <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
+                        }
                         <input type="hidden" name={f.intent} value="create-draft">
                         <label class={Field}>
                             <span>{o.lep_policy_name()}</span>
                             <input name={f.policy_name} value={&screen.draft.policy_name} required>
                         </label>
+                        if searches {
+                            <div class={(Fields, Two)}>
+                                <label class={Field}>
+                                    <span>{p.evidence_search()}</span>
+                                    <span class={SearchBox {}}>
+                                        <SearchGlyph />
+                                        <input type="search" name={f.search} value={&screen.draft.search}>
+                                    </span>
+                                    <small class={Muted}>{p.evidence_search_hint()}</small>
+                                </label>
+                            </div>
+                            <button
+                                class={small::outline()}
+                                type="submit"
+                                name={f.rerow}
+                                value="refresh"
+                                formnovalidate
+                            >
+                                {p.evidence_search_apply()}
+                            </button>
+                        }
                         for (index, row) in screen.draft.rows.iter().enumerate() {
                             <RuleFields o={o} p={p} index={index} row={row} selectors={&screen.selectors} removable={removable} />
                         }

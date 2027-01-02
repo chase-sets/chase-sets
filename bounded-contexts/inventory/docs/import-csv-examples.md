@@ -87,7 +87,7 @@ These rules apply to TCGplayer, eBay, Shopify, Whatnot and CardTrader files, exc
 
 When two columns could hold the same value, the first one that is not empty is used. A price column whose header is not recognized counts as no price, so the review says how many rows have no price before the import starts.
 
-A comma is read only as a thousands separator: `1,050.00` is accepted, and `10,50` is rejected instead of being read as 1050. The largest price is 9,999,999,999.99.
+A comma is read only as a thousands separator: `1,050.00` is accepted, and `10,50` is rejected instead of being read as 1050. A price has at most two decimals. Zeros after them are accepted, so `0.3500`, as TCGplayer writes it, is 0.35; `10.505` is rejected, because imports never round a price. The same holds for an acquisition cost. The largest price is 9,999,999,999.99.
 
 ```csv
 Item number,Available quantity,Current price,Currency

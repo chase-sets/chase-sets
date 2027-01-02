@@ -122,10 +122,10 @@ fn an_end_goes_out_unless_the_card_alone_asks_for_it() {
     had.set().categories = Some(Vec::new());
     assert_eq!(sent(&had, shown(3, None)), None);
     // Why it is not for sale here at all still reaches the link.
-    let mut paused = now(&published, 2);
-    paused.connection.active = false;
-    assert_eq!(sent(&paused, None), Some(paused.composed().unwrap()));
-    paused.settings = None;
+    let mut over = now(&published, 2);
+    over.connection.connected = false;
+    assert_eq!(sent(&over, None), Some(over.composed().unwrap()));
+    over.settings = None;
     let missing = Composed::Blocked(vec!["publication-settings-missing"]);
-    assert_eq!(sent(&paused, None), Some(missing));
+    assert_eq!(sent(&over, None), Some(missing));
 }

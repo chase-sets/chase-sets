@@ -84,29 +84,20 @@ export type PlatformWorkerConfig = Readonly<{
   jobMaxConcurrentRunners: number;
   dispatchMaxConcurrentRunners: number;
   scheduledMaxConcurrentRunners: number;
-  channelsOutboundOperationLaneCount: number;
   sourceObservationBulkJobLaneCount: number;
   sourceObservationBulkJobWorkflowMaxActiveClaims: number;
   sourceObservationBulkJobMaxActiveClaimsPerJob: number;
-  catalogAuthoringBulkJobLaneCount: number;
   catalogAuthoringBulkJobWorkflowMaxActiveClaims: number;
   catalogAuthoringBulkJobMaxActiveClaimsPerJob: number;
-  sourceObservationIntegrationJobLaneCount: number;
   sourceObservationIntegrationJobWorkflowMaxActiveClaims: number;
   sourceObservationIntegrationJobMaxActiveClaimsPerJob: number;
-  inventoryImportBatchJobLaneCount: number;
   inventoryImportBatchJobMaxConcurrentRunners: number;
   inventoryImportBatchJobWorkflowMaxActiveClaims: number;
   inventoryImportBatchJobMaxActiveClaimsPerJob: number;
-  pricingRecommendationJobLaneCount: number;
   pricingRecommendationJobWorkflowMaxActiveClaims: number;
   pricingRecommendationJobMaxActiveClaimsPerJob: number;
-  pricingRepricingEvaluationJobLaneCount: number;
-  pricingRepricingDryRunJobLaneCount: number;
-  pricingBulkRepriceJobLaneCount: number;
   pricingBulkRepriceJobWorkflowMaxActiveClaims: number;
   pricingBulkRepriceJobMaxActiveClaimsPerJob: number;
-  settlementPayoutReconciliationJobLaneCount: number;
   settlementPayoutReconciliationJobWorkflowMaxActiveClaims: number;
   settlementPayoutReconciliationJobMaxActiveClaimsPerJob: number;
   pollIntervalMs: number;
@@ -447,7 +438,6 @@ export function loadConfig(): PlatformWorkerConfig {
     jobMaxConcurrentRunners: getPositiveNumberEnv("WORKER_JOB_MAX_CONCURRENT_RUNNERS", 1),
     dispatchMaxConcurrentRunners: getPositiveNumberEnv("WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS", 1),
     scheduledMaxConcurrentRunners: getPositiveNumberEnv("WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS", 1),
-    channelsOutboundOperationLaneCount: getPositiveNumberEnv("CHANNELS_OUTBOUND_OPERATION_LANE_COUNT", 1),
     sourceObservationBulkJobLaneCount: getPositiveNumberEnv("SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT", 1),
     sourceObservationBulkJobWorkflowMaxActiveClaims: getPositiveNumberEnv(
       "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
@@ -457,7 +447,6 @@ export function loadConfig(): PlatformWorkerConfig {
       "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
       1,
     ),
-    catalogAuthoringBulkJobLaneCount: getPositiveNumberEnv("CATALOG_AUTHORING_BULK_JOB_LANE_COUNT", 1),
     catalogAuthoringBulkJobWorkflowMaxActiveClaims: getPositiveNumberEnv(
       "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
       1,
@@ -466,7 +455,6 @@ export function loadConfig(): PlatformWorkerConfig {
       "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
       1,
     ),
-    sourceObservationIntegrationJobLaneCount: getPositiveNumberEnv("SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT", 1),
     sourceObservationIntegrationJobWorkflowMaxActiveClaims: getPositiveNumberEnv(
       "SOURCE_OBSERVATION_INTEGRATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
       1,
@@ -475,7 +463,6 @@ export function loadConfig(): PlatformWorkerConfig {
       "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
       1,
     ),
-    inventoryImportBatchJobLaneCount: getPositiveNumberEnv("INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT", 1),
     inventoryImportBatchJobMaxConcurrentRunners: getPositiveNumberEnv(
       "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS",
       1,
@@ -488,7 +475,6 @@ export function loadConfig(): PlatformWorkerConfig {
       "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
       1,
     ),
-    pricingRecommendationJobLaneCount: getPositiveNumberEnv("PRICING_RECOMMENDATION_JOB_LANE_COUNT", 1),
     pricingRecommendationJobWorkflowMaxActiveClaims: getPositiveNumberEnv(
       "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
       1,
@@ -497,19 +483,12 @@ export function loadConfig(): PlatformWorkerConfig {
       "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
       1,
     ),
-    pricingRepricingEvaluationJobLaneCount: getPositiveNumberEnv("PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT", 1),
-    pricingRepricingDryRunJobLaneCount: getPositiveNumberEnv("PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT", 1),
-    pricingBulkRepriceJobLaneCount: getPositiveNumberEnv("PRICING_BULK_REPRICE_JOB_LANE_COUNT", 1),
     pricingBulkRepriceJobWorkflowMaxActiveClaims: getPositiveNumberEnv(
       "PRICING_BULK_REPRICE_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
       1,
     ),
     pricingBulkRepriceJobMaxActiveClaimsPerJob: getPositiveNumberEnv(
       "PRICING_BULK_REPRICE_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
-      1,
-    ),
-    settlementPayoutReconciliationJobLaneCount: getPositiveNumberEnv(
-      "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
       1,
     ),
     settlementPayoutReconciliationJobWorkflowMaxActiveClaims: getPositiveNumberEnv(

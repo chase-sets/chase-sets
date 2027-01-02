@@ -37,6 +37,7 @@ fn profile() -> Value {
                 rule("holofoil", &["holo", "holofoil"], "Standard Set Foil", 10,
                     &["holo", "holofoil", "unlimited-holofoil"]),
                 rule("shadowless", &["shadowless"], "Shadowless", 15, &[]),
+                rule("1999-2000-print", &["1999-2000"], "1999-2000 Print", 17, &[]),
                 rule("1st-edition", &["firstedition", "1st-edition"], "1st Edition", 20,
                     &["1st-edition", "firstEdition", "1st-edition-holofoil"]),
                 rule("reverse-holo", &["reverse", "reverseholo"], "Reverse Foil", 30,
@@ -145,7 +146,7 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
         "tcgdex_en_sv08_5_001"
     );
     let known = plan.known("a-1", &profile());
-    assert_eq!(known[4], "tcgdex_en_a_1_reverse_holo");
+    assert_eq!(known[5], "tcgdex_en_a_1_reverse_holo");
     let facts = json!({ "variants": { "normal": true, "wPromo": true, "holo": false } });
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
@@ -170,9 +171,23 @@ fn the_prints_of_a_card_are_told_apart() {
     let prints = [
         "Standard Set Foil* tcgplayer product:1 cardmarket product:9",
         "Shadowless tcgplayer product:2",
+        "1999-2000 Print",
         "1st Edition tcgplayer product:2:1st-edition",
     ];
     assert_eq!(read("base1", &charizard), prints);
+    // The same copyright line is no print of its own in Fossil, nor known of another language.
+    let others = [prints[0], prints[1], prints[3]];
+    assert_eq!(read("base3", &charizard), others);
+    assert_eq!(read_in("base1", "de", &charizard).len(), others.len());
+    // A stored profile version without the name goes on as before.
+    let mut older = profile();
+    let rules = &mut older["normalizedObservationMapping"]["variantRules"];
+    let rules = rules.as_array_mut().unwrap();
+    rules.retain(|rule| rule["variantKey"] != "1999-2000-print");
+    let corrected = variants::corrected(&charizard, of("base1")).unwrap();
+    let printed = variants::printed(&older, &corrected).into_iter();
+    let names: Vec<_> = printed.map(|variant| variant.name).collect();
+    assert_eq!(names, ["Standard Set Foil", "Shadowless", "1st Edition"]);
 
     // The ordinary print is only a special copy, so none has the card's own key.
     let copied = json!({
@@ -582,7 +597,8 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     for unread in [
         json!([]),
         json!({ "variants_detailed": 1 }),
-        json!({ "variants_detailed": [1] }),
+        json!({ "variants_detailed": "normal" }),
+        json!({ "variants_detailed": [{ "type": "normal" }, null] }),
     ] {
         assert_eq!(variants::corrected(&unread, of("sv1")), None);
     }
@@ -972,6 +988,60 @@ fn a_corrected_name_is_recorded_and_what_tcgdex_sent_is_kept() {
                 .contains(&format!(r#""printedProductName":"{name}""#))
         );
         assert_eq!(told["sourcePayload"]["name"], "Empoleon");
+    }
+}
+
+#[test]
+fn what_is_no_version_on_the_list_of_versions_names_none() {
+    let odd =
+        json!([42, { "type": "holo", "pricing": 1 }, true, "ab", "", ["a", 1], { "type": 5 }]);
+    let sent = json!({
+        "id": "SM12a-11", "localId": "11", "name": "Odd", "rarity": "None",
+        "variants": { "holo": true }, "variants_detailed": odd,
+    });
+    let read = |id: &str, language: &str, sent: &Value| {
+        let set = json!({ "id": id, "name": "Set", "cards": [] }).to_string();
+        let plan = Plan {
+            language: language.into(),
+            ..plan()
+        };
+        let set = Set::read(&set).unwrap();
+        plan.payloads(&profile(), &set, "https://api.tcgdex.net/1", sent)
+    };
+    let [told] = read("sv1", "en", &sent).unwrap().try_into().unwrap();
+    assert_eq!(told["variant"]["sourceKey"], "holo");
+    assert_eq!(told["card"]["variants_detailed"], odd);
+    let kept = json!([{}, { "type": "holo" }, {}, { "0": "a", "1": "b" }, {}, { "0": "a", "1": 1 }, { "type": 5 }]);
+    assert_eq!(told["sourcePayload"]["variants_detailed"], kept);
+    // This card's finish is corrected on all of them.
+    let [told] = read("SM12a", "ja", &sent).unwrap().try_into().unwrap();
+    let holo = json!({ "type": "holo" });
+    let all = json!([
+        holo, { "type": "holo", "pricing": 1 }, holo, { "0": "a", "1": "b", "type": "holo" },
+        holo, { "0": "a", "1": 1, "type": "holo" }, holo,
+    ]);
+    assert_eq!(told["card"]["variants_detailed"], all);
+    assert_eq!(told["sourcePayload"]["variants_detailed"], kept);
+
+    let with = |member: &str, value: Value| {
+        let mut sent = sent.clone();
+        sent[member] = value;
+        sent
+    };
+    for none in [json!(false), json!(0), json!("")] {
+        let [told] = read("sv1", "en", &with("image", none))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(told["imageBaseUrl"], Value::Null);
+    }
+    for unread in [
+        with("image", json!(5)),
+        with("variants_detailed", json!([null])),
+        // Its characters would come apart.
+        with("variants_detailed", json!(["\u{1f0cf}"])),
+    ] {
+        assert_eq!(read("sv1", "en", &unread), None);
     }
 }
 

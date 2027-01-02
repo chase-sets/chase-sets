@@ -760,8 +760,29 @@ export function summarizeRuntimeLog(text, tail = logWindow.tail) {
   return summarizeRuntimeLogLines(runtimeLogLines(text), tail);
 }
 
+// A worker without Node writes its job lines as text: the time, the level, the words and `name=value` fields.
+const nativeLinePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d*Z +(INFO|WARN|ERROR) (.*)$/;
+const nativeRecoveryType = `type="${recoveryRunner}" runtime="native" `;
+const nativeRunnerFailure = `type="platform-worker.runner.failed" runnerGroup="native-jobs" runner="${recoveryRunner}" `;
+
+/** The recovery job's text line as the TypeScript worker's JSON line has it, or null for any other line. */
+function nativeRecoveryEntry(line) {
+  const [, time, level, said] = nativeLinePattern.exec(line) ?? [];
+  if (!said) return null;
+  const entry = { timestamp: `${time}Z`, level: level.toLowerCase() };
+  if (said.startsWith(`Platform worker runner failed. ${nativeRunnerFailure}`))
+    return { ...entry, type: "platform-worker.runner.failed", runner: recoveryRunner };
+  if (said.startsWith("Native scheduled job item failed; ") && said.includes(` ${nativeRecoveryType}`))
+    return { ...entry, type: recoveryRunner, runtime: "native" };
+  const pass = `Native scheduled job completed. ${nativeRecoveryType}`;
+  const counts = said.startsWith(pass) ? /^due=\d+ ran=(\d+) /.exec(said.slice(pass.length)) : null;
+  return counts ? { ...entry, type: recoveryRunner, runtime: "native", ran: Number(counts[1]) } : null;
+}
+
 function summarizeRuntimeLogLines(lines, tail) {
   const recovery = { completed: 0, failed: 0, firstAt: null, lastAt: null };
+  const cycles = [];
+  let nativePasses = 0;
   let unparsed = 0;
   let errors = 0;
   let revocationErrors = 0;
@@ -770,7 +791,8 @@ function summarizeRuntimeLogLines(lines, tail) {
     try {
       entry = JSON.parse(line);
     } catch {
-      // Counted below; raw lines are never retained.
+      // What this is not either is counted below; raw lines are never retained.
+      entry = nativeRecoveryEntry(line);
     }
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       unparsed += 1;
@@ -780,17 +802,22 @@ function summarizeRuntimeLogLines(lines, tail) {
       errors += 1;
       if (line.includes("revocation")) revocationErrors += 1;
     }
-    const outcome =
-      entry.type === "worker.runner.completed" && entry.runnerName === recoveryRunner
-        ? "completed"
-        : entry.type === "platform-worker.runner.failed" && entry.runner === recoveryRunner
-          ? "failed"
-          : null;
-    if (!outcome) continue;
+    if (entry.type === recoveryRunner && entry.runtime === "native" && Number.isInteger(entry.ran)) {
+      nativePasses += 1;
+      if (entry.ran > 0) cycles.push({ outcome: "completed", at: entry.timestamp });
+    } else if (entry.type === "worker.runner.completed" && entry.runnerName === recoveryRunner)
+      cycles.push({ outcome: "completed", at: entry.timestamp, isRunners: true });
+    else if (entry.type === "platform-worker.runner.failed" && entry.runner === recoveryRunner)
+      cycles.push({ outcome: "failed", at: entry.timestamp });
+  }
+  for (const { outcome, at, isRunners } of cycles) {
+    // One container runs the job in one way. Where the native host runs it, the worker's loop may report the
+    // same pass once more.
+    if (isRunners && nativePasses > 0) continue;
     recovery[outcome] += 1;
-    if (instantPattern.test(entry.timestamp ?? "")) {
-      if (!recovery.firstAt || entry.timestamp < recovery.firstAt) recovery.firstAt = entry.timestamp;
-      if (!recovery.lastAt || entry.timestamp > recovery.lastAt) recovery.lastAt = entry.timestamp;
+    if (instantPattern.test(at ?? "")) {
+      if (!recovery.firstAt || at < recovery.firstAt) recovery.firstAt = at;
+      if (!recovery.lastAt || at > recovery.lastAt) recovery.lastAt = at;
     }
   }
   return { lines: lines.length, truncated: lines.length >= tail, unparsed, errors, revocationErrors, recovery };
@@ -807,7 +834,8 @@ function containsLogTail(lines, tail) {
 
 function runtimeLogs(namespace, run) {
   const pods = JSON.parse(run("kubectl", podListArgs(namespace)));
-  // The native API writes plain text, so its lines count as unparsed and its errors are not told apart.
+  // The native hosts write plain text. Of it only the recovery job's lines are read; the rest counts as unparsed,
+  // and its errors are not told apart.
   const members = (pods.items ?? []).flatMap((pod) => {
     const container = answeringContainer(pod);
     return container ? [{ pod: String(pod.metadata?.name ?? ""), role: container.name }] : [];

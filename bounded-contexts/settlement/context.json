@@ -79,7 +79,7 @@
       "id": "settlement.payout-reconciliation-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "settlementPayoutReconciliationJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createSettlementJobRunners",
       "group": "jobs",

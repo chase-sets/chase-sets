@@ -132,12 +132,10 @@ function scrydexAccount(environment: Readonly<Record<string, string | undefined>
 
 /**
  * Whether the host can do the providers' imports as this worker does. It asks Scrydex in staging alone (`may_ask_scrydex`),
- * so a worker elsewhere that has an account there keeps the lane. It also takes the place of one lane alone: each sees to
- * the batches that ask for imports before its own jobs, and only one runtime may.
+ * so a worker elsewhere that has an account there keeps the lane.
  */
 export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
-  const hasOneLane = positiveCount(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT) === 1;
-  return hasOneLane && (!scrydexAccount(environment) || importsFor(environment) === "staging");
+  return !scrydexAccount(environment) || importsFor(environment) === "staging";
 }
 
 /**

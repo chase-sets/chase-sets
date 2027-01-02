@@ -30,6 +30,11 @@ longer lists the pod, and the component starts its own drain after
 `upstreamDrainDelaySeconds`. `kubectl exec` into such a pod needs `-c <component>`.
 Setting `nativeHost.enabled` to false gives the port back to the component.
 
+`nativeHost.alone` leaves the component's own container out. The host then refuses what it would relay. It is off
+everywhere, and the chart refuses it outside a preview. `platform-kubernetes-deployment.mjs deploy --native-api-alone true`
+sets it for the API, for a run of `Platform Ephemeral Verification`
+([runbook](../../../docs/runbooks/ephemeral-release-verification.md#the-api-without-node)).
+
 `nativeHost.env` holds the host's own settings. `nativeHost.componentEnv` names settings of the
 component that the host gets too, so a value or a secret keeps one source; a name the component does
 not set stops the render. With `componentEnv` the host also gets `HOSTS` (the component's Service name

@@ -270,7 +270,10 @@ const ACE_SPEC: &str = "ACE SPEC Rare";
 /// TCGdex's mark for the 1st Edition.
 const FIRST_EDITION: &str = "firstEdition";
 /// `detailedOnlySubtypes`: prints TCGdex names only in the detailed list, by the words it uses there.
-const SUBTYPES: [&str; 2] = ["shadowless", "shadowless-red-cheek"];
+const SUBTYPES: [&str; 3] = ["shadowless", "shadowless-red-cheek", LAST_PRINT];
+/// `baseSetLastPrint`: the cards of Base Set with 1999-2000 in the copyright line. TCGdex has the same word for
+/// cards of Fossil, which are no print of their own.
+const LAST_PRINT: &str = "1999-2000";
 /// `detailedOnlyReverseFoils`, the same of reverse foils.
 const PATTERNS: [&str; 7] = [
     "pokeball",
@@ -336,7 +339,7 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
     let details = card.get("variants_detailed").filter(|of| !of.is_null());
     let is_read = details.is_none_or(|of| {
         let details = of.as_array();
-        details.is_some_and(|of| of.iter().all(Value::is_object))
+        details.is_some_and(|of| !of.contains(&Value::Null))
     });
     let mut card = card.clone();
     if !is_read || !card.is_object() {
@@ -349,6 +352,10 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
             .filter(|(of, at, ..)| (*of, *at) == (set, number.as_str()))
         {
             card[*fact] = (*value).into();
+        }
+        if set == "base1" {
+            let last = details_of(&mut card).filter(|of| of["subtype"] == "1999-2000-copyright");
+            last.for_each(|detail| detail["subtype"] = LAST_PRINT.into());
         }
     }
     if place.language.to_lowercase() == "ja" {
@@ -388,7 +395,11 @@ fn correct_japanese(card: &mut Value, set: &str) {
     card["rarity"] = (*rarity).into();
     let is_holo = *finish == "holo";
     mark(card, &[("normal", !is_holo), ("holo", is_holo)]);
-    rename(card, |_| true, finish);
+    for detail in details_of(card) {
+        let mut members = super::spread(detail).unwrap_or_default();
+        members.insert("type".into(), (*finish).into());
+        *detail = members.into();
+    }
 }
 
 /// `withMirror`: a card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't
@@ -914,7 +925,10 @@ impl<'a> Rules<'a> {
                 Rank::Special
             };
             (FIRST_EDITION, rank)
-        } else if is_plain && SUBTYPES.contains(&subtype) {
+        } else if is_plain
+            && SUBTYPES.contains(&subtype)
+            && (subtype != LAST_PRINT || self.of_source(subtype).is_some())
+        {
             (subtype, Rank::Ordinary)
         } else if is_plain
             && subtype.is_empty()
