@@ -246,7 +246,7 @@ export async function closed(bench: Bench) {
   stripe.answers([], makes());
 
   const urls = [databases.urls.typescript, stripe.urls.typescript] as const;
-  const api = await startTypeScriptApi(urls[0], false, false, undefined, false, true, undefined, undefined, urls[1]);
+  const api = await startTypeScriptApi(urls[0], false, false, undefined, true, undefined, undefined, urls[1]);
   try {
     await under(bench, { CHASE_SETS_CHECKOUT_CLOSED: "true" }, async () => {
       const { port } = bench.native();

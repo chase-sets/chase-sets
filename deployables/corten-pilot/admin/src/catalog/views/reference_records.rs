@@ -42,7 +42,7 @@ pub fn ref_record_transitions(t: Cat, status: &str) -> Vec<Transition> {
 }
 
 /// What a reference record's form picks from: the active types and the records (500 of each,
-/// as admin-web's loaders read them).
+/// and 500 records of the record's own type).
 #[derive(Clone, Default)]
 pub struct RefChoices {
     pub types: Vec<ReferenceType>,

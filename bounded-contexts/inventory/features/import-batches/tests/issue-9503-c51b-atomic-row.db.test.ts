@@ -1809,7 +1809,9 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     expect((await inventory.importBatches.getBatch(job.payload.batchId!, accountId))!.rows).toMatchObject([
       {
         status: "rejected",
-        validation_errors: ["We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00."],
+        validation_errors: [
+          "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00.",
+        ],
       },
       { status: "accepted", quantity_delta: -1, source_price_amount: null },
       { status: "rejected", validation_errors: ["totalQuantity is too large."] },
