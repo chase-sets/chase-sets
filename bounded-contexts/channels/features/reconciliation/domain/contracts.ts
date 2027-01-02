@@ -337,7 +337,7 @@ type SaleKey = Parameters<RecordExternalChannelSale>[0]["saleKey"];
 export type ChannelSaleHolds = Readonly<{
   hold: (
     command: Readonly<{ accountId: string; saleKey: SaleKey; itemId: string; quantity: number }>,
-  ) => Promise<Readonly<{ status: "active" | "nothing-free" | "recorded" | "ended" }>>;
+  ) => Promise<Readonly<{ status: "active" | "nothing-free" | "recorded" | "ended"; heldQuantity: number }>>;
   release: (
     command: Readonly<{
       accountId: string;

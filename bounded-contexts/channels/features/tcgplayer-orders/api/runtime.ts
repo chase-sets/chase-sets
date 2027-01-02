@@ -456,13 +456,22 @@ async function interpretOrder(
         saleKey: tcgplayerSaleKey(accountId, connectionId, order.orderNumber, line),
       });
   const scope = { accountId, connectionId, orderNumber: order.orderNumber };
-  const cards = await readLineCards(deps.db, scope);
+  let cards = await readLineCards(deps.db, scope);
   const begun = new Set(cancellation.started.map((line) => JSON.stringify([line.productId, line.skuId])));
   const giveBack = (
     line: Pick<TcgplayerSaleLine, "productId" | "skuId">,
     because: "another-item-sold" | "order-cancelled",
     outcome: Readonly<{ recordedOn?: string; gone?: boolean }> = {},
   ) => releaseLineCards(deps, fenced, scope, line, cards, because, outcome);
+  const releasing = cards.filter((card) => card.state === "releasing");
+  if (releasing.length) {
+    for (const identity of new Set(releasing.map((card) => card.lineIdentity))) {
+      const [productId, skuId] = JSON.parse(identity) as [string, string];
+      const because = cancellation.cancelled ? "order-cancelled" : "another-item-sold";
+      await releaseLineCards(deps, fenced, scope, { productId, skuId }, releasing, because);
+    }
+    cards = await readLineCards(deps.db, scope);
+  }
   if (cards.length) {
     const shown = new Set(order.lines.map((line) => JSON.stringify([line.productId, line.skuId])));
     // Nobody will say which card a line was once the order is cancelled, settled by hand or without that line.

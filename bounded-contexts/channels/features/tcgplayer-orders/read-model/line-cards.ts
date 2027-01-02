@@ -20,13 +20,14 @@ export const photoListingsTable = `CREATE TABLE IF NOT EXISTS channel_tcgplayer_
 /**
  * The cards one order line could be. `waiting`: its stock still has to be held. `held`: it is. `chosen`: the line is
  * this card, said by the seller (`by_seller`) or the only one possible. `released`: it was another card, or none of them.
+ * `releasing`: the same, but Inventory may still hold it; the order's next read, whichever it is, finishes that first.
  * `quantity` is what the line asked for when the card was written down, `held_quantity` how much of that Inventory holds,
  * and `line_quantity` what the line asks for now.
  */
 export const orderLineCardsTable = `CREATE TABLE IF NOT EXISTS channel_order_line_cards (
     connection_id text NOT NULL, order_reference text NOT NULL, line_identity text NOT NULL,
     inventory_item_id text NOT NULL, listing_id text NOT NULL,
-    photo boolean NOT NULL, state text NOT NULL CHECK (state IN ('waiting','held','chosen','released')),
+    photo boolean NOT NULL, state text NOT NULL CHECK (state IN ('waiting','held','chosen','releasing','released')),
     quantity integer NOT NULL, line_quantity integer NOT NULL, held_quantity integer NOT NULL DEFAULT 0,
     by_seller boolean NOT NULL DEFAULT false,
     PRIMARY KEY (connection_id,order_reference,line_identity,inventory_item_id)
@@ -39,7 +40,7 @@ export type LineCard = Readonly<{
   inventoryItemId: string;
   listingId: string;
   photo: boolean;
-  state: "waiting" | "held" | "chosen" | "released";
+  state: "waiting" | "held" | "chosen" | "releasing" | "released";
   quantity: number;
   heldQuantity: number;
   bySeller: boolean;
@@ -198,10 +199,10 @@ export async function markCardHeld(
 }
 
 /**
- * The cards' holds ended. The card the line is stays chosen, unless the line itself went away: what the seller chose
+ * The cards' holds are to end, which is written down before Inventory is asked. The card the line is stays chosen, unless the line itself went away: what the seller chose
  * then is not held any more, so a line that comes back is a new question.
  */
-export async function markCardsReleased(
+export async function markCardsReleasing(
   db: PgQueryable,
   order: Order,
   lineIdentity: string,
@@ -209,9 +210,16 @@ export async function markCardsReleased(
   lineGone: boolean,
 ): Promise<void> {
   await db.query(
-    `UPDATE channel_order_line_cards SET state='released' WHERE connection_id=$1 AND order_reference=$2
+    `UPDATE channel_order_line_cards SET state='releasing' WHERE connection_id=$1 AND order_reference=$2
        AND line_identity=$3 AND inventory_item_id=ANY($4::text[]) AND (state<>'chosen' OR (by_seller AND $5))`,
     [order.connectionId, order.orderNumber, lineIdentity, inventoryItemIds, lineGone],
+  );
+}
+export async function markCardsReleased(db: PgQueryable, order: Order, lineIdentity: string): Promise<void> {
+  await db.query(
+    `UPDATE channel_order_line_cards SET state='released' WHERE connection_id=$1 AND order_reference=$2
+       AND line_identity=$3 AND state='releasing'`,
+    [order.connectionId, order.orderNumber, lineIdentity],
   );
 }
 

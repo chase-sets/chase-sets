@@ -2466,6 +2466,11 @@ describeDb("TCGplayer connector sale interpretation", () => {
       return { at, end, sold };
     }
 
+    const choosable = async () =>
+      (await ordersToCheck())?.orders.flatMap(
+        (sold) => sold.cards?.flatMap(({ choices }) => choices.filter((choice) => choice.canChoose)) ?? [],
+      );
+
     it("holds every card it could be, records nothing and asks once", async () => {
       await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
       const { at } = await soldOne();
@@ -2556,6 +2561,38 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await historyObservations()).toMatchObject([{ state: "completed" }]);
     });
 
+    it.each([false, true])(
+      "trusts no card again when a release stopped halfway and the line came back (answered: %s)",
+      async (answered) => {
+        await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+        const at = historyClock(5 * 3_600_000);
+        await enableAutomaticSales(at(0));
+        const sold = soldOrder("SOLD", at(5), { lines: [{ ...one[0]!, quantity: 2 }] });
+        const { end } = await readHistory(at, 10, [sold]);
+        await pass();
+        if (answered) await chooseCard("SOLD", "item-1");
+        await readHistory(at, end + 3601, [{ ...sold, lines: [] }]);
+        const stopped = new Error("synthetic stop");
+        await expect(
+          pass({
+            ...holds(),
+            release: async (command) => {
+              await holds().release(command);
+              throw stopped;
+            },
+          }),
+        ).rejects.toThrow(stopped);
+        await readHistory(at, end + 9000, [sold]);
+        for (let time = 0; time < 2; time++) {
+          await pass();
+          expect(await sales()).toEqual([]);
+          expect(await heldStock()).toEqual({});
+          expect(await choosable()).toEqual([]);
+          expect(await openOrderAttention()).toMatchObject([{ reason: "tcgplayer-order-card-unclear" }]);
+        }
+      },
+    );
+
     it("frees them all when TCGplayer cancels or the seller settles the stock by hand", async () => {
       await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
       const { at, end, sold } = await soldOne();
@@ -2580,11 +2617,6 @@ describeDb("TCGplayer connector sale interpretation", () => {
         expect(await openOrderAttention()).toEqual([]);
       }
     });
-
-    const choosable = async () =>
-      (await ordersToCheck())?.orders.flatMap(
-        (sold) => sold.cards?.flatMap(({ choices }) => choices.filter((choice) => choice.canChoose)) ?? [],
-      );
 
     it("never records two copies on the one card that has its own photo", async () => {
       await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));

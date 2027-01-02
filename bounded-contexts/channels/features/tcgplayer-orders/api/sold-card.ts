@@ -7,6 +7,7 @@ import {
   keepLineCards,
   markCardHeld,
   markCardsReleased,
+  markCardsReleasing,
   readLineCards,
   type LineCard,
 } from "../read-model/line-cards";
@@ -78,7 +79,7 @@ export async function releaseLineCards(
   line: Pick<TcgplayerSaleLine, "productId" | "skuId">,
   cards: readonly LineCard[],
   because: "another-item-sold" | "order-cancelled",
-  outcome: Readonly<{ recordedOn?: string; gone?: boolean }>,
+  outcome: Readonly<{ recordedOn?: string; gone?: boolean }> = {},
 ): Promise<void> {
   const identity = JSON.stringify([line.productId, line.skuId]);
   const itemIds = cards.flatMap((card) =>
@@ -87,6 +88,8 @@ export async function releaseLineCards(
       : [],
   );
   if (!itemIds.length) return;
+  // Written down first: a read that stops after Inventory let go must not leave cards that look held or chosen.
+  await fenced((db) => markCardsReleasing(db, order, identity, itemIds, outcome.gone ?? false));
   await fenced(async (db) => {
     await deps.channelSaleHolds.release({
       accountId: order.accountId,
@@ -98,6 +101,6 @@ export async function releaseLineCards(
       itemIds,
       because,
     });
-    await markCardsReleased(db, order, identity, itemIds, outcome.gone ?? false);
+    await markCardsReleased(db, order, identity);
   });
 }
