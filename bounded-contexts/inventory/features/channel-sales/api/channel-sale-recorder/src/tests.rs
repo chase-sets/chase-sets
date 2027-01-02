@@ -558,6 +558,7 @@ fn the_statements_are_the_incumbents() {
     let named = format!("ARRAY['{}']", reasons.join("','"));
     let count = count
         .replace(", counted AS (", "")
+        .replace("card.step<=$3", "card.step<=$4")
         .replace(&named, "$3::text[]");
     assert!(plain(STOCK_COUNT).contains(&count), "{count}");
 }
@@ -603,7 +604,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "stock-count.ts",
             STOCK_COUNT,
-            "d02e05bca8411dd8b90aa3bab0ddb6a403c39515f1d3f1429868823e8e436d83",
+            "6be60ae0fccd384a1af942a0d4c9edadc6fe6a17dced1671dcbfe7a09094adb7",
         ),
         (
             "reduceItem",

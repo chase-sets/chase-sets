@@ -1,5 +1,6 @@
 use crate::{Cancellation, Command, Decision, RECORDED};
 use chase_sets_inventory_order_reservation_runner::postgres::{Followed, followed};
+use chase_sets_inventory_order_reservation_runner::stock::MOST_CORRECTED;
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -41,20 +42,30 @@ const JOURNAL: &str = "INSERT INTO inventory_item_adjustment_idempotency
 const RECOVER: &str = "UPDATE inventory_item_adjustment_idempotency
      SET status = 'completed', result_item_id = $3, result_version = 1, result_collision = $4::text::jsonb, completed_at = now()
      WHERE idempotency_key = $1 AND status = 'in_progress' AND command_fingerprint = $2";
-/// `readInventoryStockCount`, to the millisecond JavaScript keeps.
-pub(crate) const COUNT: &str = "WITH imported AS (
-       SELECT batch.created_at,line.quantity_mode FROM inventory_import_batch_rows line
-       JOIN inventory_import_batches batch ON batch.batch_id=line.batch_id
-       WHERE line.committed_inventory_item_id=$2 AND batch.account_id=$1
+/// `readInventoryStockCount`, to the millisecond JavaScript keeps. The card is followed from its
+/// item's events as a sale follows it, and counts by hand are read from them too.
+pub(crate) const COUNT: &str = "WITH RECURSIVE card AS (
+       SELECT $2::text AS item_id,1 AS step
+       UNION ALL
+       SELECT latest.payload->>'correctedToItemId',card.step+1 FROM card
+       CROSS JOIN LATERAL (SELECT event.payload FROM event_store_events event
+         WHERE event.stream_id='inventory.item-'||card.item_id AND event.event_type='inventory.item.adjusted'
+         ORDER BY event.stream_version DESC LIMIT 1) latest
+       WHERE latest.payload ? 'correctedToItemId' AND card.step<=$3
+     ), imported AS (
+       SELECT line.committed_inventory_item_id AS item_id,batch.created_at,line.quantity_mode
+       FROM inventory_import_batch_rows line JOIN inventory_import_batches batch ON batch.batch_id=line.batch_id
+       WHERE line.committed_inventory_item_id IN (SELECT item_id FROM card) AND batch.account_id=$1
      ), counted AS (
      SELECT GREATEST(
-         LEAST(item.created_at,(SELECT min(created_at) FROM imported)),
+         LEAST(item.created_at,(SELECT min(created_at) FROM imported WHERE imported.item_id=item.item_id)),
          (SELECT max(created_at) FROM imported WHERE quantity_mode='replace')
        ) AS counted_at,
-       (SELECT max(entry.occurred_at) FROM inventory_item_ledger entry
-        WHERE entry.item_id=item.item_id AND entry.kind='adjusted'
-          AND COALESCE(entry.reason_code,'correction')='correction'
-          AND entry.reason<>ALL(ARRAY['Import quantity adjustment','Import exact quantity'])) AS corrected_at
+       (SELECT max(event.occurred_at) FROM event_store_events event
+        WHERE event.stream_id IN (SELECT 'inventory.item-'||item_id FROM card)
+          AND event.event_type='inventory.item.adjusted' AND NOT event.payload ? 'correctedToItemId'
+          AND COALESCE(event.payload->>'reasonCode','correction')='correction'
+          AND event.payload->>'reason'<>ALL(ARRAY['Import quantity adjustment','Import exact quantity'])) AS corrected_at
      FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2)
      SELECT floor(extract(epoch FROM counted_at)*1000)::bigint, floor(extract(epoch FROM corrected_at)*1000)::bigint FROM counted";
 
@@ -375,7 +386,8 @@ pub async fn stock_count(
     account: &str,
     item: &str,
 ) -> Result<Option<Count>, Error> {
-    let found = rows(handler, COUNT, &[&account, &item]).await?;
+    let most = i32::try_from(MOST_CORRECTED).unwrap_or(i32::MAX);
+    let found = rows(handler, COUNT, &[&account, &item, &most]).await?;
     found
         .first()
         .map(|row| {

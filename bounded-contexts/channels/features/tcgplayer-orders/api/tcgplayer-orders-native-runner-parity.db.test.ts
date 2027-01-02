@@ -179,7 +179,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,UPDATE,DELETE ON channel_seller_market_evidence_pending_withdrawals TO tcgplayer_orders_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO tcgplayer_orders_target_writer`);
   await native.stock
-    .query(`GRANT SELECT ON inventory_items,inventory_item_ledger,inventory_import_batches,inventory_import_batch_rows TO tcgplayer_orders_inventory_writer;
+    .query(`GRANT SELECT ON inventory_items,inventory_import_batches,inventory_import_batch_rows TO tcgplayer_orders_inventory_writer;
         GRANT SELECT,INSERT,UPDATE ON inventory_item_adjustment_idempotency,event_owner_stream_inbound_evidence,event_owner_stream_invalidations,
           event_store_streams TO tcgplayer_orders_inventory_writer;
         GRANT SELECT,UPDATE ON event_owner_stream_reservations TO tcgplayer_orders_inventory_writer;
@@ -1171,19 +1171,18 @@ it.skipIf(!config)(
         await item("item-h2", { counted: null });
         for (const id of ["item-h3", "item-h4", "item-h5"]) await item(id);
         for (const n of [1, 2, 3, 4, 5]) await linked("h", "10" + n, "item-h" + n);
-        const noted = (itemId: string, reason: string, reasonCode: string | null) =>
-          inStock(
-            `INSERT INTO inventory_item_ledger (ledger_entry_id,item_id,account_id,occurred_at,kind,quantity_delta,reason,
-                reason_code,actor,event_type,stream_id,stream_version,recorded_at)
-              VALUES ('entry '||$1,$1,'account-1',$2,'adjusted',-1,$3,$4,'usr_seller','inventory.item.adjusted','inventory.item-'||$1,1,$2)`,
-            [itemId, ago(1), reason, reasonCode],
+        /** A change of an item's quantity an hour ago. */
+        const adjusted = async (itemId: string, quantityDelta: number, reason: string, more: JsonObject = {}) => {
+          const stream = "inventory.item-" + itemId;
+          await stored(stream, "inventory.item.adjusted", { itemId, quantityDelta, reason, ...more });
+          await inStock(
+            `UPDATE event_store_events SET occurred_at=$2,recorded_at=$2 WHERE stream_id=$1
+                AND stream_version=(SELECT max(stream_version) FROM event_store_events WHERE stream_id=$1)`,
+            [stream, ago(1)],
           );
-        await noted("item-h3", "Recounted", null);
-        await noted("item-h5", "Import quantity adjustment", "correction");
-        for (const [itemId, mode] of [
-          ["item-h4", "replace"],
-          ["item-h5", "add"],
-        ]) {
+        };
+        /** A file of an hour ago that named the item. */
+        const filed = async (itemId: string, mode: "add" | "replace") => {
           await inStock(
             `INSERT INTO inventory_import_batches (batch_id,account_id,status,quantity_mode,created_at,updated_at)
               VALUES ('batch '||$1,'account-1','committed',$2,$3,$3)`,
@@ -1195,7 +1194,11 @@ it.skipIf(!config)(
               VALUES ('batch '||$1,'batch '||$1,1,'committed',$2,$1,$3,$3,$3)`,
             [itemId, mode, ago(0.5)],
           );
-        }
+        };
+        await adjusted("item-h3", -1, "Recounted");
+        await adjusted("item-h5", -1, "Import quantity adjustment", { reasonCode: "correction" });
+        await filed("item-h4", "replace");
+        await filed("item-h5", "add");
         await admit(
           "h",
           order("h-counted", [line("101")], { soldAt: ago(3) }),
@@ -1757,13 +1760,9 @@ it.skipIf(!config)(
         await chained("102", "item-x3", "item-x4", "item-x5");
         await chained("103", "item-x6", "item-x7");
         await held("x", "item-x7", 1);
-        // Another card came in as the first item since.
+        // A file brought another card in as the first item since.
         await chained("104", "item-x8", "item-x9");
-        await stored("inventory.item-item-x8", "inventory.item.adjusted", {
-          itemId: "item-x8",
-          quantityDelta: 1,
-          reason: "Counted",
-        });
+        await adjusted("item-x8", 1, "Import quantity adjustment");
         // What stopped after Inventory's sale finds the same one again.
         await admit("x", order("x-once"), order("x-twice", [line("102")]));
         await halted(["channels", "channel_order_lines", "NEW.connection_id='x'"], () => again("x-stopped"));
@@ -1804,24 +1803,59 @@ it.skipIf(!config)(
         );
         await again("x-raced-sold");
         await parity();
-        // Inventory's own view has the correction as one of the item's quantity. An order sold before it waits for the
-        // seller, and one sold after it does not.
-        await chained("108", "item-x12", "item-x13");
-        await chained("109", "item-x14", "item-x15");
-        for (const id of ["item-x12", "item-x14"]) await noted(id, "Card details corrected", "correction");
-        await admit("x", order("x-before", [line("108")]), order("x-after", [line("109")], { soldAt: ago(0.5) }));
-        await again("x-asked");
-        const ofAsked = async () =>
+        // Changing a card's details counts nothing, and neither does changing its cost. What was counted by hand or by
+        // a file with the exact quantity counts on every item the card was, and not on one it came back from.
+        await chained("108", "item-x12", "item-x13", "item-x14");
+        await stored("inventory.receipt-cost-item-x14", "inventory.receipt.cost-corrected", {
+          itemId: "item-x14",
+          receiptId: "receipt-x14",
+          correctsEntryId: "receipt-x14",
+          reason: "Typo",
+        });
+        await chained("109", "item-x15", "item-x16", "item-x17");
+        await adjusted("item-x17", 1, "Recounted", { reasonCode: "correction" });
+        await chained("110", "item-x18", "item-x19");
+        await adjusted("item-x19", 1, "Import quantity adjustment", { reasonCode: "correction" });
+        await filed("item-x19", "add");
+        await chained("111", "item-x20", "item-x21");
+        await adjusted("item-x21", 1, "Import exact quantity", { reasonCode: "correction" });
+        await filed("item-x21", "replace");
+        await item("item-x22", { total: 2 });
+        await item("item-x23", { total: 1 });
+        await adjusted("item-x22", -1, "Recounted");
+        await corrected("item-x22", "item-x23");
+        await linked("x", "112", "item-x22");
+        await chained("113", "item-x24", "item-x25");
+        await adjusted("item-x25", 1, "Recounted");
+        await adjusted("item-x24", 1, "Import quantity adjustment");
+        await chained("114", "item-x26", "item-x27");
+        await adjusted("item-x26", 1, "Recounted");
+        await moved();
+        await admit(
+          "x",
+          order("x-before", [line("108")]),
+          order("x-unsure", [line("109")]),
+          order("x-since", [line("109")], { soldAt: ago(0.5) }),
+          order("x-added", [line("110")]),
+          order("x-replaced", [line("111")], { soldAt: ago(4) }),
+          order("x-earlier", [line("112")]),
+          order("x-again", [line("113")]),
+          order("x-again-counted", [line("114")]),
+        );
+        await again("x-counts");
+        const ofCounts = async () =>
           [await said("x"), await issues("x")].map((told) =>
             told
               .split("; ")
-              .filter((read) => /^x-(before|after)/u.test(read))
+              .filter((read) => /^x-(?:before|unsure|since|added|replaced|earlier|again)/u.test(read))
               .join("; "),
           );
-        note("x-asked-reads", ...(await ofAsked()));
-        await answer("x", "x-before", "record");
+        note("x-counts-reads", ...(await ofCounts()));
+        await answer("x", "x-unsure", "record");
+        await answer("x", "x-earlier", "record");
+        await answer("x", "x-again-counted", "handled");
         await again("x-answered");
-        note("x-answered-reads", ...(await ofAsked()));
+        note("x-answered-reads", ...(await ofCounts()));
         // Twenty corrections are followed and no more.
         const longest = Array.from({ length: 22 }, (_, n) => "item-y" + n);
         await chained("106", ...longest.slice(1));
@@ -2070,7 +2104,7 @@ const RECEIPTS: readonly string[] = [
   "g-reads=g-asked completed: 101 sale; g-late completed: 302 sale backdated-sale; g-left completed: order sale tcgplayer-order-in-snapshot-interval; g-unmapped completed | g-asked tcgplayer-order-in-snapshot-interval resolved record; g-late backdated-sale open; g-late tcgplayer-order-unmapped resolved; g-left tcgplayer-order-in-snapshot-interval resolved handled; g-unmapped tcgplayer-order-unmapped resolved handled",
   "g-reread=ran 1 1 3 | processed 3 | item-g given back",
   "g-later=g-asked completed: 101 sale; g-asked completed: order sale tcgplayer-order-cancelled, 101 sale; g-late completed: 302 sale backdated-sale; g-late completed: 302 sale backdated-sale; g-left completed: order sale tcgplayer-order-in-snapshot-interval; g-left completed: order sale tcgplayer-order-cancelled; g-unmapped completed | g-asked tcgplayer-order-cancelled open; g-asked tcgplayer-order-in-snapshot-interval resolved record; g-late backdated-sale resolved handled; g-late tcgplayer-order-unmapped resolved; g-left tcgplayer-order-cancelled open; g-left tcgplayer-order-in-snapshot-interval resolved handled; g-unmapped tcgplayer-order-unmapped resolved handled",
-  "h-first=ran 1 1 7 | processed 7 | item-h5 -1, h-added sold 1 of 1 105, item-h5 -2, h-part sold 2 of 2 105",
+  "h-first=ran 1 1 7 | processed 7 | item-h3 -1, item-h5 -1, item-h5 -1, h-added sold 1 of 1 105, item-h5 -2, h-part sold 2 of 2 105",
   "h-reads=h-added completed: 105 sale; h-corrected completed: order sale tcgplayer-order-in-snapshot-interval; h-counted completed; h-part completed: 105 sale; h-replaced completed; h-unseen gap: 102 gap; h-unsure completed: order sale tcgplayer-order-in-snapshot-interval | h-corrected tcgplayer-order-in-snapshot-interval open; h-unsure tcgplayer-order-in-snapshot-interval open",
   "h-later=ran 1 1 2 | processed 2 | item-h1 -1, h-unsure sold 1 of 1 101, item-h2 -1, h-unseen sold 1 of 1 102",
   "h-settled=h-added completed: 105 sale; h-corrected completed: order sale tcgplayer-order-in-snapshot-interval; h-counted completed; h-part completed: 105 sale; h-replaced completed; h-unseen completed: 102 sale; h-unsure completed: 101 sale | h-corrected tcgplayer-order-in-snapshot-interval resolved handled; h-unsure tcgplayer-order-in-snapshot-interval resolved record",
@@ -2163,10 +2197,10 @@ const RECEIPTS: readonly string[] = [
   "x-cancelled=ran 1 1 3 | processed 3 | item-x2 given back, item-x5 given back",
   "x-raced=ran 1 0 0, x-raced=record-unavailable | failed: Expected stream version does not match current version. | item-x10 -1",
   "x-raced-sold=ran 1 1 1 | processed 1 | item-x11 -1, x-raced sold 1 of 1 105",
-  "x-asked=ran 1 1 2 | processed 2 | item-x12 -1, item-x14 -1, item-x15 -1, x-after sold 1 of 1 109",
-  "x-asked-reads=x-after completed: 109 sale; x-before completed: order sale tcgplayer-order-in-snapshot-interval | x-before tcgplayer-order-in-snapshot-interval open",
-  "x-answered=ran 1 1 1 | processed 1 | item-x13 -1, x-before sold 1 of 1 108",
-  "x-answered-reads=x-after completed: 109 sale; x-before completed: 108 sale | x-before tcgplayer-order-in-snapshot-interval resolved record",
+  "x-counts=ran 1 1 8 | processed 8 | item-x14 -1, x-before sold 1 of 1 108, item-x17 -1, x-since sold 1 of 1 109, item-x19 -1, x-added sold 1 of 1 110, item-x24 -1, x-again sold 1 of 1 113",
+  "x-counts-reads=x-added completed: 110 sale; x-again completed: 113 sale; x-again-counted completed: order sale tcgplayer-order-in-snapshot-interval; x-before completed: 108 sale; x-earlier completed: order sale tcgplayer-order-in-snapshot-interval; x-replaced completed; x-since completed: 109 sale; x-unsure completed: order sale tcgplayer-order-in-snapshot-interval | x-again-counted tcgplayer-order-in-snapshot-interval open; x-earlier tcgplayer-order-in-snapshot-interval open; x-unsure tcgplayer-order-in-snapshot-interval open",
+  "x-answered=ran 1 1 2 | processed 2 | item-x17 -1, x-unsure sold 1 of 1 109, item-x23 -1, x-earlier sold 1 of 1 112",
+  "x-answered-reads=x-added completed: 110 sale; x-again completed: 113 sale; x-again-counted completed: order sale tcgplayer-order-in-snapshot-interval; x-before completed: 108 sale; x-earlier completed: 112 sale; x-replaced completed; x-since completed: 109 sale; x-unsure completed: 109 sale | x-again-counted tcgplayer-order-in-snapshot-interval resolved handled; x-earlier tcgplayer-order-in-snapshot-interval resolved record; x-unsure tcgplayer-order-in-snapshot-interval resolved record",
   "x-long=ran 1 1 1 | processed 1 | item-y1 -1, item-y2 -1, item-y3 -1, item-y4 -1, item-y5 -1, item-y6 -1, item-y7 -1, item-y8 -1, item-y9 -1, item-y10 -1, item-y11 -1, item-y12 -1, item-y13 -1, item-y14 -1, item-y15 -1, item-y16 -1, item-y17 -1, item-y18 -1, item-y19 -1, item-y20 -1, item-y21 -1, x-long sold 1 of 1 106",
   "x-longer=ran 1 0 0, x-longer=record-refused | failed: This card was corrected too often to follow. | item-y0 -1",
   "x-longer-reads=x-long completed: 106 sale; x-longer processing began 1",

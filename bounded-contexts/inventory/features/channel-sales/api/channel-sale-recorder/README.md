@@ -86,14 +86,17 @@ A sale's history that is not one sale of the account is
 ## Stock counts
 
 `postgres::stock_count` is `readInventoryStockCount`: when an item's stock was last
-counted, and last corrected by hand.
+counted, and last corrected by hand. Changing a card's details is neither. A card is
+followed to the item it is now, as a sale follows it, and a correction by hand or a file
+with the exact quantity of any of those items counts. Corrections by hand are read from
+the items' events.
 
 ## Grants
 
 The parity specs of the jobs that call it grant exactly these:
 
-- Inventory: SELECT on `inventory_items`, `inventory_item_ledger`,
-  `inventory_import_batches` and `inventory_import_batch_rows`; SELECT, INSERT and
+- Inventory: SELECT on `inventory_items`, `inventory_import_batches` and
+  `inventory_import_batch_rows`; SELECT, INSERT and
   UPDATE on `inventory_item_adjustment_idempotency`,
   `event_owner_stream_inbound_evidence`, `event_owner_stream_invalidations` and
   `event_store_streams`; SELECT and UPDATE on `event_owner_stream_reservations`;
