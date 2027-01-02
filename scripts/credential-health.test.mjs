@@ -222,6 +222,18 @@ describe("credential health classifier (AC2)", () => {
     ]);
   });
 
+  it.each([
+    [null, "success", []],
+    [0.5, "success", []],
+    [1, "failure", ["expired-on-demand-credential-still-set"]],
+  ])("requires cleanup, not renewal, for an on-demand credential at age %s", (age, level, reasons) => {
+    const name = "ENVIRONMENT_SECRETS_TOKEN";
+    const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
+    const inventory = inventoryOf([raw.secrets.find((secret) => secret.name === name)]);
+    const report = classify(inventory, metadataOf({ production: age === null ? [] : [[name, daysAgo(age)]] }));
+    expect(report.groups[0]).toMatchObject({ name, level, reasons });
+  });
+
   it("retains the Bitwarden-only staging persona missing-from-scope warning", () => {
     const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
     const name = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET";
@@ -1134,7 +1146,8 @@ describe("platform credential health workflow (AC4)", () => {
     ["a dropped environment row", (mutant) => mutant.jobs.liveness.strategy.matrix.scope.pop()],
     [
       "a secret exposed to every row",
-      (mutant) => (mutant.jobs.liveness.steps[1].env.PROJECTS_TOKEN = "${{ secrets.PROJECTS_TOKEN }}"),
+      (mutant) =>
+        (mutant.jobs.liveness.steps[1].env.DIGITALOCEAN_READONLY_TOKEN = "${{ secrets.DIGITALOCEAN_READONLY_TOKEN }}"),
     ],
     [
       "an agent-only secret bound in the workflow",

@@ -122,7 +122,7 @@ const INVENTORY = inventoryOf([
     pairedWith: ["PAIR_ACCESS_ID"],
     proofWorkflows: ["platform-credential-health.yml", "representative-catalog-snapshot.yml"],
   }),
-  entry("REPO_TOKEN", { scope: "repository", proofWorkflows: ["project-status-sync.yml"] }),
+  entry("REPO_TOKEN", { scope: "repository", proofWorkflows: ["platform-credential-health.yml"] }),
   entry("STRIPE_LIKE_PUBLISHABLE", { scope: ENVIRONMENTS, pairedWith: ["STRIPE_LIKE_SECRET"] }),
   entry("STRIPE_LIKE_SECRET", { scope: ENVIRONMENTS, pairedWith: ["STRIPE_LIKE_PUBLISHABLE"] }),
   entry("TIED_TO_AUTOMATIC", { scope: ["staging"], pairedWith: ["TIED_TO_AUTOMATIC_PARTNER"] }),
@@ -221,18 +221,18 @@ describe("credential:rotate registration", () => {
     expect(SUBCOMMANDS["credential:rotate"].script).toBe("credential-rotate.mjs");
   });
 
-  it("dry-runs PROJECTS_TOKEN through the ops entry point against the checked-in inventory", () => {
+  it.each([
+    ["PROJECTS_TOKEN", "does not name a credential inventory entry"],
+    ["ENVIRONMENT_SECRETS_TOKEN", "rotation on-demand"],
+  ])("refuses %s through the assisted ops entry point", (secret, reason) => {
     const result = gh.actual.spawnSync(
       process.execPath,
-      ["scripts/ops.mjs", "credential:rotate", "--secret", "PROJECTS_TOKEN", "--dry-run"],
+      ["scripts/ops.mjs", "credential:rotate", "--secret", secret, "--dry-run"],
       { cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("gh secret set PROJECTS_TOKEN");
-    expect(result.stdout).toContain("liveness github-token");
-    expect(result.stdout).toContain("gh workflow run platform-credential-health.yml --ref main");
-    expect(result.stdout).toContain("gh workflow run project-status-sync.yml --ref main");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(reason);
   });
 
   it("refuses the automatic DIGITALOCEAN_READONLY_TOKEN through the assisted ops entry point", () => {
@@ -619,7 +619,7 @@ describe("AC4: proof dispatch and --dry-run", () => {
     respondWithRunUrls((call) => (call.args[0] === "workflow" ? { code: 1, stderr: "HTTP 403\n" } : undefined));
     const result = await rotate(["--secret", "REPO_TOKEN"]);
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("gh workflow run project-status-sync.yml --ref main failed (exit 1)");
+    expect(result.stderr).toContain("gh workflow run platform-credential-health.yml --ref main failed (exit 1)");
     expect(result.output).not.toContain(RUN_URL);
   });
 
