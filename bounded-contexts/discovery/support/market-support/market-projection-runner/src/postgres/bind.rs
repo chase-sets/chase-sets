@@ -135,12 +135,6 @@ pub async fn execute(
     handler.execute(&stmt, &params(binds)).await
 }
 
-/// Runs one incumbent statement whose count nothing here reads.
-pub async fn write(handler: &Handler<'_>, sql: &'static str, binds: &[Bind]) -> Result<(), Error> {
-    let stmt = statement(handler, sql, binds).await?;
-    handler.write(&stmt, &params(binds)).await
-}
-
 /// Runs one incumbent statement; its rows.
 pub async fn query(
     handler: &Handler<'_>,
