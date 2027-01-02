@@ -788,7 +788,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0xd9dc_d9cf_2480_08bf,
+            0x8a61_2f66_b027_2b5f,
         ),
         (
             TCGDEX_PRINTS,

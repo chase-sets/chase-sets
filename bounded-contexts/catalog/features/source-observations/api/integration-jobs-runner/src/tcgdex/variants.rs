@@ -801,6 +801,7 @@ fn error_print(detail: &Value, set: &str, number: f64) -> Option<&'static str> {
             Some("error-no-symbol")
         }
         ("base3", "evolution-box-error") if number == 15.0 => Some("error-holo-cutout"),
+        ("base5", "no-holo-error") if number == 5.0 => Some("error-no-holo"),
         _ => None,
     }
 }

@@ -355,6 +355,25 @@ describe("the variants of a TCGdex card", () => {
     });
   });
 
+  it("does not confuse Dark Dragonite #5 without holo with the ordinary non-holo #22", () => {
+    const holo = version("holo", 84584, {}, 274058);
+    const error = version("holo", 84584, { subtype: "no-holo-error" }, 274058);
+    const printed = (localId: string) =>
+      read(
+        correctTcgdexCard(
+          {
+            localId,
+            variants: { holo: true, firstEdition: true },
+            variants_detailed: [holo, error, { ...holo, ...firstEdition }, { ...error, ...firstEdition }],
+          },
+          "base5",
+          "en",
+        ),
+      );
+    expect(printed("5")).toEqual([["Unlimited Foil*"], ["1st Edition"], ["Error - No Holo"]]);
+    expect(printed("22")).toHaveLength(2);
+  });
+
   it("does not borrow the whole card's product for a confirmed error without its own", () => {
     const card = correctTcgdexCard(
       {

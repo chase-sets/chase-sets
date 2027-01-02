@@ -88,6 +88,7 @@ const errorPrints: Readonly<Record<string, string>> = {
   "no-symbol": "No Symbol",
   "red-cheeks-1st-edition": "Red Cheeks (1st Edition)",
   "holo-cutout": "Holo Cutout",
+  "no-holo": "No Holo",
 };
 
 export const errorPrintRules: readonly CatalogProviderVariantRule[] = Object.entries(errorPrints).map(

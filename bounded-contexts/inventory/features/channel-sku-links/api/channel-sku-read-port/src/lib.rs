@@ -115,7 +115,7 @@ const SHARED: [Names; 3] = [
 ];
 
 /// The printings a Card Variant label proves (`catalogCardVariantPrintings`).
-const PROVEN: [Names; 26] = [
+const PROVEN: [Names; 27] = [
     ("standardset", NORMAL),
     ("standardsetfoil", HOLO),
     ("unlimited", NORMAL),
@@ -128,6 +128,7 @@ const PROVEN: [Names; 26] = [
     ),
     ("errornosymbol", HOLO),
     ("errorholocutout", HOLO),
+    ("errornoholo", NORMAL),
     ("19992000print", UNLIMITED),
     ("1stedition", SHARED[1].1),
     ("parallelsetreversefoil", SHARED[2].1),

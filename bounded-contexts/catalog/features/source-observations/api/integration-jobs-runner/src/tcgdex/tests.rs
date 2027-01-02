@@ -56,6 +56,7 @@ fn profile() -> Value {
                 rule("error-no-symbol", &["special:error-no-symbol"], "Error - No Symbol", 200, &[]),
                 rule("error-red-cheeks-1st-edition", &["special:error-red-cheeks-1st-edition"], "Error - Red Cheeks (1st Edition)", 201, &[]),
                 rule("error-holo-cutout", &["special:error-holo-cutout"], "Error - Holo Cutout", 202, &[]),
+                rule("error-no-holo", &["special:error-no-holo"], "Error - No Holo", 203, &[]),
             ],
             "unknownVariantLabelPrefix": "Unclassified Variant",
         },

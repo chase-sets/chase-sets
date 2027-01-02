@@ -725,6 +725,8 @@ function errorPrintName(detail: Readonly<Record<string, unknown>>, set: string, 
   if (set === "base2" && number >= 1 && number <= 16 && detail.subtype === "missing-expansion-symbol")
     return "error-no-symbol";
   if (set === "base3" && number === 15 && detail.subtype === "evolution-box-error") return "error-holo-cutout";
+  // TCGdex calls both copies of card 5 holo. The non-holo card 22 is a different card.
+  if (set === "base5" && number === 5 && detail.subtype === "no-holo-error") return "error-no-holo";
   return null;
 }
 

@@ -119,6 +119,18 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
       variants_detailed: [version("holo", 44424), version("holo", null, { subtype: "evolution-box-error" })],
     },
   ],
+  base5: [
+    {
+      localId: "5",
+      variants: marks("holo", "firstEdition"),
+      variants_detailed: [
+        version("holo", 84584, {}, 274058),
+        version("holo", 84584, { subtype: "no-holo-error" }, 274058),
+        version("holo", 84584, first, 274058),
+        version("holo", 84584, { ...first, subtype: "no-holo-error" }),
+      ],
+    },
+  ],
   xy4: [
     ...[
       ["normal", "reverse-holofoil"],
