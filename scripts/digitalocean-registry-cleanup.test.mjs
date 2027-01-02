@@ -14,6 +14,7 @@ import {
   cleanRegistry,
   parseArguments,
   commandOutput,
+  readManifests,
   readRegistry,
   summarize,
   validateDigitalOceanRegistryCleanupRecord,
@@ -31,7 +32,24 @@ const HOUR = 3_600_000;
 const WORKFLOW_REF = "chase-sets/chase-sets/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
 const [platform, admin] = REPOSITORIES;
 const commit = (release) => release.toString(16).padStart(40, "0");
-const digestOf = (repository, name) => `sha256:${createHash("sha256").update(`${repository} ${name}`).digest("hex")}`;
+const IMAGE = "application/vnd.oci.image.manifest.v1+json";
+const INDEX = "application/vnd.oci.image.index.v1+json";
+
+/** What was pushed, by digest, and the digest of each name's last push. */
+const contents = new Map();
+const pushed = new Map();
+function push(repository, name, children = []) {
+  const manifests = children.map((digest) => ({ mediaType: IMAGE, digest }));
+  const text = JSON.stringify({
+    name: `${repository} ${name}`,
+    ...(children.length > 0 ? { manifests } : { config: {} }),
+  });
+  const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  contents.set(digest, text);
+  pushed.set(`${repository} ${name}`, digest);
+  return digest;
+}
+const digestOf = (repository, name) => pushed.get(`${repository} ${name}`);
 
 /** What one release leaves in a repository: an index and its images. */
 const family = (repository, release) =>
@@ -57,12 +75,13 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, age = ageOf } = {}) {
     listed: (manifests) => manifests,
     counted: (count) => count,
     onDelete: () => {},
+    onRead: (text) => text,
     deletions: () => calls.filter(([, , , action]) => action === "delete-manifest").map(([, , , , , digest]) => digest),
     get: (repository, name) => repositories.get(repository).get(digestOf(repository, name)),
     put(repository, name, { ageHours, tags, children = [] }) {
-      const digest = digestOf(repository, name);
       const parts = children.map((child) => fake.put(repository, child, { ageHours }));
-      const own = parts.length > 0 ? parts : [digestOf(repository, `${name} layer`)];
+      const digest = push(repository, name, parts);
+      const own = parts.length > 0 ? parts : [push(repository, `${name} layer`)];
       repositories.get(repository).set(digest, {
         digest,
         // The registry leaves the tags out when there are none.
@@ -87,14 +106,17 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, age = ageOf } = {}) {
     names: (repository, names) => names.filter((name) => fake.get(repository, name)),
     async read(path) {
       calls.push(["api", path]);
-      if (path === "") return { registry: { name: "registry" } };
-      const [, repository, size, page] = /^\/registry\/repositories\/(.+)\/digests\?per_page=(\d+)&page=(\d+)$/.exec(
+      const [, repository, size, page] = /^\/chase-sets\/repositories\/(.+)\/digests\?per_page=(\d+)&page=(\d+)$/.exec(
         path,
       );
       const all = [...repositories.get(repository).values()];
       const rows = fake.listed(all, repository, Number(size));
       const manifests = rows.slice((page - 1) * size, page * size);
       return structuredClone({ manifests, meta: { total: fake.counted(all.length, repository, Number(page)) } });
+    },
+    async readManifests(repository, digests) {
+      calls.push(["registry", repository, digests.length]);
+      return digests.map((digest) => fake.onRead(contents.get(digest), digest));
     },
     async output(command, args) {
       calls.push([command, ...args]);
@@ -123,6 +145,7 @@ async function clean(fake, options = {}, dependencies = {}) {
     {
       output: fake.output,
       read: fake.read,
+      readManifests: fake.readManifests,
       env: { GITHUB_WORKFLOW_REF: WORKFLOW_REF },
       clock: () => fake.now,
       sleep: async (ms) => void fake.calls.push(["sleep", ms]),
@@ -157,11 +180,11 @@ describe("registry cleanup", () => {
     const record = await clean(fake, { mode: "dry-run" }, { env: {} });
     expect(record).toMatchObject({ result: "success", mode: "dry-run", deleted: [], skipped: [] });
     expect(record.selected).toHaveLength(1 + 2 * FAMILIES);
-    const reads = new Set(fake.calls.map((call) => call.join(" ").replace(/\?per_page=\d+&page=\d+$/, "")));
-    expect([...reads].sort()).toEqual(
+    const withoutNumbers = (call) => call.join(" ").replace(/(?:\?per_page=\d+&page=| )\d+$/, "");
+    expect([...new Set(fake.calls.map(withoutNumbers))].sort()).toEqual(
       [
-        "api ",
-        ...REPOSITORIES.map((repository) => `api /registry/repositories/${repository}/digests`),
+        ...REPOSITORIES.map((repository) => `registry ${repository}`),
+        ...REPOSITORIES.map((repository) => `api /chase-sets/repositories/${repository}/digests`),
         "git ls-remote origin refs/heads/production",
       ].sort(),
     );
@@ -184,17 +207,20 @@ describe("registry cleanup", () => {
   });
 
   it("starts with manifests that have no tag, parent or child, then takes the oldest families whole", async () => {
-    const leftovers = [digestOf(platform, "older leftover"), digestOf(admin, "newer leftover")];
-    const nextFamily = family(platform, RELEASES_TO_KEEP + 2).map((name) => digestOf(platform, name));
-    for (const [limit, expected] of [
-      [1, leftovers.slice(0, 1)],
+    for (const [limit, count] of [
+      [1, 1],
       // One more would split the next family.
-      [3, leftovers],
-      [4, [...leftovers, ...nextFamily]],
+      [3, 2],
+      [4, 4],
     ]) {
       const fake = fakeRegistry();
       fake.put(admin, "newer leftover", { ageHours: MINIMUM_HOURS + 1 });
       fake.put(platform, "older leftover", { ageHours: 24 * 69, tags: [""] });
+      const expected = [
+        digestOf(platform, "older leftover"),
+        digestOf(admin, "newer leftover"),
+        ...family(platform, RELEASES_TO_KEEP + 2).map((name) => digestOf(platform, name)),
+      ].slice(0, count);
       const record = await clean(fake, { limit });
       expect(record.limit).toBe(limit);
       expect(record.selected.map(({ digest }) => digest)).toEqual(expected);
@@ -247,6 +273,7 @@ describe("registry cleanup", () => {
     const young = { ageHours: MINIMUM_HOURS - 1 };
     const preview = { tags: [`pr-12-${commit(999)}`], children: ["preview image", "preview attestation"] };
     fake.put(platform, "young", young);
+    fake.put(platform, "just old enough to stay", { ageHours: MINIMUM_HOURS });
     fake.put(platform, "old", old);
     fake.put(platform, "young preview", { ...preview, ...young });
     fake.put(admin, "old preview", { ...preview, ...old });
@@ -257,7 +284,15 @@ describe("registry cleanup", () => {
     fake.get(platform, "tagged image").tags = [commit(3)];
     await clean(fake);
 
-    const kept = ["young", "young preview", "preview image", "preview attestation", "unknown", "unknown image"];
+    const kept = [
+      "young",
+      "just old enough to stay",
+      "young preview",
+      "preview image",
+      "preview attestation",
+      "unknown",
+      "unknown image",
+    ];
     kept.push("parent", "tagged image", "its sibling");
     expect(fake.names(platform, [...kept, "old", "old tree"])).toEqual(kept);
     expect(fake.names(admin, ["old preview", "preview image", "preview attestation"])).toEqual([]);
@@ -268,14 +303,95 @@ describe("registry cleanup", () => {
     expect((await clean(fake)).selected).toEqual([]);
   });
 
-  it("keeps an image whose index is kept, even if the listing does not show that it belongs to it", async () => {
-    const fake = fakeRegistry({ releases: 3 });
-    fake.put(admin, "index", { ageHours: 1, tags: ["release-9"], children: ["shown", "hidden"] });
-    fake.get(admin, "hidden").updated_at = new Date(NOW - 13 * 24 * HOUR).toISOString();
-    changeRow(admin, "index", (row) => [
-      { ...row, blobs: row.blobs.filter(({ digest }) => digest !== digestOf(admin, "hidden")) },
-    ])(fake);
-    expect(await clean(fake)).toMatchObject({ errors: [], selected: [] });
+  describe("with an image that the listing does not show as part of its index", () => {
+    const hide = (fake, index, ...images) => {
+      const hidden = images.map((image) => digestOf(admin, image));
+      const row = fake.get(admin, index);
+      row.blobs = row.blobs.filter(({ digest }) => !hidden.includes(digest));
+    };
+    const age = (fake, name, days) =>
+      (fake.get(admin, name).updated_at = new Date(NOW - days * 24 * HOUR).toISOString());
+
+    it("keeps the image of a new index that reused an older one", async () => {
+      const fake = fakeRegistry({ releases: 3 });
+      const [index, ...images] = family(admin, 1);
+      images.forEach((image) => age(fake, image, 15));
+      hide(fake, index, images[0]);
+      expect(await clean(fake)).toMatchObject({ errors: [], selected: [] });
+      // Without any of its images the index looks like an image itself.
+      hide(fake, index, ...images);
+      expect(await clean(fake)).toMatchObject({ errors: [], selected: [] });
+    });
+
+    it("keeps the image of a release that is old but still one of the newest, when releases are rare", async () => {
+      const fake = fakeRegistry({ releases: PRODUCTION_WITHIN, age: (release) => release * 6 });
+      fake.production = commit(PRODUCTION_WITHIN);
+      const [index, image] = family(admin, PRODUCTION_WITHIN);
+      age(fake, image, 50 + 35 / 24);
+      hide(fake, index, image);
+      expect(await clean(fake)).toMatchObject({ errors: [], selected: [], productionPlace: PRODUCTION_WITHIN });
+    });
+
+    it("also keeps the older index that has the same image, with everything in it", async () => {
+      const fake = fakeRegistry({ releases: 3 });
+      fake.put(admin, "old", { ageHours: 24 * 30, tags: [`tree-${commit(998)}`], children: ["shared", "other"] });
+      hide(fake, "old", "other");
+      fake.put(admin, "new", { ageHours: 1, tags: [`tree-${commit(997)}`], children: ["shared"] });
+      age(fake, "shared", 30);
+      hide(fake, "new", "shared");
+      expect(await clean(fake)).toMatchObject({ errors: [], selected: [] });
+    });
+  });
+
+  it("reads each index that stays from the registry once, a few at a time, and tries again when that fails", async () => {
+    const fake = fakeRegistry();
+    let failures = 5;
+    fake.onRead = (text) => {
+      if ((failures -= 1) >= 0) throw new Error("The registry answered 500.");
+      return text;
+    };
+    expect(await clean(fake, { mode: "dry-run" })).toMatchObject({ result: "success" });
+    const reads = fake.calls.filter(([command, repository]) => command === "registry" && repository === admin);
+    expect(Math.max(...reads.map(([, , count]) => count))).toBe(20);
+    expect(reads.reduce((sum, [, , count]) => sum + count, 0)).toBe(RELEASES_TO_KEEP);
+    expect(fake.calls.filter(([command]) => command === "sleep")).toEqual(Array(5).fill(["sleep", 15_000]));
+  });
+
+  const rawOf = (repository, name, change) => (fake) => {
+    fake.onRead = (text, digest) => (digest === digestOf(repository, name) ? change(text) : text);
+  };
+  /** An index that stays, pushed with this content. */
+  const pushIndex = (content) => (fake) => {
+    fake.put(admin, "index", { ageHours: 1 });
+    const text = JSON.stringify(content);
+    const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    contents.set(digest, text);
+    fake.rows(admin).set(digest, { ...fake.get(admin, "index"), digest, blobs: [] });
+  };
+  const notAnIndex = "is no image and no index of images";
+  it.each([
+    [
+      "cannot be read",
+      rawOf(admin, "r9", () => {
+        throw new Error("The registry answered 404.");
+      }),
+      "The registry answered 404.",
+    ],
+    ["is read only in part", rawOf(admin, "r9", (text) => text.slice(0, -1)), notAnIndex],
+    ["is another manifest", rawOf(admin, "r9", () => contents.get(digestOf(admin, "r8"))), notAnIndex],
+    ["names nothing", pushIndex({ manifests: [] }), notAnIndex],
+    ["names another index", pushIndex({ manifests: [{ mediaType: INDEX, digest: "sha256:0" }] }), notAnIndex],
+    [
+      "names an image that the listing lacks",
+      pushIndex({ manifests: [{ mediaType: IMAGE, digest: "sha256:0" }] }),
+      `${admin} does not list sha256:0, which an index that stays names.`,
+    ],
+  ])("deletes nothing when an index that stays %s", async (_name, change, message) => {
+    const fake = fakeRegistry();
+    change(fake);
+    const record = await clean(fake);
+    expect(record.errors[0]).toContain(message);
+    expect(fake.deletions()).toEqual([]);
   });
 
   it("dates a release by its newest image", async () => {
@@ -284,16 +400,6 @@ describe("registry cleanup", () => {
     for (const name of family(last, 5)) fake.get(last, name).updated_at = new Date(NOW - 2400 * HOUR).toISOString();
     await clean(fake);
     expect(fake.names(last, family(last, 5))).toEqual(family(last, 5));
-  });
-
-  it("keeps what is about as old as the oldest release to keep, when releases are rare", async () => {
-    const fake = fakeRegistry({ age: (release) => release * 6 + (release > RELEASES_TO_KEEP ? 96 : 0) });
-    const oldestKept = RELEASES_TO_KEEP * 6;
-    fake.put(platform, "just older", { ageHours: oldestKept + 23 });
-    fake.put(platform, "much older", { ageHours: oldestKept + 25 });
-    await clean(fake);
-    expect(fake.names(platform, ["just older", "much older"])).toEqual(["just older"]);
-    expect(fake.names(admin, family(admin, RELEASES_TO_KEEP))).toEqual(family(admin, RELEASES_TO_KEEP));
   });
 
   it("decides and deletes the same digest in two repositories separately", async () => {
@@ -339,11 +445,13 @@ describe("registry cleanup", () => {
       changeRow(admin, "r9", (row) => [{ ...row, digest: undefined }]),
       "without its digest",
     ],
-    [
-      "a manifest has no date",
-      changeRow(admin, "r9", (row) => [{ ...row, updated_at: undefined }]),
-      "without its digest",
-    ],
+    ...[undefined, 0, "0", "0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z", new Date(NOW + 1000).toISOString()].map(
+      (updated_at) => [
+        `a manifest has the date ${JSON.stringify(updated_at)}`,
+        changeRow(admin, "r9", (row) => [{ ...row, updated_at }]),
+        "without a real date",
+      ],
+    ),
     ["a manifest lists no blobs", changeRow(admin, "r9", (row) => [{ ...row, blobs: null }]), "without its digest"],
     ["a manifest is missing", changeRow(admin, "r9", () => []), "manifests where the registry counts"],
     [
@@ -351,7 +459,12 @@ describe("registry cleanup", () => {
       (fake) => (fake.counted = (count) => count + 1),
       "manifests where the registry counts",
     ],
-    ["the registry has no count", (fake) => (fake.counted = () => undefined), "where the registry counts undefined"],
+    ["the registry has no count", (fake) => (fake.counted = () => undefined), "a page without the registry's count"],
+    [
+      "only the first page lacks the count",
+      (fake) => (fake.counted = (count, _name, page) => (page > 1 ? count : undefined)),
+      "a page without the registry's count",
+    ],
     [
       "the count changes between two pages",
       (fake) => {
@@ -569,6 +682,33 @@ describe("registry cleanup", () => {
       ]);
       request.mockResolvedValueOnce(new Response("the-token", { status: 429 }));
       await expect(readRegistry("")).rejects.toThrow(/^The registry's API answered 429\.$/);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads manifests from the registry itself, with a token for that repository only", async () => {
+    vi.stubEnv("DIGITALOCEAN_ACCESS_TOKEN", "the-token");
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ token: "short-lived" }));
+    request.mockImplementation(async (url) => new Response(`manifest ${url.at(-1)}`));
+    try {
+      expect(await readManifests(admin, ["sha256:1", "sha256:2"])).toEqual(["manifest 1", "manifest 2"]);
+      const registry = `https://registry.digitalocean.com/v2/chase-sets/${admin}/manifests/sha256:`;
+      const accept = expect.stringContaining(`${INDEX}, `);
+      expect(request.mock.calls.map(([url, { headers }]) => [url, headers])).toEqual([
+        [
+          `https://api.digitalocean.com/v2/registry/auth?service=registry.digitalocean.com&scope=repository:chase-sets/${admin}:pull`,
+          { authorization: `Basic ${Buffer.from("the-token:the-token").toString("base64")}` },
+        ],
+        [`${registry}1`, { authorization: "Bearer short-lived", accept }],
+        [`${registry}2`, { authorization: "Bearer short-lived", accept }],
+      ]);
+      request.mockResolvedValueOnce(new Response("the-token", { status: 401 }));
+      await expect(readManifests(admin, ["sha256:1"])).rejects.toThrow(/^The registry's login answered 401\.$/);
+      request.mockResolvedValueOnce(Response.json({ token: "short-lived" }));
+      request.mockResolvedValueOnce(new Response("the-token", { status: 404 }));
+      await expect(readManifests(admin, ["sha256:1"])).rejects.toThrow(/^The registry answered 404\.$/);
     } finally {
       request.mockRestore();
       vi.unstubAllEnvs();

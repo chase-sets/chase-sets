@@ -32,18 +32,21 @@ A garbage collection started by hand makes the DigitalOcean Container Registry r
 
 **Platform Registry Cleanup** deletes images by digest in all four image repositories, when they were pushed more than 14 days ago and do not belong to one of the newest 250 releases. An index stays or goes together with its images, and an image with a tag the cleanup does not know stays. Both numbers are constants at the top of `scripts/digitalocean-registry-cleanup.mjs`.
 
-The cleanup does not ask the clusters what they run. Production moves only after staging, and the cleanup deletes nothing unless production's release is among the newest 200 images. So neither environment runs anything that old, as long as nobody brings back an older release. What it deletes is gone:
+The cleanup does not ask the clusters what they run. Production gets only what staging ran before, and the cleanup deletes nothing unless production's release is among the newest 200. What it deletes is gone:
 
 - A release that is no longer kept can come back only by building it again.
+- A staging-only recovery can bring back a release that is no longer kept, as long as its images still exist. A cleanup can then delete them, and staging cannot pull them when a pod moves to another node. That lasts until the next release, and we accept it. Production is not affected.
 - A pull request's preview whose image is older than 14 days cannot pull it again when its pod moves to another node. The next push to the pull request builds a new one.
 
 It starts no garbage collection and does not wait for releases. Deleting a manifest frees no storage by itself: DigitalOcean's automatic garbage collection does that later, and it is switched on for the registry in the control panel.
 
 1. Run it with `dry_run` set to `true`. The run summary shows, per repository, what stays, what can be deleted, what this run would delete and the oldest release it keeps. The artifact names every manifest.
-2. Check that staging and production run one of the kept releases, and that no one is deploying, recovering or rolling back to an older one. Do not start that while a cleanup runs.
+2. For the first batches, look at what staging and production run and check that it is one of the kept releases. Later runs do not need this. Do not deploy, recover or roll back to an older release while a cleanup runs.
 3. Run it with `dry_run` set to `false` and the confirmation text. `limit` can only lower how many manifests the run deletes. Manifests with no tag, parent or child go first, then the oldest images.
 
-It deletes nothing unless production's release has an image in all four repositories and each listing is whole. A listing is refused when its length differs from the registry's own count, when that count changes between two pages, or when a manifest appears twice or lacks its digest, date or contents. A push can cause that for a moment. The registry itself can also list one manifest twice and leave out another with the same time where a page ends. The cleanup therefore lists up to six times, each time with pages of another size, before it gives up.
+It deletes nothing unless production's release has an image in all four repositories and each listing is whole. A listing is refused when its length differs from the registry's own count, when a page lacks that count or has another one, or when a manifest appears twice, has no real date or lacks its digest or contents. A push can cause that for a moment. The registry itself can also list one manifest twice and leave out another with the same time where a page ends. The cleanup therefore lists up to six times, each time with pages of another size, before it gives up.
+
+The listing could still leave out that an image belongs to an index. So before it selects anything, the cleanup reads every index that stays from the registry itself, and every image named there stays too. It deletes nothing when one of them cannot be read or names an image that the listing lacks. This takes about a minute and does not count towards the API's limit of 5,000 requests an hour.
 
 It works through one repository after the other, in small chunks, and lists the repository again before each chunk. A manifest that was tagged, pushed again or added to another index since the plan stays, and the summary counts it. The run stops at the first failed deletion and when an image that had to stay is gone. Read the reason in the run summary and start with a dry run again; the artifact names what it already deleted.
 

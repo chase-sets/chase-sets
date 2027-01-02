@@ -2,6 +2,7 @@
 // Deletes old release images from DigitalOcean's registry by digest. DigitalOcean's automatic garbage collection
 // frees their layers later; nothing here makes the registry read-only, so a release can run at the same time.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,9 +11,9 @@ import { promisify } from "node:util";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
 export const DIGITALOCEAN_REGISTRY_CLEANUP_VERSION = "digitalocean-registry-cleanup/v2";
-const PLATFORM = "chase-sets-platform";
+const REGISTRY = "chase-sets";
 export const REPOSITORIES = [
-  PLATFORM,
+  "chase-sets-platform",
   "chase-sets-corten-admin",
   "chase-sets-corten-marketplace",
   "chase-sets-corten-public",
@@ -22,8 +23,7 @@ export const REPOSITORIES = [
 export const RELEASES_TO_KEEP = 250;
 // Production must run one of this many newest releases, or nothing is deleted. The rest is room to roll back by hand.
 export const PRODUCTION_WITHIN = RELEASES_TO_KEEP - 50;
-// Nothing younger is deleted. That covers what staging, production and recent previews run. It also covers the images of
-// a kept index that the listing does not show as its own, because they are pushed with it.
+// Nothing younger is deleted. That covers what staging, production and recent previews run.
 export const MINIMUM_AGE_DAYS = 14;
 // The token allows 5,000 requests an hour, and listing the largest repository takes about 70.
 export const MAX_MANIFESTS_PER_RUN = 1500;
@@ -32,13 +32,24 @@ export const CHUNK = 50;
 const CHUNK_MS = 120_000;
 // A push while the pages are read can spoil a listing. So can the registry's order, which is not stable for manifests
 // of the same second: one appears on two pages and another on none. Pages of another size then divide them elsewhere.
-const LISTING_ATTEMPTS = 6;
+const ATTEMPTS = 6;
 const pageSize = (attempt) => 207 - 7 * attempt;
+// How many manifests it reads from the registry at once.
+const READS_AT_ONCE = 20;
 
 const DAY = 86_400_000;
 const WORKFLOW = "chase-sets/chase-sets/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const DATE = /^\d{4}-\d\d-\d\dT/;
+const INDEX_TYPES = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+];
+const IMAGE_TYPES = [
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+];
 // A manifest with any other tag stays.
 const KNOWN_TAG = /^(?:(?:tree-|pr-\d+-)?[0-9a-f]{40}|release-.+)$/;
 
@@ -53,27 +64,61 @@ export async function commandOutput(command, args) {
   }
 }
 
+async function request(name, url, headers) {
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`${name} answered ${response.status}.`);
+  return response;
+}
+
 /** Reads the registry's API. `doctl` cannot set the page size. */
 export async function readRegistry(path) {
-  const response = await fetch(`https://api.digitalocean.com/v2/registry${path}`, {
-    headers: { authorization: `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN}` },
-    signal: AbortSignal.timeout(60_000),
+  const authorization = `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN}`;
+  const response = await request("The registry's API", `https://api.digitalocean.com/v2/registry${path}`, {
+    authorization,
   });
-  if (!response.ok) throw new Error(`The registry's API answered ${response.status}.`);
   return response.json();
 }
 
+/** Reads manifests as they were pushed, from the registry itself. This does not count towards the API's limit. */
+export async function readManifests(repository, digests) {
+  const token = process.env.DIGITALOCEAN_ACCESS_TOKEN;
+  const scope = `service=registry.digitalocean.com&scope=repository:${REGISTRY}/${repository}:pull`;
+  const login = await request("The registry's login", `https://api.digitalocean.com/v2/registry/auth?${scope}`, {
+    authorization: `Basic ${Buffer.from(`${token}:${token}`).toString("base64")}`,
+  });
+  const headers = {
+    authorization: `Bearer ${(await login.json()).token}`,
+    accept: [...INDEX_TYPES, ...IMAGE_TYPES].join(", "),
+  };
+  const url = `https://registry.digitalocean.com/v2/${REGISTRY}/${repository}/manifests`;
+  return Promise.all(
+    digests.map(async (digest) => (await request("The registry", `${url}/${digest}`, headers)).text()),
+  );
+}
+
+/** Tries again after a pause that is long enough, over all attempts, for the limit of 250 requests a minute. */
+async function retry(sleep, action) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await action(attempt);
+    } catch (error) {
+      if (attempt === ATTEMPTS) throw error;
+      await sleep(15_000);
+    }
+  }
+}
+
 /** One repository's manifests with their parents and children. Throws unless the listing is whole. */
-async function readListing(read, repository, size) {
+async function readListing({ read, clock }, repository, size) {
   const refuse = (problem) => {
     throw new Error(`The listing of ${repository} ${problem}.`);
   };
-  const { registry } = await read("");
   const rows = [];
   let total;
   for (let page = 1, last; !last; page += 1) {
-    const path = `/${registry.name}/repositories/${repository}/digests?per_page=${size}&page=${page}`;
+    const path = `/${REGISTRY}/repositories/${repository}/digests?per_page=${size}&page=${page}`;
     const { manifests, meta } = await read(path);
+    if (!Number.isInteger(meta?.total)) refuse("has a page without the registry's count");
     total ??= meta.total;
     if (meta.total !== total) refuse("changed while it was read");
     rows.push(...manifests);
@@ -83,8 +128,9 @@ async function readListing(read, repository, size) {
   const listing = new Map();
   for (const { digest, tags, blobs, updated_at } of rows) {
     const updatedAt = Date.parse(updated_at);
-    const isWhole = DIGEST.test(digest) && Number.isFinite(updatedAt) && Array.isArray(blobs);
-    if (!isWhole) refuse("has a manifest without its digest, date or blobs");
+    if (!DIGEST.test(digest) || !Array.isArray(blobs)) refuse("has a manifest without its digest or blobs");
+    const isReal = DATE.test(updated_at) && updatedAt > 0 && updatedAt <= clock();
+    if (!isReal) refuse("has a manifest without a real date");
     if (listing.has(digest)) refuse("names a manifest twice");
     // An untagged manifest has no tags in the listing, or an empty one just after its push.
     const named = (tags ?? []).filter(Boolean).sort();
@@ -99,17 +145,8 @@ async function readListing(read, repository, size) {
   return listing;
 }
 
-async function listManifests({ read, sleep }, repository) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await readListing(read, repository, pageSize(attempt));
-    } catch (error) {
-      if (attempt === LISTING_ATTEMPTS) throw error;
-      // Long enough, over all attempts, for the limit of 250 requests a minute.
-      await sleep(15_000);
-    }
-  }
-}
+const listManifests = (tools, repository) =>
+  retry(tools.sleep, (attempt) => readListing(tools, repository, pageSize(attempt)));
 
 /** Manifests that are connected, parents before their children. They stay or go together. */
 function groupsOf(listing) {
@@ -135,11 +172,52 @@ function groupsOf(listing) {
   });
 }
 
+/** The images that a manifest names when it is an index. Throws unless the text is that manifest, and a known kind. */
+function imagesNamedIn(text, digest) {
+  const isPushed = `sha256:${createHash("sha256").update(text).digest("hex")}` === digest;
+  const { config, manifests = [] } = isPushed ? JSON.parse(text) : {};
+  const isIndex = manifests.length > 0 && manifests.every(({ mediaType }) => IMAGE_TYPES.includes(mediaType));
+  if (!isIndex && !config) throw new Error(`The registry's answer for ${digest} is no image and no index of images.`);
+  return manifests.map((image) => image.digest);
+}
+
+/**
+ * Connects every index that stays with the images it names in the registry itself, because the listing can leave one
+ * out. That can make another index stay, which is then read as well.
+ */
+async function connectKeptImages(listing, stays, { readManifests: read, sleep }) {
+  const done = new Set();
+  const nextToRead = () => {
+    const kept = groupsOf(listing).filter((group) => group.some(stays));
+    return kept.flat().filter((manifest) => manifest.parents.length === 0 && !done.has(manifest));
+  };
+  for (let next = nextToRead(); next.length > 0; next = nextToRead()) {
+    for (let start = 0; start < next.length; start += READS_AT_ONCE) {
+      const batch = next.slice(start, start + READS_AT_ONCE);
+      const digests = batch.map(({ digest }) => digest);
+      const named = await retry(sleep, async () => {
+        const texts = await read(batch[0].repository, digests);
+        return digests.map((digest, index) => imagesNamedIn(texts[index], digest));
+      });
+      batch.forEach((parent, index) => {
+        done.add(parent);
+        for (const digest of named[index]) {
+          const child = listing.get(digest);
+          if (!child) throw new Error(`${parent.repository} does not list ${digest}, which an index that stays names.`);
+          parent.children.push(child);
+          child.parents.push(parent);
+        }
+      });
+    }
+  }
+  return done.size;
+}
+
 /**
  * Decides what stays and what this run deletes: first manifests with no tag, parent or child, then the oldest
  * groups. Throws when it cannot be sure that what production runs stays.
  */
-export function planCleanup({ listings, productionCommit }, { now, limit = MAX_MANIFESTS_PER_RUN }) {
+async function planCleanup({ listings, productionCommit }, { now, limit, tools }) {
   const manifests = listings.flatMap((listing) => [...listing.values()]);
   // The newest date counts, so a release made from an older image that was tagged again is not taken for an old one.
   const taggedAt = new Map();
@@ -162,11 +240,12 @@ export function planCleanup({ listings, productionCommit }, { now, limit = MAX_M
 
   const keptReleases = releases.slice(0, RELEASES_TO_KEEP);
   const keepsRelease = new Set(keptReleases);
-  // With fewer releases, one that is kept can be older than the minimum. Its images then stay by their age as well.
-  const youngest = Math.min(now - MINIMUM_AGE_DAYS * DAY, taggedAt.get(keptReleases.at(-1)) - DAY);
   const keepsTag = (tag) => keepsRelease.has(tag) || !KNOWN_TAG.test(tag);
-  const stays = ({ tags, updatedAt }) => updatedAt > youngest || tags.some(keepsTag);
+  const stays = ({ tags, updatedAt }) => updatedAt >= now - MINIMUM_AGE_DAYS * DAY || tags.some(keepsTag);
 
+  let read = 0;
+  for (const listing of listings) read += await connectKeptImages(listing, stays, tools);
+  tools.log(`Read ${read} manifests that stay from the registry.`);
   const groups = listings.flatMap(groupsOf);
   const kept = new Set(groups.filter((group) => group.some(stays)).flat());
   const isAlone = (group) => group.length === 1 && group[0].tags.length === 0;
@@ -258,6 +337,7 @@ export async function cleanRegistry({ mode, limit }, dependencies = {}) {
   const tools = {
     output: commandOutput,
     read: readRegistry,
+    readManifests,
     clock: Date.now,
     sleep: delay,
     log: console.log,
@@ -283,7 +363,7 @@ export async function cleanRegistry({ mode, limit }, dependencies = {}) {
     }
     const marker = await tools.output("git", ["ls-remote", "origin", "refs/heads/production"]);
     const listings = await Promise.all(REPOSITORIES.map((repository) => listManifests(tools, repository)));
-    const plan = planCleanup({ listings, productionCommit: marker.split("\t")[0] }, { now, limit });
+    const plan = await planCleanup({ listings, productionCommit: marker.split("\t")[0] }, { now, limit, tools });
     const { releases, productionPlace, repositories, selected } = plan;
     Object.assign(record, { releases, productionPlace, repositories, selected: selected.map(summaryOf) });
     await save(record);
