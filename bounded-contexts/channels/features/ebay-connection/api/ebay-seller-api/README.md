@@ -1,9 +1,9 @@
 # A seller's eBay connection, natively
 
 What a seller sees of their eBay connection and answers there, answered by the platform API's native host
-(`deployables/platform-api/native`). It is the mount `ebay-sellers`. No environment names it in
-`PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answering all of them. Only `callback` and `setup` ask eBay
-themselves; for the others the worker does.
+(`deployables/platform-api/native`). It is the mount `ebay-sellers`. Staging alone names it in
+`PLATFORM_API_NATIVE_CONTEXTS`, and there `start`, `callback`, `declined` and both of `setup` stay with the TypeScript
+API. Only `callback` and `setup` ask eBay themselves; for the others the worker does.
 
 | Route under `/api/channels/ebay`         | What it does                                                                              | Needs                                                    |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------- |

@@ -767,7 +767,7 @@ it.skipIf(!config)(
         console.info("d: refusals");
 
         // Labels the carrier does not sell.
-        for (const id of ["unrated", "unserved", "refused"]) {
+        for (const id of ["unrated", "unserved", "refused", "crossed-mode"]) {
           await cases(id);
           await asks(id);
         }
@@ -778,6 +778,7 @@ it.skipIf(!config)(
           ...unbought("unserved"),
           "new refused": { status: 422, body: refusal },
           ...unbought("refused"),
+          "new crossed-mode": { body: Object.assign({}, rated("crossed-mode").body, { mode: "production" }) },
         });
         await both("e-unsold");
         const saying = await all(
@@ -788,7 +789,9 @@ it.skipIf(!config)(
         );
         const unserved = "USPS does not offer this service for the return's package.";
         const unsold = (status: number) => `EasyPost refused the return label (status ${status}).`;
+        const otherMode = "The shipment is not in this postage account's mode.";
         expect(saying).toEqual([
+          { reason: "label-purchase-rejected", detail: otherMode, message: otherMode },
           { reason: "provider-error", detail: unsold(422), message: unsold(422) },
           { reason: "unsupported-parcel", detail: unserved, message: unserved },
         ]);
@@ -994,7 +997,7 @@ const RECEIPTS: string[] = [
   "c-later=ran 5 1 1 flowless:issue:flow-unsupported placeless:issue:address-unreadable planless:issue:package-missing unsent:issue:source-missing | flowless:issue:error placeless:issue:error planless:issue:error unsent:issue:error | new sourceless, POST eps_sourceless/buy | sourceless+requested sourceless+label-ready",
   "c-open=flowless:issue:2:2 placeless:issue:2:2 planless:issue:2:2 unsent:issue:2:2",
   "d-refused=ran 6 0 0 unlinked:issue:invalid-return-linkage kept:issue:invalid-return-linkage lineless:issue:invalid-return-linkage weightless:issue:duplicate-authorization ended:issue:policy-cancelled other:issue:invalid-return-linkage | unlinked:issue:refused kept:issue:refused lineless:issue:refused weightless:issue:refused ended:issue:refused other:issue:refused |  | ",
-  "e-unsold=ran 3 0 0 unrated:issue:carrier-no-rate unserved:issue:carrier-no-rate refused:issue:carrier-refused-422 | unrated:issue:refused unserved:issue:refused refused:issue:refused | new unrated, new unserved, new refused | unrated+requested unrated+label-purchase-failed unserved+requested unserved+label-purchase-failed refused+requested refused+label-purchase-failed",
+  "e-unsold=ran 4 0 0 unrated:issue:carrier-no-rate unserved:issue:carrier-no-rate refused:issue:carrier-refused-422 crossed-mode:issue:carrier-other-mode | unrated:issue:refused unserved:issue:refused refused:issue:refused crossed-mode:issue:refused | new unrated, new unserved, new refused, new crossed-mode | unrated+requested unrated+label-purchase-failed unserved+requested unserved+label-purchase-failed refused+requested refused+label-purchase-failed crossed-mode+requested crossed-mode+label-purchase-failed",
   "f-standing=ran 5 3 0 failed:issue:not-purchased told:issue:not-purchased | failed:issue:refused told:issue:refused |  | failed+label-purchase-failed",
   "f-open=pending:issue:1:5",
   "g-cancelled=ran 8 5 2 rejected:void:refund-refused down:void:carrier-refused-500 custody:void:record-refused | rejected:void:refused down:void:error custody:void:error | GET eps_taken, POST eps_taken/refund, GET eps_before, GET eps_rejected, POST eps_rejected/refund, GET eps_down, GET eps_custody, POST eps_custody/refund | taken+label-voided before+label-voided",

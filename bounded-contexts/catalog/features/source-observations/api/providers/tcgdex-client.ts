@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   correctTcgdexCard,
   isPokemonTcgDataPicture,
@@ -5,7 +6,8 @@ import {
   tcgdexPictureFile,
 } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
-import { BoundedHttpObjectError } from "./bounded-http-object";
+import { isPrintPicture, printPicture, scrydexCardBack } from "./tcgdex/print-pictures";
+import { BoundedHttpObjectError, readBoundedBody } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
 import { createProviderReadPatience, readProviderPatiently, type ProviderReadPatience } from "./patient-provider-read";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
@@ -386,8 +388,7 @@ async function toObservations(input: {
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
   const card = correctTcgdexCard(input.card, input.set.id, input.languageCode, input.set.cardCount?.official);
-  const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
-  const sourceImageUrls = imageBaseUrl ? [tcgdexPictureFile(imageBaseUrl, connector.highQualityAssetVariant)] : [];
+  const cardPicture = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
   const variants = normalizeVariants(card.variants);
   const cardVariants = tcgdexCardVariants(input.profile, card);
   const externalCatalogItemReferencesByVariant = tcgdexCardReferencesByVariant({
@@ -399,6 +400,15 @@ async function toObservations(input: {
 
   return cardVariants.map((variant) => {
     const externalCatalogItemReferences = externalCatalogItemReferencesByVariant.get(variant.key) ?? [];
+    const print = printPicture({
+      setId: input.set.id,
+      number: String(input.card.localId),
+      variantKey: variant.key,
+      languageCode: input.languageCode,
+    });
+    const imageBaseUrl = print?.url ?? cardPicture;
+    const sourceImageUrls = imageBaseUrl ? [tcgdexPictureFile(imageBaseUrl, connector.highQualityAssetVariant)] : [];
+    const showsThisPrint = print?.isOfThisPrint ?? variant.isPrimaryImage;
     const mappingPayload = {
       card,
       set: input.set,
@@ -418,8 +428,7 @@ async function toObservations(input: {
       releaseDate: input.set.releaseDate ?? null,
       releaseYear,
       imageBaseUrl,
-      imageDisclaimer:
-        imageBaseUrl && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName, imageBaseUrl) : null,
+      imageDisclaimer: imageBaseUrl && !showsThisPrint ? buildImageDisclaimer(variant.displayName, imageBaseUrl) : null,
       variants,
       externalCatalogItemReferences,
       mergeIdentity: {
@@ -492,7 +501,9 @@ export async function normalizeTcgdexImageAsset(input: {
   const assetUrl = tcgdexPictureFile(input.imageBaseUrl, connector.highQualityAssetVariant);
   const sourceBody = isPokemonTcgDataPicture(input.imageBaseUrl)
     ? await fetchPokemonTcgDataPicture(assetUrl, input.fetcher)
-    : await fetchTcgdexPicture(assetUrl, input.fetcher, "image/webp");
+    : isPrintPicture(input.imageBaseUrl)
+      ? await fetchPrintPicture(assetUrl, input.fetcher)
+      : await fetchTcgdexPicture(assetUrl, input.fetcher, "image/webp");
 
   return normalizeProductAssetSet({
     sourceBody,
@@ -508,6 +519,7 @@ export async function normalizeTcgdexImageAsset(input: {
 }
 
 const PICTURE_TIMEOUT_MS = 15_000;
+const PICTURE_MAX_BYTES = 10 * 1024 * 1024;
 
 /** The cause of a failure says whether TCGdex has no picture there, sent something else or could not answer just now. */
 async function fetchTcgdexPicture(
@@ -525,7 +537,7 @@ async function fetchTcgdexPicture(
     });
     const { status } = response;
     if (response.ok) {
-      const body = new Uint8Array(await response.arrayBuffer());
+      const body = await readBoundedBody(response, PICTURE_MAX_BYTES, signal);
       const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || expectedType;
       if (contentType === expectedType) return body;
       throw new Error(`TCGdex high quality asset must be ${expectedType} for ${url}.`, {
@@ -540,7 +552,10 @@ async function fetchTcgdexPicture(
         status,
       ),
     });
-  } catch (error) {
+  } catch (failure) {
+    const isLate = failure instanceof BoundedHttpObjectError && failure.code === "deadline-exceeded";
+    const error: unknown = isLate ? signal.reason : failure;
+    if (error instanceof BoundedHttpObjectError) throw new Error(error.message, { cause: error });
     // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
     if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
@@ -553,16 +568,28 @@ async function fetchTcgdexPicture(
  */
 async function fetchPokemonTcgDataPicture(url: string, fetcher: typeof globalThis.fetch): Promise<Uint8Array> {
   try {
-    const body = await fetchTcgdexPicture(url, fetcher, "image/png");
-    return await encodeWebp(body).catch(() => {
-      throw new Error(`Pokemon TCG Data picture cannot be read for ${url}.`, {
-        cause: new BoundedHttpObjectError("response-invalid"),
-      });
-    });
+    return await readPng(await fetchTcgdexPicture(url, fetcher, "image/png"), "Pokemon TCG Data", url);
   } catch (error) {
     if (!(error instanceof Error && error.cause instanceof BoundedHttpObjectError)) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("response-invalid", error.cause.httpStatus) });
   }
+}
+
+/** A print's own picture as WebP. The back of a card counts as no picture. */
+async function fetchPrintPicture(url: string, fetcher: typeof globalThis.fetch): Promise<Uint8Array> {
+  const body = await fetchTcgdexPicture(url, fetcher, "image/png");
+  if (createHash("sha256").update(body).digest("hex") === scrydexCardBack) {
+    throw new Error(`Scrydex has no picture at ${url}.`, { cause: new BoundedHttpObjectError("not-found") });
+  }
+  return readPng(body, "Scrydex", url);
+}
+
+async function readPng(body: Uint8Array, source: string, url: string): Promise<Uint8Array> {
+  return encodeWebp(body).catch(() => {
+    throw new Error(`${source} picture cannot be read for ${url}.`, {
+      cause: new BoundedHttpObjectError("response-invalid"),
+    });
+  });
 }
 
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {
@@ -586,6 +613,9 @@ function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefin
 }
 
 function buildImageDisclaimer(variantLabel: string, imageBaseUrl: string): string {
+  if (isPrintPicture(imageBaseUrl)) {
+    return `There is no image of this print. This Catalog Item represents the ${variantLabel} variant, and the image shows the print most like it.`;
+  }
   const source = isPokemonTcgDataPicture(imageBaseUrl) ? "Pokemon TCG Data" : "TCGDex";
   return `${source} provides one image for this card number. This Catalog Item represents the ${variantLabel} variant, so the image may not show the exact foil or pattern.`;
 }

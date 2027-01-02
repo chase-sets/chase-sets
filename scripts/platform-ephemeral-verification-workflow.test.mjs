@@ -427,7 +427,7 @@ describe("platform ephemeral verification workflow", () => {
     );
   });
 
-  it("runs the API without Node only when asked, and then verifies no release and reaches no provider", () => {
+  it("runs the API without Node only when asked, and then verifies no release and tells no provider of a webhook", () => {
     const { on, jobs } = parse(verification);
     expect(on.workflow_dispatch.inputs.native_api_alone).toMatchObject({ default: false, type: "boolean" });
     const verify = jobs["verify-release"];
@@ -439,7 +439,6 @@ describe("platform ephemeral verification workflow", () => {
     const names = verify.steps.map(({ name }) => name);
     for (const name of [
       "Register verification provider webhooks",
-      "Stripe money smoke",
       "Hold for preview census",
       "Write ephemeral verification evidence",
       "Upload ephemeral verification evidence",
@@ -457,7 +456,12 @@ describe("platform ephemeral verification workflow", () => {
     const proof = named("Prove that the API ran without Node");
     expect(proof.if).toBe("always() && inputs.native_api_alone && steps.deploy.outcome == 'success'");
     expect(proof.run).toContain("native-api-alone-proof.mjs");
-    expect(names.indexOf(proof.name)).toBeGreaterThan(names.indexOf("Smoke check"));
+    // The money smoke asks the host too, and signs its webhooks with the secrets that were made for this run.
+    expect(named("Stripe money smoke")).not.toHaveProperty("if");
+    expect(named("Apply verification Kubernetes runtime secrets").run).toContain(
+      'echo "::add-mask::$secret"\n    export "$name=$secret"\n    echo "$name=$secret" >> "$GITHUB_ENV"',
+    );
+    expect(names.indexOf(proof.name)).toBeGreaterThan(names.indexOf("Stripe money smoke"));
     expect(names.indexOf(proof.name)).toBeLessThan(names.indexOf("Delete verification Kubernetes namespace"));
     expect(named("Delete verification Kubernetes namespace").if).not.toContain("native_api_alone");
   });

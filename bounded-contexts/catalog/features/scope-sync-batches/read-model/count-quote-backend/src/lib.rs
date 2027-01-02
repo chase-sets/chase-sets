@@ -40,8 +40,8 @@ pub use usage_authority::{
     UsageHistoryQuery, UsageHistoryRow,
 };
 
-use fingerprint::{Fields, canonical_json, canonical_object, sha256};
-use serde_json::{Error, from_str, json, value::RawValue};
+use fingerprint::{Fields, canonical_json, canonical_object, members_fingerprint, sha256};
+use serde_json::{Error, from_str, value::RawValue};
 
 const COUNT_FRESH_MS: i64 = 900_000;
 
@@ -61,9 +61,11 @@ pub struct QuoteOwner(String);
 
 impl QuoteOwner {
     pub fn from_admitted_context(tenant: &str, account: &str, user: &str) -> Self {
-        Self(sha256(
-            &json!({ "account": account, "tenantId": tenant, "user": user }).to_string(),
-        ))
+        Self(members_fingerprint([
+            ("account", account),
+            ("tenantId", tenant),
+            ("user", user),
+        ]))
     }
 }
 

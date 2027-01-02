@@ -7,7 +7,6 @@ export const OPERATOR_RELEASE_WORKFLOWS = Object.freeze([
   "platform-production.yml",
   "platform-production-stale-helm-recovery.yml",
   "platform-staging-reset.yml",
-  "platform-registry-cleanup.yml",
 ]);
 // The order a run moves through, so reading them in turn cannot miss one that moves on in between.
 const NOT_STARTED = ["requested", "queued", "pending"];

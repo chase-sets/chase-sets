@@ -6,11 +6,8 @@ import { runAgentToolProbe } from "./smoke-agent-tools.mjs";
 const host = "https://marketplace.staging.chasesets.com";
 const registered = { accountId: "acc_smoke", email: "smoke@chasesets.test" };
 const words = "words nobody should print";
-const schemas = new Map(
-  JSON.parse(readFileSync("deployables/platform-api/native/src/agent_tools/services.json", "utf8"))
-    .services.flatMap(({ tools = [] }) => tools)
-    .map(({ name, inputSchema }) => [name, inputSchema]),
-);
+const catalog = JSON.parse(readFileSync("deployables/platform-api/native/src/agent_tools/services.json", "utf8"));
+const known = new Map(catalog.services.flatMap(({ tools = [] }) => tools).map((tool) => [tool.name, tool]));
 const reads = [
   "catalog.list-blueprints",
   "pricing.recommend-price",
@@ -40,6 +37,10 @@ function api(refuse) {
     const refused = refuse(name, asked.filter((one) => one.tool === name).length, by);
     if (refused) return refused;
     const told = (structuredContent) => ({ told: { structuredContent, isError: false } });
+    const { title, guardrails } = known.get(name);
+    if (guardrails.confirmation.required && !(given.confirmed && given.confirmationText === `${title}.`)) {
+      return { told: { isError: true, content: [{ type: "text", text: words }] } };
+    }
     if (name === "payments.get-payment") {
       return { told: { isError: true, content: [{ type: "text", text: "Payment not found." }] } };
     }
@@ -157,7 +158,7 @@ describe("Agent tool probe", () => {
   it("gives each tool only what its schema names, and all that it requires", async () => {
     const { asked } = await run();
     for (const { tool, body } of asked.filter((one) => one.tool)) {
-      const { properties, required = [] } = schemas.get(tool);
+      const { properties, required = [] } = known.get(tool).inputSchema;
       const given = Object.keys(body.params.arguments);
       expect([tool, given.filter((name) => !(name in properties))]).toEqual([tool, []]);
       expect([tool, required.filter((name) => !given.includes(name))]).toEqual([tool, []]);
