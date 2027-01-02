@@ -212,6 +212,31 @@ export async function files(bench: Bench) {
       2,
     ],
     [
+      "what a listing with photos may say",
+      file(live, [
+        {},
+        ...[
+          { Title: `${words} "a", b`, Number: "232", "Photo URL": "https://pictures.example.test/1.jpg?token=a#b" },
+          { Title: "a\0b", Condition: "", "Total Quantity": "01", "TCG Marketplace Price": "" },
+          { Condition: "a\0", "Total Quantity": "1000001", "TCG Marketplace Price": "90071992547409.92" },
+          { "Total Quantity": "1000000", "TCG Marketplace Price": "$1", "Photo URL": "http://example.test/a" },
+          { "Total Quantity": "-0", "Photo URL": "HTTPS://me:a@Example.test:443/a b/../\u00e9.jpg" },
+          { "Total Quantity": "0", "Photo URL": "https://b\u00fccher.test:8443" },
+          { "TCGplayer Id": `C-${"7".repeat(40)}`, "Photo URL": "no address" },
+        ].map((told, n) => ({ "TCGplayer Id": `C-${700 + n}`, ...told })),
+        {},
+      ]),
+      2,
+    ],
+    [
+      "many listings with photos",
+      file(live, [
+        {},
+        ...some(4_000, (n) => ({ "TCGplayer Id": `C-${n}`, "Photo URL": `https://pictures.example.test/${n}.jpg` })),
+      ]),
+      1,
+    ],
+    [
       "more than one statement holds",
       file(
         live,
@@ -272,7 +297,7 @@ export async function files(bench: Bench) {
   );
   await taken(bench, "a staged file", upload(bench, own.staged, first, { ...onStage, as: "n".repeat(512) }), 3);
   for (const door of doors) await taken(bench, "the next of it", upload(bench, own.staged, first, onStage), 3, door);
-  const plain = file(bare, some(2));
+  const plain = file(bare, [{}, {}, { "TCGplayer Id": "C-1" }]);
   await taken(bench, "one that looks otherwise", upload(bench, own.staged, plain, onStage), "header-mismatch");
   const none = upload(bench, own.staged, "a\nb", onStage);
   await taken(bench, "one that is no staged file", none, "header-missing-required-column");

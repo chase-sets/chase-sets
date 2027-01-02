@@ -88,8 +88,8 @@ pub(crate) const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1,
 pub(crate) const STORED: &str = "SELECT 1 FROM channel_inventory_snapshots WHERE snapshot_id=$1";
 pub(crate) const GENERATION: &str = "SELECT coalesce(max(snapshot_generation),0)+1 AS next_generation FROM channel_inventory_snapshots WHERE connection_id=$1 AND surface=$2";
 pub(crate) const SNAPSHOT: &str = "INSERT INTO channel_inventory_snapshots
-     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
-     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6::text::timestamptz,$7::text::timestamptz,$8)";
+     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source,custom_listings)
+     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6::text::timestamptz,$7::text::timestamptz,$8,$9::text::jsonb)";
 pub(crate) const ROWS: &str = "INSERT INTO channel_inventory_snapshot_rows
      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
       pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
@@ -478,7 +478,22 @@ impl<'a> Claim<'a> {
             &snapshot.captured_at,
             &source,
         ];
-        execute(handler, SNAPSHOT, &values).await?;
+        let customs = snapshot.customs();
+        let [
+            id,
+            generation,
+            connection,
+            live,
+            count,
+            ingested,
+            captured,
+            source,
+        ] = values;
+        let kept: [&(dyn ToSql + Sync); 9] = [
+            id, generation, connection, live, count, ingested, captured, source, &customs,
+        ];
+        execute(handler, SNAPSHOT, &kept).await?;
+        drop(customs);
         for page in snapshot.stored() {
             let page = page.ok_or(Error::State)?;
             let mut values = values;

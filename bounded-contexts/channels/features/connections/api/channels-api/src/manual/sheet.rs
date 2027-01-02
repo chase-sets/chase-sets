@@ -7,6 +7,7 @@ use super::{INVALID, RECORDS, Stop};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::HashSet, fmt::Write};
+use url::{Position, Url};
 
 /// `manualSyncIngestContract.maxRecords`
 const MOST_RECORDS: usize = 100_000;
@@ -23,6 +24,7 @@ const TOTAL: &str = "Total Quantity";
 const DELTA: &str = "Add to Quantity";
 const PRICE: &str = "TCG Marketplace Price";
 const CONDITION: &str = "Condition";
+const PHOTO: &str = "Photo URL";
 
 /// `tcgplayerLiveExportHeader`
 pub const LIVE: [&str; 16] = [
@@ -41,7 +43,7 @@ pub const LIVE: [&str; 16] = [
     TOTAL,
     DELTA,
     PRICE,
-    "Photo URL",
+    PHOTO,
 ];
 
 /// The columns a staged file has besides others.
@@ -222,6 +224,8 @@ pub struct Sheet {
     pub header: Vec<String>,
     /// How many rows are listings of products.
     pub count: usize,
+    /// How long [`Sheet::customs`] is, at most. A staged file has none.
+    pub customs: usize,
 }
 
 impl Sheet {
@@ -273,7 +277,11 @@ impl Sheet {
             return Err(MISMATCH);
         }
         let header: Vec<String> = fields.drain(..).map(Cow::into_owned).collect();
-        let mut sheet = Self { header, count: 0 };
+        let mut sheet = Self {
+            header,
+            count: 0,
+            customs: if surface == Surface::Live { 2 } else { 0 },
+        };
         let places = Places::of(&sheet.header).ok_or(MALFORMED)?;
         let mut known = HashSet::with_capacity(count);
         while let Some(width) = records.next(&mut fields, sheet.header.len())? {
@@ -285,6 +293,9 @@ impl Sheet {
                 return Err(TWICE);
             }
             sheet.count += usize::from(row.stock.is_some());
+            if row.stock.is_none() && surface == Surface::Live {
+                sheet.customs += custom(&fields, records.count).to_string().len() + 1;
+            }
         }
         if sheet.count == 0 {
             return Err(EMPTY);
@@ -294,6 +305,24 @@ impl Sheet {
 
     pub fn has_condition(&self) -> bool {
         self.header.iter().any(|name| name == CONDITION)
+    }
+
+    /// The seller's listings with photos in the live file this was read from, as a JSON list.
+    pub fn customs(&self, text: &str) -> String {
+        let mut list = String::with_capacity(self.customs);
+        list.push('[');
+        let (mut records, mut fields) = (Records::new(text), Vec::new());
+        let _ = records.next(&mut fields, 0);
+        while let Ok(Some(_)) = records.next(&mut fields, LIVE.len()) {
+            if fields.first().is_some_and(|id| is_custom(id)) {
+                if list.len() > 1 {
+                    list.push(',');
+                }
+                let _ = write!(list, "{}", custom(&fields, records.count));
+            }
+        }
+        list.push(']');
+        list
     }
 
     /// The rows of the file this was read from.
@@ -348,6 +377,49 @@ impl Rows<'_> {
     }
 }
 
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether TCGplayer gives a row the number of a listing with photos, which names no product.
+fn is_custom(id: &str) -> bool {
+    id.strip_prefix("C-").is_some_and(is_number)
+}
+
+/// `readCustomListing`: the listing with photos in a row of a live file. What cannot be read of it is
+/// kept as not known, because one odd listing must not refuse the file.
+fn custom(fields: &[Cow<'_, str>], number: usize) -> Value {
+    let cell = |name: &str| {
+        let field = LIVE.iter().zip(fields).find(|(column, _)| **column == name);
+        let text = field.map_or("", |(_, field)| &**field);
+        // PostgreSQL stores no NUL in JSON.
+        if text.contains('\0') { "" } else { text }
+    };
+    let (total, price) = (cell(TOTAL), cell(PRICE));
+    let quantity = (!total.starts_with('-')).then(|| whole(total, 0)).flatten();
+    let photo = Url::parse(cell(PHOTO)).ok();
+    let photo = photo
+        .filter(|photo| photo.scheme() == "https")
+        .map(|photo| {
+            let host = &photo[Position::BeforeHost..Position::AfterPort];
+            format!("https://{host}{}", photo.path())
+        });
+    json!({
+        "externalId": cell(ID),
+        "productLine": cell("Product Line"),
+        "setName": cell("Set Name"),
+        "productName": cell("Product Name"),
+        "title": cell("Title"),
+        "number": cell("Number"),
+        "conditionText": Some(cell(CONDITION)).filter(|condition| !condition.is_empty()),
+        "quantity": quantity,
+        "priceAmountText": price,
+        "priceAmountMinor": cents(price),
+        "photoUrl": photo,
+        "rowNumber": number,
+    })
+}
+
 /// Where a file has what is read of a row.
 struct Places {
     id: usize,
@@ -386,8 +458,7 @@ impl Places {
     fn row<'a>(&self, fields: &'a [Cow<'a, str>]) -> Result<Listed<'a>, Why> {
         let field = |at: usize| fields.get(at).map_or("", |field| &**field);
         let id = field(self.id);
-        let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        if id.strip_prefix("C-").is_some_and(is_number) {
+        if is_custom(id) {
             return Ok(Listed {
                 id,
                 condition: "",
@@ -719,5 +790,180 @@ mod tests {
             assert_eq!(cents(text), right, "{text}");
         }
         assert_eq!(cents(&"9".repeat(40)), None);
+    }
+
+    fn live_row(over: &[(&str, &str)]) -> String {
+        let field = |name: &&str| {
+            let over = over.iter().find(|(column, _)| column == name);
+            let text = over.map_or("0", |(_, text)| *text);
+            format!("\"{}\"", text.replace('"', "\"\""))
+        };
+        LIVE.iter().map(field).collect::<Vec<_>>().join(",")
+    }
+
+    fn photographed(rows: &[String]) -> Value {
+        let file = format!(
+            "{}\n{}\n{}",
+            LIVE.join(","),
+            live_row(&[(ID, "1")]),
+            rows.join("\n")
+        );
+        let sheet = Sheet::read(&file, Surface::Live, None).unwrap();
+        let customs = sheet.customs(&file);
+        assert!(sheet.count == 1 && customs.len() <= sheet.customs);
+        serde_json::from_str(&customs).unwrap()
+    }
+
+    #[test]
+    fn a_listing_with_photos_is_kept_beside_the_rows() {
+        assert_eq!(photographed(&[]), json!([]));
+        let first = live_row(&[
+            (ID, "C-700"),
+            ("Product Line", "Pokemon"),
+            ("Title", "a \"b\""),
+            (CONDITION, "Near Mint"),
+            (TOTAL, "1"),
+            (PRICE, "120.00"),
+            (PHOTO, "https://pictures.example/700.jpg?token=x"),
+        ]);
+        let second = live_row(&[
+            (ID, &format!("C-{}", "0".repeat(40))),
+            ("Title", "a\0b"),
+            (CONDITION, ""),
+            (TOTAL, "many"),
+            (PRICE, ""),
+            (PHOTO, ""),
+        ]);
+        assert_eq!(
+            photographed(&[first, second]),
+            json!([
+                {
+                    "externalId": "C-700", "productLine": "Pokemon", "setName": "0", "productName": "0",
+                    "title": "a \"b\"", "number": "0", "conditionText": "Near Mint", "quantity": 1,
+                    "priceAmountText": "120.00", "priceAmountMinor": 12_000,
+                    "photoUrl": "https://pictures.example/700.jpg", "rowNumber": 3,
+                },
+                {
+                    "externalId": format!("C-{}", "0".repeat(40)), "productLine": "0", "setName": "0",
+                    "productName": "0", "title": "", "number": "0", "conditionText": null, "quantity": null,
+                    "priceAmountText": "", "priceAmountMinor": null, "photoUrl": null, "rowNumber": 4,
+                },
+            ])
+        );
+        let many = [
+            "0", "1000000", "1000001", "-0", "-1", "01", "1.0", "", "9999999",
+        ];
+        let rows = many.iter().enumerate();
+        let rows = rows.map(|(at, many)| live_row(&[(ID, &format!("C-{at}")), (TOTAL, many)]));
+        let told = photographed(&rows.collect::<Vec<_>>());
+        let told = told.as_array().unwrap().iter();
+        let none = Value::Null;
+        assert_eq!(
+            told.map(|one| &one["quantity"]).collect::<Vec<_>>(),
+            [
+                &json!(0),
+                &json!(1_000_000),
+                &none,
+                &none,
+                &none,
+                &none,
+                &none,
+                &none,
+                &none
+            ]
+        );
+        // A staged file says nothing of them that is kept.
+        let sheet = read(&format!("{HEAD}\nC-1,1,0,,\n1,0,0,,")).unwrap();
+        assert_eq!((sheet.count, sheet.customs), (1, 0));
+    }
+
+    /// What `URL.parse` of Node.js 24 makes of each address.
+    #[test]
+    fn the_address_of_a_photo_is_https_and_has_no_query() {
+        for (said, right) in [
+            (
+                "https://pictures.example/listing/700.jpg?token=private",
+                Some("https://pictures.example/listing/700.jpg"),
+            ),
+            (
+                "HTTPS://Pictures.Example:443/a",
+                Some("https://pictures.example/a"),
+            ),
+            (
+                "https://p.example:8443/a b/\u{e9}.jpg#x",
+                Some("https://p.example:8443/a%20b/%C3%A9.jpg"),
+            ),
+            (
+                "https://user:secret@p.example/a",
+                Some("https://p.example/a"),
+            ),
+            (
+                "https://b\u{fc}cher.example/\u{df}",
+                Some("https://xn--bcher-kva.example/%C3%9F"),
+            ),
+            ("https://p.example", Some("https://p.example/")),
+            (
+                "https://p.example/a/../b/./c",
+                Some("https://p.example/b/c"),
+            ),
+            (
+                "https://p.example/%2e%2E/x%zz",
+                Some("https://p.example/x%zz"),
+            ),
+            (
+                "  https://p.example/a\t/b\n ",
+                Some("https://p.example/a/b"),
+            ),
+            ("https://p.example/a^b", Some("https://p.example/a%5Eb")),
+            ("https://p.example/a|c", Some("https://p.example/a|c")),
+            (
+                "https://p.example/`{d}'\"<e>\\f",
+                Some("https://p.example/%60%7Bd%7D'%22%3Ce%3E/f"),
+            ),
+            ("http://p.example/a", None),
+            ("not an address", None),
+            ("", None),
+            ("//p.example/a", None),
+            ("https://", None),
+            ("https:p.example/a", Some("https://p.example/a")),
+            ("https://1.2.3/a", Some("https://1.2.0.3/a")),
+            ("https://[::1]:80/a", Some("https://[::1]:80/a")),
+            (
+                "https://p.example/\u{1f600}",
+                Some("https://p.example/%F0%9F%98%80"),
+            ),
+            ("https://a b/c", None),
+            ("https://p_x.example/a", Some("https://p_x.example/a")),
+            ("https://\u{ff25}\u{ff38}.com/a", Some("https://ex.com/a")),
+            (
+                "https://p.example/a;b=1,2&3@4:5",
+                Some("https://p.example/a;b=1,2&3@4:5"),
+            ),
+            ("blob:https://p.example/a", None),
+            ("https://p.example./a", Some("https://p.example./a")),
+            ("https://-a-.example/x", Some("https://-a-.example/x")),
+            ("https://xn--a/x", Some("https://xn--a/x")),
+            (
+                "https://p.example/\u{85}\u{a0}x",
+                Some("https://p.example/%C2%85%C2%A0x"),
+            ),
+            ("https://p.example:0/a", Some("https://p.example:0/a")),
+            ("https://p.example:65536/a", None),
+            ("https://ex%41mple.com/a", Some("https://example.com/a")),
+            ("https://a%00b/c", None),
+            ("https://p.example/\u{1}", Some("https://p.example/")),
+            ("https://0x7f.1/a", Some("https://127.0.0.1/a")),
+        ] {
+            let fields: Vec<Cow<'_, str>> = LIVE
+                .map(|name| {
+                    if name == PHOTO {
+                        said.into()
+                    } else {
+                        "".into()
+                    }
+                })
+                .into();
+            assert_eq!(custom(&fields, 2)["photoUrl"].as_str(), right, "{said:?}");
+        }
     }
 }

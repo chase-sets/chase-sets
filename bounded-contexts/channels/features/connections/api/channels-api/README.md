@@ -173,7 +173,10 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     transaction under the lock of that list numbers it, stores its rows a megabyte at a time, and locks the stream
     of the connection last, so that nothing is kept of one that ended meanwhile. The first staged file of a
     connection says which columns every later one has. A file that is no such list is 200 with `refused` and its
-    reason, and nothing of it is kept. No event tells of a file, and nothing is asked of TCGplayer.
+    reason, and nothing of it is kept. No event tells of a file, and nothing is asked of TCGplayer. The listings
+    with photos in a live file, those with a number that begins with `C-`, are no rows. They are kept beside them in
+    `custom_listings`, each with what can be read of it: a quantity, a price or a photo's address that cannot be
+    read is null, and the address is https and without its query. A staged file leaves that column null.
 17. What a seller says of their own upload is an event of `channels.tcgplayer-sync-run-{runId}`. It is taken once,
     of a run that was downloaded by hand, at the revision the caller names and until its lease ends. The run is
     then awaiting verification. The event and what the projection makes of it are one transaction.
