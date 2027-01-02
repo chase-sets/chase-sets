@@ -243,9 +243,9 @@ stays a 501, since it may mean a route.
 
 So that a route which is only missing here isn't taken for one of these, `src/typescript-routes.json` holds all routes of
 the TypeScript API, and a test asks that each has a rule or stands in `src/unported.rs`. Whoever adds a route there renews
-the list with `native-typescript-routes.test.ts` (`-u`), and then ports the route or adds it to `src/unported.rs`. That
-file also has the questions of browsers (`OPTIONS`) that the TypeScript API answers in front of its routes, which that
-list doesn't have.
+the list with `native-typescript-routes.test.ts` (`-u`), and then ports the route or adds it to `src/unported.rs`. The
+list doesn't have the questions of browsers (`OPTIONS`) that the TypeScript API answers in front of its routes, those of
+`/mcp` and `/ucp/mcp`; they have their rules here.
 
 ## Configuration
 
