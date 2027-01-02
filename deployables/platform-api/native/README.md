@@ -78,7 +78,10 @@ only a write that has to wait may take some of those. A small answer therefore d
    `platform-api.native.no-room` is logged.
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
-   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB, and then for what it
+   needs beyond those. Each of these waits has the whole time of point 2, and the write keeps its connection and its locks meanwhile. Who waits for the second part and has none of it, a read or a write, takes nothing before all it
+   waits for is free. So the room a large request still needs is not held by others that wait and have none.
+   A body that counts for more than 24 MiB can be kept out by writes that grow until its time ends, and so can those behind it. What an append
    itself is told is not counted, so nobody waits for room with the lock of the event store unless the
    handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
    of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
@@ -103,7 +106,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    while the host looks up who asks or waits for a projection, that goes for any request.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
-   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
+   the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
    databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
    A body of more than 10.6 MiB never has room. A route of the TypeScript API that takes larger ones leaves those to it
@@ -201,7 +204,7 @@ a context taken out takes its exceptions with it.
 and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
 all requests but those for its own health. The list `api-relays` of the
 [Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
-route once for each method and reason (`platform-api.native.relayed`).
+route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for.
 
 | `reason`       | Why                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -214,8 +217,9 @@ route once for each method and reason (`platform-api.native.relayed`).
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
-build lists none it is `none`. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
+are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
+for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
 
 The two counts differ from what callers saw in three ways:
 
@@ -797,6 +801,20 @@ Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. The turning on of agents' revocations, which a release does with the TypeScript command.
+
+## In the development stack
+
+`CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
+contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
+TypeScript API alone. Build the host first with `cargo build` here, or name another build with
+`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
+`platform-health`: the browser tests wait until the API says that it is ready.
+
+The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
+through this host each day on main, and by hand
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
+share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
+suite took and the most memory the host had.
 
 ## Database access
 

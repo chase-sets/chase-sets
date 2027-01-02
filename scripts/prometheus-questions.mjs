@@ -200,8 +200,8 @@ export const lists = {
 
 class Unanswered extends Error {}
 
-/** A label's value as it may be printed. A route is a template, whose parameters are all `:id`. */
-const route = /^(?:none|(?:\/(?::id|[\w.-]{1,60})){1,16})$/u;
+/** A label's value as it may be printed. A route is a template, whose parameters are all `:id`, or how others begin. */
+const route = /^(?:none|(?:\/(?::id|[\w.-]{1,60})){1,16}(?:\/\*)?)$/u;
 const plain = (label, value) => ((label === "route" ? route : /^[\w.-]{1,60}$/u).test(value ?? "") ? value : "(other)");
 
 async function ask(question, { environment, token, fetchImpl }) {

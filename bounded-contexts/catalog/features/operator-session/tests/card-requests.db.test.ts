@@ -393,4 +393,102 @@ describeDb("a set's TCGplayer card request", () => {
       { stream_id: "catalog.item-itm_xatu", key: "product:6" },
     ]);
   });
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/15404
+  it("takes in a large set without reading the links of every other Item, and a second time without its own", async () => {
+    const pool = db();
+    const { services, store } = await composeSealedProducts(pool);
+    const count = 340;
+    const numbers = Array.from({ length: count }, (_, index) => index + 1);
+    for (const number of numbers)
+      await services.items.commandHandler({
+        streamId: `catalog.item-itm_large_${number}`,
+        command: {
+          type: "CreateCatalogItem",
+          itemId: `itm_large_${number}` as never,
+          title: { defaultLocale: "en", values: { en: `Card ${number}` } } as never,
+        },
+        context: testContext,
+      });
+    await pool.query(
+      `INSERT INTO catalog_items (catalog_item_id, title, status)
+       SELECT 'itm_large_' || n, 'Card ' || n, 'active' FROM generate_series(1, $1) n`,
+      [count],
+    );
+    await pool.query(
+      `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
+        identity_json, proposed_catalog_item_facts_json, promotion_intent, applied_catalog_item_id)
+       SELECT 'cand_large_' || n, 'scope-large', 'cand_large_' || n, 'promoted',
+              jsonb_build_object('productForm', 'single', 'languageCode', 'en', 'collectorNumber', n::text, 'variantKey', 'standard'),
+              jsonb_build_object('name', 'Card ' || n), 'create-catalog-item', 'itm_large_' || n
+         FROM generate_series(1, $1) n`,
+      [count],
+    );
+    await pool.query(
+      `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
+       SELECT 'catalog.item-itm_other_' || n, 1, now() FROM generate_series(1, 20000) n`,
+    );
+    await pool.query(
+      `INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category,
+        event_type, payload, occurred_at, recorded_at, performed_by_user_id, for_account_id)
+       SELECT 'evt_other_' || n, 'catalog.item-itm_other_' || n, 1, $1, 'catalog', 'item',
+              'catalog.catalog-item.external-catalog-item-reference-linked',
+              jsonb_build_object('providerKey', 'tcgplayer', 'externalKey', 'product:' || (1000000 + n)),
+              now(), now(), 'usr_other', 'acc_other'
+         FROM generate_series(1, 20000) n`,
+      [testContext.tenantId],
+    );
+    await pool.query("ANALYZE event_store_events");
+
+    type Plan = Readonly<{ "Rows Removed by Filter"?: number; "Actual Loops": number; Plans?: readonly Plan[] }>;
+    const discarded = (plan: Plan): number =>
+      (plan["Rows Removed by Filter"] ?? 0) * plan["Actual Loops"] +
+      (plan.Plans ?? []).reduce((sum, part) => sum + discarded(part), 0);
+    let discardedLinks = 0;
+    let streamReads = 0;
+    const link = () =>
+      linkTcgplayerCardProducts({
+        post: {
+          contractVersion: 1,
+          kind: "card-products",
+          observedAt,
+          productLineId: 3,
+          setId: 1,
+          setName: "Large Set",
+          products: numbers.map((number) => ({
+            productId: number,
+            productName: `Card ${number}`,
+            number: `${number}/${count}`,
+          })),
+        },
+        unitKey: "tcgplayer:pokemon:single-card:source-observation-import",
+        scopeRecordId: "scope-large",
+        context: testContext,
+        db: {
+          query: async (text: string, values?: readonly unknown[]) => {
+            if (text.includes("event_store_events")) {
+              const { rows } = await pool.query<{ "QUERY PLAN": readonly [{ Plan: Plan }] }>(
+                `EXPLAIN (ANALYZE, FORMAT JSON) ${text}`,
+                values,
+              );
+              discardedLinks += discarded(rows[0]!["QUERY PLAN"][0].Plan);
+            }
+            return pool.query(text, values) as never;
+          },
+        },
+        eventStore: {
+          ...store,
+          readStream: (input) => {
+            streamReads++;
+            return store.readStream(input);
+          },
+        },
+      });
+
+    expect(await link()).toMatchObject({ recorded: count, unchanged: 0, exclusions: [] });
+    expect(discardedLinks).toBe(0);
+    streamReads = 0;
+    expect(await link()).toMatchObject({ recorded: 0, unchanged: count, exclusions: [] });
+    expect(streamReads).toBe(0);
+  });
 });
