@@ -32,7 +32,8 @@ use crate::{
 /// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
 /// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`. The
 /// seller's look through the listings to mark is the API's, found by who they are, so no address
-/// carries one.
+/// carries one. `looked` names the printing questions the seller's last answer for the whole page
+/// could not settle, as `ReviewInput::skus` does: asking them together again changes nothing.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {
@@ -40,11 +41,16 @@ pub struct Place {
     pub needs: Option<String>,
     pub slabs: Option<String>,
     pub held: Option<String>,
+    pub looked: Option<String>,
 }
 
 impl Place {
     fn held_open(&self) -> bool {
         self.show.as_deref() == Some("held")
+    }
+
+    fn looked(&self) -> Vec<(String, u64)> {
+        self.looked.as_deref().and_then(printings).unwrap_or_default()
     }
 }
 
@@ -67,6 +73,7 @@ pub struct ReviewInput {
     pub slabs: String,
     pub held: String,
     pub look: String,
+    pub looked: String,
 }
 
 /// What the page says about the seller's last answer.
@@ -124,21 +131,17 @@ pub struct ReviewScreen {
 }
 
 impl ReviewScreen {
-    /// The listings on the page that only ask whether they are the card in the printing TCGplayer
-    /// names, as `ReviewInput::skus` sends them; none unless one answer saves the seller another.
+    /// The listings on the page that one answer may confirm together, as `ReviewInput::skus` sends
+    /// them; none unless it saves the seller another.
     pub fn printings(&self) -> Option<(usize, String)> {
-        let asked: Vec<String> = self
-            .needs
-            .items
-            .iter()
-            .filter(|item| {
-                item.reason == "choose-printing"
-                    && matches!(&item.action, ChannelSkuAction::ChooseOption { dimension_name, options }
-                        if dimension_name.is_empty() && options.len() == 1)
-            })
-            .map(|item| format!("{}:{}", item.sku_id, item.revision))
-            .collect();
-        (asked.len() > 1).then(|| (asked.len(), asked.join(" ")))
+        let looked = self.place.looked();
+        let asked: Vec<_> = printing_questions(&self.needs).filter(|asked| !looked.contains(asked)).collect();
+        (asked.len() > 1).then(|| (asked.len(), named(&asked)))
+    }
+
+    /// Whether the seller still has to say which of their listings are raw cards, or to mark slabs.
+    pub fn asks_form(&self) -> bool {
+        self.slabs.is_some() || (self.review.form.assertion.is_none() && self.review.form.awaiting > 0)
     }
 
     /// "The rest are raw" covers only listings the seller has seen: it is offered on the list's last
@@ -159,6 +162,21 @@ impl ReviewScreen {
     pub fn look(&self) -> Option<&str> {
         self.slabs.as_ref().and_then(|page| page.look.as_deref())
     }
+}
+
+/// The listings of `page` that only ask whether they are the card in the printing TCGplayer names.
+fn printing_questions(page: &ChannelSkuItemPage) -> impl Iterator<Item = (String, u64)> + '_ {
+    let asked = page.items.iter().filter(|item| {
+        item.reason == "choose-printing"
+            && matches!(&item.action, ChannelSkuAction::ChooseOption { dimension_name, options }
+                if dimension_name.is_empty() && options.len() == 1)
+    });
+    asked.map(|item| (item.sku_id.clone(), item.revision))
+}
+
+/// Listings as `printings` reads them back.
+fn named(skus: &[(String, u64)]) -> String {
+    skus.iter().map(|(sku, revision)| format!("{sku}:{revision}")).collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) async fn page(
@@ -196,8 +214,19 @@ async fn show(
             }
             Err(error) => return read_failed(req, Some(viewer), error, after_write),
         },
+        // The summary carries twenty: where they can be confirmed together, the page shows more of them.
+        None if review.needs_you.next_cursor.is_some() && printing_questions(&review.needs_you).count() > 1 => {
+            match caller.channel_sku_items(Group::NeedsYou, None).await {
+                Ok(page) => page,
+                Err(error) => return read_failed(req, Some(viewer), error, after_write),
+            }
+        }
         None => review.needs_you.clone(),
     };
+    // Only what this page still asks, at the revision it was looked at.
+    let looked = asked.looked();
+    let looked: Vec<_> = printing_questions(&needs).filter(|asked| looked.contains(asked)).collect();
+    place.looked = Some(named(&looked)).filter(|looked| !looked.is_empty());
     // While the seller is marking slabs, the listings waiting on that answer are the page's work.
     // Each page read is recorded in the seller's look, which "the rest are raw" covers; the API
     // decides, so a page that continues no look of theirs carries none.
@@ -249,14 +278,31 @@ pub(crate) async fn act(
     Form(input): Form<ReviewInput>,
 ) -> HtmlResult {
     let kept = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
-    let mut place =
-        Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) };
+    let mut place = Place {
+        show: kept(&input.show),
+        needs: kept(&input.needs),
+        slabs: kept(&input.slabs),
+        held: kept(&input.held),
+        looked: kept(&input.looked),
+    };
     let caller = config.platform.caller(&headers, config.proto, None);
     let saved = if input.intent == "printings" {
         let Some(skus) = printings(&input.skus) else {
             return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
         };
-        caller.confirm_channel_sku_printings(&skus).await.map(Notice::Confirmed)
+        caller.confirm_channel_sku_printings(&skus).await.map(|told| {
+            let mut looked = place.looked();
+            looked.extend(skus.into_iter().filter(|(sku, _)| {
+                // One that waits for a listing we are still matching may be confirmed a moment later.
+                told.skus
+                    .iter()
+                    .any(|one| one.sku_id == *sku && matches!(one.outcome.as_str(), "another-printing" | "other-stock"))
+            }));
+            // No more than a page holds, the last ones asked about.
+            let looked = &looked[looked.len().saturating_sub(MOST)..];
+            place.looked = Some(named(looked)).filter(|looked| !looked.is_empty());
+            Notice::Confirmed(told.counts)
+        })
     } else {
         let Some(answer) = answer(&input) else {
             return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
@@ -295,6 +341,9 @@ pub(crate) async fn act(
     show(&req, &viewer, &config, &headers, place, Some(notice)).await
 }
 
+/// The most listings one answer confirms, and a page of them shows.
+const MOST: usize = 100;
+
 /// The listings a form confirms together, or `None` for a form the page never draws.
 fn printings(skus: &str) -> Option<Vec<(String, u64)>> {
     let skus: Option<Vec<_>> = skus
@@ -304,7 +353,7 @@ fn printings(skus: &str) -> Option<Vec<(String, u64)>> {
             Some((sku_id(sku)?, revision.parse().ok()?))
         })
         .collect();
-    skus.filter(|skus| !skus.is_empty() && skus.len() <= 100)
+    skus.filter(|skus| !skus.is_empty() && skus.len() <= MOST)
 }
 
 fn sku_id(sku: &str) -> Option<String> {

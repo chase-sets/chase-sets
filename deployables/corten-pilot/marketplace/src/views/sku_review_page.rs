@@ -43,7 +43,8 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let place = &screen.place;
     let at = |place: Place| url::SkuReview { place };
     let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
-    let needs_more = screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), ..place.clone() }));
+    let needs_more =
+        screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), looked: None, ..place.clone() }));
     let slabs_more = screen
         .slabs
         .as_ref()
@@ -55,6 +56,8 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .as_ref()
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { held: Some(after), ..place.clone() }));
+    // One filled button: the question about raw cards has it while it is open.
+    let printings_variant = if screen.asks_form() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     html! {
         <section id={SkuReviewId} class={Page}>
             <header class={Heading}>
@@ -164,7 +167,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                             <input type="hidden" name={ReviewInput::FIELDS.intent} value="printings">
                             <input type="hidden" name={ReviewInput::FIELDS.skus} value={skus}>
                             <Keep place={place} />
-                            <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                            <button type="submit" class={Button {variant:printings_variant,size:ButtonSize::Md}}>
                                 {t.sku_review_printings_confirm()}
                             </button>
                         </form>
@@ -208,6 +211,7 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
         if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
         if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
         if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
+        if let Some(looked) = &place.looked { <input type="hidden" name={f.looked} value={looked}> }
     }
 }
 

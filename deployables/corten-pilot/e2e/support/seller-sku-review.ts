@@ -175,7 +175,11 @@ function reviewApi(printings: boolean) {
       const confirmed = confirming.filter((sku) => sent.includes(sku.skuId) && sku.name === "Kuriboh").length;
       confirming = confirming.filter((sku) => sku.name !== "Kuriboh");
       matched += confirmed;
-      return json({ kind: "confirmed", confirmed, changed: 0, needsLook: confirming.length, skus: [] });
+      const skus = sent.map((skuId) => ({
+        skuId,
+        outcome: confirming.some((sku) => sku.skuId === skuId) ? "another-printing" : "confirmed",
+      }));
+      return json({ kind: "confirmed", confirmed, changed: 0, needsLook: confirming.length, skus });
     }
     const answered = /^\/api\/inventory\/channel-skus\/tcgplayer\/(\d+)\/answer$/.exec(url.pathname);
     if (answered?.[1] === "7001001" && body.optionId === "opt_reverse" && body.revision === 3 && needsPrinting) {
@@ -359,10 +363,12 @@ export function registerSellerSkuReviewTests() {
       page,
       async (origin, writes) => {
         await page.goto(origin + reviewPath);
-        await page.getByRole("button", { name: "These are the cards shown" }).click();
-        await expect(page.getByText("Confirmed: 1. Still need a look: 2.")).toBeVisible();
+        await page.getByRole("button", { name: "Confirm these printings" }).click();
+        await expect(page.getByText("Confirmed: 1. Not confirmed: 2.")).toBeVisible();
         await expect(page.getByText("Kuriboh")).toHaveCount(0);
         await expect(page.getByRole("heading", { name: "Feral Imp" })).toHaveCount(2);
+        // Asking the same two again could only get the same answer.
+        await expect(page.getByRole("button", { name: "Confirm these printings" })).toHaveCount(0);
         const skus = ["7004001", "7004002", "7004003"].map((skuId) => ({ skuId, revision: 3 }));
         expect(writes).toEqual([{ path: root + "/tcgplayer/confirm-printings", body: { skus } }]);
       },
