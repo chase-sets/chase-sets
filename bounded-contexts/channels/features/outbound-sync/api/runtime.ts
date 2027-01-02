@@ -58,6 +58,7 @@ import {
   settleTrackingWriteBack,
 } from "./tracking-writeback";
 import { assertClaimedOperationClaimant, canonicalJson } from "../domain/validation";
+import { readInPlaceEvidence, recordInPlaceEvidence } from "./listings-in-place";
 import { assertClaimedSubjectOutcome } from "../domain/subject-outcome-validation";
 import {
   assertOrderPullReportFence,
@@ -1314,8 +1315,22 @@ async function settleClaimedMember(
     // Abandoning without a Staged verdict (for example a cancelled manual run) is no evidence the hold cleared.
     const kept = reason || recovered ? null : prior;
     const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
-    // A satisfied batch needs nothing until its desire changes (which resets this) or Staged moves, so it
-    // is checked hourly at most, never re-claimed at once.
+    // The extension found the listing already as wanted. Once the newest Live export says so too, the change is done
+    // without an upload, so a later edit on TCGplayer is the seller's to decide, as for a listing Chase Sets sent.
+    const evidence = reported === stagedSatisfiedReason ? await readInPlaceEvidence(db, operation, terminalAt) : null;
+    if (
+      evidence &&
+      (await dependencies.recordOutcome!(db, operation, {
+        kind: "succeeded",
+        externalListingId: evidence.externalListingId,
+      })) === "applied"
+    ) {
+      await terminalize(db, operation, "succeeded", null, null, "applied", terminalAt, false);
+      await recordInPlaceEvidence(db, operation.operationId, evidence);
+      return;
+    }
+    // Until then a satisfied batch needs nothing until its desire changes (which resets this) or Staged moves, so
+    // it is checked hourly at most, never re-claimed at once.
     const baseMinutes =
       reason === "staged-overflow" ? 1440 : reason === "staged-unlinked" || reason === stagedSatisfiedReason ? 60 : 5;
     const capMinutes = reason === "staged-overflow" ? 7 * 1440 : 360;

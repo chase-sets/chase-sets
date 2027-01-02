@@ -94,7 +94,12 @@ export function indexClaimedMaterial(
     sourceAuthority: authority,
     items,
     extensionChanges,
-    sentByListing: new Map(source.extensionChanges?.changes.map((change) => [change.channelListingId, change])),
+    sentByListing: new Map(
+      [...(source.extensionChanges?.changes ?? []), ...(source.inPlace ?? [])].map((change) => [
+        change.channelListingId,
+        change,
+      ]),
+    ),
     appliedChannelListingIds: new Set(source.appliedChannelListingIds),
     appliedMaterialIdentities: source.appliedMaterialIdentities
       ? new Map(source.appliedMaterialIdentities.map((member) => [member.channelListingId, member.materialIdentity]))

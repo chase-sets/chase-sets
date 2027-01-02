@@ -339,7 +339,7 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
     let details = card.get("variants_detailed").filter(|of| !of.is_null());
     let is_read = details.is_none_or(|of| {
         let details = of.as_array();
-        details.is_some_and(|of| of.iter().all(Value::is_object))
+        details.is_some_and(|of| !of.contains(&Value::Null))
     });
     let mut card = card.clone();
     if !is_read || !card.is_object() {
@@ -395,7 +395,11 @@ fn correct_japanese(card: &mut Value, set: &str) {
     card["rarity"] = (*rarity).into();
     let is_holo = *finish == "holo";
     mark(card, &[("normal", !is_holo), ("holo", is_holo)]);
-    rename(card, |_| true, finish);
+    for detail in details_of(card) {
+        let mut members = super::spread(detail).unwrap_or_default();
+        members.insert("type".into(), (*finish).into());
+        *detail = members.into();
+    }
 }
 
 /// `withMirror`: a card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't

@@ -51,7 +51,7 @@ impl Searching {
 
     fn new(hosted: &Hosted, collation: Arc<EnglishOfferCollation>) -> Self {
         Self {
-            shared: Arc::new(Shared::new(collation.clone())),
+            shared: Arc::new(Shared::new(&hosted.database(NAME), collation.clone())),
             collation,
             meaning: told(|name| hosted.setting(name).map(str::to_owned)),
             signals: Signals::for_service(),

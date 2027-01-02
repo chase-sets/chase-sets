@@ -597,7 +597,8 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     for unread in [
         json!([]),
         json!({ "variants_detailed": 1 }),
-        json!({ "variants_detailed": [1] }),
+        json!({ "variants_detailed": "normal" }),
+        json!({ "variants_detailed": [{ "type": "normal" }, null] }),
     ] {
         assert_eq!(variants::corrected(&unread, of("sv1")), None);
     }
@@ -987,6 +988,60 @@ fn a_corrected_name_is_recorded_and_what_tcgdex_sent_is_kept() {
                 .contains(&format!(r#""printedProductName":"{name}""#))
         );
         assert_eq!(told["sourcePayload"]["name"], "Empoleon");
+    }
+}
+
+#[test]
+fn what_is_no_version_on_the_list_of_versions_names_none() {
+    let odd =
+        json!([42, { "type": "holo", "pricing": 1 }, true, "ab", "", ["a", 1], { "type": 5 }]);
+    let sent = json!({
+        "id": "SM12a-11", "localId": "11", "name": "Odd", "rarity": "None",
+        "variants": { "holo": true }, "variants_detailed": odd,
+    });
+    let read = |id: &str, language: &str, sent: &Value| {
+        let set = json!({ "id": id, "name": "Set", "cards": [] }).to_string();
+        let plan = Plan {
+            language: language.into(),
+            ..plan()
+        };
+        let set = Set::read(&set).unwrap();
+        plan.payloads(&profile(), &set, "https://api.tcgdex.net/1", sent)
+    };
+    let [told] = read("sv1", "en", &sent).unwrap().try_into().unwrap();
+    assert_eq!(told["variant"]["sourceKey"], "holo");
+    assert_eq!(told["card"]["variants_detailed"], odd);
+    let kept = json!([{}, { "type": "holo" }, {}, { "0": "a", "1": "b" }, {}, { "0": "a", "1": 1 }, { "type": 5 }]);
+    assert_eq!(told["sourcePayload"]["variants_detailed"], kept);
+    // This card's finish is corrected on all of them.
+    let [told] = read("SM12a", "ja", &sent).unwrap().try_into().unwrap();
+    let holo = json!({ "type": "holo" });
+    let all = json!([
+        holo, { "type": "holo", "pricing": 1 }, holo, { "0": "a", "1": "b", "type": "holo" },
+        holo, { "0": "a", "1": 1, "type": "holo" }, holo,
+    ]);
+    assert_eq!(told["card"]["variants_detailed"], all);
+    assert_eq!(told["sourcePayload"]["variants_detailed"], kept);
+
+    let with = |member: &str, value: Value| {
+        let mut sent = sent.clone();
+        sent[member] = value;
+        sent
+    };
+    for none in [json!(false), json!(0), json!("")] {
+        let [told] = read("sv1", "en", &with("image", none))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(told["imageBaseUrl"], Value::Null);
+    }
+    for unread in [
+        with("image", json!(5)),
+        with("variants_detailed", json!([null])),
+        // Its characters would come apart.
+        with("variants_detailed", json!(["\u{1f0cf}"])),
+    ] {
+        assert_eq!(read("sv1", "en", &unread), None);
     }
 }
 

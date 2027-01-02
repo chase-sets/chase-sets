@@ -35,7 +35,7 @@ fn scope() -> Scope {
             id: "conn".into(),
             account: "acc".into(),
             provider: "ebay".into(),
-            active: true,
+            connected: true,
         },
         settings: Settings::default(),
         setup: Selection {

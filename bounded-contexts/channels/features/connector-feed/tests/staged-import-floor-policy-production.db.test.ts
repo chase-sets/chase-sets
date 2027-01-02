@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
@@ -14,6 +14,8 @@ import { connectorFeedSchemaMigrations } from "../read-model/schema";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { connectorPolicyDefaults } from "../domain/policy";
+import { readListingsInPlace } from "../../outbound-sync/api/listings-in-place";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { stagedLiveBasisMaxAgeSeconds } from "../domain/staged-live-basis";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";
 
@@ -325,6 +327,170 @@ describeDb("staged-import-floor-policy-production", () => {
     await h.enqueue("satisfied-listing", 2);
     expect(await row()).toMatchObject({ staged_hold_count: 0, last_rejection_code: null, minutes: 0 });
     expect((await claim())!.operations.map((member) => member.listingId)).toEqual(["satisfied-listing"]);
+  });
+  describe("a batch TCGplayer already shows as wanted", () => {
+    const capture = async (
+      generation: number,
+      rows: readonly Readonly<{ externalKey: string; quantity: number; priceAmountMinor: number; pending?: number }>[],
+      capturedAt = new Date(Date.now() - 60_000),
+    ) => {
+      const snapshotId = `live_in_place_${generation}`;
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshots
+         (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',$4,'unverified',now(),$5,'connector-captured')`,
+        [snapshotId, generation, target.connectionId, rows.length, capturedAt.toISOString()],
+      );
+      for (const [index, row] of rows.entries())
+        await h.db.query(
+          `INSERT INTO channel_inventory_snapshot_rows
+           (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+            pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+           VALUES ($1,$2,$3,'tcgplayer','live',$4,NULL,$5,$6,$7,$8,'USD','{}',$9,now(),$10,'connector-captured')`,
+          [
+            snapshotId,
+            generation,
+            target.connectionId,
+            row.externalKey,
+            row.quantity,
+            row.pending ?? 0,
+            (row.priceAmountMinor / 100).toFixed(2),
+            row.priceAmountMinor,
+            index + 2,
+            capturedAt.toISOString(),
+          ],
+        );
+      return { snapshotId, capturedAt: capturedAt.toISOString() };
+    };
+    const reportSatisfied = async () => {
+      const work = (await (await h.request("claim", { capabilities: ["publish", "delist"] })).json())
+        .reservation as ClaimedOperationReservation;
+      const response = await h.request("report", {
+        reservationId: work.reservationId,
+        outcomes: work.operations.map((member) => ({
+          operationId: member.operationId,
+          attemptId: member.attemptId,
+          claimGeneration: member.claimGeneration,
+          desiredStateSequence: member.desiredStateSequence,
+          outcome: { kind: "abandoned", reason: "staged-satisfied" },
+        })),
+      });
+      expect(response.status).toBe(200);
+      return work.operations.map((member) => member.listingId).sort();
+    };
+    const operations = async () =>
+      (
+        await h.db.query<Record<string, unknown>>(
+          `SELECT listing_id,status,link_write_state,in_place_snapshot_id,in_place_external_listing_id,in_place_at
+           FROM channel_outbound_operations WHERE in_place_at IS NOT NULL OR status='pending'
+           ORDER BY listing_id,source_desired_state_sequence`,
+        )
+      ).rows;
+    const outcomes = async (listingId: string) =>
+      (
+        await createPostgresEventStore({ pool: h.db }).readStream({
+          streamId: `channels.channel-listing-channel_${listingId}`,
+        })
+      )
+        .filter((event) => event.eventType === "channels.channel-listing.publication-recorded")
+        .map((event) => event.payload);
+
+    it("is recorded as in place with the export that showed it, and nothing is uploaded", async () => {
+      await h.enqueue("equal");
+      await h.linkTcgplayerRow("equal", "product:321");
+      await h.enqueue("sold-out", undefined, "delist");
+      await h.linkTcgplayerRow("sold-out", "product:322");
+      const shown = await capture(1, [
+        { externalKey: "product:321", quantity: 1, priceAmountMinor: 100 },
+        { externalKey: "product:322", quantity: 0, priceAmountMinor: 175 },
+      ]);
+      // A reservation holds one kind of change.
+      expect([...(await reportSatisfied()), ...(await reportSatisfied())].sort()).toEqual(["equal", "sold-out"]);
+      const inPlace = (listing: string, externalKey: string) => ({
+        listing_id: listing,
+        status: "succeeded",
+        link_write_state: "applied",
+        in_place_snapshot_id: shown.snapshotId,
+        in_place_external_listing_id: tcgplayerExternalListingId(externalKey, null),
+        in_place_at: new Date(shown.capturedAt),
+      });
+      expect(await operations()).toEqual(
+        expect.arrayContaining([inPlace("equal", "product:321"), inPlace("sold-out", "product:322")]),
+      );
+      for (const listing of ["equal", "sold-out"])
+        expect(await outcomes(listing)).toMatchObject([
+          { adoption: "identity-and-state-applied", outcome: { kind: "succeeded" } },
+        ]);
+      expect((await h.db.query("SELECT 1 FROM channel_sync_runs")).rows).toEqual([]);
+      expect(await readListingsInPlace(h.db, { connectionId: target.connectionId, maxRows: 10 })).toEqual([
+        {
+          channelListingId: "channel_equal",
+          materialIdentity: tcgplayerExternalListingId("product:321", null),
+          provenAt: shown.capturedAt,
+          priceAmountMinor: 100,
+          quantity: 1,
+          writtenAt: null,
+        },
+        {
+          channelListingId: "channel_sold-out",
+          materialIdentity: tcgplayerExternalListingId("product:322", null),
+          provenAt: shown.capturedAt,
+          priceAmountMinor: 100,
+          quantity: 0,
+          writtenAt: null,
+        },
+      ]);
+      expect(await readListingsInPlace(h.db, { connectionId: target.connectionId, maxRows: 1 })).toBeNull();
+    });
+    it.each([
+      ["another quantity", [{ externalKey: "product:321", quantity: 2, priceAmountMinor: 100 }]],
+      ["another price", [{ externalKey: "product:321", quantity: 1, priceAmountMinor: 125 }]],
+      ["a change that waits there", [{ externalKey: "product:321", quantity: 1, priceAmountMinor: 100, pending: 1 }]],
+      ["no such listing", [{ externalKey: "product:999", quantity: 1, priceAmountMinor: 100 }]],
+    ])("is looked at again while the newest export shows %s", async (_what, rows) => {
+      await h.enqueue("equal");
+      await h.linkTcgplayerRow("equal", "product:321");
+      await capture(1, [{ externalKey: "product:321", quantity: 1, priceAmountMinor: 100 }]);
+      await capture(2, rows);
+      await reportSatisfied();
+      expect(await operations()).toMatchObject([{ listing_id: "equal", status: "pending", in_place_at: null }]);
+      expect(await outcomes("equal")).toEqual([]);
+    });
+    it.each([
+      ["was taken too long ago", 26_000_000, null, "pending"],
+      // The extension's clock may be five minutes fast, so this export can be from before the move.
+      ["may be older than a move of ours", 60_000, 180_000, "pending"],
+      ["is surely newer than a move of ours", 60_000, 600_000, "succeeded"],
+    ])("counts the newest export only when its time tells: it %s", async (_what, age, movedBefore, status) => {
+      const capturedAt = new Date(Date.now() - age);
+      await h.enqueue("equal");
+      await h.linkTcgplayerRow("equal", "product:321");
+      await capture(1, [{ externalKey: "product:321", quantity: 1, priceAmountMinor: 100 }], capturedAt);
+      if (movedBefore !== null) {
+        const movedAt = new Date(capturedAt.getTime() - movedBefore).toISOString();
+        await h.db.query(
+          `INSERT INTO channel_sync_runs
+           (run_id,revision,sequence,connection_id,provider_key,reservation_id,claimant_kind,claimant_id,lease_expires_at,
+            state,basis_kind,basis_digest,csv_header,member_count,member_digest,upload_attempted_at,upload_file_name,
+            staged_readback,move_attempted_at,live_readback,created_at,updated_at,last_stream_version)
+           VALUES ('SYN-moved',1,900,$1,'tcgplayer','SYN-moved','connector','SYN-connector',$2::timestamptz,'applied',
+             'connector-readback',$3,'[]',1,$3,$2::timestamptz,'SYN-upload.csv','{}',$2::timestamptz,'{}',$2::timestamptz,
+             $2::timestamptz,1)`,
+          [target.connectionId, movedAt, "a".repeat(64)],
+        );
+        await h.db.query(
+          `INSERT INTO channel_sync_run_rows
+           (run_id,operation_id,ordinal,reservation_id,attempt_id,claim_generation,channel_listing_id,listing_id,
+            desired_state_sequence,listing_revision,payload_digest,member_kind,external_key,condition_text,
+            basis_total_quantity,basis_price_amount_minor,target_quantity,target_price_amount_minor,csv_row_json)
+           VALUES ('SYN-moved','SYN-moved-0',0,'SYN-moved','SYN-moved-0',1,'channel_equal','equal',1,1,$1,'composed',
+             'product:321',NULL,1,100,5,100,'{}')`,
+          ["1".repeat(64)],
+        );
+      }
+      await reportSatisfied();
+      expect(await operations()).toMatchObject([{ listing_id: "equal", status }]);
+    });
   });
   it("only releases the recovered sign-in or connector session, not unrelated backoffs", async () => {
     await h.enqueue("expired");

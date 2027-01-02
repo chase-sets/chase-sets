@@ -76,7 +76,10 @@ the seven other contexts that share the prefix, and these of Discovery.
    minute and answered for up to ten while the next one is counted. Four are counted at once, and one that
    finds no place, or no connection, within ten seconds is 500, because it runs beside the requests that wait
    for it. So is one that takes more than 25 seconds. The items are always read anew. Each
-   process keeps its own counts and vectors, so two may tell counts that are ten minutes apart.
+   process keeps its own counts and vectors, so two may tell counts that are ten minutes apart. A count has
+   several slow statements. Together the counts leave one of this database's connections to every other
+   read, where the host may open two or more (`DATABASE_POOL_MAX`). A statement that waits for its turn
+   there uses up the count's 25 seconds.
 4. That somebody with a session searches is one event in a stream of its own for each session. An agent's
    search and a visitor's are not kept, and no search fails because its event could not be.
 5. A search is counted and timed under the names the TypeScript API uses, without its words. One whose

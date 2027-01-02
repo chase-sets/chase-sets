@@ -8,6 +8,14 @@ The workflow uses the preview Helm path and its containerized Postgres. It reset
 
 Teardown is mandatory. Both provider deletion and namespace teardown use `if: always()`, and a surviving namespace fails the run. The scheduled `Platform Preview Cleanup` sweep is the backstop: once a day it selects the namespaces that start with `chase-sets-verify-` and are at least 24 hours old, whatever their labels, deletes exact-host provider registrations, and then performs the same verified Kubernetes teardown. Never make either namespace deletion step best-effort.
 
+## The API without Node
+
+With `native_api_alone` the run deploys the API's native host without the Node API behind it. It verifies no release: it writes no `ephemeral-verification/v1` record, its job has another name, and it is not for a census. It registers no webhooks, leaves out the money smoke, because a preview's native host has no key for Stripe, and doesn't hold the namespace. Everything else is the same, teardown included.
+
+After the platform smoke, `scripts/native-api-alone-proof.mjs` looks at the API's pods. The run fails if a pod holds another container than `platform-api-native`, if anything but the host runs in it at that moment, if it was restarted, or if its log names a request that the host refused because only the Node API answers it. A path outside every area of the API is told and doesn't fail the run, since anybody can ask a public address for one. The summary also has the most memory the container used. The worker still runs in Node.
+
+The release has to contain the script, so an older `release_ref` fails. A run takes the room of a preview for about ten minutes. `deploy --native-api-alone true` is refused outside a preview, by the script and by the chart.
+
 ## Evidence and retirement decision
 
 The release-health report exposes `persistentStagingCatchRate`, the fraction of measured deployable release attempts that persistent staging stopped, plus ephemeral verification success/failure counts. Only manual proofs produce that evidence. The delivery health report's `ephemeral-verification-success` SLI counts automatic runs only, so it has no sample. The phase-1 decision remains `retain-persistent-staging` until all of these are true:
