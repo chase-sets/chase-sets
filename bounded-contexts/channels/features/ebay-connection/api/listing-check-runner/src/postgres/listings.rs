@@ -58,7 +58,8 @@ pub(crate) const CLAIM: &str = "WITH claim AS (SELECT gen_random_uuid() AS lease
      RETURNING queued.connection_id AS \"connectionId\",queued.account_id AS \"accountId\",queued.listing_id AS \"listingId\",
        queued.photos,queued.context,queued.attempts,queued.publishing_at AS \"publishingAt\",claim.lease::text AS lease,
        due.due_at AS \"waitedSince\")
-     SELECT * FROM taken ORDER BY \"waitedSince\",\"listingId\"";
+     SELECT \"connectionId\",\"accountId\",\"listingId\",photos,context,attempts,\"publishingAt\",lease
+     FROM taken ORDER BY \"waitedSince\",\"listingId\"";
 /// The moment from which a sale on eBay counts. Kept from the first try, whose answer may
 /// have been lost.
 pub(crate) const START: &str = "UPDATE channels_ebay_new_listings SET publishing_at=coalesce(publishing_at,clock_timestamp())

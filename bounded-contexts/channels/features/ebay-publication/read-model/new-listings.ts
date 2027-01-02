@@ -129,7 +129,8 @@ export async function claimNewListings(
      RETURNING queued.connection_id AS "connectionId",queued.account_id AS "accountId",queued.listing_id AS "listingId",
        queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt",
        due.due_at AS "waitedSince")
-     SELECT * FROM taken ORDER BY "waitedSince","listingId"`,
+     SELECT "connectionId","accountId","listingId",photos,context,attempts,"publishingAt"
+     FROM taken ORDER BY "waitedSince","listingId"`,
     [lease, environment, limits.rows, limits.leaseSeconds],
   );
   const [first] = rows;
