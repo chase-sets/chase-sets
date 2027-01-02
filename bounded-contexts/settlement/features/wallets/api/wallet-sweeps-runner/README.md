@@ -29,8 +29,8 @@ changes nothing.
 
 A hold or an entry that a wallet sweep cannot release does not keep the others from
 theirs. Nothing of it is written: no part of a wallet is decided from a stream that
-could not be read whole. It stays due, the pass names it as a failed item, and the pass
-is not recorded as completed. `record-refused` is one whose wallet refuses it or has an
+could not be read whole. It stays due, the pass counts it as failed, and the pass
+is not recorded as completed. The worker logs the first eight by name. `record-refused` is one whose wallet refuses it or has an
 event this port does not read, and `record-unavailable` one whose wallet moved
 meanwhile or could not be read or written.
 
@@ -114,7 +114,9 @@ that does not decode leaves the launch policy.
   closer's pass, rather than being guessed.
 
 On both sides a pass with a failure leaves `last_completed_at` as it was. Each pass reads
-the 500 oldest due rows, so only as many that always fail would hold back the rest.
+the 500 oldest due rows and begins none after 30 seconds, so the rest are held back only by
+as many that always fail, or by fewer at the front that each run into the time limit of a
+statement.
 
 ## Evidence and cutover
 
