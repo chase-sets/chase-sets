@@ -1122,12 +1122,14 @@ components:
       WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT: "2"
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
   platform-bootstrap:
-    envOverrides:
-      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
-      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
-      CHASE_SETS_NATIVE_SEED: "true"
+    terminationGracePeriodSeconds: 90
     job:
       ttlSecondsAfterFinished: 3600
       hook:
         deletePolicy:
           - "before-hook-creation"
+      nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json"
+    envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
+      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+      CHASE_SETS_NATIVE_SEED: "true"

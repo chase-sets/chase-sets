@@ -660,6 +660,17 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         }))
         .into_response();
     }
+    // The records of the form's own type, one of them past the first 500 of all.
+    if uri.path() == "/api/catalog/reference-records" && uri.query() == Some("limit=500&typeKey=product-line") {
+        return Json(json!({
+            "items": [
+                { "reference_record_id": "ref_seed", "type_key": "product-line", "key": "pokemon", "name": "Pokemon TCG" },
+                { "reference_record_id": "ref_far", "type_key": "product-line", "key": "yugioh", "name": "Yu-Gi-Oh!" },
+            ],
+            "total": 2,
+        }))
+        .into_response();
+    }
     if let Some(rest) = uri.path().strip_prefix(CATALOG) {
         return catalog_api(method, rest, &headers, &body);
     }
@@ -2724,7 +2735,10 @@ fn reference_type(id: &str) -> Value {
 fn reference_record(id: &str) -> Value {
     json!({
         "reference_record_id": id, "type_key": "product-line", "key": "pokemon", "name": "Pokemon TCG",
-        "description": null, "attributes": { "short-name": "PTCG", "sets": 12 },
+        "name_i18n": { "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } },
+        "description": "",
+        "description_i18n": { "defaultLocale": "en", "values": { "ja": "カードゲーム" } },
+        "attributes": { "short-name": "PTCG", "sets": 12 },
         "relationships": [{ "relationshipType": "published-by", "referenceId": "ref_tpci" }],
         "status": "draft", "updated_at": "2026-01-01T00:00:00.000Z",
     })
@@ -5160,6 +5174,17 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     assert_eq!((&sent[1].method, sent[1].path.as_str()), (&Method::PUT, "/api/catalog/reference-records/ref_seed"));
     assert_eq!(body(1)["attributes"], json!({ "sets": 13 }), "a JSON object is taken as it is");
     assert!(body(1).get("referenceRecordId").is_none());
+    assert_eq!(body(0)["name"], json!({ "defaultLocale": "en", "values": { "en": "WotC" } }));
+    assert_eq!(
+        body(1)["name"],
+        json!({ "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } }),
+        "the other languages are kept"
+    );
+    assert_eq!(
+        body(1)["description"],
+        json!({ "defaultLocale": "en", "values": { "ja": "カードゲーム" } }),
+        "without English too"
+    );
 
     // The page shows the attributes and relationships; Edit is drawn on a GET, filled from the
     // record, its relationship picked and the record itself not offered.
@@ -5171,6 +5196,8 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<option value="ref_tpci" selected>TPCi (publisher: tpci)</option>"#), "{html}");
     assert!(!html.contains(r#"<option value="ref_seed""#), "{html}");
+    let far = r#"<option value="ref_far">Yu-Gi-Oh! (product-line: yugioh)</option>"#;
+    assert_eq!(html.matches(far).count(), 1, "a record of the same type, past the first 500: {html}");
     assert!(html.contains("&quot;sets&quot;: 12"), "{html}");
 
     let (status, _, _) =
