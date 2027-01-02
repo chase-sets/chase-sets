@@ -1,0 +1,97 @@
+{
+  "openApiRevision": "149a01dedf767156f856c708c478bf23740fad64",
+  "swapDays": 12,
+  "overdueDays": 14,
+  "spareDays": 21,
+  "sets": {
+    "READONLY": {
+      "enabled": true,
+      "chains": ["A", "B", "C"],
+      "targetSecret": "DIGITALOCEAN_READONLY_TOKEN",
+      "targets": ["production"],
+      "scopes": {
+        "account:read": "Liveness at /v2/account",
+        "app:read": "Drift digest App Platform inventory",
+        "block_storage:read": "Drift digest Droplet volumes",
+        "cdn:read": "Drift digest CDN endpoints",
+        "database:read": "Drift digest databases and backups; convergence plan refresh",
+        "domain:read": "Convergence plan DNS records",
+        "droplet:read": "Drift digest Droplet inventory",
+        "monitoring:read": "Convergence plan database alerts",
+        "project:read": "Convergence plan project assignments",
+        "registry:read": "Drift digest registry tags",
+        "uptime:read": "Drift digest and convergence plan checks and alerts"
+      }
+    },
+    "REGISTRY": {
+      "enabled": true,
+      "chains": ["A", "B", "C"],
+      "targetSecret": "DIGITALOCEAN_REGISTRY_TOKEN",
+      "targets": ["staging"],
+      "scopes": {
+        "account:read": "Liveness at /v2/account",
+        "registry:delete": "Cleanup deletes obsolete tags, not registries",
+        "registry:read": "Registry, tag and garbage-collection status reads",
+        "registry:update": "Cleanup starts garbage collection"
+      }
+    },
+    "DEPLOY": {
+      "enabled": true,
+      "chains": ["A", "B", "C"],
+      "targetSecret": "DIGITALOCEAN_ACCESS_TOKEN",
+      "targets": ["merge-gate", "preview", "production", "staging"],
+      "protectDnsHandoff": true,
+      "scopes": {
+        "account:read": "Liveness at /v2/account",
+        "cdn:create": "Catalog-assets Terraform creates the CDN",
+        "cdn:delete": "Approved catalog CDN replacement and staging repair",
+        "cdn:read": "Catalog-assets plan and repair read the CDN",
+        "cdn:update": "Catalog-assets Terraform updates CDN policy",
+        "certificate:create": "Catalog-assets Terraform creates the DigitalOcean CDN certificate",
+        "certificate:delete": "Catalog-assets certificate replacement",
+        "certificate:read": "Catalog-assets plan reads the CDN certificate",
+        "database:create": "Platform databases, users and pools; approved PITR forks",
+        "database:delete": "Platform removes database children and cleans up authorized forks",
+        "database:read": "Platform plan, restore-point census, backup and database evidence reads",
+        "database:update": "Platform users, pools, firewall, configuration and maintenance changes",
+        "domain:create": "Environment DNS Terraform creates hosted zones and records",
+        "domain:delete": "DNS record removal and certificate solver cleanup",
+        "domain:read": "Environment DNS plan and certificate solver record lookup",
+        "domain:update": "Environment DNS updates and cert-manager DNS-01 changes",
+        "kubernetes:access_cluster": "DOKS kubeconfig and temporary credentials",
+        "kubernetes:create": "Foundation creates a cluster; registry integration requires it with update",
+        "kubernetes:read": "DOKS cluster discovery, foundation and node-pool reads",
+        "kubernetes:update": "DOKS foundation configuration, node pools and registry integration",
+        "load_balancer:read": "DOKS ingress load balancer resolution",
+        "monitoring:create": "Platform Terraform creates managed database alerts",
+        "monitoring:delete": "Platform Terraform removes retired managed database alerts",
+        "monitoring:read": "Platform Terraform reads managed database alerts",
+        "monitoring:update": "Platform Terraform updates managed database alerts",
+        "project:assign_resource": "Platform and DNS Terraform assign resources to projects",
+        "project:read": "Platform and DNS Terraform project lookup and assignments",
+        "registry:create": "DOKS foundation provisions the platform registry if absent",
+        "registry:read": "Registry lookup and credentials",
+        "registry:update": "Registry credentials for release and preview image pushes",
+        "spaces_key:create_credentials": "Seed-pack Terraform provisions its scoped Spaces keys",
+        "spaces_key:delete": "Seed-pack Terraform replaces its scoped keys",
+        "spaces_key:read": "Seed-pack Terraform reads its scoped keys",
+        "uptime:create": "Platform Terraform creates uptime checks and alerts",
+        "uptime:delete": "Platform Terraform removes retired uptime checks and alerts",
+        "uptime:read": "Platform Terraform reads uptime checks and alerts",
+        "uptime:update": "Platform Terraform updates uptime checks and alerts"
+      }
+    },
+    "SPACES_KEYS": {
+      "enabled": false,
+      "chains": ["A", "B", "C"],
+      "targetSecret": "DIGITALOCEAN_SPACES_KEYS_TOKEN",
+      "targets": ["secret-rotation"],
+      "scopes": {
+        "account:read": "Liveness at /v2/account",
+        "spaces_key:create_credentials": "Create a replacement Spaces key",
+        "spaces_key:delete": "Retire an old Spaces key after uptake",
+        "spaces_key:read": "Inspect a Spaces key and its grants"
+      }
+    }
+  }
+}

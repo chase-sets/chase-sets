@@ -1,0 +1,10 @@
+{
+  "name:Prove candidate read access": {
+    "DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE": "terraform-infra",
+    "SPACES_ACCESS_ID": "terraform-infra",
+    "SPACES_SECRET_KEY": "terraform-infra"
+  },
+  "name:Verify production drift reads": {
+    "DIGITALOCEAN_READONLY_TOKEN": "terraform-infra"
+  }
+}

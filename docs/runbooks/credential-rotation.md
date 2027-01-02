@@ -1,6 +1,6 @@
 # Credential Rotation
 
-Platform credentials live as GitHub Actions secrets in the repository and its environments. This runbook defines the credential inventory, the agent tier it records, the daily credential health check that reads it, the command that rotates an `assisted` credential, the GitHub App that rotation tooling uses, and the GitHub App that publishes production markers. Automatic rotation arrives with #9915 and #9916.
+Platform credentials live as GitHub Actions secrets in the repository and its environments. This runbook defines the inventory, agent tier, daily health check, assisted and automatic rotation, and the GitHub Apps used for rotation and production markers.
 
 ## Definitions
 
@@ -11,7 +11,7 @@ Platform credentials live as GitHub Actions secrets in the repository and its en
   - `assisted`: a person starts the rotation and tooling validates and distributes the new value.
   - `external-owner`: another workstream owns the value's lifecycle; the entry names its `owner` issue (the TCGplayer cookie belongs to #8447).
 - **Value group**: the environments that share one value. By default each environment is its own group. A group ages from its oldest member's GitHub `updated_at`, so a stale copy is never hidden by a fresh one.
-- **Provider expiry**: `updated_at` plus `providerExpiryDays` (90 for the three DigitalOcean API tokens). A `github-token` check's measured expiry replaces it.
+- **Provider expiry**: `updated_at` plus `providerExpiryDays` (30 for the three DigitalOcean OAuth deployment credentials). A `github-token` check's measured expiry replaces it.
 - **Agent tier**: the credential inventory names whose test values a lane may receive through `scripts/agent-secrets/with-secrets.ps1` from Bitwarden Secrets Manager project `chase-sets-agent-dev`, listed in the inventory's `agentTier` (see [Agent tier](#agent-tier)). The agent value of a name is always a separately created test credential; its GitHub copies are never read.
 - **CI/deploy-only**: every credential inventory entry the agent tier does not list. Its values reach only CI and deploy workflows, never a lane.
 - **Agent token renewal**: replacing the Bitwarden machine-account token that `with-secrets.ps1` reads before its recorded `tokenExpiresOn` (see [Agent token renewal](#agent-token-renewal)). It is a recurring Todd step; `credential:rotate` does not apply.
@@ -120,12 +120,32 @@ The run summary table lists every live name per scope with its update date, age,
 
 Examples:
 
-- `pnpm run ops -- credential:rotate --secret DIGITALOCEAN_READONLY_TOKEN`: checks `/v2/account`, writes `production`, dispatches `platform-credential-health.yml` and `platform-digitalocean-drift-digest.yml`.
+- `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks `/user`, writes the repository secret and dispatches the credential health and project status workflows.
 - `pnpm run ops -- credential:rotate --secret SPACES_ACCESS_ID`: prompts for the access key, then `SPACES_SECRET_KEY`, checks the pair together, and writes both to `merge-gate`, `preview`, `production` and `staging` in turn.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
-- `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks the token against GitHub `/user` and writes the repository secret.
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.
+
+## Automatic DigitalOcean Token Rotation
+
+The [scope inventory](../../.github/digitalocean-oauth-scopes.json) is shared by the consent helper and the validator. It names the exact scopes, the API operation families that need them, and each set's GitHub targets. API operations are checked against the [DigitalOcean OpenAPI repository](https://github.com/digitalocean/openapi); a successful plan cannot test a mutation permission. `READONLY` serves production drift and convergence checks, `REGISTRY` serves staging registry cleanup, and `DEPLOY` serves `merge-gate`, `preview`, `production` and `staging`. `SPACES_KEYS` is configured but disabled until the separate Spaces key rotation work. The object storage API and the Terraform state backend still use their existing Spaces key pairs.
+
+### Seed And Prove
+
+1. Register one confidential DigitalOcean OAuth app for the correct team, with callback `http://127.0.0.1:53682/callback`. Keep the current valid PATs in operator custody with enough lifetime to complete the rollout and at least 14 more days after activation. Do not activate a set without a usable fallback. Do not revoke an old PAT on seed, proof, or activation.
+2. On the operator machine with the intended GitHub login, run `pnpm run ops -- credential:do-authorize`. Enter the client ID and secret at its hidden prompts, or send two lines over stdin. Complete the nine consents in one session, starting with `READONLY` A, B, then C. For each URL choose the expected team and only the displayed scopes. If the direct-scope URL is refused, use the permission-picker URL, open **Manage permissions**, select the displayed scopes, and allow. Do not use Full Access. Keep the terminal and browser private; do not copy OAuth codes or tokens into chat or logs.
+3. The helper validates each grant with `/v2/account` and exact scope equality. For B and C it also refreshes the new grant and proves earlier grants still work before storing the set. A failed independence check stops the session without writing that set. It saves one access/refresh bundle per chain to `secret-rotation`; it never changes a live release credential. `--set READONLY|REGISTRY|DEPLOY` limits the session. To restart a partially seeded, still inactive set, use `--set <set> --replace-unactivated`. Do not run local seeding and manual activation at the same time.
+4. The helper stages only the DEPLOY A access token with its candidate ID in `DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE`, separately in `staging` and `production`. Run **Platform DigitalOcean Deploy Token Proof** on `main` with that ID. Both jobs must pass DOKS kubeconfig and registry reads and a live, refresh-only Terraform plan for the platform root. Production also runs the drift-digest reads using `DIGITALOCEAN_READONLY_TOKEN`; do not widen DEPLOY for App Platform, Droplet, or volume census. The proof does not apply Terraform, touch either cluster through Kubernetes, or publish a kubeconfig or plan.
+5. In **Platform DigitalOcean Token Refresh**, select `activate` and one scope set at a time. For DEPLOY enter the successful **first-attempt** proof run ID for this candidate. The workflow checks both read steps against the nonce of the exact bundle it activates. It deletes the temporary candidate secrets after successful activation. Keep the previous PATs for at least 14 days and until the first release plus preview using the replacement pass and READONLY drift and REGISTRY cleanup dry-run are green. Verify no consumer still needs them before revoking them.
+
+The candidate plans prove reads of existing Terraform resources, not provider writes. A normal preview after activation exercises DOKS access and registry image pushes with the replacement; it does not exercise provisioning or deletion of a DOKS cluster or database, DNS zone/records, uptime or monitoring objects, CDN/certificates, or seed-pack keys. The scope inventory records the provider-specified create, update, delete, and project-assignment permissions for those operations. If a scope was wrong, keep or restore the still-live previous credential under operator control, amend the scope inventory and repeat consent and proof. Do not exercise destructive provider operations to test scopes.
+
+### Daily Rotation And Recovery
+
+- One daily job uses only the `credential-rotation` concurrency group. It rotates active targets after 12 days, selecting the oldest safe idle chain, and services an idle spare from day 21. The credential health report fails at day 14 for an overdue target. The separate rotation alert also reports a blocked swap, invalid bundle, or lost spare; a lost spare does not stop rotation with the other two chains. Inventory may alert on an old, still-installed PAT until its initial activation.
+- A retired chain is not refreshed for seven days. For DEPLOY it also needs a later successful main Platform Deploy with actual staging preview DNS-01 convergence and production add-on token apply; skipped steps do not count. Each deploy job must have started at least six hours after retirement, beyond older GitHub-hosted jobs' runtime. The rotation job never writes a cluster Secret or takes a release lock. If the evidence does not arrive, investigate before the active token expires; do not bypass the guard or refresh a token the clusters may still hold.
+- GitHub stores a nonsecret intent (set journal, chain and nonce) before the provider refresh. It stores the new access and refresh token together, validates account and scope, writes each target and flips the active chain. An interrupted write resumes against that exact bundle without another refresh. If the provider consumed a refresh token but the resulting bundle was not durably stored, that chain is quarantined rather than retried. Neither guard failure nor a lost idle chain invalidates the active grant.
+- To repair a quarantined idle grant, use `pnpm run ops -- credential:do-authorize --set <set> --repair-chain <chain>` with the same OAuth client and team. Do not erase the journal or reseed the active chain. If target writes were interrupted, rerun the rotation workflow; the saved bundle is reused. Do not overwrite a pending bundle or manually revive an ambiguous refresh token. The refresh grant's idle lifetime is not documented, so keep the scheduled proof and alert enabled.
 
 ## Agent Token Renewal
 

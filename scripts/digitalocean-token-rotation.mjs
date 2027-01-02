@@ -1,0 +1,97 @@
+import { pathToFileURL } from "node:url";
+import { createDigitalOceanOauth, rotationData, setConfig } from "./digitalocean-oauth.mjs";
+import { CLIENT_NAME, REPOSITORY, rotationGithub } from "./digitalocean-rotation-github.mjs";
+import { bundleName, parseBundle, rotateSet } from "./digitalocean-token-refresh.mjs";
+
+export const WORKFLOW = "platform-digitalocean-token-refresh.yml";
+
+export async function runRotation(env, dependencies = {}) {
+  const github = dependencies.github ?? rotationGithub();
+  const write = dependencies.write ?? console.log;
+  const now = dependencies.now ?? Date.now;
+  if (
+    env.GITHUB_REPOSITORY !== REPOSITORY ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_WORKFLOW_REF !== `${REPOSITORY}/.github/workflows/${WORKFLOW}@refs/heads/main`
+  ) {
+    write("Rotation runs only in the protected main workflow.");
+    return 1;
+  }
+  const mode = env.DO_ROTATION_MODE || "rotate";
+  const selected = env.DO_ROTATION_SET || "ALL";
+  if (
+    !["rotate", "activate"].includes(mode) ||
+    (selected !== "ALL" && !Object.hasOwn(rotationData.sets, selected)) ||
+    (mode === "activate" && (selected === "ALL" || env.GITHUB_EVENT_NAME !== "workflow_dispatch"))
+  ) {
+    write("Invalid rotation mode or scope set.");
+    return 1;
+  }
+  const sets =
+    selected === "ALL" ? Object.keys(rotationData.sets).filter((set) => rotationData.sets[set].enabled) : [selected];
+  let status = 0;
+  for (const set of sets) {
+    try {
+      const config = setConfig(set);
+      const state = await github.readState(set, config.chains);
+      if (!state.active && !state.pending && mode === "rotate") {
+        write(`${set}: not activated`);
+        continue;
+      }
+      let client;
+      try {
+        client = JSON.parse(env[CLIENT_NAME] ?? "");
+      } catch {
+        throw new Error("OAuth client secret is missing or invalid");
+      }
+      const oauth = (dependencies.createOauth ?? createDigitalOceanOauth)(client ?? {});
+      const bundles = Object.fromEntries(
+        config.chains.map((chain) => {
+          try {
+            return [chain, parseBundle(env[bundleName(set, chain)])];
+          } catch {
+            return [chain, null];
+          }
+        }),
+      );
+      const activate = mode === "activate" && !state.active && !state.pending ? config.chains[0] : null;
+      if (
+        activate &&
+        config.protectDnsHandoff &&
+        !(await github.verifyDeployProof(env.DO_ROTATION_PROOF_RUN, bundles[activate]))
+      ) {
+        write(`${set}: refusing activation without successful main proof of this candidate`);
+        status = 1;
+        continue;
+      }
+      const result = await rotateSet(
+        { config, state, bundles, activate },
+        {
+          now,
+          saveState: (value) => github.saveState(set, value),
+          saveBundle: (chain, b) => github.saveBundle(set, chain, b),
+          writeTarget: (target, value) => github.writeTarget(target, config.targetSecret, value),
+          validate: async (b) => (await oauth.validate(b, Object.keys(config.scopes))).ok,
+          refresh: oauth.refresh,
+          isRetiredSafe: config.protectDnsHandoff ? github.isRetiredSafe : () => true,
+        },
+      );
+      if (config.protectDnsHandoff && (state.active || result.action === "activated")) {
+        await github.cleanupDeployCandidate();
+      }
+      if (result.overdue || result.degraded || result.action.startsWith("swap blocked")) status = 1;
+      write(
+        `${set}: ${result.action}${result.overdue ? "; swap overdue" : ""}${result.degraded ? "; restore or service idle chain" : ""}`,
+      );
+    } catch {
+      // Some failures contain secret-bearing input or provider responses. The set and operation are enough to alert.
+      write(`${set}: rotation failed; check client, journal and chain health before intervening`);
+      status = 1;
+    }
+  }
+  return status;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runRotation(process.env);
+}

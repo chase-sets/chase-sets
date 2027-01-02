@@ -1,0 +1,301 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdtemp, readdir, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { expect, it, vi } from "vitest";
+import { proveCandidate } from "./digitalocean-deploy-token-proof.mjs";
+import { authorizationCode, seedSets } from "./digitalocean-oauth-authorize.mjs";
+import { authorizeUrl, checkScopes, createDigitalOceanOauth, setConfig } from "./digitalocean-oauth.mjs";
+import {
+  CANDIDATE_NAME,
+  PROOF_WORKFLOW,
+  provesDeployCandidate,
+  provesDnsSecretApply,
+  REPOSITORY,
+  rotationGithub,
+  runGh,
+} from "./digitalocean-rotation-github.mjs";
+import { emptyState } from "./digitalocean-token-refresh.mjs";
+
+const CLIENT = { clientId: "test_client", clientSecret: "SENTINEL_CLIENT_SECRET" };
+const TOKEN = "doo_v1_SENTINEL_ACCESS";
+const REFRESH = "dor_v1_SENTINEL_REFRESH";
+const TEAM = "2f3f45679a0bc1234567890abcdef123456789ab";
+const CODE = "SENTINEL_AUTHORIZATION_CODE";
+const STATE = "only-the-generated-state";
+const HOST = "127.0.0.1:53682";
+
+it("requires the loopback callback, one exact state and one code", () => {
+  expect(authorizationCode("GET", HOST, `/callback?state=${STATE}&code=${CODE}`, STATE)).toBe(CODE);
+  for (const [method, host, target] of [
+    ["POST", HOST, `/callback?state=${STATE}&code=${CODE}`],
+    ["GET", "localhost:53682", `/callback?state=${STATE}&code=${CODE}`],
+    ["GET", HOST, `/bad?state=${STATE}&code=${CODE}`],
+    ["GET", HOST, `/callback?state=not-matching&code=${CODE}`],
+    ["GET", HOST, `/callback?state=${STATE}&state=${STATE}&code=${CODE}`],
+    ["GET", HOST, `/callback?state=${STATE}&code=${CODE}&code=${CODE}`],
+    ["GET", HOST, `/callback?state=${STATE}&error=invalid_scope&code=${CODE}`],
+  ])
+    expect(authorizationCode(method, host, target, STATE)).toBeNull();
+  const authorize = { clientId: CLIENT.clientId, state: STATE, challenge: "pkce" };
+  expect(
+    new URL(authorizeUrl({ ...authorize, scopes: ["account:read", "database:read"] })).searchParams.get("scope"),
+  ).toBe("account:read database:read");
+  expect(new URL(authorizeUrl(authorize)).searchParams.has("scope")).toBe(false);
+  expect(authorizeUrl(authorize)).not.toContain(CLIENT.clientSecret);
+});
+
+it("sends credentials only in request bodies or the intended bearer header, and checks exact scope", async () => {
+  const scopes = ["account:read", "database:read"];
+  const response = {
+    token_type: "bearer",
+    expires_in: 2592000,
+    access_token: TOKEN,
+    refresh_token: REFRESH,
+    scope: scopes.join(" "),
+  };
+  const fetchImpl = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(response))
+    .mockResolvedValueOnce(
+      Response.json({ ...response, access_token: `${TOKEN}_NEXT`, refresh_token: `${REFRESH}_NEXT`, scope: undefined }),
+    )
+    .mockResolvedValueOnce(Response.json({ account: { team: { uuid: TEAM } } }))
+    .mockResolvedValueOnce(Response.json({ scope: scopes }));
+  const oauth = createDigitalOceanOauth({ ...CLIENT, fetchImpl });
+  const old = await oauth.exchange(randomUUID(), CODE, "pkce-verifier");
+  const next = await oauth.refresh(old, randomUUID());
+  await expect(oauth.validate(next, scopes)).resolves.toEqual({ ok: true, missing: [], extra: [], teamId: TEAM });
+  const [[exchangeUrl, exchange], [refreshUrl, refresh], [accountUrl, account], [infoUrl, info]] = fetchImpl.mock.calls;
+  expect(exchangeUrl).toBe("https://cloud.digitalocean.com/v1/oauth/token");
+  expect(refreshUrl).toBe(exchangeUrl);
+  expect(exchange.body.get("code")).toBe(CODE);
+  expect(exchange.body.get("code_verifier")).toBe("pkce-verifier");
+  expect(refresh.body.get("client_secret")).toBe(CLIENT.clientSecret);
+  expect(refresh.body.get("refresh_token")).toBe(REFRESH);
+  expect(accountUrl).toBe("https://api.digitalocean.com/v2/account");
+  expect(infoUrl).toBe("https://cloud.digitalocean.com/v1/oauth/token/info");
+  expect(account.headers.Authorization).toBe(`Bearer ${TOKEN}_NEXT`);
+  expect(info.headers.Authorization).toBe(account.headers.Authorization);
+  expect(fetchImpl.mock.calls.every(([, options]) => options.redirect === "error")).toBe(true);
+  expect(checkScopes(["account:read", "write", TOKEN], scopes)).toEqual({
+    ok: false,
+    missing: ["database:read"],
+    extra: ["[unrecognized scope]", "write"],
+  });
+  await expect(
+    createDigitalOceanOauth({
+      ...CLIENT,
+      fetchImpl: async () => {
+        throw new Error(TOKEN + REFRESH + CLIENT.clientSecret);
+      },
+    }).exchange(randomUUID(), CODE, "secret-verifier"),
+  ).rejects.toThrow(/^DigitalOcean OAuth request did not complete$/);
+});
+
+it("consents to A then B, refreshes B, then refuses to write any READONLY grant if A was invalidated", async () => {
+  const trace = [];
+  const good = { ok: true, missing: [], extra: [], teamId: TEAM };
+  const saveBundle = vi.fn();
+  const saveClient = vi.fn();
+  await expect(
+    seedSets(
+      { sets: ["READONLY"], client: CLIENT },
+      {
+        github: {
+          configuredSecrets: async () => new Set(),
+          readState: async () => emptyState(),
+          saveBundle,
+          saveClient,
+        },
+        oauth: {
+          exchange: async (_, code) => ({ accessToken: code }),
+          refresh: async (b) => {
+            trace.push(`refresh:${b.accessToken}`);
+            return { accessToken: "B-new" };
+          },
+          validate: async (b, scopes) => {
+            expect(scopes).toEqual(Object.keys(setConfig("READONLY").scopes));
+            trace.push(`read:${b.accessToken}`);
+            return b.accessToken === "A" && trace.includes("refresh:B") ? { ...good, ok: false } : good;
+          },
+        },
+        consent: async ({ set, chain }) => {
+          trace.push(`consent:${set}/${chain}`);
+          return { code: chain, verifier: "fake" };
+        },
+      },
+    ),
+  ).rejects.toThrow(/READONLY\/A: grant refused/);
+  expect(trace).toEqual([
+    "consent:READONLY/A",
+    "read:A",
+    "consent:READONLY/B",
+    "read:B",
+    "refresh:B",
+    "read:B-new",
+    "read:A",
+  ]);
+  expect(saveBundle).not.toHaveBeenCalled();
+  expect(saveClient).not.toHaveBeenCalled();
+});
+
+it("rejects the wrong DigitalOcean team even when account access and all scopes match", async () => {
+  const other = "3f3f45679a0bc1234567890abcdef123456789ab";
+  const fetchImpl = vi.fn(async () => Response.json({ account: { team: { uuid: other } } }));
+  const oauth = createDigitalOceanOauth({ ...CLIENT, fetchImpl });
+  await expect(
+    oauth.validate({ clientId: CLIENT.clientId, accessToken: TOKEN, teamId: TEAM, scope: "account:read" }, [
+      "account:read",
+    ]),
+  ).resolves.toMatchObject({ ok: false });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});
+
+it("passes each candidate by stdin only and never writes the refresh secret into release or proof environments", async () => {
+  const gh = vi.fn(async () => "");
+  await rotationGithub(gh).saveDeployCandidate({ id: "nonce", accessToken: TOKEN, refreshToken: REFRESH });
+  expect(gh.mock.calls.map(([, json]) => JSON.parse(json))).toEqual(
+    Array.from({ length: 2 }, () => ({ id: "nonce", accessToken: TOKEN })),
+  );
+  expect(gh.mock.calls.map(([args]) => args.at(-1))).toEqual(["staging", "production"]);
+
+  const spawnImpl = vi.fn((_, args, options) => {
+    expect(args.join(" ")).not.toContain(TOKEN);
+    expect(JSON.stringify(options.env)).not.toContain(REFRESH);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    child.stdin.on("data", (value) => expect(String(value)).toBe(TOKEN));
+    child.stdin.on("finish", () => child.emit("close", 1));
+    return child;
+  });
+  await expect(
+    runGh(["secret", "set", "EXAMPLE"], TOKEN, { DIGITALOCEAN_OAUTH_PRIVATE: REFRESH }, spawnImpl),
+  ).rejects.toThrow(/^GitHub CLI request failed$/);
+});
+
+function proofFixture() {
+  const at = "2027-01-03T12:00:00Z";
+  const id = randomUUID();
+  const success = { conclusion: "success" };
+  return {
+    candidate: { id, issuedAt: Date.parse(at) - 1 },
+    run: {
+      path: `.github/workflows/${PROOF_WORKFLOW}`,
+      repository: { full_name: REPOSITORY },
+      head_repository: { full_name: REPOSITORY },
+      head_branch: "main",
+      run_attempt: 1,
+      event: "workflow_dispatch",
+      status: "completed",
+      conclusion: "success",
+      created_at: at,
+      display_title: `DigitalOcean DEPLOY proof ${id}`,
+    },
+    jobs: [
+      { name: "Proof staging", ...success, steps: [{ name: "Prove candidate read access", ...success }] },
+      {
+        name: "Proof production",
+        ...success,
+        steps: [
+          { name: "Prove candidate read access", ...success },
+          { name: "Verify production drift reads", ...success },
+        ],
+      },
+    ],
+  };
+}
+
+it("binds proof to the exact candidate, first main attempt and successful read steps", () => {
+  const { run, jobs, candidate } = proofFixture();
+  expect(provesDeployCandidate(run, jobs, candidate)).toBe(true);
+  expect(provesDeployCandidate(run, jobs, { ...candidate, id: randomUUID() })).toBe(false);
+  expect(provesDeployCandidate(run, jobs, { ...candidate, issuedAt: Date.parse(run.created_at) + 1 })).toBe(false);
+  for (const other of [
+    { path: ".github/workflows/untrusted.yml" },
+    { head_branch: "another" },
+    { run_attempt: 2 },
+    { event: "pull_request" },
+    { head_repository: { full_name: "fork/chase-sets" } },
+    { conclusion: "failure" },
+  ])
+    expect(provesDeployCandidate({ ...run, ...other }, jobs, candidate)).toBe(false);
+  for (const job of jobs)
+    for (const step of job.steps) {
+      step.conclusion = "skipped";
+      expect(provesDeployCandidate(run, jobs, candidate)).toBe(false);
+      step.conclusion = "success";
+    }
+});
+
+it("requires both actual post-retirement DNS apply steps, not a skipped or stale release", () => {
+  const retired = Date.parse("2027-01-03T00:00:00Z");
+  const job = (name, step) => ({
+    name,
+    conclusion: "success",
+    started_at: "2027-01-03T08:00:00Z",
+    steps: [{ name: step, conclusion: "success", started_at: "2027-01-03T08:05:00Z" }],
+  });
+  const jobs = [
+    job("Deploy Staging", "Converge staging preview DNS-01 token and renewal"),
+    job("Deploy Production", "Install production DOKS ingress and certificate add-ons"),
+  ];
+  expect(provesDnsSecretApply(jobs, retired)).toBe(true);
+  expect(provesDnsSecretApply(jobs, retired + 3 * 3_600_000)).toBe(false);
+  jobs[0].steps[0].conclusion = "skipped";
+  expect(provesDnsSecretApply(jobs, retired)).toBe(false);
+});
+
+it("runs only bounded read commands with proof credentials in child environments", async () => {
+  const id = randomUUID();
+  const dir = await mkdtemp(join(tmpdir(), "rotation-proof-test-"));
+  const env = {
+    GITHUB_REPOSITORY: REPOSITORY,
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: `${REPOSITORY}/.github/workflows/${PROOF_WORKFLOW}@refs/heads/main`,
+    TARGET_ENVIRONMENT: "staging",
+    CANDIDATE_ID: id,
+    [CANDIDATE_NAME]: JSON.stringify({ id, accessToken: TOKEN }),
+    RUNNER_TEMP: dir,
+    AWS_ACCESS_KEY_ID: "fake",
+    AWS_SECRET_ACCESS_KEY: "fake-backend",
+    GH_TOKEN: "not-in-child-env",
+  };
+  const execute = vi.fn(async () => true);
+  const write = vi.fn();
+  try {
+    await expect(proveCandidate({ ...env, CANDIDATE_ID: randomUUID() }, { execute, write })).rejects.toThrow(/nonce/);
+    expect(execute).not.toHaveBeenCalled();
+    await proveCandidate(env, { execute, write });
+    expect(execute.mock.calls.map(([command, [verb]]) => [command, verb])).toEqual([
+      ["doctl", "kubernetes"],
+      ["doctl", "registry"],
+      ["terraform", "init"],
+      ["terraform", "state"],
+      ["terraform", "plan"],
+    ]);
+    expect(execute.mock.calls[3][1]).toEqual(["state", "show", "-no-color", "digitalocean_database_cluster.postgres"]);
+    expect(execute.mock.calls[4][1]).toEqual([
+      "plan",
+      "-refresh-only",
+      "-input=false",
+      "-lock=false",
+      "-detailed-exitcode",
+    ]);
+    expect(
+      execute.mock.calls.every(
+        ([, args, options]) => !args.join(" ").includes(TOKEN) && !options.env.GH_TOKEN && options.timeout > 0,
+      ),
+    ).toBe(true);
+    expect(execute.mock.calls[0][2].env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+    expect(execute.mock.calls[4][2].env.TF_VAR_digitalocean_token).toBe(TOKEN);
+    expect(write.mock.calls.flat().join(" ")).not.toContain(TOKEN);
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rmdir(dir);
+  }
+});
