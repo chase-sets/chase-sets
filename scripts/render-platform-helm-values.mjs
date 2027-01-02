@@ -1181,7 +1181,6 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     ...stagingWakeNotifications,
-    PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),

@@ -330,7 +330,7 @@ export async function signatures(bench: Bench) {
 export async function closed(bench: Bench) {
   await level(bench);
   const n = await stored(bench, 781, { buyerAccountId: accounts.owner, ...quoted });
-  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();

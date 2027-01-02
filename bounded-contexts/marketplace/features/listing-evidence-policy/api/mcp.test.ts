@@ -77,7 +77,7 @@ describe("MCP source-call contract coverage", () => {
     const common = { ...writeConfirmation, confirmationText: "Validate Listing Evidence Policy Draft." };
 
     await handlers["marketplace.get-listing-evidence-policy-overview"]!(input({}));
-    await handlers["marketplace.get-listing-evidence-policy-selectors"]!(input({}));
+    await handlers["marketplace.get-listing-evidence-policy-selectors"]!(input({ search: " Jungle " }));
     await handlers["marketplace.create-listing-evidence-policy-draft"]!(
       input({
         policyName: "Policy",
@@ -109,7 +109,7 @@ describe("MCP source-call contract coverage", () => {
     );
 
     expect(runtime.getOverview).toHaveBeenCalledTimes(1);
-    expect(runtime.loadSelectorCatalog).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runtime.loadSelectorCatalog).mock.calls).toEqual([[{ search: "Jungle" }]]);
     expect(runtime.createDraft).toHaveBeenCalledTimes(1);
     expect(runtime.createDraft).toHaveBeenCalledWith(
       expect.objectContaining({ actorUserId: "usr_operator" }),

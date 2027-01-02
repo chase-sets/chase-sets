@@ -24,7 +24,6 @@ Helm is the flag authority: `infrastructure/helm/platform/runtime-values.json` s
 | `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` | `true` | `true` | `true` | Base API env; the native host is given the same value |
 | `REALTIME_WAKE_SIGNAL_ENABLED` | `false` | `false` | `true` | Base API env; `productionEnvOverrides` |
 | `REALTIME_BACKGROUND_MAINTENANCE_ENABLED` | `false` | `false` | `true` | Base API env; `productionEnvOverrides` |
-| `PROJECTION_INLINE_APPLY_ENABLED` | `false` | `true` | `false` | Base API env; `doksStagingApiOverrides.envOverrides` |
 | `WORKER_WAKE_MAX_CONCURRENT_RUNNERS` | `2` | `3` | `2` | Base worker env; `doksStagingWorkerEnvOverrides` |
 | `WORKER_WAKE_HOT_LANE_RUNNER_COUNT` / `WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT` / `WORKER_WAKE_BULK_LANE_RUNNER_COUNT` | `1` / `1` / `1` | `1` / `2` / `1` | `1` / `1` / `1` | Base worker env; staging overrides the standard lane |
 | `WORKER_WAKE_STATEMENT_TIMEOUT_MS` | `30000` | `30000` | `30000` | Base worker env |
@@ -45,7 +44,7 @@ Flags not pinned in Helm use the consuming reader's defaults in every environmen
 
 `REALTIME_WAKE_SIGNAL_ENABLED` (SSE wake) is a separate realtime transport control covered by the [Realtime SSE runbook](./realtime-sse.md); production config requires it `true`, so it is not usable as a production kill switch.
 
-`PROJECTION_INLINE_APPLY_ENABLED` remains the inline-apply kill switch required by [ADR 0025](../adr/0025-write-path-inline-projection-apply.md), with the Helm values above. Only the TypeScript API applies a change inline. In staging the native API host makes Checkout's changes, so there the cart waits for the worker whatever the setting is. Unset relay tunables use `deployables/platform-worker/src/config.ts` defaults: catch-up batch `100`, standby retry `15000` ms, no-sources retry `60000` ms, failure backoff `5000` ms and maximum backoff `60000` ms.
+Unset relay tunables use `deployables/platform-worker/src/config.ts` defaults: catch-up batch `100`, standby retry `15000` ms, no-sources retry `60000` ms, failure backoff `5000` ms and maximum backoff `60000` ms.
 
 ## Scope Assessment (Honest)
 
