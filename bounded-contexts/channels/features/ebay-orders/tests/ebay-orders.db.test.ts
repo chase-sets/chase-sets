@@ -17,6 +17,7 @@ import {
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
+import { createEbayCardOrigins } from "../../ebay-card-origins/api/runtime";
 import { cardMayGoOnSale, confirmCardStillHere, readMissingCards } from "../../ebay-card-origins/read-model/store";
 import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { ebayOrderSaleKey } from "../domain/orders";
@@ -122,6 +123,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
   return {
     db,
     feed: r.feed,
+    connection: r.service,
     link,
     recorder,
     canceller,
@@ -857,6 +859,38 @@ describe("eBay sales", () => {
       // The new orders and the ones to ship, without the last month.
       expect(transport).toHaveBeenCalledTimes(2);
       expect(await shop.ready()).toEqual(["card"]);
+    });
+
+    it("reads orders for a seller who never had a listing managed here, once they let Chase Sets", async () => {
+      const shop = await seller([card("card", 10)]);
+      // Nothing but the added card ties this seller to eBay.
+      await shop.db.query("DELETE FROM channels_ebay_sale_links");
+      await shop.db.query("DELETE FROM channels_ebay_order_reads");
+      await addCard(shop, minutesAgo(20));
+      const permission = (change: string) =>
+        shop.db.query(`UPDATE channels_ebay_seller_bindings SET capabilities=capabilities${change}`);
+      const work = async () => {
+        await createEbayCardOrigins({
+          db: shop.db,
+          ebayConnection: shop.connection,
+          marketplaceClamp: { kind: "not-mounted" },
+          context,
+        }).processCardOrigins();
+        return shop.service.readDueOrders();
+      };
+      await permission("-'orders'");
+      expect(await work()).toBe(0);
+      await permission(` || '["orders"]'::jsonb`);
+      expect(await work()).toBeGreaterThan(0);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(shop.recorder.mock.calls[0]![0]).toMatchObject({ inventoryItemId: "item-b" });
+      expect((await readMissingCards(shop.db, owner)).total).toBe(1);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await shop.feed.disconnectChannelConnection(shop.target, context());
+      warn.mockRestore();
+      expect(await work()).toBe(0);
+      expect((await shop.db.query("SELECT 1 FROM channels_ebay_order_reads")).rows).toEqual([]);
     });
 
     it("goes by the SKU once the listing is managed", async () => {

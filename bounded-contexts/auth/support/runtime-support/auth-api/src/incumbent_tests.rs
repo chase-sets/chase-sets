@@ -747,7 +747,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL_CAUGHT_UP,
             "export const SOCIAL_SIGN_IN_PROJECTIONS = ",
             "",
-            0xa98b_ddb0_9bb2_80d0,
+            0xc670_511b_4b5e_f798,
         ),
         (
             STORE,
@@ -1530,13 +1530,13 @@ fn the_typescript_is_the_one_this_follows() {
             CAUGHT_UP,
             "function identityCheckpointKey(",
             "",
-            0x5c56_5ed5_7c5c_a692,
+            0x8a9e_3193_04b7_e4d1,
         ),
         (
             INVITED_CAUGHT_UP,
             "export const AUTH_IDENTITY_INVITATION_PROJECTION",
             "",
-            0xde1c_3afe_7735_f0b5,
+            0x28cf_9efd_51e8_c625,
         ),
         (
             USERS,

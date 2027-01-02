@@ -66,8 +66,6 @@ describe("freshness by handled events", () => {
     }
     expect(query).not.toHaveBeenCalled();
     await expect(waitForProjectionFreshness(input)).resolves.toEqual({
-      wakeRequestCount: 0,
-      workSignalErrorPresent: false,
       handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
     });
     expect(query).toHaveBeenCalledTimes(3);
@@ -193,7 +191,7 @@ describe("reaction output freshness", () => {
     });
     expect(destination.readOutputApplicationStatus).toHaveBeenCalledWith(["20"]);
     destination.refreshStatus.mockResolvedValue({ lastGlobalPosition: "20", state: "caught-up", lastError: null });
-    await expect(waitForProjectionFreshness(input)).resolves.toMatchObject({ wakeRequestCount: 0 });
+    await expect(waitForProjectionFreshness(input)).resolves.toEqual({});
   });
 
   it.each(["missing", "NULL"])("pends on a %s reaction output record despite its checkpoint", async () => {
@@ -233,10 +231,10 @@ describe("reaction output freshness", () => {
   it("has no destination requirement for an empty record or outputs the destination does not handle", async () => {
     const { input, reaction, destination } = fixture();
     reaction.readReceiptApplicationOutputs.mockResolvedValue({ state: "applied", outputPositions: [] });
-    await expect(waitForProjectionFreshness(input)).resolves.toMatchObject({ wakeRequestCount: 0 });
+    await expect(waitForProjectionFreshness(input)).resolves.toEqual({});
     reaction.readReceiptApplicationOutputs.mockResolvedValue({ state: "applied", outputPositions: ["20"] });
     destination.readOutputApplicationStatus.mockResolvedValue({ failed: false, requiredGlobalPosition: null });
-    await expect(waitForProjectionFreshness(input)).resolves.toMatchObject({ wakeRequestCount: 0 });
+    await expect(waitForProjectionFreshness(input)).resolves.toEqual({});
   });
 
   it("waits for everything a reaction had written when the receipt leaves out a large write's events", async () => {
@@ -276,6 +274,23 @@ describe("reaction output freshness", () => {
     expect(destination.readOutputApplicationStatus).not.toHaveBeenCalled();
   });
 
+  it("keeps a destination's target once it is read, whatever the reaction's record says later", async () => {
+    const { input, reaction, destination } = fixture();
+    let looks = 0;
+    reaction.refreshStatus.mockImplementation(async () => {
+      looks += 1;
+      if (looks === 1) return { lastGlobalPosition: "0", state: "behind", lastError: "private" };
+      if (looks === 3) {
+        reaction.readReceiptApplicationOutputs.mockResolvedValue({ state: "applied", outputPositions: ["99999"] });
+        destination.refreshStatus.mockResolvedValue({ lastGlobalPosition: "20", state: "caught-up", lastError: null });
+      }
+      return { lastGlobalPosition: "1000", state: "degraded", lastError: "private" };
+    });
+    await waitForProjectionFreshness({ ...input, timeoutMs: 100 });
+    expect(reaction.readReceiptApplicationOutputs).toHaveBeenCalledTimes(3);
+    expect(destination.readOutputApplicationStatus).toHaveBeenLastCalledWith(["20"]);
+  });
+
   it("never takes a large write's readers for fresh when it cannot ask where their events end", async () => {
     const { input, destination } = fixture();
     destination.refreshStatus.mockResolvedValue({ lastGlobalPosition: "40", state: "behind", lastError: null });
@@ -283,38 +298,6 @@ describe("reaction output freshness", () => {
     await expect(
       waitForProjectionFreshness({ ...input, receipt: { ...input.receipt, sources } }),
     ).rejects.toMatchObject({ details: { pending: [expect.objectContaining({ projectionName: "orders" })] } });
-  });
-
-  it("freezes exact outputs and adds only one newly pending destination wake batch", async () => {
-    const { input, reaction, destination } = fixture();
-    reaction.refreshStatus.mockResolvedValueOnce({ lastGlobalPosition: "0", state: "behind", lastError: "private" });
-    const requestWake = vi.fn(async () => 1);
-    let notification = 0;
-    await waitForProjectionFreshness({
-      ...input,
-      timeoutMs: 100,
-      workSignalGateway: {
-        requestWake,
-        waitForReadiness: async () => {
-          notification += 1;
-          if (notification === 2) {
-            reaction.readReceiptApplicationOutputs.mockResolvedValue({ state: "applied", outputPositions: ["99999"] });
-            destination.refreshStatus.mockResolvedValue({
-              lastGlobalPosition: "20",
-              state: "caught-up",
-              lastError: null,
-            });
-          }
-          return "notified";
-        },
-      },
-    });
-    expect(requestWake.mock.calls).toHaveLength(2);
-    expect(requestWake.mock.calls[1]).toEqual([
-      expect.objectContaining({ requests: [expect.objectContaining({ requiredPosition: "20" })] }),
-    ]);
-    expect(reaction.readReceiptApplicationOutputs).toHaveBeenCalledTimes(3);
-    expect(destination.readOutputApplicationStatus).toHaveBeenLastCalledWith(["20"]);
   });
 });
 
@@ -365,128 +348,6 @@ describe("bounded context projection freshness waits", () => {
     });
 
     expect(refreshCount).toBe(2);
-  });
-
-  it("rechecks freshness immediately when checkpoint readiness is notified before the poll interval", async () => {
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-    const waitCalls: { timeoutMs: number; requests: readonly { checkpointKey: string; requiredPosition: string }[] }[] =
-      [];
-
-    const pollIntervalMs = 500;
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    let settled = false;
-    const wait = waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                return {
-                  lastGlobalPosition,
-                  state: lastGlobalPosition === "5" ? "caught-up" : "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 1_000,
-      pollIntervalMs,
-      nowMs: () => Date.now(),
-      workSignalGateway: {
-        waitForReadiness: async (input) => {
-          waitCalls.push(input);
-          lastGlobalPosition = "5";
-          return "notified";
-        },
-      },
-    }).finally(() => {
-      settled = true;
-    });
-
-    // The notification, not the poll interval, must trigger the recheck: the
-    // wait settles while less fake time than one poll interval has elapsed.
-    await vi.advanceTimersByTimeAsync(pollIntervalMs - 1);
-    expect(settled, "wait did not settle before the poll interval elapsed").toBe(true);
-    const outcome = await wait;
-    expect(outcome).toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
-    expect(refreshCount).toBe(2);
-    expect(waitCalls).toEqual([
-      {
-        timeoutMs: 500,
-        requests: [
-          {
-            sourceContextName: "marketplace",
-            targetContextName: "marketplace",
-            projectionName: "marketplace-listing-projection",
-            checkpointKey: "marketplace-listing-projection:marketplace:v1",
-            requiredPosition: "5",
-          },
-        ],
-      },
-    ]);
-  });
-
-  it("keeps polling semantics when checkpoint readiness notifications are unavailable", async () => {
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-    let waitCount = 0;
-
-    const outcome = await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                if (refreshCount > 2) {
-                  lastGlobalPosition = "5";
-                }
-
-                return {
-                  lastGlobalPosition,
-                  state: lastGlobalPosition === "5" ? "caught-up" : "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 100,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        waitForReadiness: async () => {
-          waitCount += 1;
-          return "listener-unavailable";
-        },
-      },
-    });
-
-    expect(outcome).toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
-    expect(refreshCount).toBe(3);
-    expect(waitCount).toBe(2);
   });
 
   it("fails closed when projections do not reach the receipt before timeout", async () => {
@@ -556,7 +417,7 @@ describe("bounded context projection freshness waits", () => {
         },
         timeoutMs: 0,
       }),
-    ).resolves.toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
+    ).resolves.toEqual({});
     expect(areReceiptEventsApplied).toHaveBeenCalledOnce();
     expect(areReceiptEventsApplied).toHaveBeenCalledWith(["evt_subscribed", "evt_ignored"]);
   });
@@ -640,73 +501,7 @@ describe("bounded context projection freshness waits", () => {
     expect(areReceiptEventsApplied).not.toHaveBeenCalled();
   });
 
-  it("requests a wake and registers waiters once for exactly the pending dependencies", async () => {
-    const wakeCalls: { requests: readonly unknown[]; metadata?: unknown }[] = [];
-    const waiterCalls: { requests: readonly unknown[]; timeoutMs: number }[] = [];
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-
-    const outcome = await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                if (refreshCount > 1) {
-                  lastGlobalPosition = "5";
-                }
-
-                return {
-                  lastGlobalPosition,
-                  state: "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 100,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        requestWake: async (input) => {
-          wakeCalls.push(input);
-          return input.requests.length;
-        },
-        registerWaiters: async (input) => {
-          waiterCalls.push(input);
-        },
-      },
-      workSignalMetadata: { mountPath: "/api/marketplace" },
-    });
-
-    expect(outcome).toEqual({ wakeRequestCount: 1, workSignalErrorPresent: false });
-    expect(wakeCalls).toHaveLength(1);
-    expect(wakeCalls[0].requests).toEqual([
-      {
-        sourceContextName: "marketplace",
-        targetContextName: "marketplace",
-        projectionName: "marketplace-listing-projection",
-        checkpointKey: "marketplace-listing-projection:marketplace:v1",
-        requiredPosition: "5",
-      },
-    ]);
-    expect(wakeCalls[0].metadata).toEqual({ mountPath: "/api/marketplace" });
-    expect(waiterCalls).toHaveLength(1);
-    expect(waiterCalls[0].timeoutMs).toBe(100);
-  });
-
-  it("keeps exact-dependency waits correct without a work-signal gateway", async () => {
+  it("waits only for the named dependencies", async () => {
     let checkoutRefreshCount = 0;
     let paymentsRefreshCount = 0;
 
@@ -762,424 +557,8 @@ describe("bounded context projection freshness waits", () => {
       pollIntervalMs: 1,
     });
 
-    expect(outcome).toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
+    expect(outcome).toEqual({});
     expect(checkoutRefreshCount).toBe(2);
     expect(paymentsRefreshCount).toBe(0);
-  });
-
-  it("does not request wakes when projections are already fresh", async () => {
-    let wakeRequested = false;
-
-    const outcome = await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => ({
-                lastGlobalPosition: "9",
-                state: "caught-up",
-                lastError: null,
-              }),
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 100,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        requestWake: async () => {
-          wakeRequested = true;
-          return 0;
-        },
-      },
-    });
-
-    expect(wakeRequested).toBe(false);
-    expect(outcome).toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
-  });
-
-  it("continues the durable poll when the work-signal gateway fails", async () => {
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-
-    const outcome = await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                if (refreshCount > 1) {
-                  lastGlobalPosition = "5";
-                }
-
-                return {
-                  lastGlobalPosition,
-                  state: "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 100,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        requestWake: async () => {
-          throw new Error("control database unavailable");
-        },
-      },
-    });
-
-    expect(outcome).toEqual({ wakeRequestCount: 0, workSignalErrorPresent: true });
-  });
-
-  it("skips wake requests for subscription runners without checkpoint keys", async () => {
-    let wakeRequested = false;
-
-    await expect(
-      waitForProjectionFreshness({
-        projectionGroups: [
-          {
-            targetContextName: "marketplace",
-            projectionName: "marketplace-listing-projection",
-            subscriptionRunners: [
-              {
-                sourceContextName: "marketplace",
-                refreshStatus: async () => ({
-                  lastGlobalPosition: "1",
-                  state: "behind",
-                  lastError: null,
-                }),
-              },
-            ],
-          },
-        ],
-        targetContextNames: ["marketplace"],
-        receipt: {
-          observedAtMs: 1,
-          sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-        },
-        timeoutMs: 0,
-        pollIntervalMs: 1,
-        workSignalGateway: {
-          requestWake: async () => {
-            wakeRequested = true;
-            return 0;
-          },
-        },
-      }),
-    ).rejects.toBeInstanceOf(ProjectionFreshnessTimeoutError);
-
-    expect(wakeRequested).toBe(false);
-  });
-
-  it("issues a single wake batch even when the wait spans multiple poll iterations", async () => {
-    let wakeCalls = 0;
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-
-    await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                if (refreshCount > 3) {
-                  lastGlobalPosition = "5";
-                }
-
-                return {
-                  lastGlobalPosition,
-                  state: "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 500,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        requestWake: async (input) => {
-          wakeCalls += 1;
-          return input.requests.length;
-        },
-      },
-    });
-
-    expect(refreshCount).toBeGreaterThan(3);
-    expect(wakeCalls).toBe(1);
-  });
-
-  it("keeps the wake count and flags the error when waiter registration fails after a wake succeeds", async () => {
-    let lastGlobalPosition = "1";
-    let refreshCount = 0;
-
-    const outcome = await waitForProjectionFreshness({
-      projectionGroups: [
-        {
-          targetContextName: "marketplace",
-          projectionName: "marketplace-listing-projection",
-          subscriptionRunners: [
-            {
-              sourceContextName: "marketplace",
-              checkpointKey: "marketplace-listing-projection:marketplace:v1",
-              refreshStatus: async () => {
-                refreshCount += 1;
-                if (refreshCount > 1) {
-                  lastGlobalPosition = "5";
-                }
-
-                return {
-                  lastGlobalPosition,
-                  state: "behind",
-                  lastError: null,
-                };
-              },
-            },
-          ],
-        },
-      ],
-      targetContextNames: ["marketplace"],
-      receipt: {
-        observedAtMs: 1,
-        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
-      },
-      timeoutMs: 100,
-      pollIntervalMs: 1,
-      workSignalGateway: {
-        requestWake: async (input) => input.requests.length,
-        registerWaiters: async () => {
-          throw new Error("control database unavailable");
-        },
-      },
-    });
-
-    expect(outcome).toEqual({ wakeRequestCount: 1, workSignalErrorPresent: true });
-  });
-
-  it("dedupes wake requests by checkpoint and lowers forged positions to the source's last committed one", async () => {
-    const query = vi.fn(async () => ({ rows: [{ last: "9" }] }));
-    const wakeCalls: { requests: readonly { checkpointKey: string; requiredPosition: string }[] }[] = [];
-
-    // The forged source position can never become fresh, so the wait itself
-    // times out; the wake request must still be deduped and lowered.
-    await expect(
-      waitForProjectionFreshness({
-        projectionGroups: [
-          {
-            targetContextName: "marketplace",
-            projectionName: "marketplace-listing-projection",
-            subscriptionRunners: [
-              {
-                sourceContextName: "marketplace",
-                checkpointKey: "marketplace-listing-projection:marketplace:v1",
-                getSourcePool: () => ({ query }) as never,
-                refreshStatus: async () => ({
-                  lastGlobalPosition: "1",
-                  state: "behind",
-                  lastError: null,
-                }),
-              },
-            ],
-          },
-        ],
-        targetContextNames: ["marketplace"],
-        receipt: {
-          observedAtMs: 1,
-          sources: [
-            { sourceContextName: "marketplace", maxGlobalPosition: "5", eventIds: ["evt_5"] },
-            { sourceContextName: "marketplace", maxGlobalPosition: "900000", eventIds: ["evt_forged"] },
-          ],
-        },
-        timeoutMs: 25,
-        pollIntervalMs: 1,
-        workSignalGateway: {
-          requestWake: async (input) => {
-            wakeCalls.push({ requests: input.requests });
-            return input.requests.length;
-          },
-        },
-      }),
-    ).rejects.toBeInstanceOf(ProjectionFreshnessTimeoutError);
-
-    expect(wakeCalls).toHaveLength(1);
-    expect(wakeCalls[0].requests).toHaveLength(1);
-    expect(wakeCalls[0].requests[0]).toMatchObject({
-      checkpointKey: "marketplace-listing-projection:marketplace:v1",
-      requiredPosition: "9",
-    });
-    expect(query).toHaveBeenCalledTimes(1);
-  });
-
-  describe("when the lookup of a source's last committed position does not answer", () => {
-    type WakeRequests = readonly { sourceContextName: string; requiredPosition: string }[];
-
-    function group(sourceContextName: string, query: () => Promise<unknown>, checkpoints: string[]) {
-      return {
-        targetContextName: "marketplace",
-        projectionName: `marketplace-${sourceContextName}-projection`,
-        subscriptionRunners: [
-          {
-            sourceContextName,
-            checkpointKey: `marketplace-${sourceContextName}-projection:${sourceContextName}:v1`,
-            getSourcePool: () => ({ query }) as never,
-            refreshStatus: async () => ({
-              lastGlobalPosition: checkpoints.length > 1 ? checkpoints.shift()! : checkpoints[0],
-              state: "behind",
-              lastError: null,
-            }),
-          },
-        ],
-      };
-    }
-
-    function receipt(...sourceContextNames: string[]) {
-      return {
-        observedAtMs: 1,
-        sources: sourceContextNames.map((sourceContextName) => ({
-          sourceContextName,
-          maxGlobalPosition: "50",
-          eventIds: ["evt_50"],
-        })),
-      };
-    }
-
-    function gateway() {
-      const woken: WakeRequests[] = [];
-      const waiting: WakeRequests[] = [];
-      return {
-        woken,
-        waiting,
-        requestWake: async (input: { requests: WakeRequests }) => {
-          woken.push(input.requests);
-          return input.requests.length;
-        },
-        registerWaiters: async (input: { requests: WakeRequests }) => {
-          waiting.push(input.requests);
-        },
-      };
-    }
-
-    it("wakes nothing for a source whose lookup fails, still wakes the others, and polls on", async () => {
-      const failing = vi.fn(async () => {
-        throw new Error("source database unavailable");
-      });
-      const workSignalGateway = gateway();
-
-      const outcome = await waitForProjectionFreshness({
-        projectionGroups: [
-          group("marketplace", failing, ["1", "1", "50"]),
-          group("inventory", async () => ({ rows: [{ last: "40" }] }), ["1", "1", "50"]),
-        ],
-        targetContextNames: ["marketplace"],
-        receipt: receipt("marketplace", "inventory"),
-        timeoutMs: 1_000,
-        pollIntervalMs: 1,
-        workSignalGateway,
-      });
-
-      expect(outcome).toEqual({ wakeRequestCount: 1, workSignalErrorPresent: true });
-      const checkedOnly = [[expect.objectContaining({ sourceContextName: "inventory", requiredPosition: "40" })]];
-      expect(workSignalGateway.woken).toEqual(checkedOnly);
-      expect(workSignalGateway.waiting).toEqual(checkedOnly);
-      expect(failing).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not call the gateway when no position could be checked", async () => {
-      const workSignalGateway = gateway();
-
-      await expect(
-        waitForProjectionFreshness({
-          projectionGroups: [group("marketplace", () => Promise.reject(new Error("unavailable")), ["1", "50"])],
-          targetContextNames: ["marketplace"],
-          receipt: receipt("marketplace"),
-          timeoutMs: 1_000,
-          pollIntervalMs: 1,
-          workSignalGateway,
-        }),
-      ).resolves.toEqual({ wakeRequestCount: 0, workSignalErrorPresent: true });
-
-      expect(workSignalGateway.woken).toEqual([]);
-      expect(workSignalGateway.waiting).toEqual([]);
-    });
-
-    it("polls on once a slow lookup has used the wake budget, and wakes with the checked position later", async () => {
-      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-      let answer!: (result: unknown) => void;
-      const lookup = new Promise<unknown>((resolve) => {
-        answer = resolve;
-      });
-      const workSignalGateway = gateway();
-      const settled = vi.fn();
-      const wait = waitForProjectionFreshness({
-        projectionGroups: [group("marketplace", () => lookup, ["1", "50"])],
-        targetContextNames: ["marketplace"],
-        receipt: receipt("marketplace"),
-        timeoutMs: 2_500,
-        pollIntervalMs: 75,
-        workSignalGateway,
-      });
-      void wait.then(settled, settled);
-
-      // 250 ms for the wake and one poll interval.
-      await vi.advanceTimersByTimeAsync(325);
-      expect(settled).toHaveBeenCalledWith({ wakeRequestCount: 0, workSignalErrorPresent: true });
-      expect(workSignalGateway.woken).toEqual([]);
-
-      answer({ rows: [{ last: "40" }] });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(workSignalGateway.woken).toEqual([[expect.objectContaining({ requiredPosition: "40" })]]);
-    });
-
-    it("gives up at the wait's own timeout while a lookup is still open", async () => {
-      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-      const workSignalGateway = gateway();
-      const settled = vi.fn();
-      void waitForProjectionFreshness({
-        projectionGroups: [group("marketplace", () => new Promise(() => {}), ["1"])],
-        targetContextNames: ["marketplace"],
-        receipt: receipt("marketplace"),
-        timeoutMs: 100,
-        pollIntervalMs: 75,
-        workSignalGateway,
-      }).catch(settled);
-
-      await vi.advanceTimersByTimeAsync(100);
-      expect(settled).toHaveBeenCalledWith(expect.any(ProjectionFreshnessTimeoutError));
-      expect(settled.mock.calls[0][0].details).toMatchObject({ wakeRequestCount: 0, workSignalErrorPresent: true });
-      expect(workSignalGateway.woken).toEqual([]);
-    });
   });
 });

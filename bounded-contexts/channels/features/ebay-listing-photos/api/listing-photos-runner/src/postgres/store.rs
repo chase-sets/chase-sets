@@ -32,8 +32,8 @@ macro_rules! stock_draft {
 }
 pub(crate) use stock_draft;
 
-/// All cards of a claim have one lease, so it is made once, by a query of its own. A card from
-/// the seller's list has its draft there. The draft of another was found by its slab.
+/// All cards of a claim have one lease, so it is made once, by a query of its own. A draft that
+/// was found by its slab is kept with the card. Any other card has the draft the list gave it.
 pub(crate) const CLAIM: &str = concat!(
     "WITH seller AS (SELECT photos.connection_id FROM ",
     due!(),
@@ -41,10 +41,10 @@ pub(crate) const CLAIM: &str = concat!(
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$1 AND connection.status='active'
        WHERE photos.due_at<=now() AND coalesce(stock.draft_id,photos.draft_id) IS NOT NULL ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(",
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(photos.draft_id,",
     stock_draft!(),
-    ",photos.draft_id) AS draft_id,
-         stock.draft_id IS NULL AS matched FROM ",
+    ") AS draft_id,
+         photos.draft_id IS NOT NULL AS matched FROM ",
     due!(),
     "
        JOIN seller ON seller.connection_id=photos.connection_id

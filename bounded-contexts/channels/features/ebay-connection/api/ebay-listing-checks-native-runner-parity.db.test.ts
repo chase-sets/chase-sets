@@ -536,7 +536,8 @@ function alike(
       const other = b[n]!.times[m]!;
       if (at === other) continue;
       const placed = mine.some((pass, k) =>
-        distances.some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
+        // A seller's added cards need no look for a day after a check.
+        [...distances, day].some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
       );
       if (!placed)
         throw new Error(
@@ -724,6 +725,12 @@ const gemMint = [
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
   { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
 ];
+/** A slab of a company that gives its grades as numbers. */
+const nineOf = (company: "rcg" | "ags" | "fcg") => [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds[company] },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.number9 },
+];
 const secrets = /access-for-/u;
 
 const config = configuration();
@@ -874,19 +881,20 @@ it.skipIf(!config)(
         photo?: false;
         /** Another card whose stock this listing sells too. */
         of?: string;
-        /** The certificate of a PSA 10. */
+        /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
+        grader?: "rcg" | "ags" | "fcg";
         /** The categories Catalog files it under. */
         filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab } = given;
+        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
-        const options = slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         if (of === card) {
           await db.query(
@@ -1388,11 +1396,11 @@ it.skipIf(!config)(
         lists("b", "dearer", { epid: "2002" });
         lists("b", "fewer", { epid: "2003" });
         lists("b", "twin", { epid: "2004" });
-        const slabbed = (certificate: string) => ({
+        const slabbed = (certificate: string, company = "275010", points = "275020") => ({
           condition: "LIKE_NEW",
           conditionDescriptors: [
-            { name: "27501", values: ["275010"] },
-            { name: "27502", values: ["275020"] },
+            { name: "27501", values: [company] },
+            { name: "27502", values: [points] },
             { name: "27503", additionalInfo: certificate },
           ],
         });
@@ -1725,6 +1733,27 @@ it.skipIf(!config)(
         // What the seller confirmed stays theirs to update, whatever the search has of it later.
         ebay.has("c-bare", () => ({ elsewhere: [] }));
         await scans("c-bare-unsearched", "c-bare");
+
+        // eBay calls AGS and FCG "Other", so the title, or the search's where there is none, says which.
+        await connected("c-other");
+        type Graded = readonly [grader: "rcg" | "ags" | "fcg", company?: string, title?: string];
+        const others: Readonly<Record<string, Graded>> = {
+          ags: ["ags"],
+          fcg: ["ags"],
+          open: ["fcg"],
+          rcg: ["rcg", "2750117"],
+          found: ["fcg", undefined, "found FCG 9"],
+          lost: ["fcg", undefined, "lost AGS 9"],
+        };
+        for (const [at, [name, [grader, company = "2750123", title]]] of Object.entries(others).entries()) {
+          const certificate = String(74_000_001 + at);
+          await stocks("c-other", name, { slab: certificate, grader });
+          const unnamed = title === undefined ? {} : { product: {} };
+          lists("c-other", name, { item: { ...slabbed(certificate, company, "275022"), ...unnamed } });
+          const sku = skuIn("c-other", name);
+          if (title) listsElsewhere("c-other", elsewhere("listing-" + sku, title, { sku }));
+        }
+        await scans("c-other", "c-other");
 
         // A quantity that the Inventory API leaves out is the search's only when that shows exactly one.
         await connected("c-count");
@@ -2760,6 +2789,17 @@ it.skipIf(!config)(
           await scans(seller, seller);
           note(seller + "-kept", ...(await origins(seller)));
         }
+        // A reading that began later is kept already.
+        await simple("p-overtaken", ["card"]);
+        await cameFrom("p-overtaken", "card", "listing-" + skuIn("p-overtaken", "card"), { missing: 100 });
+        await cameFrom("p-overtaken", "gone", "listing-P-GONE");
+        await cameEarlier("p-overtaken", { noted: "listing-P-LOST" });
+        await inc.channels.query(
+          "UPDATE channels_ebay_seller_bindings SET cards_read_at=$1,cards_check_due_at=$1 WHERE account_id='acc_p-overtaken'",
+          [ago(-60)],
+        );
+        await scans("p-overtaken", "p-overtaken");
+        note("p-overtaken-kept", ...(await origins("p-overtaken")));
         console.info("p: where cards came from");
       });
       expect(said).toEqual(RECEIPTS);
@@ -2896,6 +2936,7 @@ const RECEIPTS: readonly string[] = [
   "c-bare=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay linked, moved on eBay linked, numberless on eBay linked, raw on eBay linked, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported copies, uncounted on eBay linked, unlike on eBay unsupported contradiction, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported grading | held | calls 1 of 1 | scan of 5 with none managed",
   "c-bare-managed=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported copies, uncounted on eBay managed, unlike on eBay unsupported contradiction, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported grading | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0, listing-itmcbareuncounted sold 0 | managed listing-itmcbarefewer, managed listing-itmcbaremoved, managed listing-itmcbarenumberless, managed listing-itmcbareraw, managed listing-itmcbareuncounted, scan of 5 with 5 managed",
   "c-bare-unsearched=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported descriptors, uncounted on eBay unsupported quantity-missing, unlike on eBay unsupported descriptors, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported descriptors | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0, listing-itmcbareuncounted sold 0 | scan of 5 with 5 managed",
+  "c-other=ran 1 1 1 | interval completed | c-other items+search, itmcotherags offers, itmcotherfcg offers, itmcotherfound offers, itmcotherlost offers, itmcotheropen offers, itmcotherrcg offers | processed 1 | complete 6 of 6 | ags on eBay linked, fcg on eBay unmatched, found FCG 9 linked, lost AGS 9 unmatched, open on eBay unmatched, rcg on eBay linked | held | calls 1 of 1 | scan of 3 with none managed",
   "c-count=ran 1 1 1 | interval completed | c-count items+search, itmccountmany offers, itmccountmixed offers, itmccountone offers, itmccountother offers, itmccountpair offers, itmccountresold offers, itmccountsilent offers, itmccountsold offers | processed 1 | complete 8 of 8 | many on eBay unsupported quantity-missing, mixed on eBay unsupported quantity, one on eBay linked, other on eBay unsupported quantity-missing, pair on eBay unsupported quantity-missing, resold on eBay linked, silent on eBay unsupported quantity-missing, sold on eBay unsupported quantity-missing | held | calls 1 of 1 | scan of 2 with none managed",
   "c-title=ran 1 1 1 | interval completed | c-title items+search, itmctitlegarbled offers, itmctitlelone offers, itmctitlenameless offers, itmctitletitled offers, itmctitleuntitled offers | processed 1 | complete 5 of 5 | garbled found linked, linked, linked, titled on eBay linked, untitled found linked | free | calls 1 of 1 | scan of 5 with none managed",
   "c-untold=ran 1 1 1 | interval completed | c-untold items, itmcuntoldcard offers | processed 1 | complete 1 of 1 | linked | held needs-access | scan of 1 with none managed",
@@ -3095,4 +3136,6 @@ const RECEIPTS: readonly string[] = [
   "p-unsearched-kept=card | gone | noted",
   "p-reading=ran 1 1 1 | interval completed | itmpreadingcard offers, p-reading items+search | processed 1 | complete 1 of 1 | card on eBay unsupported | held | calls 1 of 1 | check.finished",
   "p-reading-kept=card seen | gone missing | noted missing",
+  "p-overtaken=ran 1 1 1 | interval completed | itmpovertakencard offers, p-overtaken items+search | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "p-overtaken-kept=card missing before | gone | noted",
 ];
