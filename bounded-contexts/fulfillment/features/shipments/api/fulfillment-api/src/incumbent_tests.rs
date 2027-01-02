@@ -237,7 +237,7 @@ fn the_typescript_is_the_one_this_follows() {
             NEXT_STEP,
             "export const SHIPMENT_NEXT_STEP_CHOSEN",
             "",
-            0x535b_3d33_f61b_0671,
+            0x6948_04e5_af47_6ee0,
         ),
         (
             RUNTIME,
@@ -1241,7 +1241,7 @@ fn the_typescript_is_the_one_this_follows() {
             SAVED_PREFERENCES,
             "    /**\n     * Saves the whole set",
             "\nexport type ChannelShippingPreferencesService",
-            0xdd71_bf2c_f848_ae7e,
+            0x1e2b_3a52_f9da_9227,
         ),
         (
             PREFERENCE_RULES,
@@ -1346,7 +1346,7 @@ fn the_typescript_is_the_one_this_follows() {
             0x7674_9314_1304_b6d9,
         ),
         (PICKS, "function isSelection(", "", 0x98a3_071b_182d_3ed8),
-        (PICK_SESSION, "const prefix =", "", 0x7d46_ea02_fdae_c805),
+        (PICK_SESSION, "const prefix =", "", 0xcd8f_abbc_4e09_4d6b),
         (
             PICK_CONTRACT,
             "export const pickSorts",

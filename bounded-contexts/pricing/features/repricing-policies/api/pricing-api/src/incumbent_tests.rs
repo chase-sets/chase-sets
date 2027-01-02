@@ -977,7 +977,7 @@ fn the_typescript_is_the_one_this_follows() {
             OVERRIDE_RUNTIME,
             "    execute: async ({ key, command, context }) => {",
             "\n    loadAt: ",
-            0x74da_1016_b42b_47cb,
+            0x29ef_e564_e541_4840,
         ),
         (
             OVERRIDE_RUNTIME,

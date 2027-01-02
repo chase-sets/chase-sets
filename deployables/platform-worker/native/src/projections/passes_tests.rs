@@ -32,6 +32,13 @@ fn the_typescript_is_the_one_this_follows() {
             "/** Throws on whatever",
             0xb1de_324f_dc80_ede6_u64,
         ),
+        // What confirms a group on the status page (`Heard::is_confirmed`).
+        (
+            SCHEDULE,
+            "case \"recovering\":",
+            "input.onRan",
+            0x8424_575b_62d7_6fe8_u64,
+        ),
     ];
     for (source, from, to, expected) in pins {
         let source = source.replace('\r', "");

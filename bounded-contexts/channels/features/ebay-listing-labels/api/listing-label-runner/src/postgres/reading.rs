@@ -4,12 +4,13 @@
 use crate::Reason;
 use chase_sets_channels_ebay_listing_check_runner::{
     Keep, Refusal,
-    census::{Census, Listing},
+    census::{self, Census, Listing},
     offers::Checkpoint,
-    postgres::{Pass, Stop, budget, state},
+    postgres::{Pass, Stop, budget, by, state},
 };
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use std::{cell::Cell, time::Duration};
+use tokio::time::Instant;
 
 /// eBay's listings are read until the pass is this old, as long as the incumbent takes.
 pub const READ: Duration = Duration::from_secs(60);
@@ -125,11 +126,17 @@ pub async fn reserve(
     per_day: i32,
     calls: i32,
 ) -> Result<String, Halt> {
-    let reserved = budget::reserve(handler, name, per_day, calls).await?;
-    reserved.map_err(|spent| match spent {
-        budget::Spent::App => Reason::AppDaily.into(),
-        budget::Spent::Seller => Reason::SellerDaily.into(),
-    })
+    let reserved = budget::reserve(handler, name, per_day, calls, budget::APP_CALLS).await?;
+    Ok(reserved.map_err(Reason::from)?)
+}
+
+impl From<budget::Spent> for Reason {
+    fn from(spent: budget::Spent) -> Self {
+        match spent {
+            budget::Spent::App => Self::AppDaily,
+            budget::Spent::Seller => Self::SellerDaily,
+        }
+    }
 }
 
 /// What reading came to, where it was not cut off and nothing here stopped it.
@@ -150,6 +157,32 @@ pub fn complete(census: Census) -> Result<Vec<Listing>, Halt> {
         Census::NeedsAccess => Err(Reason::Access.into()),
         Census::Deferred => Err(Reason::Incomplete.into()),
     }
+}
+
+/// Every listing the seller has, read in one go until `until`. How far it got is not kept.
+pub async fn listings(
+    pass: &Pass<'_, '_>,
+    token: &str,
+    reservation: &str,
+    until: Instant,
+) -> Result<Vec<Listing>, Halt> {
+    let open = Cell::new(false);
+    let mut spending = Spending {
+        pass,
+        reservation,
+        open: &open,
+        halted: None,
+    };
+    let nothing = Checkpoint {
+        census: String::new(),
+        checked: 0,
+        total: 0,
+        offers: Vec::new(),
+        legacy: None,
+    };
+    let reading = census::discover(pass.ebay, token, nothing, &mut spending);
+    let read = by(until, &open, reading).await;
+    complete(came(read, spending.halted.take())?)
 }
 
 /// Spends the calls that were reserved, each in a transaction of its own.
