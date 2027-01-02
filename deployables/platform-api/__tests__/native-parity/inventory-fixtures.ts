@@ -609,6 +609,11 @@ export const correctedCards: Readonly<
   INR: { entries: [bought(1_000, 3), became("r2", "r1", 2, 700), became("r3", "r1", 3, 400)], cost: 1_100 },
   // An entry of another receipt is not one of these.
   KRW: { entries: [bought(1_000), became("r2", "r1", 2, 1), costs("x", "r2", 2, 9, "other")], cost: 1 },
+  // What the card that stayed cost is only an estimate.
+  MXN: {
+    entries: [{ ...bought(2_000, 2), change: { cost_status: "estimated" } }, became("r2", "r1", 2, 1_000)],
+    cost: null,
+  },
 };
 const correctedRows = Object.entries(correctedCards).map(([currency, { entries, isListed }], at) => {
   const itemOf = (n: number) => item(900 + at * 10 + n);
