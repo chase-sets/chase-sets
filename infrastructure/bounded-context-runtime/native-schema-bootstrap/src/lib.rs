@@ -13,6 +13,7 @@ pub use schema::{Database, Migration, Schema, Statement, Unreadable};
 pub use session::SqlError;
 
 use std::{convert::Infallible, fmt, time::Duration};
+use tokio::time::Instant;
 
 /// How long is waited for whom.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +26,9 @@ pub struct Limits {
     pub table_lock: Duration,
     /// For one database, over all tries, when others are in the way.
     pub retry_for: Duration,
+    /// From the start, until no further table that is still unlogged is begun. One that is begun just before may take
+    /// minutes.
+    pub log_tables_for: Duration,
 }
 
 impl Default for Limits {
@@ -35,6 +39,7 @@ impl Default for Limits {
             lock_answer: Duration::from_secs(15),
             table_lock: Duration::from_secs(5),
             retry_for: Duration::from_secs(300),
+            log_tables_for: Duration::from_secs(240),
         }
     }
 }
@@ -56,6 +61,11 @@ pub enum Note {
     LockHolder(String),
     /// An index that no query uses.
     InvalidIndex(String),
+    /// Tables that a crash still empties. The next bootstrap goes on with them.
+    Unlogged {
+        database: String,
+        tables: Vec<String>,
+    },
     /// The database has its schema. `migrations` are those it did not have before.
     Done {
         database: String,
@@ -91,6 +101,12 @@ impl fmt::Display for Note {
             Self::InvalidIndex(name) => write!(
                 f,
                 "Schema bootstrap found invalid index {name}. Queries do not use it. Rebuild it with REINDEX INDEX CONCURRENTLY, or drop it if its name ends in _ccnew or _ccold."
+            ),
+            Self::Unlogged { database, tables } => write!(
+                f,
+                "Schema bootstrap left {} tables of {database} unlogged, and the next one goes on with them: {}.",
+                tables.len(),
+                tables.join(", ")
             ),
             Self::Done {
                 database,
@@ -298,6 +314,7 @@ pub async fn bootstrap_then<E>(
     note: impl Fn(Note),
     next: impl Future<Output = Result<(), E>>,
 ) -> Result<Result<(), E>, Failure> {
+    let log_until = Instant::now() + limits.log_tables_for;
     // Before anything is changed, so a missing address does not leave half of them done.
     let mut targets = Vec::new();
     for database in std::iter::once(&schema.control).chain(&schema.contexts) {
@@ -317,7 +334,7 @@ pub async fn bootstrap_then<E>(
             return Err(Failure::NeedsTypeScript(lacking));
         }
         for (database, url) in &targets {
-            apply::database(database, url, limits, &note).await?;
+            apply::database(database, url, limits, log_until, &note).await?;
         }
         Ok(next.await)
     };

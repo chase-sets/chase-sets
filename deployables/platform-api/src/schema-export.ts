@@ -4,7 +4,7 @@ import {
   composeModuleSchemaSql,
   concurrentlyCreatedIndexName,
   CONCURRENTLY_KEYWORD_RE,
-  orderedSchemaMigrations,
+  contextSchemaMigrations,
 } from "@chase-sets/bounded-context-runtime";
 import {
   platformControlPlaneSchemaMigrations,
@@ -131,7 +131,7 @@ export function exportSchema(sources: SchemaSources): string {
       withDigest({
         name: contextName,
         sql: composeModuleSchemaSql(module),
-        migrations: orderedSchemaMigrations(module.schemaMigrations).map(exportMigration),
+        migrations: [...contextSchemaMigrations, ...(module.schemaMigrations ?? [])].map(exportMigration),
       }),
     ),
   };
@@ -157,9 +157,9 @@ export function checkSchemaExport(text: string, { contexts, control = controlPla
 
   const declaredCounts = [
     control.migrations.length,
-    ...contexts.map(({ module }) => orderedSchemaMigrations(module.schemaMigrations).length),
+    ...contexts.map(({ module }) => contextSchemaMigrations.length + (module.schemaMigrations?.length ?? 0)),
   ];
-  if (control.migrations.length === 0 || orderedSchemaMigrations().length === 0)
+  if (control.migrations.length === 0 || contextSchemaMigrations.length === 0)
     throw new Error("The schema export lost the migrations of the control plane or those that every context gets.");
   for (const [at, database] of [schema.control, ...schema.contexts].entries()) {
     const { name, sql, migrations } = database;

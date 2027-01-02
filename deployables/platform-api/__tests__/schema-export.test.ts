@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { orderedSchemaMigrations } from "@chase-sets/bounded-context-runtime";
+import { contextSchemaMigrations } from "@chase-sets/bounded-context-runtime";
 import { platformControlPlaneSchemaMigrations } from "@chase-sets/platform-runtime/control-plane";
 import { apiContextRegistry } from "../src/context-registry";
 import {
@@ -37,17 +37,10 @@ describe("the schema export", () => {
     expect(schema.contexts.map(({ name }) => name)).toEqual(apiContextRegistry.map(({ contextName }) => contextName));
     for (const [at, { module }] of apiContextRegistry.entries())
       expect(schema.contexts[at]!.migrations.map(({ id }) => id)).toEqual(
-        orderedSchemaMigrations(module.schemaMigrations).map(({ migrationId }) => migrationId),
+        [...contextSchemaMigrations, ...(module.schemaMigrations ?? [])].map(({ migrationId }) => migrationId),
       );
     expect(schema.control.migrations).toHaveLength(platformControlPlaneSchemaMigrations.length);
     expect(schema.control.migrations.every(({ recordsItself }) => recordsItself)).toBe(true);
-  });
-
-  it("logs the tables of every context after all its other migrations", () => {
-    const schema = JSON.parse(exportSchema({ contexts: apiContextRegistry })) as SchemaExport;
-    expect(new Set(schema.contexts.map(({ migrations }) => migrations.at(-1)?.id))).toEqual(
-      new Set(["20270102_log_projection_tables"]),
-    );
   });
 
   it("knows the index that a statement builds without a lock", () => {

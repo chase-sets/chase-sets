@@ -35,6 +35,68 @@ WHERE NOT index_row.indisvalid
   AND index_class.relkind = 'i'
   AND index_class.relnamespace = current_schema()::regnamespace
 ORDER BY index_class.relname";
+/// Logs the tables that migrations and boot SQL leave unlogged, as `schema.ts` does and explains.
+pub(crate) const LOG_TABLES_SQL: &str = r"DO $$
+DECLARE
+  deadline timestamptz := clock_timestamp() + interval '1 millisecond' * FOR_MS;
+  next_table oid;
+  passed_over oid[] := '{}';
+  misses integer := 0;
+  patience_ms integer := least(
+    nullif((SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'), 0),
+    2000
+  );
+BEGIN
+  WHILE clock_timestamp() < deadline LOOP
+    SELECT relation.oid INTO next_table
+    FROM pg_class AS relation
+    WHERE relation.relnamespace = current_schema()::regnamespace
+      AND relation.relkind = 'r'
+      AND relation.relpersistence = 'u'
+      AND relation.oid <> ALL (passed_over)
+      AND NOT EXISTS (
+        SELECT FROM pg_constraint AS reference
+        JOIN pg_class AS referred ON referred.oid = reference.confrelid
+        WHERE reference.contype = 'f'
+          AND reference.conrelid = relation.oid
+          AND reference.confrelid <> relation.oid
+          AND referred.relpersistence = 'u'
+      )
+      AND (
+        relation.relname <> 'event_projection_recovery_markers'
+        OR NOT EXISTS (
+          SELECT FROM pg_class AS other
+          WHERE other.relnamespace = relation.relnamespace
+            AND other.relkind = 'r'
+            AND other.relpersistence = 'u'
+            AND other.oid <> relation.oid
+        )
+      )
+    ORDER BY relation.relpages, relation.relname
+    LIMIT 1;
+    EXIT WHEN next_table IS NULL;
+    PERFORM set_config('lock_timeout', patience_ms::text, true);
+    BEGIN
+      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table::regclass);
+      misses := 0;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      misses := misses + 1;
+      IF misses = 5 THEN
+        passed_over := passed_over || next_table;
+        misses := 0;
+      ELSE
+        PERFORM pg_sleep(patience_ms * 2 / 1000.0);
+      END IF;
+    END;
+    COMMIT;
+  END LOOP;
+END $$;";
+pub(crate) const UNLOGGED_TABLES_SQL: &str = "SELECT relation.relname AS name
+FROM pg_class AS relation
+WHERE relation.relnamespace = current_schema()::regnamespace
+  AND relation.relkind = 'r'
+  AND relation.relpersistence = 'u'
+ORDER BY relation.relname";
 /// The oldest sessions that hold a table lock. Another role's session hides its age and statement. A statement
 /// ends at its first quoted value, because the log can be public.
 pub(crate) const LOCK_HOLDERS_SQL: &str = r#"SELECT activity.pid, activity.usename AS role, activity.state,
@@ -165,12 +227,13 @@ pub(crate) async fn database(
     database: &Database,
     url: &str,
     limits: &Limits,
+    log_until: Instant,
     note: &impl Fn(Note),
 ) -> Result<(), Failure> {
     let started = Instant::now();
     let mut applied = Vec::new();
     tried(database, url, limits, note, async |run| {
-        run.apply(limits, &mut applied, note).await
+        run.apply(limits, log_until, &mut applied, note).await
     })
     .await?;
     note(Note::Done {
@@ -304,6 +367,7 @@ impl Run<'_> {
     async fn apply(
         &self,
         limits: &Limits,
+        log_until: Instant,
         applied: &mut Vec<String>,
         note: &impl Fn(Note),
     ) -> Result<(), Failure> {
@@ -336,12 +400,39 @@ impl Run<'_> {
                 applied.push(migration.id.clone());
             }
         }
+        let left = self.log_tables(log_until).await.map_err(&failed)?;
+        if !left.is_empty() {
+            note(Note::Unlogged {
+                database: database.name.clone(),
+                tables: left,
+            });
+        }
         for (name, is_building) in self.invalid_indexes().await.map_err(&failed)? {
             if !is_building {
                 note(Note::InvalidIndex(name));
             }
         }
         self.finish().await.map_err(&failed)
+    }
+
+    /// Those that are left unlogged, because the time was up or somebody kept a table locked.
+    async fn log_tables(&self, until: Instant) -> Result<Vec<String>, SqlError> {
+        let left = self.unlogged_tables().await?;
+        let for_ms = until.saturating_duration_since(Instant::now()).as_millis();
+        if left.is_empty() || for_ms == 0 {
+            return Ok(left);
+        }
+        let sql = LOG_TABLES_SQL.replace("FOR_MS", &for_ms.to_string());
+        self.session.execute(&sql).await?;
+        self.unlogged_tables().await
+    }
+
+    async fn unlogged_tables(&self) -> Result<Vec<String>, SqlError> {
+        let rows = self.session.rows(UNLOGGED_TABLES_SQL).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row.get(0).map(str::to_owned))
+            .collect())
     }
 
     /// What the database is, and its ledger. From here on no other native bootstrap is at work in it.

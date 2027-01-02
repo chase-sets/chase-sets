@@ -161,7 +161,6 @@ describe("source observation routes: review and control-plane reads", () => {
       ["/source-observations/bulk-reject/jobs", { method: "POST", body: '{"reason":"duplicate"}' }],
       ["/source-observations/bulk-defer/jobs", { method: "POST", body: "{}" }],
       ["/source-observations/catalog-sync-scope/runs", { method: "POST", body: "{}" }],
-      ["/source-observations/merge-candidates/generate", { method: "POST", body: "{}" }],
       ["/source-observations/merge-candidate-bulk-jobs", { method: "POST", body: "{}" }],
       ["/source-observations/merge-candidate-bulk-jobs/job_1/cancel", { method: "POST" }],
       ["/source-observations/admin/merge-candidates/cand_1/promote", { method: "POST", body: "{}" }],

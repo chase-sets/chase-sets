@@ -32,6 +32,80 @@ export const SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const CONCURRENTLY_KEYWORD_RE = /\bconcurrently\b/i;
 const CONCURRENT_INDEX_CREATE_RE =
   /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
+/**
+ * A crash or a failover empties every unlogged table, and filling them again from the events takes hours. Migrations and
+ * some boot SQL still make tables unlogged, so this comes after all of them, in every bootstrap. The native one has the
+ * same text.
+ *
+ * Each table is a transaction of its own. No further one is begun after FOR_MS, so that a release does not run out of
+ * time, and the next bootstrap goes on. PostgreSQL logs a table only after the tables it refers to. The recovery markers
+ * stay unlogged until no other table is: a crash in between then still empties them, which is how a projection group
+ * notices that it lost rows.
+ *
+ * Whoever wants to read a table waits behind a lock that is still asked for. So it is asked for at most 2 s at a time,
+ * and readers have twice as long to themselves before the next try. After five tries the table is left for next time.
+ */
+const LOG_TABLES_SQL = `DO $$
+DECLARE
+  deadline timestamptz := clock_timestamp() + interval '1 millisecond' * FOR_MS;
+  next_table oid;
+  passed_over oid[] := '{}';
+  misses integer := 0;
+  patience_ms integer := least(
+    nullif((SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'), 0),
+    2000
+  );
+BEGIN
+  WHILE clock_timestamp() < deadline LOOP
+    SELECT relation.oid INTO next_table
+    FROM pg_class AS relation
+    WHERE relation.relnamespace = current_schema()::regnamespace
+      AND relation.relkind = 'r'
+      AND relation.relpersistence = 'u'
+      AND relation.oid <> ALL (passed_over)
+      AND NOT EXISTS (
+        SELECT FROM pg_constraint AS reference
+        JOIN pg_class AS referred ON referred.oid = reference.confrelid
+        WHERE reference.contype = 'f'
+          AND reference.conrelid = relation.oid
+          AND reference.confrelid <> relation.oid
+          AND referred.relpersistence = 'u'
+      )
+      AND (
+        relation.relname <> 'event_projection_recovery_markers'
+        OR NOT EXISTS (
+          SELECT FROM pg_class AS other
+          WHERE other.relnamespace = relation.relnamespace
+            AND other.relkind = 'r'
+            AND other.relpersistence = 'u'
+            AND other.oid <> relation.oid
+        )
+      )
+    ORDER BY relation.relpages, relation.relname
+    LIMIT 1;
+    EXIT WHEN next_table IS NULL;
+    PERFORM set_config('lock_timeout', patience_ms::text, true);
+    BEGIN
+      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table::regclass);
+      misses := 0;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      misses := misses + 1;
+      IF misses = 5 THEN
+        passed_over := passed_over || next_table;
+        misses := 0;
+      ELSE
+        PERFORM pg_sleep(patience_ms * 2 / 1000.0);
+      END IF;
+    END;
+    COMMIT;
+  END LOOP;
+END $$;`;
+const UNLOGGED_TABLES_SQL = `SELECT relation.relname AS name
+FROM pg_class AS relation
+WHERE relation.relnamespace = current_schema()::regnamespace
+  AND relation.relkind = 'r'
+  AND relation.relpersistence = 'u'
+ORDER BY relation.relname`;
 const INVALID_INDEXES_SQL = `SELECT index_class.relname AS name,
        EXISTS (
          SELECT 1 FROM pg_stat_progress_create_index AS build
@@ -78,6 +152,8 @@ export type SchemaBootstrapOptions = Readonly<{
   lockTimeoutRetryBaseDelayMs?: number;
   lockTimeoutRetryMaxDelayMs?: number;
   lockTimeoutRetryJitterMs?: number;
+  /** When to begin no further table that is still unlogged, as `Date.now()` tells it. Without it there is no end. */
+  logTablesUntil?: number;
 }>;
 
 export type SchemaBootstrapLockAcquisition = Readonly<{
@@ -240,7 +316,7 @@ END $$;`,
 };
 
 /** What every context's database gets before its own migrations. */
-const contextSchemaMigrations: readonly BcSchemaMigration[] = [
+export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
   eventStoreTableUpgradeMigration,
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
@@ -259,92 +335,6 @@ const contextSchemaMigrations: readonly BcSchemaMigration[] = [
     ],
   },
 ];
-/**
- * A crash or a failover empties every unlogged table, and filling them again from the events takes hours. The
- * migrations before this one and some boot SQL still make tables unlogged, so this one comes last.
- *
- * Each table is a transaction of its own, so a bootstrap that is cut short goes on with the next one. PostgreSQL logs
- * a table only after the tables it refers to. The recovery markers stay unlogged until no other table is: a crash in
- * between then still empties them, which is how a projection group notices that it lost rows.
- *
- * Whoever wants to read a table waits behind a lock that is still asked for. So it is asked for at most 2 s at a time,
- * and readers have twice as long to themselves before the next try. After five tries the bootstrap's own retry goes on.
- */
-const logProjectionTablesMigration: BcSchemaMigration = {
-  migrationId: "20270102_log_projection_tables",
-  description: "Keep projection tables through a crash or a failover.",
-  statements: [
-    `DO $$
-DECLARE
-  next_table regclass;
-  left_over text;
-  misses integer := 0;
-  patience_ms integer := least(
-    nullif((SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'), 0),
-    2000
-  );
-BEGIN
-  LOOP
-    SELECT relation.oid INTO next_table
-    FROM pg_class AS relation
-    WHERE relation.relnamespace = current_schema()::regnamespace
-      AND relation.relkind = 'r'
-      AND relation.relpersistence = 'u'
-      AND NOT EXISTS (
-        SELECT FROM pg_constraint AS reference
-        JOIN pg_class AS referred ON referred.oid = reference.confrelid
-        WHERE reference.contype = 'f'
-          AND reference.conrelid = relation.oid
-          AND reference.confrelid <> relation.oid
-          AND referred.relpersistence = 'u'
-      )
-      AND (
-        relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}'
-        OR NOT EXISTS (
-          SELECT FROM pg_class AS other
-          WHERE other.relnamespace = relation.relnamespace
-            AND other.relkind = 'r'
-            AND other.relpersistence = 'u'
-            AND other.oid <> relation.oid
-        )
-      )
-    ORDER BY relation.relname
-    LIMIT 1;
-    EXIT WHEN next_table IS NULL;
-    PERFORM set_config('lock_timeout', patience_ms::text, true);
-    BEGIN
-      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table);
-      misses := 0;
-    EXCEPTION WHEN lock_not_available THEN
-      misses := misses + 1;
-      PERFORM pg_sleep(patience_ms * 2 / 1000.0);
-      IF misses = 5 THEN
-        RAISE;
-      END IF;
-    END;
-    COMMIT;
-  END LOOP;
-
-  SELECT string_agg(relation.relname, ', ' ORDER BY relation.relname) INTO left_over
-  FROM pg_class AS relation
-  WHERE relation.relnamespace = current_schema()::regnamespace
-    AND relation.relkind = 'r'
-    AND relation.relpersistence = 'u'
-    AND relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}';
-  IF left_over IS NOT NULL THEN
-    RAISE EXCEPTION 'These unlogged tables refer to each other, so none can be logged first: %', left_over;
-  END IF;
-END $$;`,
-  ],
-};
-
-/** Every migration of a context's database, in the order of a bootstrap. */
-export function orderedSchemaMigrations(
-  moduleSchemaMigrations: readonly BcSchemaMigration[] = [],
-): readonly BcSchemaMigration[] {
-  return [...contextSchemaMigrations, ...moduleSchemaMigrations, logProjectionTablesMigration];
-}
-
 const eventCoreBootstrapSchemaSql = removeEventCoreMigrationStatements(eventCorePostgresSchemaSql.trim());
 
 export const eventSubscriptionSchemaSql = `CREATE TABLE IF NOT EXISTS ${SUBSCRIPTION_CHECKPOINTS_TABLE} (
@@ -627,9 +617,10 @@ async function applyContextSchemaOnce(
     if (!shouldAcquireLock) await client.query(WAIT_FOR_UNFINISHED_WORK_SQL);
     await client.query(createSchemaMigrationsTableSql());
     await client.query(schemaSql);
-    for (const migration of orderedSchemaMigrations(moduleSchemaMigrations)) {
+    for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
       await applySchemaMigration(client, migration);
     }
+    await logProjectionTables(client, options);
     await reportInvalidIndexes(client);
   } catch (error) {
     operationError = error;
@@ -912,6 +903,19 @@ async function reportLockHolders(client: PgPoolClient): Promise<void> {
   } catch {
     // The lock timeout itself is what the bootstrap reports.
   }
+}
+
+async function logProjectionTables(client: PgPoolClient, options: SchemaBootstrapOptions): Promise<void> {
+  const unlogged = async () =>
+    (await client.query<Readonly<{ name: string }>>(UNLOGGED_TABLES_SQL)).rows.map(({ name }) => name);
+  if ((await unlogged()).length === 0) return;
+  const forMs = Math.min((options.logTablesUntil ?? Infinity) - Date.now(), 86_400_000);
+  if (forMs > 0) await client.query(LOG_TABLES_SQL.replace("FOR_MS", String(Math.ceil(forMs))));
+  const left = await unlogged();
+  if (left.length > 0)
+    console.warn(
+      `Schema bootstrap left ${left.length} tables unlogged, and the next one goes on with them: ${left.join(", ")}.`,
+    );
 }
 
 /** Only reports: rebuilding a large index here could outlast the bootstrap Job. */

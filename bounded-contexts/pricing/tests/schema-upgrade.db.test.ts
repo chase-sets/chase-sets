@@ -354,8 +354,7 @@ describeDb("pricing schema upgrades", () => {
        WHERE migration_id IN (
          '20260907_pricing_economics_acquisition_lots',
          '20260907_pricing_economics_overrides',
-         '20260908_pricing_economics_unlogged_projections',
-         '20270102_log_projection_tables'
+         '20260908_pricing_economics_unlogged_projections'
        )`,
     );
     await pool.query(

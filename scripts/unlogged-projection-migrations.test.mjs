@@ -282,9 +282,9 @@ function isSupportedAlterStatement(statement) {
   );
 }
 
-// A crash or a failover empties an unlogged table, and filling the large ones again takes hours. The migration
-// 20270102_log_projection_tables runs once in a database and logs every table that is there by then. So a table that
-// a later release makes unlogged would stay so: create it with CREATE TABLE instead. These counts may only go down.
+// A crash or a failover empties an unlogged table, and filling the large ones again takes hours. So every bootstrap ends
+// by logging the tables that are unlogged. To make one unlogged before is only work, or fails when a logged table
+// refers to it: create it with CREATE TABLE instead. These counts may only go down.
 const unloggedStatements = {
   "bounded-contexts/auth/features/sign-in/read-model/schema.ts": 1,
   "bounded-contexts/auth/support/runtime-support/unlogged-projection-migrations.ts": 11,

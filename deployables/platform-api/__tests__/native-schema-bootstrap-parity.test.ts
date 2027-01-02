@@ -207,6 +207,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     side: Side,
     asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action(),
     retryMs = 5_000,
+    logTablesUntil?: number,
   ) {
     const work = async () => {
       for (const { contextName, module } of apiContextRegistry) {
@@ -215,6 +216,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
           await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool, {
             advisoryLockMode: "held-by-caller",
             lockTimeoutRetryBudgetMs: retryMs,
+            ...(logTablesUntil === undefined ? {} : { logTablesUntil }),
           });
       }
     };
@@ -237,6 +239,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     options: Readonly<{
       tableLockMs?: number;
       retryMs?: number;
+      logTablesMs?: number;
       looks?: boolean;
       file?: string;
       heard?: (output: string, kill: () => void) => void;
@@ -268,6 +271,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         urls: Object.fromEntries(side.names.map((name) => [name, throughTls(side.database(name))])),
         tableLockMs: options.tableLockMs ?? 5_000,
         retryMs: options.retryMs ?? 5_000,
+        logTablesMs: options.logTablesMs ?? 240_000,
         looks: options.looks ?? false,
       }),
     );
@@ -499,9 +503,9 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     const [left, right] = [await empty(), await empty()];
     await typescript(left);
     await typescript(right);
-    // The last migration logs what these made unlogged, and PostgreSQL refuses to unlog a table that a logged one refers
-    // to. Each is in the ledger before that one runs, so no bootstrap applies it afterwards. Their other statements,
-    // mostly foreign keys, are not applied again here either.
+    // Each bootstrap ends by logging what these made unlogged, and PostgreSQL refuses to unlog a table that a logged one
+    // refers to. Each is in the ledger by then, so no bootstrap applies it afterwards. Their other statements, mostly
+    // foreign keys, are not applied again here either.
     const unlogs = ({ statements }: { statements: readonly { sql: string }[] }) =>
       statements.some(({ sql }) => /^ALTER TABLE .* SET UNLOGGED;?$/.test(sql));
     expect(schema.contexts.flatMap(({ migrations }) => migrations.filter(unlogs)).length).toBeGreaterThan(0);
@@ -512,6 +516,37 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       await typescript({ ...right, pools: { [name]: right.pools[name]! } });
     }
     await same(right, left);
+  });
+
+  it("logs the tables that the other left unlogged when its time was up", async () => {
+    const [left, right] = [await empty([CONTROL_DATABASE, "auth"]), await empty([CONTROL_DATABASE, "auth"])];
+    const tables = ["event_projection_recovery_markers", "identity_session_lookup"];
+    const unlogged = async (side: Side) =>
+      (
+        await side.pools.auth!.query<{ relname: string }>(
+          "SELECT relname FROM pg_class WHERE relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
+        )
+      ).rows.map(({ relname }) => relname);
+    for (const side of [left, right]) {
+      await typescript(side);
+      for (const table of tables) await side.pools.auth!.query(`ALTER TABLE ${table} SET UNLOGGED`);
+    }
+
+    const ran = await native(left, { logTablesMs: 0 });
+    succeeded(ran);
+    expect(ran.output).toContain(
+      `left 2 tables of auth unlogged, and the next one goes on with them: ${tables.join(", ")}.`,
+    );
+    await typescript(right, undefined, undefined, 0);
+    for (const side of [left, right]) expect(await unlogged(side)).toEqual(tables);
+
+    await typescript(left);
+    const other = await native(right);
+    succeeded(other);
+    expect(other.output).not.toContain("unlogged");
+    for (const side of [left, right]) expect(await unlogged(side)).toEqual([]);
+    for (const side of [left, right]) succeeded(await native(side));
+    await same(left, right);
   });
 
   it.each(steps)("leaves $id to TypeScript in a database that is not empty", async ({ name, id }) => {

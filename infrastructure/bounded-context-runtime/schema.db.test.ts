@@ -6,7 +6,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, SCHEMA_MIGRATIONS_TABLE, type SchemaBootstrapOptions } from "./schema";
 import {
   closeMultiContextTestPools,
@@ -29,8 +29,8 @@ const ledgerInsertSql = `INSERT INTO ${SCHEMA_MIGRATIONS_TABLE} (migration_id, d
 const stepWriteSql = "INSERT INTO data_step_writes (source) VALUES ($1)";
 const statementWriteSql = "INSERT INTO data_step_writes (source) VALUES ('statement')";
 const invalidIndexReadMarker = "NOT index_row.indisvalid";
-/** Every database's last migration. */
-const loggingId = "20270102_log_projection_tables";
+/** A successful bootstrap asks for these after its last migration. */
+const unloggedReadMarker = "relation.relpersistence = 'u'";
 const indexMigration: BcSchemaMigration = {
   migrationId,
   description,
@@ -500,10 +500,10 @@ describeDb("applies a migration data step atomically", () => {
     const observed = observeForwardedSql(pool);
     const failure = await bootstrap([migration], observed.pool).catch((error: unknown) => error);
 
-    // A successful bootstrap also looks for its last migration and ends with the invalid index report.
+    // A successful bootstrap also ends with a look for unlogged tables and the invalid index report.
     expect(observed.forwarded).toEqual(
       baseline.forwarded.filter(
-        (entry) => !entry.values?.includes(loggingId) && !entry.sql.includes(invalidIndexReadMarker),
+        ({ sql }) => !sql.includes(unloggedReadMarker) && !sql.includes(invalidIndexReadMarker),
       ),
     );
     expect(stepCalls).toBe(0);
@@ -779,29 +779,64 @@ describeDb("logs projection tables", () => {
   });
   afterAll(() => closeMultiContextTestPools(pools));
 
-  const bootstrap = () =>
-    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, shortLockWaits);
+  const bootstrap = (options: SchemaBootstrapOptions = {}) =>
+    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, { ...shortLockWaits, ...options });
   const unlogged = async () =>
     (
       await pool.query<{ relname: string }>(
         "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
       )
     ).rows.map(({ relname }) => relname);
-  const isRecorded = async () => (await pool.query(ledgerCheckSql, [loggingId])).rows.length > 0;
-  /** A database from before the migration: these tables and the markers are unlogged. */
+  const markers = "event_projection_recovery_markers";
+  /** A database from before tables were logged: these and the markers are unlogged. */
   const before = async (sql: string) => {
     await pool.query(sql);
-    await pool.query("ALTER TABLE event_projection_recovery_markers SET UNLOGGED");
-    await pool.query("INSERT INTO event_projection_recovery_markers VALUES ('subscription', 'cards:v1', 7, now())");
-    await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = $1`, [loggingId]);
+    await pool.query(`ALTER TABLE ${markers} SET UNLOGGED`);
+    await pool.query(`INSERT INTO ${markers} VALUES ('subscription', 'cards:v1', 7, now())`);
   };
+  /** Somebody reads the table for as long as `during` takes, or until it asks for the end. */
+  const reading = async (table: string, during: (end: () => Promise<unknown>) => Promise<void>) => {
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(`SELECT FROM ${table}`);
+      await during(() => reader.query("COMMIT"));
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  };
+  const isAskedFor = (table: string) =>
+    vi.waitFor(
+      async () =>
+        expect(
+          (await pool.query("SELECT FROM pg_locks WHERE relation = $1::regclass AND NOT granted", [table])).rows,
+        ).toHaveLength(1),
+      { timeout: 10_000, interval: 10 },
+    );
+  let warned: ReturnType<typeof vi.spyOn>;
+  let logged: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    logged = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    // It tries a table again by itself. To fail for the bootstrap's own next try would end a release that runs long.
+    expect(logged.mock.calls.flat().join()).not.toContain("retryable failure");
+    vi.restoreAllMocks();
+  });
+  const expectLeft = (...tables: readonly string[]) =>
+    expect(warned.mock.calls).toEqual([
+      [
+        `Schema bootstrap left ${tables.length} tables unlogged, and the next one goes on with them: ${tables.join(", ")}.`,
+      ],
+    ]);
 
   it("leaves no table of a new database unlogged", async () => {
     expect(await unlogged()).toEqual([]);
-    expect(await isRecorded()).toBe(true);
   });
 
-  it("goes on after the tables it finished, and logs the recovery markers last", async () => {
+  it("leaves a table that is being read, and the recovery markers, to the next bootstrap", async () => {
     await before(`CREATE UNLOGGED TABLE c_sets (id text PRIMARY KEY);
       CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY, set_id text REFERENCES c_sets (id), other_id text REFERENCES b_cards (id));
       CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY REFERENCES b_cards (id));
@@ -809,71 +844,74 @@ describeDb("logs projection tables", () => {
       INSERT INTO b_cards VALUES ('one', 'base', 'one');
       INSERT INTO a_pages VALUES ('one')`);
 
-    const reader = await pool.connect();
-    try {
-      await reader.query("BEGIN");
-      await reader.query("SELECT FROM a_pages");
-      await expect(bootstrap()).rejects.toThrow("lock_timeout");
-      expect(await unlogged()).toEqual(["a_pages", "event_projection_recovery_markers"]);
-      expect(await isRecorded()).toBe(false);
-    } finally {
-      await reader.query("ROLLBACK");
-      reader.release();
-    }
+    await reading("a_pages", async () => {
+      await bootstrap();
+      expect(await unlogged()).toEqual(["a_pages", markers]);
+      expectLeft("a_pages", markers);
+    });
 
+    warned.mockClear();
     await bootstrap();
     expect(await unlogged()).toEqual([]);
-    expect(await isRecorded()).toBe(true);
+    expect(warned).not.toHaveBeenCalled();
     const { rows } = await pool.query(
-      "SELECT a_pages.id, set_id, last_global_position::int AS marker FROM a_pages JOIN b_cards USING (id), event_projection_recovery_markers",
+      `SELECT a_pages.id, set_id, last_global_position::int AS marker FROM a_pages JOIN b_cards USING (id), ${markers}`,
     );
     expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
   });
 
+  it("begins no table once its time is up", async () => {
+    await before(
+      "CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY); CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY)",
+    );
+    await bootstrap({ logTablesUntil: Date.now() });
+    expect(await unlogged()).toEqual(["a_pages", "b_cards", markers]);
+    expectLeft("a_pages", "b_cards", markers);
+
+    await reading("a_pages", async (end) => {
+      // It asks for 2 s at most, so it is still asking then.
+      const until = Date.now() + 1_900;
+      const running = bootstrap({ lockTimeoutMs: 20_000, logTablesUntil: until });
+      await isAskedFor("a_pages");
+      await new Promise((resolve) => setTimeout(resolve, until + 20 - Date.now()));
+      await end();
+      await running;
+    });
+    // The first was begun in time and is finished.
+    expect(await unlogged()).toEqual(["b_cards", markers]);
+
+    await bootstrap({ logTablesUntil: Date.now() + 60_000 });
+    expect(await unlogged()).toEqual([]);
+  });
+
   it("lets readers through between two tries for a table's lock", async () => {
     await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const reader = await pool.connect();
     const other = await pool.connect();
-    let running: Promise<void> | undefined;
     try {
-      await reader.query("BEGIN");
-      await reader.query("SELECT FROM a_pages");
-      running = bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, {
-        lockTimeoutMs: 200,
+      await reading("a_pages", async (end) => {
+        const running = bootstrap({ lockTimeoutMs: 200 });
+        await isAskedFor("a_pages");
+        // Behind the waiting lock, and answered although the first reader is still there.
+        await other.query("SELECT FROM a_pages");
+        expect(await unlogged()).toContain("a_pages");
+        await end();
+        await running;
       });
-      await vi.waitFor(
-        async () =>
-          expect(
-            (await pool.query("SELECT FROM pg_locks WHERE relation = 'a_pages'::regclass AND NOT granted")).rows,
-          ).toHaveLength(1),
-        { timeout: 10_000, interval: 10 },
-      );
-      // Behind the waiting lock, and answered although the first reader is still there.
-      await other.query("SELECT FROM a_pages");
-      expect(await unlogged()).toContain("a_pages");
-      await reader.query("COMMIT");
-      await running;
       expect(await unlogged()).toEqual([]);
-      // The migration's own next try did it, not the bootstrap's.
-      expect(log.mock.calls.flat().join()).not.toContain("retryable failure");
     } finally {
-      await reader.query("ROLLBACK");
-      reader.release();
       other.release();
-      await running?.catch(() => undefined);
-      log.mockRestore();
     }
   });
 
   it("names tables that refer to each other and keeps the recovery markers unlogged", async () => {
     await before(`CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY);
       CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY REFERENCES a_pages (id));
-      ALTER TABLE a_pages ADD FOREIGN KEY (id) REFERENCES b_cards (id)`);
+      ALTER TABLE a_pages ADD FOREIGN KEY (id) REFERENCES b_cards (id);
+      CREATE UNLOGGED TABLE c_sets (id text PRIMARY KEY)`);
 
-    await expect(bootstrap()).rejects.toThrow("none can be logged first: a_pages, b_cards");
-    expect(await unlogged()).toEqual(["a_pages", "b_cards", "event_projection_recovery_markers"]);
-    expect(await isRecorded()).toBe(false);
+    await bootstrap();
+    expect(await unlogged()).toEqual(["a_pages", "b_cards", markers]);
+    expectLeft("a_pages", "b_cards", markers);
   });
 });
 
@@ -910,9 +948,9 @@ function observeForwardedSql(
   };
 }
 
-/** The migration's own SQL, without the last migration and the invalid index report that end a successful bootstrap. */
+/** The migration's own SQL, without the look for unlogged tables and the invalid index report that end a successful bootstrap. */
 function migrationSql(all: readonly ForwardedSql[]): readonly string[] {
-  const forwarded = all.filter((entry) => !entry.values?.includes(loggingId));
+  const forwarded = all.filter((entry) => !entry.sql.includes(unloggedReadMarker));
   const start = forwarded.findIndex((entry) => entry.values?.includes(migrationId));
   const reset = forwarded.findIndex((entry) => entry.sql === "RESET lock_timeout");
   const end = forwarded[reset - 1]?.sql.includes(invalidIndexReadMarker) ? reset - 1 : reset;

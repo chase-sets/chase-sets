@@ -140,10 +140,6 @@ describeDb("shipment cancellation conflict steady state", () => {
         ])
       ).rows,
     ).toEqual([]);
-    // A database of that time has not logged its tables yet.
-    await pool.query(
-      "DELETE FROM bounded_context_schema_migrations WHERE migration_id = '20270102_log_projection_tables'",
-    );
     await pool.query(`INSERT INTO fulfillment_shipment_pages (
       shipment_id, order_id, buyer_account_id, seller_account_id, shipping_option,
       display_reference, status, package_status, created_at, updated_at

@@ -9,7 +9,7 @@ export {
   composeModuleSchemaSql,
   concurrentlyCreatedIndexName,
   CONCURRENTLY_KEYWORD_RE,
-  orderedSchemaMigrations,
+  contextSchemaMigrations,
   composeSchemaSql,
   eventSubscriptionSchemaSql,
   SCHEMA_BOOTSTRAP_ADVISORY_LOCK_NAMESPACE,

@@ -13,6 +13,7 @@ struct Asked {
     urls: HashMap<String, String>,
     table_lock_ms: u64,
     retry_ms: u64,
+    log_tables_ms: u64,
     /// Only say what is there, a line of JSON for each database.
     looks: bool,
 }
@@ -74,6 +75,7 @@ async fn main() -> ExitCode {
     let limits = Limits {
         table_lock: Duration::from_millis(asked.table_lock_ms),
         retry_for: Duration::from_millis(asked.retry_ms),
+        log_tables_for: Duration::from_millis(asked.log_tables_ms),
         ..Limits::default()
     };
     match bootstrap(&schema, &asked.lock, url_of, &limits, |note| {

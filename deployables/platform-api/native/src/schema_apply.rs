@@ -28,6 +28,7 @@ const LIMITS: Limits = Limits {
     lock_answer: Duration::from_secs(15),
     table_lock: Duration::from_secs(5),
     retry_for: Duration::from_secs(120),
+    log_tables_for: Duration::from_secs(120),
 };
 
 /// Whether every database has the whole schema now. `arguments` are those after [`COMMAND`].

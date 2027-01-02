@@ -408,9 +408,6 @@ describe("bounded context runtime schema", () => {
         entry.sql.includes("ALTER TABLE event_projection_checkpoints\n  SET (fillfactor = 90)"),
       ),
     ).toHaveLength(1);
-    // Migrations of a context may still make tables unlogged, so the one that logs them comes after all others.
-    expect([...appliedMigrations].at(-1)).toBe("20270102_log_projection_tables");
-    expect(secondBootSql).not.toContain("SET LOGGED");
     expect(secondBootSql).not.toContain("UPDATE event_store_events");
     expect(secondBootSql).not.toContain("CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_");
     expect(secondBootSql).not.toContain("CREATE INDEX CONCURRENTLY IF NOT EXISTS example_pages_");
@@ -428,7 +425,6 @@ describe("bounded context runtime schema", () => {
         "20261230_end_abandoned_statements",
         "20270101_event_store_unneeded_indexes",
         "20260703_example_pages_concurrent_indexes",
-        "20270102_log_projection_tables",
       ]),
     );
   });
