@@ -120,6 +120,7 @@ import {
   toCatalogMergeCandidateBulkJobEventSnapshot,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
 import { countNewerPromotedCards, readCatalogScopePromotion } from "./source-observation-scope-promotion";
+import { isCatalogSetBeingImported } from "./source-observation-set-imports";
 import { createSourceObservationIntegrationEngineRuntime } from "./source-observation-integration-engine-runtime";
 export {
   ensurePokemonReferenceHierarchy,
@@ -653,6 +654,7 @@ export function createSourceObservationRuntime(
     ...mergeCandidateBulkJobs.services,
     getCatalogScopePromotion: (input) => readCatalogScopePromotion(deps.db, input),
     countNewerPromotedCards: (scopeRecordId) => countNewerPromotedCards(deps.db, scopeRecordId),
+    isCatalogSetBeingImported: (scopeRecordId) => isCatalogSetBeingImported(deps.db, scopeRecordId),
     ...scopeSyncState.services,
     ...catalogSyncRuns.services,
     ...integrationJobs.services,

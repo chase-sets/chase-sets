@@ -7,6 +7,7 @@ import {
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { refusePromotionDuringSetImport } from "./source-observation-set-imports";
 import { isPassingConflict } from "./bulk-review-retry";
 import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
 import { isSetReferenceSourceObservationNormalized } from "../domain/domain";
@@ -271,6 +272,9 @@ export function createSourceObservationBulkReviewJobRuntime({
       selectionMode === "ids"
         ? observationIds
         : await listSourceObservationIdsForBulkAction(writer.db, input.action, scope);
+    if (input.action === "promote") {
+      await refusePromotionDuringSetImport(writer.db, { observationIds: unitObservationIds });
+    }
     const unitProfileSnapshots =
       input.action === "reapply" && reapplyProfileMode === "current-active-profile" && selectionMode === "ids"
         ? await snapshotSelectedReapplyProfiles(unitObservationIds)

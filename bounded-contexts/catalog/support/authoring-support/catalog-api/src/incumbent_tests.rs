@@ -255,6 +255,8 @@ const EVIDENCE_SHEET: &str = include_str!(
 const OBSERVATION_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-bulk-review-job-runtime.ts"
 );
+const SET_IMPORTS: &str =
+    include_str!("../../../../features/source-observations/api/source-observation-set-imports.ts");
 const CANDIDATE_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-merge-candidate-bulk-job-runtime.ts"
 );
@@ -1767,7 +1769,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCOPE_PROMOTION_ROUTES,
             "  app.get(\"/scopes/:scopeRecordId/promotion\"",
             "\n  return app;",
-            0x4b75_4670_d73a_c9bb,
+            0x652e_0e82_1e6f_4d52,
         ),
         (
             SCOPE_PROMOTION,
@@ -2175,7 +2177,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_JOB_ROUTES,
             "  app.post(\"/bulk-reject\"",
             "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
-            0x67d3_b2b2_1a03_72ce,
+            0x0841_e400_edb2_8031,
         ),
         (
             BULK_JOB_ROUTES,
@@ -2205,13 +2207,19 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_JOBS,
             "  async function enqueueBulkReviewJobIn(",
             "  async function snapshotSelectedReapplyProfiles(",
-            0x7f29_dc9b_bb8f_8985,
+            0x5f3e_0d81_9c6c_e12c,
         ),
         (
             OBSERVATION_JOBS,
             "  async function listSourceObservationIdsForBulkAction(",
             "  async function bulkReviewParentUpdateAfterWorkUnit(",
             0x198f_5f52_e29d_17d5,
+        ),
+        (
+            SET_IMPORTS,
+            "import type { PgQueryable } from",
+            "",
+            0x5889_50eb_b6e2_9964,
         ),
         (
             CANDIDATE_JOBS,
@@ -2223,7 +2231,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_JOBS,
             "  async function enqueueCatalogMergeCandidateBulkJob(",
             "  async function processNextCatalogMergeCandidateBulkJob(",
-            0x94f3_0687_47c1_0fad,
+            0x3947_a7b4_5df3_a4e4,
         ),
         (
             CANDIDATE_JOBS,
@@ -2734,7 +2742,7 @@ fn the_typescript_is_the_one_this_follows() {
             SYNC_RUNS,
             "  async function toCatalogSyncRun(",
             "\n  const services: ",
-            0xdf2c_383b_e2b8_9afd,
+            0x6b2f_5fcc_0cf5_160d,
         ),
         (
             SCOPE_STATES,

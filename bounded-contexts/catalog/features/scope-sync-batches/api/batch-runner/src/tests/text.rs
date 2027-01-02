@@ -237,7 +237,7 @@ fn the_rules_are_the_incumbent_text() {
             REQUESTS,
             "    enqueue: (input: {",
             "\n      }),\n",
-            0x8a73_537c_2b15_0732,
+            0x5866_9d57_bb3a_760e,
         ),
         (
             REQUESTS,

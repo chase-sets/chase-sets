@@ -28,8 +28,8 @@ components:
           cpu: "1"
           memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "auth,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        REALTIME_STREAM_LIMITER: "memory"
+        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/catalog/bulk-authoring-jobs/{jobId}/events,GET /api/catalog/source-observations/bulk-jobs/{jobId}/events,GET /api/catalog/source-observations/integration-jobs/{jobId}/events,GET /api/inventory/import-batches/jobs/{jobId}/events,GET /api/marketplace/account/bulk-reprice/jobs/{jobId}/events,GET /api/marketplace/account/recommendation-jobs/{jobId}/events,GET /api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events,GET /api/marketplace/google-shopping/sync-jobs/{jobId}/events,GET /api/platform/projections/operations/{operationId}/events,GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -78,6 +78,7 @@ components:
         - "GOOGLE_SOCIAL_LOGIN_CLIENT_ID"
         - "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
         - "PLATFORM_INTERNAL_AUTH_SECRET"
+        - "REALTIME_STREAM_LIMITER"
         - "SES_EVENT_TOPIC_ARN"
         - "STRIPE_PUBLISHABLE_KEY"
         - "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON"

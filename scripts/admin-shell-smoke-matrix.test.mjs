@@ -207,7 +207,9 @@ describe("admin shell smoke matrix", () => {
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
-    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual([]);
+    // Agents ask at one address by POST. The smoke signs in there too, lists the tools and calls one.
+    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(["agent-tools"]);
+    expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);

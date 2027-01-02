@@ -2046,7 +2046,7 @@ jobs:
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
           tell() {
             native="$(answered platform-api-native "$3")"
@@ -2058,6 +2058,7 @@ jobs:
           tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
           tell "notification settings" 3 /api/notifications/preferences/
           tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
 
       - name: Promote staging Argo Rollouts

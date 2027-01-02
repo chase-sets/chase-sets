@@ -156,6 +156,28 @@ fn only_a_pass_that_is_slow_or_failed_is_said() {
 }
 
 #[test]
+fn a_group_is_confirmed_by_what_its_own_host_did() {
+    let ran = |outcome: &str| json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": 1, "processed": 0 });
+    let recovery = |outcome: &str| json!({ "event": "recovery", "group": "cart", "outcome": outcome, "reason": null });
+    let told = |event: &str| json!({ "event": event, "group": "cart" });
+    let not = [
+        told("completed"),
+        ran("contended"),
+        ran("failed"),
+        recovery("contended"),
+        recovery("recovered"),
+        recovery("failed"),
+    ];
+    assert!(!heard(&not).0.is_confirmed("cart"));
+    for served in [ran("applied"), told("recovering"), recovery("blocked")] {
+        // Nothing that follows takes it back.
+        let known = heard(&[&[served][..], &not].concat()).0;
+        assert!(known.is_confirmed("cart"));
+        assert!(!known.is_confirmed("search"));
+    }
+}
+
+#[test]
 fn a_group_has_its_turn_until_that_is_over() {
     let turn = |group: &str, over: bool| json!({ "event": "turn", "group": group, "over": over });
     let (heard, said) = heard(&[

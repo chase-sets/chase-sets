@@ -1785,10 +1785,6 @@ describe("platform api bootstrap production reconciliation", () => {
        WHERE item.catalog_item_id = $1`,
       [catalogItemId],
     );
-    const discovery = await pools.discovery.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM discovery_market_product_measures WHERE catalog_item_id = $1",
-      [catalogItemId],
-    );
     const supply = await pools.marketplace.query<{ product_measure_snapshots: ProductMeasureSnapshot[] }>(
       "SELECT product_measure_snapshots FROM marketplace_catalog_items WHERE catalog_item_id = $1",
       [catalogItemId],
@@ -1797,12 +1793,12 @@ describe("platform api bootstrap production reconciliation", () => {
     const byProduct = (measures: readonly ProductMeasureSnapshot[]) =>
       [...measures].sort((left, right) => left.productId.localeCompare(right.productId));
     expect(byProduct(catalog.rows.map(({ measure_snapshot }) => measure_snapshot))).toEqual(byProduct(products));
-    expect(byProduct(discovery.rows.map(({ measure_snapshot }) => measure_snapshot))).toEqual(byProduct(products));
     expect(supply.rows).toHaveLength(1);
     expect(supply.rows[0]!.product_measure_snapshots).toEqual(products);
     const measures = new Map(products.map((product) => [product.productId, product]));
     for (const [pool, table] of [
       [pools.checkout, "checkout_marketplace_seller_options"],
+      [pools.discovery, "discovery_market_listings"],
       [pools.marketplace, "marketplace_listing_pages"],
       [pools.ordering, "ordering_market_listing_inputs"],
     ] as const) {

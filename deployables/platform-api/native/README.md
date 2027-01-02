@@ -204,7 +204,7 @@ a context taken out takes its exceptions with it.
 and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
 all requests but those for its own health. The list `api-relays` of the
 [Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
-route once for each method and reason (`platform-api.native.relayed`).
+route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for.
 
 | `reason`       | Why                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -217,8 +217,9 @@ route once for each method and reason (`platform-api.native.relayed`).
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
-build lists none it is `none`. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
+are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
+for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
 
 The two counts differ from what callers saw in three ways:
 
@@ -277,7 +278,9 @@ that is to show what is still missing. No environment sets it.
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
-   contexts too, unless it sets the second to something else, for example `local`.
+   contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
+   is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
+   `PLATFORM_API_NATIVE_EXCEPT`, as `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` does.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -379,7 +382,8 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
+`/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -798,6 +802,20 @@ Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. The turning on of agents' revocations, which a release does with the TypeScript command.
+
+## In the development stack
+
+`CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
+contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
+TypeScript API alone. Build the host first with `cargo build` here, or name another build with
+`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
+`platform-health`: the browser tests wait until the API says that it is ready.
+
+The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
+through this host each day on main, and by hand
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
+share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
+suite took and the most memory the host had.
 
 ## Database access
 

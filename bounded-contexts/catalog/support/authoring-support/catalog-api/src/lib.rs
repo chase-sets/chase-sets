@@ -67,6 +67,7 @@ mod scope_promotion;
 mod scope_states;
 mod scopes;
 mod sent;
+mod set_imports;
 mod structure;
 mod table;
 mod templates;

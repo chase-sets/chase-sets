@@ -66,6 +66,7 @@ export async function exchanges(bench: Bench) {
     await held.goesOn(bench, ended, "disconnected");
     await no(bench, "a code of a connection that ended", byCode(client, last), door);
     await no(bench, "that code again", byCode(client, last), door);
+    await held.spared(bench, "a code of a connection that ended", ended, door);
     await shows(bench, ended, "unpaired", door);
   }
   await alike(bench, "after every exchange");
@@ -93,6 +94,7 @@ export async function renewals(bench: Bench) {
     const lost = await paired(bench, door);
     await changed(bench, lost.connection, `grant_id = 'another-${lost.connection}'`);
     await no(bench, "a refresh of a pairing with another grant", byRefresh(lost.client, lost.refresh), door);
+    await held.spared(bench, "a refresh of a pairing with another grant", lost.connection, door);
 
     // Whoever paired it may leave the account. What it may do then is asked elsewhere.
     const left = await paired(bench, door);

@@ -148,6 +148,18 @@ MCP tool calls are concurrency-limited before handler execution by the platform 
 
 The platform smoke script checks native `/mcp` anonymous discovery on every run. When admin credentials produce a session with an account id, or `SMOKE_NATIVE_MCP_ACCOUNT_ID` is supplied, it performs authenticated native discovery and the safe `inventory.list-import-sources` read across the `2025-06-18`, `2025-11-25`, and `2026-07-28` native MCP matrix with the same deployment.
 
+### Which server answers `/mcp`
+
+Two servers can answer a native `/mcp` request. The API's native host stands in front and sends on what it does not answer. It answers once `agent-tools` is in `PLATFORM_API_NATIVE_CONTEXTS`, which previews have and staging and production do not. Then:
+
+1. It answers discovery, the lists, and every call of a tool whose routes it answers itself. What `PLATFORM_API_NATIVE_EXCEPT` names is left to the TypeScript API, and with a route every tool that does the same. `<context>:writes` leaves all changes of a context.
+2. Everything else goes to the TypeScript API as it came: the other tools, requests of web pages, and bodies over 64 KiB. [What agents find](../../deployables/platform-api/native/README.md#what-agents-find) lists both.
+3. Both keep one audit log, one count of calls that run at once and one record of idempotency keys, so a call that is repeated after the switch is not made twice. How often a grant used a write tool is counted in each process.
+
+To see who answered a call, look for its `mcp.audit.record` line: it is in the log of the container `platform-api-native` or of `platform-api`. A call that fails is an HTTP 200 with an error inside, so the alert on HTTP errors stays silent. Compare `chase_sets_mcp_audit_records_total` by `outcome` before and after a release that changes who answers.
+
+To hand `/mcp` back, take `agent-tools` out of the contexts in `scripts/render-platform-helm-values.mjs`, render the values and release them. To hand back one tool, name its route in the exceptions there; the route itself and every other tool that needs it then go back with it. There is no data to convert.
+
 Account-scoped checkout and order calls require the OAuth access token issued by `/ucp/oauth/token`. If ChatGPT calls `complete_checkout` or `cancel_checkout` with OAuth but without UCP HTTP Message Signature headers, the runtime must return a trusted checkout handoff and must not create orders, payments, or spend authorizations.
 
 ## Signed Checkout Writes

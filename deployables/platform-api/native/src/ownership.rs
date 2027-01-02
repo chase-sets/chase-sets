@@ -1,6 +1,7 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
+use crate::unported;
 use chase_sets_api_mounts::{Context, Mount, Relayed, Rule, coerce};
 use chase_sets_event_store::room::Sizes;
 use corten::http::{HeaderMap, Method};
@@ -55,6 +56,8 @@ impl Why {
 pub struct Left {
     /// The route as this build lists it. None where it lists none, and never the path that was asked for.
     pub route: Option<&'static str>,
+    /// Without a route, what the path begins with, if a route that is listed begins like it.
+    pub area: Option<&'static str>,
     pub why: Why,
 }
 
@@ -276,6 +279,7 @@ impl Ownership {
         if !segments.is_some_and(|mut segments| segments.all(is_plain)) {
             return Err(Left {
                 route: None,
+                area: None,
                 why: Why::UnclearPath,
             });
         }
@@ -286,6 +290,7 @@ impl Ownership {
         if let Some(one) = head {
             return Err(Left {
                 route: Some(one.path),
+                area: None,
                 why: Why::Asked,
             });
         }
@@ -323,6 +328,7 @@ impl Ownership {
             None => Ok(*owned),
             Some(why) => Err(Left {
                 route: Some(owned.rule.path),
+                area: None,
                 why,
             }),
         }
@@ -342,8 +348,15 @@ impl Ownership {
             .chain(listed)
             .filter(|(of, template, _)| *of == method && matches(template, path))
             .min_by_key(|(_, template, _)| parameters(template));
+        let route = known.map(|(_, template, _)| template);
+        let route = route.or_else(|| unported::route_of(method, path));
+        let area = || {
+            let all = [self.contexts.as_slice(), self.others.as_slice()];
+            all.iter().find_map(|of| unported::area_of(path, of))
+        };
         Left {
-            route: known.map(|(_, template, _)| template),
+            route,
+            area: if route.is_none() { area() } else { None },
             why: known.map_or(Why::NoRule, |(_, _, why)| why),
         }
     }
@@ -370,14 +383,14 @@ fn parameter(segment: &str) -> bool {
     segment.starts_with('{')
 }
 
-fn parameters(template: &str) -> usize {
+pub(crate) fn parameters(template: &str) -> usize {
     template
         .split('/')
         .filter(|segment| parameter(segment))
         .count()
 }
 
-fn matches(template: &str, path: &str) -> bool {
+pub(crate) fn matches(template: &str, path: &str) -> bool {
     let (mut wanted, mut given) = (template.split('/'), path.split('/'));
     loop {
         match (wanted.next(), given.next()) {
@@ -685,6 +698,7 @@ mod tests {
             (Method::GET, "/api/lists/", None, Why::UnclearPath),
             (Method::GET, "api/lists", None, Why::UnclearPath),
             (Method::GET, "/api/orders/ord_1", None, Why::NoRule),
+            // Only the beginning of this one is known.
             (Method::PUT, "/api/lists/svl_1", None, Why::NoRule),
             (
                 Method::POST,
@@ -731,7 +745,12 @@ mod tests {
                 .split_once('?')
                 .map_or((asked, None), |(path, query)| (path, Some(query)));
             let left = ownership.decide(&method, path, query, &HeaderMap::new());
-            assert_eq!(left.unwrap_err(), Left { route, why }, "{method} {asked}");
+            let area = (route.is_none() && asked == "/api/lists/svl_1").then_some("/api/lists");
+            assert_eq!(
+                left.unwrap_err(),
+                Left { route, area, why },
+                "{method} {asked}"
+            );
         }
         // A setting would have it answered here.
         let mut ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
@@ -743,7 +762,8 @@ mod tests {
             &HeaderMap::new(),
         );
         let (route, why) = (Some(one), Why::Setting);
-        assert_eq!(left.unwrap_err(), Left { route, why });
+        let area = None;
+        assert_eq!(left.unwrap_err(), Left { route, area, why });
         // Nothing is enabled, so everything this build has is known to be left.
         let relay = Ownership::new(&[&LISTS, &OTHER], "", "").unwrap();
         let left = relay.decide(&Method::GET, "/api/lists/svl_1", None, &HeaderMap::new());
@@ -752,6 +772,7 @@ mod tests {
             left.unwrap_err(),
             Left {
                 route: Some(one),
+                area,
                 why
             }
         );

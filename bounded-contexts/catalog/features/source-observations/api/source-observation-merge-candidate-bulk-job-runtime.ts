@@ -39,6 +39,7 @@ import {
   throwIfJobRunCancelled,
 } from "./source-observation-job-serialization";
 import type { SourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import { refusePromotionDuringSetImport } from "./source-observation-set-imports";
 import { catalogMergeCandidateReviewActor } from "./source-observation-stream-identity";
 import {
   catalogMergeCandidateBulkJobKinds,
@@ -176,11 +177,12 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       throw new Error("Catalog Merge Candidate bulk jobs require a scope record ID.");
     }
     const reason = input.reason?.trim() || defaultReasons[input.kind];
+    const applies = input.kind === "merge-candidate-promote";
+    if (applies) await refusePromotionDuringSetImport(deps.db, { scopeRecordId });
     const candidateIds = await listCatalogMergeCandidateIdsForScope(deps.db, {
       scopeRecordId,
       statuses: enumeratedStatuses[input.kind],
     });
-    const applies = input.kind === "merge-candidate-promote";
     const storedKind = applies ? catalogMergeCandidatePromotionApplicationJobKind : input.kind;
     const jobId = createId("job");
     const job = await jobStore.enqueue({
