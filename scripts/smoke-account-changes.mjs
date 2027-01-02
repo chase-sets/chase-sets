@@ -1,5 +1,5 @@
-// Changes that whoever has an account may make: what they are told about, and the cards they keep on a list. The
-// staging money smoke makes each of them as the account it registered itself.
+// Changes that whoever has an account may make: what they are told about, their language and time zone, and the cards
+// they keep on a list. The staging money smoke makes each of them as the account it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
@@ -29,7 +29,8 @@ export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, 
   try {
     const notifications = await changeNotifications(ask);
     const savedList = await changeSavedList(ask, Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000));
-    return { status: "ok", notifications, savedList };
+    const preferences = await changePreferences(ask);
+    return { status: "ok", notifications, savedList, preferences };
   } catch (error) {
     if (mode === "true") {
       throw error;
@@ -42,11 +43,15 @@ export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, 
 
 /** One request as the account, or as the guest that `guest` names. The answer has to have this status. */
 function asking(baseUrl, { fetchImpl, headers }) {
-  return async (label, path, { body, guest, isSignedIn = true, status = 200 } = {}) => {
+  return async (
+    label,
+    path,
+    { body, guest, isSignedIn = true, key, method = body ? "POST" : "GET", status = 200 } = {},
+  ) => {
     const sent = new Headers(isSignedIn ? headers : {});
     if (body) sent.set("Content-Type", "application/json");
     if (guest) sent.set("x-collections-anonymous-saved-list-id", guest);
-    const method = body ? "POST" : "GET";
+    if (key) sent.set("Idempotency-Key", key);
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method,
       headers: sent,
@@ -89,6 +94,26 @@ async function changeNotifications(ask) {
     body: {},
   });
   await ask("marking every notification as read", "/api/notifications/center/read-all", { body: {} });
+  return { status: "ok" };
+}
+
+/** A language and a time zone that few people have, so the API's answer shows that it knows more than the usual ones. */
+async function changePreferences(ask) {
+  const path = "/api/identity/preferences";
+  const { locale, timeZone } = (await ask("the language and time zone", path)) ?? {};
+  assert(typeof locale === "string" && typeof timeZone === "string", "Expected the account to have both.");
+  const change = async (label, key, body, kept, wasDone = false) => {
+    const told = await ask(label, path, { method: "PUT", body, key });
+    const is = told?.preferences;
+    assert(is?.locale === kept.locale && is.timeZone === kept.timeZone, `Expected ${label} to be kept.`);
+    assert(told.replayed === wasDone, `Expected ${label} to be ${wasDone ? "known" : "new"}.`);
+  };
+  const [first, back] = [randomUUID(), randomUUID()];
+  const asked = { locale: "cy-gb", timeZone: "Pacific/Chatham" };
+  const kept = { locale: "cy-GB", timeZone: "Pacific/Chatham" };
+  await change("changing the language and time zone", first, asked, kept);
+  await change("repeating that request", first, asked, kept, true);
+  await change("putting the language and time zone back", back, { locale, timeZone }, { locale, timeZone });
   return { status: "ok" };
 }
 
