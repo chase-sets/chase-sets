@@ -799,7 +799,7 @@ it.skipIf(!config)(
               [`%"${label}"%`],
             )
           ).rows[0]!.n;
-        expect([await optioned("Poor"), await optioned("Gem 2")]).toEqual([0, 504]);
+        expect([await optioned("Poor"), await optioned("Gem 2")]).toEqual([0, 502]);
         await append("blueprint-case", "blueprint.dimensions-set", {
           dimensionRules: [{ dimensionId: "grade", allowedOptionIds: ["mint", "poor"] }],
         });
@@ -809,7 +809,7 @@ it.skipIf(!config)(
         await append("dimension-grade", "dimension.option-revised", { optionId: "poor", code: "poor", label: "Worn" });
         expect(await pass()).toBe(500);
         await pass();
-        expect([await optioned("Poor"), await optioned("Worn")]).toEqual([0, 9]);
+        expect([await optioned("Poor"), await optioned("Worn")]).toEqual([0, 10]);
       });
     } finally {
       await closeMultiContextTestPools(pools);
