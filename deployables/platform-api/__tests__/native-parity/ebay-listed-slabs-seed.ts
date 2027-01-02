@@ -86,7 +86,7 @@ const graded = (
     of.dimensionId === grade.dimensionId ? { ...of, allowedOptions: allowedOptions(of.allowedOptions) } : of,
   ),
 });
-const only = (schema: Schema, ...ids: readonly string[]) => ({
+const only = (schema: ReturnType<typeof graded>, ...ids: readonly string[]) => ({
   canonicalDimensionOrder: schema.canonicalDimensionOrder.filter(({ dimensionId }) => ids.includes(dimensionId)),
   dimensions: schema.dimensions.filter(({ dimensionId }) => ids.includes(dimensionId)),
 });
