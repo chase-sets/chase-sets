@@ -10,7 +10,6 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, type BrowserContext, type Cookie, type Page, type Request } from "@playwright/test";
 import { build } from "vite";
-import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels/client";
 import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
 import { acquireHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import { syntheticExportHeader } from "../__tests__/harness/origins";
@@ -22,7 +21,6 @@ delete process.env[bearerName];
 acquireHeavySlot("playwright");
 
 const platform = linkIntentOrigins["marketplace-web"].staging;
-const callbackOrigin = new URL(TCGPLAYER_CONNECTOR_REDIRECT_URI).origin;
 const liveExport = "https://store.tcgplayer.com/Admin/Pricing/DownloadMyExportCSV?type=Pricing";
 const extension = resolve(import.meta.dirname, "..");
 // These make Node or Playwright write addresses and messages, and so the sign-in link and tokens, to the output.
@@ -291,7 +289,8 @@ async function main() {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin === platform) return route.continue();
-      if (url.origin === callbackOrigin)
+      // Where Chromium ends an extension's sign-in; no server stands behind it.
+      if (url.hostname.endsWith(".chromiumapp.org"))
         return route.fulfill({ contentType: "text/html", body: "<title>Paired</title>" });
       if (url.href === liveExport && request.method() === "GET" && request.serviceWorker()) {
         provider.push(url.pathname);
