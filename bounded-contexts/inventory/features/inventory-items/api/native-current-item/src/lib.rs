@@ -173,6 +173,22 @@ fn place(events: &[Stored], id: &str, account: &str) -> Result<Option<Place>, Er
     }))
 }
 
+/// All that happened to an item, in its order.
+pub async fn history(session: &mut Session, tenant: &str, id: &str) -> Result<Vec<Stored>, Error> {
+    histories(session, tenant, &[format!("inventory.item-{id}")]).await
+}
+
+/// How many of an item are kept for somebody.
+pub async fn held(
+    session: &mut Session,
+    tenant: &str,
+    account: &str,
+    id: &str,
+) -> Result<i64, Error> {
+    let holds = holds(session, tenant, account, id).await?;
+    stock::held(&holds).map_err(unread)
+}
+
 /// What of an item is kept for somebody: `loadInventoryStockHolds`.
 async fn holds(
     session: &mut Session,

@@ -10,6 +10,8 @@ describeParity(
     "who operates the platform": async () => (await tools()).operators,
     "versions of the protocol": async () => (await tools()).versions,
     "how a session begins": async () => (await tools()).beginnings,
+    "odd requests": async () => (await tools()).oddities,
+    "pages of other sites": async () => (await tools()).pages,
     "what is left to the TypeScript API": async () => (await tools()).relayed,
     "many at once": async () => (await tools()).many,
     logs: async () => (await tools()).logs,

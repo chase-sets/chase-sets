@@ -1,7 +1,7 @@
 //! What an account still has to do before it can be paid out: `payout-readiness/read-model/queries.ts`
 //! and `payout-readiness/domain/setup-progress.ts`.
 
-use crate::{one, seconds};
+use crate::{milliseconds, one, seconds};
 use chase_sets_event_store::{DbError, Session, Type};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
@@ -68,13 +68,17 @@ const WORDS: [(&str, &[&str]); 9] = [
     ),
 ];
 
-/// A readiness page as `getPayoutReadiness` returns it.
-pub struct Readiness(Value);
+/// How exactly a time is read. `Date.parse` reads the text of an event to the millisecond, and a `Date` of a page to the
+/// whole second.
+type Clock = fn(&str) -> Result<i64, DbError>;
+
+/// A readiness page as `getPayoutReadiness` returns it, and how its times are read.
+pub struct Readiness(Value, Clock);
 
 /// `getPayoutReadiness`: an account that never began has everything to do.
 pub async fn read(db: &mut Session, account: &str) -> Result<Readiness, DbError> {
     let page = one(db, READINESS, &[(&account, Type::TEXT)]).await?;
-    Ok(page.map_or_else(|| Readiness::none(account), Readiness::of))
+    Ok(page.map_or_else(|| Readiness::none(account), Readiness::kept))
 }
 
 /// `getPayoutReadinessByProviderReference`
@@ -83,7 +87,7 @@ pub async fn of_provider_account(
     reference: &str,
 ) -> Result<Option<Readiness>, DbError> {
     let page = one(db, OF_PROVIDER_ACCOUNT, &[(&reference, Type::TEXT)]).await?;
-    Ok(page.map(Readiness::of))
+    Ok(page.map(Readiness::kept))
 }
 
 /// The stream of an account's own setup.
@@ -123,10 +127,20 @@ impl Readiness {
         ] {
             page[name] = fact[of].clone();
         }
-        Self::of(page)
+        Self::told(page)
     }
 
-    pub fn of(mut page: Value) -> Self {
+    /// A page as it was read.
+    fn kept(page: Value) -> Self {
+        Self::of(page, seconds)
+    }
+
+    /// The page that follows from what Stripe just said, or from an event.
+    pub fn told(page: Value) -> Self {
+        Self::of(page, milliseconds)
+    }
+
+    fn of(mut page: Value, clock: Clock) -> Self {
         for (name, words) in WORDS {
             let known = page[name]
                 .as_str()
@@ -143,12 +157,12 @@ impl Readiness {
             requirements.retain(Value::is_string);
             page[name] = requirements.into();
         }
-        Self(page)
+        Self(page, clock)
     }
 
     /// `createEmptyPayoutReadiness`
     pub fn none(account: &str) -> Self {
-        Self(json!({
+        let page = json!({
             "account_id": account,
             "status": "not-started",
             "missing_requirements": ["provider-onboarding", "seller-agreement"],
@@ -168,7 +182,8 @@ impl Readiness {
             "fees_collector": "unknown",
             "requirements_collector": "unknown",
             "updated_at": null,
-        }))
+        });
+        Self(page, seconds)
     }
 
     /// That of an account that never began, with some of it changed.
@@ -178,7 +193,7 @@ impl Readiness {
         for (name, value) in fields(changes) {
             page[name] = value;
         }
-        Self::of(page)
+        Self::kept(page)
     }
 
     pub fn get(&self, name: &str) -> &Value {
@@ -216,17 +231,20 @@ impl Readiness {
         Ok(self.age(now)?.is_some_and(|age| age > 30 * DAY))
     }
 
+    /// `payoutSetupIsComplete`
+    pub fn is_complete(&self) -> bool {
+        self.is_ready() && self.has_provider_account() && !self.has_missing_requirements()
+    }
+
     /// `payoutReadinessStalenessIsOnlySetupBlocker`
     pub fn is_only_stale(&self, now: i64) -> Result<bool, DbError> {
-        let is_whole =
-            self.is_ready() && self.has_provider_account() && !self.has_missing_requirements();
-        Ok(is_whole && self.is_stale(now)?)
+        Ok(self.is_complete() && self.is_stale(now)?)
     }
 
     /// `payoutDestinationCoolingWindowEndsAt`: where payouts go was changed within a day.
     pub fn is_cooling(&self, now: i64) -> Result<bool, DbError> {
         let changed_at = self.0["payout_destination_changed_at"].as_str();
-        let changed_at = changed_at.map(seconds).transpose()?;
+        let changed_at = changed_at.map(self.1).transpose()?;
         Ok(changed_at.is_some_and(|at| now < at + DAY))
     }
 
@@ -242,10 +260,9 @@ impl Readiness {
             .filter_map(Value::as_str)
     }
 
-    /// How long ago Stripe was last asked, in milliseconds. `Date.parse` reads a `Date` to the
-    /// whole second.
+    /// How long ago Stripe was last asked, in milliseconds.
     pub fn age(&self, now: i64) -> Result<Option<i64>, DbError> {
-        let updated_at = self.0["updated_at"].as_str().map(seconds).transpose()?;
+        let updated_at = self.0["updated_at"].as_str().map(self.1).transpose()?;
         Ok(updated_at.map(|at| now - at))
     }
 
@@ -557,6 +574,26 @@ mod tests {
             let read = page(json!({ "provider_reference": reference }));
             assert_eq!(read.named_account(), named, "{reference}");
             assert_eq!(read.provider_account(), account, "{reference}");
+        }
+    }
+
+    #[test]
+    fn a_wait_ends_to_the_second_on_a_page_and_exactly_where_stripe_was_just_asked() {
+        let (changed, at) = ("2026-12-01T10:00:00.900Z", "2026-12-02T10:00:00.500Z");
+        let at = milliseconds(at).unwrap();
+        let of_page = page(json!({ "payout_destination_changed_at": changed }));
+        let of_event = Page::recorded("acc_1", &json!({ "payoutDestinationChangedAt": changed }));
+        let just_told = Page::told(json!({ "payout_destination_changed_at": changed }));
+        for (read, now, is_cooling) in [
+            (&of_page, at - 501, true),
+            (&of_page, at, false),
+            (&of_event, at, true),
+            (&of_event, at + 399, true),
+            (&of_event, at + 400, false),
+            (&just_told, at + 399, true),
+            (&just_told, at + 400, false),
+        ] {
+            assert_eq!(read.is_cooling(now).ok(), Some(is_cooling), "{now}");
         }
     }
 

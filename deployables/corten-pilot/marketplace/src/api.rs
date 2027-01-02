@@ -13551,6 +13551,13 @@ pub struct SyncRun {
     pub members: Vec<SyncRunMember>,
 }
 
+impl SyncRun {
+    /// The changes the file leaves out because the seller's Staged export has no row for the card.
+    pub fn not_in_staged(&self) -> usize {
+        self.members.iter().filter(|member| member.refusal_reason.as_deref() == Some("staged-basis-row-absent")).count()
+    }
+}
+
 /// One change a run took up, and why it is not in the file if it isn't.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

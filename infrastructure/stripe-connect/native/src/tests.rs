@@ -207,33 +207,19 @@ async fn a_balance_that_is_shown_is_asked_for_once() {
 #[tokio::test]
 async fn an_account_is_read_by_the_interface_it_was_created_with() {
     use crate::accounts::AccountsApi;
-    for (accounts, address) in [
-        (AccountsApi::V1, "/v1/accounts/acct_1%2F2"),
-        (
-            AccountsApi::V2,
-            "/v2/core/accounts/acct_1%2F2?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
-        ),
-    ] {
-        let account = json!({ "id": "acct_1/2" });
-        let ask = async |stripe: &Stripe| {
-            let stripe = Stripe {
-                client: stripe.client.clone(),
-                base: stripe.base.clone(),
-                key: stripe.key.clone(),
-                accounts: AccountsApi::default(),
-                payments: None,
-                connect: None,
-            }
-            .with_accounts(accounts);
-            assert_eq!(stripe.accounts(), accounts);
-            stripe.account("acct_1/2").await
-        };
-        let (told, requests) = asking(&[ok(account.clone())], ask).await;
-        assert_eq!(told, Ok(account));
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].starts_with(&format!("GET {address} HTTP/1.1\r\n")));
-        assert!(requests[0].ends_with("\r\n\r\n"));
-    }
+    let account = json!({ "id": "acct_1/2" });
+    let ask = async |stripe: &Stripe| {
+        assert_eq!(stripe.accounts(), AccountsApi::V2);
+        let stripe = Stripe::new(&stripe.key, Some(stripe.base.as_str())).unwrap();
+        let stripe = stripe.with_accounts(AccountsApi::V1);
+        assert_eq!(stripe.accounts(), AccountsApi::V1);
+        stripe.account("acct_1/2").await
+    };
+    let (told, requests) = asking(&[ok(account.clone())], ask).await;
+    assert_eq!(told, Ok(Some(account)));
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET /v1/accounts/acct_1%2F2 HTTP/1.1\r\n"));
+    assert!(requests[0].ends_with("\r\n\r\n"));
     for (name, accounts) in [
         ("v1", Some(AccountsApi::V1)),
         ("v2", Some(AccountsApi::V2)),
@@ -242,6 +228,87 @@ async fn an_account_is_read_by_the_interface_it_was_created_with() {
     ] {
         assert_eq!(AccountsApi::named(name), accounts, "{name}");
     }
+}
+
+/// An account of the second interface that is told of so, and its bank accounts and cards in these pages after it.
+async fn with_destinations(
+    account: Value,
+    pages: &[Value],
+) -> (Result<Option<Value>, Error>, Vec<String>) {
+    let replies: Vec<String> = [&account]
+        .into_iter()
+        .chain(pages)
+        .cloned()
+        .map(ok)
+        .collect();
+    let (told, requests) = asking(&replies, async |stripe| stripe.account("acct_1/2").await).await;
+    let path = |request: String| request.split(' ').nth(1).unwrap().to_owned();
+    (told, requests.into_iter().map(path).collect())
+}
+
+#[tokio::test]
+async fn an_account_of_the_second_interface_is_told_apart_from_where_it_is_paid_out_to() {
+    let bank = |id: &str, is_default: Value| {
+        json!({
+            "id": id,
+            "object": "bank_account",
+            "country": "US",
+            "currency": "usd",
+            "last4": "6789",
+            "default_for_currency": is_default,
+        })
+    };
+    let page = |data: Value, has_more: bool| json!({ "data": data, "has_more": has_more });
+    let (other, dollars) = (bank(" ba_1 ", json!(false)), bank("ba_2", json!(true)));
+
+    let open = json!({ "id": "acct_1/2", "external_accounts": "none of it" });
+    let pages = [page(json!([other]), true), page(json!([dollars]), true)];
+    let (told, requests) = with_destinations(open.clone(), &pages).await;
+    let account = told.unwrap().unwrap();
+    assert_eq!(account["id"], "acct_1/2");
+    assert_eq!(
+        account["external_accounts"]["data"],
+        json!([other, dollars])
+    );
+    assert_eq!(
+        requests,
+        [
+            "/v2/core/accounts/acct_1%2F2?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
+            "/v1/accounts/acct_1%2F2/external_accounts?limit=100",
+            "/v1/accounts/acct_1%2F2/external_accounts?limit=100&starting_after=ba_1",
+        ]
+    );
+
+    let mut bare = other.clone();
+    bare.as_object_mut().unwrap().remove("default_for_currency");
+    let mut unnumbered = other.clone();
+    unnumbered["last4"] = " ".into();
+    let mut card = other.clone();
+    card["object"] = "card".into();
+    card["country"] = Value::Null;
+    for (pages, is_said) in [
+        (vec![page(json!([]), false)], true),
+        (vec![page(json!([bare]), false)], true),
+        (vec![page(json!([card]), false)], true),
+        (vec![page(json!([bare, other]), false)], false),
+        (vec![page(json!([unnumbered]), false)], false),
+        (vec![page(json!([null]), false)], false),
+        (vec![page(json!([]), true)], false),
+        (vec![json!(null)], false),
+        (vec![json!({ "data": [] })], false),
+        (vec![json!({ "data": {}, "has_more": false })], false),
+        (vec![page(json!([other]), true); 5], false),
+    ] {
+        let (told, _) = with_destinations(open.clone(), &pages).await;
+        assert_eq!(told.unwrap().is_some(), is_said, "{pages:?}");
+    }
+
+    // What a closed one could be paid out to is not asked for, nor that of one that Stripe says nothing of.
+    let closed = json!({ "id": "acct_1/2", "closed": true });
+    let (told, requests) = with_destinations(closed.clone(), &[]).await;
+    assert_eq!((told, requests.len()), (Ok(Some(closed)), 1));
+    let (told, requests) = with_destinations(Value::Null, &[]).await;
+    assert_eq!((told, requests.len()), (Err(Error::Unreadable), 1));
 }
 
 #[test]

@@ -446,7 +446,7 @@ impl<'a> Item<'a> {
     }
 
     /// `CreateInventoryItem` of `decideInventoryItem`
-    fn payload(&self, account: &str, id: &str, now: i64) -> Result<Value, Stop> {
+    pub fn payload(&self, account: &str, id: &str, now: i64) -> Result<Value, Stop> {
         if self.quantity < 1 {
             return Err(Stop::refused(NOTHING));
         }

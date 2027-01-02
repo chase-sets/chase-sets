@@ -27,7 +27,7 @@ const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provide
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 11] = [
+const RULES: [(&str, &str, &str); 12] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
@@ -36,7 +36,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "acd3532ae438436014d8bf9838287af95cb1780db5675bb0ff5701927aa5a9b6",
+        "b48e1f1fff388ae4c99ada766d923cd9fbd27d717ead481184ea19c12eca54f9",
     ),
     (
         "offer-details.ts",
@@ -71,7 +71,12 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "b979ff3b63447f5d6e9a26b331f8089836c2b666b27b66cd3b02ad4406d9977d",
+        "c8a8b1bea9fe1aeae1f571fb4c698783163268db42927e04e05d91a86df5d0ea",
+    ),
+    (
+        "stated-condition.ts",
+        include_str!("../../../../publication-port/domain/stated-condition.ts"),
+        "f01aa75d893e45ed45bb83a3a2faf0763107b03ded736966d568c4f99cbfdf57",
     ),
     (
         "new-listings.ts",

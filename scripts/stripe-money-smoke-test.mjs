@@ -6,6 +6,7 @@ import { readEnv } from "./lib/cli-options.mjs";
 import { provisionSyntheticAccountInvitation } from "./lib/synthetic-account-invitations.mjs";
 import { PAYMENTS_PROVIDER_WEBHOOK_PATH, SETTLEMENT_MONEY_MOVEMENT_WEBHOOK_PATH } from "./provider-webhook-paths.mjs";
 import { runAccountChangeProbe } from "./smoke-account-changes.mjs";
+import { runCardPaymentProbe } from "./smoke-card-payment.mjs";
 import { runListingChangeProbe } from "./smoke-listing-changes.mjs";
 import { runMarketplaceReadProbe } from "./smoke-marketplace-reads.mjs";
 import { runAgentToolProbe } from "./smoke-agent-tools.mjs";
@@ -857,6 +858,13 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
   const agentTools = await runAgentToolProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
+  const cardPayment = await runCardPaymentProbe(baseUrl, {
+    env,
+    fetchImpl,
+    headers,
+    registered,
+    funding: walletFunding,
+  });
 
   const setupPage = !marketplaceWebPresent(env)
     ? { status: "skipped", reason: "STRIPE_MONEY_SMOKE_MARKETPLACE_WEB=absent" }
@@ -921,7 +929,9 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     marketplaceReads,
     agentTools,
     checkout,
-    walletFunding,
+    // The card payment tells what became of it, and no id of Stripe or of the funding.
+    walletFunding: cardPayment === "skipped" ? walletFunding : "see cardPayment",
+    cardPayment,
     readiness: "ok",
     setupPage,
     embeddedSetupSession,

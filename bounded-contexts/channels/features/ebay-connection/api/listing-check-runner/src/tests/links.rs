@@ -329,6 +329,81 @@ fn a_listing_left_unmatched_stays_so() {
 }
 
 #[test]
+fn the_seller_answers_for_one_unknown_listing_alone() {
+    let offers = [same(), other()].map(|mut it| {
+        it.offer.product = None;
+        it
+    });
+    let asked = scan(&offers, &[]);
+    assert_eq!(statuses(&asked), ["unknown", "unknown"]);
+    let rows = &asked.screen.rows;
+    assert!(rows.iter().all(|row| row.leave_key.is_none()));
+    let keys: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row.dismiss_key.as_deref())
+        .collect();
+    assert!(keys.len() == 2 && keys[0] != keys[1]);
+    let answer = choosing(&asked.screen.proof, &keys[1..], false);
+    let one = check(&offers, &[], Some(&asked.scan))
+        .does(&answer)
+        .unwrap();
+    assert_eq!(statuses(&one), ["unknown", "unmatched"]);
+    assert_eq!(one.screen.rows[1].dismiss_key, None);
+    assert!(one.scan.unidentified && one.screen.can_review);
+    assert_eq!(one.scan.dismissed.len(), 1);
+    // The next check still asks about the other, and both at once can be answered too.
+    let next = check(&offers, &[], Some(&one.scan)).scan();
+    assert_eq!(statuses(&next), ["unknown", "unmatched"]);
+    let both = check(&offers, &[], Some(&asked.scan));
+    let every = choosing(&asked.screen.proof, &keys, false);
+    assert!(!both.does(&every).unwrap().scan.unidentified);
+    // A key is taken beside the answer for all, and one that fits no listing is refused.
+    let beside = choosing(&asked.screen.proof, &keys[..1], true);
+    assert!(!both.does(&beside).unwrap().scan.unidentified);
+    let none = sha256("another listing");
+    for confirm_unknown in [false, true] {
+        let none = choosing(&asked.screen.proof, &[&none], confirm_unknown);
+        assert_eq!(both.does(&none), Err(Refusal::GenerationConflict));
+    }
+}
+
+#[test]
+fn an_unknown_listing_is_asked_about_again_when_its_only_title_changes() {
+    let offers = [offer(|it| {
+        it.title = None;
+        it.product = None;
+    })];
+    let run = |title: &str, previous: Option<&Scan>, action: &Action| {
+        let census = searched(title);
+        let mut reading = check(&offers, &[], previous);
+        reading.census = &census;
+        reading.does(action)
+    };
+    let asked = run("Card A", None, &Action::Scan).unwrap();
+    let row = &asked.screen.rows[0];
+    assert_eq!(
+        (row.title.as_deref(), row.status),
+        (Some("Card A"), "unknown")
+    );
+    let key = row.dismiss_key.as_deref().unwrap();
+    let answer = choosing(&asked.scan.proof, &[key], false);
+    let answered = run("Card A", Some(&asked.scan), &answer).unwrap();
+    assert!(!answered.scan.unidentified);
+    let next = run("Card A", Some(&answered.scan), &Action::Scan).unwrap();
+    assert!(!next.scan.unidentified);
+    // What was answered about the old title says nothing of the new one.
+    let renamed = run("Card B", Some(&asked.scan), &Action::Scan).unwrap();
+    let late = choosing(&renamed.scan.proof, &[key], false);
+    let every = choosing(&asked.scan.proof, &[], true);
+    for (previous, action) in [(&renamed, &answer), (&renamed, &late), (&asked, &every)] {
+        let refused = run("Card B", Some(&previous.scan), action);
+        assert_eq!(refused, Err(Refusal::GenerationConflict));
+    }
+    let again = run("Card B", Some(&answered.scan), &Action::Scan).unwrap();
+    assert_eq!(statuses(&again), ["unknown"]);
+}
+
+#[test]
 fn one_decision_covers_every_listing_that_names_nothing() {
     let (offers, stock) = ([offer(|it| it.product = None)], [item()]);
     let first = scan(&offers, &stock);
@@ -488,21 +563,23 @@ fn a_slab_whose_grader_ebay_cannot_name_is_linked_only_by_a_title_that_does() {
     assert_eq!(told(copy)["unnamedGrader"], AGS);
 }
 
+/// The listing of every offer here, as the search has it.
+fn searched(title: &str) -> Census {
+    Census::Complete(vec![Listing {
+        listing_id: "123".into(),
+        title: Some(title.into()),
+        format: Some("FIXED_PRICE".into()),
+        marketplace: Some("EBAY_US".into()),
+        on_hold: false,
+        lot_size: None,
+        items: Vec::new(),
+    }])
+}
+
 #[test]
 fn a_title_the_search_has_counts_where_the_offer_has_none() {
     let offers = [listed_slab(|it| it.title = None)];
     let stock = [slab(|it| it.unnamed_grader = Some(AGS))];
-    let searched = |title: &str| {
-        Census::Complete(vec![Listing {
-            listing_id: "123".into(),
-            title: Some(title.into()),
-            format: Some("FIXED_PRICE".into()),
-            marketplace: Some("EBAY_US".into()),
-            on_hold: false,
-            lot_size: None,
-            items: Vec::new(),
-        }])
-    };
     let run = |title: &str, previous: Option<&Scan>, action: &Action| {
         let census = searched(title);
         let mut reading = check(&offers, &stock, previous);
@@ -695,6 +772,36 @@ fn proofs_and_keys_are_of_the_incumbents_text() {
     assert_eq!(left.scan.dismissed, from_ref(&dismissal));
     let proof = format!(r#"["{snapshot}",[],["{dismissal}"]]"#);
     assert_eq!(left.scan.proof, sha256(&proof));
+
+    // An unknown one is told of with the title that only the search has.
+    let nameless = offer
+        .replace(r#""Dragonite""#, "null")
+        .replace(r#""567""#, "null");
+    let offers = [super::links::offer(|it| {
+        it.title = None;
+        it.product = None;
+    })];
+    let untitled = scan(&offers, &[]);
+    let snapshot = sha256(&format!("[{scope},[{nameless}],[]]"));
+    let dismissal = sha256(&format!("[{nameless},[]]"));
+    let key = |snapshot: &str, dismissal: &str| {
+        let key = format!(r#"["{snapshot}","900","dismiss-unknown","{dismissal}"]"#);
+        Some(sha256(&key))
+    };
+    assert_eq!(
+        untitled.screen.rows[0].dismiss_key,
+        key(&snapshot, &dismissal)
+    );
+    let census = searched("Card A");
+    let mut titled = check(&offers, &[], None);
+    titled.census = &census;
+    let snapshot = r#"{"shownTitles":[["900","Card A"]]}"#;
+    let snapshot = sha256(&format!("[{scope},[{nameless}],[],{snapshot}]"));
+    let dismissal = sha256(&format!(r#"[{nameless},[],"Card A"]"#));
+    assert_eq!(
+        titled.scan().screen.rows[0].dismiss_key,
+        key(&snapshot, &dismissal)
+    );
 }
 
 #[test]

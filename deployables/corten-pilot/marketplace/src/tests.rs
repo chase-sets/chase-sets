@@ -3739,6 +3739,14 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         }))
         .into_response();
     }
+    if slug == "errors" {
+        let errors = json!({ "key": "error-cards", "name": "Error Cards", "item_count": 1, "field_id": "fld_variant", "field_values": ["error"] });
+        return Json(json!({
+            "editions": [errors], "edition": edition.map(|_| &errors), "reference_record_id": "ref_errors", "type_key": "expansion",
+            "key": slug, "slug": slug, "name": "Errors", "item_count": if edition.is_some() { 1 } else { 65 }, "items": [], "updated_at": "2026-10-24T03:54:25.877Z",
+        }))
+        .into_response();
+    }
     if slug == "blisters" {
         let special = json!({ "key": "special-prints", "name": "Special Prints", "item_count": 2, "field_id": "fld_variant", "field_values": ["cosmos"] });
         let own = edition.map(|_| special.clone());
@@ -12221,6 +12229,12 @@ async fn a_set_counts_its_special_prints_by_themselves() {
     assert!(html.contains("Where a print with a special foil and no stamp is from is not confirmed."), "{html}");
     let own = r#"<a href="/sets/blisters/special-prints" aria-current="page">Special Prints (2)</a>"#;
     assert!(html.contains(own) && html.contains(r#"<a href="/sets/blisters">Whole set</a>"#), "{html}");
+
+    let (_, _, html) = pilot.send(get("/sets/errors", None)).await;
+    assert!(html.contains("Cataloged items: 64") && !html.contains("All editions"), "{html}");
+    assert!(html.contains(r#"<a href="/sets/errors/error-cards">Error Cards (1)</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/sets/errors/error-cards", None)).await;
+    assert!(html.contains("Cataloged items: 1") && !html.contains("All editions"), "{html}");
 
     // Beside editions they come last there and not among the sections, and a count never falls below zero.
     let (_, _, html) = pilot.send(get("/sets/blisters-mixed", None)).await;
@@ -31153,6 +31167,11 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
         }
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "15.00" => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "payout_destination_unavailable",
+            "We can't check where your payouts go right now, so we didn't start this one.",
+        ),
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -32430,15 +32449,19 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
         pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=13.00&attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("That didn’t work") && html.contains("Recent sales are held"), "{html}");
+    let (status, _, html) =
+        pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=15.00&attempt={ATTEMPT}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "nothing was started, so the page says why: {html}");
+    assert!(text(&html).contains("start this one") && kept(&html, "15.00"), "{html}");
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
-    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 3);
 
     // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
     // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
     // same request to Settlement.
     let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
-    for sent in 3..=4 {
+    for sent in 4..=5 {
         let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
         assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
@@ -38287,7 +38310,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
-                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null,"dismissKey":"not-lot"},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
@@ -38369,7 +38392,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
                 {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
                 {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
-                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"dismissKey":if chosen {Value::Null} else {json!("not-snorlax")},"choices":[]}
             ]
         })).into_response());
     }
@@ -38667,7 +38690,10 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
-                     "uploadAttemptedAt": null },
+                     "uploadAttemptedAt": null,
+                     "members": [{ "memberKind": "composed", "refusalReason": null },
+                                 { "memberKind": "composed", "refusalReason": null },
+                                 { "memberKind": "refused", "refusalReason": "staged-basis-row-absent" }] },
             "actions": if id == "conn_recovery" { json!(["retry-clamp", "ingest-staged"]) } else { json!(["download", "ingest-staged"]) },
             "leaseCountdownMs": 90_000,
             "requestedListingCount": 3,
@@ -38730,6 +38756,14 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "probe": { "fileName": "staged.csv", "byteSize": 64, "logicalRows": 12,
                        "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
             "outcome": { "kind": "ingested", "snapshotId": "cis_1", "snapshotGeneration": 4, "parsedRowCount": 12 },
+        }))
+        .into_response(),
+        // An export without rows, of either kind.
+        ("POST", _, "/ingest") if body.contains("filename=\"empty.csv\"") => Json(json!({
+            "surface": query.trim_start_matches("surface="),
+            "probe": { "fileName": "empty.csv", "byteSize": 64, "logicalRows": 0,
+                       "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
+            "outcome": { "kind": "refused", "reason": "empty-export" },
         }))
         .into_response(),
         // A Live export whose columns are not TCGplayer's: Channels' refusal, as a receipt.
@@ -41727,7 +41761,7 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
-    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert_eq!(html.matches("name=\"choices\"").count(), 2);
     assert!(
         html.contains(r#"<option value="">Decide later</option>"#)
             && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
@@ -41740,7 +41774,13 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
             && html.contains("Quantity changes: 0"),
         "{html}"
     );
-    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("Couldn’t identify") && html.contains("none of these cards is in my Chase Sets stock"), "{html}");
+    // Each unknown listing has an answer of its own, beside what it is, and nothing is ticked in advance.
+    let (_, unknown) = html.split_once("Snorlax · Jungle 11/64").unwrap();
+    let (card, _) = unknown.split_once("none of these cards is in my Chase Sets stock").unwrap();
+    assert!(card.contains(r#"type="checkbox" name="choices" value="not-snorlax""#), "{card}");
+    assert!(text(card).contains("$21.00") && text(card).contains("Quantity: 1"), "{card}");
+    assert!(!card.contains(r#"" checked"#), "{card}");
     assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
     let (status, headers, saved) = pilot
         .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
@@ -41751,6 +41791,10 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
         && c.body.contains(r#""intent":"review""#)
         && c.body.contains(r#""confirmUnknown":true"#)));
     assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    // One ticked listing is sent as its own choice, without an answer for the others.
+    pilot.send(post(path, "channeler", "intent=review&proof=snapshot&choices=not-snorlax&choices=", false)).await;
+    let alone = |body: &str| body.contains(r#""choices":["not-snorlax"]"#) && body.contains(r#""confirmUnknown":false"#);
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| alone(&c.body)));
     let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!managed.contains("Ready to manage"));
@@ -42383,6 +42427,9 @@ fn manual_fold(html: &str) -> (&str, bool, &str, &str) {
 /// The disclosure's summary: manual sync is the fallback.
 const MANUAL_FALLBACK: &str = "Use manual sync only if automatic sync can't run";
 
+/// What a file can hold, said before the seller starts.
+const STAGED_ONLY: &str = "Manual sync can only update cards that are already in your TCGplayer Staged inventory. Changes to other cards are left out of the file.";
+
 #[tokio::test]
 async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let pilot = Pilot::new().await;
@@ -42395,6 +42442,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         "Chase Sets can't see your TCGplayer sales",
         "Listings with changes 3",
         "Listings in the file 2",
+        "Left out, not in your Staged inventory 1",
         "Finish by Oct 30, 2026",
     ] {
         assert!(words.contains(said), "{said}: {words}");
@@ -42414,10 +42462,11 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let (head, unfolded, folded, tail) = manual_fold(&html);
     assert!(unfolded, "a run in progress opens the disclosure: {html}");
     assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
-    // It starts with the sync's steps in order: the file is prepared, and downloading it is the one to do.
+    // It starts with what a file can hold, then the sync's steps in order: the file is prepared, and downloading it
+    // is the one to do.
     assert!(
         text(folded).replace("&#39;", "'").starts_with(&format!(
-            "{MANUAL_FALLBACK} Prepare the file (done) Download it Upload it to TCGplayer (not started) Confirm the upload (not started)"
+            "{MANUAL_FALLBACK} {STAGED_ONLY} Prepare the file (done) Download it Upload it to TCGplayer (not started) Confirm the upload (not started)"
         )),
         "{folded}"
     );
@@ -42535,7 +42584,7 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     let words = text(folded).replace("&#39;", "'");
     assert!(
         words.starts_with(&format!(
-            "{MANUAL_FALLBACK} Prepare the file Download it (not started) Upload it to TCGplayer (not started) Confirm the upload (not started)"
+            "{MANUAL_FALLBACK} {STAGED_ONLY} Prepare the file Download it (not started) Upload it to TCGplayer (not started) Confirm the upload (not started)"
         )),
         "{words}"
     );
@@ -42739,6 +42788,26 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     let words = page(&html);
     assert!(words.contains("We couldn't use that file Nothing was saved. The columns don't match this export."), "{words}");
     assert!(words.contains("File: edited.csv") && !words.contains("header-mismatch"), "{words}");
+
+    // An empty Staged export leaves nothing to prepare a file from. An empty Live export is only an empty file.
+    for (surface, said) in [
+        (
+            "staged",
+            "Nothing was saved. This file has no listings we can update. Manual sync can only update cards that are already in your Staged inventory.",
+        ),
+        ("live", "Nothing was saved. The file has no listings in it."),
+    ] {
+        let ingest = post_multipart(
+            &format!("{CONNECTION}?do=ingest"),
+            "channeler",
+            &[("surface", surface)],
+            &[("export", "empty.csv", "text/csv", b"TCGplayer Id\n")],
+        );
+        let (status, _, html) = pilot.send(ingest).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let words = page(&html);
+        assert!(words.contains(&format!("We couldn't use that file {said} File: empty.csv")), "{surface}: {words}");
+    }
 }
 
 #[tokio::test]

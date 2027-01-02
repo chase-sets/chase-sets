@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{fmt, fs, path::Path, time::Duration};
 
 /// Shorter than the time Kubernetes gives a pod to end.
-const WITHIN: Duration = Duration::from_secs(10);
+pub const WITHIN: Duration = Duration::from_secs(10);
 
 /// KEDA keeps a deployment at the count this says.
 const PAUSED: &str = "autoscaling.keda.sh/paused-replicas";
@@ -19,14 +19,55 @@ const BEFORE: &str = "chase-sets.com/replicas-before-quiesce";
 #[derive(Debug)]
 pub struct Refused {
     what: String,
-    status: Option<StatusCode>,
+    why: Why,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Why {
+    Status(StatusCode),
+    /// No answer, or none that came to its end.
+    Lost(&'static str),
+    Unreadable,
+}
+
+impl Why {
+    fn lost(error: &reqwest::Error) -> Self {
+        Self::Lost(if error.is_timeout() {
+            "it took too long"
+        } else if error.is_connect() {
+            "no connection"
+        } else {
+            "the connection was lost"
+        })
+    }
+}
+
+impl Refused {
+    fn status(&self) -> Option<StatusCode> {
+        match self.why {
+            Why::Status(status) => Some(status),
+            _ => None,
+        }
+    }
+
+    /// Whether Kubernetes did not get to the question. Another try may then go better.
+    pub fn may_pass(&self) -> bool {
+        match self.why {
+            Why::Lost(_) => true,
+            Why::Status(status) => {
+                status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+            }
+            Why::Unreadable => false,
+        }
+    }
 }
 
 impl fmt::Display for Refused {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.status {
-            Some(status) => write!(to, "{} answered {}", self.what, status.as_u16()),
-            None => write!(to, "{} was not answered", self.what),
+        match self.why {
+            Why::Status(status) => write!(to, "{} answered {}", self.what, status.as_u16()),
+            Why::Lost(how) => write!(to, "{} was not answered ({how})", self.what),
+            Why::Unreadable => write!(to, "{} answered what cannot be read", self.what),
         }
     }
 }
@@ -129,7 +170,7 @@ impl Cluster {
             None => read("namespace")?.trim().to_owned(),
         };
         let token = read("token")?.trim().to_owned();
-        Self::at(base, namespace, token, authorities)
+        Self::at(base, namespace, token, authorities, WITHIN)
     }
 
     pub fn at(
@@ -137,13 +178,14 @@ impl Cluster {
         namespace: String,
         token: String,
         authorities: Vec<Certificate>,
+        within: Duration,
     ) -> Result<Self, String> {
         // It trusts nobody else, asks no proxy and follows nobody, so the token reaches this cluster alone.
         let client = Client::builder()
             .tls_built_in_root_certs(false)
             .no_proxy()
             .redirect(Policy::none())
-            .timeout(WITHIN);
+            .timeout(within);
         let client = authorities
             .into_iter()
             .fold(client, |client, one| client.add_root_certificate(one));
@@ -173,9 +215,9 @@ impl Cluster {
         if let Some(labels) = labels {
             url.query_pairs_mut().append_pair("labelSelector", labels);
         }
-        let refused = |status| Refused {
+        let refused = |why| Refused {
             what: format!("Kubernetes {method} {}", url.path()),
-            status,
+            why,
         };
         let request = self.client.request(method.clone(), url.clone());
         let mut request = request
@@ -185,13 +227,15 @@ impl Cluster {
             let kind = format!("application/{kind}+json");
             request = request.header("content-type", kind).body(patch.to_string());
         }
-        let answer = request.send().await.map_err(|_| refused(None))?;
+        let answer = request.send().await;
+        let answer = answer.map_err(|error| refused(Why::lost(&error)))?;
         let status = answer.status();
         if !status.is_success() {
-            return Err(refused(Some(status)));
+            return Err(refused(Why::Status(status)));
         }
-        let body = answer.bytes().await.map_err(|_| refused(None))?;
-        serde_json::from_slice(&body).map_err(|_| refused(None))
+        let body = answer.bytes().await;
+        let body = body.map_err(|error| refused(Why::lost(&error)))?;
+        serde_json::from_slice(&body).map_err(|_| refused(Why::Unreadable))
     }
 
     fn deployment_path<'a>(&'a self, name: &'a str) -> [&'a str; 7] {
@@ -224,7 +268,7 @@ impl Cluster {
         let path = self.deployment_path(name);
         match self.ask(Method::GET, &path, None, None).await {
             Ok(value) => Ok(Some(Deployment::of(&value))),
-            Err(refused) if refused.status == Some(StatusCode::NOT_FOUND) => Ok(None),
+            Err(refused) if refused.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(refused) => Err(refused),
         }
     }
@@ -239,8 +283,8 @@ impl Cluster {
         let answer = self.ask(Method::GET, &path, Some(&labels), None);
         let pods = answer.await?["items"].as_array().map(Vec::len);
         pods.ok_or_else(|| Refused {
-            what: "the list of pods".into(),
-            status: None,
+            what: "Kubernetes GET pods".into(),
+            why: Why::Unreadable,
         })
     }
 
@@ -253,7 +297,7 @@ impl Cluster {
             .await
         {
             Ok(_) => Ok(true),
-            Err(refused) if refused.status == Some(StatusCode::NOT_FOUND) => Ok(false),
+            Err(refused) if refused.status() == Some(StatusCode::NOT_FOUND) => Ok(false),
             Err(refused) => Err(refused),
         }
     }
@@ -283,7 +327,7 @@ impl Cluster {
     async fn if_mine(&self, path: &[&str], patch: &Value) -> Result<Patched, Refused> {
         let patch = Some(("json-patch", patch));
         let answer = self.ask(Method::PATCH, path, None, patch).await;
-        match answer.map_err(|refused| (refused.status, refused)) {
+        match answer.map_err(|refused| (refused.status(), refused)) {
             Ok(_) => Ok(Patched::Done),
             Err((Some(StatusCode::UNPROCESSABLE_ENTITY), _)) => Ok(Patched::NotMine),
             Err((Some(StatusCode::NOT_FOUND), _)) => Ok(Patched::Missing),
