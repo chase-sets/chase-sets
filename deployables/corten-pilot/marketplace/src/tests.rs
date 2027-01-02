@@ -42481,7 +42481,7 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     for (surface, said) in [
         (
             "staged",
-            "Nothing was saved. Your Staged inventory is empty, so there is nothing to prepare a file from. Manual sync can only update cards that are already there.",
+            "Nothing was saved. This Staged export has no cards we can prepare a file from. Manual sync can only update cards that are already in your Staged inventory.",
         ),
         ("live", "Nothing was saved. The file has no listings in it."),
     ] {
