@@ -317,7 +317,11 @@ describe("seller connector access-token rotation", () => {
       expect(f.alarms.has("connector-token-refresh")).toBe(false);
       f.setTime(due + 30_000);
       await f.alarm("connector-token-refresh");
+      await f.alarm("connector-work");
+      await createConnectorBackground(f.ports).boot();
+      await f.command("start-pairing");
       expect(request).toHaveBeenCalledTimes(1);
+      expect(await f.background.status()).toMatchObject({ state: "paused", pauseReason: "operator" });
       await f.command("resume");
       expect(f.alarms.get("connector-token-refresh")).toEqual({ when: due + 30_000 });
       await f.alarm("connector-token-refresh");

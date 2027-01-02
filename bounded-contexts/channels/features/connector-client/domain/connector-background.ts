@@ -471,7 +471,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         (connectionId !== undefined && profile.connectionId !== connectionId)
       )
         return null;
-      const waiting = (await custody.capture(profile.connectionId)).credential?.refreshPending === true;
+      const waiting =
+        profile.state === "paired-idle" &&
+        (await custody.capture(profile.connectionId)).credential?.refreshPending === true;
       if (!waiting && (await refusedConnection()) !== profile.connectionId) return null;
       if (!(await sweep(profile, "work"))) return null;
       if (waiting) await endRefreshWait();
@@ -792,8 +794,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         return null;
       }
       if (credential.refreshPending) {
-        // An earlier try got no answer, or this worker ended before one came.
-        if (profile.state === "unpairing" || (reason === "deadline" && profile.state !== "paired-idle")) return null;
+        // An earlier try got no answer, or this worker ended before one came. A paused extension asks after it resumes.
+        if (profile.state !== "paired-idle") return null;
         if (ports.clock.now() < ((await refreshWait())?.until ?? 0)) return null;
         rotating = rotate(credential, capture.fence).finally(() => {
           rotating = undefined;
