@@ -109,7 +109,12 @@ class ProductAlertProjectionDb implements PgQueryable {
 
     if (sql.includes("FROM discovery_product_alert_pages")) {
       const rows = [...this.alerts.values()].filter(
-        (alert) => alert.status === "active" && alert.market_side === values[0] && alert.product_id === values[1],
+        (alert) =>
+          alert.status === "active" &&
+          alert.market_side === values[0] &&
+          alert.product_id === values[1] &&
+          (alert.updated_at === undefined ||
+            (sql.includes("updated_at <= $3") && String(alert.updated_at) <= String(values[2]))),
       );
       return { rows: rows as T[], rowCount: rows.length };
     }
@@ -185,6 +190,46 @@ describe("Product Alert notification projector", () => {
     );
     expect([...db.notifications]).toEqual(["alert_open:off_resumed:offer"]);
     expect(outbox.enqueueNotification).toHaveBeenCalledOnce();
+  });
+  it("tells an alert nothing that happened before it was made, as in a replay", async () => {
+    const db = new ProductAlertProjectionDb();
+    const outbox = { enqueueNotification: vi.fn(async () => undefined) };
+    const handlers = buildProductAlertNotificationProjectionHandlers(db, outbox as never);
+    for (const [id, updatedAt] of [
+      ["alert_before", "2026-05-09T00:00:00.000Z"],
+      ["alert_after", "2026-05-09T00:00:00.001Z"],
+    ] as const)
+      db.alerts.set(id, {
+        alert_id: id,
+        account_id: `acc_${id}`,
+        market_side: "offer",
+        status: "active",
+        product_id: "prd_1",
+        threshold_amount: null,
+        updated_at: updatedAt,
+      });
+    const submit = (offerId: string, recordedAt?: string) =>
+      handlers["marketplace.offer.submitted"]!(
+        marketplaceEvent(
+          "marketplace.offer.submitted",
+          {
+            offerId,
+            buyerAccountId: "acc_buyer",
+            catalogItemId: "cat_1",
+            productId: "prd_1",
+            priceAmount: "5.00",
+            priceCurrencyCode: "USD",
+            quantityRequested: 1,
+          },
+          1,
+          recordedAt,
+        ),
+      );
+
+    await submit("off_old");
+    expect([...db.notifications]).toEqual(["alert_before:off_old:offer"]);
+    await submit("off_new", "2026-05-10T00:00:00.000Z");
+    expect([...db.notifications].slice(1)).toEqual(["alert_before:off_new:offer", "alert_after:off_new:offer"]);
   });
   const removal = {
     reportId: "rpt_01ARZ3NDEKTSV4RRFFQ69G5FAV",

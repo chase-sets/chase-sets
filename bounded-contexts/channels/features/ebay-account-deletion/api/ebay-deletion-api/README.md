@@ -1,8 +1,8 @@
 # eBay account deletion, natively
 
 What eBay tells us when one of its users closes their account, and what our staff may ask about it, answered by the
-platform API's native host (`deployables/platform-api/native`). It is the mount `ebay-account-deletion`. No environment
-names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answering all four.
+platform API's native host (`deployables/platform-api/native`). It is the mount `ebay-account-deletion`. Staging
+alone names it in `PLATFORM_API_NATIVE_CONTEXTS`. Everywhere else the TypeScript API goes on answering all four.
 
 | Route                                                            | Who calls it                          |
 | ---------------------------------------------------------------- | ------------------------------------- |

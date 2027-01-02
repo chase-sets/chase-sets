@@ -9,6 +9,7 @@ import {
   buildPlatformHelmPreviewValues,
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
+  ebaySignInRoutes,
   nativeApiContexts,
   nativeApiDrillSettings,
   nativeApiHostOf,
@@ -88,6 +89,8 @@ const crates = {
   "commercial-terms": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   "customer-feedback": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  "ebay-account-deletion": "bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api",
+  "ebay-sellers": "bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api",
   fulfillment: "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
   identity: "bounded-contexts/identity/features/accounts/api/identity-api",
   inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
@@ -108,6 +111,8 @@ const crates = {
 const mountFiles = {
   "agent-tools": "agent_tools.rs",
   "channel-connector": "connector.rs",
+  "ebay-account-deletion": "lib.rs",
+  "ebay-sellers": "lib.rs",
   "operator-session": "lib.rs",
   "policy-console": "policy_console.rs",
   realtime: "realtime/mod.rs",
@@ -130,6 +135,8 @@ const waited = {
   authenticity: null,
   "catalog-promotions": "catalog",
   "channel-connector": "channels",
+  "ebay-account-deletion": "channels",
+  "ebay-sellers": "channels",
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
@@ -301,6 +308,8 @@ describe("the platform API's native host in its pod", () => {
       "commercial-terms",
       "customer-feedback",
       "discovery",
+      "ebay-account-deletion",
+      "ebay-sellers",
       "fulfillment",
       "identity",
       "inventory",
@@ -332,7 +341,7 @@ describe("the platform API's native host in its pod", () => {
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
     const kept = [confirm, ...stock, ...nativeApiStripeChanges, ...payouts, ...signIn, ...nativeApiStreamRoutes];
-    const except = [...photos, ...imports, ...kept, ...writes];
+    const except = [...photos, ...ebaySignInRoutes, ...imports, ...kept, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -347,8 +356,32 @@ describe("the platform API's native host in its pod", () => {
   it("tells pages of changes in previews only, and nowhere in production pairs a seller's extension", () => {
     const { realtime, ...others } = nativeApiPreviewContexts;
     expect(realtime).toBeDefined();
-    expect(others).toEqual(nativeApiContexts);
+    // Nobody signs in at eBay in a preview, and eBay sends it no notices.
+    const { "ebay-account-deletion": deletions, "ebay-sellers": sellers, ...tried } = nativeApiContexts;
+    expect([deletions, sellers]).toEqual([["channels"], ["channels", "inventory", "marketplace"]]);
+    expect(others).toEqual(tried);
     expect(nativeApiProductionContexts).not.toHaveProperty("channel-connector");
+  });
+
+  it("asks eBay's sandbox in staging with the TypeScript API's own application, and nothing elsewhere", () => {
+    const secrets = {
+      EBAY_APPLICATION_CLIENT_ID: "EBAY_SANDBOX_APP_ID",
+      EBAY_APPLICATION_CLIENT_SECRET: "EBAY_SANDBOX_CERT_ID",
+      EBAY_OAUTH_RUNAME: "EBAY_SANDBOX_RUNAME",
+    };
+    const values = buildPlatformHelmStagingValues();
+    const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "staging" };
+    const staging = documents(render({ ...values, global: { ...values.global, envOverrides } }));
+    for (const given of workload(staging).spec.template.spec.containers.map(settings)) {
+      for (const [name, key] of Object.entries(secrets)) expect(given[name].valueFrom.secretKeyRef.key).toBe(key);
+      // Both ask the live eBay only where this says production.
+      expect(given.DEPLOYMENT_ENVIRONMENT).toEqual({ value: "staging" });
+      expect(given).not.toHaveProperty("EBAY_PRODUCTION_CONNECTION_ENABLED");
+    }
+    for (const { nativeHost } of [nativeApiPreviewHost, nativeApiProductionHost]) {
+      expect(nativeHost.componentEnv.filter((name) => /EBAY|KEYRING/u.test(name))).toEqual([]);
+      expect(nativeHost.env.PLATFORM_API_NATIVE_CONTEXTS).not.toContain("ebay");
+    }
   });
 
   it("signs people in and registers them in previews only, and tells staging's who they are", () => {
@@ -435,6 +468,12 @@ describe("the platform API's native host in its pod", () => {
       // The policy console calls the context of its crate by another name than its own.
       named.set("PLATFORM_OPERATIONS", "platform-operations");
       if (context === "channel-connector") named.set("CHANNELS", "channels");
+      // It adds cards to stock by Inventory's crate, and that says which databases it does it in.
+      if (context === "ebay-sellers") {
+        const adding = readFileSync(`${crates.inventory}/src/for_ebay.rs`, "utf8");
+        expect(adding).toContain("const READS: [&'static str; 2] = [NAME, routes::MARKETPLACE];");
+        for (const name of ["inventory", "marketplace"]) named.set(name.toUpperCase(), name);
+      }
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
