@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -460,6 +460,82 @@ describeDb("correcting a graded card", () => {
       expect(await stock()).toEqual([]);
     },
   );
+
+  const count = (itemId: string) => services.channelSales.stockCount({ accountId, inventoryItemId: itemId });
+  const occurredAt = async (itemId: string, version: number) =>
+    (
+      await pools.inventory.query<{ at: Date }>(
+        "SELECT occurred_at AS at FROM event_store_events WHERE stream_id=$1 AND stream_version=$2",
+        ["inventory.item-" + itemId, version],
+      )
+    ).rows[0]!.at.toISOString();
+  const drain = () => drainLocalProjectionHandlerSets("inventory", pools.inventory, services.projectors);
+  const recount = (itemId: string, quantityDelta = 1) =>
+    services.items.adjustItem(
+      { accountId, itemId, quantityDelta, reason: "Recounted", reasonCode: "correction" } as never,
+      attempt(),
+    );
+
+  it("is no count of the stock, and what the seller counts on the corrected item is one of the card", async () => {
+    const old = await add();
+    await drain();
+    const before = await count(old);
+    expect(before).toMatchObject({ correctedAt: null });
+    const second = itemOf(await correct(old));
+    await drain();
+    const third = itemOf(await correct(second, choice("9.5")));
+    await drain();
+    // A sale of the old item is still judged by when its card came into stock.
+    expect(await count(old)).toEqual(before);
+    // At once, also while the ledger doesn't show it yet: a sale recorded by then is not asked about again.
+    await recount(third);
+    expect(await count(old)).toEqual({ ...before!, correctedAt: await occurredAt(third, 2) });
+    // A file that set the corrected item's quantity counted the card, and one that added to it did not.
+    for (const [batch, mode, at] of [
+      ["added", "add", "2099-01-02T00:00:00.000Z"],
+      ["set", "replace", "2099-01-01T00:00:00.000Z"],
+    ]) {
+      await pools.inventory.query(
+        `INSERT INTO inventory_import_batches (batch_id,account_id,status,quantity_mode,created_at,updated_at)
+         VALUES ($1,$2,'committed',$3,$4,$4)`,
+        [batch, accountId, mode, at],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_import_batch_rows
+          (row_id,batch_id,row_number,status,quantity_mode,committed_inventory_item_id,committed_at,created_at,updated_at)
+         VALUES ($1,$1,1,'committed',$2,$3,$4,$4,$4)`,
+        [batch, mode, third, at],
+      );
+      expect((await count(old))!.countedAt).toBe(mode === "add" ? before!.countedAt : at);
+    }
+  });
+
+  it("leaves a count the seller made before it, and one of a card that came to the old item since", async () => {
+    const old = await add();
+    await recount(old);
+    await recount(old, -1);
+    const corrected = itemOf(await correct(old, { certificationNumber: "87654321" }));
+    await drain();
+    expect(await count(old)).toMatchObject({ correctedAt: await occurredAt(old, 3) });
+    await recount(old);
+    await recount(corrected);
+    await drain();
+    // The old item has a card of its own again, which no count of the corrected one says anything about.
+    expect(await count(old)).toMatchObject({ correctedAt: await occurredAt(old, 5) });
+  });
+
+  it("leaves the count alone when only a cost was corrected", async () => {
+    const old = await add();
+    await drain();
+    const before = await count(old);
+    const { rows } = await pools.inventory.query<{ event_id: string }>(
+      "SELECT event_id FROM event_store_events WHERE stream_id=$1",
+      ["inventory.item-" + old],
+    );
+    await changeCost(old, rows[0]!.event_id);
+    await drain();
+    expect(await count(old)).toEqual(before);
+  });
 
   it("knows its own number however it is written", async () => {
     const old = await add({ certificationNumber: "#1234 5678" });
