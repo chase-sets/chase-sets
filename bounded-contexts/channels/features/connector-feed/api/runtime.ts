@@ -537,7 +537,12 @@ export function createConnectorFeedRuntime(
     const scope = { accountId: grant.accountId, connectionId: grant.connectionId };
     return transact(scope, async (db, state) => {
       const current = await readAuthorityLocked(db, scope, state);
-      if (current.inbound !== "live" || current.grant?.grantId !== grant.grantId)
+      // A refresh whose token another one used up meanwhile must not release what was held since.
+      if (
+        current.inbound !== "live" ||
+        current.grant?.grantId !== grant.grantId ||
+        (recovery === "refresh" && current.grant.revision !== grant.revision)
+      )
         throw new ConnectorPairingError("invalid-credential");
       await retryAfterConnectorRecovery(db, scope.connectionId, now().toISOString(), recovery);
       return current;

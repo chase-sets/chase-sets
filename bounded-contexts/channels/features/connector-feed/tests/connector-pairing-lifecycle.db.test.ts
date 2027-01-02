@@ -624,6 +624,25 @@ describeDb("connector-pairing-lifecycle", () => {
       expect((await refreshHttp(feed(oauth, asked), refresh)).status).toBe(200);
     });
 
+    it("refuses a refresh whose token another one used up before Channels was asked", async () => {
+      const refresh = refreshOf(await pair());
+      const exchange = vi.fn(oauth.exchange);
+      const late = feed({
+        ...oauth,
+        exchange,
+        refreshGrant: async (input) => {
+          const grant = await oauth.refreshGrant(input);
+          expect((await refreshHttp(feed(), refresh)).status).toBe(200);
+          return grant;
+        },
+      });
+      const response = await refreshHttp(late, refresh);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-credential" });
+      expect(exchange).not.toHaveBeenCalled();
+      expect((await feed().detail(target)).state).toBe("paired");
+    });
+
     it("leaves the refresh token good while Auth can't answer", async () => {
       const refresh = refreshOf(await pair());
       const away = feed({
