@@ -127,8 +127,8 @@ The control database:
 - `SELECT, INSERT, UPDATE` on `platform_projection_operations`
 - `SELECT, INSERT` on `platform_projection_operation_events`
 - `SELECT` on `platform_control_leases`, `platform_projection_checkpoint_readiness`,
-  `platform_projection_wake_intents`, `platform_projection_status_snapshots`, `platform_projection_wake_relay_cursors`, `platform_runner_statuses` and
-  `platform_worker_heartbeats`
+  `platform_projection_wake_intents`, `platform_projection_status_snapshots`,
+  `platform_projection_wake_relay_cursors`, `platform_runner_statuses` and `platform_worker_heartbeats`
 
 Every context's database:
 

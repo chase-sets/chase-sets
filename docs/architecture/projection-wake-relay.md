@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The projection wake relay is the worker-owned bridge between source event-store wake hints and durable projection work. It keeps `pg_notify` cheap and non-durable while ensuring accepted projection work is represented in the control-plane work-signal store before ordinary workers or API waiters depend on it.
+The projection wake relay is the worker-owned bridge between source event-store wake hints and durable projection work. It keeps `pg_notify` cheap and non-durable while ensuring accepted projection work is represented in the control-plane work-signal store before ordinary workers depend on it.
 
 This document describes the relay fan-out core and the active relay runtime shipped for Milestone #19. The deployable listener URL wiring (`WORKER_LISTENER_DATABASE_URL_<CONTEXT>` via Terraform), the connection-budget checks, and staging enablement for the wave-1 source contexts are live. The production gates from #1243/#1237 (topology parity, least-privilege listener credentials, connection budget, SLO ratification) are delivered; flipping production source-context enablement remains a deliberate operator decision through the [rollout-controls runbook](../runbooks/push-wake-rollout-controls.md) with the parity-inspection and SLO evidence recorded per the registry's production evidence gates.
 
