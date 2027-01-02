@@ -1,5 +1,6 @@
 //! The grant an operator pairs the browser extension with: who may make one, which one is there, how it ends,
-//! what the extension is to look at next, and the names of sets it saw. README.md lists the routes and the database access they need.
+//! what the extension is to look at next, and the sets and products it saw. README.md lists the routes and
+//! the database access they need.
 
 mod grants;
 #[cfg(test)]
@@ -7,6 +8,7 @@ mod incumbent_tests;
 mod observer;
 mod requests;
 mod set_names;
+mod set_products;
 mod turn;
 
 use chase_sets_api_mounts::{
@@ -35,6 +37,8 @@ const CURRENT: &str = "/api/public/catalog/operator-session/observation-requests
 
 const SET_NAMES: &str =
     "/api/public/catalog/operator-session/scope-observations/tcgplayer-set-names";
+const SET_PRODUCTS: &str =
+    "/api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products";
 
 /// How long ago an operator may have signed in who changes something, in minutes.
 const RECENT: f64 = 10.0;
@@ -97,6 +101,7 @@ pub static CONTEXT: Context = Context {
             extensions(Method::DELETE, OWN_GRANT),
             extensions(Method::GET, CURRENT),
             extensions(Method::POST, SET_NAMES),
+            extensions(Method::POST, SET_PRODUCTS),
         ],
         relayed: &[],
         projections: &[],
@@ -295,7 +300,17 @@ impl Answers for OperatorSession {
             let answered = match (rule.path, &self.imports) {
                 (CURRENT, Some(imports)) => self.current(call, imports).await,
                 (SET_NAMES, Some(imports)) => self.set_names(call, imports).await,
-                (CURRENT | SET_NAMES, None) => {
+                (SET_PRODUCTS, Some(imports)) => {
+                    match self.ends_sealed(set_products::ended(&call)).await {
+                        Ok(false) => self.set_products(call, imports).await,
+                        Ok(true) => {
+                            changes_only_databases();
+                            return Ok(Answer::relayed());
+                        }
+                        Err(refused) => Err(refused),
+                    }
+                }
+                (CURRENT | SET_NAMES | SET_PRODUCTS, None) => {
                     changes_only_databases();
                     return Ok(Answer::relayed());
                 }

@@ -215,6 +215,34 @@ RUN pnpm --filter @chase-sets/app-agent-apps run build \
   && pnpm --filter @chase-sets/app-platform-worker run build \
   && pnpm --filter @chase-sets/app-platform-api run export-schema /app/schema.json
 
+FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS native-platform-files
+
+# What the native hosts need beside themselves. The chart calls sh and sleep, and the picture maker needs
+# the libvips sharp ships, glibc and libstdc++. HTTPS roots and time zones are compiled into the hosts.
+COPY --from=build /app/schema.json /out/usr/local/share/chase-sets/schema.json
+COPY --from=build /app/deployables/agent-apps/build/ /out/app/deployables/agent-apps/build/
+RUN --network=none --mount=type=bind,from=build,source=/app,target=/app \
+    set -eu; \
+    mkdir -p /out/app/lib /out/tmp; \
+    chmod 1777 /out/tmp; \
+    library="$(node -p 'const at = (from) => require("node:module").createRequire(from); at(at("/app/bounded-contexts/catalog/package.json").resolve("sharp")).resolve("@img/sharp-libvips-linux-" + process.arch + "/binary")')"; \
+    cp -L "$library" /out/app/lib/libvips-cpp.so; \
+    libraries="$(ldd /bin/sh /bin/sleep "$library" | grep -o '/[^ :]*\.so[^ :]*' | grep -vxF "$library" | sort -u)"; \
+    cp -L --parents /bin/sh /bin/sleep $libraries /out
+
+# The product image without Node, for an API and a worker that run natively alone. Only
+# --target native-platform builds it, and no release or environment does. The hosts are one layer, because
+# BuildKit can lose one of two linked layers when a build reuses only the other.
+FROM scratch AS native-platform
+COPY --link --from=native-hosts / /
+COPY --from=native-platform-files /out/ /
+WORKDIR /app
+USER 1000:1000
+ENV PATH=/usr/local/bin:/bin
+ENV NODE_ENV=production
+EXPOSE 8080
+CMD ["/usr/local/bin/chase-sets-platform-api"]
+
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS runtime
 
 WORKDIR /app

@@ -19,6 +19,7 @@ use tokio_postgres::{
 
 pub mod answered;
 pub mod current;
+pub mod products;
 
 /// Of the requests that wait, one is opened at a time, by whoever has this.
 const TURN: &str = "SELECT pg_try_advisory_xact_lock(84518452)";
@@ -81,6 +82,15 @@ pub struct Closed {
     pub code: &'static str,
     /// Which way it was closed.
     pub origin: &'static str,
+    pub detail: Detail,
+}
+
+/// What the extension says of a page it could not use. Each part is one of a fixed few.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Detail {
+    pub endpoint: Option<&'static str>,
+    /// Where the page was another than expected.
+    pub shape: Option<Value>,
 }
 
 /// What a turn did to the requests.
@@ -130,7 +140,7 @@ async fn close(
 ) -> Result<Closed, Error> {
     handler.run(DISCARD, &[&request]).await?;
     handler.run(CLOSE, &[&job, &generation]).await?;
-    failed(handler, job, code, origin).await
+    failed(handler, job, code, origin, Detail::default()).await
 }
 
 /// What a job that has ended says of the one thing it was for.
@@ -152,9 +162,14 @@ async fn failed(
     job: &str,
     code: &'static str,
     origin: &'static str,
+    detail: Detail,
 ) -> Result<Closed, Error> {
     let mut outcome = outcome("failed", 0, Some(code));
-    outcome["extensionFailure"] = json!({ "origin": origin, "endpointCode": null });
+    let mut failure = json!({ "origin": origin, "endpointCode": detail.endpoint });
+    if let Some(shape) = &detail.shape {
+        failure["responseShape"] = shape.clone();
+    }
+    outcome["extensionFailure"] = failure;
     let result = job::result(1, &[outcome]);
     let progress = job::progress((1, 1), None, Some("failed"), "failed");
     let result = Some(&result);
@@ -166,6 +181,7 @@ async fn failed(
         unit: scope.of("ingestionUnitKey").map(str::to_owned),
         code,
         origin,
+        detail,
     })
 }
 
