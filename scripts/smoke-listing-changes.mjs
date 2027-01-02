@@ -265,9 +265,10 @@ async function pictured({ send, ask }, listingId, until) {
     return Boolean(photo);
   });
   try {
-    const { source, variants = [] } = photo.assetSet ?? {};
-    for (const stored of [source, ...variants]) {
-      const address = URL.parse(stored?.publicUrl);
+    const stored = photo.assetSet?.variants ?? [];
+    assert(stored.length > 0, "Expected the photo to have pictures.");
+    for (const { publicUrl } of stored) {
+      const address = URL.parse(publicUrl);
       assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
       const picture = await send("a picture of the photo", `${address.pathname}${address.search}`, {
         from: PICTURES,
