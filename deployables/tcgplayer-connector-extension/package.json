@@ -10,7 +10,7 @@
     "test": "vitest run --config ./vitest.config.ts",
     "test:watch": "vitest --config ./vitest.config.ts",
     "test:chromium": "vite build --mode connector-local --configLoader runner && playwright test --config ./playwright.config.ts",
-    "staging-pass": "node --import tsx ./e2e/staging-pass.ts",
+    "staging-pass": "node --import tsx ./scripts/staging-pass.ts",
     "build:platform": "vite build --mode platform-local --configLoader runner"
   },
   "dependencies": {
