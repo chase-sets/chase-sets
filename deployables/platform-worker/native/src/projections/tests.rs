@@ -3156,6 +3156,9 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::STRIPE_KEY {
         return Some("fixture-key".into());
     }
+    if jobs::CLAIMS.contains(&s) {
+        return Some("2".into());
+    }
     if s == jobs::PREPAID_BALANCE {
         return Some("off".into());
     }
@@ -3686,6 +3689,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <catalog_reviews::BulkReviews as Lane>::SCHEDULE.name,
                 "job:catalog.source-observation-bulk-jobs.lane-1.run"
+            ),
+            (
+                <catalog_reviews::SecondBulkReviews as Lane>::SCHEDULE.name,
+                "job:catalog.source-observation-bulk-jobs.lane-2.run"
             ),
             (
                 <catalog_imports::Imports as Lane>::SCHEDULE.name,
@@ -4541,7 +4548,7 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
         assert!(job_config(&edits).is_none(), "{name}");
     }
     // And it keeps what it shares with them.
-    let off = [jobs::LISTING, jobs::PROMOTING]
+    let off = [jobs::LISTING, jobs::PROMOTING, jobs::PROMOTING_TOO]
         .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)));
     let mut alone: Vec<_> = off.iter().flatten().map(|s| (s.as_str(), None)).collect();
     let is_shared = |name: &str| catalog_imports::settings().any(|known| known == name);
@@ -4551,7 +4558,7 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
             .filter(|name| !is_shared(name))
             .map(|name| (name, None)),
     );
-    assert_eq!(alone.len(), 6 + 5 + 2);
+    assert_eq!(alone.len(), 9 + 5 + 2);
     assert!(job_config(&alone).is_none());
     // It brings promoted records up to date, so it is told what stops a promotion too.
     alone.retain(|(name, _)| !jobs::promotion_stops().any(|stop| stop == *name));
@@ -4596,9 +4603,11 @@ fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
 }
 
 #[test]
-fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_go() {
+fn only_the_lanes_that_promote_come_with_what_stops_them_and_where_their_pictures_go() {
     use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Rollout, Work};
-    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::PROMOTING));
+    let first = jobs::JOBS.iter().position(|j| j.name() == jobs::PROMOTING);
+    let lanes = &jobs::JOBS[first.unwrap()..][..2];
+    assert_eq!([lanes[0].name(), lanes[1].name()], jobs::PROMOTIONS);
     let settings = |edits: &[(&str, Option<&str>)]| job_config(edits)?.catalog_reviews;
     let read = settings(&[]).unwrap();
     assert!(!read.windows && read.pictures.is_some());
@@ -4640,14 +4649,30 @@ fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_g
     assert!(endpoint("https://objects.example.test").is_some());
     assert!(endpoint("http://objects.example.test").is_none());
 
-    // None of it comes without the lane, but for the one that imports, which promotes too.
-    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PROMOTING, s));
+    // The lanes of every runtime keep to these together, so one that is missing is no lane's own guess.
+    let [of_all, of_one] = jobs::CLAIMS;
+    let both = [(of_all, Some("3")), (of_one, Some("2"))];
+    let claims = settings(&both).unwrap().claims.unwrap();
+    assert_eq!((claims.workflow, claims.job), (3, 2));
+    for name in jobs::CLAIMS {
+        for bad in [None, Some(""), Some("1.5"), Some("2147483648")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+
+    // None of it comes without one of them, but for the lane that imports, which promotes too.
+    let off = jobs::PROMOTIONS
+        .map(|lane| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(lane, s)));
     let given = || {
         let alone = [jobs::PROMOTES_IN_PRODUCTION, jobs::PICTURES_ENDPOINT];
-        let pictures = jobs::PICTURES.into_iter();
-        jobs::promotion_stops().chain(alone).chain(pictures)
+        let rest = alone.into_iter().chain(jobs::PICTURES).chain(jobs::CLAIMS);
+        jobs::promotion_stops().chain(rest)
     };
-    let mut without: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    for lane in &off {
+        let one: Vec<_> = lane.iter().map(|name| (name.as_str(), None)).collect();
+        assert!(settings(&one).is_some());
+    }
+    let mut without: Vec<_> = off.iter().flatten().map(|s| (s.as_str(), None)).collect();
     let with_imports = job_config(&without).unwrap();
     assert!(with_imports.catalog_reviews.is_none() && with_imports.catalog_imports.is_some());
     without.extend(without_imports());
@@ -4655,7 +4680,7 @@ fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_g
     without.extend(given().map(|name| (name, None)));
     let others = job_config(&without).unwrap();
     assert!(others.catalog_reviews.is_none());
-    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 2);
+    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 3);
     for name in given() {
         let mut edits = without.clone();
         edits.retain(|(edited, _)| *edited != name);

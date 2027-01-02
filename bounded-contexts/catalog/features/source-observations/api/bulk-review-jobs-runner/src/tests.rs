@@ -14,6 +14,7 @@ const PROGRESS: &str = include_str!("../../source-observation-bulk-review-progre
 const RETRIES: &str = include_str!("../../bulk-review-retry.ts");
 const REVIEWS: &str = include_str!("../../source-observation-promotion-reapply-runtime.ts");
 const CONTRACTS: &str = include_str!("../../source-observation-runtime-contracts.ts");
+const READER_WAIT: &str = include_str!("../../promotion/promotion-reader-wait.ts");
 const SERIALIZED: &str = include_str!("../../source-observation-job-serialization.ts");
 const IDENTITY: &str = include_str!("../../source-observation-stream-identity.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
@@ -916,6 +917,18 @@ fn the_rules_are_the_incumbent_text() {
             "\nasync function claimableJobs(",
             "\n}\n",
             0x6d90_73c4_61df_b763,
+        ),
+        (
+            READER_WAIT,
+            "export function createPromotionReaderWait(",
+            "\n}\n",
+            0x2f9f_b55a_2fe2_1e98,
+        ),
+        (
+            READER_WAIT,
+            "\nfunction describe(",
+            "\n}\n",
+            0x62da_6250_6c11_08f9,
         ),
         (
             SERIALIZED,
