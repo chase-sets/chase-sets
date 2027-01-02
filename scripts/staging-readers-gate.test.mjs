@@ -213,6 +213,26 @@ describe("staging readers gate", () => {
     });
   });
 
+  it("holds a group whose rebuild a blocked stream keeps open, and says that the stream is the cause", async () => {
+    const blocked = { blockedStreamCount: 1, state: "degraded", caughtUp: false };
+    const open = group("revised-projection", "discovery", [sub("catalog", 10, 10)], {
+      ...blocked,
+      revisionStale: true,
+    });
+    const current = group("revised-projection", "discovery", [sub("catalog", 10, 10)], blocked);
+
+    const run = await gate([status(open)]);
+    expect(run.exit).toBe(1);
+    expect(run.err).toContain(
+      "revised-projection (discovery) from catalog: 0 events behind position 10, its rebuild for this " +
+        "release's revision has not finished and cannot while 1 of its streams are blocked",
+    );
+    expect(run.record.behind).toMatchObject([{ needsRebuild: true, blockedStreamCount: 1 }]);
+
+    // The same blocked stream holds nothing once the group's revision is the release's.
+    expect((await gate([status(current)])).exit).toBe(0);
+  });
+
   it("holds a projection that is no longer in the status, although it was level when last seen", async () => {
     const run = await gate([status(search(90, 100), session(7, 7)), status(search(100, 100))]);
 

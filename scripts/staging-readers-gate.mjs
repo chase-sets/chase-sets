@@ -57,6 +57,8 @@ export function readSubscriptions(status) {
         needsRecovery: subscription.recoveryRequired === true || group.recoveryRequired === true,
         // The group still has to be rebuilt for the revision this release brought.
         needsRebuild: group.revisionStale === true,
+        // A rebuild cannot complete while a stream of the group is blocked.
+        blockedStreams: Number.isSafeInteger(group.blockedStreamCount) ? group.blockedStreamCount : 0,
         hasStarted: subscription.initialized !== false,
       };
     });
@@ -136,13 +138,14 @@ function statusReader(env, fetchImpl) {
 }
 
 function describe(one) {
+  const held = one.blockedStreams > 0 ? ` and cannot while ${one.blockedStreams} of its streams are blocked` : "";
   const moved = one.moved > 0n ? `moved ${one.moved} during the wait` : "did not move during the wait";
   const note = one.isMissing
     ? "missing from the last status"
     : one.needsRecovery
       ? "needs recovery"
       : one.needsRebuild
-        ? "its rebuild for this release's revision has not finished"
+        ? `its rebuild for this release's revision has not finished${held}`
         : one.hasStarted
           ? moved
           : "never started";
@@ -221,11 +224,13 @@ export async function runStagingReadersGate(
         const at = current?.at ?? first.at;
         const needsRecovery = current?.needsRecovery ?? first.needsRecovery;
         const needsRebuild = current?.needsRebuild ?? first.needsRebuild;
+        const blockedStreams = current?.blockedStreams ?? first.blockedStreams;
         return {
           ...first,
           at,
           needsRecovery,
           needsRebuild,
+          blockedStreams,
           hasStarted: current?.hasStarted ?? first.hasStarted,
           isMissing: !current,
           moved: at > first.first ? at - first.first : 0n,
@@ -274,6 +279,7 @@ export async function runStagingReadersGate(
     movedDuringWait: one.moved.toString(),
     needsRecovery: one.needsRecovery,
     needsRebuild: one.needsRebuild,
+    blockedStreamCount: one.blockedStreams,
     hasStarted: one.hasStarted,
     missingFromLastStatus: one.isMissing,
   });

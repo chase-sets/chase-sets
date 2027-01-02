@@ -1916,9 +1916,10 @@ jobs:
           # A release's bootstrap can store events that make every projection rebuild what it holds, and
           # production gets the same events a few minutes later. So this stops the release unless every
           # projection has applied what staging held once the release was deployed. It compares positions
-          # with the source heads it reads first: a blocked stream, or an event stored during the wait,
-          # holds nothing up. Setting the names or the budget variable narrows it for one release, and the
-          # step says so in a warning.
+          # with the source heads it reads first, so an event stored during the wait holds nothing up. A
+          # blocked stream holds a release only while it keeps a group's rebuild for the new revision open.
+          # Setting the names or the budget variable narrows it for one release, and the step says so in a
+          # warning.
           # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
           gate="$RUNNER_TEMP/staging-readers-gate"
           mkdir -p "$gate"
