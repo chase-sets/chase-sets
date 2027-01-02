@@ -894,6 +894,23 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
+  it("keeps the photos that staging's worker brings in in staging's own bucket, with the Catalog keys it has already", () => {
+    const named = (values, component) =>
+      (values.components[component].env ?? []).filter(({ name }) => name.startsWith("MARKETPLACE_LISTING_PHOTO_"));
+    const staging = buildPlatformHelmStagingValues();
+    const photos = named(staging, "platform-worker");
+    const worker = staging.components["platform-worker"].env;
+    const bucketOf = (text) => /^ {4}staging {4}= "([^"]+)"$/m.exec(text)?.[1];
+    const assets = readFileSync(path.join(repoRoot, "infrastructure/digitalocean/catalog-assets/locals.tf"), "utf8");
+
+    expect(photos.find(({ name }) => name.endsWith("_S3_BUCKET")).value).toBe(bucketOf(assets));
+    for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
+      expect(worker, name).toContainEqual({ name: secretKey, secret, secretKey });
+    for (const environment of ["production", "preview", undefined])
+      expect(named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker")).toEqual([]);
+    expect(named(staging, "platform-api")).toEqual([]);
+  });
+
   it("renders the scaler value onto the staging worker only and the native category, search, picker and allocation hosts onto staging and production", () => {
     const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
     const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
@@ -912,9 +929,24 @@ describe("render platform Helm values", () => {
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const ownKey = (name) => ({
+      name: `MARKETPLACE_LISTING_PHOTO_S3_${name}`,
+      secret: true,
+      secretKey: `CATALOG_ASSET_S3_${name}`,
+    });
+    const stagingListingPhotoEnv = [
+      { name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", value: "s3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET", value: "chase-sets-staging-catalog-assets" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_REGION", value: "nyc3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT", value: "https://nyc3.digitaloceanspaces.com" },
+      { name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL", value: "https://assets.staging.chasesets.com" },
+      ownKey("ACCESS_KEY_ID"),
+      ownKey("SECRET_ACCESS_KEY"),
+    ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
+      ...stagingListingPhotoEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,

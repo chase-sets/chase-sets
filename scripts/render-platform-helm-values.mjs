@@ -1277,6 +1277,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionPrepaidBalanceEnv,
     productionWalletFundingEnv,
     stagingEbayEnv,
+    stagingWorkerListingPhotoEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -1335,6 +1336,7 @@ export function buildPlatformHelmValues(options = {}) {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
     // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
+    // The worker keeps the photos it brings in from eBay in staging's Catalog bucket, as production's does by itself.
     const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
@@ -1352,6 +1354,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
+              ...stagingWorkerListingPhotoEnv,
               ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
@@ -1362,6 +1365,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
+        ...stagingWorkerListingPhotoEnv,
         ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
