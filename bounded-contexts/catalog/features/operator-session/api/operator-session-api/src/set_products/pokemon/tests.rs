@@ -97,6 +97,8 @@ fn a_card_is_found_by_its_number_and_its_name() {
             "23",
         ),
         ("Flabebe", "083/131", "Flab\u{e9}b\u{e9}", "83"),
+        // A mark that says nothing leaves the name as it is.
+        ("Altaria ()", "BW48", "Altaria", "BW48"),
     ] {
         let told = found(
             &[card(1, name, number)],
@@ -131,7 +133,6 @@ fn a_card_that_is_another_or_says_more_is_left_out() {
             "BW48",
             "card-version-unknown",
         ),
-        ("Altaria ()", "BW48", "card-version-unknown"),
         ("Swablu - BW48", "BW48", "card-name-differs"),
         ("Fearow", "BW49", "card-name-differs"),
         ("Altaria (Delta Species)", "BW48", "card-name-differs"),
