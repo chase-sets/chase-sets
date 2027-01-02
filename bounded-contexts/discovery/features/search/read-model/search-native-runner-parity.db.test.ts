@@ -895,9 +895,10 @@ it.skipIf(!config)(
         }
 
         // Each side goes on from a cursor of the other. The native pass is cut by its time.
+        // The Blueprint's 500th item is many-501, because many-100 has another one now.
         await append(...rules("print", "good"));
         await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
-        expect(await cursors(native)).toMatchObject([{ cursor_id: "many-510", completed: false }]);
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "many-501", completed: false }]);
         await finish(String((await append(...renamed("Name 2"))).globalPosition));
         expect(await optioned("Good")).toBe(503);
         await native.query(`CREATE FUNCTION slow_list() RETURNS trigger LANGUAGE plpgsql AS $$
