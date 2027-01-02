@@ -46,6 +46,7 @@ const PAST: &str = include_str!("../../../../tcgplayer-orders/domain/history.ts"
 const ABSORBED: &str = include_str!("../../../../tcgplayer-orders/domain/absorption.ts");
 const ORDER_CONTRACTS: &str = include_str!("../../../../tcgplayer-orders/domain/contracts.ts");
 const HISTORY_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/history-route.ts");
+const TO_FIX_ROUTES: &str = include_str!("../../../../listings-to-fix/api/route.ts");
 const HISTORY_FILE: &str = include_str!("../../../../tcgplayer-orders/domain/history-file.ts");
 const HISTORY_STORE: &str = include_str!("../../../../tcgplayer-orders/read-model/history.ts");
 const SELLERS: &str = include_str!("../../../../tcgplayer-orders/read-model/seller-binding.ts");
@@ -2376,9 +2377,9 @@ fn the_policies_of_a_run_are_the_typescript_ones() {
 
 const BASE: &str = "/api/channels";
 
-/// What tells how a connection to eBay stands, uses a credential, takes part in signing in, or
-/// writes. README.md says which is which.
-const LEFT: [&str; 10] = [
+/// What tells how a connection to eBay stands, uses a credential, takes part in signing in, writes, or
+/// is not written here yet. README.md says which is which.
+const LEFT: [&str; 11] = [
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
     "/api/channels/ebay/connections/{id}/listing-matches",
@@ -2388,11 +2389,12 @@ const LEFT: [&str; 10] = [
     "/api/channels/ebay/connections/{id}/setup",
     "/api/channels/ebay/consent",
     "/api/channels/ebay/missing-cards",
+    "/api/channels/listings-to-fix",
     "/api/channels/staff/ebay-account-deletion/subject-data-count",
 ];
 
 /// The function that registers the routes of each part of the mount, and the file that has it.
-const PARTS: [(&str, &str, &str); 12] = [
+const PARTS: [(&str, &str, &str); 13] = [
     ("/ebay", "createEbayConnectionRoutes", EBAY_ROUTES),
     ("/connections", "channelConnectionRoutes", ROUTES),
     (
@@ -2414,6 +2416,7 @@ const PARTS: [(&str, &str, &str); 12] = [
         "channelListingCompositionRoutes",
         PUBLICATION_ROUTES,
     ),
+    ("/listings-to-fix", "listingsToFixRoutes", TO_FIX_ROUTES),
     ("/order-history", "historyRoutes", HISTORY_ROUTES),
     ("/sale-earnings", "saleEarningsRoutes", EARNINGS_ROUTES),
     ("/connections", "createManualSyncRoutes", MANUAL_ROUTES),

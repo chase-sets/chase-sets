@@ -861,6 +861,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" | "gone_clerk" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            "stock_unread" => actor(&["channels.view", "inventory.view"]),
             // A seller with a single storage location.
             "channel_solo" => actor(&["channels.view", "channels.manage"]),
             "channel_stock" | "channel_stock_dark" => actor(&["channels.view", "inventory.view"]),
@@ -5010,7 +5011,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
-    if session == "printing_gone" && *method == Method::GET {
+    if matches!(session, "printing_gone" | "stock_unread") && *method == Method::GET {
         return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""));
     }
     let first = choose("", &[("printing:1stedition", "1st Edition")]);
@@ -37705,6 +37706,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
                     .into_response()
             }
         }
+        ("GET", "/api/channels/listings-to-fix") => listings_to_fix_api(query),
         ("GET", "/api/channels/connections/providers") => {
             Json(json!({ "items": [{ "providerKey": "tcgplayer", "environment": "sandbox" }] })).into_response()
         }
@@ -37770,6 +37772,70 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
             }
         }
     })
+}
+
+/// The listings stuck on a channel, as Channels answers them: one with each reason on `conn_active`
+/// (TCGplayer) or `ebay_active`, and one stuck everywhere; a TCGplayer connection that never
+/// started, one signed out and one that waits for nothing; and 608 drafts. The `connection` and
+/// `reason` narrow the rows and not the counts. `cursor=next` is the last page and any other cursor
+/// is refused; `conn_clear` has nothing at all; `conn_down` can't be read.
+fn listings_to_fix_api(query: &str) -> Response {
+    let asked = |name: &str| query.split('&').find_map(|part| part.strip_prefix(name)?.strip_prefix('=')).map(str::to_owned);
+    let (connection, reason, cursor) = (asked("connection"), asked("reason"), asked("cursor"));
+    match connection.as_deref() {
+        Some("conn_clear") => return Json(json!({ "connections": [], "drafts": 0, "counts": [], "items": [] })).into_response(),
+        Some("conn_down") => return refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable"),
+        _ => {}
+    }
+    if reason.as_deref() == Some("gone") || cursor.as_deref().is_some_and(|cursor| cursor != "next") {
+        return refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input");
+    }
+    let (tcgplayer, ebay) = (Some(("conn_active", "tcgplayer")), Some(("ebay_active", "ebay")));
+    let rows = [
+        (ebay, "result-unknown", "Umbreon"),
+        (ebay, "not-removed", "Raichu"),
+        (tcgplayer, "change-failed", "Charizard"),
+        (tcgplayer, "price", "Pikachu"),
+        (tcgplayer, "price-or-quantity", "Blastoise"),
+        (None, "no-market-price", "Mewtwo"),
+        (ebay, "text", "Eevee"),
+        (tcgplayer, "details", "Snorlax"),
+        (tcgplayer, "product-several", "Gengar"),
+        (tcgplayer, "product-unknown", "Abra"),
+        (tcgplayer, "other-change-waiting", "Lugia"),
+        (tcgplayer, "not-on-channel", "Ho-Oh"),
+        (tcgplayer, "listed-twice", "Celebi"),
+        (tcgplayer, "from-a-newer-server", "Mew"),
+    ];
+    let place = |on: Option<(&str, &str)>| (on.map(|(id, _)| id.to_owned()), on.map(|(_, provider)| provider.to_owned()));
+    let items: Vec<Value> = rows
+        .iter()
+        .filter(|(on, why, _)| {
+            connection.as_deref().is_none_or(|id| on.is_some_and(|(known, _)| known == id))
+                && reason.as_deref().is_none_or(|reason| reason == *why)
+        })
+        .map(|(on, why, name)| {
+            let (id, provider) = place(*on);
+            json!({ "connectionId": id, "providerKey": provider, "listingId": format!("lst_{}", name.to_lowercase()), "title": name,
+                    "subtitle": "Base Set", "detail": "Near Mint", "reason": why, "since": "2026-12-22T10:00:00.000Z" })
+        })
+        .collect();
+    let counts: Vec<Value> = rows
+        .iter()
+        .map(|(on, why, _)| {
+            let (id, provider) = place(*on);
+            json!({ "connectionId": id, "providerKey": provider, "reason": why, "count": 1 })
+        })
+        .collect();
+    let stopped = |id: &str, problem: &str, listings: u64| json!({ "connectionId": id, "providerKey": "tcgplayer", "problem": problem, "listings": listings });
+    Json(json!({
+        "connections": [stopped("conn_idle", "sync-not-started", 75), stopped("conn_held_signin", "sign-in", 2), stopped("conn_new", "sync-not-started", 0)],
+        "drafts": 608,
+        "counts": counts,
+        "items": items,
+        "nextCursor": if cursor.is_none() && connection.is_none() && reason.is_none() { json!("next") } else { Value::Null },
+    }))
+    .into_response()
 }
 
 /// A connection's listings that differ on TCGplayer, as Channels answers them: `conn_now` has two
@@ -39235,6 +39301,93 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
         assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
     }
     assert_eq!(sales_writes(&pilot).len(), sent);
+}
+
+const TO_FIX: &str = "/account/channels/listings-to-fix";
+
+#[tokio::test]
+async fn every_stuck_listing_says_what_is_wrong_and_links_to_where_it_is_fixed() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TO_FIX, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // Each row's one action, by its name for a screen reader.
+    for (action, href) in [
+        ("Open listing: Umbreon", "/account/listings/lst_umbreon"),
+        ("See eBay connection: Raichu", "/account/channels/ebay_active"),
+        ("Open listing: Charizard", "/account/listings/lst_charizard"),
+        ("Change the price: Pikachu", "/account/listings/lst_pikachu"),
+        ("Change the listing: Blastoise", "/account/listings/lst_blastoise"),
+        ("Open listing: Mewtwo", "/account/listings/lst_mewtwo"),
+        ("Check sync settings: Eevee", "/account/channels/publication/ebay_active"),
+        ("Match details: Snorlax", "/account/channels/publication/conn_active"),
+        ("Contact support: Gengar", "/account/support"),
+        ("Contact support: Abra", "/account/support"),
+        ("See TCGplayer connection: Lugia", "/account/channels/conn_active"),
+        ("See TCGplayer connection: Ho-Oh", "/account/channels/conn_active"),
+        ("Open listing: Celebi", "/account/listings/lst_celebi"),
+        // A reason from a newer server still has a row and a way on.
+        ("Open listing: Mew", "/account/listings/lst_mew"),
+    ] {
+        let link = html.split("<a ").find(|link| link.contains(&format!(r#"aria-label="{action}""#)));
+        let link = link.unwrap_or_else(|| panic!("no {action}: {html}"));
+        assert!(link.contains(&format!(r#"href="{href}""#)), "{action}: {link}");
+    }
+    let words = text(&html).replace("&#39;", "'");
+    for expected in [
+        "Listings to fix",
+        "Syncing to TCGplayer hasn't started",
+        "Starting sets them to what you have on Chase Sets",
+        "Sign in to TCGplayer 2 listings have changes waiting.",
+        "608 listings with stock were never put on sale. See your drafts",
+        "Last change not confirmed (1)",
+        "May still be for sale on the channel (1)",
+        "eBay (3)",
+        "TCGplayer (10)",
+        "Mewtwo Base Set · Near Mint Every channel",
+        "Needs a look",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains("status=draft") && html.contains(&format!("{TO_FIX}?cursor=next")), "{html}");
+    // Starting is a choice made where its effects are explained, and a channel nothing waits for has no line.
+    assert!(html.contains(r#"href="/account/channels/publication/conn_idle""#) && !html.contains("Start syncing"), "{html}");
+    assert!(!html.contains("conn_new"), "{html}");
+}
+
+#[tokio::test]
+async fn listings_to_fix_narrow_to_a_channel_and_a_reason() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=ebay_active"), Some("channel_reader"))).await;
+    let words = text(&html);
+    assert!(words.contains("Umbreon") && words.contains("Eevee") && !words.contains("Pikachu"), "{words}");
+    // The reasons count what this channel has, and keep the channel when one is picked.
+    assert!(
+        !words.contains("Price missing or not allowed (") && words.contains("Title or description not allowed (1)"),
+        "{words}"
+    );
+    assert!(html.contains("connection=ebay_active&amp;reason=text"), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=ebay_active&reason=price"), Some("channeler"))).await;
+    assert!(text(&html).contains("Nothing to fix here. Show everything"), "{html}");
+
+    // An address this server doesn't understand starts over; a read that failed doesn't say "nothing".
+    for wrong in ["reason=gone", "cursor=old"] {
+        let (status, headers, _) = pilot.send(get(&format!("{TO_FIX}?{wrong}"), Some("channeler"))).await;
+        assert_eq!((status, headers.get("location").unwrap().to_str().unwrap()), (StatusCode::SEE_OTHER, TO_FIX));
+    }
+    let (status, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=conn_down"), Some("channeler"))).await;
+    assert!(status.is_server_error() && !html.contains("Nothing to fix"), "{status}");
+    let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=conn_clear"), Some("channel_reader"))).await;
+    assert!(text(&html).contains("Nothing to fix. When a listing gets stuck"), "{html}");
+    // Nor does it when the count of TCGplayer listings to match is missing.
+    let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=conn_clear"), Some("stock_unread"))).await;
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("We couldn't check whether TCGplayer listings") && !words.contains("Nothing to fix. When"), "{words}");
+
+    // Sales channels and the Seller Desk lead here.
+    for from in ["/account/channels", "/account/desk"] {
+        let (_, _, html) = pilot.send(get(from, Some("channeler"))).await;
+        assert!(html.contains(&format!(r#"href="{TO_FIX}""#)), "{from}: {html}");
+    }
 }
 
 const DIFFERENCES: &str = "/account/channels/conn_now/differences";

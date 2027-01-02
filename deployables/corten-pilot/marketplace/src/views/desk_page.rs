@@ -447,6 +447,9 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
                         }
                         <a href={url::SaleShipments::default()}>{t.surfaces_shipments()}</a>
                         <a href={url::SellerListings::default()}>{t.surfaces_listings()}</a>
+                        if screen.may_view_channels {
+                            <a href={url::ListingsToFix::default()}>{p.listings_to_fix_title()}</a>
+                        }
                         <a href={url::Inventory::default()}>{t.surfaces_inventory()}</a>
                         <a href={url::OfferMatches::default()}>{t.surfaces_offers()}</a>
                         <a href={url::Money::default()}>{m.page_title()}</a>

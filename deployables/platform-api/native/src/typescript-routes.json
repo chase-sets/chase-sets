@@ -124,6 +124,7 @@
   "GET /api/channels/ebay/connections/{}/setup",
   "GET /api/channels/ebay/consent",
   "GET /api/channels/ebay/missing-cards",
+  "GET /api/channels/listings-to-fix",
   "GET /api/channels/order-history",
   "GET /api/channels/publication",
   "GET /api/channels/publication/{}",

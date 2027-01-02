@@ -238,6 +238,7 @@ pub mod url {
     pub use channels::{
         ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelExtensionUnpairing,
         ChannelManualSync, ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
+        ListingsToFix,
     };
     pub use check_details::CheckDetails;
     pub use checkout::{BuyCheckout, BuyConfirmation};
@@ -1508,6 +1509,15 @@ pub mod url {
         #[derive(Clone, Debug, Default)]
         #[route("/account/channels/publication", get = crate::channels::publications)]
         pub struct ChannelPublications;
+
+        /// The listings stuck on a channel, what is wrong with each and where to fix it (see
+        /// `listings_to_fix`), of a channel and a reason and from a page.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/channels/listings-to-fix", get = crate::listings_to_fix::page)]
+        pub struct ListingsToFix {
+            #[route(query)]
+            pub place: crate::listings_to_fix::Place,
+        }
 
         /// A connection's publication: its settings, blocked listings and mappings to review, the
         /// mappings from a cursor, waiting for the configuration version a write was made at; its

@@ -258,6 +258,7 @@
     "manual-sync",
     "reconciliation",
     "sale-earnings",
+    "listings-to-fix",
     "account-closure"
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
@@ -1545,6 +1546,11 @@
       "classification": "slice",
       "purpose": "The sale-earnings slice reads what each imported channel sale, and each of the seller's own Chase Sets orders, earned after refunds, fees, postage and stock cost, and says which part of a sale is still unknown. It writes one thing: what the seller says a stamped letter costs them.",
       "expectedConsumers": ["Channels account routes and the seller earnings page"]
+    },
+    "listings-to-fix": {
+      "classification": "slice",
+      "purpose": "The listings-to-fix slice reads which of a seller's listings are stuck on a sales channel for something the seller can fix, from the facts the other slices keep. It stores nothing.",
+      "expectedConsumers": ["Channels account routes and the seller's Listings to fix page"]
     },
     "ebay-publication": {
       "classification": "slice",

@@ -27,7 +27,7 @@ use crate::{
         AttentionQueue, AttentionRollup, AttentionSource, DeskCalls as _, MoneyCalls as _, NextPayout, PayoutSummary,
         SellerListingList as _, Wallet,
     },
-    app::{PAYOUTS_VIEW, Shared, sign_in},
+    app::{CHANNELS_VIEW, PAYOUTS_VIEW, Shared, sign_in},
     auth::DeskSeller,
     clock::Clock,
     sale_earnings::{self, Recent},
@@ -104,6 +104,7 @@ pub struct DeskScreen {
     pub queue: AttentionQueue,
     pub kpis: Kpis,
     pub may_view_earnings: bool,
+    pub may_view_channels: bool,
 }
 
 /// The queue when the API could not answer it (marketplace's `unavailableQueue`).
@@ -180,7 +181,7 @@ pub(crate) async fn page(
             }
         }),
     };
-    let screen = DeskScreen { queue, kpis, may_view_earnings };
+    let screen = DeskScreen { queue, kpis, may_view_earnings, may_view_channels: viewer.actor.can(CHANNELS_VIEW) };
     let (req, shown) = (&req, &screen);
     let t: DeskMsg = req.t();
     let head = html! { <meta name="description" content={t.meta_description()}> };

@@ -14,6 +14,7 @@ const READS: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits/{accountId}",
     // To be ported.
+    "/api/channels/listings-to-fix",
     "/api/inventory/items/{id}/slab-correction",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
 ];

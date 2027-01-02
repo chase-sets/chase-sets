@@ -127,6 +127,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     <p class={Muted}>{t.connections_description()}</p>
                 </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
+                    <a class={outline()} href={url::ListingsToFix::default()}>{p.listings_to_fix_title()}</a>
                     <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
                 </nav>
             </header>
