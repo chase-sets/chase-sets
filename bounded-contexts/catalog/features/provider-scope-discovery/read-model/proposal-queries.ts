@@ -42,8 +42,8 @@ export type CreationProposal = CanonicalScopeRecordProposalRecord &
     }> | null;
   }>;
 
-// A later scan matched by name writes a mapping but not another proposal. Only one strictly newer
-// coordinate can replace the original; two candidates are not evidence of which one took its place.
+// A later scan matched by name writes a mapping but not another proposal. Only try a unique
+// newer English id after a 404: distinct Japanese sets routinely have identical names.
 export async function listScopeRecordProposalsById(
   db: PgQueryable,
   proposalIds: readonly string[],
@@ -58,7 +58,7 @@ export async function listScopeRecordProposalsById(
         JOIN catalog_provider_scope_observations prior
           ON prior.provider_key = 'tcgdex' AND prior.unit_key = seen.data->>'unitKey'
          AND prior.scope_kind = p.scope_kind AND prior.external_id = seen.data->>'externalId'
-         AND prior.language_code = coalesce(nullif(seen.data->>'languageCode', ''), 'en')
+         AND prior.language_code = 'en' AND coalesce(nullif(seen.data->>'languageCode', ''), 'en') = 'en'
         JOIN catalog_provider_scope_observations newer
           ON newer.provider_key = prior.provider_key AND newer.unit_key = prior.unit_key
          AND newer.scope_kind = prior.scope_kind AND newer.language_code = prior.language_code

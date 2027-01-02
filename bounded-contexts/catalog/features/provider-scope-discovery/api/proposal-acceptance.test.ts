@@ -7,7 +7,11 @@ import type { ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
 import { createProviderScopeMappingRuntime } from "../../provider-scope-mapping/api/runtime";
-import { providerScopeMappingStreamId } from "../../provider-scope-mapping/domain/domain";
+import {
+  decideProviderScopeMapping,
+  initialProviderScopeMappingState,
+  providerScopeMappingStreamId,
+} from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingCandidate } from "../../provider-scope-mapping/domain/mapping";
 import { createReferenceDataRuntime } from "../../reference-data/api/runtime";
 import {
@@ -44,16 +48,19 @@ it("repoints and accepts the same TCGdex observation even after a retry", () => 
     parents: ["swsh"],
   };
   const event = (id: string) =>
-    ({
-      type: "catalog.provider-scope-mapping.proposed",
-      data: {
+    decideProviderScopeMapping(initialProviderScopeMappingState, {
+      type: "ProposeProviderScopeMapping",
+      actor: "system:discovery",
+      candidate: buildProviderScopeMappingCandidate({
+        scopeRecordId: "proposed-scope-gallery",
         providerKey: "tcgdex",
         unitKey: "cards",
         coordinates: { setId: id, language: { languageCode: "en" } },
+        confidence: "candidate",
         evidence: { label: "Gallery", externalId: id },
-        provenance: { sourceId: id },
-      },
-    }) as Parameters<typeof ownMappingObservation>[0][number];
+        provenance: { source: "provider-scope-observation", sourceId: id },
+      }),
+    })[0]!;
   const events = [event("old"), event("new")];
   expect(ownMappingObservation(events, "Gallery").proposed).toBeNull();
   expect(ownMappingObservation(events, "Gallery", choice).proposed).toEqual(events[1]!.data);
@@ -62,7 +69,10 @@ it("repoints and accepts the same TCGdex observation even after a retry", () => 
     evidence: { externalId: "new" },
     provenance: { sourceId: "current" },
   });
-  expect(ownMappingObservation([event("old")], "Gallery", { missing: true }).proposed).toBeNull();
+  expect(ownMappingObservation([event("old")], "Another name", { missing: true })).toEqual({
+    proposed: null,
+    otherNames: ["Gallery"],
+  });
 });
 const YGOPRODECK_UNIT = "ygoprodeck:yugioh:single-card:reference-data";
 const YGOJSON_UNIT = "ygojson:yugioh:set:reference-data";

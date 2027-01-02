@@ -40,7 +40,7 @@ export const catalogProviderScopeDiscoveryEnglishTranslations = {
   "catalog.features.providerScopeDiscovery.api.route.create.provider.unavailable":
     "TCGdex gave no usable answer for this set. Nothing was changed. Try again later.",
   "catalog.features.providerScopeDiscovery.api.route.create.set.not.listed":
-    "TCGdex no longer lists this set under the id we know.",
+    "TCGdex no longer lists this set under the id we know. Nothing was changed. To create it anyway, enter both its code and release date.",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.title": "Scheduled source-option refresh",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.description":
     "Free providers refresh their scope options on a schedule so new sets reach the scope registry without a manual pull. Credit-metered providers stay manual-only by config.",

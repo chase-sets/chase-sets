@@ -139,14 +139,18 @@ export async function createScopesFromProposals(
       if (
         answer &&
         !answer.ok &&
-        !(answer.refusal.code === "scope_record_proposal_set_not_listed" && item.officialSetCode && item.releaseDate)
+        !(
+          answer.refusal.code === "scope_record_proposal_set_not_listed" &&
+          (item.officialSetCode || proposal?.officialSetCode) &&
+          (item.releaseDate || proposal?.releaseDate)
+        )
       ) {
         outcomes.push({ ...identity, outcome: "refused", refusal: answer.refusal });
         continue;
       }
       // Remember the decision with acceptance: a retry can finish the mapping without asking again.
       const setFacts = answer?.ok ? answer : undefined;
-      const tcgdexCreation = answer && !answer.ok ? { missing: true } : setFacts && proposal?.renamedSet;
+      const tcgdexCreation = answer && !answer.ok ? { missing: true } : setFacts?.choice;
       const filled = {
         ...item,
         officialSetCode:

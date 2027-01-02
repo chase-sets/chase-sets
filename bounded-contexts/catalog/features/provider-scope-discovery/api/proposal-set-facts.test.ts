@@ -56,14 +56,31 @@ describe("reading what TCGdex knows about proposed sets", () => {
       () => false,
     );
     expect(read.mock.calls).toEqual([
-      [{ languageCode: "en", setId: "swsh9tg" }],
       [{ languageCode: "en", setId: "swsh9.5tg" }],
+      [{ languageCode: "en", setId: "swsh9.5tg" }],
+      [{ languageCode: "en", setId: "swsh9tg" }],
     ]);
-    expect(facts.get("gallery")).toMatchObject({ ok: true, officialSetCode: "JU" });
+    expect(facts.get("gallery")).toMatchObject({ ok: true, officialSetCode: "JU", choice: renamedSet });
     expect(facts.get("other")).toMatchObject({
       ok: false,
       refusal: { code: "scope_record_proposal_set_not_listed", details: { setId: "swsh9.5tg" } },
     });
+    read.mockReset().mockResolvedValue(FACTS);
+    const valid = await readProposalSetFacts(read, [{ ...old, renamedSet }], () => false);
+    expect(read.mock.calls).toEqual([[{ languageCode: "en", setId: "swsh9.5tg" }]]);
+    expect(valid.facts.get("gallery")).toMatchObject({ ok: true, choice: { setId: "swsh9.5tg" } });
+    read.mockClear().mockResolvedValue({ ...FACTS, seriesId: "tcgp" });
+    const app = await readProposalSetFacts(read, [{ ...old, renamedSet }], () => false);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(app.facts.get("gallery")).toMatchObject({ refusal: { code: "scope_record_proposal_never_printed" } });
+    let late = false;
+    read.mockClear().mockImplementation(async ({ setId }) => {
+      late = true;
+      throw new TcgdexSetNotFound(setId);
+    });
+    const expired = await readProposalSetFacts(read, [{ ...old, renamedSet }], () => late);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(expired.facts.size).toBe(0);
   });
 
   it("asks about the set a proposal is named after, and not when several could be it", async () => {

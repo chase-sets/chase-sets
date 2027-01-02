@@ -10,7 +10,7 @@ export type TcgdexSetFactsReader = (
 ) => Promise<TcgdexSetFacts>;
 
 export type ProposalSetFacts =
-  | Readonly<{ ok: true; officialSetCode: string | null; releaseDate: string | null }>
+  | Readonly<{ ok: true; officialSetCode: string | null; releaseDate: string | null; choice?: JsonObject }>
   | Readonly<{ ok: false; refusal: Pick<CanonicalScopeRecordProposalAcceptRefusal, "code" | "details"> }>;
 
 const CONCURRENT_READS = 5;
@@ -36,7 +36,20 @@ export async function readProposalSetFacts(
   const queue = [...reads];
   const readNext = async (): Promise<void> => {
     for (let read = queue.shift(); read && !isLate(); read = queue.shift()) {
-      facts.set(read.proposal.proposalId, await readOne(readTcgdexSetFacts, read.set));
+      const { proposal, set } = read;
+      let answer = await readOne(readTcgdexSetFacts, set);
+      const newer = proposal.renamedSet;
+      if (set.languageCode === "en" && newer?.languageCode === "en" && newer.previousId === set.setId) {
+        // Scans can stop between two sets. A later scan is not proof that the first id disappeared.
+        if (!answer.ok && answer.refusal.code === "scope_record_proposal_set_not_listed") {
+          if (isLate()) continue;
+          answer = await readOne(readTcgdexSetFacts, { languageCode: set.languageCode, setId: newer.setId });
+          if (answer.ok) answer = { ...answer, choice: newer };
+        } else if (answer.ok) {
+          answer = { ...answer, choice: { ...set, unitKey: newer.unitKey, previousId: set.setId } };
+        }
+      }
+      facts.set(proposal.proposalId, answer);
     }
   };
   await Promise.all(Array.from({ length: CONCURRENT_READS }, readNext));
@@ -83,9 +96,5 @@ function tcgdexSet(proposal: CreationProposal): Readonly<{ languageCode: string;
   const own = sets.length === 1 ? sets : sets.filter((set) => set.label === proposal.name);
   if (own.length !== 1) return null;
   const { languageCode, setId } = own[0]!;
-  const newer = proposal.renamedSet;
-  return {
-    languageCode,
-    setId: newer?.previousId === setId && newer.languageCode === languageCode ? newer.setId : setId,
-  };
+  return { languageCode, setId };
 }

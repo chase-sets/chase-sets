@@ -327,7 +327,21 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
     );
 
   const manual = { officialSetCode: "STAFF", releaseDate: "2022-02-25" };
-  await make(
+  const known = await pokemon(bench, "missing-known", { official_set_code: "KNOWN" });
+  const original = "proposed-scope-missing-known";
+  const mapping = mappingId(original, "tcgdex", unit);
+  await tell(bench, `catalog.provider-scope-mapping-${mapping}`, [
+    [
+      "catalog.provider-scope-mapping.proposed",
+      observed(original, unit, {
+        providerKey: "tcgdex",
+        mappingId: mapping,
+        coordinates: { setId: "missing-known", language: { languageCode: "en" } },
+        evidence: { label: "Other name", externalId: "missing-known" },
+      }),
+    ],
+  ]);
+  const manualItems = await make(
     bench,
     tcgdex,
     "both fields only replace a missing set",
@@ -336,25 +350,37 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
       { proposalId: await pokemon(bench, "missing-both"), ...manual },
       { proposalId: ids[Object.keys(cases).indexOf("of-the-app")], ...manual },
       { proposalId: ids[Object.keys(cases).indexOf("is-busy")], ...manual },
+      { proposalId: known, releaseDate: manual.releaseDate },
+      await pokemon(bench, "missing-known-both", { official_set_code: "BOTH", release_date: manual.releaseDate }),
     ],
-    [code("set_not_listed"), "created", code("never_printed"), unavailable],
-    { asked: 4 },
+    [code("set_not_listed"), "created", code("never_printed"), unavailable, "created", "created"],
+    { asked: 6 },
   );
+  found(bench, "the missing set stays for review", manualItems[4]?.mappingsAccepted, 0);
+  found(bench, "the missing set's other name", manualItems[4]?.otherNames?.join(), "Other name");
 
   const previous = "swsh9.5tg";
   const current = "swsh9tg";
   const label = "Brilliant Stars Trainer Gallery";
-  tcgdex.answer({ [current]: set(current, { name: label }) });
+  const japanese = "拡張パック";
+  const adv = await pokemon(bench, "adv", {
+    name: japanese,
+    language_editions: ["ja"],
+    evidence: { a: seen("ADV1", { label: japanese, languageCode: "ja" }) },
+  });
+  tcgdex.answer({ [current]: set(current, { name: label }), PMCG1: set("PMCG1", { name: japanese }) });
   const gallery = await pokemon(bench, "gallery", { name: label, evidence: { a: seen(previous, { label }) } });
   const from = "proposed-scope-gallery";
   const source = mappingId(from, "tcgdex", unit);
   for (const side of sides) {
     const db = bench.databases.on(side, "catalog");
-    for (const [id, language, day] of [
+    for (const [id, language, day, name = label] of [
       [previous, "en", "2026-08-24"],
       [current, "en", "2026-11-14"],
       ["other", "ja", "2026-11-15"],
       ["ambiguous", "en", "2026-11-15"],
+      ["ADV1", "ja", "2026-08-24", japanese],
+      ["PMCG1", "ja", "2026-11-14", japanese],
     ] as const) {
       await insert(db, "catalog_provider_scope_observations", {
         provider_key: "tcgdex",
@@ -363,7 +389,7 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
         source_query_kind: "expansion",
         language_code: language,
         external_id: id,
-        label,
+        label: name,
         observation_hash: id,
         scan_id: id,
         scanned_at: day,
@@ -373,6 +399,7 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
   await make(bench, tcgdex, "two newer ids do not identify a replacement", [gallery], [code("set_not_listed")], {
     asked: 1,
   });
+  await make(bench, tcgdex, "distinct Japanese sets share a name", [adv], [code("set_not_listed")], { asked: 1 });
   for (const side of sides)
     await bench.databases
       .on(side, "catalog")
@@ -396,15 +423,20 @@ export const answered = withTcgdex(async (bench, tcgdex) => {
         ] as const,
     ),
   );
+  // Fail just the first write after acceptance. A retry must use the stored choice, not ask again.
+  await onBoth(
+    bench,
+    "ALTER TABLE event_store_events ADD CONSTRAINT stop_repoint CHECK (event_type <> 'catalog.provider-scope-mapping.proposed') NOT VALID",
+  );
+  try {
+    await make(bench, tcgdex, "the renamed set stops before repointing", [gallery], [failed], { asked: 2 });
+  } finally {
+    await onBoth(bench, "ALTER TABLE event_store_events DROP CONSTRAINT stop_repoint");
+  }
   for (const retry of [false, true]) {
-    const [item] = await make(
-      bench,
-      tcgdex,
-      `TCGdex renamed a set, retry=${retry}`,
-      [gallery],
-      [retry ? "already-created" : "created"],
-      { asked: retry ? 0 : 1 },
-    );
+    const [item] = await make(bench, tcgdex, `TCGdex renamed a set, retry=${retry}`, [gallery], ["already-created"], {
+      asked: 0,
+    });
     found(bench, "only the current mapping is accepted", item?.mappingsAccepted, 1);
   }
   for (const side of sides) {
