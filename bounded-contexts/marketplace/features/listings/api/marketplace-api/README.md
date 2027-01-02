@@ -395,6 +395,7 @@ answers one only while each route it tells of is native.
 5. Matches need `listings.view` beside `offers.view`. Without it the address of an offer finds only the caller's own.
 6. A page starts and ends where it was asked to, up to 2^53 - 1. A page of unlisted stock has at most 200 items, and
    what does not fit is told as the schema says it.
+7. What a rule of the evidence policy can name is narrowed by `search`, as at the route. No ids are taken.
 
 `marketplace.get-seller-attention-queue` is left to the TypeScript API, because its route is.
 
@@ -710,6 +711,10 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     1 MiB that has none. One of an item that only its page has shown so far is 503 `listing_photos_busy` instead, as
     the item is stored by then. An environment may leave the upload, the replacement and the JPEG to the TypeScript
     API by name. That says nothing of a new listing's form, which goes by the settings for photos alone.
+46. What a rule of the evidence policy can name is told whole, but for the cards and the products. Of each of these the
+    first 50 are told, and `hasMoreCatalogItems` and `hasMoreProducts` say whether there are more. `search` narrows both:
+    each of its words has to be in the card's title, its set or its number. What `catalogItemId` and `productId` name,
+    each as often as it is given, is told besides, and an id there is none of is left out.
 
 ## Proof
 
