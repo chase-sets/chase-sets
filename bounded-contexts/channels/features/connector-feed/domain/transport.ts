@@ -12,11 +12,10 @@ import {
   type DerivedTcgplayerSnapshot,
 } from "../../tcgplayer-csv/domain/derived-snapshot";
 import { connectorMaxOperations, type ConnectorPolicy } from "./policy";
-import { canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 
 export const connectorInboundKinds = ["order", "export", "channel-order-fulfillment-observation/v1"] as const;
 export type ConnectorInboundKind = (typeof connectorInboundKinds)[number];
-export type ConnectorInbound = Readonly<{ externalReference: string; canaryReservationId?: string }> &
+export type ConnectorInbound = Readonly<{ externalReference: string }> &
   (
     | Readonly<{
         inboundKind: "order" | "channel-order-fulfillment-observation/v1";
@@ -44,8 +43,6 @@ export type ConnectorClaim = Readonly<{
   capabilities?: readonly ConnectorClaimCapability[];
   /** The connector can send a letter's buyer the shipped message. Older connectors get the letter without one. */
   letterMessages?: true;
-  /** Sent by installed extensions built before the canary was retired. Accepted, and it asks for nothing. */
-  readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
   maxOperations?: number;
 }>;
@@ -61,19 +58,7 @@ export class ConnectorTransportError extends Error {
 }
 
 export function assertConnectorInbound(value: unknown, policy: ConnectorPolicy): asserts value is ConnectorInbound {
-  assertClosedRecord(
-    value,
-    ["inboundKind", "externalReference", "payload", "canaryReservationId"],
-    "connector inbound",
-  );
-  if (
-    Object.hasOwn(value, "canaryReservationId") &&
-    (value.inboundKind !== "order" ||
-      typeof value.canaryReservationId !== "string" ||
-      !value.canaryReservationId.startsWith(canaryReservationPrefix) ||
-      value.canaryReservationId.length !== 47)
-  )
-    invalid();
+  assertClosedRecord(value, ["inboundKind", "externalReference", "payload"], "connector inbound");
   if (
     typeof value.externalReference !== "string" ||
     !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/.test(value.externalReference)
@@ -110,7 +95,6 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     text(window.reservationId);
     text(window.nonce);
     if (
-      window.reservationId.startsWith(canaryReservationPrefix) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(window.nonce) ||
       (window.phase !== "begin" && window.phase !== "complete") ||
       (Object.hasOwn(window, "cooldownMs") &&
@@ -126,7 +110,6 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     value,
     [
       "capabilities",
-      "readyToShipCanary",
       "maxOperations",
       "history",
       "newOrders",
@@ -158,7 +141,6 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       value.maxOperations > connectorMaxOperations)
   )
     invalid();
-  if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();
   if (Object.hasOwn(value, "letterMessages") && value.letterMessages !== true) invalid();
   if (!Object.hasOwn(value, "capabilities")) return;
   const capabilities = value.capabilities;

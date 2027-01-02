@@ -1,6 +1,5 @@
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import { RetentionError } from "../domain/raw-export-record";
-import { assertHandoffTransition } from "../domain/order-pull-handoff";
 import { assertLiveExportHandoffTransition } from "../domain/live-export-handoff";
 import {
   assertStagedImportLiveMoveReconciliationTransition,
@@ -14,8 +13,6 @@ import {
   parseOperationAttempt,
   parseOperationReservation,
   parseExecutorResult,
-  canRetryAbandoned,
-  refreshedPullMembership,
   unstartedStagedAdmission,
   type OperationAttempt,
   type OperationReservation,
@@ -338,43 +335,6 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                     prior.liveMoveReconciliation,
                     row.liveMoveReconciliation,
                   );
-                }
-                if (prior && "operationKind" in prior && prior.operationKind === "tcgplayer-order-pull") {
-                  if (
-                    !("operationKind" in row) ||
-                    row.operationKind !== "tcgplayer-order-pull" ||
-                    prior.scheduleGeneration !== row.scheduleGeneration
-                  )
-                    throw new OperationProtocolError("stale-fence");
-                  if (
-                    prior.payloadDigest !== row.payloadDigest ||
-                    canonicalJson(prior.payload) !== canonicalJson(row.payload)
-                  ) {
-                    const reservation = result.reservations.find(
-                      (entry) => entry.reservationId === prior.reservationId,
-                    );
-                    if (
-                      row.state !== "prepared" ||
-                      row.handoff ||
-                      row.reservationId === prior.reservationId ||
-                      !canRetryAbandoned(prior, row, reservation) ||
-                      !refreshedPullMembership(prior, row)
-                    )
-                      throw new OperationProtocolError("stale-fence");
-                  }
-                  if (prior.handoff) {
-                    if (!row.handoff) throw new OperationProtocolError("stale-fence");
-                    assertHandoffTransition(prior.handoff, row.handoff);
-                  } else if (
-                    row.handoff &&
-                    (row.handoff.usage.posts !== 0 ||
-                      row.handoff.usage.providerCalls !== 0 ||
-                      row.handoff.progress.postedReferences.length !== 0 ||
-                      row.handoff.bundles.some((bundle) => bundle.posts?.some((post) => post.state !== "planned")) ||
-                      (row.handoff.summary && row.handoff.summary.state !== "planned"))
-                  ) {
-                    throw new OperationProtocolError("stale-fence");
-                  }
                 }
                 if (prior && "operationKind" in prior && prior.operationKind === "tcgplayer-live-export") {
                   if (

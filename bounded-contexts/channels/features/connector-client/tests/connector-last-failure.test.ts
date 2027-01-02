@@ -276,24 +276,16 @@ describe("connector-last-failure", () => {
     expect(await failure()).toEqual({ kind, at });
   });
 
-  it("keeps an unconfirmed change when a later export or order pull completes", async () => {
+  it("keeps an unconfirmed change when a later export completes", async () => {
     const { reportEvent, standingFailure } = await import("../domain/connector-failure");
     const at = "2026-10-07T12:00:00.000Z";
     const after = (kind: ConnectorFailureKind, outcome: string) => {
       const event = reportEvent([{ outcome: { kind: outcome } }] as unknown as Parameters<typeof reportEvent>[0]);
       return standingFailure({ connectionId: "connection_A", kind, at }, event ? [event] : [], "connection_A", at);
     };
-    for (const read of [
-      "live-export-complete",
-      "order-pull-complete",
-      "order-pull-gaps",
-      "order-pull-pending",
-      "continuation-required",
-    ]) {
-      expect(after("change-not-confirmed", read)).toMatchObject({ kind: "change-not-confirmed" });
-      for (const kind of ["work-not-started", "read-failed", "sign-in", "wrong-seller"] as const)
-        expect(after(kind, read)).toBeNull();
-    }
+    expect(after("change-not-confirmed", "live-export-complete")).toMatchObject({ kind: "change-not-confirmed" });
+    for (const kind of ["work-not-started", "read-failed", "sign-in", "wrong-seller"] as const)
+      expect(after(kind, "live-export-complete")).toBeNull();
     expect(after("change-not-confirmed", "applied")).toBeNull();
   });
 
@@ -565,7 +557,7 @@ describe("connector-last-failure", () => {
     const failed = (kind: ConnectorFailureKind) => kind;
     expect(report({ kind: "applied" })).toBe("finished");
     expect(report({ kind: "rejected", code: "validation" })).toBe("finished");
-    expect(report({ kind: "order-pull-complete" }, { kind: "abandoned", reason: "claimant-cancelled" })).toBe(
+    expect(report({ kind: "live-export-complete" }, { kind: "abandoned", reason: "claimant-cancelled" })).toBe(
       "finished-read",
     );
     expect(report({ kind: "live-export-complete" }, { kind: "applied" })).toBe("finished");
@@ -579,7 +571,7 @@ describe("connector-last-failure", () => {
     expect(report({ kind: "not-attempted", reason: "not-ready" })).toBe(failed("work-not-started"));
     expect(report({ kind: "live-export-unknown", reason: "session-lost" })).toBe(failed("sign-in"));
     expect(report({ kind: "live-export-unknown", reason: "admission-ambiguous" })).toBe(failed("result-not-confirmed"));
-    expect(report({ kind: "order-pull-unknown", reason: "budget-exceeded" })).toBe(failed("read-failed"));
+    expect(report({ kind: "live-export-unknown", reason: "budget-exceeded" })).toBe(failed("read-failed"));
     expect(readEvent("sign-in")).toBe(failed("sign-in"));
     expect(readEvent("wrong-seller")).toBe(failed("wrong-seller"));
     for (const kind of ["unavailable", "unreadable", "incomplete"]) expect(readEvent(kind)).toBe("read-failed");

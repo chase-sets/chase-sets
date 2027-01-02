@@ -9,18 +9,15 @@ import * as stagedHold from "../domain/staged-hold";
 import * as stagedHolds from "../api/staged-holds";
 import * as listingsInPlace from "../api/listings-in-place";
 import * as resumeListings from "../api/resume-listings";
+import * as dueSchedule from "../api/due-schedule";
 import * as endedConnections from "../api/ended-connections";
 import * as policy from "../domain/policy";
 import * as rejection from "../domain/rejection";
 import * as contracts from "../domain/contracts";
-import * as orderPullContract from "../domain/order-pull";
 import * as validation from "../domain/validation";
 import * as subjectOutcomeValidation from "../domain/subject-outcome-validation";
-import * as orderPull from "../api/order-pull";
 import * as liveExport from "../api/live-export";
 import * as liveExportContract from "../domain/live-export-codec";
-import * as canaryContract from "../domain/ready-to-ship-canary";
-import * as canary from "../api/ready-to-ship-canary";
 import * as store from "../api/store";
 import * as runSettlement from "../../connector-feed/domain/run-settlement";
 import * as trackingWriteBackCodec from "../domain/tracking-writeback-codec";
@@ -56,20 +53,17 @@ export function mutatedOutboundRuntime(
     "./staged-holds": stagedHolds,
     "./listings-in-place": listingsInPlace,
     "./resume-listings": resumeListings,
+    "./due-schedule": dueSchedule,
     "./ended-connections": endedConnections,
     "../domain/policy": policy,
     "../domain/rejection": rejection,
     "../domain/contracts": contracts,
-    "../domain/order-pull": orderPullContract,
     "../domain/validation": validation,
     "../domain/subject-outcome-validation": subjectOutcomeValidation,
     "../domain/tracking-writeback-codec": trackingWriteBackCodec,
-    "./order-pull": orderPull,
     "./live-export": liveExport,
     "./tracking-writeback": trackingWriteBack,
     "../domain/live-export-codec": liveExportContract,
-    "../domain/ready-to-ship-canary": canaryContract,
-    "./ready-to-ship-canary": canary,
     "./store": store,
     "../../connector-feed/domain/run-settlement": runSettlement,
   };

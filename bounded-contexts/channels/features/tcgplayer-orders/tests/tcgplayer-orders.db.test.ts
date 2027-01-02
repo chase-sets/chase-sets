@@ -65,7 +65,6 @@ import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retenti
 import { createConnectorTransportRoutes } from "../../connector-feed/api/transport-routes";
 import { createSellerConnectorRoutes } from "../../connector-feed/api/routes";
 import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
-import { canarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
@@ -1604,105 +1603,30 @@ describeDb("TCGplayer connector sale interpretation", () => {
     ]);
     expect(await read(90, "account-2")).toMatchObject({ orderCount: 0, items: [] });
   });
-  it("retired canary: an installed extension that still offers it gets no canary, and one stored earlier still ends", async () => {
+  it("retired canary: nothing can set it up, and a claim that offers it is refused", async () => {
     const { services, pair } = await pairedConnector();
-    const { pairingId, token } = await pair();
-    const transport = (action: string, value: unknown) =>
-      createConnectorTransportRoutes(services.connectorFeed, pools.channels).request(
-        `/connections/connection-1/${action}`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-            ...(action === "claim" ? { "X-Channel-Dispatch-Protocol": "1" } : {}),
-          },
-          body: JSON.stringify(value),
-        },
-      );
+    const { token } = await pair();
     const armed = await createSellerConnectorRoutes(services.connectorFeed).request(
       "/connection-1/connector-pairing/ready-to-ship-canary",
       { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
     );
     expect(armed.status).toBe(404);
-
-    // Rows an earlier release could have left: one posted, one waiting to be claimed, one claimed by this pairing.
-    const page = (last: number) => `00000000-0000-4000-8000-00000000005${last}`;
-    const sale = (last: number) => ({ ...order, orderNumber: `canary-${last}`, pullId: canarySalePullId(page(last)) });
-    const store = async (last: number, state: "posted" | "armed" | "claimed", expiresInMs: number) => {
-      const { externalReference } = await composeTcgplayerOrderInbound(sale(last));
-      const claimed = state === "claimed";
-      await pools.channels.query(
-        `INSERT INTO channel_ready_to_ship_canaries
-         (page_claim,seal_digest,connection_id,pairing_id,grant_id,state,expires_at,handoff,reservation_id,
-          operation_id,attempt_id,pull_id,payload_digest,members,admitted)
-         VALUES ($1,$2,'connection-1',$3,'grant',$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$12)`,
-        [
-          page(last),
-          String(last).repeat(64),
-          pairingId,
-          state,
-          new Date(Date.now() + expiresInMs).toISOString(),
-          state === "armed" ? "{}" : null,
-          claimed ? canaryReservationId : null,
-          claimed ? "cop_canary" : null,
-          claimed ? "coa_canary" : null,
-          claimed ? canaryPullId : null,
-          claimed ? "f".repeat(64) : null,
-          [externalReference],
-        ],
-      );
-    };
-    const canaryReservationId = `cor_canary_${crypto.randomUUID()}`;
-    const canaryPullId = `copl_${"a".repeat(40)}`;
-    const states = async () =>
-      (await pools.channels.query("SELECT state FROM channel_ready_to_ship_canaries ORDER BY page_claim")).rows.map(
-        ({ state }) => state,
-      );
-
-    await store(1, "posted", -1);
-    await store(2, "armed", 60_000);
-    const claim = await transport("claim", { readyToShipCanary: true });
-    expect(claim.status).toBe(200);
-    expect(await claim.json()).toMatchObject({ reservation: null });
-    expect(await states()).toEqual(["posted", "armed"]);
-
-    // A sale of it is refused with and without its reservation, so nothing new can be sold through it.
-    const late = await composeTcgplayerOrderInbound(sale(2));
-    expect((await transport("ingest", late)).status).toBe(403);
-    expect((await transport("ingest", { ...late, canaryReservationId })).status).toBe(403);
-
-    // One whose sale was admitted before is still recorded.
-    await admit(sale(1));
-    await services.tcgplayerOrders.interpretConnection("connection-1");
-    expect(await observations()).toEqual([{ state: "completed" }]);
-    expect(await sales()).toHaveLength(1);
-
-    await pools.channels.query(
-      "UPDATE channel_ready_to_ship_canaries SET expires_at=now()-interval '1 second' WHERE state='armed'",
-    );
-    await services.outboundSync.recoverExpiredClaimedOperations();
-    expect(await states()).toEqual(["posted", "expired"]);
-
-    // And one already claimed can still be reported.
-    await store(3, "claimed", 60_000);
-    const report = {
-      reservationId: canaryReservationId,
-      outcomes: [
+    const claim = (value: unknown) =>
+      createConnectorTransportRoutes(services.connectorFeed, pools.channels).request(
+        "/connections/connection-1/claim",
         {
-          operationId: "cop_canary",
-          attemptId: "coa_canary",
-          claimGeneration: 1,
-          operationKind: "tcgplayer-order-pull",
-          pullId: canaryPullId,
-          payloadDigest: "f".repeat(64),
-          outcome: { kind: "canary-posted" },
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            "X-Channel-Dispatch-Protocol": "1",
+          },
+          body: JSON.stringify(value),
         },
-      ],
-    };
-    const reported = await transport("report", report);
-    expect(reported.status, await reported.clone().text()).toBe(200);
-    expect(await states()).toEqual(["posted", "expired", "posted"]);
+      );
+    expect((await claim({ readyToShipCanary: true })).status).toBe(400);
+    expect((await claim({ capabilities: ["tcgplayer-order-pull"] })).status).toBe(400);
+    expect((await claim({})).status).toBe(200);
   });
   it("tcgplayer-order-scheduling: interprets due connections sequentially and rotates inert work", async () => {
     await seedScheduledConnection("connection-2");

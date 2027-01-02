@@ -2,17 +2,16 @@ import { expect, it } from "vitest";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { describeDb, target, transportDatabase } from "../../connector-feed/tests/transport-test-support";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
+import { createDueScanCursor } from "../api/due-schedule";
 import { scheduleDueLiveExports } from "../api/live-export";
-import { createOrderPullScanCursor, scheduleDueOrderPulls } from "../api/order-pull";
 import type { OutboundSyncRuntimeDependencies } from "../domain/contracts";
-import { syntheticAuthority } from "./order-pull-fixtures";
 
 type Outcome = Readonly<{ status: "fulfilled"; value: unknown } | { status: "rejected"; code: unknown }>;
 
 // The connector authority locks the connection stream, then the pairing row. A scheduler that locked the pairing row
-// before the hold read locked the stream could deadlock with it. Each test parks a scheduler at its hold read on one
+// before the hold read locked the stream could deadlock with it. The test parks the scheduler at its hold read on one
 // client, runs a connector authority transaction on another, then lets the scheduler continue.
-describeDb("outbound schedulers lock the connection stream before the pairing row", { timeout: 30_000 }, () => {
+describeDb("the outbound scheduler locks the connection stream before the pairing row", { timeout: 30_000 }, () => {
   const h = transportDatabase("schedule_authority_lock_order_12536");
 
   function gatedHold() {
@@ -85,37 +84,12 @@ describeDb("outbound schedulers lock the connection stream before the pairing ro
   }
 
   it("schedules a live export while a connector authority transaction runs", async () => {
-    const scan = createOrderPullScanCursor();
+    const scan = createDueScanCursor();
     const result = await interleave((hold) =>
       scheduleDueLiveExports(
         {
           db: h.db,
           liveExport: { resolveConnectorPolicy: async () => connectorPolicyDefaults },
-          readAdditionalOutboundHold: hold.read,
-        },
-        { registry: channelProviderRegistry },
-        () => new Date().toISOString(),
-        scan,
-      ),
-    );
-
-    expect(result).toEqual({
-      authorityWhileParked: "settled",
-      scheduler: { status: "fulfilled", value: 1 },
-      authority: { status: "fulfilled", value: "authorized" },
-    });
-  });
-
-  it("schedules an order pull while a connector authority transaction runs", async () => {
-    const scan = createOrderPullScanCursor();
-    const result = await interleave((hold) =>
-      scheduleDueOrderPulls(
-        {
-          db: h.db,
-          orderPull: {
-            resolveAuthority: async () => syntheticAuthority,
-            resolveConnectorPolicy: async () => connectorPolicyDefaults,
-          },
           readAdditionalOutboundHold: hold.read,
         },
         { registry: channelProviderRegistry },

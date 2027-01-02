@@ -40,18 +40,10 @@ the per-connection budget of 160,000 active and indexed operation identities.
 The indexed total is kept in a row beside the receipts and written in the same
 transaction, because counting the index is slow near the limit. A missing or
 impossible total is counted again.
-One 100-listing batch and one pull per minute plus four daily exports would use
-145,444 identities in 24 hours. A reduced claim limit keeps work within available
+One 100-listing batch and one shipment update per minute plus four daily exports
+would use 145,444 identities in 24 hours. A reduced claim limit keeps work within available
 room; at zero capacity the connector sends only a heartbeat. The server always
 retains its own lower policy limit.
-The optional order-pull handoff retains allocated work and closed admission
-bundles inside that journal. Sale admissions retain exact non-PII bytes;
-fulfillment admissions retain only identity, status, variant and digest for a
-fenced member reread. Captured 202 responses permit report-only recovery, not
-an acceptance claim. Producer-owned accepted references and v2 progress keep
-unread continuation, posted-but-unaccepted pending work and terminal outcomes
-distinct. The existing executor registry exposes this custody boundary without
-activating a provider executor or advancing a local successor.
 Before dispatch, the paired connector asks the claim route for a nonce-bound
 window on its in-flight reservation. Polls without the dispatch protocol header
 are heartbeat-only. Window controls cannot reserve work; a blocked attempt
@@ -182,7 +174,7 @@ no page content, credential or order. The toolbar title says it in words, and so
 does the platform build's popup. The next success of that sort ends it: any
 accepted request ends "Chase Sets couldn't be reached", while a failed
 TCGplayer read stays until TCGplayer answers one, and an unconfirmed change
-until a later change finishes; a finished export or order pull does not end it.
+until a later change finishes; a finished export does not end it.
 A read that proves the right seller is signed in ends the sign-in and wrong
 seller failures, even when that read or its work then fails. Opening the
 connection page with the toolbar button also ends an unconfirmed change, since
@@ -226,10 +218,6 @@ rows alone, so the size of the seller's store does not limit it. A listing the
 seller's extension published is compared with what Chase Sets last sent as well
 as with what it wants now, so a change still waiting to be sent is not reported
 as the seller's edit.
-
-The [Order Pull Scalability Worksheet](./docs/order-pull-scalability.md) records
-the governed allocation envelope and conditional intake/follow-up estimates.
-It is not provider qualification or evidence that the executor has shipped.
 
 ## Test Support
 
@@ -352,32 +340,13 @@ pairing state.
 
 A claim body of `{}` is a heartbeat only. The connector advertises the exact
 operation kinds its registered executors support. A Live export reserves alone
-first. An order pull reserves alone if no eligible listing is older; a continuation
-also yields to an equally old listing. Otherwise the oldest eligible listing
+first. Otherwise the oldest eligible listing
 selects one advertised kind (`publish`, `update` or `delist`) for the entire
 reservation. Manual and explicit server-side listing composition retain their
 existing batch rules. Only a newer generation of an acknowledged pre-dispatch
 abandonment can be retried after an executor upgrade.
-Background schedules new idle work on its
-persisted cadence boundary; the existing report transaction commits bounded
-discovery/checkpoint progress and exactly one due-now successor when traversal,
-unread references or a due follow-up tail remain. Claim does not schedule work.
-The successor bypasses only the idle cadence: fresh authority, budget, lease,
-holds and `providerNotBefore` still apply. Connector-side immediate re-claim and
-provider execution belong to the consuming executor, not this server contract.
-
-The closed `ready-to-ship-intake/v2` contract budgets allocated list/intake/follow-up
-reads, not population. Frozen qualified cursor/frontier traversal reconciles an
-independent total when supplied and rejects duplicate references/cursors. Discovery
-chunks retain references and post progress, never an accepted-status authority.
-Membership comes only from the fulfillment fact owner's bounded reader, refreshed
-at claim and settlement. Both its reference and complete-input UTF-8 caps apply.
-Posted-unaccepted-only work stays pending at idle cadence; it never mints a
-no-progress immediate successor. `order-pull-gaps` distinguishes qualified gaps
-from successful all-order intake. Attempt, generation, checkpoint, selector/policy
-and digest fences protect every transition; report replay recovers the same
-successor. Listing lanes and Link state remain separate. The production authority
-resolver remains null, so this contract activates no provider execution.
+The background worker schedules Live exports on their persisted cadence boundary;
+a claim never schedules work.
 
 Inbound `order` envelopes contain versioned opaque records; `export` envelopes
 contain a recursively validated derived live snapshot, never raw CSV. The tuple
@@ -638,8 +607,8 @@ The closure then deletes, for every TCGplayer connection the account ever had:
   rows and `channel_export_schema_pins`);
 - imported order history (`channel_order_history` and its revisions, files, members
   and scans);
-- the extension's queue: order pulls, Live exports, their schedules, SKU read
-  claims, dispatch windows and shipping checks.
+- the extension's queue: Live exports, their schedules, the emptied tables of the
+  retired order pulls, SKU read claims, dispatch windows and shipping checks.
 
 It deletes in batches of 5,000 rows, and stops after 200 batches and asks to be
 delivered again, so later closures wait behind a very large shop. A seller's own
@@ -756,9 +725,8 @@ These TCGplayer records stay:
     Independent account-scoped Inventory recording and effects on other
     connections remain admitted; claimed local snapshot processing is unchanged.
     A TCGplayer health or Inventory cutover hold still admits the Live export,
-    because newer Live evidence is what releases it, and a health hold also
-    admits the order pull. Listing and tracking writes stay held. An operator
-    stop or seller pause holds these reads too.
+    because newer Live evidence is what releases it. Listing and tracking writes stay held. An operator
+    stop or seller pause holds this read too.
 
 ## Connection Health
 

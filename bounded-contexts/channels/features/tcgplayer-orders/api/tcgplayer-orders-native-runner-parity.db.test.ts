@@ -38,7 +38,6 @@ import {
 } from "../../../support/runtime-support/worker-jobs";
 import { sellerInventoryTenantId } from "../../reconciliation/api/sale-recorder";
 import { admitConnectorInbound } from "../../connector-feed/read-model/inbound";
-import { canarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import {
   composeTcgplayerOrderInbound,
@@ -1260,33 +1259,17 @@ it.skipIf(!config)(
         await admit("i", pulled("i-later"), pulled("i-complete", 2), pulled("i-missing", 2));
         await again("i-more");
         note("i-more-pulls", await pulls("i"));
-        // The seller's sealed page of a canary names each order it may send, and nothing else is
-        // taken for one of its orders. A connector cannot claim the class of the order history.
-        const claimed = "3f1c2f0e-4b7d-4c58-9d2a-6f5b1f0c7a11";
-        const sealed = order("i-sealed", [line("101")], { pullId: canarySalePullId(claimed) });
-        await inChannels(
-          `INSERT INTO channel_ready_to_ship_canaries (page_claim,seal_digest,connection_id,pairing_id,grant_id,state,expires_at,members,admitted)
-            VALUES ($1,$2,'i','pairing-1','grant-1','posted',$3,ARRAY['i-sealed'],$4::text[])`,
-          [claimed, "2".repeat(64), ago(1), [(await composeTcgplayerOrderInbound(sealed)).externalReference]],
-        );
-        await admit(
-          "i",
-          sealed,
-          order("i-unsealed", [line("101")], { pullId: canarySalePullId(claimed) }),
-          order("i-unknown", [line("101")], { pullId: canarySalePullId("3f1c2f0e-4b7d-4c58-9d2a-6f5b1f0c7a12") }),
-          summary(canarySalePullId(claimed), 1),
-          order("i-history", [line("101")], { pullId: historyAbsorptionPullId }),
-        );
-        await again("i-canary");
+        // A connector cannot claim the class of the order history.
+        await admit("i", order("i-history", [line("101")], { pullId: historyAbsorptionPullId }));
+        await again("i-history");
         const newest = await all(
           native.channels,
-          "SELECT COALESCE(order_reference,'unread') AS read,state,gap_reason AS why FROM channel_order_observations WHERE connection_id='i' ORDER BY sequence DESC LIMIT 5",
+          "SELECT COALESCE(order_reference,'unread') AS read,state,gap_reason AS why FROM channel_order_observations WHERE connection_id='i' ORDER BY sequence DESC LIMIT 1",
         );
         note(
-          "i-canary-reads",
+          "i-history-reads",
           newest.map(({ read, state, why }) => [read, state, why].filter(Boolean).join(" ")).join("; "),
         );
-        note("i-canary-pulls", await pulls("i"));
         await retired("i");
         console.info("i: pulls");
 
@@ -2112,9 +2095,8 @@ const RECEIPTS: readonly string[] = [
   "i-pulls=i-alone unknown summary-missing 1/1/1/0; i-complete complete 1/1/1/0; i-conflict unknown summary-conflict 1/1/1/0; i-drift unknown pagination-drift 2/2/2/0; i-empty complete 0/0/0/0; i-failed unknown request-failed 1/1/1/0; i-later unknown detail-missing 0/0/0/0; i-missing unknown detail-missing 1/1/1/0; i-no-page unknown missing-page 1/1/1/0; i-repeated unknown order-repeated 1/2/2/0; i-short-page unknown missing-page 1/1/1/0; i-waits unknown interpretation-pending 1/1/0/1",
   "i-more=ran 1 1 4 | processed 4 | item-i -1, i-later-1 sold 1 of 1 101, item-i -1, i-complete-2 sold 1 of 1 101, item-i -1, i-missing-2 sold 1 of 1 101, item-i -1, i-waits-1 sold 1 of 1 109",
   "i-more-pulls=i-alone unknown summary-missing 1/1/1/0; i-complete complete 1/1/1/0; i-conflict unknown summary-conflict 1/1/1/0; i-drift unknown pagination-drift 2/2/2/0; i-empty complete 0/0/0/0; i-failed unknown request-failed 1/1/1/0; i-later complete 1/1/1/0; i-missing complete 2/2/2/0; i-no-page unknown missing-page 1/1/1/0; i-repeated unknown order-repeated 1/2/2/0; i-short-page unknown missing-page 1/1/1/0; i-waits complete 1/1/1/0",
-  "i-canary=ran 1 1 1 | processed 1 | item-i -1, i-sealed sold 1 of 1 101",
-  "i-canary-reads=unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; i-sealed completed",
-  "i-canary-pulls=i-alone unknown summary-missing 1/1/1/0; i-complete complete 1/1/1/0; i-conflict unknown summary-conflict 1/1/1/0; i-drift unknown pagination-drift 2/2/2/0; i-empty complete 0/0/0/0; i-failed unknown request-failed 1/1/1/0; i-later complete 1/1/1/0; i-missing complete 2/2/2/0; i-no-page unknown missing-page 1/1/1/0; i-repeated unknown order-repeated 1/2/2/0; i-short-page unknown missing-page 1/1/1/0; i-waits complete 1/1/1/0",
+  "i-history=ran 1 1 0 | processed 0 | ",
+  "i-history-reads=unread invalid invalid-record",
   "j-first=ran 1 1 2 | processed 2 | item-j -1, j-sent sold 1 of 1 101",
   "j-reads=j-sent completed: 101 sale; j-waits gap: 109 gap tcgplayer-order-unmapped link-not-found; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread invalid invalid-record; unread expired content-expired",
   "j-expired=ran 1 1 1 | processed 1 | item-j -1, j-waits sold 1 of 1 109",

@@ -153,7 +153,7 @@ describe("connector journal at volume", () => {
     expect(f.platform.claimBodies).toEqual([{ capabilities: ["tcgplayer-live-export"], maxOperations: 2 }]);
   });
 
-  it("indexes a day of minute batches, pulls and six-hour exports; backpressure ends at the first expiry", async () => {
+  it("indexes a day of minute batches, shipment updates and six-hour exports; backpressure ends at the first expiry", async () => {
     const f = await coordinatorFixture();
     const { connectionId } = f.input;
     const db = await openConnectorDatabase(f.indexedDB);
@@ -173,13 +173,13 @@ describe("connector journal at volume", () => {
             operationKeys: Array.from({ length: count }, (_, n) => [connectionId, `${reservationId}-${n}`]),
           });
         if (fill) {
-          // 14,400 listings + 1,440 pulls + 4 exports leave 14,556 of the 30,400 slots.
+          // 14,400 listings + 1,440 shipment updates + 4 exports leave 14,556 of the 30,400 slots.
           for (let n = 0; n < 145; n++) add(`burst-${n}`, 100, 1439);
           add("last-burst", 56, 1439);
         } else {
           for (let minute = 0; minute < 1440; minute++) {
             add(`listing-${minute}`, 10, minute);
-            add(`pull-${minute}`, 1, minute);
+            add(`shipment-${minute}`, 1, minute);
             if (minute % 360 === 0) add(`export-${minute}`, 1, minute);
           }
         }

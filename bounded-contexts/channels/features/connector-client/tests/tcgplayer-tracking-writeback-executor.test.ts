@@ -89,7 +89,7 @@ async function run(
     clock: { now: () => Date.now() },
     messageAccess: options.messageAccess,
   });
-  const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, undefined, {
+  const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, {
     detail: async () => {
       details++;
       return details === 1 ? responses.before : (responses.after ?? responses.before);

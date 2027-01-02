@@ -9,7 +9,6 @@ import {
 } from "../../connector-feed/tests/transport-test-support";
 import { channelProviderRegistry, createChannelProviderRegistry } from "../../publication-port/api/registry";
 import type { ClaimedOperationReservation, ClaimedOutboundOperation } from "../domain/contracts";
-import { syntheticAuthority } from "./order-pull-fixtures";
 import { canonicalManualClaimLeasePolicySnapshotDigest } from "../../tcgplayer-csv/domain/validation";
 
 function manualLeaseSnapshot(leaseMs: number) {
@@ -29,9 +28,7 @@ function manualLeaseSnapshot(leaseMs: number) {
 // while it reads the outbound hold or settles a report; each runs on a one-connection client pool, where a second
 // checkout from the same pool can only wait for the acquisition timeout.
 describeDb("channels outbound paths on a single-connection pool", { timeout: 30_000 }, () => {
-  const h = transportDatabase("single_connection_12536", {
-    resolveTcgplayerOrderPullAuthority: async () => syntheticAuthority,
-  });
+  const h = transportDatabase("single_connection_12536");
   async function claim(
     service: ConnectorTransportRouteServices = h.services.connectorFeed,
     db = h.db,
@@ -130,14 +127,6 @@ describeDb("channels outbound paths on a single-connection pool", { timeout: 30_
 
     await expect(
       single.services.outboundSync.scheduleDueLiveExports({ registry: channelProviderRegistry }),
-    ).resolves.toBe(1);
-  });
-
-  it("schedules an order pull with the outbound hold read on the schedule transaction", async () => {
-    const single = h.singleConnectionServices();
-
-    await expect(
-      single.services.outboundSync.scheduleDueOrderPulls({ registry: channelProviderRegistry }),
     ).resolves.toBe(1);
   });
 

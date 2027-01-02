@@ -57,7 +57,6 @@ export const target = { accountId: seller.accountId, connectionId: "connection_t
 export function transportDatabase(
   suffix: string,
   hostPorts: Readonly<{
-    resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
   }> = {},
 ) {

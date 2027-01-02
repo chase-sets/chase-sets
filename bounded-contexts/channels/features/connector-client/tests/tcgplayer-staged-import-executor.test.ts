@@ -1157,7 +1157,7 @@ describe("bracketed staged import through the real coordinator", () => {
 
   it("refuses a write sent before the run is bound, before it reaches the provider", async () => {
     const f = await executorFixture(origin, provider);
-    replaceDispatch(f, async (unit, _signal, _pull, staged) => {
+    replaceDispatch(f, async (unit, _signal, staged) => {
       await staged!.send(
         stagedImportRequestId("priorRead"),
         new Request(new URL(readPath, origin), { redirect: "error" }),
@@ -1179,7 +1179,7 @@ describe("bracketed staged import through the real coordinator", () => {
 
   it("keeps a run-less hold unknown when a mutation was already sent", async () => {
     const f = await executorFixture(origin, provider);
-    replaceDispatchWithDigest(f, async (digest, unit, _signal, _pull, staged) => {
+    replaceDispatchWithDigest(f, async (digest, unit, _signal, staged) => {
       await staged!.send(
         stagedImportRequestId("priorRead"),
         new Request(new URL(readPath, origin), { redirect: "error" }),
@@ -1224,7 +1224,7 @@ describe("bracketed staged import through the real coordinator", () => {
     ["a read with a query labelled as the prior read", "GET", `${readPath}?mode=apply`, undefined],
   ])("refuses %s before it is sent, so no hold can follow", async (_label, method, target, body) => {
     const f = await executorFixture(origin, provider);
-    replaceDispatch(f, async (unit, _signal, _pull, staged) => {
+    replaceDispatch(f, async (unit, _signal, staged) => {
       await staged!.send(
         stagedImportRequestId("priorRead"),
         new Request(new URL(target, origin), { method, body, redirect: "error" }),
@@ -1281,7 +1281,7 @@ describe("bracketed staged import through the real coordinator", () => {
     ["the qualified path with an empty fragment", () => new Request(`${origin}${readPath}#`, { redirect: "error" })],
   ])("refuses a prior read with %s before it is sent", async (_label, build) => {
     const f = await executorFixture(origin, provider);
-    replaceDispatch(f, async (unit, _signal, _pull, staged) => {
+    replaceDispatch(f, async (unit, _signal, staged) => {
       await staged!.send(stagedImportRequestId("priorRead"), build());
       return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
     });
@@ -1787,7 +1787,7 @@ describe("reconciling an unknown bracket with one read-only Staged read", () => 
       );
     const probe: typeof f.executor = {
       ...f.executor,
-      async reconcileAmbiguous(_unit, _pull, _liveExport, staged) {
+      async reconcileAmbiguous(_unit, _liveExport, staged) {
         if (!staged) return null;
         const bare = () => new Request(`${origin}${readPath}`, { redirect: "error" });
         for (const req of [

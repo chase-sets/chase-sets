@@ -15,7 +15,6 @@ import {
   enqueueTrackingWriteBack,
   reserveTrackingWriteBack,
 } from "../../outbound-sync/api/tracking-writeback";
-import { syntheticAuthority } from "../../outbound-sync/tests/order-pull-fixtures";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { persistTcgplayerExportSnapshot } from "../../tcgplayer-csv/api/runtime";
 import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
@@ -28,11 +27,10 @@ type Shop = typeof target;
 const second: Shop = { accountId: target.accountId, connectionId: "connection_second" };
 const other: Shop = { accountId: "acc_other", connectionId: "connection_other" };
 const closedAt = new Date("2026-10-07T12:00:00.000Z");
-const liveExports = { capabilities: ["tcgplayer-live-export", "tcgplayer-order-pull"] };
+const liveExports = { capabilities: ["tcgplayer-live-export"] };
 
 describeDb("TCGplayer data of a closed Chase Sets account", () => {
   const h = transportDatabase("tcgplayer_account_closure", {
-    resolveTcgplayerOrderPullAuthority: async () => syntheticAuthority,
     readChannelHealthHold: async () => false,
   });
   // The worker closes accounts, with its own pool and without the connector service the API has.

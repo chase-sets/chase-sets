@@ -174,7 +174,7 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     await h.enqueue("third", 1, "delist");
     const before = await h.effects();
     expect(await claim([])).toBeNull();
-    expect(await claim(["tcgplayer-order-pull"])).toBeNull();
+    expect(await claim(["tcgplayer-live-export"])).toBeNull();
     expect((await h.effects()).e1).toEqual(before.e1);
     expect((await claim(["update"]))?.operations.map((op) => op.operationKind)).toEqual(["update"]);
     const remaining = [await claim(), await claim()];

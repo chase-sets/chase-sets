@@ -79,7 +79,7 @@ async function at(row: Row) {
   if (row === "prepared") withExecutor(f, { prepare: async () => ({ ready: true }) });
   if (row === "outcome-unknown")
     withExecutor(f, {
-      dispatchOnce: async (_unit, _signal, _pull, stagedImport) => {
+      dispatchOnce: async (_unit, _signal, stagedImport) => {
         await stagedImport!.send("synthetic-hop-0", hop());
         await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
         await stagedImport!.send("synthetic-hop-1", hop());
@@ -88,7 +88,7 @@ async function at(row: Row) {
     });
   if (row === "dispatched")
     withExecutor(f, {
-      dispatchOnce: async (unit, _signal, _pull, stagedImport) => {
+      dispatchOnce: async (unit, _signal, stagedImport) => {
         await stagedImport!.send("synthetic-hop-0", hop());
         return validationRejectedResult(unit, f.settlement);
       },

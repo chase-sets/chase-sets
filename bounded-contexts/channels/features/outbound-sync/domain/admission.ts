@@ -26,17 +26,12 @@ export function resolveConnectionExecutionAdmission(
 }
 
 /**
- * The reads a held connection may still make. A failing or cutover connection recovers only on newer Live
- * evidence, so holding the Live export would hold the connection forever; its orders keep arriving while
- * its health is failing. Every write stays held, and an operator stop holds the reads too.
+ * Whether a held connection may still read its Live export. A failing or cutover connection recovers only on
+ * newer Live evidence, so holding that read would hold the connection forever. Every write stays held, and an
+ * operator stop holds the read too.
  */
-export function readsAdmittedUnderHold(
-  hold: AdditionalOutboundHold,
-): Readonly<{ liveExport: boolean; orderPull: boolean }> {
-  return {
-    liveExport: hold.sources.every((source) => source === "health" || source === "cutover"),
-    orderPull: hold.sources.every((source) => source === "health"),
-  };
+export function liveExportAdmittedUnderHold(hold: AdditionalOutboundHold): boolean {
+  return hold.sources.every((source) => source === "health" || source === "cutover");
 }
 
 export function assertAdditionalOutboundHold(value: unknown): asserts value is AdditionalOutboundHold {

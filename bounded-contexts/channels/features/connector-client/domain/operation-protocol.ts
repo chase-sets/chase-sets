@@ -18,19 +18,6 @@ import { assertConnectorRunSettlement, type ConnectorRunSettlement } from "../..
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { utcInstant, safeRevision } from "./extension-records";
 import {
-  assertClaimedOrderPullOutcome,
-  assertOrderPullPayloadStructure,
-  type OrderPullPayload,
-} from "../../outbound-sync/domain/order-pull-codec";
-import { canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
-import {
-  assertHandoffOutcome,
-  browserCheckpointDigest,
-  parseOrderPullHandoff,
-  type OrderPullHandoff,
-} from "./order-pull-handoff";
-import type { OrderPullExecution } from "./order-pull-execution";
-import {
   assertClaimedLiveExportOutcome,
   assertLiveExportPayloadStructure,
   liveExportOperationKind,
@@ -104,12 +91,6 @@ export type OperationAttempt = Readonly<{
         operationKind: OutboundOperationKind;
         payload: OutboundOperationPayload;
         desiredStateSequence: number;
-      }>
-    | Readonly<{
-        operationKind: "tcgplayer-order-pull";
-        payload: OrderPullPayload;
-        scheduleGeneration: number;
-        handoff?: OrderPullHandoff;
       }>
     | Readonly<{
         operationKind: typeof liveExportOperationKind;
@@ -195,22 +176,6 @@ function stagedRefusedBeforeWrite(
   );
 }
 
-// Only owner acceptance can change when the producer re-reserves a queued pull.
-export function refreshedPullMembership(prior: OperationAttempt, next: OperationAttempt | ClaimedSubjectOperation) {
-  if (
-    prior.operationKind !== "tcgplayer-order-pull" ||
-    next.operationKind !== "tcgplayer-order-pull" ||
-    prior.payload.canary ||
-    next.payload.canary ||
-    prior.scheduleGeneration !== next.scheduleGeneration ||
-    prior.payloadDigest === next.payloadDigest ||
-    canonicalJson(prior.payload.work.acceptedReferences) === canonicalJson(next.payload.work.acceptedReferences)
-  )
-    return false;
-  const work = { ...prior.payload.work, acceptedReferences: next.payload.work.acceptedReferences };
-  return canonicalJson({ ...prior.payload, work }) === canonicalJson(next.payload);
-}
-
 export function unstartedStagedAdmission(row: OperationReservation, members: readonly OperationAttempt[]) {
   return (
     row.phase === "prepared" &&
@@ -236,16 +201,14 @@ export type ConnectorExecutor = Readonly<{
   accepts: readonly (readonly [
     (
       | OutboundOperationKind
-      | "tcgplayer-order-pull"
       | typeof liveExportOperationKind
       | typeof trackingWriteBackOperationKind
       | typeof shipWithoutTrackingOperationKind
     ),
-    OutboundOperationPayload["kind"] | "order-pull" | "live-export" | "tracking-writeback" | "ship-without-tracking",
+    OutboundOperationPayload["kind"] | "live-export" | "tracking-writeback" | "ship-without-tracking",
   ])[];
   unit: "operation" | "reservation";
   dispatchDeadlineMs: number;
-  readyToShipCanary?: true;
   providerRequests?: "tcgplayer-staged-import";
   /** A staged-import executor's provider origin; the dispatch handle refuses every other origin. */
   providerOrigin?: string;
@@ -260,14 +223,12 @@ export type ConnectorExecutor = Readonly<{
   dispatchOnce(
     unit: OperationUnit,
     signal: AbortSignal,
-    pull?: OrderPullExecution,
     stagedImport?: StagedImportSend,
     liveExport?: LiveExportExecution,
     trackingWriteBack?: TrackingWriteBackExecution,
   ): Promise<ExecutorResult>;
   reconcileAmbiguous?(
     unit: OperationUnit,
-    pull?: OrderPullExecution,
     liveExport?: LiveExportExecution,
     stagedImport?: StagedImportReconciliationRead,
   ): Promise<ExecutorResult | null>;
@@ -288,11 +249,7 @@ function state(value: unknown): void {
 function payload(
   value: unknown,
   kind: unknown,
-): asserts value is OutboundOperationPayload | OrderPullPayload | LiveExportPayload | WriteBackPayload {
-  if (kind === "tcgplayer-order-pull") {
-    assertOrderPullPayloadStructure(value);
-    return;
-  }
+): asserts value is OutboundOperationPayload | LiveExportPayload | WriteBackPayload {
   if (kind === liveExportOperationKind) {
     try {
       assertLiveExportPayloadStructure(value);
@@ -313,7 +270,7 @@ function payload(
   assertOutboundOperationPayload(value, kind as OutboundOperationKind, assertChannelListingDelistDirective);
 }
 export async function browserPayloadDigest(
-  value: OutboundOperationPayload | OrderPullPayload | LiveExportPayload | WriteBackPayload,
+  value: OutboundOperationPayload | LiveExportPayload | WriteBackPayload,
   crypto: Crypto = globalThis.crypto,
 ): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(value)));
@@ -340,7 +297,7 @@ export function parseExecutorResult(value: unknown): ExecutorResult {
         } catch {
           refuse();
         }
-      } else assertClaimedOrderPullOutcome(outcome);
+      } else refuse();
     } else {
       assertClaimedOperationOutcome(outcome);
       if (new TextEncoder().encode(canonicalJson(outcome)).length > 16384) refuse();
@@ -375,7 +332,7 @@ export function parseOperationAttempt(value: unknown): OperationAttempt {
   if (!safeRevision(row.revision)) refuse();
   for (const key of ["connectionId", "operationId", "attemptId", "reservationId"]) identifier(row[key]);
   positive(row.claimGeneration);
-  if (row.operationKind === "tcgplayer-order-pull" || row.operationKind === liveExportOperationKind) {
+  if (row.operationKind === liveExportOperationKind) {
     if (Object.hasOwn(row, "desiredStateSequence")) refuse();
     positive(row.scheduleGeneration);
   } else if (
@@ -397,23 +354,6 @@ export function parseOperationAttempt(value: unknown): OperationAttempt {
   state(row.state);
   digest(row.payloadDigest);
   payload(row.payload, row.operationKind);
-  if (
-    String(row.reservationId).startsWith(canaryReservationPrefix) !==
-    (row.payload.kind === "order-pull" && Boolean(row.payload.canary))
-  )
-    refuse();
-  if (row.payload.kind === "order-pull") {
-    if (row.payload.connectionId !== row.connectionId) refuse();
-    if (
-      row.payload.canary &&
-      (row.claimGeneration !== 1 ||
-        row.scheduleGeneration !== 1 ||
-        String(row.leaseExpiresAt) > row.payload.canary.expiresAt)
-    )
-      refuse();
-    if (Object.hasOwn(row, "handoff")) parseOrderPullHandoff(row.handoff, row.payload);
-    if (row.state === "prepared" && row.handoff !== undefined) refuse();
-  }
   if (row.payload.kind === "live-export") {
     if (row.payload.connectionId !== row.connectionId || row.payload.scheduleGeneration !== row.scheduleGeneration)
       refuse();
@@ -543,11 +483,6 @@ export async function parseOperationClaim(
   if (row.operations.length > journalLimit) throw new OperationProtocolError("incomplete-authority");
   const ids = new Set<string>();
   for (const member of row.operations) {
-    if (
-      String(row.reservationId).startsWith(canaryReservationPrefix) &&
-      !(member && typeof member === "object" && member.operationKind === "tcgplayer-order-pull")
-    )
-      refuse();
     if (member && typeof member === "object" && member.operationKind === liveExportOperationKind) {
       const operation = record(member, [
         "operationId",
@@ -581,52 +516,6 @@ export async function parseOperationClaim(
         operation.payload.connectionId !== connectionId ||
         operation.payload.exportId !== operation.exportId ||
         operation.payload.scheduleGeneration !== operation.scheduleGeneration ||
-        (await browserPayloadDigest(operation.payload)) !== operation.payloadDigest
-      )
-        refuse();
-      continue;
-    }
-    if (member && typeof member === "object" && member.operationKind === "tcgplayer-order-pull") {
-      const operation = record(member, [
-        "operationId",
-        "attemptId",
-        "claimGeneration",
-        "connectionId",
-        "providerIdentity",
-        "subject",
-        "operationKind",
-        "pullId",
-        "scheduleGeneration",
-        "payload",
-        "payloadDigest",
-        "enqueuedAt",
-      ]);
-      if (
-        row.operations.length !== 1 ||
-        operation.connectionId !== connectionId ||
-        canonicalJson(operation.providerIdentity) !== canonicalJson(row.providerIdentity)
-      )
-        refuse();
-      for (const key of ["operationId", "attemptId"]) identifier(operation[key]);
-      positive(operation.claimGeneration);
-      positive(operation.scheduleGeneration);
-      instant(operation.enqueuedAt);
-      const subject = record(operation.subject, ["kind", "connectionId"]);
-      if (subject.kind !== "connection" || subject.connectionId !== connectionId) refuse();
-      assertOrderPullPayloadStructure(operation.payload);
-      if (
-        Boolean(operation.payload.canary) !== String(row.reservationId).startsWith(canaryReservationPrefix) ||
-        (operation.payload.canary &&
-          (operation.claimGeneration !== 1 ||
-            operation.scheduleGeneration !== 1 ||
-            claimant.claimantId !== operation.payload.canary.target.pairingId ||
-            String(row.leaseExpiresAt) > operation.payload.canary.expiresAt))
-      )
-        refuse();
-      if (
-        operation.payload.connectionId !== connectionId ||
-        operation.payload.pullId !== operation.pullId ||
-        (await browserCheckpointDigest(operation.payload)) !== operation.payload.checkpointDigest ||
         (await browserPayloadDigest(operation.payload)) !== operation.payloadDigest
       )
         refuse();
@@ -724,15 +613,7 @@ export function assertTotalResult(result: ExecutorResult, members: readonly Oper
     const outcome = result.outcomes.find((candidate) => candidate.operationId === member.operationId);
     if (!outcome || outcome.attemptId !== member.attemptId || outcome.claimGeneration !== member.claimGeneration)
       refuse();
-    if (member.operationKind === "tcgplayer-order-pull") {
-      if (
-        !("operationKind" in outcome) ||
-        outcome.operationKind !== "tcgplayer-order-pull" ||
-        outcome.payloadDigest !== member.payloadDigest
-      )
-        refuse();
-      assertHandoffOutcome(outcome, member.payload, member.handoff);
-    } else if (member.operationKind === liveExportOperationKind) {
+    if (member.operationKind === liveExportOperationKind) {
       if (
         !("operationKind" in outcome) ||
         outcome.operationKind !== liveExportOperationKind ||

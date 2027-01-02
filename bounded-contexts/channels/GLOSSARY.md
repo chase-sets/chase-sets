@@ -499,37 +499,6 @@ re-claim carries it unchanged. The worker GET is bound by the closed
 `features/connector-client/domain/tcgplayer-live-export-executor.ts` and
 `features/connector-client/domain/live-export-authority.ts`.
 
-## Channel Order Pull
-
-An **Order Pull Handoff** is the connector journal's durable allocation and
-required-admission plan for one claimed Channel Order Pull. It closes each
-member's immutable bundle before its first post, retains unread work, and
-distinguishes captured admission responses from producer-owned acceptance.
-Fulfillment bytes remain volatile; recovery rereads the member and must match
-the retained identity, status, variant and canonical digest.
-
-A **Channel Order Pull** (`tcgplayer-order-pull`) is the connection-subject operation
-that advances Ready to Ship intake under `ready-to-ship-intake/v2`. `nIntakeReadMax`,
-`nListReadMax` and `fMax` bound a job's allocated reads, never account population.
-The six governed timing/post ceilings budget that allocation inside the unchanged
-deadline and lease. Chunk and traversal codec bounds are not governed numeric fields.
-
-A **burst** freezes selector/policy and session/frontier traversal across jobs.
-Its **checkpoint** records bounded traversal progress, qualified gap count and
-remaining work; its digest binds the predecessor's attempt and claim generation
-to one successor. `continuation-required` advances pages, unread references or a
-due follow-up tail without waiting for the next idle poll. The successor is
-claimable at commit but cannot execute before `providerNotBefore` or bypass fresh
-budget, lease and connection authority. A posted-unaccepted-only burst stays
-`order-pull-pending` at idle cadence, never complete or immediately spinning.
-
-`order-pull-complete` requires exhausted qualified traversal and owner-accepted
-members. `order-pull-gaps` instead records explicit qualified unresolved gaps;
-neither transport admission nor a local/projection record establishes membership.
-`order-pull-unknown` retains committed work under the existing error policy, and
-`abandoned` returns the same pull for a fresh claim. Contract:
-`features/outbound-sync/domain/order-pull.ts`.
-
 ## Outbound Operation Lane
 
 An **Outbound Operation Lane** is the per-connection, per-link ordering and isolation boundary that holds at most one pending and one in-flight operation.
@@ -592,7 +561,7 @@ A **Missed-Sale Gap** is a returned external sale line whose exact external Chan
 
 ## Channel Outbound Hold
 
-A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, an Inventory cutover, and the operator kill switch. A health or cutover hold still admits the TCGplayer Live export, whose newer evidence releases it, and a health hold also admits the TCGplayer order pull; neither admits a write. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
+A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, an Inventory cutover, and the operator kill switch. A health or cutover hold still admits the TCGplayer Live export, whose newer evidence releases it; neither admits a write. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
 
 ## `channels.receipt.lookup`
 

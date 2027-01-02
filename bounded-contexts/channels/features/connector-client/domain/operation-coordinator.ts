@@ -22,9 +22,6 @@ import {
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
 } from "../../outbound-sync/domain/contracts";
-import { browserCheckpointDigest } from "./order-pull-handoff";
-import { createOrderPullExecution, RecoveryBudgetExpired } from "./order-pull-execution";
-import { canaryAuthority, canaryReservationPrefix } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { createLiveExportExecution, liveExportOutcome } from "./live-export-execution";
 import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
 import {
@@ -42,7 +39,6 @@ import { StagedImportDispatchError } from "../../connector-feed/domain/staged-im
 import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
 import { readStagedSellerIdentity } from "./staged-seller-identity";
-import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
 import {
@@ -55,7 +51,6 @@ import {
   parseExecutorResult,
   parseOperationClaim,
   canRetryAbandoned,
-  refreshedPullMembership,
   unstartedStagedAdmission,
   record,
   refuse,
@@ -244,10 +239,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         (executor.providerRequests === "tcgplayer-staged-import" ? stagedImportDispatchDeadlineMaxMs : 600_000) ||
       !executor.accepts.length ||
       (executor.stagedBasis && executor.providerRequests !== "tcgplayer-staged-import") ||
-      (executor.readyToShipCanary &&
-        (executor.accepts.length !== 1 ||
-          executor.accepts[0]?.[0] !== "tcgplayer-order-pull" ||
-          executor.providerRequests)) ||
       (executor.providerRequests !== undefined &&
         (executor.providerRequests !== "tcgplayer-staged-import" || executor.unit !== "reservation")) ||
       // A staged executor declares its provider origin at registration; no other executor declares one.
@@ -256,12 +247,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     )
       refuse();
     for (const pair of executor.accepts) {
-      const key = canonicalJson([pair, executor.readyToShipCanary ?? false]);
+      const key = canonicalJson(pair);
       if (
         pairs.has(key) ||
         !(
           (pair[0] === "delist" && pair[1] === "delist") ||
-          (pair[0] === "tcgplayer-order-pull" && pair[1] === "order-pull" && executor.unit === "operation") ||
           (pair[0] === "tcgplayer-live-export" && pair[1] === "live-export" && executor.unit === "operation") ||
           (pair[0] === "tcgplayer-tracking-writeback" &&
             pair[1] === "tracking-writeback" &&
@@ -277,11 +267,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     }
     executors.set(executor.key, executor);
   }
-  // Each supported kind has exactly one valid payload pair. Canary grants stay separate.
-  const capabilities = [...executors.values()].flatMap((executor) =>
-    executor.readyToShipCanary ? [] : executor.accepts.map(([kind]) => kind),
-  );
-  const readyToShipCanary = [...executors.values()].some((executor) => executor.readyToShipCanary);
+  // Each supported kind has exactly one valid payload pair.
+  const capabilities = [...executors.values()].flatMap((executor) => executor.accepts.map(([kind]) => kind));
   const wait =
     ports.wait ??
     ((ms: number, signal: AbortSignal) =>
@@ -406,13 +393,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 86400) refuse();
     return Number(value);
   }
-  async function beginDispatch(input: CoordinatorInput, reservation: OperationReservation, member: OperationAttempt) {
+  async function beginDispatch(input: CoordinatorInput, reservation: OperationReservation) {
     const nonce = crypto.randomUUID();
     const cooldownMs = Math.max(
       writePauseMs,
       reservation.stagedImport?.intervalMs ?? 0,
       executors.get(reservation.executorKey)?.stagedBasis ? 60_000 : 0,
-      member.operationKind === "tcgplayer-order-pull" ? member.payload.bounds.providerCadenceMs : 0,
     );
     const control = (phase: "begin" | "complete", minimum: number) =>
       request(
@@ -445,13 +431,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   }
   function select(claim: ClaimedOperationReservation<ClaimedSubjectOperation>): ConnectorExecutor | undefined {
     return [...executors.values()].find((executor) =>
-      claim.operations.every(
-        (operation) =>
-          Boolean(executor.readyToShipCanary) ===
-            (operation.operationKind === "tcgplayer-order-pull" && Boolean(operation.payload.canary)) &&
-          executor.accepts.some(
-            ([kind, payload]) => kind === operation.operationKind && payload === operation.payload.kind,
-          ),
+      claim.operations.every((operation) =>
+        executor.accepts.some(
+          ([kind, payload]) => kind === operation.operationKind && payload === operation.payload.kind,
+        ),
       ),
     );
   }
@@ -468,53 +451,40 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 ? { kind, reason: "claimant-cancelled" }
                 : { kind: "live-export-unknown", exportId: member.payload.exportId, reason: "download-unproven" },
             )
-          : member.operationKind === "tcgplayer-order-pull"
+          : member.operationKind === "tcgplayer-tracking-writeback" ||
+              member.operationKind === "tcgplayer-ship-without-tracking"
             ? {
                 operationKind: member.operationKind,
                 operationId: member.operationId,
                 attemptId: member.attemptId,
                 claimGeneration: member.claimGeneration,
-                pullId: member.payload.pullId,
+                recordId: member.payload.recordId,
                 payloadDigest: member.payloadDigest,
                 outcome:
                   kind === "abandoned"
-                    ? { kind, reason: "claimant-cancelled" }
-                    : { kind: "order-pull-unknown", reason: "admission-ambiguous" },
+                    ? { kind: "not-attempted", reason: "not-ready" }
+                    : kind === "rejected"
+                      ? {
+                          kind: "rejected",
+                          reason:
+                            member.operationKind === "tcgplayer-tracking-writeback"
+                              ? "invalid-tracking"
+                              : "provider-rejected",
+                        }
+                      : { kind: "outcome-unknown", reason: "unprovable-response" },
               }
-            : member.operationKind === "tcgplayer-tracking-writeback" ||
-                member.operationKind === "tcgplayer-ship-without-tracking"
-              ? {
-                  operationKind: member.operationKind,
-                  operationId: member.operationId,
-                  attemptId: member.attemptId,
-                  claimGeneration: member.claimGeneration,
-                  recordId: member.payload.recordId,
-                  payloadDigest: member.payloadDigest,
-                  outcome:
-                    kind === "abandoned"
-                      ? { kind: "not-attempted", reason: "not-ready" }
-                      : kind === "rejected"
-                        ? {
-                            kind: "rejected",
-                            reason:
-                              member.operationKind === "tcgplayer-tracking-writeback"
-                                ? "invalid-tracking"
-                                : "provider-rejected",
-                          }
-                        : { kind: "outcome-unknown", reason: "unprovable-response" },
-                }
-              : {
-                  operationId: member.operationId,
-                  attemptId: member.attemptId,
-                  claimGeneration: member.claimGeneration,
-                  desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
-                  outcome:
-                    kind === "abandoned"
-                      ? { kind, reason: "claimant-cancelled" }
-                      : kind === "rejected"
-                        ? { kind, code: "validation" }
-                        : { kind },
-                },
+            : {
+                operationId: member.operationId,
+                attemptId: member.attemptId,
+                claimGeneration: member.claimGeneration,
+                desiredStateSequence: "desiredStateSequence" in member ? member.desiredStateSequence : 0,
+                outcome:
+                  kind === "abandoned"
+                    ? { kind, reason: "claimant-cancelled" }
+                    : kind === "rejected"
+                      ? { kind, code: "validation" }
+                      : { kind },
+              },
       ),
     };
   }
@@ -586,9 +556,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       }
       if (
         old &&
-        !(released.has(old.operationId) && refreshedPullMembership(old, operation)) &&
-        ((operation.operationKind === "tcgplayer-order-pull" && operation.payload.canary) ||
-          old.payloadDigest !== operation.payloadDigest ||
+        (old.payloadDigest !== operation.payloadDigest ||
           old.operationKind !== operation.operationKind ||
           ("desiredStateSequence" in old &&
             "desiredStateSequence" in operation &&
@@ -600,12 +568,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         old &&
         (operation.claimGeneration < old.claimGeneration ||
           (operation.claimGeneration === old.claimGeneration && operation.attemptId !== old.attemptId))
-      )
-        refuse();
-      if (
-        old?.operationKind === "tcgplayer-order-pull" &&
-        old.dispatchedAt &&
-        (operation.claimGeneration <= old.claimGeneration || operation.attemptId === old.attemptId)
       )
         refuse();
       // A later generation of a reported operation means no result settled it: its lease ran out, or the
@@ -629,30 +591,23 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         claimGeneration: operation.claimGeneration,
         reservationId: claim.reservationId,
         leaseExpiresAt: claim.leaseExpiresAt,
-        ...(operation.operationKind === "tcgplayer-order-pull"
+        ...(operation.operationKind === "tcgplayer-live-export"
           ? {
               operationKind: operation.operationKind,
               payload: operation.payload,
               scheduleGeneration: operation.scheduleGeneration,
-              ...(old?.operationKind === "tcgplayer-order-pull" && old.handoff ? { handoff: old.handoff } : {}),
+              // A same-operationId re-claim carries the retained handoff unchanged; only attempt identity rebinds.
+              ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
             }
-          : operation.operationKind === "tcgplayer-live-export"
-            ? {
-                operationKind: operation.operationKind,
-                payload: operation.payload,
-                scheduleGeneration: operation.scheduleGeneration,
-                // A same-operationId re-claim carries the retained handoff unchanged; only attempt identity rebinds.
-                ...(old?.operationKind === "tcgplayer-live-export" && old.handoff ? { handoff: old.handoff } : {}),
-              }
-            : operation.operationKind === "tcgplayer-tracking-writeback"
+          : operation.operationKind === "tcgplayer-tracking-writeback"
+            ? { operationKind: operation.operationKind, payload: operation.payload }
+            : operation.operationKind === "tcgplayer-ship-without-tracking"
               ? { operationKind: operation.operationKind, payload: operation.payload }
-              : operation.operationKind === "tcgplayer-ship-without-tracking"
-                ? { operationKind: operation.operationKind, payload: operation.payload }
-                : {
-                    operationKind: operation.operationKind,
-                    payload: operation.payload,
-                    desiredStateSequence: "desiredStateSequence" in operation ? operation.desiredStateSequence : 0,
-                  }),
+              : {
+                  operationKind: operation.operationKind,
+                  payload: operation.payload,
+                  desiredStateSequence: "desiredStateSequence" in operation ? operation.desiredStateSequence : 0,
+                }),
         payloadDigest: operation.payloadDigest,
         state: fresh
           ? "prepared"
@@ -729,24 +684,15 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     reservation: OperationReservation,
   ): Promise<CoordinatorResult> {
     if ((await authority(input)) === "absent") return { outcome: "unknown" };
-    let signal: AbortSignal | undefined;
-    if (reservation.reservationId.startsWith(canaryReservationPrefix)) {
-      const timeout = Math.min(
-        canaryAuthority.reportTimeoutMs,
-        Date.parse(reservation.leaseExpiresAt) - ports.clock.now(),
-      );
-      if (timeout <= 0) return { outcome: "unknown" };
-      signal = AbortSignal.timeout(timeout);
-    }
     let response: Response;
     try {
-      response = await request(input, "report", reservation.reportEnvelope!, signal);
+      response = await request(input, "report", reservation.reportEnvelope!);
     } catch {
       await write(input, state, revise(reservation, { lastRefusal: "transport" }), []);
       input.observe?.("result-not-confirmed");
       return { outcome: "unknown" };
     }
-    if (!response.ok || (await response.text()) !== "{}" || signal?.aborted) {
+    if (!response.ok || (await response.text()) !== "{}") {
       await write(
         input,
         state,
@@ -812,61 +758,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     )
       return { outcome: "unknown", refusal: "staged-import-outcome-unknown" };
     let exact = unit(state, reservation);
-    const execution = (operationId: string, signal: AbortSignal) => {
-      const current = () => {
-        const member = state.members.find((row) => row.operationId === operationId);
-        if (!member || member.operationKind !== "tcgplayer-order-pull") refuse();
-        return member;
-      };
-      if (state.members.find((row) => row.operationId === operationId)?.operationKind !== "tcgplayer-order-pull")
-        return undefined;
-      return createOrderPullExecution({
-        current,
-        signal,
-        provider: (endpoint, read, guard) => budget.run(input.connectionId, "orders", endpoint, signal, read, guard),
-        // A fresh fenced claim may fund reconciliation, but never a second dispatch.
-        ...(current().unknownReason === "incomplete-rebind" ? { recoveryReservedAt: reservation.reservedAt } : {}),
-        recoverRead: async (endpoint, read) => {
-          if (!(await budget.ready(input.connectionId, [endpoint]))) throw new RecoveryBudgetExpired("stale-fence");
-          const complete = await beginDispatch(input, reservation, current());
-          if (
-            typeof complete !== "function" ||
-            signal.aborted ||
-            (await authority(input)) !== "paired-idle" ||
-            ports.clock.now() >= Date.parse(reservation.leaseExpiresAt) ||
-            canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state)
-          )
-            throw new OperationProtocolError("stale-fence");
-          try {
-            const result = await read();
-            await complete(false);
-            return result;
-          } catch (error) {
-            // Another browser worker can install a cooldown between the preflight
-            // and the debit. No provider read left this worker in that case.
-            if (!(error instanceof TcgplayerCoolingDown)) throw error;
-            await complete(false);
-            throw new RecoveryBudgetExpired("stale-fence");
-          }
-        },
-        now: () => ports.clock.now(),
-        postCanary: (bytes, postSignal) =>
-          request(
-            input,
-            "ingest",
-            { ...JSON.parse(bytes), canaryReservationId: reservation.reservationId },
-            postSignal,
-          ),
-        fence: async () =>
-          (await authority(input)) === "paired-idle" &&
-          input.reason !== "unpair" &&
-          canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
-        save: async (handoff) => {
-          state = await write(input, state, revise(reservation, {}), [revise(current(), { handoff })]);
-          reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
-        },
-      });
-    };
     const liveExecution = (operationId: string, signal: AbortSignal) => {
       const current = () => {
         const member = state.members.find((row) => row.operationId === operationId);
@@ -1015,9 +906,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (exact.members.some((member) => member.state === "outcome-unknown")) {
       if ((await authority(input)) === "absent") return { outcome: "unknown" };
       const recoverySignal = AbortSignal.timeout(executor?.dispatchDeadlineMs ?? 1000);
-      const recovery = execution(exact.members[0]!.operationId, recoverySignal);
       const liveRecovery = liveExecution(exact.members[0]!.operationId, recoverySignal);
-      if ((recovery || liveRecovery) && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
+      if (liveRecovery && ((await authority(input)) !== "paired-idle" || input.reason === "unpair"))
         return { outcome: "unknown" };
       // Paused or revoked work never reconciles a staged import; its one read waits for paired authority.
       const staged = executor?.providerRequests === "tcgplayer-staged-import";
@@ -1062,35 +952,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               sameSeller: stagedSameSeller,
             })
           : null;
-      let reconciled: ExecutorResult | null | undefined;
-      try {
-        reconciled = await executor?.reconcileAmbiguous?.(exact, recovery, liveRecovery, stagedRecovery ?? undefined);
-      } catch (error) {
-        if (
-          !(error instanceof RecoveryBudgetExpired) ||
-          (await authority(input)) !== "paired-idle" ||
-          input.reason === "unpair"
-        )
-          throw error;
-        // No dispatch protocol header: renew liveness without taking work or
-        // extending the exhausted generation's provider budget.
-        const heartbeat = await request(input, "heartbeat", {});
-        if (!heartbeat.ok) {
-          if (heartbeat.status !== 401 && heartbeat.status !== 403) input.observe?.("chase-sets-unavailable");
-          return {
-            outcome:
-              heartbeat.status === 401
-                ? "invalid-credential"
-                : heartbeat.status === 403
-                  ? "authorization-refused"
-                  : "unknown",
-            waitingForWindow: true,
-          };
-        }
-        const body = record(await heartbeat.json(), ["reservation", "pollWindowSeconds"]);
-        if (body.reservation !== null) refuse();
-        return { outcome: "ok", waitingForWindow: true, pollWindowSeconds: pollSeconds(body.pollWindowSeconds) };
-      }
+      const reconciled = await executor?.reconcileAmbiguous?.(exact, liveRecovery, stagedRecovery ?? undefined);
       exact = unit(state, reservation);
       if (!reconciled) {
         if (executor?.unit !== "operation") return { outcome: "unknown" };
@@ -1193,20 +1055,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       !(await budget.ready(input.connectionId, ["export"]))
     )
       return { outcome: "ok", waitingForWindow: true };
-    if (
-      preparedMembers.some(
-        (member) =>
-          member.operationKind === "tcgplayer-order-pull" &&
-          (!orderPullFitsLease({
-            budgetMs: member.payload.bounds.budgetMs,
-            at: instant(),
-            leaseExpiresAt: member.leaseExpiresAt,
-          }) ||
-            !orderPullProviderReady(member.payload, instant()) ||
-            member.payload.bounds.budgetMs > executor.dispatchDeadlineMs),
-      )
-    )
-      return { outcome: "unknown" };
     if (executor.unit === "reservation" && preparedMembers.length !== exact.members.length)
       return { outcome: "unknown" };
     const stagedPorts = {
@@ -1244,7 +1092,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (executor.stagedBasis) {
       if (reservation.stagedImport && !unstartedStagedAdmission(reservation, preparedMembers))
         return { outcome: "unknown" };
-      const window = await beginDispatch(input, reservation, preparedMembers[0]!);
+      const window = await beginDispatch(input, reservation);
       if (typeof window !== "function") return window;
       completeBasis = window;
       const basis = await prepareStagedBasis({
@@ -1332,10 +1180,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               outcome.outcome.kind === "rejected" &&
               "code" in outcome.outcome &&
               outcome.outcome.code === "validation";
-            const pullUnknown =
-              "operationKind" in outcome &&
-              outcome.operationKind === "tcgplayer-order-pull" &&
-              outcome.outcome.kind === "order-pull-unknown";
             const liveUnknown =
               "operationKind" in outcome &&
               outcome.operationKind === "tcgplayer-live-export" &&
@@ -1348,7 +1192,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               (outcome.outcome.kind === "rejected" ||
                 outcome.outcome.kind === "outcome-unknown" ||
                 outcome.outcome.kind === "not-attempted");
-            return !ordinaryValidation && !pullUnknown && !liveUnknown && !trackingDisposition;
+            return !ordinaryValidation && !liveUnknown && !trackingDisposition;
           })) ||
         (!held && executor.unit === "reservation" && !result.runSettlement)
       )
@@ -1408,10 +1252,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         : undefined;
     for (const members of groups) {
       if ((await authority(input)) !== "paired-idle") return { outcome: "unknown" };
-      const complete =
-        completeBasis ??
-        (executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!));
-      if (complete && typeof complete !== "function") return complete;
+      const complete = completeBasis ?? (await beginDispatch(input, reservation));
+      if (typeof complete !== "function") return complete;
       if (
         (await authority(input)) !== "paired-idle" ||
         ports.clock.now() + executor.dispatchDeadlineMs + 30000 >= Date.parse(reservation.leaseExpiresAt)
@@ -1436,7 +1278,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             executor.dispatchOnce(
               { reservation, members: dispatched },
               signal,
-              execution(dispatched[0]!.operationId, signal),
               stagedImport
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
@@ -1500,11 +1341,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             revise(member, { state: "outcome-unknown", unknownReason: "unprovable-response" }),
           ),
         );
-        // An export or an order pull only reads, so it left no change to confirm.
-        const reads = dispatched.every(
-          (member) =>
-            member.operationKind === "tcgplayer-live-export" || member.operationKind === "tcgplayer-order-pull",
-        );
+        // An export only reads, so it left no change to confirm.
+        const reads = dispatched.every((member) => member.operationKind === "tcgplayer-live-export");
         input.observe?.(!reads ? "change-not-confirmed" : isUnanswered(error) ? "result-not-confirmed" : "read-failed");
         // The journaled handoff stays recoverable; the connector must still pause for the failed cleanup.
         return {
@@ -1517,7 +1355,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         revise(reservation, { phase: "receipt-captured" }),
         dispatched.map((member) => revise(member, { state: "receipt-captured", receipt: receiptFor(member, result) })),
       );
-      await complete?.(result.outcomes.some(({ outcome }) => outcome.kind.endsWith("unknown")));
+      await complete(result.outcomes.some(({ outcome }) => outcome.kind.endsWith("unknown")));
       reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
     }
     return process(input, state, reservation);
@@ -1528,7 +1366,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     const expired = new Set<string>();
     let anchored = false;
     const reservations = state.reservations.flatMap((row) => {
-      if (row.phase !== "acked" || row.reservationId.startsWith(canaryReservationPrefix)) return [row];
+      if (row.phase !== "acked") return [row];
       if (now < Date.parse(row.reservedAt)) return [row];
       if (!row.serverAckedAt) {
         // A pre-upgrade or headerless ack has no trusted timestamp. Start a full
@@ -1550,18 +1388,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     state.members.filter((member) => member.reservationId === row.reservationId);
   /** Past its lease by the server's clock, which alone decides it: a browser clock can run ahead. */
   const lapsed = (row: OperationReservation, at: number) =>
-    row.phase !== "acked" &&
-    !row.reservationId.startsWith(canaryReservationPrefix) &&
-    at >= Date.parse(row.leaseExpiresAt);
+    row.phase !== "acked" && at >= Date.parse(row.leaseExpiresAt);
   /**
    * A read that already ran keeps its file and answer for the same operation, which the server offers again.
    * It changed nothing at TCGplayer, so it holds back no other work while it waits.
    */
   const reusableRead = (state: OperationJournal, row: OperationReservation) =>
     membersOf(state, row).every(
-      (member) =>
-        member.dispatchedAt !== undefined &&
-        (member.operationKind === "tcgplayer-live-export" || member.operationKind === "tcgplayer-order-pull"),
+      (member) => member.dispatchedAt !== undefined && member.operationKind === "tcgplayer-live-export",
     );
   const unfinished = (state: OperationJournal) =>
     state.reservations.some(
@@ -1615,18 +1449,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       if (currentAuthority === "paired-idle") await budget.activate(input.connectionId);
       let state = await journal.read(input.connectionId);
       for (const member of state.members)
-        if (
-          (await browserPayloadDigest(member.payload)) !== member.payloadDigest ||
-          (member.operationKind === "tcgplayer-order-pull" &&
-            (await browserCheckpointDigest(member.payload)) !== member.payload.checkpointDigest)
-        )
-          refuse();
+        if ((await browserPayloadDigest(member.payload)) !== member.payloadDigest) refuse();
       const expired = state.reservations
         .filter(
-          (row) =>
-            (row.reservationId.startsWith(canaryReservationPrefix) &&
-              (row.phase === "acked" || ports.clock.now() >= Date.parse(row.leaseExpiresAt))) ||
-            (ports.clock.now() >= Date.parse(row.leaseExpiresAt) && unstartedStagedAdmission(row, state.members)),
+          (row) => ports.clock.now() >= Date.parse(row.leaseExpiresAt) && unstartedStagedAdmission(row, state.members),
         )
         .slice(0, 32);
       if (expired.length) {
@@ -1681,7 +1507,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             (row) =>
               row.phase === "acked" &&
               row.serverAckedAt &&
-              !row.reservationId.startsWith(canaryReservationPrefix) &&
               // A later generation may rebind an abandonment that never reached dispatch.
               !row.reportEnvelope?.outcomes.some(({ outcome }) =>
                 ["abandoned", "not-attempted"].includes(outcome.kind),
@@ -1742,9 +1567,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(buyerMessages ? { buyerMessages } : {}),
             ...((available || unconfirmed) && wanted.length ? { capabilities: wanted } : {}),
             ...(available && wanted.includes("tcgplayer-ship-without-tracking") ? { letterMessages: true } : {}),
-            ...(available && readyToShipCanary && !spent?.has("tcgplayer-order-pull")
-              ? { readyToShipCanary: true }
-              : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
           },
           undefined,

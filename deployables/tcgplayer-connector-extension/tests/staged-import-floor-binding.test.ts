@@ -153,7 +153,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
             },
           },
         }),
-        dispatchOnce: async (unit, _signal, _pull, send) => {
+        dispatchOnce: async (unit, _signal, send) => {
           if (!send) throw new Error("missing-production-send-port");
           // The planned read must be the qualified Staged read; the mutations go anywhere on the origin.
           for (const i of [0, 1, 2]) {

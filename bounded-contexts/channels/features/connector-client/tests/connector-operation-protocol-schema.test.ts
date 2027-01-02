@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as validation from "../../outbound-sync/domain/validation";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
@@ -9,18 +7,7 @@ import {
   assertClaimedLiveExportOutcome,
   type ClaimedLiveExportOutcome,
 } from "../../outbound-sync/domain/live-export-codec";
-import * as contracts from "../../outbound-sync/domain/contracts";
-import * as listing from "../../listing-composition/domain/codecs";
-import * as provider from "../../publication-port/domain/validation";
-import * as settlement from "../../connector-feed/domain/run-settlement";
-import * as records from "../domain/extension-records";
-import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
-import * as handoff from "../domain/order-pull-handoff";
-import * as liveExportHandoff from "../domain/live-export-handoff";
-import * as liveExportCodec from "../../outbound-sync/domain/live-export-codec";
-import * as stagedImport from "../domain/staged-import-dispatch";
-import * as stagedImportFit from "../domain/staged-import-fit";
-import * as operationCodec from "../domain/operation-codec";
+import type * as contracts from "../../outbound-sync/domain/contracts";
 import {
   assertTotalResult,
   browserPayloadDigest,
@@ -29,8 +16,7 @@ import {
   type OperationAttempt,
 } from "../domain/operation-protocol";
 import { coordinatorFixture } from "./coordinator-test-support";
-import { pullFixture } from "./connector-order-pull-test-support";
-import { evaluate } from "./coordinator-mutation-support";
+import { liveExportFixture } from "./live-export-test-support";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,18 +33,34 @@ function substitutedExport(member: OperationAttempt): ClaimedLiveExportOutcome {
   assertClaimedLiveExportOutcome(outcome);
   return outcome;
 }
+function substitutedListing(member: OperationAttempt): contracts.ClaimedOperationOutcome {
+  const outcome: contracts.ClaimedOperationOutcome = {
+    operationId: member.operationId,
+    attemptId: member.attemptId,
+    claimGeneration: member.claimGeneration,
+    desiredStateSequence: 1,
+    outcome: { kind: "abandoned", reason: "claimant-cancelled" },
+  };
+  validation.assertClaimedOperationOutcome(outcome);
+  return outcome;
+}
+async function exportFixture() {
+  const f = await liveExportFixture();
+  f.platform.claims.push(await f.claim());
+  return f;
+}
 
 describe("connector-operation-protocol-schema", () => {
-  it.each(["listing", "order-pull"] as const)(
-    "rejects a valid live-export result substituted for %s with matching identity and digest",
+  it.each(["listing", "live-export"] as const)(
+    "rejects another kind's valid result substituted for a %s member with matching identity",
     async (kind) => {
-      const f = kind === "listing" ? await coordinatorFixture() : await pullFixture();
+      const f = kind === "listing" ? await coordinatorFixture() : await exportFixture();
       expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
       const state = await f.journal.read(f.input.connectionId);
       const member = state.members[0];
       expect(() => assertTotalResult(member.receipt!, [member])).not.toThrow();
-      const result = { outcomes: [substitutedExport(member)] };
-      // A live-export outcome is valid wire grammar; only the member-bound total result refuses the substitution.
+      const result = { outcomes: [kind === "listing" ? substitutedExport(member) : substitutedListing(member)] };
+      // The outcome is valid wire grammar; only the member-bound total result refuses the substitution.
       expect(() => parseExecutorResult(result)).not.toThrow();
       expect(() => assertTotalResult(result, [member])).toThrow();
       await expect(
@@ -80,54 +82,6 @@ describe("connector-operation-protocol-schema", () => {
       expect(await f.journal.read(f.input.connectionId)).toEqual(state);
     },
   );
-  it("kills exact-order-pull narrowing removal before handing a foreign outcome to handoff validation", async () => {
-    const f = await pullFixture();
-    await f.coordinator().coordinate(f.input);
-    const member = (await f.journal.read(f.input.connectionId)).members[0];
-    const result = { outcomes: [substitutedExport(member)] };
-    const source = readFileSync(new URL("../domain/operation-protocol.ts", import.meta.url), "utf8");
-    const guard = 'outcome.operationKind !== "tcgplayer-order-pull" ||';
-    expect(source.split(guard)).toHaveLength(2);
-    for (const bypass of [false, true]) {
-      // Admit a canonically valid shared outcome only at the parser seam so its older
-      // order-pull-only schema cannot hide the total-result discriminator under test.
-      const validateOutcome = vi.fn((value: unknown) => {
-        if (
-          value &&
-          typeof value === "object" &&
-          "operationKind" in value &&
-          value.operationKind === "tcgplayer-live-export"
-        )
-          assertClaimedLiveExportOutcome(value);
-        else pullCodec.assertClaimedOrderPullOutcome(value);
-      });
-      const validateHandoff = vi.fn(handoff.assertHandoffOutcome);
-      const evaluated = evaluate(bypass ? source.replace(guard, "") : source, {
-        "../../outbound-sync/domain/contracts": contracts,
-        "../../outbound-sync/domain/validation": validation,
-        "../../listing-composition/domain/codecs": listing,
-        "../../publication-port/domain/validation": provider,
-        "../../connector-feed/domain/run-settlement": settlement,
-        "./extension-records": records,
-        "../../outbound-sync/domain/order-pull-codec": { ...pullCodec, assertClaimedOrderPullOutcome: validateOutcome },
-        "../../outbound-sync/domain/ready-to-ship-canary": canary,
-        "./order-pull-handoff": { ...handoff, assertHandoffOutcome: validateHandoff },
-        "../../outbound-sync/domain/live-export-codec": {
-          ...liveExportCodec,
-          assertClaimedLiveExportOutcome: validateOutcome,
-        },
-        "./live-export-handoff": liveExportHandoff,
-        "./staged-import-dispatch": stagedImport,
-        "./staged-import-fit": stagedImportFit,
-        "./operation-codec": operationCodec,
-      });
-      if (typeof evaluated.assertTotalResult !== "function") throw new Error("missing total-result validator");
-      const validate = evaluated.assertTotalResult;
-      expect(() => validate(result, [member])).toThrow();
-      expect(validateOutcome).toHaveBeenCalledTimes(1);
-      expect(validateHandoff).toHaveBeenCalledTimes(bypass ? 1 : 0);
-    }
-  });
   it("retains the listing-only 16 KiB wire ceiling independently of stricter field bounds", () => {
     // Isolate the transport ceiling; real schema validation has its own smaller scalar limits.
     const validator = vi.spyOn(validation, "assertClaimedOperationOutcome").mockImplementation(() => {});

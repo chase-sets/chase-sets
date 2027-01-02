@@ -2,14 +2,15 @@ import { definePolicy } from "@chase-sets/platform-policy/define-policy";
 import { manualSyncIngestContract } from "../../manual-sync/domain/contracts";
 import { OUTBOUND_CLAIM_LEASE_MIN_MS, OUTBOUND_CLAIM_LEASE_MAX_MS } from "../../outbound-sync/domain/validation";
 import { assertClosedRecord } from "../../connections/domain/validation";
-import { orderPullProgressByteLimit } from "../../outbound-sync/domain/order-pull-progress";
 
 // Mirrors assertReserveClaimedOutboundOperationsInput; the source-parity test binds this ceiling.
 export const connectorMaxOperations = 1_000_000;
 
+// What a report may hold besides its members, whatever their number.
+const reportAllowanceBytes = 65_536 + 1_048_576;
+
 export function connectorReportMaxBytes(policy: ConnectorPolicy): number {
-  // A connection has at most one pull; its bounded progress does not shrink with the listing count.
-  return policy.maxOperationsPerClaim * 16_384 + 65_536 + orderPullProgressByteLimit;
+  return policy.maxOperationsPerClaim * 16_384 + reportAllowanceBytes;
 }
 
 export const connectorPolicyKeys = [

@@ -263,7 +263,7 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
       }
       return { ready: true };
     },
-    async dispatchOnce(unit, signal, _pull, _stagedImport, execution) {
+    async dispatchOnce(unit, signal, _stagedImport, execution) {
       const attempt = member(unit);
       if (!execution || attempt.handoff) refuse();
       const { payload } = attempt;
@@ -304,7 +304,7 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
       if (!plaintext) return retire(attempt, handoff, "raw-unreadable");
       return admit(attempt, handoff, plaintext, budget, execution);
     },
-    async reconcileAmbiguous(unit, _pull, execution) {
+    async reconcileAmbiguous(unit, execution) {
       const attempt = member(unit);
       const handoff = attempt.handoff;
       // Never fetch inside an ambiguous operation; only the scheduler's next boundary mints a new exportId.

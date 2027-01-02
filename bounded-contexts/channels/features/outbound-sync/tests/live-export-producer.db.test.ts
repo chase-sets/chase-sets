@@ -13,20 +13,18 @@ import type { ConnectorTransportServices } from "../../connector-feed/api/transp
 import type { ClaimedLiveExportOperation } from "../domain/contracts";
 import type { ClaimedLiveExportOutcome } from "../domain/live-export-codec";
 import { deriveLiveExportId } from "../api/live-export-payload";
-import { syntheticAuthority } from "./order-pull-fixtures";
 import { outboundSyncSchemaMigrations } from "../read-model/schema";
 import { capabilityIgnoredStore } from "./live-export-capability-mutant";
 import { createOutboundOperationStore } from "../api/store";
 import { assertChannelListingDelistDirective } from "../../listing-composition/domain/codecs";
 
-const capable = { capabilities: ["tcgplayer-live-export", "tcgplayer-order-pull"] };
+const capable = { capabilities: ["tcgplayer-live-export"] };
 const start = Date.parse("2026-10-07T12:00:00Z");
 const interval = connectorPolicyDefaults.liveExportIntervalSeconds * 1000;
 
 describeDb("live-export-producer", () => {
   let held = false;
   const h = transportDatabase("live_export_9285", {
-    resolveTcgplayerOrderPullAuthority: async () => syntheticAuthority,
     readChannelHealthHold: async () => held,
   });
   beforeEach(() => {
@@ -158,11 +156,11 @@ describeDb("live-export-producer", () => {
     ).toBe(409);
   });
 
-  it("live-export-claim-capability: incapable and manual claims exclude exports; capable claims reserve alone ahead of pull/listing work", async () => {
+  it("live-export-claim-capability: incapable and manual claims exclude exports; capable claims reserve alone ahead of listing work", async () => {
     at(0);
     await tick();
     expect(await claim({})).toBeNull();
-    expect(await claim({ capabilities: ["tcgplayer-order-pull"] })).toBeNull();
+    expect(await claim({ capabilities: ["publish"] })).toBeNull();
     expect(
       await h.services.outboundSync.reserveClaimedOutboundOperations({
         registry: channelProviderRegistry,
@@ -172,12 +170,10 @@ describeDb("live-export-producer", () => {
         leaseMs: connectorPolicyDefaults.leaseMs,
       }),
     ).toBeNull();
-    await h.services.outboundSync.scheduleDueOrderPulls({ registry: channelProviderRegistry });
     await h.enqueue("live_export_mix");
     const { reservation } = await claimed();
     expect(reservation.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-live-export"]);
     const all = { capabilities: [...capable.capabilities, "publish"] };
-    expect((await claim(all))?.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-order-pull"]);
     expect(await claim()).toBeNull();
     expect((await claim(all))?.operations.map((member) => member.operationKind)).toEqual(["publish"]);
   });

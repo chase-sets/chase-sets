@@ -7,8 +7,6 @@ import * as protocol from "../domain/operation-protocol";
 import * as failure from "../domain/connector-failure";
 import * as journal from "../integrations/connector-indexeddb";
 import * as retention from "../domain/raw-export-record";
-import * as handoff from "../domain/order-pull-handoff";
-import * as execution from "../domain/order-pull-execution";
 import * as liveExportExecution from "../domain/live-export-execution";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
@@ -28,8 +26,6 @@ import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
 import * as stagedLiveBasis from "../../connector-feed/domain/staged-live-basis";
-import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
-import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import * as records from "../domain/extension-records";
 import * as codec from "../domain/operation-codec";
 import * as liveExport from "@chase-sets/tcgplayer-market-observations/live-export";
@@ -149,7 +145,6 @@ export function mutatedCoordinator(
       "../../outbound-sync/domain/validation": validation,
       "../domain/raw-export-record": retention,
       "../domain/operation-protocol": protocol,
-      "../domain/order-pull-handoff": handoff,
       "../domain/live-export-handoff": liveExportHandoff,
       "../domain/staged-import-dispatch": stagedImport,
     });
@@ -157,14 +152,10 @@ export function mutatedCoordinator(
   const result = evaluate(source, {
     "../../outbound-sync/domain/validation": validation,
     "./raw-export-record": retention,
-    "./order-pull-handoff": handoff,
-    "./order-pull-execution": execution,
     "./live-export-execution": liveExportExecution,
     "./staged-import-dispatch": stagedImport,
     "./staged-import-fit": stagedImportFit,
     "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
-    "../../outbound-sync/domain/order-pull-codec": pullCodec,
-    "../../outbound-sync/domain/ready-to-ship-canary": canary,
     "../integrations/connector-indexeddb": journalModule,
     "./operation-protocol": protocol,
   });
@@ -230,7 +221,6 @@ export function mutatedStagedImport(
         "../../outbound-sync/domain/validation": validation,
         "../domain/raw-export-record": retention,
         "../domain/operation-protocol": protocol,
-        "../domain/order-pull-handoff": handoff,
         "../domain/live-export-handoff": liveExportHandoff,
         "../domain/staged-import-dispatch": dispatchModule,
       })
@@ -238,14 +228,10 @@ export function mutatedStagedImport(
   const coordinatorModule = evaluate(edited("../domain/operation-coordinator.ts", edits.coordinator ?? []), {
     "../../outbound-sync/domain/validation": validation,
     "./raw-export-record": retention,
-    "./order-pull-handoff": handoff,
-    "./order-pull-execution": execution,
     "./live-export-execution": liveExportExecution,
     "./staged-import-dispatch": dispatchModule,
     "./staged-import-fit": fitModule,
     "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
-    "../../outbound-sync/domain/order-pull-codec": pullCodec,
-    "../../outbound-sync/domain/ready-to-ship-canary": canary,
     "../integrations/connector-indexeddb": journalModule,
     "./operation-protocol": protocol,
     "./staged-basis": basisModule,

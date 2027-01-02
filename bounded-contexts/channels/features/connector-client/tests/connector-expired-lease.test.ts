@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { browserPayloadDigest, OperationProtocolError } from "../domain/operation-protocol";
+import { OperationProtocolError } from "../domain/operation-protocol";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { rawExportLifetime } from "../domain/raw-export-record";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { liveExportFixture } from "./live-export-test-support";
-import { pullFixture } from "./connector-order-pull-test-support";
 import { floorFixture } from "./staged-import-floor-test-support";
 
 type Fixture = Awaited<ReturnType<typeof coordinatorFixture>>;
@@ -185,33 +184,6 @@ describe("work whose lease ran out while the browser slept", () => {
     f.setNow(Date.parse(first.leaseExpiresAt) + rawExportLifetime);
     await run();
     expect(await held(f)).toEqual([]);
-  });
-
-  it("an order pull whose accepted orders changed while it slept starts over", async () => {
-    const f = await pullFixture();
-    const references = ["SYNTHETIC-ORDER-1"];
-    const work = { chunkId: 1, references, postedReferences: references, acceptedReferences: [] as string[] };
-    const claimed = async (accepted: string[], next = {}) => {
-      const payload = { ...f.payload, work: { ...work, acceptedReferences: accepted } };
-      const operation = { ...f.claim.operations[0]!, payload, payloadDigest: await browserPayloadDigest(payload) };
-      return { ...f.claim, operations: [{ ...operation, ...next }] };
-    };
-    f.claims[0] = await claimed([]);
-    f.dispatch.mockRejectedValueOnce(new Error("synthetic-sleep-during-pull"));
-    const run = () => f.coordinator().coordinate(f.input);
-    await run();
-    const end = Date.parse(f.claim.leaseExpiresAt);
-    f.setNow(end);
-    f.claims.push({
-      ...(await claimed(references, { attemptId: "attempt-2", claimGeneration: 2 })),
-      reservationId: "reservation-2",
-      reservedAt: new Date(end).toISOString(),
-      leaseExpiresAt: new Date(end + 1_800_000).toISOString(),
-    });
-    f.dispatch.mockImplementationOnce(async (_unit, _signal, pull) => pull!.result("completeness-unproven"));
-    expect((await run()).outcome).toBe("ok");
-    expect(f.dispatch).toHaveBeenCalledTimes(2);
-    expect(await held(f)).toEqual([["reservation-2", "acked"]]);
   });
 
   it("a staged import's lost settlement is still sent after its lease, until the server refuses it", async () => {

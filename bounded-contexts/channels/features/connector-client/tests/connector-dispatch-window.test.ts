@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
-import { pullFixture } from "./connector-order-pull-test-support";
 import { liveExportFixture } from "./live-export-test-support";
 
 describe("connector dispatch window", () => {
@@ -57,7 +56,8 @@ describe("connector dispatch window", () => {
 
   it("keeps a second profile prepared across restarts and shares one budget across executors, not sellers", async () => {
     const first = await coordinatorFixture();
-    const replacement = await pullFixture();
+    const replacement = await liveExportFixture();
+    replacement.platform.claims.push(await replacement.claim());
     const other = await coordinatorFixture("operation", {
       connectionId: "connection-2",
       pairingId: "pairing-2",
@@ -72,7 +72,8 @@ describe("connector dispatch window", () => {
         if (!req.url.endsWith("/claim")) return platform(req);
         const window = (await req.clone().json()).providerWindow;
         if (!window) return platform(req);
-        const key = f.input.connectionId;
+        // The replacement profile belongs to the first seller; only the third fixture is another seller.
+        const key = f === other ? "another-seller" : "one-seller";
         windows.push(window.phase);
         const allowed = window.phase === "complete" || (busy.get(key) ?? 0) <= now;
         if (allowed) busy.set(key, now + (window.phase === "complete" ? 10_000 : 1_800_000));
@@ -87,16 +88,16 @@ describe("connector dispatch window", () => {
     await first.coordinator().coordinate(first.input);
     expect(first.dispatchOnce).toHaveBeenCalledOnce();
     await replacement.coordinator().coordinate(replacement.input);
-    expect(replacement.dispatch).not.toHaveBeenCalled();
+    expect(replacement.provider.calls).toHaveLength(0);
     expect((await replacement.journal.read(replacement.input.connectionId)).members[0].state).toBe("prepared");
     await other.coordinator().coordinate(other.input);
     expect(other.dispatchOnce).toHaveBeenCalledOnce();
     now += 9_999;
     await replacement.coordinator().coordinate(replacement.input);
-    expect(replacement.dispatch).not.toHaveBeenCalled();
+    expect(replacement.provider.calls).toHaveLength(0);
     now++;
     await replacement.coordinator().coordinate(replacement.input);
-    expect(replacement.dispatch).toHaveBeenCalledOnce();
+    expect(replacement.provider.calls).toHaveLength(1);
     expect(windows.filter((phase) => phase === "complete")).toHaveLength(3);
   });
 

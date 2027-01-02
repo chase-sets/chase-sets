@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { channelProviderRegistry, createChannelProviderRegistry } from "../../publication-port/api/registry";
 import { createOutboundOperationStore } from "../../outbound-sync/api/store";
-import * as orderPull from "../../outbound-sync/api/order-pull";
 import { createUnavailableOutboundSyncServices } from "../../outbound-sync/tests/test-support";
 import { createConnectorFeedRuntime, type ConnectorFeedServices } from "../api/runtime";
 import { createConnectorTransport } from "../api/transport";
@@ -235,49 +234,6 @@ describe("connector authority and producer boundary", () => {
       h.services.claim(h.input, { providerWindow: { ...providerWindow, nonce: "not-a-nonce" } }, h.identify),
     ).rejects.toThrow();
   });
-  it("uses the oldest eligible listing as the cutoff before a pull can reserve", async () => {
-    const enqueuedAt = "2026-10-07T11:58:00.000Z";
-    const row = {
-      operation_kind: "publish",
-      operation_id: "listing",
-      payload: { kind: "delist" },
-      enqueued_at: enqueuedAt,
-      source_occurred_at: enqueuedAt,
-    };
-    const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({
-      rows: sql.includes("FROM channel_connections")
-        ? [{ connection_id: "connection_test", provider_key: "tcgplayer", environment: "sandbox", status: "active" }]
-        : sql.includes("channel_outbound_operations")
-          ? [row]
-          : [],
-    }));
-    const store = createOutboundOperationStore(
-      {
-        db: { query, connect: async () => ({ query, release: () => undefined }) },
-        readAdditionalOutboundHold: async () => ({ held: false, sources: [] }),
-      },
-      { assertDelistDirective: () => {} },
-    );
-    const reserve = vi.spyOn(orderPull, "reserveOrderPull").mockResolvedValue(null);
-    try {
-      const claim = await store.reserveConnectorClaimedOperations({
-        connectionId: "connection_test",
-        claimant: { claimantKind: "connector", claimantId: "pair_test" },
-        registry: channelProviderRegistry,
-        maxOperations: 2,
-        leaseMs: 1_800_000,
-        capabilities: ["publish", "tcgplayer-order-pull"],
-      });
-      expect(claim?.operations[0].operationId).toBe("listing");
-      expect(reserve).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.objectContaining({ oldestListingAt: enqueuedAt }),
-      );
-    } finally {
-      reserve.mockRestore();
-    }
-  });
   it("rejects connector claimants on both generic listing ports unless explicitly composing a non-feed batch", async () => {
     const query = vi.fn<PgTransactionalPool["query"]>().mockRejectedValue(new Error("unexpected query"));
     const store = createOutboundOperationStore(
@@ -302,7 +258,7 @@ describe("connector authority and producer boundary", () => {
   });
   it.each([
     { capabilities: [], delay: 0, selectsListings: false },
-    { capabilities: ["tcgplayer-order-pull"], delay: 0, selectsListings: false },
+    { capabilities: ["tcgplayer-live-export"], delay: 0, selectsListings: false },
     { capabilities: ["publish"], delay: 0, selectsListings: true },
     { capabilities: ["publish"], delay: 61_000, selectsListings: false },
   ] as const)(
@@ -370,15 +326,17 @@ describe("connector authority and producer boundary", () => {
       }),
     );
   });
-  it("passes only a declared order-pull capability to the producer and refuses unknown capabilities before authority", async () => {
+  it("passes only a declared live-export capability to the producer and refuses unknown capabilities before authority", async () => {
     const h = harness();
-    await h.services.claim(h.input, { capabilities: ["tcgplayer-order-pull"] }, h.identify, true);
-    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ capabilities: ["tcgplayer-order-pull"] }));
+    await h.services.claim(h.input, { capabilities: ["tcgplayer-live-export"] }, h.identify, true);
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ capabilities: ["tcgplayer-live-export"] }));
     for (const body of [
       { capabilities: ["listing-publish"] },
-      { capabilities: ["tcgplayer-order-pull", "tcgplayer-order-pull"] },
-      { capabilities: "tcgplayer-order-pull" },
-      { operationKinds: ["tcgplayer-order-pull"] },
+      { capabilities: ["tcgplayer-order-pull"] },
+      { readyToShipCanary: true },
+      { capabilities: ["tcgplayer-live-export", "tcgplayer-live-export"] },
+      { capabilities: "tcgplayer-live-export" },
+      { operationKinds: ["tcgplayer-live-export"] },
     ]) {
       const refused = harness();
       await expect(refused.services.claim(refused.input, body, refused.identify)).rejects.toMatchObject({

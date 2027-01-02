@@ -3817,7 +3817,6 @@ export const englishTranslations = {
   "channels.attention.connector.idle": "No connector activity yet",
   "channels.attention.connector.inFlight": "In progress since {at}",
   "channels.attention.connector.kind.live-export": "Live export",
-  "channels.attention.connector.kind.order-pull": "Order pull",
   "channels.attention.connector.kind.staged-import-batch": "Staged import batch",
   "channels.attention.connector.lastSucceeded": "Last succeeded {at}",
   "channels.attention.connector.notSucceeded": "No success yet",
