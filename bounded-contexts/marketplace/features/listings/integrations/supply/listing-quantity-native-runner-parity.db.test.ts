@@ -1526,7 +1526,7 @@ it.skipIf(!config)(
         "r-retry-incumbent-r1-W=resolved",
         "r-retry-w1-W=already resolved",
         "r-retry-incumbent-w1-W=already-resolved",
-        "r-order=applied 39:1:1",
+        "r-order=applied 44:1:1",
         "x-steps=reset,recovery stalled",
         "x-incumbent=Projection group 'marketplace.marketplace-listing-quantity-reaction' cannot complete rebuild with blocked streams.",
         'x-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
