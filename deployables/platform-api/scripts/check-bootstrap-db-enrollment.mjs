@@ -130,7 +130,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     cases: [
       {
         name: "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state",
-        identity: "d1e474edc128ab82",
+        identity: "5f477c048d88d1b4",
       },
       {
         name: "enumerates stream-sourced seed-state coverage from the runtime mount list",
@@ -256,7 +256,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     cases: [
       {
         name: "reconciles all required aggregates for a clean scenario-seed-only module seed",
-        identity: "171a60b463165ad5",
+        identity: "4becef2f11d246a9",
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",

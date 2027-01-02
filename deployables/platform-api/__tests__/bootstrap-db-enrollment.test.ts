@@ -1295,7 +1295,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const expected = [
       {
         name: "reconciles all required aggregates for a clean scenario-seed-only module seed",
-        identity: "171a60b463165ad5",
+        identity: "4becef2f11d246a9",
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
