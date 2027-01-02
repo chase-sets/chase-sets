@@ -327,7 +327,7 @@ export async function links(bench: Bench) {
   type Review = Readonly<{
     review: Readonly<{ status: string; counts: unknown; needsYou: Readonly<{ items: readonly Line[] }> }>;
   }>;
-  const none = { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0 };
+  const none = { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0, answered: 0 };
   for (const [caller, status, counts, first] of [
     ["owner", "needs-you", linked, 4],
     ["stranger", "matching", { ...none, matching: 1 }, 0],

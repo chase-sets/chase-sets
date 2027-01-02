@@ -192,13 +192,16 @@ Tracking:
 | Provider | Production role | Catalog authority | Explicitly not Catalog truth |
 | --- | --- | --- | --- |
 | TCGdex | Primary free Pokemon card-print and image-evidence source for series, expansions, cards, languages, and image URI evidence where approved | Series/expansion identifiers, card-print identifiers, collector/local numbers, printed names, language facts, rarity, variant facts, image URI evidence when approved, and freshness diagnostics | Prices, market prices, seller or account facts, raw provider bodies, and unapproved provider imagery copies |
+| Scrydex | Pictures of single Pokemon prints that TCGdex has one shared picture for, as listed in the repository | Nothing but the picture of a listed print. No API request is made for it | Card identity, names, variants, prices, and every picture that is not listed |
 | TCGplayer | Pokemon marketplace product, SKU, group/set, sealed-product, and external-reference identity source through the existing Chase Sets automation path | Product id external-reference candidates, SKU external-product-reference candidates after selected Options validate, group/set-name matching evidence, condition/language/printing/sealed-form evidence, marketplace product image URI evidence when approved | Prices as Catalog identity, market prices as Catalog truth, latest sales, seller/account facts, inventory, listings, orders, messages, cookies, and session material |
 
 TCGplayer Product ids map to External Catalog Item Reference candidates;
 TCGplayer SKU ids map to External Product Reference candidates only after the
 selected Options validate against the active Catalog Product schema. TCGdex and
 TCGplayer are the only Pokemon sources approved for retained image URI evidence
-in the production sync path. Official Pokemon (pokemon.com) pages remain a
+in the production sync path, and Scrydex for the listed pictures of single
+prints. Scrydex approved the use of its images in writing (recorded 2027-01-02)
+and asks that they are stored by Chase Sets and not served from its hosts. Official Pokemon (pokemon.com) pages remain a
 validation-only reference cited as redacted validation labels only, never raw
 official text, imagery copies, or scraped payload bodies.
 

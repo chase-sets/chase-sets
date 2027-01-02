@@ -681,12 +681,13 @@ export const contextManifest = {
       surfaces: [
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/answer",
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/start-over",
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/confirm-printings",
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/form",
       ],
       visibleDestination: {
         description:
-          "A seller answers one channel SKU question, confirms the printing of several at once, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
+          "A seller answers one channel SKU question, confirms the printing of several at once, ignores a SKU, starts one over, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
       },
       proof: {
         authoritativeResponse:
