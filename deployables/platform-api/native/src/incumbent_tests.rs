@@ -144,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x1fb7_f245_67bb_71a6,
+            0x5340_2899_0082_81e1,
         ),
         (
             part(
@@ -217,7 +217,7 @@ fn the_typescript_is_the_one_this_follows() {
             part(
                 OBSERVABILITY,
                 "export function projectionFreshnessAuditMetricRecords(",
-                "\nexport function projectionInlineApplyOutcomeMetricRecord(",
+                "\nexport function recordProjectionWakeNotificationEmitted(",
             ),
             0xcfcf_1332_0019_033b,
         ),
