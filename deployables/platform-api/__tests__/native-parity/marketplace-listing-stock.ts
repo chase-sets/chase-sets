@@ -29,6 +29,7 @@ import { broken } from "./marketplace-review-states";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
 import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
+import * as outside from "./marketplace-elsewhere";
 import * as strikes from "./marketplace-strikes";
 import { slowly } from "./slow-commits";
 
@@ -58,7 +59,7 @@ const measured = {
   },
 } as const;
 
-const itemOf = (one: string) => one.replace("lst_", "inv_");
+export const itemOf = (one: string) => one.replace("lst_", "inv_");
 let holds = 7_000;
 /** A listing of five, of an item of its own with this many in stock, some of them held. */
 export async function stocked(bench: Bench, total: number, told: readonly Told[] = [], change: Row = {}, taken = 0) {
@@ -370,6 +371,69 @@ export async function putOnSale(bench: Bench) {
     await compare.same(`${name}, afterwards`, 200, bench.at(`${all}/${one}`, seller));
   }
   await begin(bench);
+  await bench.sync();
+}
+
+/** An item that may still sell in an eBay listing does not go on sale, and nothing is stored of the attempt. */
+export async function stockElsewhere(bench: Bench) {
+  await begin(bench);
+  const go = (one: string) => post(bench, one, publish, named());
+  const [lent, unsure] = ["listing_listed_elsewhere", "listing_outside_check_unavailable"] as const;
+  for (const [here, there] of doors) {
+    const by = (name: string) => `${name}, ${here}`;
+    const mine = await stocked(bench, 5);
+    await outside.added(bench, itemOf(mine));
+    const unnumbered = await stocked(bench, 9, [], slab);
+    const unpriced = await stocked(bench, 9, [], { priceAmount: null, priceCurrencyCode: null, feeLocks: [] });
+    const unmeasured = await stocked(bench, 9, [], { productMeasureSnapshot: null });
+    const absent = await listed(bench, [], measured);
+    for (const one of [unnumbered, unpriced, unmeasured, absent]) await outside.added(bench, itemOf(one));
+    const sold = await stocked(bench, 9, [onSale, pausedFor("quantity-sold")]);
+    await outside.added(bench, itemOf(sold));
+    const ask = go(mine);
+    await storing(bench, by("items that may sell elsewhere"), 0, async () => {
+      for (const door of [here, there])
+        await refused(bench, by(`one that may sell elsewhere at the ${door}`), lent, ask, { ...conflict, door });
+      for (const [name, one] of Object.entries({ unnumbered, unpriced, unmeasured, absent }))
+        await refused(bench, by(`one that may sell elsewhere and is ${name}`), lent, go(one), {
+          ...conflict,
+          door: there,
+        });
+      const code = "listing_quantity_sold";
+      await refused(bench, by("one that sold here and may elsewhere"), code, go(sold), { ...conflict, door: here });
+      await outside.silent(bench, async () => {
+        for (const door of [here, there])
+          await refused(bench, by(`one nobody can say it of at the ${door}`), unsure, ask, { status: 503, door });
+      });
+    });
+    await align(bench);
+    // The same request goes on sale once the seller has said that the eBay listing is over.
+    await outside.confirmed(bench, itemOf(mine));
+    await changed(bench, by("the same once it is confirmed"), 4, ask, done(mine, 3, published), there);
+
+    // An eBay listing that is managed here holds nothing back. One whose orders alone are counted does.
+    const managed = await stocked(bench, 5);
+    const counted = await stocked(bench, 5);
+    const others = await stocked(bench, 5);
+    const byAnother = await stocked(bench, 5);
+    for (const one of [managed, counted, byAnother]) await outside.added(bench, itemOf(one));
+    await outside.linked(bench, itemOf(managed));
+    await outside.linked(bench, itemOf(counted), "added");
+    await outside.linked(bench, itemOf(byAnother), "", { account_id: accounts.owner });
+    await outside.added(bench, itemOf(others), { account_id: accounts.owner });
+    for (const [name, one] of Object.entries({ managed, others }))
+      await changed(bench, by(`an item, ${name}`), 4, go(one), done(one, 3, published), here);
+    await storing(bench, by("items that are not managed"), 0, async () => {
+      for (const [name, one] of Object.entries({ counted, byAnother }))
+        await refused(bench, by(`an item, ${name}`), lent, go(one), { ...conflict, door: here });
+    });
+    await align(bench);
+    // How many are offered is not for Channels to say.
+    const offered = await stocked(bench, 9, [onSale]);
+    await outside.added(bench, itemOf(offered));
+    const fewer = post(bench, offered, quantity, of(3));
+    await changed(bench, by("fewer of one that may sell elsewhere"), 3, fewer, done(offered, 3, set), there);
+  }
   await bench.sync();
 }
 

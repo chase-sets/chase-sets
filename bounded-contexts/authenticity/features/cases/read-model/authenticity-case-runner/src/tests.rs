@@ -308,31 +308,28 @@ fn a_verdict_binds_its_lists_as_json() {
     );
 }
 
+/// An array is sent as a PostgreSQL array literal and an object as its JSON
+/// text in the payload's order, as node-postgres sends them.
 #[test]
-fn arrays_and_objects_bound_directly_stall() {
+fn arrays_and_objects_bind_as_node_postgres_sends_them() {
     let mut data = opened();
-    data["orderId"] = json!(["a"]);
-    assert_eq!(plan(&fact(OPENED, data)), Err(Stop::ArrayBind("orderId")));
-    assert_eq!(
-        plan(&fact(VERDICT, json!({"verdict": {"en": "x"}}))),
-        Err(Stop::ObjectBind("verdict"))
-    );
-    assert_eq!(
-        plan(&fact(RETURNED, json!({"returnReason": [1]}))),
-        Err(Stop::ArrayBind("returnReason"))
-    );
-    // A list bound through JSON.stringify is not a direct bind.
-    assert!(matches!(
-        plan(&fact(VERDICT, json!({"lineNotes": {"k": 1}}))),
-        Ok(Some(_))
-    ));
+    data["sellerAccountId"] = json!(["a", null, {"k": 1}]);
+    data["buyerAccountId"] = json!({"id": "acc_buyer", "en": [1.0], "2": "x"});
+    let values = planned(OPENED, data).values;
+    assert_eq!(values[2], s(r#"{"a",NULL,"{\"k\":1}"}"#));
+    assert_eq!(values[3], s(r#"{"2":"x","id":"acc_buyer","en":[1]}"#));
+    let values = planned(RETURNED, json!({"returnReason": [1]})).values;
+    assert_eq!(values[2], s(r#"{"1"}"#));
+    // A list bound through JSON.stringify is JSON and no array literal.
+    let values = planned(VERDICT, json!({"lineNotes": [1]})).values;
+    assert_eq!(values[5], s("[1]"));
 }
 
 #[test]
 fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     for kind in EVENT_TYPES {
         for payload in [json!("text"), json!([1]), Value::Null] {
-            assert_eq!(plan(&fact(kind, payload)), Err(Stop::Data), "{kind}");
+            assert_eq!(plan(&fact(kind, payload)), Err(NotAnObject), "{kind}");
         }
     }
     assert_eq!(
@@ -341,6 +338,6 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     );
     assert_eq!(
         plan_data("authenticity.case.viewed", &Map::new(), 1, AT),
-        Ok(None)
+        None
     );
 }

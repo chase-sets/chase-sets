@@ -202,13 +202,13 @@ async function setup(raw: PgTransactionalPool, authRaw: PgTransactionalPool, mar
         GRANT SELECT,INSERT ON channels_ebay_closed_accounts,channels_ebay_disconnect_records,event_store_events,
           event_configuration_store_identity,event_configuration_guard_history,channel_seller_market_evidence_pending_withdrawals ${writer};
         GRANT SELECT,INSERT,UPDATE ON event_store_streams,event_configuration_journal_heads,channel_tcgplayer_seller_binding_accounts,
-          channel_connector_liveness_authority ${writer};
+          channel_connector_liveness_authority,channels_ebay_card_origins ${writer};
         GRANT SELECT,DELETE ON channels_connection_credentials,channels_ebay_oauth_attempts,channels_ebay_seller_setup,
           channels_ebay_credential_refresh,channels_ebay_order_reads,channels_ebay_order_lines,channels_ebay_sale_links,
           channel_order_attention,channels_ebay_new_listings,channels_ebay_listing_checks,channel_seller_market_evidence_requests,
           channel_seller_market_evidence_subjects,channel_tcgplayer_seller_bindings,${emptied.join()} ${writer};
         GRANT UPDATE ON channel_order_history_scans ${writer};
-        GRANT SELECT ON channel_connector_inbound_events,channel_order_observations ${writer};
+        GRANT SELECT ON channel_connector_inbound_events,channel_order_observations,channels_ebay_listing_stock ${writer};
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq ${writer};
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,
           event_projection_recovery_markers,event_projection_cascade_progress ${writer};
@@ -345,6 +345,7 @@ const decided: Readonly<Record<string, readonly string[]>> = {
   channels_ebay_disconnect_records: ["disconnected_at"],
   channel_outbound_operations: ["terminal_at"],
   channel_connector_pairings: ["closed_at"],
+  channels_ebay_card_origins: ["managed_at", "retry_at"],
   auth_connector_grants: ["revoked_at"],
 };
 async function rows(db: PgQueryable) {
@@ -675,6 +676,33 @@ it.skipIf(!config)(
           selection: { connectionId, setupGeneration: 1 },
           selected_at: at,
         });
+        // Two cards were added from their listings, and one of those is managed.
+        for (const n of [1, 2])
+          await put(theirs.db, "channels_ebay_listing_stock", {
+            connection_id: connectionId,
+            listing_id: "listing-" + n,
+            account_id: account,
+            listing: {},
+            catalog_item_id: "cat_1",
+            grade_id: "grade",
+            storage_location_id: "storage-1",
+            status: "added",
+            item_id: "inv_" + n,
+            draft_id: "lst_" + n,
+            asked_at: at,
+            position: n,
+            updated_at: at,
+          });
+        await put(theirs.db, "channels_ebay_sale_links", {
+          connection_id: connectionId,
+          external_listing_id: "listing-1",
+          variation: "",
+          account_id: account,
+          listing_id: "lst_1",
+          inventory_item_id: "inv_1",
+          counted_from: at,
+          sales_from: at,
+        });
         await put(theirs.db, "channels_ebay_setup_lifecycle", { connection_id: connectionId, first_activated_at: at });
         await put(theirs.db, "channels_ebay_setup_cycles", {
           connection_id: connectionId,
@@ -850,6 +878,15 @@ it.skipIf(!config)(
         expect(await staying()).toEqual(before);
         expect(await left("acc_full", "shop_full", "gone_full", full)).toEqual([]);
         expect(await left("acc_began")).toEqual([]);
+        expect(
+          await all(
+            ours.db,
+            "SELECT account_id,item_id,managed_at IS NOT NULL AS managed FROM channels_ebay_card_origins ORDER BY account_id,item_id",
+          ),
+        ).toEqual([
+          { account_id: "acc_full", item_id: "inv_1", managed: true },
+          { account_id: "acc_full", item_id: "inv_2", managed: false },
+        ]);
 
         // A closure that comes again finds nothing to do but to forget what a check of the seller's setup has recorded since.
         const whole = await rows(ours.db);
