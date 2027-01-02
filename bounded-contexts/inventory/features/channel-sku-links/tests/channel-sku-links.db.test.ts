@@ -677,6 +677,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       awaitingForm: 0,
       excluded: 0,
       matching: 1,
+      answered: 0,
     });
   });
 
@@ -817,7 +818,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
     const review = await service.readReview({ accountId: "acc_seller" });
     expect(review.status).toBe("needs-you");
-    expect(review.counts).toEqual({ matched: 1, needsYou: 1, awaitingForm: 0, excluded: 3, matching: 0 });
+    expect(review.counts).toEqual({ matched: 1, needsYou: 1, awaitingForm: 0, excluded: 3, matching: 0, answered: 0 });
     expect(review.needsYou.items).toEqual([
       {
         skuId: "7001002",
@@ -935,7 +936,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect((await service.readReview({ accountId: "acc_other" })).counts.matching).toBe(1);
     expect(await service.readReview({ accountId: "acc_nobody" })).toEqual({
       status: "nothing-yet",
-      counts: { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0 },
+      counts: { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0, answered: 0 },
       form: { assertion: null, assertedAt: null, revision: 0, awaiting: 0 },
       needsYou: { items: [], nextCursor: null },
     });
@@ -1333,7 +1334,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       const held = await service.readReview({ accountId: "acc_seller" });
       expect(held).toEqual({
         status: "needs-you",
-        counts: { matched: 0, needsYou: 0, awaitingForm: 3, excluded: 0, matching: 0 },
+        counts: { matched: 0, needsYou: 0, awaitingForm: 3, excluded: 0, matching: 0, answered: 0 },
         // Resolving the SKUs read the statement under lock, so its unanswered row now exists.
         form: { assertion: null, assertedAt: null, revision: 1, awaiting: 3 },
         needsYou: { items: [], nextCursor: null },
@@ -1366,7 +1367,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       const confirmed = await service.readReview({ accountId: "acc_seller" });
       expect(confirmed).toMatchObject({
         status: "all-set",
-        counts: { matched: 3, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0 },
+        counts: { matched: 3, needsYou: 0, awaitingForm: 0, excluded: 0, matching: 0, answered: 0 },
         form: { assertion: "all-raw", assertedAt: now(), revision: 2, awaiting: 0 },
       });
       const matched = await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus });
@@ -1628,7 +1629,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     });
 
     it.each(["all-raw", "raw-except-marked"] as const)(
-      "never makes a listing the seller set aside raw with %s, and asks about it once it is included again",
+      "never makes a listing the seller set aside raw with %s, and decides it by that answer once it is included again",
       async (assertion) => {
         const service = links();
         await listAndEnrich(service);
@@ -1665,7 +1666,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           product_id: null,
         });
 
-        // Included again: asked about by itself, never matched raw without the seller seeing it.
+        // Included again: asked about by itself, unless the seller said that every listing is raw.
         const [held] = (await service.readReviewItems({ accountId: "acc_seller", group: "excluded" })).items;
         expect(held!.skuId).toBe("7002001");
         expect(
@@ -1676,6 +1677,15 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
             ignored: false,
           }),
         ).toMatchObject({ kind: "saved" });
+        if (assertion === "all-raw") {
+          expect(await linkRow("7002001")).toMatchObject({ state: "matching", reason: null, raw_candidate: null });
+          expect(await service.rematchKnownFacts()).toBe(1);
+          expect(await linkRow("7002001")).toMatchObject({
+            state: "matched",
+            form_evidence: { source: "seller-confirmed-raw", assertion: "all-raw" },
+          });
+          return;
+        }
         expect(await linkRow("7002001")).toMatchObject({
           state: "needs-you",
           reason: "choose-form",
@@ -1871,8 +1881,8 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         )
       ).rows[0]!;
       // A raw statement is being made while the seller includes the listing again: the inclusion
-      // waits for it and then asks about the listing by itself, rather than leaving it on a question
-      // that was already answered.
+      // waits for it and then has the listing matched by it, rather than leaving it on a question that
+      // was already answered.
       const client = await pools.inventory.connect();
       let including: Promise<unknown> | null = null;
       let settled = false;
@@ -1906,12 +1916,11 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       } finally {
         client.release();
       }
-      expect(await including!).toMatchObject({ kind: "saved", ignored: false });
-      expect(await linkRow(aside!.skuId)).toMatchObject({
-        state: "needs-you",
-        reason: "choose-form",
-        raw_candidate: null,
-      });
+      // The answer names the revision the listing has now, so the seller can act on it again.
+      expect(await including!).toEqual({ kind: "saved", ignored: false, revision: Number(revision) + 2 });
+      expect(await linkRow(aside!.skuId)).toMatchObject({ state: "matching", reason: null, raw_candidate: null });
+      expect(await service.rematchKnownFacts()).toBe(1);
+      expect(await linkRow(aside!.skuId)).toMatchObject({ state: "matched" });
     });
 
     it("lets the seller mark the slabs and then confirm the rest are raw in one step", async () => {
@@ -1958,7 +1967,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         }),
       ).toEqual({ kind: "saved", revision: 3, moved: 2 });
       const review = await service.readReview({ accountId: "acc_seller" });
-      expect(review.counts).toEqual({ matched: 2, needsYou: 1, awaitingForm: 0, excluded: 0, matching: 0 });
+      expect(review.counts).toMatchObject({ matched: 2, needsYou: 1, awaitingForm: 0, excluded: 0, matching: 0 });
       // The marked slab now asks for its grading details; it was never stocked as raw.
       expect(
         review.needsYou.items.map((item) => [
@@ -2022,8 +2031,46 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       const service = links();
       await listAndEnrich(service);
       expect((await service.readReview({ accountId: "acc_seller" })).counts.awaitingForm).toBe(3);
-      // A graded unit of the card arrives after the SKUs were enriched and held.
+      const { look } = await lookThrough(service);
+      // A graded unit of the card arrives after the SKUs were enriched, held and shown.
       await stockGradedUnit();
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "raw-except-marked",
+          revision: 1,
+          look,
+        }),
+      ).toEqual({ kind: "saved", revision: 2, moved: 3 });
+      const review = await service.readReview({ accountId: "acc_seller" });
+      expect(review.counts).toMatchObject({ matched: 0, needsYou: 3, awaitingForm: 0, excluded: 0, matching: 0 });
+      expect(review.needsYou.items.map((item) => [item.reason, item.action.kind])).toEqual(
+        skus.map(() => ["choose-form", "choose-option"]),
+      );
+      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+      expect(await linkRow("7002001")).toMatchObject({ raw_candidate: null });
+    });
+
+    it("matches every listing of a card the seller also stocks graded once they say all are raw", async () => {
+      const service = links();
+      await stockGradedUnit();
+      await listAndEnrich(service);
+      // Nothing is said yet, so each of them may be that slab. One is marked, one is set aside.
+      expect(await linkRow("7002003")).toMatchObject({ state: "needs-you", reason: "choose-form" });
+      const items = (await service.readReview({ accountId: "acc_seller" })).needsYou.items;
+      await service.answer({
+        accountId: "acc_seller",
+        skuId: "7002001",
+        revision: items[0]!.revision,
+        optionId: "opt_graded",
+      });
+      await service.setIgnored({
+        accountId: "acc_seller",
+        skuId: "7002002",
+        revision: items[1]!.revision,
+        ignored: true,
+      });
       expect(
         await service.setFormAssertion({
           accountId: "acc_seller",
@@ -2031,14 +2078,151 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
           assertion: "all-raw",
           revision: 1,
         }),
-      ).toEqual({ kind: "saved", revision: 2, moved: 3 });
-      const review = await service.readReview({ accountId: "acc_seller" });
-      expect(review.counts).toEqual({ matched: 0, needsYou: 3, awaitingForm: 0, excluded: 0, matching: 0 });
-      expect(review.needsYou.items.map((item) => [item.reason, item.action.kind])).toEqual(
-        skus.map(() => ["choose-form", "choose-option"]),
+      ).toEqual({ kind: "saved", revision: 2, moved: 1 });
+      expect(await service.rematchKnownFacts()).toBe(1);
+      expect(await linkRow("7002003")).toMatchObject({
+        state: "matched",
+        form_evidence: { source: "seller-confirmed-raw", assertion: "all-raw" },
+      });
+      expect(await linkRow("7002001")).toMatchObject({ state: "needs-you", reason: "choose-details" });
+      expect(await linkRow("7002002")).toMatchObject({ state: "needs-you", reason: "choose-form" });
+      // What the connector reads later is matched at once.
+      await holdMore(service, ["7002004"]);
+      expect(await linkRow("7002004")).toMatchObject({ state: "matched" });
+    });
+
+    it("takes back, with the next export, the questions an earlier release asked after all raw", async () => {
+      const service = links();
+      await stockGradedUnit();
+      await listAndEnrich(service);
+      await pools.inventory.query(
+        `UPDATE inventory_channel_sku_form_assertions SET assertion = 'all-raw', asserted_at = $1, asserted_by = 'usr_1'
+         WHERE account_id = 'acc_seller'`,
+        [now()],
       );
-      expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
-      expect(await linkRow("7002001")).toMatchObject({ raw_candidate: null });
+      await pools.inventory.query(
+        "UPDATE inventory_channel_sku_links SET seller_marked_slab = true WHERE sku_id = '7002001'",
+      );
+      const exported = () =>
+        service.noteListedSkus({
+          accountId: "acc_seller",
+          connectionId: "conn_1",
+          listings: skus.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
+        });
+      expect(await exported()).toEqual({ opened: 0 });
+      expect(await service.rematchKnownFacts()).toBe(2);
+      const settled = await Promise.all(skus.map(linkRow));
+      expect(settled.map((row) => [row.state, row.reason])).toEqual([
+        ["needs-you", "choose-form"],
+        ["matched", null],
+        ["matched", null],
+      ]);
+      // Another export finds nothing to take back.
+      await exported();
+      expect(await Promise.all(skus.map(linkRow))).toEqual(settled);
+    });
+
+    it("leaves a question alone when the seller stops saying all raw while an export takes questions back", async () => {
+      await stockGradedUnit();
+      await listAndEnrich(links());
+      const say = (assertion: string) =>
+        pools.inventory.query(
+          `UPDATE inventory_channel_sku_form_assertions
+           SET assertion = $1, asserted_at = $2, asserted_by = 'usr_1', revision = revision + 1
+           WHERE account_id = 'acc_seller'`,
+          [assertion, now()],
+        );
+      await say("all-raw");
+      const before = await Promise.all(skus.map(linkRow));
+      let found = 0;
+      const db = {
+        query: async (text: string, params?: unknown[]) => {
+          const result = await pools.inventory.query(text, params as never);
+          if (text.includes("statement.assertion = 'all-raw'")) {
+            found += result.rows.length;
+            await say("raw-except-marked");
+          }
+          return result;
+        },
+        connect: () => pools.inventory.connect(),
+      } as unknown as PgTransactionalPool;
+      await links(db).noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skus.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
+      });
+      expect(found).toBe(3);
+      expect(await Promise.all(skus.map(linkRow))).toEqual(before);
+    });
+
+    it("lets the seller start a listing over, linked or not, and decides it without their earlier answers", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      const of = async (group: "needs-you" | "awaiting-form" | "answered", skuId: string) =>
+        (await service.readReviewItems({ accountId: "acc_seller", group })).items.find((item) => item.skuId === skuId)!;
+      const answer = async (group: "needs-you" | "awaiting-form", skuId: string, optionId: string) => {
+        const { revision } = await of(group, skuId);
+        return service.answer({ accountId: "acc_seller", skuId, revision, optionId });
+      };
+      const startOver = (skuId: string, revision: number) =>
+        service.startOver({ accountId: "acc_seller", skuId, revision });
+
+      // Nothing was answered yet, so there is nothing to take back.
+      const held = await of("awaiting-form", "7002001");
+      expect(held).not.toHaveProperty("answers");
+      expect(await startOver("7002001", held.revision)).toEqual({ kind: "refused", reason: "not-asked" });
+
+      // A wrong click: it says so, and setting it aside and back forgets nothing.
+      await answer("awaiting-form", "7002001", "opt_graded");
+      for (const ignored of [true, false]) {
+        const revision = (await of("needs-you", "7002001"))?.revision ?? held.revision + 2;
+        await service.setIgnored({ accountId: "acc_seller", skuId: "7002001", revision, ignored });
+      }
+      const wrong = await of("needs-you", "7002001");
+      expect(wrong).toMatchObject({ reason: "choose-details", answers: ["Graded"] });
+      expect(await startOver("7002001", wrong.revision)).toEqual({
+        kind: "answered",
+        state: "needs-you",
+        revision: wrong.revision + 1,
+      });
+      expect(await linkRow("7002001")).toMatchObject({ reason: "confirm-raw-listings", seller_marked_slab: false });
+      // The same request again changes nothing.
+      expect(await startOver("7002001", wrong.revision)).toEqual({ kind: "refused", reason: "changed" });
+
+      // Answered to the end, it is linked and listed with what was answered.
+      await answer("awaiting-form", "7002001", "opt_graded");
+      await answer("needs-you", "7002001", "opt_psa");
+      await answer("needs-you", "7002001", "opt_10");
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "all-raw",
+        revision: 1,
+      });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ matched: 3, answered: 1 });
+      const linked = (await service.readReviewItems({ accountId: "acc_seller", group: "answered" })).items;
+      expect(linked).toEqual([
+        {
+          skuId: "7002001",
+          revision: expect.any(Number),
+          listing: listing("Card 7002001"),
+          reason: "linked",
+          action: { kind: "ignore" },
+          answers: ["Graded", "PSA", "Gem Mint 10"],
+        },
+      ]);
+      // All are raw by now, so without that answer it is raw as well.
+      expect(await startOver("7002001", linked[0]!.revision)).toMatchObject({ kind: "answered", state: "matched" });
+      expect(await linkRow("7002001")).toMatchObject({
+        state: "matched",
+        seller_marked_slab: false,
+        form_evidence: { source: "seller-confirmed-raw" },
+      });
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ matched: 3, answered: 0 });
+      expect(await service.startOver({ accountId: "acc_other", skuId: "7002001", revision: 1 })).toEqual({
+        kind: "refused",
+        reason: "changed",
+      });
     });
 
     /**
@@ -2084,8 +2268,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
             await service.setFormAssertion({
               accountId: "acc_seller",
               actorId: "usr_1",
-              assertion: "all-raw",
+              assertion: "raw-except-marked",
               revision: 0,
+              look: (await lookThrough(service)).look,
             }),
           ).toMatchObject({ kind: "saved", moved: 0 });
         }
@@ -2114,8 +2299,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
             await service.setFormAssertion({
               accountId: "acc_seller",
               actorId: "usr_1",
-              assertion: "all-raw",
+              assertion: "raw-except-marked",
               revision: 0,
+              look: (await lookThrough(service)).look,
             }),
           ).toEqual({ kind: "saved", revision: 2, moved: 0 });
         }
@@ -2150,7 +2336,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         }),
       ).toEqual({ kind: "saved", revision: 3, moved: 3 });
       const review = await service.readReview({ accountId: "acc_seller" });
-      expect(review.counts).toEqual({ matched: 0, needsYou: 3, awaitingForm: 0, excluded: 0, matching: 0 });
+      expect(review.counts).toMatchObject({ matched: 0, needsYou: 3, awaitingForm: 0, excluded: 0, matching: 0 });
       expect(
         review.needsYou.items.map((item) => [
           item.reason,
@@ -2181,7 +2367,13 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     it("asks about a SKU itself when the seller already stocks a graded unit of that card", async () => {
       await stockGradedUnit();
       const service = links();
-      await service.setFormAssertion({ accountId: "acc_seller", actorId: "usr_1", assertion: "all-raw", revision: 0 });
+      await service.setFormAssertion({
+        accountId: "acc_seller",
+        actorId: "usr_1",
+        assertion: "raw-except-marked",
+        revision: 0,
+        look: (await lookThrough(service)).look,
+      });
       await listAndEnrich(service);
       const review = await service.readReview({ accountId: "acc_seller" });
       expect(review.counts).toMatchObject({ matched: 0, needsYou: 3, awaitingForm: 0 });

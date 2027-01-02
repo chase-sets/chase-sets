@@ -1,5 +1,5 @@
 //! What a worker looks after beside its groups and jobs: the tables that every context's projections
-//! share, and how long refunds wait, which an alert reads.
+//! share, and how long refunds wait and how late its timed jobs are, which alerts read.
 use crate::{
     leased::{Board, Leased, Looked, rest},
     wait_stop,
@@ -149,6 +149,45 @@ pub async fn refunds(
         rest(LOOK, &stopping).await;
     }
 }
+
+/// Reads at once and then every minute how late the latest of the worker's timed jobs is, and goes on
+/// while the jobs stand still. The value rises while nothing is read. `told` hears of the jobs that
+/// the alert is about and of each read that failed.
+pub async fn lateness(
+    read: impl AsyncFn() -> Result<Vec<(String, f64)>, Failure>,
+    environment: &'static str,
+    stopping: watch::Receiver<bool>,
+    told: impl Fn(Result<&[(String, f64)], Cause>),
+) {
+    let latest = Arc::new(Mutex::new((Instant::now(), 0.0)));
+    let exported = Arc::clone(&latest);
+    chase_sets_observability::gauge("chase_sets_worker_job_late_seconds", move || {
+        let (read, late) = *exported.lock().unwrap_or_else(PoisonError::into_inner);
+        let label = KeyValue::new("environment", environment);
+        [(read.elapsed().as_secs_f64() + late, vec![label])]
+    });
+    while !*stopping.borrow() {
+        let late = tokio::select! {
+            late = read() => late,
+            () = wait_stop(stopping.clone()) => return,
+        };
+        match late {
+            Ok(late) => {
+                let seconds = late.first().map_or(0.0, |(_, seconds)| *seconds);
+                *latest.lock().unwrap_or_else(PoisonError::into_inner) = (Instant::now(), seconds);
+                let of = late.partition_point(|(_, seconds)| *seconds > LATE);
+                if of > 0 {
+                    told(Ok(&late[..of]));
+                }
+            }
+            Err(failure) => told(Err(failure.cause)),
+        }
+        rest(LOOK, &stopping).await;
+    }
+}
+
+/// The seconds at which the alert `worker-job-late` begins.
+const LATE: f64 = 600.0;
 
 #[cfg(test)]
 #[path = "care_tests.rs"]

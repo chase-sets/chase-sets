@@ -8,6 +8,7 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 pub mod aliases;
 mod elsewhere;
+mod prints;
 mod references;
 pub mod sets;
 #[cfg(test)]
@@ -175,17 +176,13 @@ impl Plan {
         };
         let name = at(sent, &["name"]).and_then(Value::as_str);
         let elsewhere = || elsewhere::picture(set_id, &number, name, &self.language);
-        let picture = named.or_else(elsewhere).or_else(|| {
+        let of_card = named.or_else(elsewhere).or_else(|| {
             let folder = pictures::folder_of_set(set_id)?;
             let language = &self.language;
             Some(format!(
                 "https://assets.tcgdex.net/{language}/{folder}/{number}"
             ))
         });
-        let urls = picture.iter();
-        let urls: Vec<_> = urls
-            .map(|image| pictures::file(image, &self.picture))
-            .collect();
         let released = of(&["releaseDate"]);
         let year = match released.as_ref().filter(|date| is_truthy(date)) {
             Some(date) => year(date.as_str()?),
@@ -210,15 +207,18 @@ impl Plan {
 
         let made = |(variant, references): (&variants::Variant, Vec<references::Reference>)| {
             let key = (!variant.is_primary).then_some(variant.key.as_str());
-            let pictured = picture.as_deref().filter(|_| key.is_some());
-            let disclaimer = pictured.map(|picture| {
-                let label = &variant.name;
-                let of = match pictures::is_of_pokemon_tcg_data(picture) {
-                    true => "Pokemon TCG Data",
-                    false => "TCGDex",
-                };
-                format!("{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern.")
-            });
+            let print = prints::picture(set_id, &number, &variant.key, &self.language);
+            let (of_print, is_shown) = match print {
+                Some(print) => (print.address, print.is_of_this_print),
+                None => (None, key.is_none()),
+            };
+            let picture = of_print.or_else(|| of_card.clone());
+            let urls = picture.iter();
+            let urls: Vec<_> = urls
+                .map(|image| pictures::file(image, &self.picture))
+                .collect();
+            let pictured = picture.as_deref().filter(|_| !is_shown);
+            let disclaimer = pictured.map(|picture| disclaimer(&variant.name, picture));
             let references: Vec<_> = references
                 .iter()
                 .map(|(provider, key)| json!({ "providerKey": provider, "externalKey": key }))
@@ -290,6 +290,22 @@ impl Plan {
         };
         Some(printed.iter().zip(references).map(made).collect())
     }
+}
+
+/// `buildImageDisclaimer`
+fn disclaimer(label: &str, picture: &str) -> String {
+    if pictures::is_of_print(picture) {
+        return format!(
+            "There is no image of this print. This Catalog Item represents the {label} variant, and the image shows the print most like it."
+        );
+    }
+    let of = match pictures::is_of_pokemon_tcg_data(picture) {
+        true => "Pokemon TCG Data",
+        false => "TCGDex",
+    };
+    format!(
+        "{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern."
+    )
 }
 
 impl Set {
