@@ -270,8 +270,6 @@ that is to show what is still missing. No environment sets it.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-   `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
-   queue a review of many Source Observations or merge candidates stay with the TypeScript API.
    `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
    who tells how the connections to providers stand
    ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
@@ -280,7 +278,9 @@ that is to show what is still missing. No environment sets it.
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
-   contexts too, unless it sets the second to something else, for example `local`.
+   contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
+   is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
+   `PLATFORM_API_NATIVE_EXCEPT`. `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` lists them.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -382,7 +382,8 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
+`/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -404,6 +405,7 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `catalog.detach-promotion-target-reference`, for operators, where `catalog-promotions` is named | [Which references an item no longer has](../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api/README.md) |
 | `POST /mcp`: `tools/call` of `catalog.create-scopes-from-proposals`, for operators, where `catalog-providers` is named | [Scope Records of proposed sets](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md) |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of [three tools of the Catalog](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#what-agents-take-from-it) that preview or confirm a batch of syncs and refresh a provider, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of `settlement.get-wallet`, `settlement.list-ledger-entries`, `settlement.list-payouts` and `settlement.get-payout` | The account's wallet and payouts |
 | `POST /mcp`: `tools/call` of `settlement.list-prepaid-attention` and `settlement.list-support-holds` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `settlement.set-aside-kept-funding-fact`, `settlement.return-kept-funding-facts` and `settlement.release-support-hold` | What became of it |
@@ -438,7 +440,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
    lists them. A tool is answered here only while each route that it tells of is,
    and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
-   TypeScript API here too. Every other tool is sent on before it is counted or kept.
+   TypeScript API here too. A context can also lack what a tool needs (`Runs::makes_too`). Every other tool is sent on
+   before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
    member it acts for may do it, gets 401 too, with the scopes to ask for. Anybody else who may not is told which
@@ -475,13 +478,17 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    until its last request has ended. Of a provider that fails the caller is told only that it did
    (`Stopped::Provider`), and the log has none of the provider's own words. A tool that changes nothing may find that
    only the TypeScript API can answer (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call
-   is sent on with its body. After something was sent that may be stored, it has failed here instead.
+   is sent on with its body. After something was sent that may be stored, it has failed here instead. A change can find
+   the same before its key is used (`Runs::admit`), and is sent on then too. It has then counted toward the changes that
+   this host allows its grant, and the TypeScript API counts it toward its own.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
    before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
    twice, once in each server.
+11. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider
+   (`Runs::is_slow`).
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
@@ -490,7 +497,7 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
 `native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`,
-`native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-providers-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-ordering-changes-parity.test.ts`,
@@ -764,7 +771,15 @@ It is not all that `bootstrap.ts` does:
 1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
    the TypeScript bootstrap.
 2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
-   to wait for it.
+   to wait for it, and where registration is by invitation so can the first registration. A page of Auth or Identity
+   that read its events again could keep people out for that time. Three of Settlement's pages (payouts, payout readiness
+   and protection coverage) are emptied before they are read again. Without the payouts a request could be let through
+   that a recent failure stops, without the readiness every request is refused, and without the coverage a refund can
+   miss what was reserved for it. So `native-projection-groups.test.ts` refuses a raised revision of any of these and
+   says what to do instead. Any other page whose revision a release raises is late until the worker has read its events
+   again. That is so for most pages with the TypeScript bootstrap too. In staging and production it brings forward those
+   of Auth and Identity (where the administrator's settings are given), those that Settlement and Commercial Terms build
+   from their own events, and those the Catalog's seed reads.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
@@ -808,7 +823,8 @@ Besides the routes that are left to it, this host needs first:
 contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
 `PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
-`platform-health`: the browser tests wait until the API says that it is ready.
+`platform-health`: the browser tests wait until the API says that it is ready. Streams of events are counted
+where the TypeScript API counts them, so the host answers those of the contexts it has too.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
@@ -864,7 +880,8 @@ One test needs a database and is ignored without being asked for:
 
 ## Streams
 
-Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`). Previews answer all of them here. In staging
+and in production they stay with the TypeScript API.
 
 1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
    ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same

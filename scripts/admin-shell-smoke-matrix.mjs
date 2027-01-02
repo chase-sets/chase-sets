@@ -747,6 +747,14 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     answerKey: "items",
   },
   {
+    id: "SMOKE-READ-AUTHENTICITY-CASES-REFUSED",
+    context: "authenticity",
+    path: "/api/authenticity/cases",
+    needs: "authenticity.view",
+    status: 403,
+    answerKey: "error",
+  },
+  {
     id: "SMOKE-READ-INVENTORY-RECOVERED-ITEMS",
     context: "inventory",
     path: "/api/inventory/recovered-items?limit=1",

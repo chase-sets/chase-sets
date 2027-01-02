@@ -125,6 +125,8 @@ pub struct Heard {
     health: BTreeMap<String, Health>,
     /// The groups that have their turn.
     turning: BTreeSet<String>,
+    /// Those that this worker's own host has served since the worker began.
+    served: BTreeSet<String>,
 }
 
 impl Heard {
@@ -143,6 +145,13 @@ impl Heard {
 
     pub fn turning(&self) -> &BTreeSet<String> {
         &self.turning
+    }
+
+    /// Whether the host of this worker has applied a pass of the group, goes on with its rebuild, or
+    /// waits there for a blocked stream. What another worker did does not count, and `completed` and
+    /// a `recovered` may tell of that.
+    pub fn is_confirmed(&self, group: &str) -> bool {
+        self.served.contains(group)
     }
 
     /// `nativeProjectionRecovery` of the status page.
@@ -212,7 +221,11 @@ impl Heard {
                 }
                 None
             }
-            "status" | "completed" | "recovering" => None,
+            "status" | "completed" => None,
+            "recovering" => {
+                self.served.insert(of("group")?);
+                None
+            }
             "failed" => {
                 let group = of("group")?;
                 let health = self.health_of(&group, now());
@@ -235,6 +248,9 @@ impl Heard {
                     "failed" => (Outcome::Failed, "degraded"),
                     _ => return None,
                 };
+                if outcome == Outcome::Blocked {
+                    self.served.insert(group.clone());
+                }
                 let health = self.health_of(&group, now());
                 health.recoveries += 1;
                 health.last = outcome.word();
@@ -247,9 +263,12 @@ impl Heard {
             }
             "ran" => {
                 let (outcome, ms) = (of("outcome")?, event.get("runMs")?.as_u64()?);
-                let processed = event.get("processed")?.as_u64()?;
+                let (group, processed) = (of("group")?, event.get("processed")?.as_u64()?);
+                if outcome == "applied" {
+                    self.served.insert(group.clone());
+                }
                 (outcome == "failed" || ms >= SLOW).then_some(Said::Slow {
-                    group: of("group")?,
+                    group,
                     outcome,
                     ms,
                     processed,

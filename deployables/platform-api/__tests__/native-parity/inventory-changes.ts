@@ -341,7 +341,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_channel_sku_fences", "account_id, sku_id"],
     ["inventory_channel_sku_review_looks", "account_id, actor_id"],
     ["inventory_turnaround_sales", "event_id"],
-    ["inventory_turnaround_receipt_entries", "entry_id"],
+    // Ids made in the same moment have no order. Their events have one.
+    [
+      "inventory_turnaround_receipt_entries",
+      "(SELECT global_position FROM event_store_events WHERE event_id = entry_id), entry_id",
+    ],
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
     ["event_store_streams", inOrder("row.stream_id")],

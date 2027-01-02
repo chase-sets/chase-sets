@@ -106,8 +106,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. The log
    `catalog_reference_types`, `catalog_reference_records`, `catalog_reference_record_aliases`,
    `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_provider_scope_observations`,
    `catalog_merge_candidates`, `catalog_items`, `catalog_item_aliases`, `catalog_external_catalog_item_references`
-   and `catalog_external_product_references`, and on `catalog_provider_option_query_cache` and
-   `catalog_scope_sync_count_history`, which hold what is known of a set that Scrydex is asked for.
+   and `catalog_external_product_references`, on `catalog_provider_option_query_cache` and
+   `catalog_scope_sync_count_history`, which hold what is known of a set that Scrydex is asked for, and on
+   `catalog_merge_candidate_observations`, `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`.
 5. `SELECT, INSERT` on `catalog_source_observation_bulk_review_jobs`,
    `catalog_source_observation_bulk_review_job_events` and `catalog_source_observation_bulk_review_work_units`.
 6. The same on `catalog_source_observation_integration_job_events`, `catalog_source_observation_integration_work_units`,
@@ -142,6 +143,9 @@ has, and refuses to search without them.
     a later page has no token.
 11. A promotion without a token, or with one that no longer holds, is 409 `stale_promotion_preview` and
     stores nothing. That is also the answer where somebody changes one of the observations at that moment.
+    While an import is queued or running for a set that one of the observations is in, a promotion whose token
+    holds is 409 `set_import_running` and names the sets ([when a set counts as
+    imported](../catalog-api/README.md#what-it-refuses-and-what-it-keeps), 60). Nothing is stored then either.
 12. What stands in the way of one observation does not keep the job from being stored. The workers refuse that
     observation and go on with the others.
 13. The job, its first event and its units are stored together. Its units are all that the filter finds, however
@@ -176,9 +180,8 @@ An import that names one product by the provider's id, and a `previewedAt` in an
 TypeScript API whole. So does a sync whose plan has a unit of Scrydex, once everything that is paid for was imported:
 that API tells what the account has left with the plan, and nobody is asked for that here.
 
-The routes that store a job are answered here only where no setting stops the work or binds it to a
-send window, and a version is put in force here only where none stops that. The host gets the settings that
-`admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
+The routes that store a job are answered here only where no setting stops the work, and a version is put in
+force here only where none stops that. The host gets the settings that `admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
 stays with the TypeScript API, which tells what is stopped.
 
 What may run and what a provider has are told without waiting for a write that the caller names, because no event

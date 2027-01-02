@@ -135,6 +135,14 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/inventory-items/api/slab-correction.ts": {
+    "families": ["item-adjust", "item-create"],
+    "authority": "Inventory owner context, account checked against the caller's",
+    "attempt": "one owner transaction for the item the card leaves and the one it comes into; the first names the second, so a repeat finds it",
+    "read": "the items' own event streams",
+    "consumer": "inventory",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/inventory-items/api/stock-intake-mcp.ts": {
     "families": ["item-read", "stock-intake"],
     "authority": "trusted scoped MCP actor",

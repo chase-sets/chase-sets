@@ -63,7 +63,6 @@ it.skipIf(!config)(
         answers,
         ofNative,
         ofIncumbent,
-        servicesUnder,
         services,
         picturing,
         studio,
@@ -635,22 +634,6 @@ it.skipIf(!config)(
         ]);
         await both("l-malformed", malformed);
         console.info("l: jobs that end early");
-
-        // Where provider send windows may be armed, a job that is not bound to the one it was asked in is not worked on.
-        const windows = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-        const windowed = servicesUnder(windows);
-        for (const [at, label] of ["bound", "unbound"].entries()) {
-          await scene(label);
-          await arranged("create", label, "obs_" + label, "18" + at);
-          const job = await submit(windowed);
-          if (label === "unbound")
-            await plainly("DELETE FROM catalog_provider_send_job_bindings WHERE job_id=$1", [job]);
-          await both("m-" + label, job, {
-            meanwhile: () => worked(() => probe({ windows: true })),
-            theirs: () => drained(windowed, otherControl),
-          });
-        }
-        console.info("m: provider send windows");
 
         // The profile a plan was made under may lose its authority before the plan is applied, but not to a
         // later version of itself.
@@ -2074,10 +2057,6 @@ const RECEIPTS: readonly string[] = [
   "l-cancelled-units=cancelled_1 completed 1, cancelled_2 queued 0, cancelled_3 completed 1",
   "l-malformed=ran 1 1 1 0 | processed 1",
   "l-malformed-says=malformed: failed unexpected-promotion-error Catalog Merge Candidate bulk job itself is malformed: missing promotionApplicationVersion 1",
-  "m-bound=ran 1 1 1 0 | processed 1",
-  "m-bound-says=bound: promoted create",
-  "m-unbound=ran 1 1 1 0 | processed 1",
-  "m-unbound-says=unbound: failed unexpected-promotion-error Catalog provider-send window stopped (stale-binding).",
   "n-revoked=ran 1 1 1 0 | processed 1",
   "n-revoked-says=revoked: failed promotion-plan-blocked:promotion-profile-inactive promotion-plan-blocked:promotion-profile-inactive: tcgdex/pokemon-tcg@2026.06.03 has no active Catalog Item promotion version",
   "n-revoked_begun=ran 1 1 1 0 | processed 1",

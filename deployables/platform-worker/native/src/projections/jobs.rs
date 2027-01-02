@@ -17,6 +17,7 @@ use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scope
 use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
+use chase_sets_channels_ebay_card_origins_runner::postgres as ebay_origins;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
@@ -196,6 +197,7 @@ jobs! {
     "job:channels.ebay-listing-stock.lane-1" => ebay_stock::run_listing_stock, ListingStock;
     "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
     "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
+    "channels.ebay-card-origins" => ebay_origins::run_card_origins, CardOrigins, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "inventory.checkout-hold-expiry" => checkout_holds::run_checkout_hold_expiry, CheckoutHoldExpiry, FURTHER;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
@@ -344,7 +346,7 @@ pub const MERCHANT_CREDENTIAL: &str = "NATIVE_GOOGLE_MERCHANT_CREDENTIAL";
 /// A stand-in for Google on this machine, for a live sync. No worker names one.
 pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
 
-/// The jobs that work with sellers' eBay accounts. The worker names with any of them its
+/// The jobs of a worker with sellers' eBay accounts. The worker names with any of them its
 /// application at eBay (`EBAY_ENVIRONMENT` and `EBAY`) and the keys that sellers' credentials
 /// are sealed with (`EBAY_KEYRING`), before their first pass.
 pub const SELLING: &[&str] = &[
@@ -358,6 +360,7 @@ pub const SELLING: &[&str] = &[
     "job:channels.ebay-listing-stock.lane-1",
     "job:channels.ebay-listing-photos.lane-1",
     "channels.ebay-listing-comparison",
+    "channels.ebay-card-origins",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
@@ -416,10 +419,9 @@ pub use ebay_photos::{
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";
-/// Those settings: each that stops a question, and whether a send window may be armed.
+/// Those settings: each that stops a question.
 pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
-    let stops = provider_scopes::STOPS.into_iter();
-    stops.chain([provider_scopes::WINDOWS])
+    provider_scopes::STOPS.into_iter()
 }
 
 /// The lanes that promote what an operator chose of the providers' records, two at most, and the one

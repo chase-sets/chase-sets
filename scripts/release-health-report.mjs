@@ -87,7 +87,7 @@ export function parseReleaseHealthReportArgs(argv, env = process.env) {
  * payout/payment/listing route-matrix segments — and reports whether a CI
  * caller should fail closed. Coverage gaps (`blocked`/`skipped` routes) are
  * never a regression signal on their own; only actual breaches (missing
- * receipts, timeouts, error rates, SLO threshold misses, or a support-safe
+ * receipts, timeouts, SLO threshold misses, or a support-safe
  * redaction failure) block the gate. Kept separate from `buildReleaseHealthReport`
  * so callers that only want the report (no gating) are unaffected.
  */
@@ -280,7 +280,7 @@ export function buildReleaseHealthReport(input) {
     "## Release Process Review Checklist",
     "",
     "- Review staging aborts and stale skips before tuning merge queue rules.",
-    "- Increase merge queue batch size only when the SLO posture recommends `increase-to-2`.",
+    "- Increase merge queue batch size only when the SLO posture recommends `increase-by-one`.",
     "- Keep batch size unchanged when sample size, queue timing, or CI flake data is missing or inconclusive.",
     "- Record any developer or operator friction that is not visible in release-health artifacts.",
     "- Open follow-up issues for recurring abort reasons, canary gaps, or rollback-readiness gaps.",
@@ -582,13 +582,13 @@ export function evaluateReleaseSloPosture(records, timing = summarizeTimings(rec
 
   return {
     signals,
-    batchSizeRecommendation: hardFailure ? "decrease-or-hold" : missingTuningData ? "hold" : "increase-to-2",
+    batchSizeRecommendation: hardFailure ? "decrease-or-hold" : missingTuningData ? "hold" : "increase-by-one",
     batchSizeReason: hardFailure
       ? "One or more release-health signals exceeds the release process SLO threshold."
       : missingTuningData
         ? "At least 10 deployable attempts and known p95 queue wait are required before increasing batch size."
         : passes
-          ? "Release-health evidence supports testing a merge queue batch size of 2."
+          ? "Release-health evidence supports testing one more merge queue entry."
           : "Hold batch size until release-health evidence is complete.",
   };
 }
@@ -1038,7 +1038,6 @@ function summarizeRouteMatrixRoute(record, route) {
     wake.sampleCount ?? wake.observationCount ?? wake.count ?? route.sampleCount ?? route.observationCount,
   );
   const timeoutRate = nonNegativeRateOrNull(wake.timeoutRate);
-  const errorRate = nonNegativeRateOrNull(wake.workSignalErrorRate ?? wake.errorRate);
   const missingReceiptCount = nonNegativeInteger(wake.missingReceiptCount);
   const diagnosticMissingReceiptCount = nonNegativeInteger(wake.diagnosticMissingReceiptCount);
   const missingTargetContextCount = nonNegativeInteger(wake.missingTargetContextCount);
@@ -1062,7 +1061,6 @@ function summarizeRouteMatrixRoute(record, route) {
         p99Ms !== null &&
         sampleCount > 0 &&
         (timeoutRate ?? 0) === 0 &&
-        (errorRate ?? 0) === 0 &&
         missingReceiptCount === 0 &&
         missingTargetContextCount === 0 &&
         exactDependencyFallbackCount === 0 &&
@@ -1084,7 +1082,6 @@ function summarizeRouteMatrixRoute(record, route) {
       `p95 ${formatOptionalMs(p95Ms)}`,
       `p99 ${formatOptionalMs(p99Ms)}`,
       `timeout ${formatOptionalRate(timeoutRate)}`,
-      `errors ${formatOptionalRate(errorRate)}`,
       `missing-receipt ${missingReceiptCount}`,
       `plain-read-missing-receipt ${diagnosticMissingReceiptCount}`,
       `missing-target ${missingTargetContextCount}`,

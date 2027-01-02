@@ -1747,7 +1747,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_PLANS,
             "export const staleSellListReview =",
             "",
-            0xea16_532c_5609_d6f7,
+            0x723a_b794_7c3a_a0be,
         ),
         (
             REVIEW_SELECTIONS,
@@ -1755,7 +1755,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x2d58_c011_d40f_16b7,
         ),
-        (PREPARATIONS, "const changed =", "", 0xca35_be57_6919_4def),
+        (PREPARATIONS, "const changed =", "", 0x831a_6a3b_04f3_2796),
         (
             LIST_ROUTES,
             "app.post(\"/sell-list/confirm\", async (c) => {",
@@ -1798,7 +1798,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x6ca9_49f7_25f6_c283,
         ),
-        (SALE_CLAIMS, "const CLAIMED = ", "", 0xa399_d01d_6efe_60bc),
+        (SALE_CLAIMS, "const CLAIMED = ", "", 0xa97d_9cf2_84de_f255),
         (
             HANDOFF_CONTRACTS,
             "export class SellListReviewPlanStaleError",

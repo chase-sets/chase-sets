@@ -300,7 +300,7 @@ export async function incumbentCategoryCountStatements() {
       const statement = counts[0];
       if (!statement) return null;
       const sql = canonicalSql(statement.sql);
-      assert(sql.includes("COUNT(DISTINCT item.catalog_item_id)::integer"), input.name);
+      assert(sql.startsWith("SELECT category_slug AS slug, COUNT(*)::integer AS count FROM "), input.name);
       assert(sql.endsWith("ORDER BY category_slug ASC"), input.name);
       assert(!sql.includes("item.category_names"), input.name);
       // The counts are never paged. The walk over the dimension lists takes one row a step.

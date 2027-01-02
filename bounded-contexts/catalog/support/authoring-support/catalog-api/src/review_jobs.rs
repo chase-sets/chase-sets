@@ -11,6 +11,7 @@ use crate::{
     queue::{Lane, Queued, Units, lane},
     reviews::said,
     sent,
+    set_imports::{Chosen, refuse},
 };
 use catalog_observation_bulk_review_status::{ReadStage, normalized_scope};
 use catalog_source_observation_list::{ListInput, reviewable};
@@ -29,12 +30,6 @@ pub const REJECT_JOBS: &str = "/api/catalog/source-observations/bulk-reject/jobs
 pub const CANDIDATES: &str = "/api/catalog/source-observations/merge-candidate-bulk-jobs";
 pub const CANCEL: &str =
     "/api/catalog/source-observations/merge-candidate-bulk-jobs/{jobId}/cancel";
-
-/// Unless this says that it is off, the TypeScript API binds a job to the window in which its workers
-/// may ask the providers. A job without a binding then fails unit by unit.
-pub const SEND_WINDOW: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-/// What queues such a job, so that the host leaves it to the TypeScript API then.
-pub const BOUND: [&str; 4] = [DEFER, REJECT, REJECT_JOBS, CANDIDATES];
 
 const REVIEW: Lane = lane!(
     "catalog_source_observation_bulk_review_jobs",
@@ -257,7 +252,8 @@ async fn review(of: &Asked<'_>, work: &Review) -> Result<Value, Stop> {
 }
 
 /// `enqueueBulkReviewJob` of a promotion, in the transaction that `db` has open: of the
-/// observations with these ids, or of `found`, which are those the scope finds.
+/// observations with these ids, or of `found`, which are those the scope finds. Refused while a set
+/// with one of them is being imported.
 pub async fn promote(
     db: &mut Session,
     (caller, trace): (&Caller, Option<&Trace>),
@@ -272,7 +268,9 @@ pub async fn promote(
         ids: ids.to_vec(),
         scope: if is_named { Map::new() } else { scope.clone() },
     };
-    let queued = work.queued(if is_named { ids } else { found }, as_draft);
+    let units = if is_named { ids } else { found };
+    refuse(db, Chosen::Observations(units)).await?;
+    let queued = work.queued(units, as_draft);
     REVIEW.add_in(db, caller, trace, &queued).await
 }
 
@@ -413,6 +411,10 @@ impl Scoped {
 /// `enqueueCatalogMergeCandidateBulkJob`. Whether a candidate can take it is for its unit to find
 /// out. One that was promoted may still have to be applied.
 async fn scoped(of: &Asked<'_>, work: &Scoped) -> Result<Value, Stop> {
+    if work.promotes {
+        let mut db = of.db.session().await?;
+        refuse(&mut db, Chosen::Set(&work.scope)).await?;
+    }
     let open = ["ready", "has-conflicts", "stale", "deferred", "promoted"];
     let statuses = if work.promotes { &open[..] } else { &open[..4] };
     let binds = [Bind::Text(&work.scope), Bind::Texts(statuses)];
