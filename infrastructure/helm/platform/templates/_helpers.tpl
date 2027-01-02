@@ -203,6 +203,9 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- if has $as (default list $component.nativeHost.componentEnv) -}}
 {{- fail (printf "nativeHost.componentEnv and nativeHost.componentEnvAs both name %s" $as) -}}
 {{- end -}}
+{{- if or (hasKey (default dict $component.nativeHost.env) $as) (has $as (list "HOST" "HOSTS" "PORT" "PLATFORM_API_UPSTREAM")) -}}
+{{- fail (printf "nativeHost.componentEnvAs names %s, which the host is given already" $as) -}}
+{{- end -}}
 {{- $wanted = append $wanted (dict "as" $as "setting" $setting "by" "componentEnvAs") -}}
 {{- end -}}
 {{- range $one := $wanted -}}
