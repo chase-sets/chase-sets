@@ -1251,10 +1251,9 @@ async fn agents_are_answered_by_every_tool_but_these() {
     assert_eq!(fewer.len() + 2, answered.len());
 
     let [answered, left] = called(&configured(STAGING)).unwrap();
-    let more = left
-        .iter()
-        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(name));
-    assert_eq!(more.copied().collect::<Vec<_>>(), TOOLS_NOT_IN_STAGING);
+    let mut both = [TOOLS_NOT_IN_PREVIEWS, TOOLS_NOT_IN_STAGING].concat();
+    both.sort_unstable();
+    assert_eq!(left, both);
     let risky = risky();
     let careful = answered
         .into_iter()
