@@ -113,7 +113,7 @@ port task. Where a problem goes:
 | `marketplace/` | Packing a shipment, `/account/sales/shipments/{id}/packing` |
 | `marketplace/` | Create listing, `/account/listings/new` |
 | `marketplace/` | A seller's listing, `/account/listings/{id}` |
-| `marketplace/` | A set's page, `/sets/{slug}` |
+| `marketplace/` | A set's page, `/sets/{slug}`, and that of each of its editions, `/sets/{slug}/{edition}`, when it was printed in several |
 | `marketplace/` | Search and the home page, `/search`, `/categories/{slug}` and `/`, with each result's Add to List: the dialog for the product the search's option filters name, patched into the page (or the item page with it open without a script, or the item page to choose its options), a guest's registration back to the search, and Add Product back to the search saying where the product went; and Add matching products to Buy Cart, `/search/cart`: the preview of every match in a sheet (patched in, or the search with it open without a script), then one cart attempt for the account's or a guest cart, back to the search after the write saying how many, or the sheet saying what was not added, nothing added, or that the add is not known with the same attempt to send again; and each result's price and market intents drawn again on a change to its market (`public:market`, `/search/live`); and each filter group's first six choices with Show more for the rest, and an option search for a facet of more than eight values once the script runs; and Load more sent as the reader nears it, once the script runs |
 | `public/` | An item's market page, `/market/{slug}`, with `robots.txt` and `sitemap.xml` |
 | `public/` | The home page, `/` (chasesets.com's waitlist landing) |
@@ -273,7 +273,7 @@ registered files.
 
 ## Corten pin
 
-`Cargo.toml` pins Corten to `60b9ea01` (Corten `main` of 2026-12-29: all of 0.7.2 and the fixes since), whose framework package is `corten-run` (the library is still `corten`). This is the development revision, not a release tag. The
+`Cargo.toml` pins Corten to `60ecb293` (Corten `main` of 2027-01-01: all of 0.9.0 and the fixes since), whose framework package is `corten-run` (the library is still `corten`). This is the development revision, not a release tag. The
 pin follows Corten's latest `main` (Todd, 2026-11-02), and each move is its own commit that says
 what changed; the workarounds a move lets go follow it in commits of their own. The history of every move is in the
 [README before it was cut](https://github.com/chase-sets/chase-sets/blob/5a683c4eb5/deployables/corten-pilot/README.md) ("Corten pin") and in `git log -- deployables/corten-pilot/Cargo.toml`.

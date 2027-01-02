@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { definePolicy } from "@chase-sets/platform-policy/define-policy";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import { COMMERCIAL_TERMS_SCHEDULES_HREF, createPolicyConsoleRoutes } from "./policy-console-route";
 import type { PolicyConsoleEntry } from "./contracts";
@@ -440,5 +441,22 @@ describe("policy console routes", () => {
     const body = (await response.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe("validation_failed");
     expect(body.error.message).toContain("between 0 and 30");
+  });
+
+  it("does not call a revision invalid that may be stored", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const createPolicyDocument = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const app = createApp([buildEntry({ write: { createPolicyDocument } })], ["platform-policy.manage"]);
+      const response = await app.request(`/${testPolicy.policyKey}/revisions`, {
+        method: "POST",
+        body: JSON.stringify({ value: { maxDays: 3 }, status: "active", effectiveFrom: "2026-01-01T00:00:00.000Z" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(createPolicyDocument).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

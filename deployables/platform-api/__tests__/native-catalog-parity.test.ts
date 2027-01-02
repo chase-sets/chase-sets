@@ -114,6 +114,7 @@ describeParity(
     "everything stored": async () => (await changes()).stored,
     "a size that is given again": async () => (await measures()).again,
     "two changes at once": async () => (await changes()).overtaken,
+    "a set that is being imported": async () => (await import("./native-parity/catalog-set-imports")).ofASet,
     "many changes at once": async () => (await changes()).races,
     "one key of a set many times at once": async () => (await setKeys()).raced,
   },

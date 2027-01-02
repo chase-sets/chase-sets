@@ -11,6 +11,7 @@ import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import { createEbayNewListings } from "../api/new-listings";
+import { claimNewListings } from "../read-model/new-listings";
 
 const f = fixture("new_listings");
 const paymentGone = { item: "payment", key: "payment-1", reason: "missing" } as const;
@@ -1035,6 +1036,36 @@ describe("listing on eBay what it does not have yet", () => {
     await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha"]);
+  });
+
+  it("takes the listings in the order they waited, however the database joins them", async () => {
+    const s = await shop([]);
+    // Stored in another order than they waited in, and so is the order of their ids. Two waited equally long.
+    await s.db.query(
+      `INSERT INTO channels_ebay_new_listings(connection_id,listing_id,account_id,photos,context,due_at)
+       SELECT $1,waiting.listing_id,$2,'[]','{}',now()-make_interval(mins=>waiting.minutes)
+       FROM (VALUES ('a-newest',1),('d-tied',3),('b-newer',2),('c-tied',3),('f-oldest',5),('e-older',4))
+         AS waiting(listing_id,minutes)`,
+      [s.target.connectionId, owner],
+    );
+    const waited = ["f-oldest", "e-older", "c-tied", "d-tied", "b-newer", "a-newest"];
+    const joins = ["hashjoin", "mergejoin", "nestloop"];
+    for (const join of joins)
+      for (const rows of [10, 4]) {
+        const client = await s.db.connect();
+        try {
+          await client.query("BEGIN");
+          for (const other of joins) if (other !== join) await client.query(`SET LOCAL enable_${other}=off`);
+          const claim = await claimNewListings(client, "sandbox", { rows, leaseSeconds: 60 });
+          expect(
+            claim?.listings.map(({ listingId }) => listingId),
+            join,
+          ).toEqual(waited.slice(0, rows));
+        } finally {
+          await client.query("ROLLBACK");
+          client.release();
+        }
+      }
   });
 
   it("forgets what was waiting when eBay is disconnected", async () => {

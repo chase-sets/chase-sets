@@ -22,6 +22,7 @@ import {
   summarizeNativeMcpImportSourceKeys,
 } from "./platform-smoke-native-mcp.mjs";
 import { createReadAfterWriteReceiptFromCommitReceipt } from "./platform-smoke-freshness.mjs";
+import { readFirstRealtimeEvent } from "./platform-smoke-realtime.mjs";
 import { smokePublicWebRoutes } from "./public-web-route-smoke.mjs";
 
 const cliArgs = getPlatformSmokeCliArgs(process.argv);
@@ -65,6 +66,7 @@ const requireMarketplaceSignedIn = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIG
 const requireLegacyRedirect = readBooleanEnv("SMOKE_REQUIRE_LEGACY_REDIRECT", false);
 const requireSocialLogin = readBooleanEnv("SMOKE_REQUIRE_SOCIAL_LOGIN", false);
 const requireNativeMcp = readBooleanEnv("SMOKE_REQUIRE_NATIVE_MCP", true);
+const requireRealtime = readBooleanEnv("SMOKE_REQUIRE_REALTIME", false);
 const requireFulfillmentPostage = readBooleanEnv("SMOKE_REQUIRE_FULFILLMENT_POSTAGE", true);
 const adminTopologyMode = getSmokeEnv("SMOKE_ADMIN_TOPOLOGY") || "staging";
 if (!ADMIN_TOPOLOGY_MODES.includes(adminTopologyMode)) {
@@ -213,6 +215,11 @@ async function expectEventually(label, action, isSuccess, describeFailure) {
   }
 
   throw new Error(`${label} did not match expected state: ${describeFailure(lastValue)}.`);
+}
+
+async function expectRealtimeEvents(origin) {
+  const first = () => readFirstRealtimeEvent(origin).then((event) => ({ event }), describeFetchError);
+  await expectEventually("public realtime events", first, ({ event }) => event !== undefined, String);
 }
 
 async function expectTextContains(label, input, expectedText) {
@@ -696,6 +703,11 @@ async function main() {
     await expectOk("platform API health through admin", `${adminUrl}/api/health/ready`);
   } else {
     console.warn("Skipping the admin home and API health; SMOKE_CHECK_ADMIN_SURFACE is false.");
+  }
+  if (requireRealtime) {
+    await expectRealtimeEvents(requireLanding ? landingUrl : adminUrl);
+  } else {
+    console.warn("Skipping realtime smoke; SMOKE_REQUIRE_REALTIME is not true.");
   }
   if (requireAdminGoogleWorkspaceSso) {
     await expectAdminGoogleWorkspaceSsoStart(adminUrl);

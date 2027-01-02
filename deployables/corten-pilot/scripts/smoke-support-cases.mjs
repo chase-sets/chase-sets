@@ -83,7 +83,9 @@ async function check(page, name, theme, js, forced) {
 }
 
 async function visit(page, path) {
-  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  // Without a script nothing holds DOMContentLoaded back until the styles are there, and a color or a size
+  // would be read from the unstyled page.
+  const response = await page.goto(path, { waitUntil: "load" });
   assert.equal(response?.status(), 200, path);
 }
 

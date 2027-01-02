@@ -8,7 +8,7 @@ use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::pictures::Studio, promotion::rollout::ENVIRONMENT,
 };
 use chase_sets_catalog_integration_jobs_runner::postgres as lane;
-pub use chase_sets_catalog_integration_jobs_runner::postgres::Imports;
+pub use chase_sets_catalog_integration_jobs_runner::postgres::{Imports, may_ask_scrydex};
 use chase_sets_catalog_scope_sync_batch_runner::postgres as batches;
 use chase_sets_projection_runner::postgres::{Endpoint, Error, sweeps::Done};
 use std::sync::Arc;
@@ -25,11 +25,20 @@ pub fn settings() -> impl Iterator<Item = &'static str> {
 }
 
 impl Settings {
-    /// Reads them as the worker gives them, and the deployment's name from `IMPORTS_FOR`.
+    /// Reads them as the worker gives them, the deployment's name from `IMPORTS_FOR` and the account at
+    /// Scrydex from `SCRYDEX`.
     pub fn read(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let environment = get(jobs::IMPORTS_FOR).filter(|name| !name.trim().is_empty())?;
+        let [key, team] = jobs::SCRYDEX.map(&get);
+        let (key, team) = (key?, team?);
+        let has_account = !key.trim().is_empty();
+        if has_account == team.trim().is_empty() || has_account && !may_ask_scrydex(&environment) {
+            return None;
+        }
         let variable = |name: &str| match name {
             ENVIRONMENT => Some(environment.clone()),
+            "SCRYDEX_API_KEY" => Some(key.clone()),
+            "SCRYDEX_TEAM_ID" => Some(team.clone()),
             name => get(name),
         };
         Some(Self {

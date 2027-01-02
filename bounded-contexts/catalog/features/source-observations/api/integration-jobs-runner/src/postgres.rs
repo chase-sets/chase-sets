@@ -59,11 +59,13 @@ use tokio_postgres::{
 
 mod candidates;
 mod cards;
+pub mod counted;
 mod files;
 mod listed;
 mod patience;
 mod reads;
 mod reapply;
+mod scrydex;
 pub use listed::{held, listed};
 use patience::Patience;
 pub use reads::{Reads, Writes, texts};
@@ -158,15 +160,18 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
-/// The setting that lets a provider send window be armed.
-pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-
 /// Every variable that `Settings::read` asks for, beside those that name the environment.
 pub fn settings() -> impl Iterator<Item = &'static str> {
     let stops = rollout::IMPORT_SETTINGS.into_iter();
     stops
         .chain(rollout::REAPPLIES)
-        .chain([rollout::WORKER_MODE, WINDOWS])
+        .chain([rollout::WORKER_MODE])
+}
+
+/// Whether a worker of this environment that has an account at Scrydex may ask with it: what was asked has to be
+/// kept, and the ledger takes it in staging alone.
+pub fn may_ask_scrydex(environment: &str) -> bool {
+    chase_sets_catalog_scrydex::account::slot(environment).is_some()
 }
 
 /// What the worker is set up with.
@@ -183,6 +188,7 @@ pub struct Settings {
     ygoprodeck: Providers,
     lorcast: Providers,
     lorcanajson: Providers,
+    scrydex: scrydex::Account,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -193,15 +199,11 @@ pub struct Settings {
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
-    /// asked here is counted against one, so the worker keeps the lane from the host there.
+    /// incumbent refuses too.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -214,6 +216,7 @@ impl Settings {
             ygoprodeck: below(ygoprodeck::HOST)?,
             lorcast: below(lorcast::HOST)?,
             lorcanajson: below(lorcanajson::HOST)?,
+            scrydex: scrydex::Account::read(&variable, stand_in),
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -343,6 +346,7 @@ impl Lane for Imports {
         };
         // An operator may ask for the same job again.
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let stopped = job::stopped(&claim.job().progress);
         end_failed(claim, &stopped, &words, None).await
     }
@@ -437,6 +441,8 @@ struct Pace {
     has_tired: Cell<bool>,
     /// Whether it waited for the provider's list of sets.
     has_waited: Cell<bool>,
+    /// Whether it asked for something that is paid for.
+    has_paid: Cell<bool>,
 }
 
 impl Pace {
@@ -447,6 +453,7 @@ impl Pace {
             again: Cell::new(0),
             has_tired: Cell::new(false),
             has_waited: Cell::new(false),
+            has_paid: Cell::new(false),
         }
     }
 
@@ -565,16 +572,21 @@ impl Imports {
                 let words = "Catalog's database did not take what the provider sent.";
                 Outcome::failed(words)
             }
-            Err(Halt::Pause) if turn.pace.has_tired.get() => {
+            // A worker that did not keep what it paid for would pay again.
+            Err(Halt::Pause) if turn.pace.has_tired.get() || turn.pace.has_paid.get() => {
                 if claim.job().attempt < ATTEMPTS {
                     let back = async |held: &mut Held<'_, '_>| held.requeue().await;
                     return claim.on(back).await;
                 }
-                Outcome::failed("Too many cards changed while the set was recorded.")
+                Outcome::failed(match turn.pace.has_tired.get() {
+                    true => "Too many cards changed while the set was recorded.",
+                    false => "Scrydex was asked for the set too often.",
+                })
             }
             Err(halt) => return Err(halt),
         };
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let of = [version.provider.as_str(), &target.language, &target.id];
         outcomes.push(outcome.value(of, turn.evidence()));
         if left.len() == 1 {
@@ -608,6 +620,10 @@ impl Imports {
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
             "mtgjson" | "ygojson" | "ygoprodeck" | "lorcast" | "lorcanajson" => {
                 let (observed, rows) = self.files(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
+            "scrydex" => {
+                let (observed, rows) = self.scrydex(claim, turn, chosen).await?;
                 (observed, rows, Vec::new())
             }
             provider => {
@@ -1191,18 +1207,6 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn does_not_start_where_a_send_window_may_be_armed() {
-        let read = |value: Option<&'static str>| {
-            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
-            Settings::read(variable, None).err()
-        };
-        assert_eq!([read(None), read(Some("false"))], [None, None]);
-        for on in ["true", "", "1"] {
-            assert_eq!(read(Some(on)), Some(WINDOWS));
-        }
-    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

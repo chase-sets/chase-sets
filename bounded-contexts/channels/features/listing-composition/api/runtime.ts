@@ -9,6 +9,7 @@ import {
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { deriveChannelListingId, type ChannelListingIdDigest } from "../domain/canonical";
 import {
   assertChannelMappingCandidatesPayload,
@@ -304,7 +305,7 @@ export function createChannelListingCompositionRuntime(
       });
       return { kind: "applied", value: undefined, streamVersion: stored[0]!.streamVersion };
     } catch (error) {
-      if (isConcurrencyConflict(error)) return { kind: "refused", code: "stream-version-conflict" };
+      if (isStoreConflict(error)) return { kind: "refused", code: "stream-version-conflict" };
       throw error;
     }
   }
@@ -447,7 +448,7 @@ export function createChannelListingCompositionRuntime(
         });
         return { kind: "applied", value: { channelListingId }, streamVersion: stored.at(-1)!.streamVersion };
       } catch (error) {
-        if (isConcurrencyConflict(error)) return { kind: "refused", code: "stream-version-conflict" };
+        if (isStoreConflict(error)) return { kind: "refused", code: "stream-version-conflict" };
         throw error;
       }
     },

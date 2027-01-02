@@ -800,11 +800,9 @@ impl<'a> Control<'a> {
                     .await
                     .map(drop)
                     .map_err(|error| match error.cause {
-                        At::Begin(e)
-                        | At::Upsert(e)
-                        | At::SatisfyWaiters(e)
-                        | At::Notify(e)
-                        | At::CommitUnconfirmed(e) => e,
+                        At::Begin(e) | At::Upsert(e) | At::Notify(e) | At::CommitUnconfirmed(e) => {
+                            e
+                        }
                         _ => Cause::Refused.into(),
                     })
             })

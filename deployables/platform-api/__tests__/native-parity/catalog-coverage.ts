@@ -131,6 +131,8 @@ export async function covered(bench: Bench) {
     unitKey: string | null;
     state: string;
     mapping: unknown;
+    mappings: readonly Readonly<{ unitKey: string }>[];
+    unitsWithoutMapping: readonly string[];
     syncedObservations: number;
     promotedObservations: number;
   }>;
@@ -153,7 +155,9 @@ export async function covered(bench: Bench) {
   compare.note("nobody", (await ask("without profiles", "full")).length === 0 ? null : "is told");
 
   await addTo("catalog_provider_scope_mappings", mappings);
-  await ask("with names", "full");
+  const named = (await ask("with names", "full")).find((one) => one.providerKey === "tcgdex");
+  const units = named?.mappings.map((one) => one.unitKey).join(" ");
+  compare.note("every unit that has a name", units === "a b B c" ? null : `is ${units}`);
   await addTo("catalog_merge_candidates", [
     candidate(1, { status: "promoted", applied_catalog_item_id: "cat_covered" }),
     candidate(2),
@@ -192,10 +196,14 @@ export async function covered(bench: Bench) {
   const everybody = await ask("with profiles", "declined");
   const unasked = everybody.filter((one) => one.mapping === null && one.unitKey !== null);
   compare.note("who was never asked", unasked.length > 0 ? null : "is not told");
-  let served = 0;
+  const isEach = unasked.every((one) => one.unitsWithoutMapping.includes(String(one.unitKey)));
+  compare.note("the units without a name", isEach ? null : "are not all told");
+  const serving: Provider[] = [];
   for (const game of games)
-    for (const kind of kinds) served += (await ask("by game and kind", `${game}_${kind}`)).length;
-  compare.note("who serves games", served > 5 ? null : `are ${served}`);
+    for (const kind of kinds) serving.push(...(await ask("by game and kind", `${game}_${kind}`)));
+  compare.note("who serves games", serving.length > 5 ? null : `are ${serving.length}`);
+  const isMore = serving.some((one) => one.unitsWithoutMapping.length > 1);
+  compare.note("who serves one with several units", isMore ? null : "is not there");
   await ask("with all of it", "full");
 
   // The provider has no such set, said under its own name and under another, for one unit and for all.

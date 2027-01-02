@@ -8,7 +8,8 @@
 use crate::{
     channel_skus::{self, PRINTING},
     column,
-    mutations::text as bind,
+    mutations::{LOCK, text as bind},
+    printings::{Confirmation, lock_of},
     review_looks::{self, Look, Seen},
 };
 use chase_sets_api_mounts::{Answer, Body, Call, Failed, coerce, rows};
@@ -28,10 +29,17 @@ const ALL_RAW: &str = "all-raw";
 const MARKED: &str = "raw-except-marked";
 pub const ASSERTIONS: [&str; 3] = [ALL_RAW, "some-graded", MARKED];
 
-pub const LINK: &str = "SELECT state, reason, facts::text AS facts, catalog_item_id, dimension_id, \
-        question_options::text AS question_options, seller_selection::text AS seller_selection, \
-        seller_marked_slab, revision, listing->>'number' AS listing_number \
-    FROM inventory_channel_sku_links WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2";
+macro_rules! link {
+    () => {
+        "SELECT sku_id, state, reason, facts::text AS facts, catalog_item_id, dimension_id, \
+            question_options::text AS question_options, seller_selection::text AS seller_selection, \
+            seller_marked_slab, ignored, revision, listing->>'number' AS listing_number \
+        FROM inventory_channel_sku_links WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = "
+    };
+}
+pub const LINK: &str = concat!(link!(), "$2");
+/// The same of several.
+pub const LINKS: &str = concat!(link!(), "ANY($2::text[])");
 const SCHEMA: &str = "SELECT product_schema::text AS product_schema FROM inventory_catalog_items WHERE catalog_item_id = $1";
 /// `writeChannelSkuResolution` for an answer. The facts of the link stay as they are.
 pub const WRITE: &str = "UPDATE inventory_channel_sku_links SET \
@@ -161,26 +169,44 @@ pub const RETURN: &str = concat!(
 
 /// Why an answer is not taken: the code a screen has words for, and the reason beside it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Why {
+pub enum Why {
     /// The listing or the statement is no longer the one that was answered about.
     Changed,
     NotAsked,
     NotAllowed,
     /// Its reviewer was not shown all that it would say something about.
     Unseen,
+    /// The card stands for another printing already, or may.
+    AnotherPrinting,
+    /// Another listing that may be the card is not read yet.
+    StillMatching,
+    /// There is stock of the card whose printing nobody knows.
+    OtherStock,
 }
 
 impl Why {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::NotAsked => "not-asked",
+            Self::NotAllowed => "option-not-allowed",
+            Self::Unseen => "unseen",
+            Self::AnotherPrinting => "another-printing",
+            Self::StillMatching => "still-matching",
+            Self::OtherStock => "other-stock",
+        }
+    }
+
     fn answer(self) -> Answer {
-        let (code, reason) = match self {
-            Self::Changed => (channel_skus::REFUSED, "changed"),
-            Self::NotAsked => (channel_skus::REFUSED, "not-asked"),
-            Self::NotAllowed => (channel_skus::REFUSED, "option-not-allowed"),
-            Self::Unseen => ("channel_sku_unseen", "unseen"),
+        let code = match self {
+            Self::Unseen => "channel_sku_unseen",
+            // To ask again does not help, and a screen sees only the code.
+            Self::AnotherPrinting => "channel_sku_another_printing",
+            _ => channel_skus::REFUSED,
         };
         Answer::new(
             StatusCode::CONFLICT,
-            json!({ "error": { "code": code }, "reason": reason }),
+            json!({ "error": { "code": code }, "reason": self.reason() }),
         )
     }
 }
@@ -192,7 +218,7 @@ fn answered(told: Told) -> Answer {
 }
 
 /// The fields of a body. None of one that is no JSON object.
-async fn fields(body: Body) -> Result<Option<Map<String, Value>>, Answer> {
+pub async fn fields(body: Body) -> Result<Option<Map<String, Value>>, Answer> {
     let body = match body.read().await {
         Ok(body) => body,
         // One that is too large is told as such.
@@ -205,11 +231,19 @@ async fn fields(body: Body) -> Result<Option<Map<String, Value>>, Answer> {
     })
 }
 
-fn misread() -> Answer {
+pub fn misread() -> Answer {
     Answer::refused(StatusCode::BAD_REQUEST, channel_skus::REFUSED, None)
 }
 
-fn parsed(json: &str) -> Result<Value, Failed> {
+/// One that can be read and says what nothing can be.
+pub fn invalid() -> Answer {
+    Answer::new(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": { "code": channel_skus::REFUSED }, "reason": "invalid" }),
+    )
+}
+
+pub fn parsed(json: &str) -> Result<Value, Failed> {
     serde_json::from_str(json).map_err(|_| rows::unread())
 }
 
@@ -315,13 +349,21 @@ pub async fn answer(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> 
         return Ok(Why::Changed.answer());
     };
     done(db, async |db| {
-        choose(db, &account, sku, revision, option).await
+        let links = db.query(LINK, &[bind(&account), bind(&sku)]).await?;
+        let asked = match Asked::read(links.first(), revision, option)? {
+            Ok(asked) => asked,
+            Err(why) => return Ok(Err(why)),
+        };
+        let became = choose(db, [&account, sku], asked, option, false).await?;
+        let told = |state| json!({ "kind": "answered", "state": state, "revision": revision + 1 });
+        Ok(became.map(told))
     })
     .await
 }
 
 /// A listing as its question was asked.
-struct Asked {
+pub struct Asked {
+    revision: i64,
     dimension: String,
     /// What was chosen for it before, without this dimension.
     seller: Vec<Choice>,
@@ -335,7 +377,11 @@ struct Asked {
 
 impl Asked {
     /// The question an option answers, or why it answers none.
-    fn read(row: Option<&Row>, revision: i64, option: &str) -> Result<Result<Self, Why>, Failed> {
+    pub fn read(
+        row: Option<&Row>,
+        revision: i64,
+        option: &str,
+    ) -> Result<Result<Self, Why>, Failed> {
         let Some(row) = row else {
             return Ok(Err(Why::Changed));
         };
@@ -360,6 +406,7 @@ impl Asked {
         let chosen = read_choices(&parsed(column(row, "seller_selection")?)?);
         let chosen = chosen.map_err(|_| rows::unread())?.into_iter();
         Ok(Ok(Self {
+            revision,
             seller: chosen
                 .filter(|choice| choice.dimension != dimension)
                 .collect(),
@@ -374,20 +421,15 @@ impl Asked {
     }
 }
 
-/// `answer` and `resolveAndWrite`. What a link follows from is held until it is written, so none
-/// of it can change under the answer.
-async fn choose(
+/// `answerQuestion` and `resolveAndWrite`: the state a listing has with this option. What a link follows
+/// from is held until it is written, so none of it can change under the answer.
+pub async fn choose(
     db: &mut Session,
-    account: &str,
-    sku: &str,
-    revision: i64,
+    [account, sku]: [&str; 2],
+    mut asked: Asked,
     option: &str,
-) -> Result<Told, Failed> {
-    let links = db.query(LINK, &[bind(&account), bind(&sku)]).await?;
-    let mut asked = match Asked::read(links.first(), revision, option)? {
-        Ok(asked) => asked,
-        Err(why) => return Ok(Err(why)),
-    };
+    is_one_of_many: bool,
+) -> Result<Result<&'static str, Why>, Failed> {
     let mut marks_slab = false;
     // Which printing a listing has is no question of the card's own.
     if asked.dimension != PRINTING {
@@ -400,6 +442,8 @@ async fn choose(
         dimension: asked.dimension.clone(),
         option: option.to_owned(),
     });
+    // One that was confirmed earlier counts as well: Catalog can have moved the listing to another card since.
+    let confirms = asked.seller.iter().any(|one| one.dimension == PRINTING);
 
     let said = Said::hold(db, account, "SHARE").await?;
     let Asked { facts, seller, .. } = &asked;
@@ -416,6 +460,10 @@ async fn choose(
     let card = match exact.or_else(|| mapped.clone()) {
         None => None,
         Some(id) => {
+            // Two printings are never confirmed for one card at once, whichever host is asked.
+            if confirms {
+                db.execute(LOCK, &[bind(&lock_of(account, &id))]).await?;
+            }
             let rows = db.query(ITEM, &[bind(&id)]).await?;
             let card = |row| -> Result<_, Failed> {
                 let card = Card {
@@ -452,24 +500,33 @@ async fn choose(
     };
     let number = asked.number.as_deref().filter(|number| !number.is_empty());
     let resolution = resolve(facts, card.as_ref(), seller, &form, number);
-    let item = card.map(|card| card.item);
     let answer = Written::of(resolution);
     let state = answer.state;
+    if let Some(card) = card.as_ref().filter(|_| confirms && state != "excluded") {
+        let confirmation = Confirmation {
+            account,
+            card: &card.item,
+            number: card.number.as_deref(),
+            sku,
+            printing: &facts.printing,
+            is_one_of_many,
+        };
+        if let Some(why) = confirmation.refusal(db).await? {
+            return Ok(Err(why));
+        }
+    }
+    let item = card.map(|card| card.item);
     let is_written = write(
         db,
         [account, sku],
-        revision,
+        asked.revision,
         answer,
         item,
         seller,
         marks_slab,
     )
     .await?;
-    if !is_written {
-        return Ok(Err(Why::Changed));
-    }
-    let told = json!({ "kind": "answered", "state": state, "revision": revision + 1 });
-    Ok(Ok(told))
+    Ok(is_written.then_some(state).ok_or(Why::Changed))
 }
 
 /// The code of the option that was chosen, where the card still allows it.
@@ -552,10 +609,7 @@ pub async fn say(db: &Pool, call: Call) -> Result<Answer, Failed> {
     let revision = whole(revision).filter(|revision| *revision >= 0);
     let is_known = assertion.is_none_or(|assertion| ASSERTIONS.contains(&assertion));
     let (Some(revision), true) = (revision, is_known) else {
-        return Ok(Answer::new(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": { "code": channel_skus::REFUSED }, "reason": "invalid" }),
-        ));
+        return Ok(invalid());
     };
     let saying = Saying {
         account: &caller.account_id,
@@ -763,6 +817,11 @@ mod tests {
             (Why::NotAsked, "channel_sku_refused", "not-asked"),
             (Why::NotAllowed, "channel_sku_refused", "option-not-allowed"),
             (Why::Unseen, "channel_sku_unseen", "unseen"),
+            (
+                Why::AnotherPrinting,
+                "channel_sku_another_printing",
+                "another-printing",
+            ),
         ] {
             let told = why.answer();
             assert_eq!(told.status, StatusCode::CONFLICT);

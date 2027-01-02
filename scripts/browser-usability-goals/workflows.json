@@ -16,7 +16,7 @@
         {
           "id": "guest-browse-sets",
           "task": "Find every item from one set you pick without typing a search.",
-          "pages": ["marketplace:/sets/{slug}"]
+          "pages": ["marketplace:/sets/{slug}", "marketplace:/sets/{slug}/{edition}"]
         },
         {
           "id": "guest-seller",
@@ -409,6 +409,11 @@
           "id": "stock-search",
           "task": "Find one card in your stock by name and correct its quantity.",
           "pages": ["marketplace:/account/inventory", "marketplace:/account/inventory/items/{id}"]
+        },
+        {
+          "id": "stock-correct-grade",
+          "task": "You entered the wrong grade for a graded card in your stock. Correct it.",
+          "pages": ["marketplace:/account/inventory/items/{id}", "marketplace:/account/inventory/items/{id}/correct"]
         },
         {
           "id": "stock-hold",

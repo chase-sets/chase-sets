@@ -569,8 +569,7 @@ pub fn studio(
     })
 }
 
-/// What the lanes that promote the providers' records go by, if one is hosted. The worker keeps
-/// them to itself where a provider send window may be armed.
+/// What the lanes that promote the providers' records go by, if one is hosted.
 fn catalog_promotions(
     asked: bool,
     get: impl Fn(&str) -> Option<String>,
@@ -602,7 +601,6 @@ fn catalog_promotions(
     let [workflow, job] = jobs::CLAIMS.map(claims);
     let studio = studio(jobs::PICTURES, jobs::PICTURES_ENDPOINT, &get)?;
     Some(Some(catalog_reviews::Settings {
-        windows: false,
         promotions: stops(Work::Promotion)?,
         reapplies: stops(Work::Reapply)?,
         pictures: Some(Arc::new(studio)),
@@ -835,7 +833,8 @@ impl Config {
             None
         };
         let promotions = catalog_promotions(promotes, &get)?;
-        if get(jobs::IMPORTS_FOR).is_some() != imports {
+        let mut its_own = [jobs::IMPORTS_FOR].into_iter().chain(jobs::SCRYDEX);
+        if its_own.any(|name| get(name).is_some() != imports) {
             return None;
         }
         let catalog_imports = match &promotions {

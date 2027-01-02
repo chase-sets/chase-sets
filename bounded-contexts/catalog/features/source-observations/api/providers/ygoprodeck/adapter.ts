@@ -1,5 +1,4 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { createHash } from "node:crypto";
 import ygojsonPrintPictures from "./ygojson-pictures.json" with { type: "json" };
 
@@ -506,7 +505,7 @@ async function fetchAllYgoprodeckCards(
 }
 
 async function fetchJson<T>(url: string, options: YgoprodeckProviderAdapterOptions): Promise<T> {
-  const response = await sendCatalogProviderRequest("ygoprodeck", options.fetch ?? globalThis.fetch, url, {
+  const response = await (options.fetch ?? globalThis.fetch)(url, {
     headers: {
       "User-Agent":
         options.userAgent ??

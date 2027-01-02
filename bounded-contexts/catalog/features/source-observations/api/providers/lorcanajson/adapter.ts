@@ -1,5 +1,4 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { tcgplayerSharedProductKey } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { createHash } from "node:crypto";
 
@@ -671,9 +670,7 @@ async function fetchJson<T>(url: string, options: LorcanajsonProviderAdapterOpti
       : null;
 
   try {
-    const response = await sendCatalogProviderRequest(
-      "lorcanajson",
-      options.fetch ?? globalThis.fetch,
+    const response = await (options.fetch ?? globalThis.fetch)(
       url,
       abortController ? { signal: abortController.signal } : undefined,
     );

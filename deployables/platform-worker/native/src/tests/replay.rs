@@ -1270,39 +1270,32 @@ impl CheckpointReadyTransaction for RecordedReadiness<'_> {
         statement: &'static str,
         bindings: &[CheckpointReadyBinding<'_>],
     ) -> Result<(), Self::Error> {
-        use CheckpointReadyBinding::{Position, Text};
-        if statement == "SELECT pg_notify($1, $2)" {
-            let [
-                Text("platform_projection_checkpoint_readiness"),
-                Text(payload),
-            ] = bindings
-            else {
-                panic!("expected the fixed readiness notification");
-            };
-            let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
-            assert_eq!(payload["payload"]["readyPosition"], POSITION.to_string());
-            self.calls.borrow_mut().push("notify-readiness");
-            if let Some((wake, clock)) = self.wake_during_notify {
-                assert_eq!(
-                    wake.request(WAKE, clock.get() + 10, clock.get()),
-                    chase_sets_platform_runtime::WakeHandoffRequest::Parked
-                );
-            }
-            if let Some(clock) = self.expire_during_notify {
-                clock.set(30);
-            }
-            return if self.fault == ReadinessFault::Notify {
-                Err("notification failed")
-            } else {
-                Ok(())
-            };
+        use CheckpointReadyBinding::Text;
+        assert_eq!(statement, "SELECT pg_notify($1, $2)");
+        let [
+            Text("platform_projection_checkpoint_readiness"),
+            Text(payload),
+        ] = bindings
+        else {
+            panic!("expected the fixed readiness notification");
+        };
+        let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(payload["payload"]["readyPosition"], POSITION.to_string());
+        self.calls.borrow_mut().push("notify-readiness");
+        if let Some((wake, clock)) = self.wake_during_notify {
+            assert_eq!(
+                wake.request(WAKE, clock.get() + 10, clock.get()),
+                chase_sets_platform_runtime::WakeHandoffRequest::Parked
+            );
         }
-        assert_eq!(
-            bindings,
-            [Text(CHECKPOINT_KEY), Text("identity"), Position(POSITION)]
-        );
-        self.calls.borrow_mut().push("satisfy-waiters");
-        Ok(())
+        if let Some(clock) = self.expire_during_notify {
+            clock.set(30);
+        }
+        if self.fault == ReadinessFault::Notify {
+            Err("notification failed")
+        } else {
+            Ok(())
+        }
     }
 
     async fn commit(&mut self) -> Result<(), Self::Error> {
@@ -1472,10 +1465,9 @@ fn productive_founder_poll_publishes_after_checkpoint_commit_and_only_while_live
             assert!(!readiness.checkpoint_ready_drained());
             let total = calls.borrow().len();
             assert_eq!(
-                &calls.borrow()[total - 5..],
+                &calls.borrow()[total - 4..],
                 [
                     "readiness",
-                    "satisfy-waiters",
                     "notify-readiness",
                     "commit-unconfirmed",
                     "readiness-rollback-unconfirmed"
@@ -1500,7 +1492,6 @@ fn productive_founder_poll_publishes_after_checkpoint_commit_and_only_while_live
                 &calls[readiness..],
                 &[
                     "readiness",
-                    "satisfy-waiters",
                     "notify-readiness",
                     if fault == Notify || expire_during_notify {
                         "rollback-readiness"

@@ -421,6 +421,30 @@ fn a_cascade_may_apply_its_budget_without_moving() {
     );
 }
 
+/// An event that is written in pages over several passes: each pass but the last leaves the
+/// checkpoint before it, and the group is due again at once.
+#[test]
+fn a_pass_that_leaves_an_event_half_written_is_applied_and_due_again() {
+    let mut group = group(1);
+    group.members[0].cascade_budget = 500;
+    let stored = serving(vec![at(7, 3)]);
+    let mut seen = Seen::default();
+    for (token, processed) in [(4, 500), (5, 1)] {
+        assert_eq!(seen.next(&group, &stored, &[8], false), Next::Pass);
+        let run = ran(token, &[(7, processed)]);
+        assert_eq!(
+            seen.confirm(&group, &stored, &run, &stored),
+            Confirmed::Applied { processed }
+        );
+    }
+    assert_eq!(seen.next(&group, &stored, &[8], false), Next::Pass);
+    let after = serving(vec![at(8, 6)]);
+    assert_eq!(
+        seen.confirm(&group, &stored, &ran(6, &[(8, 1)]), &after),
+        Confirmed::Applied { processed: 1 }
+    );
+}
+
 #[test]
 fn a_pass_another_worker_followed_is_overtaken() {
     let group = group(1);

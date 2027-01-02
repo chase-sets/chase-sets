@@ -1,7 +1,4 @@
-import {
-  loadCatalogProviderSendWindowEnabled,
-  type PlatformCatalogAssetStorageConfig,
-} from "@chase-sets/platform-runtime/config-schema";
+import type { PlatformCatalogAssetStorageConfig } from "@chase-sets/platform-runtime/config-schema";
 import { existsSync } from "node:fs";
 import { validNativeBucket } from "./native-jobs";
 
@@ -27,10 +24,7 @@ const PROVIDER_STOPS = [
 export function nativeCatalogProviderEnvironment(
   environment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> {
-  return {
-    ...Object.fromEntries(PROVIDER_STOPS.map((name) => [name, environment[name] ?? ""])),
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
-  };
+  return Object.fromEntries(PROVIDER_STOPS.map((name) => [name, environment[name] ?? ""]));
 }
 
 /** Everything an operator can set to stop a promotion or to say that production may promote a game. */
@@ -74,20 +68,6 @@ export type NativePictures = Readonly<{
   pathStyle: boolean;
   publicBaseUrl: string;
 }>;
-
-/**
- * Where the lane that promotes the providers' records is to keep their pictures in this worker's
- * place, or undefined when it could not do the same: the pictures are not in a bucket whose
- * credentials the worker was given, this image has no program that makes them, or a provider send
- * window may be armed here, against which the host counts no picture it asks for.
- */
-export function nativeCatalogPictures(
-  storage: PlatformCatalogAssetStorageConfig,
-  environment: Readonly<Record<string, string | undefined>>,
-  exists: (path: string) => boolean = existsSync,
-): NativePictures | undefined {
-  return loadCatalogProviderSendWindowEnabled(environment) ? undefined : nativePictures(storage, exists);
-}
 
 /**
  * Where the host is to make and keep pictures in this worker's place, or undefined when it could not do the same: they are
@@ -140,27 +120,39 @@ export function nativeCatalogPromotionEnvironment(
   };
 }
 
+/** The deployment's name, which says whose account the usage of a provider belongs to. */
+const importsFor = (environment: Readonly<Record<string, string | undefined>>) =>
+  environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime";
+
+/** What Scrydex is asked with. A key without a team is no account, nor is a team without a key. */
+function scrydexAccount(environment: Readonly<Record<string, string | undefined>>) {
+  const [key, team] = [environment.SCRYDEX_API_KEY?.trim(), environment.SCRYDEX_TEAM_ID?.trim()];
+  return key && team ? { key, team } : undefined;
+}
+
 /**
- * Whether the host can do the providers' imports as this worker does. It asks Scrydex nothing yet, so a worker that
- * has its key keeps the lane. It also takes the place of one lane alone: each sees to the batches that ask for
- * imports before its own jobs, and only one runtime may.
+ * Whether the host can do the providers' imports as this worker does. It asks Scrydex in staging alone (`may_ask_scrydex`),
+ * so a worker elsewhere that has an account there keeps the lane. It also takes the place of one lane alone: each sees to
+ * the batches that ask for imports before its own jobs, and only one runtime may.
  */
 export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
   const hasOneLane = positiveCount(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT) === 1;
-  return hasOneLane && !environment.SCRYDEX_API_KEY?.trim() && !loadCatalogProviderSendWindowEnabled(environment);
+  return hasOneLane && (!scrydexAccount(environment) || importsFor(environment) === "staging");
 }
 
 /**
  * What the lane that imports is given beside what the lane that promotes is: each further stop by its own name, set or
- * not, and the deployment's name, which says whose account the usage of a provider belongs to.
+ * not, the deployment's name, and the account at Scrydex, empty where the worker has none.
  */
 export function nativeCatalogImportEnvironment(
   environment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> {
+  const scrydex = scrydexAccount(environment);
   return {
     ...Object.fromEntries(IMPORT_STOPS.map((name) => [name, environment[name] ?? ""])),
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: String(loadCatalogProviderSendWindowEnabled(environment)),
-    NATIVE_CATALOG_ENVIRONMENT: environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim() || "runtime",
+    NATIVE_CATALOG_ENVIRONMENT: importsFor(environment),
+    NATIVE_CATALOG_SCRYDEX_KEY: scrydex?.key ?? "",
+    NATIVE_CATALOG_SCRYDEX_TEAM: scrydex?.team ?? "",
   };
 }
 

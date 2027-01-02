@@ -5,8 +5,8 @@ The opt-in `native-postgres` feature runs one leased pass of Catalog's durable j
 operator, or the sync of a scope, asks a provider for a set, and each of its cards becomes a Source
 Observation. Or the promoted observations of a scope are brought up to date with their Items.
 
-It serves imports of sets from Scryfall, TCGdex, MTGJSON, YGOPRODeck, YGOJSON, Lorcast and LorcanaJSON
-and every `reapply`. An import from another provider fails its set with "Imports from '...' are not
+It serves imports of sets from Scryfall, TCGdex, MTGJSON, YGOPRODeck, YGOJSON, Lorcast, LorcanaJSON and
+Scrydex, and every `reapply`. An import from another provider fails its set with "Imports from '...' are not
 served here.", and one that names no set fails its job where the profile lists the provider's sets.
 
 Before each job it claims, it sees to the scope sync batches and the requests for the operator's browser
@@ -19,15 +19,12 @@ The worker's host has the lane, off by default. It takes the incumbent's lease,
 keeps the lane to itself, logs why, and its host starts with all its other groups and jobs:
 
 - where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
-  `nativeCatalogPictures` decides, as for the bulk review lane
-- where the worker has a key for Scrydex (`SCRYDEX_API_KEY`), which nothing here asks yet
-  (`catalog-imports`)
+  `nativePictures` decides, as for the bulk review lane
+- where the worker has an account at Scrydex (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) and runs elsewhere
+  than in staging (`catalog-imports`), because the checks of that account are kept from staging alone; see
+  [Scrydex](#scrydex)
 - where it has more than one lane (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`), because each sees
   to the batches and only one runtime may (`catalog-imports`)
-
-Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the incumbent keeps
-the lane, because what is asked here is not counted against them. So an import that belongs to a window
-is worked while the window is open. `Settings::read` refuses such a setting.
 
 ## One pass
 
@@ -42,8 +39,8 @@ after another for up to five seconds. A pass ends within 70 seconds.
 3. All pages of a Scryfall set are asked for before anything is recorded. One that cannot be read
    fails the set. So are those of YGOPRODeck. MTGJSON, YGOJSON, Lorcast and LorcanaJSON send a set in one
    file, and TCGdex card by card. See [MTGJSON](#mtgjson),
-   [YGOPRODeck and YGOJSON](#ygoprodeck-and-ygojson), [Lorcast and LorcanaJSON](#lorcast-and-lorcanajson)
-   and [TCGdex](#tcgdex).
+   [YGOPRODeck and YGOJSON](#ygoprodeck-and-ygojson), [Lorcast and LorcanaJSON](#lorcast-and-lorcanajson),
+   [Scrydex](#scrydex) and [TCGdex](#tcgdex).
 4. The cards are read one at a time. The observations go to their streams 25 at a time, each batch in
    one transaction that renews the claim first. A card that cannot be read, and one whose observation
    refuses to be recorded, fail the set. Those before it stay.
@@ -52,14 +49,14 @@ after another for up to five seconds. A pass ends within 70 seconds.
 6. The outcome of the set, the progress of the job, what its readers are told and the state of the
    scope that asked for it are one transaction.
 
-A provider may send 64 MiB for a set and take 40 seconds, LorcanaJSON 30. Only addresses below
-`https://api.scryfall.com/`, `https://api.tcgdex.net/`, `https://mtgjson.com/`,
+A provider may send 64 MiB for a set and take 40 seconds, LorcanaJSON 30. Scrydex may send 16 MiB. Only
+addresses below `https://api.scryfall.com/`, `https://api.tcgdex.net/`, `https://mtgjson.com/`,
 `https://db.ygoprodeck.com/api/v7/`, `https://api.lorcast.com/v0/`,
-`https://lorcanajson.org/files/current/en/` and
+`https://lorcanajson.org/files/current/en/`, `https://api.scrydex.com/` and
 `https://raw.githubusercontent.com/iconmaster5326/YGOJSON/refs/heads/v1/` are asked, each for its own sets:
 the next page's too, and each one a redirect leads to. A redirect to any other is not followed, and its
 status is the answer. A request to Scryfall that did not come through is repeated once, as the
-incumbent's client does. One to MTGJSON, YGOPRODeck, YGOJSON, Lorcast or LorcanaJSON is not
+incumbent's client does. One to MTGJSON, YGOPRODeck, YGOJSON, Lorcast, LorcanaJSON or Scrydex is not
 repeated. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a pause.
 
 A set that was interrupted is asked for again. Of its cards, those that an earlier pass of the job
@@ -112,6 +109,35 @@ one.
 
 An outcome of either provider says what an import was planned to ask and how many addresses its records came
 from (`providerUsageEvidence`), also of one that failed after it was planned. That of another provider is null.
+
+## Scrydex
+
+Scrydex has One Piece and Lorcana, each with a unit for the cards of a set, for its sealed products and for
+the set itself. Each request but the check of the account costs a credit.
+
+1. The account is asked first what it used. What it says is kept as the incumbent keeps it
+   (`catalog_scope_sync_count_history`, `catalog_scope_sync_count_usage_authority`), and with it the import
+   is estimated: by the number of cards or products Catalog counted of the set, where it did.
+2. Before each further request the claim is renewed, and the batch that pays for the import is looked up. Once
+   that was cancelled the set fails with "The batch of this import was cancelled.", and nothing more is asked.
+3. A set that Scrydex does not know by the id it is asked for is looked for in the list of all its sets.
+4. What was read of a whole set is kept as the options of the set too, with the number of its cards
+   (`catalog_provider_option_query_cache`).
+5. Every page is read before the first card is recorded. Each whole answer is kept in memory until the set
+   has its outcome, so a turn goes on at the page where the last one ended, whether its time was up or Catalog's
+   database failed, and also where the worker took up other jobs between them. A page that was cut off is asked
+   for again, and may cost a second credit. An answer is not used any more 10 minutes after the last turn that
+   did, nor where the sets of several jobs together need more than 32 MiB: those that were taken up last stay.
+   Another worker asks again, and so does one that was restarted.
+6. A page is only asked for with 20 seconds of the turn left. A page that does not come in time ends the turn
+   if an earlier one came in it, and fails the set otherwise.
+7. A turn that asked and then gives its job back counts as an attempt, although the next turn goes on with what
+   was answered. The limits of a batch reckon what was planned for each attempt, so a batch that is near its
+   limit may refuse its next set for it. On its fifth attempt such a set fails with "Scrydex was asked for the
+   set too often."
+
+The limits of a batch and of the month are checked when its import is queued; see
+`scope-sync-batches/api/batch-runner`.
 
 ## TCGdex
 
@@ -193,8 +219,11 @@ name. If it is there, the address of the file at pokemon-tcg-data is recorded, a
 that of the TypeScript.
 
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
-jumbo ones aside, are Poke Ball or Master Ball patterns without a stamp and TCGplayer's prices, as
+jumbo ones aside, are ball or Team Rocket patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
+If none of its other reverse foils is a plain one, the card's reverse foil is named by their look: energy
+symbols, fireworks or the set's logo, and `Parallel Set` for any other. Beside a plain one, a look with a name is a
+variant of its own. The cards of five English galleries get their gallery's rarity by number.
 
 A card that details an ordinary print with one 1st Edition stamp was also printed in the 1st Edition,
 whatever its mark says: TCGdex leaves that mark out for most Japanese sets that have one. The stamp counts
@@ -329,6 +358,10 @@ one records nothing twice and writes what is still missing.
 - The incumbent waits 60 seconds for MTGJSON, and for YGOPRODeck, YGOJSON and Lorcast without a limit of
   its own. It takes an answer of any size, and follows a redirect to any address.
 - MTGJSON, YGOJSON, Lorcast and LorcanaJSON are asked with the headers that YGOPRODeck is asked with.
+- Scrydex is asked for 40 seconds at most in one turn, in which the check of its account is included, and a set
+  has five turns at most. The incumbent has no such limits.
+- An answer of Scrydex that is no JSON, and a connection that breaks off, fail the set in words of its own.
+- A key or a team that cannot be sent as a header counts as missing. The incumbent's request fails.
 - TCGdex is asked under the name that the native refresh of provider scopes uses.
 - The time a job's observations were made is never before the job started.
 - A provider that writes the same time of a card's last change in another way changed the card.
@@ -358,7 +391,8 @@ languages, missing and very long texts, changed cards in each status, single car
 provider that refuses, breaks off or sends something else, files of MTGJSON with cards of every finish and
 with what cannot be read, cards of YGOPRODeck in every rarity it writes, over two pages and by name or code,
 sets and sealed products of YGOJSON, sets of Lorcast and LorcanaJSON with every
-finish and promo groupings, malformed jobs, each setting that stops
+finish and promo groupings, cards, sets and sealed products of Scrydex with what its account says, what it
+refuses, a batch that was cancelled before or between two pages and a set that takes two turns, malformed jobs, each setting that stops
 an import, sync runs, jobs that hold outcomes, a stop, a worker that dies, a claim and a lease taken
 over, database errors that pass and that do not, two lanes at once and a job handed over in each
 direction. For Merge Candidates they include several languages and records of one card, scopes that
@@ -396,6 +430,9 @@ The Catalog role needs:
 - SELECT, INSERT and UPDATE on `catalog_source_observation_integration_work_units`
 - SELECT, INSERT, UPDATE and DELETE on `catalog_sync_fanout_leases` and
   `catalog_source_observation_alias_candidates`
+- for Scrydex, SELECT on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`, SELECT and INSERT
+  on `catalog_scope_sync_count_history`, and SELECT, INSERT and UPDATE on
+  `catalog_scope_sync_count_usage_authority` and `catalog_provider_option_query_cache`
 - for `reapply`, also what the bulk review runner lists for its promotions, and its role in
   Marketplace
 
@@ -405,7 +442,7 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Serve Scrydex where the worker has its key, or the worker keeps the lane.
+- Keep the checks of Scrydex's account from production too, or the worker keeps the lane there.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.

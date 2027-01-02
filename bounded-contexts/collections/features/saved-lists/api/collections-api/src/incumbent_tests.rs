@@ -36,7 +36,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/runtime.ts",
             include_str!("../../runtime.ts"),
-            0x1b17_f1ff_7e35_5f43,
+            0x0b73_b161_4403_a3d9,
         ),
         (
             "saved-lists/api/discovery-runtime.ts",

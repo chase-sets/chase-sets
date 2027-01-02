@@ -14,7 +14,6 @@ const LIMITS: &str = observations!("api/admin/admin-control-plane-read-model-slo
 const MANIFEST: &str = include_str!("../../../../context.json");
 const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
 const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
-const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
 const JOBS: &str = observations!("api/source-observation-integration-job-runtime.ts");
 const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping.ts");
 const JOB_STORE: &str =
@@ -59,6 +58,7 @@ const BATCH_RUNTIME: &str = batches!("api/runtime.ts");
 const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
 const BATCH_PLANNER: &str = batches!("api/planner.ts");
 const BATCH: &str = batches!("domain/batch.ts");
+const BATCH_AGENTS: &str = batches!("api/mcp.ts");
 const QUOTES: &str = batches!("api/count-acquisition.ts");
 const PERIODS: &str = batches!("domain/scrydex-billing-period.ts");
 const COUNTS: &str =
@@ -88,6 +88,19 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // What agents start.
+        (
+            BATCH_AGENTS,
+            "export function createScopeSyncBatchMcpHandlers(",
+            "\n  const get: ",
+            0xa58b_e50c_e0ee_6beb,
+        ),
+        (
+            DISCOVERY_TOOLS,
+            "  const runProviderRefresh: McpToolHandler = ",
+            "\n  const setPaused =",
+            0x018f_ff95_6610_3315,
+        ),
         (
             CONNECTIONS,
             "export function createCatalogProviderConnectionsReadSource(",
@@ -116,13 +129,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAGE,
             "  app.get(\"/integration-control-plane/overview\",",
             "\n  });\n",
-            0x20a9_2f67_f115_189b,
+            0x25ab_0d21_eb6d_ef6a,
         ),
         (
             LOAD,
             "export async function loadCatalogIntegrationControlPlaneOverview(",
             "\n}\n",
-            0x1735_2245_97e2_6018,
+            0x72f6_8fcc_9bcd_8061,
         ),
         // All that puts the page together, to the end of the file.
         (
@@ -130,12 +143,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function buildCatalogIntegrationControlPlaneOverview(",
             "\n    status: \"unknown\",\n    diagnosticCodes: [],\n",
             0x84be_d2a8_37ba_211c,
-        ),
-        (
-            WINDOW,
-            "export async function readProviderSendWindow(",
-            "\n}\n",
-            0xab9c_91bc_15a4_c562,
         ),
         (
             JOBS,
@@ -227,13 +234,13 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function getScrydexUsageReadiness(",
             "\n}\n",
-            0x6695_4f3e_7c7c_0419,
+            0xaa6d_4546_7136_fd42,
         ),
         (
             SCRYDEX,
             "function createScrydexUsageObservationCache(",
             "\n}\n",
-            0xe07f_40c4_af71_7e2a,
+            0xb970_5f71_e56d_c784,
         ),
         (
             SCRYDEX,
@@ -251,7 +258,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x2824_b9f4_b149_a7da,
+            0xaffc_1d8b_5b51_182d,
         ),
         (
             SCRYDEX,
@@ -319,7 +326,7 @@ fn the_typescript_is_the_one_this_follows() {
             SURFACES,
             "    canManageCatalog: ",
             "\n    listSourceObservations: ",
-            0x4ad7_896f_1362_91c7,
+            0x6652_a619_9650_aec1,
         ),
         (
             SURFACES,
@@ -654,7 +661,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_COUNTS,
             "  const engine = createCountAcquisition({",
             "  const owner = (context: EventStoreContext) =>",
-            0x84fb_8867_413c_fde8,
+            0x5a6d_00cf_2637_643b,
         ),
         (
             BATCH_COUNTS,
@@ -708,7 +715,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "export async function acquireScrydexPageOneCount(",
             "\n}\n",
-            0xbf2b_2aa3_cfb4_b7e0,
+            0x773d_533e_3a83_421e,
         ),
         (
             SCRYDEX,
@@ -788,13 +795,13 @@ fn the_typescript_is_the_one_this_follows() {
             SET_FACTS,
             "export type ProposalSetFacts =",
             "",
-            0x8726_43b3_d6e1_1ec0,
+            0x5116_1b28_4d5f_9c24,
         ),
         (
             TCGDEX_CLIENT,
             "const SET_FACTS_TIMEOUT_MS =",
             "\nexport async function fetchTcgdexSetObservationPayloads(",
-            0x30ed_e1d0_eec2_0d4c,
+            0xd4ec_9d31_fa0f_a4f3,
         ),
         (
             TCGDEX_CLIENT,
@@ -816,9 +823,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
-            "      readTcgdexSetFacts: async (",
-            "\n      queryIntegrationOptions:",
-            0x5f90_2153_479f_7f88,
+            "    readTcgdexSetFacts: async (",
+            "\n    queryIntegrationOptions:",
+            0xfa59_362a_458a_d36e,
         ),
         (
             RUNTIME,

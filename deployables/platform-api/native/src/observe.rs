@@ -127,18 +127,23 @@ where
 
 /// `recordPlatformPolicyStaleServed`: a request was limited by rules this old, because they could not be read again.
 pub fn stale_limits(age: Duration) {
-    static AGE: LazyLock<Histogram<f64>> = LazyLock::new(|| {
-        let name = "chase_sets_platform_policy_stale_served_age_ms";
-        global::meter(SCOPE)
-            .f64_histogram(name)
-            .with_unit("ms")
-            .build()
-    });
+    static AGE: LazyLock<Histogram<f64>> = LazyLock::new(|| stale_age(&global::meter(SCOPE)));
+    record_stale(&AGE, age);
+}
+
+fn stale_age(meter: &Meter) -> Histogram<f64> {
+    meter
+        .f64_histogram("chase_sets_platform_policy_stale_served_age_ms")
+        .with_unit("ms")
+        .build()
+}
+
+fn record_stale(histogram: &Histogram<f64>, age: Duration) {
     let policy = [
         KeyValue::new("policy_key", "platform-operations.rate-limits"),
         KeyValue::new("context", "platform-operations"),
     ];
-    AGE.record((age.as_secs_f64() * 1_000.0).round(), &policy);
+    histogram.record((age.as_secs_f64() * 1_000.0).round(), &policy);
 }
 
 /// The requests this process leaves to the TypeScript API, by the route they ask for and why. With the requests it
@@ -251,6 +256,55 @@ fn label(template: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentelemetry::metrics::{HistogramBuilder, InstrumentProvider, SyncInstrument};
+    use std::sync::Arc;
+
+    /// Keeps what histograms are told, each with its name and unit.
+    #[derive(Default)]
+    struct Kept(Arc<Mutex<Vec<String>>>);
+
+    impl InstrumentProvider for Kept {
+        fn f64_histogram(&self, made: HistogramBuilder<'_, Histogram<f64>>) -> Histogram<f64> {
+            let name = format!("{} {}", made.name, made.unit.unwrap_or_default());
+            Histogram::new(Arc::new(KeptHistogram(name, Arc::clone(&self.0))))
+        }
+    }
+
+    struct KeptHistogram(String, Arc<Mutex<Vec<String>>>);
+
+    impl SyncInstrument<f64> for KeptHistogram {
+        fn measure(&self, value: f64, labels: &[KeyValue]) {
+            let labels = labels.iter();
+            let labels = labels.map(|label| format!(" {}={}", label.key, label.value));
+            let labels = labels.collect::<String>();
+            self.1
+                .lock()
+                .unwrap()
+                .push(format!("{} {value}{labels}", self.0));
+        }
+    }
+
+    #[test]
+    fn the_age_of_rules_that_cannot_be_read_again_is_told_as_the_typescript_api_tells_it() {
+        let kept = Kept::default();
+        let told = Arc::clone(&kept.0);
+        let histogram = stale_age(&Meter::new(Arc::new(kept)));
+        record_stale(&histogram, Duration::from_micros(1_234_567));
+        let name = "chase_sets_platform_policy_stale_served_age_ms";
+        let of = "policy_key=platform-operations.rate-limits context=platform-operations";
+        assert_eq!(*told.lock().unwrap(), [format!("{name} ms 1235 {of}")]);
+
+        let incumbent =
+            include_str!("../../../../infrastructure/observability/index.ts").replace("\r\n", "\n");
+        assert!(incumbent.contains(&format!("lazyHistogram(\"{name}\", {{\n  unit: \"ms\"")));
+        for label in ["policy_key:", "context:"] {
+            let (_, records) = incumbent
+                .split_once("export function recordPlatformPolicyStaleServed(")
+                .unwrap();
+            let (records, _) = records.split_once("\n}\n").unwrap();
+            assert!(records.contains(label), "{records}");
+        }
+    }
 
     #[test]
     fn what_has_no_route_is_labelled_by_how_it_begins() {

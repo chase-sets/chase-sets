@@ -77,9 +77,8 @@ sections after it.
 7. Each request that was closed without an answer is logged as `catalog.extension-child.failed` once that is stored.
 
 The rules are those of the [worker's runner](../../../scope-sync-batches/api/batch-runner/README.md), which this
-crate calls. Where the host cannot read a setting of theirs, or `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` says that a
-provider send window may be armed, it relays the question, and whatever sets the extension sends, before anything is
-stored.
+crate calls. Where the host cannot read a setting of theirs, it relays the question, and whatever sets the extension
+sends, before anything is stored.
 
 ## The names of sets
 
@@ -115,8 +114,8 @@ Unpair the real extension once on staging while this host answers there. The gra
 403: only that shows what the browser says of where the extension's request comes from.
 
 Give the host the settings that stop imports as the TypeScript API and the worker have them:
-`CATALOG_INTEGRATION_WORKER_MODE`, `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` and those of
-`promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for what the others have stopped.
+`CATALOG_INTEGRATION_WORKER_MODE` and those of `promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for
+what the others have stopped.
 
 ## Database access
 

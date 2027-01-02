@@ -3,7 +3,7 @@
 //! `provider-option-query-cache.ts`).
 use crate::{
     observation::Listed,
-    profile::{Description, Question},
+    profile::{Description, Output, Question},
     sources, text,
 };
 use chase_sets_projection_runner::js;
@@ -13,40 +13,67 @@ use serde_json::{Map, Value, json};
 /// them all.
 const TAKEN: usize = 1_250;
 
-/// `mapOptionRecords`. A record without a value or a label gives none.
+/// What the options of a query have in common.
+pub struct Mapping<'a> {
+    /// The profile's own name for the provider.
+    pub provider: &'a str,
+    /// The kind of the query that answers.
+    pub kind: &'a str,
+    pub language: &'a str,
+    /// What they are listed under.
+    pub parent: Option<&'a str>,
+    pub output: &'a Output,
+}
+
+/// The options of a target's question. No target of a refresh has a parent.
 pub fn options(question: &Question, records: &[Value]) -> Vec<Value> {
-    let output = &question.output;
-    let option = |record: &Value| {
-        let valued = |path: &str| match path {
-            "$languageCode" => question.target.language_code.into(),
-            // No target of a refresh has a parent.
-            "$parentValue" | "$parentValueNumber" => Value::Null,
-            path => at(record, path).cloned().unwrap_or_default(),
-        };
-        let text = |path: &str| sources::text(&valued(path));
-        let images = output.image_url_coalesce_paths.iter().flatten();
-        let metadata = output.metadata_paths.iter();
-        let metadata: Map<_, _> = metadata
-            .map(|(name, path)| (name.clone(), valued(path)))
-            .collect();
-        // Only these are aliases, and only TCGdex's records have them.
-        let aliases = output
-            .aliases_path
-            .as_deref()
-            .filter(|path| *path == "aliases");
-        Some(json!({
-            "providerKey": question.provider,
-            "queryKind": question.answers,
-            "value": text(&output.value_path)?,
-            "label": text(&output.label_path)?,
-            "description": output.description.as_ref().and_then(|of| description(record, of)),
-            "parentValue": output.parent_value_path.as_deref().and_then(text),
-            "imageUrl": images.chain(&output.image_url_path).find_map(|path| text(path)),
-            "aliases": aliases.and_then(|path| at(record, path)).unwrap_or(&json!([])),
-            "metadata": metadata,
-        }))
+    let mapping = Mapping {
+        provider: &question.provider,
+        kind: &question.answers,
+        language: question.target.language_code,
+        parent: None,
+        output: &question.output,
     };
-    records.iter().filter_map(option).collect()
+    mapping.options(records)
+}
+
+impl Mapping<'_> {
+    /// `mapOptionRecords`. A record without a value or a label gives none.
+    pub fn options(&self, records: &[Value]) -> Vec<Value> {
+        let output = self.output;
+        let option = |record: &Value| {
+            let valued = |path: &str| match path {
+                "$languageCode" => self.language.into(),
+                "$parentValue" => self.parent.into(),
+                // Only the marketplace's own profiles, which nobody asks here, have a number for a parent.
+                "$parentValueNumber" => Value::Null,
+                path => at(record, path).cloned().unwrap_or_default(),
+            };
+            let text = |path: &str| sources::text(&valued(path));
+            let images = output.image_url_coalesce_paths.iter().flatten();
+            let metadata = output.metadata_paths.iter();
+            let metadata: Map<_, _> = metadata
+                .map(|(name, path)| (name.clone(), valued(path)))
+                .collect();
+            // Only these are aliases, and only TCGdex's records have them.
+            let aliases = output
+                .aliases_path
+                .as_deref()
+                .filter(|path| *path == "aliases");
+            Some(json!({
+                "providerKey": self.provider,
+                "queryKind": self.kind,
+                "value": text(&output.value_path)?,
+                "label": text(&output.label_path)?,
+                "description": output.description.as_ref().and_then(|of| description(record, of)),
+                "parentValue": output.parent_value_path.as_deref().and_then(text),
+                "imageUrl": images.chain(&output.image_url_path).find_map(|path| text(path)),
+                "aliases": aliases.and_then(|path| at(record, path)).unwrap_or(&json!([])),
+                "metadata": metadata,
+            }))
+        };
+        records.iter().filter_map(option).collect()
+    }
 }
 
 /// `descriptionForMapping`.

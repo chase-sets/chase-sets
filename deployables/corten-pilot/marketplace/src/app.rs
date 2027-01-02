@@ -250,9 +250,9 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        AddStock, Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
-        LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
-        StockRelease, StockSale, WrittenOff,
+        AddStock, Archive, CorrectCard, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports,
+        Inventory, Ledger, LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview,
+        StockHold, StockItem, StockRelease, StockSale, WrittenOff,
     };
     pub use invite::Invite;
     pub use items::{Item, ItemBuy, ItemCart, ItemList, ItemLive, ItemOffer, ItemSellList, ItemShipFrom, ItemWatch};
@@ -285,7 +285,7 @@ pub mod url {
     pub use sell_list::{SellList, SellListEvidence};
     pub use seller_listings::{SellerListing, SellerListingPhotos, SellerListings, SellerListingsLive};
     pub use sessions::{SessionPage, SessionRevoke, SessionSwitch, Sessions};
-    pub use sets::Set;
+    pub use sets::{Set, SetEdition};
     pub use shipments::{Shipment, Shipments};
     pub use shipping_setup::ShippingSetup;
     pub use sign_in::{MagicLink, PasskeyChallenge, SignIn};
@@ -552,6 +552,14 @@ pub mod url {
         pub struct Set<'a> {
             pub slug: &'a str,
         }
+
+        /// One edition of the set, such as `shadowless`, which collectors complete as a set of its own.
+        #[derive(Clone, Debug)]
+        #[route("/sets/{slug}/{edition}", get = crate::sets::edition)]
+        pub struct SetEdition<'a> {
+            pub slug: &'a str,
+            pub edition: &'a str,
+        }
     }
 
     /// Marketplace's item pages, public: no caller is required (a handler that shows whose offers
@@ -679,6 +687,12 @@ pub mod url {
             pub place: crate::inventory_item::ItemPlace,
             #[route(query)]
             pub check: Check,
+        }
+
+        /// Correct a graded card's company, grade or certification number.
+        #[route("/account/inventory/items/{id}/correct", get = crate::correct_card::page, post = crate::correct_card::write)]
+        pub struct CorrectCard<'a> {
+            pub id: &'a str,
         }
 
         /// Hold stock, from the item's page.

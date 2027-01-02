@@ -128,7 +128,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ROUTES, "readWakeStoreStatus"),
-            0xc5ad_b0f3_e59e_2cad,
+            0xc84e_53a8_8a89_7cc1,
         ),
         (
             function(ROUTES, "readWakeRelayStatus"),
@@ -207,7 +207,7 @@ fn the_typescript_is_the_one_this_follows() {
             signal("summarizeProjectionWakeIntentBreakdown"),
             0x0f7d_d4fa_f5a5_38a4,
         ),
-        (signal("summarizeCheckpointSignals"), 0xee47_da14_6ca9_17bb),
+        (signal("summarizeCheckpointSignals"), 0x3747_e529_aa0a_7ff5),
         (
             part(NOTICES, "function createWorkSignalEnvelope<", "\n}\n"),
             0xa1e4_efb2_c092_f31b,
@@ -226,7 +226,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ATTENTION, "buildWakeAttentionItems"),
-            0x622e_e0aa_c82a_5fe2,
+            0x05c7_c519_ffcb_47e3,
         ),
         (
             part(ROUTES, "app.get(\"/\",", "\n  });\n"),

@@ -242,11 +242,11 @@ export async function unanswered(bench: Bench) {
     for (const drop of undo) await drop();
     await given(bench, held.byCode(client, await held.authorized(bench, client, door)), door);
 
-    // In the TypeScript Auth has given the tokens by then, and nobody is told of them.
+    // Auth has not been asked for new tokens by then, so the one that was shown is still good.
     await away(context, "channel_connector_pairings", () =>
       fails("a refresh without Channels", held.byRefresh(client, refresh)),
     );
-    await held.spared(bench, "a refresh without Channels", connection, door);
+    await given(bench, held.byRefresh(client, refresh), door);
     await refuses(bench, "that refresh again", 400, "invalid-credential", held.byRefresh(client, refresh), door);
     await refuses(bench, "the access before it", 400, "invalid-credential", held.revoking(access), door);
     await shows(bench, connection, "paired", door);

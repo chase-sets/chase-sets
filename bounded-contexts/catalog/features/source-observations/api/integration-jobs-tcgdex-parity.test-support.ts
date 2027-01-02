@@ -7,6 +7,7 @@ import {
   wait,
   type ProbeInput,
   type Reply,
+  type Settings,
   type World,
 } from "./integration-jobs-native-runner-parity.test-support";
 
@@ -141,7 +142,47 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
     { image: null, localId: "GG01", variants: marks("holo", "reverse") },
     { image: "", localId: 2 },
     { localId: "GG03" },
+    { localId: "GG35", rarity: "Ultra Rare" },
+    { localId: "GG67", rarity: "Secret Rare" },
   ],
+  ex7: [
+    {
+      variants: marks("holo", "reverse"),
+      variants_detailed: [version("holo", 83682), version("reverse", 83682, { stamp: ["set-logo"] })],
+    },
+    { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 83700), version("reverse", 83700)] },
+  ],
+  swsh1: [
+    { variants: marks("holo", "reverse"), variants_detailed: [version("reverse", 208512, { foil: "quickball" })] },
+  ],
+  lc: [
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [version("normal", null), version("reverse", null)],
+      pricing: sold(86002, "holofoil", "reverse-holofoil"),
+    },
+    { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 86001), version("reverse", 86001)] },
+  ],
+  "me02.5": [
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [
+        version("normal", 675813),
+        version("reverse", 676852, { foil: "pokeball" }),
+        version("reverse", 676992, { foil: "energy" }),
+      ],
+    },
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [
+        version("normal", 675856),
+        version("reverse", 676888, { foil: "duskball" }),
+        version("reverse", 677028, { foil: "team-rocket" }),
+        version("reverse", 677029, { foil: "tinsel" }),
+      ],
+    },
+  ],
+  // The last, which is imported again below.
   ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
 };
 
@@ -163,6 +204,7 @@ const corrected: Readonly<Record<string, readonly JsonObject[]>> = {
     reversed([ball("pokeball"), ball("masterball")]),
     reversed([ball("pokeball"), ball("masterball"), version("reverse", null)]),
     reversed([ball("pokeball"), ball("energy")]),
+    reversed([version("reverse", null), ball("energy"), ball("quickball")]),
     reversed([ball("pokeball")], { pricing: sold(610, "normal", "reverse-holofoil") }),
     reversed([ball("pokeball")], { pricing: sold(611, "normal") }),
     { variants: marks("reverse"), variants_detailed: [ball("masterball")] },
@@ -302,7 +344,7 @@ export type Bench = Readonly<{
   control: PgTransactionalPool;
   provider: { says: (world: World) => void; heard: () => string[] };
   imported: (scope: JsonObject, more?: { run?: string; payload?: JsonObject; row?: string }) => Promise<string>;
-  both: (tag: string, job: string) => Promise<void>;
+  both: (tag: string, job: string, settings?: Settings) => Promise<void>;
   note: (tag: string, ...said: string[]) => void;
   copy: () => Promise<unknown>;
   gone: () => Promise<unknown>;

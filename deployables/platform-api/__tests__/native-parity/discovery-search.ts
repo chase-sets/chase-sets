@@ -1,8 +1,9 @@
 import type { Bench } from "./bench";
-import { id } from "./callers";
+import { id, insert } from "./callers";
 import type { Answers } from "./compare";
+import { sides } from "./databases";
 import { items as known } from "./discovery-fixtures";
-import { many, searched } from "./discovery-search-fixtures";
+import { editionItems, editionSet, many, searched } from "./discovery-search-fixtures";
 
 type Lines = readonly Readonly<Record<string, unknown>>[];
 
@@ -250,6 +251,7 @@ export async function sets(bench: Bench) {
   const game = "Pok\u00e9mon TCG";
   for (const [slug, found, named, count] of [
     ["scarlet-violet", "ref-sv1", game, 3],
+    ["ref-sv1", "ref-sv1", game, 3],
     ["old-scarlet", "ref-sv1", game, 3],
     ["older-scarlet", "ref-sv1", game, 3],
     ["other-set", "ref-other", null, 0],
@@ -267,7 +269,70 @@ export async function sets(bench: Bench) {
       [told.reference_record_id, told.game, told.item_count, told.items.length].join(),
     );
   }
-  for (const slug of ["a-series", "retired-set", "draft-set", "lost-scarlet", "Scarlet-Violet", "'--", "nothing"])
+  for (const slug of [
+    "a-series",
+    "ref-series",
+    "ref-retired",
+    "retired-set",
+    "draft-set",
+    "lost-scarlet",
+    "Scarlet-Violet",
+    "'--",
+    "nothing",
+  ])
     await compare.same(`the set ${slug}`, 404, at(`/sets/${slug}`, "nobody"));
   await compare.same("a set that is part of null", 500, at("/sets/broken-set", "nobody"));
+  await compare.same("an edition of a set with one alone", 404, at("/sets/scarlet-violet?edition=unlimited", "nobody"));
+  await editions(bench);
+}
+
+/** A release printed in several editions, which both sides have for these questions only. */
+async function editions(bench: Bench) {
+  const { databases } = bench;
+  const records = "discovery_search_catalog_reference_records";
+  try {
+    for (const side of sides) {
+      const db = databases.on(side, "discovery");
+      await insert(db, records, editionSet);
+      for (const row of editionItems) await insert(db, "discovery_search_items", row);
+    }
+    await askedEditions(bench);
+  } finally {
+    const ids = editionItems.map((row) => row.catalog_item_id);
+    for (const side of sides) {
+      const db = databases.on(side, "discovery");
+      await db.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [ids]);
+      await db.query(`DELETE FROM ${records} WHERE reference_record_id = $1`, [editionSet.reference_record_id]);
+    }
+  }
+}
+
+async function askedEditions(bench: Bench) {
+  const { compare, at } = bench;
+  type Edition = Readonly<{ key: string; item_count: number }>;
+  type Page = Readonly<{ item_count: number; items: Lines; editions: readonly Edition[]; edition: Edition | null }>;
+  const all = "1st-edition=2,shadowless=2,unlimited=3";
+  for (const [query, edition, count] of [
+    ["", undefined, 9],
+    ["?edition=", undefined, 9],
+    ["?edition&edition=unlimited", undefined, 9],
+    ["?%65dition=shadowless", "shadowless", 2],
+    ["?edition=1st-edition", "1st-edition", 2],
+    ["?edition=1st%2Dedition&edition=unlimited", "1st-edition", 2],
+    ["?edition=shadowless", "shadowless", 2],
+    ["?other=1&edition=unlimited", "unlimited", 3],
+  ] as const) {
+    const name = `the editions of a set with "${query}"`;
+    const answers = await compare.same(name, 200, at(`/sets/edition-set${query}`, "nobody"));
+    expected(bench, name, answers, [all, edition, count, count].join(), (told: Page) =>
+      [
+        told.editions.map(({ key, item_count }) => `${key}=${item_count}`).join(),
+        told.edition?.key,
+        told.item_count,
+        told.items.length,
+      ].join(),
+    );
+  }
+  for (const edition of ["fourth", "Unlimited", "1st%20Edition", "%27--"])
+    await compare.same(`the edition ${edition}`, 404, at(`/sets/edition-set?edition=${edition}`, "nobody"));
 }
