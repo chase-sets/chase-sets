@@ -1,5 +1,6 @@
 import { coerceLocalizedTextMap, localizedTextMapFromEnglish } from "@chase-sets/localization";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { companiesAwarding } from "@chase-sets/catalog-seed/ids";
 import type { CatalogServices } from "../../../support/authoring-support/services";
 import type { OptionId, DimensionId } from "../../../ids";
 import { seedContext, sendSeedCommand } from "../../../support/seed-support/context";
@@ -228,6 +229,26 @@ const dimensionDefs: DimensionDef[] = [
         code: "tag",
         label: "TAG",
       },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.rcg as OptionId,
+        code: "rcg",
+        label: "RCG",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.bccg as OptionId,
+        code: "bccg",
+        label: "BCCG",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.ags as OptionId,
+        code: "ags",
+        label: "AGS",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.fcg as OptionId,
+        code: "fcg",
+        label: "FCG",
+      },
     ],
   },
   {
@@ -316,6 +337,132 @@ const dimensionDefs: DimensionDef[] = [
         label: "Poor 1",
         numericValue: 1,
       },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.crownJewel10 as OptionId,
+        code: "crown-jewel-10",
+        label: "Crown Jewel 10",
+        numericValue: 10.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.legendary10 as OptionId,
+        code: "legendary-10",
+        label: "Legendary 10",
+        numericValue: 10.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number10 as OptionId,
+        code: "10",
+        label: "10",
+        numericValue: 10,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number95 as OptionId,
+        code: "9.5",
+        label: "9.5",
+        numericValue: 9.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number9 as OptionId,
+        code: "9",
+        label: "9",
+        numericValue: 9,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number85 as OptionId,
+        code: "8.5",
+        label: "8.5",
+        numericValue: 8.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number8 as OptionId,
+        code: "8",
+        label: "8",
+        numericValue: 8,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number75 as OptionId,
+        code: "7.5",
+        label: "7.5",
+        numericValue: 7.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number7 as OptionId,
+        code: "7",
+        label: "7",
+        numericValue: 7,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number65 as OptionId,
+        code: "6.5",
+        label: "6.5",
+        numericValue: 6.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number6 as OptionId,
+        code: "6",
+        label: "6",
+        numericValue: 6,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number55 as OptionId,
+        code: "5.5",
+        label: "5.5",
+        numericValue: 5.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number5 as OptionId,
+        code: "5",
+        label: "5",
+        numericValue: 5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number45 as OptionId,
+        code: "4.5",
+        label: "4.5",
+        numericValue: 4.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number4 as OptionId,
+        code: "4",
+        label: "4",
+        numericValue: 4,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number35 as OptionId,
+        code: "3.5",
+        label: "3.5",
+        numericValue: 3.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number3 as OptionId,
+        code: "3",
+        label: "3",
+        numericValue: 3,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number25 as OptionId,
+        code: "2.5",
+        label: "2.5",
+        numericValue: 2.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number2 as OptionId,
+        code: "2",
+        label: "2",
+        numericValue: 2,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number15 as OptionId,
+        code: "1.5",
+        label: "1.5",
+        numericValue: 1.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number1 as OptionId,
+        code: "1",
+        label: "1",
+        numericValue: 1,
+      },
     ],
   },
 ];
@@ -324,6 +471,14 @@ export type DimensionIds = Record<
   string,
   { dimensionId: DimensionId; optionIds: Record<string, OptionId>; orderedOptionIds: OptionId[] }
 >;
+
+/** A grade can be chosen only beside a company that awards it. */
+const awardedBy = (gradeId: OptionId) => [
+  {
+    dimensionId: catalogSeedIds.dimensions.gradingCompany.dimensionId as DimensionId,
+    optionIds: companiesAwarding(gradeId) as OptionId[],
+  },
+];
 
 // The order also determines the canonical identity of a card variant.
 export function cardDimensionRules(dimensions: DimensionIds) {
@@ -381,6 +536,7 @@ export async function seedDimensions(services: CatalogServices): Promise<Dimensi
         code: option.code,
         label: localizedTextMapFromEnglish(option.label),
         numericValue: option.numericValue ?? null,
+        ...(def.key === "grade" ? { appliesWhen: awardedBy(option.optionId) } : {}),
       });
     }
 

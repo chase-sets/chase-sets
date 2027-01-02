@@ -104,9 +104,9 @@ fn a_setting_that_only_node_heeds_is_named() {
         ),
         ("CHANNEL_LISTING_RECHECK_ENABLED", Some("true")),
     ]);
-    let second = PROMOTING.replace("lane-1", "lane-2");
+    let third = PROMOTING.replace("lane-1", "lane-3");
     let found = expected(&[
-        (&second, "further-lane"),
+        (&third, "further-lane"),
         ("auth:auth-identity-account-projection", "ignored-wakes"),
         ("channels.listing-recheck", "typescript-only"),
     ]);

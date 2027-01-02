@@ -313,7 +313,7 @@ export type BuildPlatformApiOptions = Readonly<{
   }>;
   readConsistency?: Pick<
     ReadConsistencyMiddlewareOptions,
-    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly" | "workSignalGateway"
+    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly"
   >;
   projectionInlineApplyEnabled?: boolean;
 }>;
@@ -1047,7 +1047,6 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     exactDependencyMode: options.readConsistency?.exactDependencyMode,
     routeTuning: options.readConsistency?.routeTuning,
     handledEventsOnly: options.readConsistency?.handledEventsOnly,
-    workSignalGateway: options.readConsistency?.workSignalGateway,
     recordReadConsistencyAudit: (record: ReadConsistencyAuditRecord) => {
       recordProjectionFreshnessAudit(record);
       options.readConsistencyAuditLogger?.info("Read-after-write freshness evaluated.", record);

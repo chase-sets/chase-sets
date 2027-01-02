@@ -8,8 +8,10 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
 /// Catalog's short names, which eBay puts in brackets after a longer one.
-const SHORT: [&str; 6] = ["PSA", "BGS", "CGC", "SGC", "ACE", "TAG"];
-const NAMES: [(&str, &str); 10] = [
+const SHORT: [&str; 10] = [
+    "PSA", "BGS", "CGC", "SGC", "ACE", "TAG", "RCG", "BCCG", "AGS", "FCG",
+];
+const NAMES: [(&str, &str); 14] = [
     ("PROFESSIONAL SPORTS AUTHENTICATOR", "PSA"),
     ("BECKETT", "BGS"),
     ("BGS/BECKETT", "BGS"),
@@ -20,6 +22,10 @@ const NAMES: [(&str, &str); 10] = [
     ("ACE GRADING", "ACE"),
     ("TAG GRADING", "TAG"),
     ("TECHNICAL AUTHENTICATION & GRADING", "TAG"),
+    ("REVOLUTION CARD GRADING", "RCG"),
+    ("BECKETT COLLECTORS CLUB GRADING", "BCCG"),
+    ("AUTOMATED GRADING SYSTEMS", "AGS"),
+    ("FORENSIC CARD GRADING", "FCG"),
 ];
 
 /// `gradingCompanyKey`: one name for a grading company, however it is written.

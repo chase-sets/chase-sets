@@ -1,6 +1,6 @@
 # Push-Wake Operations
 
-Incident playbook for the push-first projection runtime (Milestone #19, [ADR 0010](../adr/0010-push-driven-projection-runtime.md)): event-store wake notifications, the worker-owned relay, the durable control-plane wake store, the wake-intent scheduler, checkpoint readiness/waiters, and the API wake-before-wait path. Kill switches and rollback recipes live in [Push-Wake Rollout Controls](./push-wake-rollout-controls.md); this runbook is for diagnosing where latency or failure sits and acting on it.
+Incident playbook for the push-first projection runtime (Milestone #19, [ADR 0010](../adr/0010-push-driven-projection-runtime.md)): event-store wake notifications, the worker-owned relay, the durable control-plane wake store, the wake-intent scheduler, and checkpoint readiness. Kill switches and rollback recipes live in [Push-Wake Rollout Controls](./push-wake-rollout-controls.md); this runbook is for diagnosing where latency or failure sits and acting on it.
 
 ## Operating Invariant (read first)
 
@@ -26,7 +26,7 @@ Event-store `pg_notify` emission is deliberately best-effort and happens after t
 | Alerts `platform-worker-wake-alerts` | Fan-out failure rate, attempts-exhausted rate, hot-lane queue age p95 SLO, freshness work-signal error rate | Grafana provisioning (`infrastructure/observability/stack/grafana/provisioning/alerting/platform-worker-wake-alerts.yml`); environments share fields, thresholds are environment-specific |
 | Logs | Relay: `projection-wake-relay.session.ended`, `projection-wake-relay.listener.*`, `projection-wake-relay.catch_up.*`, `projection-wake-relay.fan_out.*`. Scheduler: `projection-wake.intent.claimed/completed/not_ready/deferred/unknown_target/run_failed/attempts_exhausted`, `work-signals.cleanup.completed` (`work-signals.cleanup` where the native host runs the job). Controls: `projection-wake.controls.projections_disabled`. API: `read-after-write.freshness` audit records | Loki / platform logs |
 
-Staging and production expose the same fields on every surface; only alert thresholds and the rollout switches differ (emission and the relay are on in both, in production for the source contexts of `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS` only, and wake-before-wait is off in both — see step 5 below and the rollout-controls runbook).
+Staging and production expose the same fields on every surface; only alert thresholds and the rollout switches differ (emission and the relay are on in both, in production for the source contexts of `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS` only — see step 5 below and the rollout-controls runbook).
 
 ## Topology Parity Inspection (#1243 Evidence)
 
@@ -36,7 +36,7 @@ How to inspect and record that staging and production run the same query/listene
 2. **Query paths.** Compare the rendered Helm values and deployed Kubernetes Secret key sets between environments: every context has `DATABASE_URL_<CONTEXT>` plus `PLATFORM_CONTROL_DATABASE_URL`, with identical names in both environments. Both staging and production query values point at managed PgBouncer transaction pools; direct waiter, listener, and bootstrap keys are separate.
 3. **Listener paths.** Same spec comparison: `WORKER_LISTENER_DATABASE_URL_<CONTEXT>` keys on the platform-worker must exactly match the listener source list (`checkout`, `identity`, `inventory`, `marketplace`, `ordering`, `payments`, `public-presence`; `worker_listener_source_contexts` in `infrastructure/digitalocean/platform/locals.tf`) in both environments; both are direct URLs carrying the dedicated wake-listener users. At runtime, compare `projectionWakeRelay.configuredSourceContextNames` and `listenerSourceContextNames` on each environment's worker status endpoint (`GET /internal/workers/status`).
 4. **Control-plane wake store.** `GET /api/platform/projections/wake-status` in each environment: the store schema, intent/readiness/waiter surfaces, and `origins` dispositions must match; only counts and rollout state differ.
-5. **Relay status and fallback mode.** Read the generated Helm base and environment overlay: `infrastructure/helm/platform/values.yaml`, `infrastructure/helm/platform/values.staging.yaml`, and `infrastructure/helm/platform/values.production.yaml`. Their sources are `infrastructure/helm/platform/runtime-values.json` (base component env and `productionEnvOverrides`) and `scripts/render-platform-helm-values.mjs` (`doksStagingWorkerEnvOverrides`, and `doksStagingApiOverrides.envOverrides` for the API's emission). Production and staging pin emission/relay `true`/`true`; previews pin `false`/`false`. Wake-before-wait and readiness notifications are `false` everywhere. Scheduler and push-dispatch flags are unset in Helm; their effective defaults are `true` in `deployables/platform-worker/src/config.ts`. Confirm the deployed spec and worker status endpoint's `projectionWakeControls`/`projectionWakeRelay` reflect these values. Disabled push paths retain poll-bounded freshness. To change a flag, edit the applicable Helm source, re-render with `node scripts/render-platform-helm-values.mjs`, check with `--check`, and ship through a Platform Deploy; source edits alone have no runtime effect. See the [complete flag matrix](./push-wake-rollout-controls.md#kill-switch-matrix).
+5. **Relay status and fallback mode.** Read the generated Helm base and environment overlay: `infrastructure/helm/platform/values.yaml`, `infrastructure/helm/platform/values.staging.yaml`, and `infrastructure/helm/platform/values.production.yaml`. Their sources are `infrastructure/helm/platform/runtime-values.json` (base component env and `productionEnvOverrides`) and `scripts/render-platform-helm-values.mjs` (`doksStagingWorkerEnvOverrides`, and `doksStagingApiOverrides.envOverrides` for the API's emission). Production and staging pin emission/relay `true`/`true`; previews pin `false`/`false`. Scheduler and push-dispatch flags are unset in Helm; their effective defaults are `true` in `deployables/platform-worker/src/config.ts`. Confirm the deployed spec and worker status endpoint's `projectionWakeControls`/`projectionWakeRelay` reflect these values. Disabled push paths retain poll-bounded freshness. To change a flag, edit the applicable Helm source, re-render with `node scripts/render-platform-helm-values.mjs`, check with `--check`, and ship through a Platform Deploy; source edits alone have no runtime effect. See the [complete flag matrix](./push-wake-rollout-controls.md#kill-switch-matrix).
 6. **Composite origin state.** The wake-status endpoint's `origins` block and the [work-signal composite](../architecture/work-signal-composite.md) origin inventory list each origin's disposition; per-source rollout state comes from the registry rows on the same endpoint (environment-global by design — the same code ships everywhere, environments differ only via the switches in step 5).
 7. **Record it.** Capture the deploy run id (step 1), the spec key-set diff (steps 2-3, names only — never values), and the two status snapshots (steps 3-6) in the enablement issue. Differences other than scale knobs and ramp flags are #1243 regressions: hold enablement.
 
@@ -51,7 +51,7 @@ When "reads are stale" or "checkout is slow", localize the stage before acting:
 5. **Projection execution** (claimed -> checkpoint advance): `run_failed`/`attempts_exhausted`, blocked streams, poison events — this is projection repair, not wake repair.
 6. **Checkpoint readiness** (checkpoint -> waiter satisfied): readiness rows stale/expired, pending waiters aging out.
 7. **Durable job / realtime wake/replay**: durable-job SSE and realtime SSE have their own wake channels and replay from durable rows/cursors; see [Realtime SSE](./realtime-sse.md) and [Durable Job Workflows](../architecture/durable-job-workflows.md).
-8. **API waits** (`api-wait`): route freshness timeouts and 503s; see [Projection Freshness Audit](./projection-freshness-audit.md).
+8. **API waits**: route freshness timeouts and 503s; see [Projection Freshness Audit](./projection-freshness-audit.md).
 
 For provider delivery (transactional email / notifications), the wake pipeline is not involved: localize across **outbox enqueue -> claim -> retry/backoff -> provider send -> webhook/provider acknowledgement -> terminal recording** using the notification outbox dispatcher's durable rows (`infrastructure/notification-outbox`), the worker status endpoint's `durableWorkflows` summaries, and [Email Operations](./email-operations.md). Composite work-signal adapters for this origin are #1248 and do not exist yet.
 
@@ -97,22 +97,22 @@ Symptoms: `platform-worker-wake-alerts` fan-out failure rate alert; `projection-
 Symptoms: attempts-exhausted alert; `projection-wake.intent.attempts_exhausted` logs; failed intent rates in Grafana or failed counts from the wake-status endpoint.
 
 1. An intent retired after `WORKER_WAKE_MAX_ATTEMPTS` (default 10) means the underlying projection run kept failing — go to the projection console's Projection repair queue for the blocked stream, poison event, or degraded group and repair per [Projection Operations](./projection-operations.md).
-2. `unknown-target` retirements mean intents target a projection this worker does not host (commonly `api-wait` intents for a group disabled on the worker). Bounded and safe; silence it by disabling the source context or api-wait origin per the rollout-controls runbook.
+2. `unknown-target` retirements mean intents target a projection this worker does not host (commonly relay intents for a group disabled on the worker). Bounded and safe; silence it by disabling the source context per the rollout-controls runbook.
 3. Do not replay exhausted intents: once the projection is repaired, polling (or the next wake) advances the checkpoint; the retired intent is irrelevant and will be pruned.
 
 ### Checkpoint readiness stale / waiter leaks
 
-Symptoms: wake-status shows expired readiness rows, pending waiters aging, or expired pending waiters climbing.
+Symptoms: wake-status shows expired readiness rows, or waiter rows that do not go away.
 
-1. Expired pending waiters mean api-wait callers timed out before the checkpoint advanced — the user-facing symptom is slower (poll-bounded or timeout) reads, already covered by the freshness audit. Diagnose the projection lag stage (4-5 above), not the waiter table.
+1. Nothing writes checkpoint waiters any more: the API waits by polling checkpoints and registers nothing. A waiter row is left over from an older release, and cleanup reaps it once it has expired. For slow or timed-out reads, diagnose the projection lag stage (4-5 above), not the waiter table.
 2. Readiness rows are advisory with a 10 min TTL; expired rows are reaped by cleanup. A persistently empty readiness table while the scheduler completes intents suggests the worker's readiness recording is failing — check worker logs for work-signal store errors.
-3. Steadily growing satisfied/expired waiter totals without pruning indicate the cleanup runner is behind (next class).
+3. Expired readiness or waiter totals that stay without pruning indicate the cleanup runner is behind (next class).
 
 ### Cleanup lag
 
 Symptoms: `work-signals.cleanup.completed` absent or pruned counts pinned at the batch limit every run; expired counts from the wake-status endpoint grow without bound.
 
-1. The cleanup runner deletes in bounded batches (default 500 per table per run, every `WORK_SIGNAL_CLEANUP_INTERVAL_MS`, default 60s). Sustained max-batch runs mean production of expired rows exceeds reaping — usually a disabled lane/scheduler quietly accumulating intents. Turn off the producer (emission/relay/api-wait switches) rather than tuning cleanup first.
+1. The cleanup runner deletes in bounded batches (default 500 per table per run, every `WORK_SIGNAL_CLEANUP_INTERVAL_MS`, default 60s). Sustained max-batch runs mean production of expired rows exceeds reaping — usually a disabled lane/scheduler quietly accumulating intents. Turn off the producer (emission/relay switches) rather than tuning cleanup first.
 2. Table bloat from expired rows is an operational nuisance, not a correctness risk; the claim indexes are partial on live states.
 3. Where `WORKER_NATIVE_JOBS` lists `work-signals.cleanup`, the native host runs the same statements and there is no `work-signals.cleanup.completed` log. Each pass logs `type: "work-signals.cleanup"` with `runtime: "native"` and three counts: the tasks `due` (three), those that `ran` with nothing left over, and those of them that `acted` on rows. It carries no row counts. A task that reached the batch limit is in neither `ran` nor `acted`. The worker names it in an error-level line of its own ("Native scheduled job item failed"), as `platform-control.wake-intents.batch-full`, `platform-control.checkpoint-readiness.batch-full` or `platform-control.checkpoint-waiters.batch-full`, although its rows were deleted. A task that really failed is named without a suffix, with no error code, and does not stop the other two. Overdue intents are expired and deleted in one transaction, so a failed delete leaves them unexpired until the next pass. A statement may take 15 seconds.
 
@@ -127,13 +127,13 @@ Symptoms: intents stuck `queued` with `maxAttemptCount 0` for many minutes while
    Validate the holder is abandoned before terminating it: `SELECT pg_terminate_backend(<pid>);`. The next cleanup pass (≤60 seconds) expires and prunes the row. Freshness remains safe because fallback polling drains projections, but relay enqueues for the pinned coalescing key return `blocked` until the pin clears.
 4. Enqueues wait at most the enqueue lock timeout (default 2 seconds) before yielding a `blocked` outcome instead of wedging relay fan-out. App pools also cap `idle_in_transaction_session_timeout`; long-lived residual pins generally come from another-role ops/CI sessions or active queries, which automatic cleanup deliberately does not terminate.
 
-### api-wait 503 spikes / route freshness timeouts
+### Route freshness timeouts / 503 spikes
 
-Symptoms: route-level 503/504s or `read-after-write.freshness` timeout outcomes spiking; `chase_sets_projection_freshness_work_signal_errors_total` alert.
+Symptoms: route-level 503/504s or `read-after-write.freshness` timeout outcomes spiking.
 
 1. Follow [Projection Freshness Audit](./projection-freshness-audit.md) to classify by receipt, dependency, and wait mode — that runbook owns the route-side triage, including the Checkout document-route budget rules.
-2. Work-signal errors on the API host mean the wake-before-wait enqueue is failing (control-plane DB reachability from platform-api). Check `chase_sets_projection_freshness_wake_enqueue_duration_ms` on the Projection Wake Pipeline dashboard to separate slow successful enqueues from failed ones by route template, target context, projection, lane, and outcome. The waits themselves still run; you can set `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false` to stop the error noise without changing correctness.
-3. Cross-check Grafana queue-age panels: if hot-lane `api-wait` intents are queued but old, the bottleneck is worker scheduling (class 1), not the API.
+2. The API enqueues no wakes and holds no work-signal session for a read, so `chase_sets_projection_freshness_work_signal_errors_total` stays at zero. A timeout means the projection was behind for the whole wait: what moves its checkpoint is the relay's wake or the worker's next poll (classes above).
+3. Cross-check Grafana queue-age panels: if hot-lane `relay` intents are queued but old, the bottleneck is worker scheduling (class 1), not the API.
 
 ### Durable-job / realtime wake fallback
 
@@ -149,7 +149,7 @@ Pattern: guest Buy Now writes a checkout session, redirects to `/checkout/buy/se
 1. **Classify the read**: pull `read-after-write.freshness` audits for `/account/checkout-sessions/:sessionId` (fields and Loki queries in the [freshness audit runbook](./projection-freshness-audit.md)). `outcome=timeout` with valid receipt -> projection-side lag; missing receipt/dependency -> route wiring bug.
 2. **Localize the stage** with Grafana `Projection Wake Pipeline`:
    - Notification/fan-out counters flat while commits continue -> emission or relay rollout is disabled, or the relay is not catching up.
-   - Hot-lane `api-wait`/`relay` queue age grows -> worker scheduling (class 1).
+   - Hot-lane `relay` queue age grows -> worker scheduling (class 1).
    - Relay catch-up duration or fan-out failures spike for `checkout` -> relay/listener/control-plane store (classes 2-3).
    - Intents complete but waits still time out -> projection execution or checkpoint readiness (classes 5-6); check the `checkout` group's lag and blocked streams in the console.
 3. **Verify worker capacity**: `/internal/workers/status` wake controls and `projections` group heartbeats; [Projection Freshness Worker Capacity](../architecture/projection-freshness-worker-capacity.md) audit for the buy-checkout-session route.

@@ -9,8 +9,8 @@ import {
   CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
   checkoutProcessingFeePolicy,
 } from "../../features/checkout-processing-fee/domain/policy";
-import { commercialTermsAgreementPolicy, commercialTermsSchedulePolicy } from "./terms-policy";
-import { DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS, type CommercialAccountType } from "./common";
+import { commercialTermsAgreementPolicy } from "./terms-policy";
+import { DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS } from "./common";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import {
   MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,
@@ -91,21 +91,6 @@ async function reconcileCriticalCommercialTermsPolicies(
   services: ReturnType<typeof createCommercialTermsServices>,
   context: ReturnType<typeof createSeedContext>,
 ) {
-  await supersedeLegacyScheduleIfActive(services, context, {
-    scheduleId: commercialTermsSeedIds.schedules.personalDefault,
-    accountType: "personal",
-  });
-
-  await supersedeLegacyScheduleIfActive(services, context, {
-    scheduleId: commercialTermsSeedIds.schedules.businessDefault,
-    accountType: "business",
-  });
-
-  await supersedeLegacyScheduleIfActive(services, context, {
-    scheduleId: commercialTermsSeedIds.schedules.enterpriseDefault,
-    accountType: "enterprise",
-  });
-
   await services.policies.createFirstPolicyDocument(
     marketplaceSalesFeeSchedulePolicy,
     {
@@ -137,51 +122,6 @@ function profileEnabled(options: BcSeedOptions | undefined, profile: "critical-b
   ];
 
   return (options?.enabledDataProfiles ?? defaultProfiles).includes(profile);
-}
-
-export async function supersedeLegacyScheduleIfActive(
-  services: ReturnType<typeof createCommercialTermsServices>,
-  context: ReturnType<typeof createSeedContext>,
-  input: Readonly<{
-    scheduleId: string;
-    accountType: CommercialAccountType;
-  }>,
-) {
-  const result = await services.db.query<{
-    status: string;
-    value: {
-      label: string;
-      accountType: CommercialAccountType;
-      marketplaceSalesFeePercentageBps: number;
-      marketplaceSalesFeeFixedAmount: string;
-      shippingAllowancePercentageBps: number;
-    };
-    effective_from: string | Date;
-    effective_until: string | Date | null;
-  }>(
-    `SELECT status, value, effective_from, effective_until
-     FROM platform_policy_documents
-     WHERE document_id = $1`,
-    [input.scheduleId],
-  );
-  const current = result.rows[0];
-  if (!current || current.status !== "active") {
-    return;
-  }
-
-  const definition = commercialTermsSchedulePolicy(input.accountType);
-  await services.policies.reviseScheduleDocument(
-    definition,
-    input.scheduleId,
-    {
-      value: current.value,
-      status: "inactive",
-      effectiveFrom: new Date(current.effective_from).toISOString(),
-      effectiveUntil: current.effective_until === null ? null : new Date(current.effective_until).toISOString(),
-      actorUserId: identitySeedIds.support.userId,
-    },
-    context,
-  );
 }
 
 async function policyDocumentExistsById(db: Pick<PgTransactionalPool, "query">, documentId: string): Promise<boolean> {

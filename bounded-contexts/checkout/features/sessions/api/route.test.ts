@@ -86,6 +86,7 @@ import { CheckoutEntryAttemptConflict } from "../../command-attempts/api/entry-a
 import { SellListPreparationRefusedError } from "../../sell-list/api/handoff-contracts";
 import { OrderCartCleanupError } from "./session-cleanup";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { CheckoutSessionRow } from "../read-model/queries";
 import type { CheckoutObservabilityTelemetry } from "./checkout-observability-telemetry";
 
@@ -662,6 +663,19 @@ describe("checkout session routes", () => {
           message: "Your checkout changed at the same time. Check it, then try again.",
         },
       });
+    });
+
+    it("does not call it a conflict when nobody knows if the change was saved", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const response = await failSessionWrite(path, service, await lostCommitAnswer());
+        expect(response.status).toBe(500);
+        await expect(response.json()).resolves.toEqual({
+          error: { code: "internal_error", message: "Internal server error." },
+        });
+      } finally {
+        log.mockRestore();
+      }
     });
 
     it("never repeats a refusal that came without words", async () => {

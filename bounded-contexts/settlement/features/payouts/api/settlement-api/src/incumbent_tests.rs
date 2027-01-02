@@ -1632,7 +1632,7 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "function refusal(",
             "\n}\n",
-            0x58af_3bd7_09ec_f7f8,
+            0x3ec7_8390_c2bc_e6f3,
         ),
         (
             SUPPORT_HOLD_ROUTES,

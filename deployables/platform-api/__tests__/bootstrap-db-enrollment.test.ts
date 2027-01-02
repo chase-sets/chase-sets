@@ -1299,7 +1299,7 @@ describe("Platform API bootstrap DB enrollment", () => {
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
-        identity: "119d53278b4453d7",
+        identity: "59b4ad33569ecf32",
       },
       {
         name: "NC-1 resumes an undrained Dimension seed without duplicate creation",

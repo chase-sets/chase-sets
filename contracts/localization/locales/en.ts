@@ -8263,6 +8263,7 @@ export const englishTranslations = {
   "inventory.features.importBatches.api.route.csv.encoding": "We couldn't read some of the characters in this file. Save it again as CSV UTF-8, then upload it.",
   "inventory.features.importBatches.api.route.csv.headers": "The column names in row {row} need fixing. Give every column a name, and use each name only once.",
   "inventory.features.importBatches.api.route.csv.quotes": "The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.",
+  "inventory.features.importBatches.api.route.csv.size": "Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.",
   "inventory.features.importBatches.api.route.ebay.listing": "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
   "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",
   "inventory.features.importBatches.api.route.ebay.notation": "Row {row} has a number in scientific notation. Download the report again and import it without opening it in Excel.",

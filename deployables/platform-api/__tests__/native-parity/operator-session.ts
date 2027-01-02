@@ -520,12 +520,7 @@ export async function relayed(bench: Bench) {
   const { compare } = bench;
   const grant = randomBytes(32).toString("base64url");
   const headers = { authorization: `Bearer ${grant}` };
-  const batch = "00000000-0000-4000-8000-000000000001";
-  for (const [method, path] of [
-    ["PUT", `/observation-batches/${batch}/parts/0`],
-    ["POST", `/observation-batches/${batch}/complete`],
-    ["POST", "/catalog-observations/tcgplayer-sealed-products"],
-  ] as const) {
+  for (const [method, path] of [["POST", "/catalog-observations/tcgplayer-sealed-products"]] as const) {
     const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
     const { typescript, native } = await compare.ask(ask);
     compare.note(
