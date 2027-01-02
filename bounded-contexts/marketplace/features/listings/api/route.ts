@@ -169,15 +169,6 @@ function rateLimitedResponse(message: string, retryAfterSeconds: number) {
   };
 }
 
-const momentSchema = z.iso.datetime({ offset: true });
-
-/** The moment a caller names, or none. Anything else would compare as no time at all. */
-function parseMoment(value: string | undefined) {
-  if (value && !momentSchema.safeParse(value).success)
-    throw new MarketplaceListingRequestError("query-invalid", "The time must have a date, a time and a time zone.");
-  return value || undefined;
-}
-
 function parseLimitValue(value: unknown) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -1237,25 +1228,6 @@ export function createAccountListingRoutes(
       return c.json({ ...listing, publication_scope: publicationScope, evidence_readiness: evidenceReadiness });
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found"]);
-    }
-  });
-
-  app.get("/listings/:id/evidence-coverage", async (c) => {
-    try {
-      const access = requireListingAccess(c, "listings.view");
-      if (access.response) {
-        return access.response;
-      }
-
-      return c.json(
-        await services.getListingEvidenceCoverage({
-          accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          now: parseMoment(c.req.query("now")),
-        }),
-      );
-    } catch (error) {
-      return listingErrorResponse(error, ["query-invalid", "listing-not-found"]);
     }
   });
 
