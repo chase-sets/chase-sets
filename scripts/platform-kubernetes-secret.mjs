@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import process from "node:process";
+import { publicSigningKeys, publicSigningKeysName } from "./lib/ucp-public-signing-keys.mjs";
 import {
   buildPlatformHelmValues,
   managedPostgresCaDigestAnnotation,
@@ -267,7 +268,11 @@ export function buildPlatformSecretBundle(options = {}) {
     collectorTokenKey && secretKeys.includes(collectorTokenKey) && !Object.hasOwn(env, collectorTokenKey)
       ? { [collectorTokenKey]: deriveOtlpWriteToken(env.OTEL_EXPORTER_OTLP_HEADERS) }
       : {};
-  const resolvedEnv = { ...env, ...(previewPostgres?.runtimeEnv ?? {}), ...collectorRuntimeEnv };
+  // Always worked out here, so nobody has to keep them in step with the private key.
+  const signingKeysEnv = secretKeys.includes(publicSigningKeysName)
+    ? { [publicSigningKeysName]: publicSigningKeys(env) }
+    : {};
+  const resolvedEnv = { ...env, ...(previewPostgres?.runtimeEnv ?? {}), ...collectorRuntimeEnv, ...signingKeysEnv };
   const requiredMissing = secretKeys.filter((key) => !Object.hasOwn(resolvedEnv, key));
 
   if (!secretName) {

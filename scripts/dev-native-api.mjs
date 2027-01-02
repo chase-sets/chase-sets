@@ -24,7 +24,6 @@ const healthContext = "platform-health";
 export const contextsInNoPreview = [
   "agent-authorizations",
   "agent-commerce",
-  "agent-documents",
   "catalog-providers",
   "ebay-account-deletion",
   "ebay-sellers",
