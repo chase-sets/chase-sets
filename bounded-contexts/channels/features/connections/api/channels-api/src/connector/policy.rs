@@ -162,7 +162,11 @@ fn asked(query: &str) -> Result<Asked, Refusal> {
             "reservationId" => reservation = Some(value.into_owned()),
             "requestNonce" => nonce = Some(value.into_owned()),
             "basis" => {}
-            _ => return Err(super::unavailable("the pace is asked for with another word")),
+            _ => {
+                return Err(super::unavailable(
+                    "the pace is asked for with another word",
+                ));
+            }
         }
     }
     let word = |said: Option<String>| {
@@ -209,7 +213,8 @@ impl Connector {
         let token = authorization.and_then(bearer);
         let token = token.ok_or(Refusal::InvalidCredential)?;
         let asked = asked(query)?;
-        let token = plain(token).map_err(|_| super::unavailable("the access is not one of ours"))?;
+        let token =
+            plain(token).map_err(|_| super::unavailable("the access is not one of ours"))?;
         let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
         let of = grant.binding()?;
