@@ -1780,7 +1780,7 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 132,
-      "platform-bootstrap": 63,
+      "platform-bootstrap": 64,
       "platform-worker": 127,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
