@@ -1022,6 +1022,87 @@ describe("revocation CLI refusal boundary", () => {
 describe("revocation runtime log facts", () => {
   const recovery = (type, timestamp, extra = {}) =>
     JSON.stringify({ timestamp, level: type.endsWith("failed") ? "error" : "info", type, ...extra });
+  const runner = "auth.agent-grant-revocation-recovery";
+  const counted = (lines) => summarizeRuntimeLog(lines.join("\n"));
+
+  it("counts a native pass once, whether the worker's loop reports it again or not", () => {
+    const pass = (second, ran) =>
+      recovery(runner, `2026-10-20T00:00:0${second}.000Z`, { runtime: "native", due: 2, ran, acted: ran });
+    const twin = (second) =>
+      recovery("worker.runner.completed", `2026-10-20T00:00:0${second}.001Z`, { runnerName: runner, processed: 1 });
+    const item = recovery(runner, "2026-10-20T00:00:05.000Z", {
+      level: "error",
+      runtime: "native",
+      item: secretMarker,
+    });
+    const once = { completed: 2, failed: 0, firstAt: "2026-10-20T00:00:01.000Z", lastAt: "2026-10-20T00:00:03.000Z" };
+    expect(counted([pass(1, 1), pass(3, 2), item, pass(5, 0)]).recovery).toEqual(once);
+    const both = counted([pass(1, 1), twin(1), pass(3, 2), twin(3), item, pass(5, 0)]);
+    expect(both.recovery).toEqual(once);
+    expect(both).toMatchObject({ errors: 1, revocationErrors: 1 });
+    expect(JSON.stringify(both)).not.toContain(secretMarker);
+  });
+
+  it("counts the cycles in the text lines of a worker without Node", () => {
+    const line = (second, level, said) => `2026-10-20T00:00:0${second}.123456Z ${level.padStart(5)} ${said}`;
+    const pass = (second, ran, job = runner, level = "INFO") =>
+      line(
+        second,
+        level,
+        `Native scheduled job completed. type="${job}" runtime="native" due=2 ran=${ran} acted=1 runMs=12 amounts=""`,
+      );
+    const failed = (job) =>
+      line(
+        4,
+        "ERROR",
+        'Platform worker runner failed. type="platform-worker.runner.failed" runnerGroup="native-jobs" ' +
+          `runner="${job}" runnerKind="job" reason="${secretMarker}"`,
+      );
+    const item = line(
+      3,
+      "ERROR",
+      "Native scheduled job item failed; the job runs again when it is next due. " +
+        `type="${runner}" runtime="native" item="${secretMarker}" errorCode="closure-pending"`,
+    );
+    const summary = counted([
+      pass(2, 1),
+      pass(3, 0),
+      item,
+      failed(runner),
+      pass(5, 2),
+      pass(6, 1, "auth.agent-webhook-dispatcher"),
+      failed("auth.agent-webhook-dispatcher"),
+      line(7, "INFO", `The native host passed on a line of a runner. said="Native scheduled job completed. ${runner}"`),
+    ]);
+    expect(summary).toEqual({
+      lines: 8,
+      truncated: false,
+      unparsed: 3,
+      errors: 2,
+      revocationErrors: 2,
+      recovery: { completed: 2, failed: 1, firstAt: "2026-10-20T00:00:02.123Z", lastAt: "2026-10-20T00:00:05.123Z" },
+    });
+  });
+
+  it("reads the fields in the order the native worker writes them", () => {
+    const telemetry = readFileSync("deployables/platform-worker/native/src/projections/telemetry.rs", "utf8");
+    const fields = (from) => {
+      const at = telemetry.indexOf(from);
+      expect(at, from).toBeGreaterThan(0);
+      return telemetry.slice(at, at + 900).replace(/\s+/g, " ");
+    };
+    const ran = fields('const DONE: &str = "Native scheduled job completed.";');
+    expect(ran).toContain("let kind = job.as_str();");
+    expect(ran).toContain('r#type = kind, runtime = "native", due, ran, acted,');
+    expect(fields("Said::JobItemFailed {")).toContain('r#type = job.as_str(), runtime = "native", item,');
+    expect(fields("Said::JobItemFailed {")).toContain('"Native scheduled job item failed; ');
+    const failed = fields("Said::JobFailed {");
+    expect(failed).toContain(
+      'r#type = "platform-worker.runner.failed", runnerGroup = "native-jobs", runner = job, runnerKind = "job",',
+    );
+    expect(failed).toContain('"Platform worker runner failed."');
+  });
+
   it("counts recovery cycles and failures and keeps their boundaries", () => {
     const text = [
       recovery("worker.runner.completed", "2026-10-20T00:00:02.000Z", {

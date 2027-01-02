@@ -1,5 +1,5 @@
 use super::*;
-use crate::plan::stored_option;
+use crate::plan::{refreshes_blueprint, stored_option};
 use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
@@ -370,6 +370,55 @@ fn only_a_sound_option_event_may_take_over_a_refresh() {
         )),
         None
     );
+}
+
+#[test]
+fn only_a_sound_blueprint_event_may_take_over_a_refresh() {
+    let given = |kind: &str, payload: Value| {
+        let kind = format!("catalog.blueprint.{kind}");
+        refreshes_blueprint(&fact(&kind, "catalog.blueprint-b", payload))
+    };
+    let rules = |rule: Value| json!({ "dimensionRules": [rule] });
+    for (kind, payload) in [
+        ("revised", json!({"name": "B"})),
+        ("published", json!({})),
+        ("dimensions-set", json!({"dimensionRules": []})),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": ["o"],
+            "appliesWhen": [{"dimensionId": "e", "optionIds": ["p"]}]})),
+        ),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": null})),
+        ),
+        (
+            "product-resolution-rules-set",
+            json!({"canonicalDimensionOrder": ["d"]}),
+        ),
+    ] {
+        assert!(given(kind, payload.clone()), "{kind} {payload}");
+    }
+    for (kind, payload) in [
+        ("created", json!({"blueprintId": "b", "name": "B"})),
+        ("revised", json!({"name": "a\u{0}b"})),
+        ("dimensions-set", json!({})),
+        ("dimensions-set", rules(Value::Null)),
+        ("dimensions-set", rules(json!({"dimensionId": 7}))),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": [7]})),
+        ),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "appliesWhen": [null]})),
+        ),
+        ("product-resolution-rules-set", json!({})),
+    ] {
+        assert!(!given(kind, payload.clone()), "{kind} {payload}");
+    }
+    let elsewhere = fact("catalog.blueprint.published", "catalog.other-b", json!({}));
+    assert!(!refreshes_blueprint(&elsewhere));
 }
 
 #[test]
