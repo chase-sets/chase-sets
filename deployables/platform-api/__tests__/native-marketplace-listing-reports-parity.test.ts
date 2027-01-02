@@ -18,6 +18,7 @@ describeParity(
     "requests that rest on a listing": async () => (await reports()).reportsDecidedOn,
     "reports nobody can read": async () => (await reports()).reportsDamaged,
     "reports behind another": async () => (await reports()).reportsHeldUp,
+    "a report without an answer": async () => (await reports()).reportsUnanswered,
     "reports that broke off": async () => (await reports()).reportsBroken,
     "what became of them": async () => (await attempts()).became(["listing.report"]),
     "everything stored": async () => (await reports()).reportsStored,
