@@ -369,7 +369,11 @@ describeDb("inventory capacity recovery through stored events and projections", 
     await f.create("lst_all", null);
     await f.listings.pauseListing(
       {
-        ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_all" }),
+        ...listingTestCommand("listing.pause", {
+          accountId: "acc_seller",
+          listingId: "lst_all",
+          reason: "photos-missing",
+        }),
         reason: "photos-missing",
       },
       context,
@@ -402,7 +406,11 @@ describeDb("inventory capacity recovery through stored events and projections", 
     await f.create("lst_all", null);
     await f.listings.pauseListing(
       {
-        ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_waits" }),
+        ...listingTestCommand("listing.pause", {
+          accountId: "acc_seller",
+          listingId: "lst_waits",
+          reason: "photos-missing",
+        }),
         reason: "photos-missing",
       },
       context,
