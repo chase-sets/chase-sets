@@ -39,7 +39,7 @@ const AUDIENCE: &str = "daily";
 const UNAVAILABLE: &str = "Provider source options are unavailable.";
 
 /// What a page is made from, or the answer where there is no page.
-async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, Failed> {
+pub async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, Failed> {
     if daily::asks_for_evidence(url) {
         return Ok(Err(Answer::relayed()));
     }
@@ -55,9 +55,9 @@ async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, F
     Ok(baseline.ok_or_else(Answer::relayed))
 }
 
-type Read = Result<Baseline, Answer>;
+pub type Read = Result<Baseline, Answer>;
 
-fn untold(_: Unfit) -> Failed {
+pub fn untold(_: Unfit) -> Failed {
     Failed("a page that cannot be told".into())
 }
 

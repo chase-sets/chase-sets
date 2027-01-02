@@ -27,7 +27,7 @@ FROM (SELECT 1) AS one
 LEFT JOIN inventory_catalog_external_product_references AS exact
   ON exact.provider_key = 'tcgplayer' AND exact.external_key = 'sku:' || $1::text";
 pub const ITEM: &str = "SELECT status, language_code, product_schema::text AS product_schema,
-  card_variant, card_number
+  card_variant, card_number, blueprint_id
 FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE";
 /// `holdsGradedChannelSkuUnit`.
 pub const GRADED: &str = "SELECT EXISTS (
@@ -43,6 +43,7 @@ pub struct Card {
     pub schema: Option<String>,
     pub variant: Option<String>,
     pub number: Option<String>,
+    pub blueprint: Option<String>,
 }
 
 impl Card {
@@ -65,6 +66,7 @@ impl Card {
             product_item,
             variant: self.variant,
             number: self.number,
+            blueprint: self.blueprint,
         })
     }
 }

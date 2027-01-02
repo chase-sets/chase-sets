@@ -15,6 +15,7 @@ import {
   type ProductMeasureSnapshot,
 } from "@chase-sets/product-measures";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   decidePostagePolicy,
   evolvePostagePolicy,
@@ -91,10 +92,6 @@ function inForce(policy: PostagePolicyState, now: number) {
     Date.parse(policy.effectiveFrom) <= now &&
     (policy.effectiveUntil === null || Date.parse(policy.effectiveUntil) > now)
   );
-}
-
-function isConcurrencyConflict(error: unknown) {
-  return !!error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict";
 }
 
 export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): PostagePolicyServices {
@@ -183,7 +180,8 @@ export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): Post
         try {
           return await activateOnce(policyId, params, context);
         } catch (error) {
-          if (!isConcurrencyConflict(error) || attempt === 5) throw error;
+          // An activation that may be stored is not sent again: it would be stored twice.
+          if (!isStoreConflict(error) || attempt === 5) throw error;
         }
       }
     },

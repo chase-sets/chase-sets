@@ -19,6 +19,7 @@ use std::{future::poll_fn, path::PathBuf, process::Stdio, task::Poll, time::Dura
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
+    sync::Semaphore,
     time::timeout,
 };
 
@@ -59,6 +60,9 @@ pub struct Studio {
     library: PathBuf,
     bucket: Bucket,
     base: String,
+    /// One picture is made at a time, however many lanes ask for one: each maker may take as much
+    /// memory as it is allowed.
+    turn: Semaphore,
     limit: Duration,
     /// How long a picture of TCGdex or of Lorcana may take to come, with every address it leads to.
     patience: Duration,
@@ -182,6 +186,7 @@ impl Studio {
             library,
             bucket: Bucket::new(bucket)?,
             base: public_url.into(),
+            turn: Semaphore::new(1),
             limit: LIMIT,
             patience: DEADLINE,
         })
@@ -434,8 +439,8 @@ impl Studio {
         Ok(body)
     }
 
-    /// Has a process of its own make the sizes of a picture. It is given nothing but the
-    /// picture, and ends with this future.
+    /// Has a process of its own make the sizes of a picture, once no other is at work. It is given
+    /// nothing but the picture, and ends with this future.
     async fn process(
         &self,
         body: &[u8],
@@ -443,6 +448,7 @@ impl Studio {
         corner: Option<f64>,
         held: &[&str],
     ) -> Result<Reply, Miss> {
+        let _turn = self.turn.acquire().await.map_err(|_| Miss::told(FAILED))?;
         let failed = |_: std::io::Error| Miss::told(FAILED);
         let mut child = Command::new(&self.maker)
             .arg(&self.library)

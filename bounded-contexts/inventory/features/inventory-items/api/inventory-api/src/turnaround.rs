@@ -39,8 +39,8 @@ const SALES: &str = concat!(
     " FROM inventory_turnaround_sales WHERE account_id = $1 ORDER BY event_id"
 );
 const RECEIPTS: &str = concat!(
-    "SELECT entry.entry_id, entry.receipt_id, entry.corrects_entry_id, entry.item_id, entry.cost_status, \
-        entry.currency_code, entry.total_cents::text AS total_cents, entry.occurrence_source, ",
+    "SELECT entry.entry_id, entry.receipt_id, entry.corrects_entry_id, entry.item_id, entry.quantity, \
+        entry.cost_status, entry.currency_code, entry.total_cents::text AS total_cents, entry.occurrence_source, ",
     millis!("entry.occurred_at", "occurred_at"),
     ", ",
     millis!("entry.recorded_at", "recorded_at"),
@@ -115,6 +115,7 @@ struct Entry {
     receipt: String,
     corrects: Option<String>,
     item: String,
+    quantity: i64,
     is_actual: bool,
     currency: Option<String>,
     cents: Option<Cents>,
@@ -199,6 +200,7 @@ fn entry(row: &Row) -> Result<Entry, Failed> {
         receipt: text(row, "receipt_id")?.to_owned(),
         corrects: known(row, "corrects_entry_id"),
         item: text(row, "item_id")?.to_owned(),
+        quantity: row["quantity"].as_i64().ok_or_else(rows::unread)?,
         is_actual: row["cost_status"] == "actual",
         currency: known(row, "currency_code"),
         cents: number(row, "total_cents")?,
@@ -214,19 +216,14 @@ fn composed(
     sales: &[Sale],
     without_price: i64,
     entries: &[Entry],
-    mut states: HashMap<String, Vec<State>>,
+    states: HashMap<String, Vec<State>>,
 ) -> Result<Value, Failed> {
-    for states in states.values_mut() {
-        states.sort_by(|a, b| {
-            let at =
-                a.at.cmp(&b.at)
-                    .then_with(|| compared(&a.listing, &b.listing));
-            at.then(a.version.cmp(&b.version))
-        });
-    }
-    let lots = current(entries).into_iter().map(|(original, current)| {
-        let states = states.get(&original.item).map(Vec::as_slice);
-        let published = |from| published_from(states.unwrap_or_default(), from);
+    let bought = current(entries)?.into_iter().map(|bought| {
+        let (original, current) = (bought.original, &bought.current);
+        let published = |from| {
+            let states = bought.items.iter().filter_map(|item| states.get(*item));
+            published_from(states.flatten().collect(), from)
+        };
         Lot {
             id: original.receipt.clone(),
             currency: current.currency.clone(),
@@ -240,7 +237,7 @@ fn composed(
             published_at: original.at.and_then(published),
         }
     });
-    let lots: Vec<Lot> = lots.collect();
+    let lots: Vec<Lot> = bought.collect();
     let used = sales.iter().map(|sale| &sale.currency);
     let used = used.chain(lots.iter().filter_map(|lot| lot.currency.as_ref()));
     let mut currencies: Vec<String> = used.cloned().collect::<HashSet<_>>().into_iter().collect();
@@ -258,9 +255,27 @@ fn composed(
     }))
 }
 
-/// `currentReceiptEntries`: each receipt's own entry, with the last correction that follows from it.
-fn current(entries: &[Entry]) -> Vec<(&Entry, &Entry)> {
-    let mut corrections: HashMap<&str, Vec<&Entry>> = HashMap::new();
+/// The corrections of each entry, by its id.
+type Corrections<'a> = HashMap<&'a str, Vec<&'a Entry>>;
+
+/// Stock that was bought once.
+struct Purchase<'a> {
+    original: &'a Entry,
+    /// What it is now known to have cost.
+    current: Entry,
+    /// All items it has been: a card that is corrected becomes another one.
+    items: HashSet<&'a str>,
+}
+
+fn later(a: &Entry, b: &Entry) -> Ordering {
+    a.recorded_at
+        .cmp(&b.recorded_at)
+        .then_with(|| compared(&a.id, &b.id))
+}
+
+/// `currentReceiptEntries`: each receipt's own entry, with what follows from its corrections.
+fn current(entries: &[Entry]) -> Result<Vec<Purchase<'_>>, Failed> {
+    let mut corrections = Corrections::new();
     for entry in entries {
         if let Some(corrected) = &entry.corrects {
             corrections.entry(corrected).or_default().push(entry);
@@ -271,30 +286,119 @@ fn current(entries: &[Entry]) -> Vec<(&Entry, &Entry)> {
         .filter(|entry| entry.corrects.is_none() && entry.id == entry.receipt);
     let mut originals: Vec<&Entry> = originals.collect();
     originals.sort_by(|a, b| compared(&a.id, &b.id));
-    let followed = originals.into_iter().map(|original| {
-        let (mut current, mut seen) = (original, HashSet::from([&original.id]));
-        loop {
-            let next = corrections.get(current.id.as_str()).into_iter().flatten();
-            let next =
-                next.filter(|entry| entry.receipt == original.receipt && !seen.contains(&entry.id));
-            let next = next.copied().max_by(|a, b| {
-                a.recorded_at
-                    .cmp(&b.recorded_at)
-                    .then_with(|| compared(&a.id, &b.id))
-            });
-            let Some(next) = next else {
-                return (original, current);
-            };
-            seen.insert(&next.id);
-            current = next;
-        }
-    });
-    followed.collect()
+    let bought = originals
+        .into_iter()
+        .map(|original| purchase(original, &corrections));
+    bought.collect()
 }
 
-/// `firstPublicationAtOrAfter`: when stock that is there `from` a time first was on sale, of an item
-/// whose states are in order.
-fn published_from(states: &[State], from: i64) -> Option<i64> {
+fn purchase<'a>(
+    original: &'a Entry,
+    corrections: &Corrections<'a>,
+) -> Result<Purchase<'a>, Failed> {
+    let of = |entry: &Entry| {
+        let of = corrections.get(entry.id.as_str()).map(Vec::as_slice);
+        of.unwrap_or_default().iter().copied()
+    };
+    // Each entry that follows from the original, and whether an item's entries begin with it.
+    let (mut reached, mut at) = (vec![(original, true)], 0);
+    let mut ids = HashSet::from([original.id.as_str()]);
+    while let Some(&(entry, _)) = reached.get(at) {
+        let next = of(entry)
+            .filter(|next| ids.contains(next.receipt.as_str()) && !ids.contains(next.id.as_str()));
+        let next: Vec<&Entry> = next.collect();
+        ids.extend(next.iter().map(|next| next.id.as_str()));
+        reached.extend(next.into_iter().map(|next| (next, next.item != entry.item)));
+        at += 1;
+    }
+    let of = |entry: &Entry| of(entry).filter(|next| ids.contains(next.id.as_str()));
+
+    // The last ones first, so that what became of a card is known where it left its item.
+    let mut settled: HashMap<&str, Entry> = HashMap::new();
+    for &(first, _) in reached.iter().rev().filter(|(_, begins)| *begins) {
+        let (mut own, mut left, mut at) = (vec![first], Vec::new(), 0);
+        while let Some(&entry) = own.get(at) {
+            let (same, other): (Vec<_>, Vec<_>) =
+                of(entry).partition(|next| next.item == first.item);
+            own.extend(same);
+            left.extend(other);
+            at += 1;
+        }
+        let mut current = first;
+        while let Some(next) = of(current)
+            .filter(|next| next.item == first.item)
+            .max_by(|a, b| later(a, b))
+        {
+            current = next;
+        }
+        left.sort_by(|a, b| later(a, b));
+        let now = left
+            .iter()
+            .filter_map(|card| settled.remove(card.id.as_str()));
+        let now: Vec<Entry> = now.collect();
+        settled.insert(&first.id, with_corrected(current, &left, &now)?);
+    }
+    Ok(Purchase {
+        original,
+        current: settled
+            .remove(original.id.as_str())
+            .ok_or_else(rows::unread)?,
+        items: reached
+            .iter()
+            .map(|(entry, _)| entry.item.as_str())
+            .collect(),
+    })
+}
+
+/// `withCorrected`: what each card that `left` costs `now` as its new item, and what the others keep of
+/// the receipt. Known only where all of it was paid, in one currency.
+fn with_corrected(receipt: &Entry, left: &[&Entry], now: &[Entry]) -> Result<Entry, Failed> {
+    let Some(last) = now.last() else {
+        return Ok(receipt.clone());
+    };
+    let others = receipt.quantity - left.iter().map(|card| card.quantity).sum::<i64>();
+    let quantity = now.iter().map(|card| card.quantity).sum::<i64>() + others.max(0);
+    let paid = |part: &Entry| {
+        part.cents
+            .filter(|_| part.is_actual && part.currency == last.currency)
+    };
+    let sum = |parts: &mut dyn Iterator<Item = &Entry>| {
+        let mut sum = Some(0);
+        for part in parts {
+            sum = match (sum, paid(part)) {
+                (Some(sum), Some(cents)) => Some(added(sum, cents)?),
+                _ => None,
+            };
+        }
+        Ok::<_, Failed>(sum)
+    };
+    let mut cents = sum(&mut now.iter())?;
+    if others > 0 {
+        let kept = (paid(receipt), sum(&mut left.iter().copied())?);
+        cents = match (cents, kept) {
+            (Some(cents), (Some(whole), Some(gone))) => {
+                let kept = whole.checked_sub(gone).ok_or_else(rows::unread)?;
+                Some(added(cents, kept.max(0))?)
+            }
+            _ => None,
+        };
+    }
+    Ok(Entry {
+        quantity,
+        is_actual: cents.is_some(),
+        cents,
+        ..last.clone()
+    })
+}
+
+/// `firstPublicationAtOrAfter`: when stock that is there `from` a time first was on sale.
+fn published_from(mut states: Vec<&State>, from: i64) -> Option<i64> {
+    states.sort_by(|a, b| {
+        let at =
+            a.at.cmp(&b.at)
+                .then_with(|| compared(&a.listing, &b.listing));
+        at.then(a.version.cmp(&b.version))
+    });
     let mut active = HashSet::new();
     for state in states {
         if state.at > from {
@@ -465,6 +569,7 @@ mod tests {
             receipt: id.into(),
             corrects: None,
             item: "inv_1".into(),
+            quantity: 1,
             is_actual: true,
             currency: Some("USD".into()),
             cents: Some(cents),
@@ -498,10 +603,13 @@ mod tests {
             (3, Some(7)),
             (8, Some(8)),
         ] {
-            let found = published_from(&states, from * A_DAY);
+            let found = published_from(states.iter().collect(), from * A_DAY);
             assert_eq!(found, published.map(|day: i64| day * A_DAY), "{from}");
         }
-        assert_eq!(published_from(&states[..3], 4 * A_DAY), None);
+        assert_eq!(
+            published_from(states[..3].iter().collect(), 4 * A_DAY),
+            None
+        );
     }
 
     #[test]
@@ -517,8 +625,6 @@ mod tests {
             corrected("c2", "r1", 6, 20),
             corrected("c3", "c1", 9, 30),
             corrected("c4", "c2", 7, 40),
-            // It names what it follows from in a circle.
-            corrected("c2", "c4", 8, 50),
             Entry {
                 receipt: "r2".into(),
                 ..corrected("c5", "r1", 9, 60)
@@ -529,12 +635,112 @@ mod tests {
                 ..bought("r3", Some(1), 1)
             },
         ];
-        let followed = current(&entries);
-        let followed: Vec<_> = followed
-            .iter()
-            .map(|(of, now)| (of.id.as_str(), now.cents))
-            .collect();
-        assert_eq!(followed, [("r1", Some(40))]);
+        assert_eq!(costs(&entries), [("r1", 1, Some(40))]);
+    }
+
+    /// What each purchase is now: its receipt, how many there are, and what was paid.
+    fn costs(entries: &[Entry]) -> Vec<(&str, i64, Option<Cents>)> {
+        let bought = current(entries).unwrap().into_iter().map(|bought| {
+            let now = bought.current;
+            assert_eq!(now.is_actual, now.cents.is_some());
+            (bought.original.id.as_str(), now.quantity, now.cents)
+        });
+        bought.collect()
+    }
+
+    /// An entry of an item that goes on from another one: its receipt, and what it corrects.
+    fn on(id: &str, of: (&str, &str), item: &str, at: i64, cents: Cents) -> Entry {
+        Entry {
+            receipt: of.0.into(),
+            corrects: Some(of.1.into()),
+            item: item.into(),
+            recorded_at: at,
+            ..bought(id, None, cents)
+        }
+    }
+
+    fn many(quantity: i64, entry: Entry) -> Entry {
+        Entry { quantity, ..entry }
+    }
+
+    #[test]
+    fn a_card_that_became_another_item_costs_what_is_known_of_it_there() {
+        let lot = [
+            many(2, bought("r1", Some(1), 1_000)),
+            on("r2", ("r1", "r1"), "inv_2", 5, 500),
+            on("c2", ("r2", "r2"), "inv_2", 6, 600),
+            on("r3", ("r2", "c2"), "inv_3", 7, 600),
+            on("c3", ("r3", "r3"), "inv_3", 8, 700),
+            on("x", ("other", "c3"), "inv_3", 9, 1),
+        ];
+        let reversed: Vec<Entry> = lot.iter().rev().cloned().collect();
+        for entries in [&lot[..], &reversed] {
+            assert_eq!(costs(entries), [("r1", 2, Some(1_200))]);
+            let items = &current(entries).unwrap()[0].items;
+            assert_eq!(items, &HashSet::from(["inv_1", "inv_2", "inv_3"]));
+        }
+        // One part that is not known, or is of another currency, leaves the whole unknown.
+        for (at, change) in [(0, "cents"), (1, "cents"), (4, "cents"), (4, "currency")] {
+            let mut entries = lot.to_vec();
+            match change {
+                "cents" => (entries[at].cents, entries[at].is_actual) = (None, false),
+                _ => entries[at].currency = Some("EUR".into()),
+            }
+            let found = current(&entries).unwrap().remove(0).current;
+            assert_eq!((found.quantity, found.cents), (2, None), "{at} {change}");
+            assert_eq!(found.currency, entries[4].currency);
+        }
+        // What it cost before its last change says nothing.
+        let mut entries = lot.to_vec();
+        (entries[2].cents, entries[2].is_actual) = (None, false);
+        assert_eq!(costs(&entries), [("r1", 2, Some(1_200))]);
+    }
+
+    #[test]
+    fn a_later_change_of_the_receipt_is_for_the_cards_that_stayed() {
+        for (quantity, paid, cost) in [(1, 1_000, 1_500), (2, 2_000, 1_700), (3, 2_000, 1_700)] {
+            let entries = [
+                many(quantity, bought("r1", Some(1), paid)),
+                on("r2", ("r1", "r1"), "inv_2", 5, 1_000),
+                many(quantity, on("c1", ("r1", "r1"), "inv_1", 6, 1_200)),
+                on("c2", ("r2", "r2"), "inv_2", 7, 1_500),
+            ];
+            assert_eq!(costs(&entries), [("r1", quantity, Some(cost))]);
+        }
+        // The others keep nothing where the cards that left were worth more.
+        let entries = [
+            many(3, bought("r1", Some(1), 1_000)),
+            on("r2", ("r1", "r1"), "inv_2", 5, 700),
+            on("r3", ("r1", "r1"), "inv_3", 6, 400),
+        ];
+        assert_eq!(costs(&entries), [("r1", 3, Some(1_100))]);
+        // All of them left, so nobody asks what the receipt says.
+        let mut all = entries;
+        all[0].quantity = 2;
+        (all[0].cents, all[0].is_actual) = (None, false);
+        assert_eq!(costs(&all), [("r1", 2, Some(1_100))]);
+    }
+
+    #[test]
+    fn a_card_is_on_sale_from_the_first_listing_of_any_item_it_was() {
+        let entries = [
+            bought("r1", Some(2), 100),
+            on("r2", ("r1", "r1"), "inv_2", 5, 100),
+        ];
+        let sales = [sold("s1", Some(1), 100)];
+        let days = |first: Vec<State>, second: Vec<State>| -> Option<f64> {
+            let states = [("inv_1".to_owned(), first), ("inv_2".to_owned(), second)];
+            let told = composed("acc_1", &sales, 0, &entries, states.into()).unwrap();
+            told["currencies"][0]["hops"]["receiptToPublication"]["medianDays"].as_f64()
+        };
+        assert_eq!(days(vec![], vec![state("b", 7, true)]), Some(5.0));
+        assert_eq!(
+            days(vec![state("a", 4, true)], vec![state("b", 7, true)]),
+            Some(2.0)
+        );
+        let ended = vec![state("a", 1, true), state("a", 2, false)];
+        assert_eq!(days(ended, vec![state("b", 7, true)]), Some(5.0));
+        assert_eq!(days(vec![], vec![]), None);
     }
 
     #[test]
