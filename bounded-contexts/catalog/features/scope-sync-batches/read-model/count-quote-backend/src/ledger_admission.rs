@@ -286,7 +286,7 @@ impl ScrydexCountUsageObservation<'_> {
     }
 }
 
-/// Persist the admitted staging observation before reading the period. Every
+/// Persist the admitted observation before reading the period, in staging and production only. Every
 /// provider read is retained, even a repeat: a repeated failure is a new failure
 /// with its own attempt time. The slot's usage authority summary is then
 /// rewritten under the same lock, folding every history row it has not folded,
@@ -299,7 +299,7 @@ pub async fn retain_usage_observation<E, T: UsageLedgerTransaction<E>>(
 ) -> Result<(), CountLedgerWriteError<E>> {
     use CountLedgerOperationError::Storage;
     let operation = async {
-        if !slot.permits_preparation {
+        if !slot.keeps_usage {
             return Err(QuoteRefused.into());
         }
         let payload = observation.payload(tx.now_unix_ms())?;

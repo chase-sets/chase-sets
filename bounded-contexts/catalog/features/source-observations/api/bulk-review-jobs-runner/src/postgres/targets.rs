@@ -77,6 +77,21 @@ fn located(predicate: &str, matches: &str, binds: u8) -> String {
 
 static ITEMS: LazyLock<String> =
     LazyLock::new(|| located(OF_ITEMS, &format!("{PROVIDER} AND {EXTERNAL}"), 2));
+/// The streams of Items that name one of these keys (`$2`), each with its last event that does. A key is
+/// looked up by itself: with one condition over all of them PostgreSQL may read every link there is.
+pub static HOLDERS: LazyLock<String> = LazyLock::new(|| {
+    let own = EXTERNAL.replace("$2", "asked.external_key");
+    format!(
+        "SELECT asked.external_key, held.stream_id, held.event_type
+       FROM unnest($2::text[]) AS asked (external_key)
+      CROSS JOIN LATERAL (
+        SELECT DISTINCT ON (stream_id) stream_id, event_type
+          FROM event_store_events
+         WHERE {OF_ITEMS} AND {PROVIDER} AND {own}
+         ORDER BY stream_id, stream_version DESC
+      ) held"
+    )
+});
 static PRODUCTS: LazyLock<String> =
     LazyLock::new(|| located(OF_PRODUCTS, &format!("{PROVIDER} AND {EXTERNAL}"), 2));
 static SOURCES: LazyLock<String> = LazyLock::new(|| {

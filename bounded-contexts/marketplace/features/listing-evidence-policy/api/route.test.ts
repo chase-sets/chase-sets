@@ -71,6 +71,19 @@ describe("Listing Evidence Policy API", () => {
     expect(runtime.createDraft).not.toHaveBeenCalled();
   });
 
+  it("reads what a rule can name by a search and by every id given", async () => {
+    const loadSelectorCatalog = vi.fn();
+    const app = createApp({ loadSelectorCatalog }, ["listing-evidence-policy.view"]);
+
+    expect((await app.request("/selectors")).status).toBe(200);
+    await app.request("/selectors?search=Jungle%20%232&catalogItemId=cat_1&catalogItemId=cat_2&productId=cat_1%3A%3A");
+
+    expect(loadSelectorCatalog.mock.calls).toEqual([
+      [{ search: undefined, catalogItemIds: undefined, productIds: undefined }],
+      [{ search: "Jungle #2", catalogItemIds: ["cat_1", "cat_2"], productIds: ["cat_1::"] }],
+    ]);
+  });
+
   it("returns the committed draft snapshot", async () => {
     const createDraft = vi.fn(async () => ({ documentId: "pol_draft", version: 1 }));
     const app = createApp({ createDraft }, ["listing-evidence-policy.draft"]);

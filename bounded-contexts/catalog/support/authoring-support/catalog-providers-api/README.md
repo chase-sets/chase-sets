@@ -289,8 +289,8 @@ Every other route is handed over whole, and nothing is asked here, unless all of
 
 1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent, or `NATIVE_SCRYDEX_CREDENTIALS` says that there are
    none ([below](#without-a-key)).
-2. With a key, `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger keeps what Scrydex says of the
-   account in no other environment.
+2. With a key, `DEPLOYMENT_ENVIRONMENT` is `staging` or `production`. The native writer of the ledger keeps
+   what Scrydex says of the account in no other environment.
 3. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.

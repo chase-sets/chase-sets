@@ -703,17 +703,17 @@ describe("founders clause-level source authority", () => {
         /\.applyBulkListingPriceUpdates\(\{ \.\.\.batch, updates: unknownUpdates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:198-213",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:195-210",
         /marketplaceListingGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:265-284",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:262-281",
         /marketplaceGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:342-357",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:338-353",
         /marketplaceListingGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],

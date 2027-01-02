@@ -65,9 +65,8 @@ const ROOT_CAUSES = Object.freeze({
     affectedComponent: "staging-platform-worker",
   },
   "staging-advisory-seed-or-e2e": {
-    summary: "A staging advisory seed or end-to-end check failed.",
-    remediation:
-      "Inspect the redacted seed or E2E evidence and repair the advisory check without weakening blocking gates.",
+    summary: "A staging advisory end-to-end check failed.",
+    remediation: "Inspect the redacted E2E evidence and repair the advisory check without weakening blocking gates.",
     phase: "staging-advisory",
     affectedComponent: "staging-advisory",
   },
@@ -199,6 +198,7 @@ export function redactDeployDiagnosticText(value) {
 export const STAGING_VERIFICATION_STEPS = Object.freeze([
   "Smoke check",
   "Staging Stripe money smoke",
+  "Check that staging's projections applied the release",
   "Await staging projection convergence",
   "Staging Buy Now freshness probes",
 ]);
@@ -486,7 +486,7 @@ export function classifyDeploymentRootCause(input = {}) {
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =
-    /Schema bootstrap|bootstrap (?:command )?(?:timed out|failed)|lock_timeout|lock was not acquired|migration.{0,60}(?:failed|timeout)|seed-api-host.{0,60}exceeded/i;
+    /Schema bootstrap|\[bootstrap\] failed|bootstrap (?:command )?(?:timed out|failed)|lock_timeout|lock was not acquired|migration.{0,60}(?:failed|timeout)|seed-api-host.{0,60}exceeded/i;
   const stagingAdvisoryPattern =
     /advisory.{0,40}(?:seed|e2e)|(?:seed|e2e).{0,40}advisory|end-to-end.{0,80}auth(?:entication|orization)|e2e.{0,80}(?:login|auth(?:entication|orization))/i;
   const stagingBrowserInstallPattern = /staging-browser-install|Playwright Chromium install failed/i;

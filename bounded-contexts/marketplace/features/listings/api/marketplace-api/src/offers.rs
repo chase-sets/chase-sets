@@ -1,5 +1,5 @@
-//! Offers as the read model has them: a buyer's own, one that anyone who may see offers reads, and those a
-//! seller could fill. `queries.ts` and `response-shape.ts` of the offers.
+//! Offers as the read model has them: a buyer's own, and those a seller could fill. `queries.ts` and
+//! `response-shape.ts` of the offers.
 
 use crate::{Row, counted, text};
 use chase_sets_api_mounts::{
@@ -36,16 +36,6 @@ const RATING: &str = "seller.average_rating_as_seller::text AS accepted_seller_a
     COALESCE(seller.rating_count_as_seller, 0)::integer AS accepted_seller_review_count \
     FROM marketplace_offer_pages AS offer \
     LEFT JOIN marketplace_account_pages AS seller ON seller.account_id = offer.accepted_seller_account_id";
-
-/// An offer that is open, of a buyer who takes offers up now: `buyerVisibleOfferPredicateSql`.
-static VISIBLE: LazyLock<&str> = LazyLock::new(|| {
-    let (_, visible) = halves(
-        MATCHES_SQL,
-        "ON availability.account_id = seller_account.seller_account_id",
-    );
-    let (_, visible) = halves(visible, "WHERE ");
-    halves(visible, "AND offer.buyer_account_id <>").0
-});
 
 /// Every offer the seller `$1` could fill. The runner looks for the sellers who could fill one offer, by
 /// the same rule.
@@ -140,8 +130,13 @@ pub async fn submitted(db: &Pool, buyer: &str, query: &Query) -> Result<Answer, 
 
 /// `GET /account/offers/submitted/{id}`
 pub async fn submitted_one(db: &Pool, buyer: &str, id: &str) -> Result<Answer, Failed> {
+    let id = match named(id, "offerId") {
+        Ok(id) => id,
+        Err(refused) => return Ok(refused),
+    };
     let sql = own("offer.offer_id = $1 AND offer.buyer_account_id = $2");
-    one(db, &sql, id, Some(buyer), submitted_offer, OWN_MISSING).await
+    let found = rows::all(db, &sql, &[Bind::Text(id), Bind::Text(buyer)]).await?;
+    first(found, submitted_offer, OWN_MISSING)
 }
 
 /// An offer of the account's own, or one it could fill where it may see its listings. Neither says whether its
@@ -170,18 +165,6 @@ pub fn without_standing(offer: &mut Value) {
     if let Some(offer) = offer.as_object_mut() {
         offer.shift_remove("offers_away");
     }
-}
-
-/// `GET /account/offers/public/{id}`: the offer of any buyer who takes offers up now, without whether the
-/// buyer is away.
-pub async fn public_one(db: &Pool, id: &str) -> Result<Answer, Failed> {
-    let sql = format!(
-        "SELECT {}, {RATING} \
-         LEFT JOIN marketplace_account_pages AS buyer ON buyer.account_id = offer.buyer_account_id \
-         WHERE offer.offer_id = $1 AND {}",
-        *COLUMNS, *VISIBLE
-    );
-    one(db, &sql, id, None, submitted_offer, MISSING).await
 }
 
 /// `GET /account/offers/matches`
@@ -289,23 +272,6 @@ pub fn named<'a>(id: &'a str, field: &str) -> Result<&'a str, Answer> {
 /// How the runner tells a row, or that it is none it knows.
 type Told = fn(Row) -> Result<Row, chase_sets_marketplace_offer_runner::Stop>;
 
-async fn one(
-    db: &Pool,
-    sql: &str,
-    id: &str,
-    buyer: Option<&str>,
-    told: Told,
-    missing: &str,
-) -> Result<Answer, Failed> {
-    let id = match named(id, "offerId") {
-        Ok(id) => id,
-        Err(refused) => return Ok(refused),
-    };
-    let mut binds = vec![Bind::Text(id)];
-    binds.extend(buyer.map(Bind::Text));
-    first(rows::all(db, sql, &binds).await?, told, missing)
-}
-
 fn first(found: Vec<Row>, told: Told, missing: &str) -> Result<Answer, Failed> {
     Ok(match all(found, told)?.into_iter().next() {
         Some(offer) => Answer::ok(offer),
@@ -405,18 +371,6 @@ mod tests {
             );
             assert!(sql.ends_with(&chosen), "{sql}");
         }
-    }
-
-    #[test]
-    fn an_offer_is_open_to_all_by_the_rule_of_the_runner() {
-        let visible = VISIBLE.trim();
-        assert!(
-            visible.starts_with("offer.status = 'submitted'"),
-            "{visible}"
-        );
-        assert!(visible.contains("AND buyer.status = 'active'"), "{visible}");
-        assert!(visible.ends_with(')'), "{visible}");
-        assert!(!visible.contains("seller_account"), "{visible}");
     }
 
     #[test]

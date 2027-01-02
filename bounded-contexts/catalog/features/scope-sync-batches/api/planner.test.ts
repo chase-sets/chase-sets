@@ -509,7 +509,7 @@ describe("Pokemon English preview regression", () => {
         childExecutionScope: expect.objectContaining({ language: "en", setId: "base1" }),
       }),
     ]);
-    expect(preview.planFingerprint).toBe("2a95d6548a8b7cf0c3e1eef7eb99ddb41a39c5660afadb2403b9163639fb6156");
+    expect(preview.planFingerprint).toBe("2349ad429db24fa9ec3a1bfad4aba7e9613d9be72ea19ab7fb7ff5a52a897fe7");
   });
 });
 

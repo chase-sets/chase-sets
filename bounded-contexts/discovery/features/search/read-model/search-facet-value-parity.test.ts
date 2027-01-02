@@ -129,7 +129,7 @@ async function observe(input: Case): Promise<Result> {
           ] as Row[],
         };
       }
-      if (/^WITH (facet_values|catalog_options) AS /.test(canonical)) {
+      if (canonical.startsWith("WITH facet_values AS ")) {
         statements.push({ sql: canonical, bindings });
         return {
           rows: input.rows.map(({ id, label, count }) => ({ [input.idColumn]: id, label, count })) as Row[],

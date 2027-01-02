@@ -213,7 +213,6 @@ import {
   getObservabilityRuntime,
   lazyCounter,
   recordProjectionFreshnessAudit,
-  recordProjectionInlineApplyOutcome,
 } from "@chase-sets/observability";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
@@ -267,6 +266,7 @@ import { bindRealtimeRouteStores, composePlatformApiRealtimeTopicPolicies } from
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
+  createChannelsPolicyConsoleSource,
   createChannelsApiExternalChannelSaleRecorder,
   readChannelConnectionAuthority,
 } from "@chase-sets/channels/server";
@@ -318,7 +318,6 @@ export type BuildPlatformApiOptions = Readonly<{
     ReadConsistencyMiddlewareOptions,
     "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly"
   >;
-  projectionInlineApplyEnabled?: boolean;
 }>;
 
 export function createPlatformApiHost(
@@ -471,6 +470,7 @@ export function createPlatformApiHost(
     ),
     createDiscoveryPolicyConsoleSource(discoveryPool, () => readPolicyConsoleWritePort(runtime?.services.discovery)),
     createOrderingPolicyConsoleSource(orderingPool, () => readPolicyConsoleWritePort(runtime?.services.ordering)),
+    createChannelsPolicyConsoleSource(channelsPool, () => readPolicyConsoleWritePort(runtime?.services.channels)),
   ].filter((source) => source !== undefined);
   const policyConsoleCrossContext: PolicyConsoleCrossContextPort | undefined =
     policyConsoleCrossContextSources.length > 0 ? { sources: policyConsoleCrossContextSources } : undefined;
@@ -1048,10 +1048,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     catalogApiPermissionMiddleware,
   );
 
-  attachWriteConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
-    enabled: options.projectionInlineApplyEnabled ?? false,
-    recordInlineApplyOutcome: recordProjectionInlineApplyOutcome,
-  });
+  attachWriteConsistencyMiddleware(app, apiMounts);
   attachReadConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
     timeoutMs: options.readConsistency?.timeoutMs,
     pollIntervalMs: options.readConsistency?.pollIntervalMs,

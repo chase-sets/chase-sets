@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseAllDocuments, stringify } from "yaml";
+import { buildHelmUpgradeArgs } from "./platform-kubernetes-deployment.mjs";
 import {
   buildPlatformHelmPreviewValues,
   buildPlatformHelmProductionValues,
@@ -35,6 +36,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), "native-api-host-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const image = `registry.example.invalid/app@sha256:${"a".repeat(64)}`;
+const platformImage = `registry.digitalocean.com/chase-sets/chase-sets-platform:${"b".repeat(40)}@sha256:${"a".repeat(64)}`;
 
 /** The chart with an environment's values. The pipeline fills in the image digests and the ingress. */
 function render(values) {
@@ -151,6 +153,14 @@ const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "
  * then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
+// What a preview's host asks Stripe with when it runs alone: its name for each setting, then the component's.
+const stripeSettings = {
+  NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL",
+  [stripeKey]: "STRIPE_SECRET_KEY",
+  STRIPE_CONNECT_ACCOUNTS_API: "STRIPE_CONNECT_ACCOUNTS_API",
+  STRIPE_CONNECT_WEBHOOK_SECRET: "STRIPE_CONNECT_WEBHOOK_SECRET",
+  STRIPE_WEBHOOK_SECRET: "STRIPE_WEBHOOK_SECRET",
+};
 const stripe = [
   "STRIPE_PUBLISHABLE_KEY",
   "STRIPE_CONNECT_ACCOUNTS_API",
@@ -275,6 +285,7 @@ describe("the platform API's native host in its pod", () => {
       "authenticity",
       "catalog",
       "catalog-promotions",
+      "channel-connector",
       "channels",
       "checkout",
       "collections",
@@ -298,7 +309,6 @@ describe("the platform API's native host in its pod", () => {
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
-    // The item search is a read that asks Voyage, so it is tried in previews first too.
     const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
     const photos = [
       "POST {id}/photos",
@@ -314,11 +324,7 @@ describe("the platform API's native host in its pod", () => {
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
     const kept = [...connections, confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
-    const except = [
-      "GET /api/marketplace/items",
-      ...[...photos, ...manualSyncRoutes, ...imports],
-      ...[...kept, ...writes],
-    ];
+    const except = [...[...photos, ...manualSyncRoutes, ...imports], ...[...kept, ...writes]];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -330,11 +336,11 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiStreamRoutes).toEqual(routes);
   });
 
-  it("tells pages of changes, pairs a seller's extension and gives it its work in previews only", () => {
-    const { "channel-connector": databases, realtime, ...others } = nativeApiPreviewContexts;
-    expect(databases).toBeDefined();
+  it("tells pages of changes in previews only, and nowhere in production pairs a seller's extension", () => {
+    const { realtime, ...others } = nativeApiPreviewContexts;
     expect(realtime).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
+    expect(nativeApiProductionContexts).not.toHaveProperty("channel-connector");
   });
 
   it("signs people in and registers them in previews only, and tells staging's who they are", () => {
@@ -621,6 +627,39 @@ describe("the platform API's native host in its pod", () => {
     expect(refused.stderr).toContain("nativeHost.componentEnv names DATABASE_URL_NOWHERE, which platform-api does not");
   });
 
+  it("gives a setting under the name the host knows it by, from the same place as its component", () => {
+    const names = { [stripeKey]: "STRIPE_SECRET_KEY", NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL" };
+    const staging = nativeApiStagingHost.nativeHost;
+    const values = (nativeHost) => {
+      const all = buildPlatformHelmStagingValues();
+      const global = {
+        ...all.global,
+        envOverrides: { ...all.global?.envOverrides, STRIPE_API_BASE_URL: "https://synthetic.test" },
+      };
+      return withApi({ ...all, global }, { nativeHost: { ...staging, ...nativeHost } });
+    };
+    const { containers } = workload(documents(render(values({ componentEnvAs: names })))).spec.template.spec;
+    const [api, native] = containers.map(settings);
+    for (const [as, setting] of Object.entries(names)) {
+      expect(native[as], as).toEqual(api[setting]);
+      expect(native, as).not.toHaveProperty(setting);
+    }
+    expect(native[stripeKey].valueFrom.secretKeyRef.key).toBe("STRIPE_SECRET_KEY");
+    expect(native.NATIVE_STRIPE_API_BASE_URL).toEqual({ value: "https://synthetic.test" });
+
+    const refused = (nativeHost) => render(values(nativeHost)).stderr;
+    expect(refused({ componentEnvAs: { [stripeKey]: "STRIPE_NOWHERE" } })).toContain(
+      "nativeHost.componentEnvAs names STRIPE_NOWHERE, which platform-api does not set",
+    );
+    const twice = { componentEnvAs: { NODE_ENV: "STRIPE_SECRET_KEY" } };
+    expect(refused(twice)).toContain("nativeHost.componentEnv and nativeHost.componentEnvAs both name NODE_ENV");
+    for (const given of ["HOSTS", "PORT", "PLATFORM_API_NATIVE_CONTEXTS"]) {
+      expect(refused({ componentEnvAs: { [given]: "STRIPE_SECRET_KEY" } })).toContain(
+        `nativeHost.componentEnvAs names ${given}, which the host is given already`,
+      );
+    }
+  });
+
   it("leaves every path under /health to the TypeScript API, which the ingress and a canary's analysis ask", () => {
     const analysis = documents(render(buildPlatformHelmStagingValues())).find((one) => one.kind === "AnalysisTemplate");
     expect(analysis.spec.metrics[0].provider.web.url).toMatch(/:8080\/health\/ready$/);
@@ -637,6 +676,75 @@ describe("the platform API's native host in its pod", () => {
     expect(containers[1].env.map(({ name }) => name)).toEqual(["HOST", "PORT", "PLATFORM_API_UPSTREAM"]);
     expect(containers[1].volumeMounts).toBeUndefined();
     expect(nativeApiRelay.nativeHost).not.toHaveProperty("env");
+  });
+
+  it("runs alone in a preview that asks for it, and then says itself how the API is", () => {
+    const preview = buildPlatformHelmPreviewValues();
+    const args = buildHelmUpgradeArgs({
+      image: platformImage,
+      nativeApiAlone: true,
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview", PREVIEW_IDENTIFIER: "gate-1-1" },
+    });
+    const given = args.filter((arg) => arg.startsWith("components.platform-api.nativeHost."));
+    const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
+    expect(given).toEqual([
+      "components.platform-api.nativeHost.alone=true",
+      `components.platform-api.nativeHost.env.PLATFORM_API_NATIVE_CONTEXTS=${contexts.replaceAll(",", "\\,")}`,
+      ...Object.entries(stripeSettings).map(
+        ([as, setting]) => `components.platform-api.nativeHost.componentEnvAs.${as}=${setting}`,
+      ),
+    ]);
+
+    const nativeHost = {
+      ...nativeApiPreviewHost.nativeHost,
+      alone: true,
+      componentEnvAs: stripeSettings,
+      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts },
+    };
+    const global = { ...preview.global, envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview" } };
+    const both = workload(documents(render({ ...preview, global }))).spec.template.spec;
+    const alone = workload(documents(render({ ...withApi(preview, { nativeHost }), global }))).spec.template.spec;
+    // The host is the one of every preview. It differs in two settings and in what it asks Stripe with, which is the
+    // component's own: the key and the secrets by their place in the preview's Secret.
+    const [component, native] = both.containers;
+    const taken = Object.entries(stripeSettings).map(([as, setting]) => {
+      const one = component.env.find(({ name }) => name === setting);
+      const isSecret = /SECRET/u.test(setting);
+      expect(Object.keys(one), setting).toEqual(["name", isSecret ? "valueFrom" : "value"]);
+      if (isSecret) expect(one.valueFrom.secretKeyRef.key).toBe(setting);
+      return { ...one, name: as };
+    });
+    const upstream = native.env.findIndex(({ name }) => name === "PLATFORM_API_UPSTREAM");
+    const env = native.env.map((one) =>
+      one.name === "PLATFORM_API_NATIVE_CONTEXTS" ? { ...one, value: contexts } : one,
+    );
+    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" });
+    const [{ env: aloneEnv, ...aloneHost }, ...rest] = alone.containers;
+    expect(rest).toEqual([]);
+    const byName = (one, other) => one.name.localeCompare(other.name);
+    expect(aloneEnv.toSorted(byName)).toEqual([...env, ...taken].toSorted(byName));
+    const { env: _env, ...host } = native;
+    expect({ ...alone, containers: [aloneHost] }).toEqual({ ...both, containers: [host] });
+    // `platform-health` reads the databases that `platform-control` reads, so it needs no others.
+    expect(Object.keys(nativeApiPreviewContexts)).toContain("platform-control");
+    const health = `${crates["platform-control"]}/src/health.rs`;
+    expect(readFileSync(health, "utf8")).toMatch(/name: NAME,[^]*?reads: READS,\n {4}settings: &\[\],/u);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("never runs alone in %s", (environment, build) => {
+    const values = build();
+    expect(JSON.stringify(values)).not.toMatch(/"alone"|PLATFORM_API_RELAYS/u);
+    const nativeHost = { ...values.components["platform-api"].nativeHost, alone: true };
+    const refused = render(withApi(values, { nativeHost }));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("nativeHost.alone is for previews only");
+    const envOverrides = { DEPLOYMENT_ENVIRONMENT: environment };
+    expect(() => buildHelmUpgradeArgs({ image: platformImage, nativeApiAlone: true, envOverrides })).toThrow(
+      "--native-api-alone is for previews only",
+    );
   });
 
   it("changes nothing where it is off", () => {

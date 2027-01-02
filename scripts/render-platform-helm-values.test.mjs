@@ -242,9 +242,9 @@ describe("render platform Helm values", () => {
     }
   });
   it("gives the bootstrap Jobs the worker's marketplace indexing decision in every environment", () => {
-    // The scenario seed drains Discovery's feed-row and market projections with
-    // the platform-bootstrap environment while the worker (or its native host) is
-    // quiesced; an unset value reads as indexing on, so both must carry the same one.
+    // A bootstrap that drains Discovery's feed-row and market projections does so
+    // with the platform-bootstrap environment while the worker (or its native host)
+    // is quiesced; an unset value reads as indexing on, so both must carry the same one.
     const base = buildPlatformHelmValues({ repoRoot });
     const value = (overlay, component) => {
       const override = overlay?.components?.[component];
@@ -644,7 +644,6 @@ describe("render platform Helm values", () => {
     expect(poolMax).toBe(10);
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("2");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("1");
-    expect(envValue("CHANNELS_OUTBOUND_OPERATION_LANE_COUNT")).toBe("1");
     // #4762 widens projection concurrency for the DOKS staging overlay only;
     // the base/preview worker keeps the conservative single projection slot.
     expect(envValue("WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS")).toBe("1");
@@ -1183,7 +1182,6 @@ describe("render platform Helm values", () => {
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
       envOverrides: {
-        PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
       },
       resources: {
@@ -1198,7 +1196,6 @@ describe("render platform Helm values", () => {
 
     // Base (production and preview render this without any overlay).
     const baselineApi = baselineValues.components["platform-api"];
-    expect(componentEnvValue(baselineApi, "PROJECTION_INLINE_APPLY_ENABLED")).toBe("false");
     expect(baselineApi.replicas).toBe(1);
     expect(baselineApi.resources).toEqual({});
     // Readiness stays strict and DB-aware; traffic gating is unchanged (#4765).
@@ -1782,9 +1779,9 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 133,
+      "platform-api": 132,
       "platform-bootstrap": 63,
-      "platform-worker": 133,
+      "platform-worker": 127,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
@@ -2007,9 +2004,15 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
-    // Staging's applies the schemas first and looks at the seeds after, which production's does once staging has shown it.
-    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
-    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    // Staging's works without TypeScript, as a preview's does, and is kept for its lines as production's is. Without the
+    // command it would apply the schemas first and look at the seeds after.
+    const { envOverrides, ...staging } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    const { job: preview, terminationGracePeriodSeconds } =
+      buildPlatformHelmPreviewValues().components["platform-bootstrap"];
+    expect(staging).toEqual({
+      terminationGracePeriodSeconds,
+      job: { ...production.components["platform-bootstrap"].job, ...preview },
+    });
     const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
     expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");

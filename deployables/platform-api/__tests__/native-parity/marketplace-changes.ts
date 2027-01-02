@@ -12,7 +12,6 @@ import {
   availability,
   batch,
   capacity,
-  coverage,
   feeLocks,
   fees,
   inventory,
@@ -32,7 +31,6 @@ import {
   matches,
   payment,
   policy as buyerPolicy,
-  seen as openOffer,
   submitted,
   submittedOne,
   unspoken as unspokenOffers,
@@ -67,26 +65,15 @@ export async function unread(bench: Bench) {
     [feeLocks, "limit=2.5"],
     [inventory, "limit=ten"],
     [inventory, `inventoryItemId=${item(listings.full)}&limit=ten`],
-    ...[" ", "tomorrow", "2026-12-01", "2026-12-01T00:00Z", "2026-12-01T00:00:00", "2026-12-01 00:00:00+00:00"].map(
-      (now) => [coverage(listings.cheap), `now=${encodeURIComponent(now)}`] as const,
-    ),
-    [coverage(999), "now=tomorrow"],
   ] as const)
     await compare.same(`${path} by ${query}`, 400, at(`${path}?${query}`, "owner"));
-  // Numbers and times only the TypeScript goes on with.
-  for (const [path, query] of [
-    [all, "limit=9007199254740992"],
-    [coverage(listings.cheap), "now=0999-12-01T00:00:00Z"],
-    [coverage(listings.cheap), "now=2026-12-01T00:00:00.0123456789Z"],
-  ] as const) {
-    const [name, ask] = [`${path} by ${query}`, at(`${path}?${query}`, "owner")];
-    await compare.alone(name, "typescript", ask, "front", 200);
-    const { error } = (await compare.alone(name, "native", ask, "front", 400)).json<{ error: { code: string } }>();
-    compare.note(name, error.code === "invalid_query" ? null : `is refused as ${error.code}`);
-  }
+  // A number only the TypeScript goes on with.
+  const [far, ask] = ["a limit past every whole number", at(`${all}?limit=9007199254740992`, "owner")];
+  await compare.alone(far, "typescript", ask, "front", 200);
+  const { error } = (await compare.alone(far, "native", ask, "front", 400)).json<{ error: { code: string } }>();
+  compare.note(far, error.code === "invalid_query" ? null : `is refused as ${error.code}`);
   // Without a price nothing says what its evidence must be before it can be published.
   await reads.unread(bench, "a listing without a price", at(single(listings.onChannel), "owner"), 500);
-  await compare.same("the evidence of one without a price", 200, at(coverage(listings.onChannel), "owner"));
 
   const { cheap } = listings;
   const page = (evidence: string) =>
@@ -142,7 +129,7 @@ export async function unread(bench: Bench) {
       stream,
       version,
     ]);
-  const folded = [single(cheap), coverage(cheap), fees(cheap)];
+  const folded = [single(cheap), fees(cheap)];
   const target = [{ listingId: listing(cheap), target: { kind: "native-marketplace" } }];
   const priced = at(`${targets}?targets=${encodeURIComponent(JSON.stringify(target))}`, "owner");
   const payload = (path: string, value: string) => `payload = jsonb_set(payload, '{${path}}', '${value}')`;
@@ -207,20 +194,17 @@ export async function settings(bench: Bench) {
   const { cheap, full } = listings;
   await inForce(bench, policyKey, policy([]));
   await one(bench, "a listing under a policy that asks for nothing", full, [true, []]);
-  await compare.same("its evidence", 200, at(coverage(full), "owner"));
   for (const value of [{}, { ...policy([]), rules: [{ ruleId: "alone" }] }] as readonly Row[]) {
     await inForce(bench, policyKey, value);
-    for (const path of [single(full), coverage(full)])
-      await reads.unread(bench, `${path} under ${JSON.stringify(value).slice(0, 20)}`, at(path, "owner"), 500);
+    const path = single(full);
+    await reads.unread(bench, `${path} under ${JSON.stringify(value).slice(0, 20)}`, at(path, "owner"), 500);
   }
   // Every command stores one in one form, and the native host reads no other.
   await inForce(bench, policyKey, policy([...rules].reverse()));
-  for (const path of [single(cheap), coverage(cheap)])
-    await reads.unread(bench, `${path} under a policy out of order`, at(path, "owner"), 200);
+  await reads.unread(bench, "a listing under a policy out of order", at(single(cheap), "owner"), 200);
   await inForce(bench, policyKey, null);
   for (const n of [cheap, full, listings.graded])
-    for (const path of [single(n), coverage(n)])
-      await compare.same(`${path} under the policy compiled in`, 200, at(path, "owner"));
+    await compare.same(`${single(n)} under the policy compiled in`, 200, at(single(n), "owner"));
 
   await bench.restart({ MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: "" });
   const bare = await compare.alone(
@@ -340,13 +324,11 @@ export async function readAfterWrite(bench: Bench) {
   const { compare } = bench;
   const after = reading(bench);
   const whole = [
-    coverage(listings.cheap),
     fees(listings.cheap),
     batch(batches.done),
     summary(cards.whole),
     offered(cards.whole),
     submitted,
-    openOffer(offers.whole),
     buyerPolicies,
     buyerPolicy(policies.ofOwner),
     payment,
@@ -404,9 +386,7 @@ export async function readAfterWrite(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
-  const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["what photos show", 401, at(`${single(listings.full)}/photos/views`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

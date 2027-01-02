@@ -14,7 +14,6 @@ import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import {
   getOfferMatch,
-  getPublicOffer,
   listOfferMatches,
   listOfferMatchesForSellers,
   listSubmittedOffers,
@@ -103,7 +102,7 @@ describeDb("Offer account visibility on Postgres", () => {
     });
   }
 
-  it("fences stale and duplicate Offers standing on public reads, seller Match patches and the buyer badge", async () => {
+  it("fences stale and duplicate Offers standing on seller Match patches and the buyer badge", async () => {
     const subscription = marketplaceModule.buildSubscriptions!(createMarketplaceServices(pool)).find(
       (candidate) => candidate.subscriptionName === "marketplace.self-listing-projection",
     )!;
@@ -130,10 +129,9 @@ describeDb("Offer account visibility on Postgres", () => {
       );
     };
     await apply("disabled", 1, data);
-    expect(await getPublicOffer(pool, "off_one")).toMatchObject({ offer_id: "off_one" });
+    expect(await getOfferMatch(pool, "off_one", "acc_seller")).toMatchObject({ offer_id: "off_one" });
     await apply("enabled", 2, { accountId: data.accountId, enabledAt: date });
     await apply("offers-disabled", 3, data);
-    expect(await getPublicOffer(pool, "off_one")).toBeNull();
     expect((await listOfferMatches(pool, { sellerAccountId: "acc_seller" })).items).toEqual([]);
     expect((await listSubmittedOffers(pool, { buyerAccountId: "acc_buyer" })).items[0]).toMatchObject({
       status: "submitted",
@@ -152,13 +150,11 @@ describeDb("Offer account visibility on Postgres", () => {
     const awayPatches = await patchRows();
     await apply("offers-enabled", 2, { accountId: data.accountId, enabledAt: date });
     await apply("offers-disabled", 3, data);
-    expect(await getPublicOffer(pool, "off_one")).toBeNull();
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toBeNull();
     expect((await listSubmittedOffers(pool, { buyerAccountId: "acc_buyer" })).items[0]?.offers_away).toBe(true);
     expect(await patchRows()).toEqual(awayPatches);
 
     await apply("offers-enabled", 4, { accountId: data.accountId, enabledAt: date });
-    expect(await getPublicOffer(pool, "off_one")).toMatchObject({ offer_id: "off_one" });
     expect((await listSubmittedOffers(pool, { buyerAccountId: "acc_buyer" })).items[0]?.offers_away).toBe(false);
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toMatchObject({ offer_id: "off_one" });
     const resumedPatches = await patchRows();
@@ -174,17 +170,15 @@ describeDb("Offer account visibility on Postgres", () => {
     );
     await apply("offers-disabled", 3, data);
     await apply("offers-enabled", 4, { accountId: data.accountId, enabledAt: date });
-    expect(await getPublicOffer(pool, "off_one")).toMatchObject({ offer_id: "off_one" });
+    expect(await getOfferMatch(pool, "off_one", "acc_seller")).toMatchObject({ offer_id: "off_one" });
     expect((await listSubmittedOffers(pool, { buyerAccountId: "acc_buyer" })).items[0]?.offers_away).toBe(false);
     expect(await patchRows()).toEqual(resumedPatches);
   });
 
   it("hides and restores every Offer read, and stale or duplicate lifecycle events are no-ops", async () => {
-    expect(await getPublicOffer(pool, "off_one")).toMatchObject({ offer_id: "off_one" });
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toMatchObject({ offer_id: "off_one" });
     expect((await listOfferMatchesForSellers(pool, "off_one", ["acc_seller"])).has("acc_seller")).toBe(true);
     await status("identity.account.suspended", 2);
-    expect(await getPublicOffer(pool, "off_one")).toBeNull();
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toBeNull();
     expect((await listOfferMatchesForSellers(pool, "off_one", ["acc_seller"])).size).toBe(0);
     expect(await patchRows()).toEqual(
@@ -208,7 +202,6 @@ describeDb("Offer account visibility on Postgres", () => {
     ).toEqual({ status: "suspended", status_stream_version: 2 });
     expect((await patchRows()).length).toBe(suspendedPatchCount);
     await status("identity.account.reactivated", 3);
-    expect(await getPublicOffer(pool, "off_one")).toMatchObject({ offer_id: "off_one" });
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toMatchObject({ offer_id: "off_one" });
     expect((await listOfferMatchesForSellers(pool, "off_one", ["acc_seller"])).size).toBe(1);
     expect(await patchRows()).toEqual(
@@ -221,7 +214,6 @@ describeDb("Offer account visibility on Postgres", () => {
       ]),
     );
     await status("identity.account.closed", 4);
-    expect(await getPublicOffer(pool, "off_one")).toBeNull();
     expect(await getOfferMatch(pool, "off_one", "acc_seller")).toBeNull();
     expect((await listOfferMatchesForSellers(pool, "off_one", ["acc_seller"])).size).toBe(0);
     await status("identity.account.suspended", 1, "11");

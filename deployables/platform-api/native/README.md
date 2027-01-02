@@ -246,7 +246,7 @@ that is to show what is still missing. No environment sets it.
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
-   `policy-console`, which reads those of the ten contexts with policies,
+   `policy-console`, which reads those of the eleven contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
@@ -646,7 +646,7 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it where a setting asks for it, as in staging. See
+TypeScript bootstrap runs it where a setting asks for it. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of
@@ -655,7 +655,7 @@ bootstrap Job runs it where a setting asks for it, as in staging. See
 ends, with 1 when a step fails.
 
 Where `CHASE_SETS_NATIVE_SEED` is `true`, the TypeScript bootstrap runs it after its own seeds, under the same lock.
-Staging sets it. Then nothing should be missing, and its last line says so; anything else means that the two
+Then nothing should be missing, and its last line says so; anything else means that the two
 disagree, and the deploy step warns. What every run stores again (the provider profile versions, the content types, the
 inclusion policies and the password) does not count as missing. Whatever becomes of it, the bootstrap goes on.
 
@@ -719,8 +719,7 @@ It differs from the script in these points:
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
 
-It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
-staging runs the script, in a mode that this refuses.
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 
 The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
 Kubernetes is slow to answer.
@@ -777,15 +776,15 @@ It is not all that `bootstrap.ts` does:
    that a recent failure stops, without the readiness every request is refused, and without the coverage a refund can
    miss what was reserved for it. So `native-projection-groups.test.ts` refuses a raised revision of any of these and
    says what to do instead. Any other page whose revision a release raises is late until the worker has read its events
-   again. That is so for most pages with the TypeScript bootstrap too. In staging and production it brings forward those
+   again. That is so for most pages with the TypeScript bootstrap too. In production it brings forward those
    of Auth and Identity (where the administrator's settings are given), those that Settlement and Commercial Terms build
    from their own events, and those the Catalog's seed reads.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
-[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews. Without the value the Job runs the
-TypeScript bootstrap again. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to
-the TypeScript.
+[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews and staging. Without the value
+the Job runs the TypeScript bootstrap again, and a release with a migration that runs TypeScript takes it out for that
+time. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to the TypeScript.
 
 ## What a release asks of agents' revocations
 

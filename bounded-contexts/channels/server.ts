@@ -140,4 +140,5 @@ export {
   parsePolicyItem,
   parseLocationItem,
 } from "./features/ebay-connection/domain/setup-material";
+export { createChannelsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
 export { ebaySellerSetupReconciliationPolicy } from "./features/ebay-connection/domain/setup-reconciliation";

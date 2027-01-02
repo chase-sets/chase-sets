@@ -730,6 +730,8 @@ export const nativeApiContexts = {
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -775,7 +777,7 @@ export const nativeApiContexts = {
   // The policies of every context that has some, as operators read and set them.
   "policy-console": [
     ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
-    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering", "channels"],
   ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
@@ -816,8 +818,6 @@ export const nativeApiPreviewContexts = {
   // What tells an open page that something it shows has changed.
   realtime: [],
   ...nativeApiContexts,
-  // The pairing and the work of a seller's browser extension.
-  "channel-connector": ["channels", "auth", "inventory"],
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
@@ -842,8 +842,7 @@ export const nativeApiPreviewExcept = [];
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
-// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
-// who reads how it stands may end a pairing.
+// there before its entry here goes. A sync by hand is one piece, because who reads how it stands may end a pairing.
 export const manualSyncRoutes = [
   "GET ",
   "POST /compose",
@@ -866,7 +865,6 @@ export const socialSignInRoutes = [
 ];
 
 export const nativeApiStagingExcept = [
-  "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
@@ -1181,7 +1179,6 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     ...stagingWakeNotifications,
-    PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
@@ -1513,11 +1510,23 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
-// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
-// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
-// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+// In previews and staging the Job does without TypeScript all that it did with it
+// (deployables/platform-api/native/README.md, "All that a release does in the databases"). The time to end covers the
+// tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
+// Taking `...nativeBootstrap.job` out gives staging's Job back to TypeScript. The settings are for that day alone: the
+// native schema bootstrap goes first then
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first), and the native seed goes after
+// the TypeScript seeds and tells what they missed.
 const nativeStagingBootstrap = {
-  ...nativeSchemaLookBootstrap,
+  ...nativeBootstrap,
+  job: { ...nativeSchemaLookBootstrap.job, ...nativeBootstrap.job },
   envOverrides: {
     CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
     ...nativeSchemaLookBootstrap.envOverrides,
@@ -1671,15 +1680,6 @@ const previewApiEnvOverrides = {
   // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
   // the preview read those events.
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-};
-
-// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
-// release does in the databases"). The time to end covers the tries to let the worker come back.
-const nativeBootstrap = {
-  terminationGracePeriodSeconds: 90,
-  job: {
-    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
-  },
 };
 
 export function buildPlatformHelmPreviewValues(options = {}) {

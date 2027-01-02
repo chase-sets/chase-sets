@@ -4540,7 +4540,7 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
     assert!(!accepts(mode, "perhaps") && !accepts(stop, "nobody"));
     assert!(!accepts(jobs::IMPORTS_FOR, " "));
 
-    // An account at Scrydex is a key and a team, and is asked with in staging alone.
+    // An account at Scrydex is a key and a team, and is asked with in staging and production alone.
     let [key, team] = jobs::SCRYDEX;
     let asks = |environment, key_is, team_is| {
         let given = [
@@ -4552,7 +4552,8 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
     };
     assert!(asks("staging", "fixture", "fixture"));
     assert!(!asks("staging", "fixture", " ") && !asks("staging", "", "fixture"));
-    assert!(!asks("production", "fixture", "fixture") && asks("production", "", ""));
+    assert!(asks("production", "fixture", "fixture") && asks("production", "", ""));
+    assert!(!asks("preview", "fixture", "fixture") && asks("preview", "", ""));
 
     // The other two keep what they share with it.
     let without = without_imports();

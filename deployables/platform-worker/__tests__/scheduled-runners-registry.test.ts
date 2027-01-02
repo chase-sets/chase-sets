@@ -95,6 +95,11 @@ type RunnerCensus = Record<
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
   const recorded = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  // Only the jobs that promote cards kept a setting for their lanes.
+  for (const group of ["jobs", "inventory-jobs"] as const)
+    recorded[group] = recorded[group].filter(
+      ({ name }) => !name.endsWith(".lane-2") || name.startsWith("job:catalog.source-observation-bulk-jobs."),
+    );
   // The lanes that send listing changes left the group of the long jobs for one of their own.
   const sends = ({ name }: { name: string }) => name.startsWith("job:channels.outbound-operations.");
   const expected: RunnerCensus = {
@@ -860,7 +865,7 @@ describe("static worker job registry", () => {
   it("keeps Catalog bulk on landing and source-only services eligible without activating other groups", () => {
     const input = censusInput("landing");
     const result = createPlatformWorkerJobComposition(input, censusRetention);
-    expect(result.jobs).toHaveLength(6);
+    expect(result.jobs).toHaveLength(4);
     expect(result.scheduled).toEqual([]);
     expect(result.dispatch).toEqual([]);
     expect(result["inventory-jobs"]).toEqual([]);
