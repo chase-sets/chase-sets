@@ -359,15 +359,16 @@ export async function broken(bench: Bench) {
     if (isStored) await compare.alone(rest, "native", ask("native"), "front", 200);
     const stored = isStored ? ([0, 0] as const) : ([2, 2] as const);
     const ids = await corrected(bench, `a card after a death at ${name}`, ask, { source, stored });
-    // What was one request at the other side is two here, so that the draft has another trace.
+    // What was one request at the other side is two here: the end of the listing was the first one's, and the draft
+    // with its attempt the second's.
     if (isStored)
       for (const side of sides)
-        await databases
-          .on(side, "marketplace")
-          .query(
-            "UPDATE event_store_events SET trace_id = NULL, span_id = NULL, parent_span_id = NULL WHERE stream_id = $1",
-            [`marketplace.listing-${draftOf(ids[side], source)}`],
-          );
+        await databases.on(side, "marketplace").query(
+          `UPDATE event_store_events SET trace_id = NULL, span_id = NULL, parent_span_id = NULL
+              WHERE event_type <> 'marketplace.listing.withdrawn'
+                AND trace_id = (SELECT min(trace_id) FROM event_store_events WHERE stream_id = $1)`,
+          [`marketplace.listing-${draftOf(ids[side], source)}`],
+        );
     for (const context of ["inventory", "marketplace"] as const) await align(bench, context);
   }
   for (const death of strikes.deaths("marketplace.listing.created")) {
