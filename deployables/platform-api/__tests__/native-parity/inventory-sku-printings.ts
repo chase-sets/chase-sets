@@ -442,4 +442,6 @@ export async function failures(bench: Bench) {
     await becomes(bench, `${name}, sent again`, shown, ["changed", isStored ? "changed" : "confirmed", "confirmed"]);
     await stands(bench, name, { 7791: isMatched, 7792: isMatched, 7793: isMatched });
   }
+  // Setting one aside keeps a fence, which "everything stored" compares.
+  await compare.same("one of them set aside", 200, setAside(bench, 7791, true, 2));
 }
