@@ -188,8 +188,9 @@ function assertDone(label, { refusal, told }) {
   assert(told && typeof told === "object" && !Array.isArray(told), `Expected ${label} to be told in the usual form.`);
 }
 
-async function change(who, label, tool, given) {
-  const answer = await call(who, label, tool, { ...given, confirmed: true, confirmationText: "Staging smoke." });
+/** `title` is the tool's. Whoever confirms a change writes it down, with a full stop. */
+async function change(who, label, [tool, title], given) {
+  const answer = await call(who, label, tool, { ...given, confirmed: true, confirmationText: `${title}.` });
   assertStatus(label, answer, 200);
   assertDone(label, answer);
   return answer.told;
@@ -199,7 +200,7 @@ async function change(who, label, tool, given) {
 async function addToCart(who, accountId, product, line, retryMs) {
   const given = { accountId, ...product, quantity: 1, idempotencyKey: randomUUID() };
   const add = async (label) => {
-    const { cartLineId } = await change(who, label, "checkout.add-cart-line", given);
+    const { cartLineId } = await change(who, label, ["checkout.add-cart-line", "Add Cart Line"], given);
     assert(typeof cartLineId === "string" && cartLineId, `Expected ${label} to name the line.`);
     return cartLineId;
   };
@@ -211,7 +212,7 @@ async function takeOut(who, accountId, line) {
   line.key ??= randomUUID();
   const label = "taking the card out of the cart";
   const given = { accountId, cartLineId: line.id, idempotencyKey: line.key };
-  const told = await change(who, label, "checkout.remove-cart-line", given);
+  const told = await change(who, label, ["checkout.remove-cart-line", "Remove Cart Line"], given);
   assert(told.status === "removed", `Expected ${label} to remove it.`);
 }
 

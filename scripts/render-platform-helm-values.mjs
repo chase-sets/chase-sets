@@ -845,8 +845,7 @@ export const nativeApiPreviewExcept = [];
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
-// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
-// who reads how it stands may end a pairing.
+// there before its entry here goes. A sync by hand is one piece, because who reads how it stands may end a pairing.
 export const manualSyncRoutes = [
   "GET ",
   "POST /compose",
@@ -869,7 +868,6 @@ export const socialSignInRoutes = [
 ];
 
 export const nativeApiStagingExcept = [
-  "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
   "POST /api/marketplace/account/listings/{id}/photos",
   "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
