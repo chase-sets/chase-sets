@@ -55,6 +55,26 @@ const keyOf = (name: string) => `parity-upload-${name.replaceAll(" ", "-")}`.pad
 const one = { rows: [{ sellerSku: "A", newPriceAmount: "5" }] } as const;
 const other = { rows: [{ sellerSku: "A", newPriceAmount: "6" }] } as const;
 
+/** What a price is written as and what is kept of it, or null where that is the same. */
+const written = {
+  taken: {
+    "0.3500": "0.35",
+    "1050.0000": "1050.00",
+    "12.500": "12.50",
+    "4.5000000": "4.50",
+    "9999999999.9900": "9999999999.99",
+  },
+  finer: { "10.505": null, "0.3501": null, "1.234000": null, "0.0049": null },
+  refused: {
+    "0.0000": "0.00",
+    "10000000000.0000": "10000000000.00",
+    "1,050.0000": "1,050.00",
+    "$1.2300": "$1.23",
+    ".5000": ".50",
+    "5.": null,
+  },
+} as const;
+
 const form = "multipart/form-data; boundary=parity-1";
 const parts = (...of: readonly (readonly [said: string, text: string])[]) =>
   Buffer.from(
@@ -320,6 +340,52 @@ export const sent = (woken: Woken) => async (bench: Bench) => {
       await read(`an upload of ${name}`, answers);
       await compare.same(`another beside ${name}`, 400, send(bench, { body: one }));
       await cancel(`an upload of ${name}`, answers);
+    }
+
+    // Zeros behind the cents are not kept, and a third decimal is refused in words of its own.
+    const prices = Object.values(written).flatMap((of) => Object.keys(of));
+    const right = Object.entries(written).flatMap(([how, of]) =>
+      Object.entries(of).map(([price, kept]) => {
+        const words = { taken: "", finer: "has more than two decimals.", refused: "is not a valid positive" }[how]!;
+        return [kept ?? price, words === "" ? null : `New price '${price}' ${words}`] as const;
+      }),
+    );
+    for (const [n, [name, body]] of (
+      [
+        ["rows", { rows: prices.map((newPriceAmount) => ({ sellerSku: "A", newPriceAmount })) }],
+        ["a file", { csvText: ["sellerSku,newPrice", ...prices.map((price) => `A,"${price}"`)].join("\n") }],
+      ] as const
+    ).entries()) {
+      const what = `prices with four decimals in ${name}`;
+      const answers = await compare.same(what, 202, send(bench, { body }), { door: doors[n % 2]! });
+      await read(what, answers);
+      for (const side of sides) {
+        const { rows } = await bench.databases.on(side, "pricing").query<{ kept: string; refusal: string | null }>(
+          `SELECT line->>'newPriceAmount' AS kept, line->'validationErrors'->>0 AS refusal
+               FROM (SELECT rows FROM ${inputs} ORDER BY created_at DESC LIMIT 1) AS input, jsonb_array_elements(input.rows) AS line
+              ORDER BY (line->>'rowNumber')::integer`,
+        );
+        const isRight = ({ kept, refusal }: (typeof rows)[number], i: number) =>
+          kept === right[i]?.[0] &&
+          (right[i][1] === null ? refusal === null : refusal?.startsWith(right[i][1]) === true);
+        const odd = rows.filter((row, i) => !isRight(row, i));
+        compare.note(`${what}, ${side}`, rows.length === right.length && !odd.length ? null : JSON.stringify(odd));
+      }
+      await cancel(what, answers);
+    }
+    // So the same rows with and without them are one request.
+    for (const [n, first] of doors.entries()) {
+      const key = keyOf(`cents ${n}`);
+      const priced = (newPriceAmount: string) => ({ body: { rows: [{ sellerSku: "A", newPriceAmount }] }, key });
+      const answers = await compare.same(`cents, ${first}`, 202, send(bench, priced("0.3500")), { door: first });
+      for (const door of doors) {
+        const { native } = await compare.same(`cents again, ${first}, ${door}`, 202, send(bench, priced("0.35")), {
+          door,
+        });
+        const isOne = native.json<{ jobId: string }>().jobId === idOf(answers)("native");
+        compare.note("cents", isOne ? null : "have two jobs");
+      }
+      await cancel(`cents, ${first}`, answers);
     }
 
     // The first request with a key is the only one, whichever host has it.
