@@ -156,6 +156,36 @@ export function staleCargoLocks({ files, read }) {
   });
 }
 
+// What ships is built from a lock file of its own, so that no other crate's dependency compiles it again.
+const ownLockFiles = [
+  "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/Cargo.lock",
+  "deployables/corten-pilot/Cargo.lock",
+  "deployables/platform-api/native/Cargo.lock",
+  "deployables/platform-worker/native/Cargo.lock",
+];
+
+// Once the root has a Cargo.toml, the crates under bounded-contexts/ and infrastructure/ are its members and use the
+// Cargo.lock beside it. Names the lock files and the crates that are on their own instead.
+export function unsharedCargoCrates({ files, read }) {
+  if (!files.includes("Cargo.toml")) return [];
+  const members = new Set(parseCargoToml(read("Cargo.toml")).root.workspace?.members ?? []);
+  const repair =
+    "then run `cargo metadata --format-version 1` in the root, discard what that prints and commit Cargo.lock";
+  const found = [];
+  for (const file of files) {
+    const name = path.posix.basename(file);
+    const crate = path.posix.dirname(file);
+    if (name === "Cargo.lock" && file !== "Cargo.lock" && !ownLockFiles.includes(file)) {
+      found.push(`${file}: crates share the Cargo.lock in the root; delete this one, ${repair}`);
+    }
+    if (name !== "Cargo.toml" || !/^(?:bounded-contexts|infrastructure)\//.test(file)) continue;
+    if (!members.has(crate) && !ownLockFiles.includes(crate + "/Cargo.lock")) {
+      found.push(`${file}: add "${crate}" to \`members\` in the root Cargo.toml, ${repair}`);
+    }
+  }
+  return found;
+}
+
 export function trackedCargoFiles(root) {
   const files = execFileSync(
     "git",

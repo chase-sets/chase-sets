@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { staleCargoLocks } from "./cargo-locks.mjs";
+import { staleCargoLocks, unsharedCargoCrates } from "./cargo-locks.mjs";
 
 const manifest = (name, rest = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\n${rest}`;
 const locked = (name, dependencies = []) =>
@@ -116,5 +116,29 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
       expect.stringMatching(/^odd\/Cargo\.lock cannot be judged: odd\/Cargo\.toml:\d+: /),
       "alone/Cargo.lock cannot be judged: alone/Cargo.toml is not there",
     ]);
+  });
+
+  it("names a crate and a lock file outside the workspace the root declares", () => {
+    const reader = "bounded-contexts/shop/reader";
+    const picture = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
+    const files = [
+      reader + "/Cargo.toml",
+      reader + "/Cargo.lock",
+      picture + "/Cargo.toml",
+      picture + "/Cargo.lock",
+      "deployables/platform-api/native/Cargo.toml",
+      "deployables/platform-api/native/Cargo.lock",
+    ];
+    const found = (members, rootFiles = ["Cargo.toml", "Cargo.lock"]) =>
+      unsharedCargoCrates({
+        files: [...rootFiles, ...files],
+        read: () => `[workspace]\nmembers = ${JSON.stringify(members)}\n`,
+      });
+    expect(found([], [])).toEqual([]);
+    expect(found([])).toEqual([
+      expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.toml: add "bounded-contexts\/shop\/reader" to /),
+      expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.lock: .*delete this one/),
+    ]);
+    expect(found([reader])).toEqual([expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.lock: /)]);
   });
 });

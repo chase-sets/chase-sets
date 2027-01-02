@@ -101,6 +101,7 @@ jobs:
         id: discovery-parity
         env:
           CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
+          CHANGED_FILES_BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
           set -euo pipefail
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
