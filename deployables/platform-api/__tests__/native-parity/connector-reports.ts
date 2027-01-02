@@ -343,6 +343,8 @@ type Met = Readonly<{
   row?: Row | null;
   /** What an upload for it was, and how long ago that wrote anything. */
   wrote?: readonly [seen: "nothing" | "staged" | "moving" | "live", ago: number];
+  /** Its change was told of as another wish before, so its link takes nothing more from it. */
+  refused?: true;
 }> &
   Omit<Listing, "outcome">;
 /** TCGplayer shows these as somebody wants them, each for its own price, but for what is told of the export. */
@@ -431,6 +433,7 @@ export async function inPlace(bench: Bench) {
     ["uploaded before and never seen", "found", { wrote: ["nothing", 4 * hour] }],
     ["wanted otherwise since, by no change yet", "found", { next: "is known" }],
     ["with another change that waits", "gone", { next: "waits" }],
+    ["whose link refuses it", "waits", { refused: true }],
     [
       "that went out with less",
       "found",
@@ -442,7 +445,7 @@ export async function inPlace(bench: Bench) {
   for (const [here, there] of [doors, ["back", "front"]] as const) {
     const { connection, access } = await paired(bench, here);
     const { numbers, body } = await takes(bench, connection, {
-      listings: cases.map(([, , { row: _row, wrote: _wrote, change, linked, ...more }]) => ({
+      listings: cases.map(([, , { row: _row, wrote: _wrote, refused: _refused, change, linked, ...more }]) => ({
         outcome: already,
         ...more,
         change: (n) => ({ ...ofKind(n), ...ofIt(change, n) }),
@@ -451,7 +454,15 @@ export async function inPlace(bench: Bench) {
     });
     const rows = cases.flatMap(([, , { row = {} }], at) => (row ? [{ ...asWanted(numbers[at]!), ...row }] : []));
     await exports(bench, connection, 1, rows);
-    for (const [at, [, , { wrote }]] of cases.entries()) {
+    for (const [at, [, , { wrote, refused }]] of cases.entries()) {
+      if (refused)
+        await everywhere(
+          bench,
+          `INSERT INTO channels_channel_publication_operations
+              (operation_id,channel_listing_id,desired_state_sequence,listing_revision,desired_state_hash,bound_at)
+            VALUES ($1,$2,1,1,$3,now())`,
+          [id("cop", numbers[at]!), onChannel(numbers[at]!), print("another wish")],
+        );
       if (!wrote) continue;
       const [seen, since] = wrote;
       const n = numbers[at]!;
