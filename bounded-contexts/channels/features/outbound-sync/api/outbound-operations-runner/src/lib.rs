@@ -48,17 +48,9 @@ pub mod write_back;
 #[cfg(test)]
 mod write_back_tests;
 
-/// The workflow whose lanes this is. Each lane's runner is
-/// `job:channels.outbound-operations.lane-<n>`, and its lease `job:<runner>`.
+/// The workflow whose lane this is. Its runner is `LANE`, and its lease `job:<runner>`.
 pub const WORKFLOW: &str = "channels.outbound-operations";
-/// The lanes a worker may list, in order: `CHANNELS_OUTBOUND_OPERATION_LANE_COUNT`
-/// lanes from the first. One by default.
-pub const LANES: [&str; 4] = [
-    "job:channels.outbound-operations.lane-1",
-    "job:channels.outbound-operations.lane-2",
-    "job:channels.outbound-operations.lane-3",
-    "job:channels.outbound-operations.lane-4",
-];
+pub const LANE: &str = "job:channels.outbound-operations.lane-1";
 /// How many operations one claim takes at most, configuration blocks
 /// included, and how many expired inline attempts one recovery ends.
 pub const CLAIM_LIMIT: usize = 64;

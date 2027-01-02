@@ -246,7 +246,7 @@ that is to show what is still missing. No environment sets it.
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
-   `policy-console`, which reads those of the ten contexts with policies,
+   `policy-console`, which reads those of the eleven contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
@@ -719,8 +719,7 @@ It differs from the script in these points:
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
 
-It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
-staging runs the script, in a mode that this refuses.
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 
 The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
 Kubernetes is slow to answer.

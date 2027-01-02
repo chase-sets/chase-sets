@@ -17,18 +17,12 @@ describe("production repricing dry-run lane composition", () => {
       config: {
         workerId: "worker-7910",
         leaseTtlMs: 1_000,
-        pricingRepricingDryRunJobLaneCount: 2,
-        pricingRecommendationJobLaneCount: 1,
         pricingRecommendationJobWorkflowMaxActiveClaims: 1,
         pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-        pricingRepricingEvaluationJobLaneCount: 1,
       },
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
-    expect(runners.map((runner) => runner.name)).toEqual([
-      "job:pricing.repricing-dry-run-jobs.lane-1",
-      "job:pricing.repricing-dry-run-jobs.lane-2",
-    ]);
+    expect(runners.map((runner) => runner.name)).toEqual(["job:pricing.repricing-dry-run-jobs.lane-1"]);
     const controller = new AbortController();
     const throwIfLeaseLost = vi.fn();
     expect(await runners[0]!.runOnce({ signal: controller.signal, throwIfLeaseLost })).toEqual({

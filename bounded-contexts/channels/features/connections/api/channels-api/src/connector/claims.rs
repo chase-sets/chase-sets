@@ -8,6 +8,7 @@ use super::{
     policy::bearer,
     said::{self, plain},
     skus::Scope,
+    unavailable,
     work::{self, Beside, By, Claim},
 };
 use crate::{
@@ -279,7 +280,7 @@ impl Connector {
                 Err(unread) if unread.status == StatusCode::PAYLOAD_TOO_LARGE => {
                     Err(Refusal::InvalidRequest)
                 }
-                Err(_) => Err(Refusal::Unavailable),
+                Err(_) => Err(unavailable("a claim could not be read")),
             },
         };
         let (answer, reason) = match done {
@@ -301,7 +302,7 @@ impl Connector {
         let (keys, at) = ([KEY], now());
         let of = [Bind::Texts(&keys), Bind::Text(&at)];
         let found = rows::all(&self.db, POLICIES, &of).await?;
-        served(&found)?.ok_or(Refusal::Unavailable)
+        served(&found)?.ok_or_else(|| unavailable("the policy of the extension is not valid"))
     }
 
     async fn claimed(

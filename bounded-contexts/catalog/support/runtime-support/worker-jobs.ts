@@ -286,7 +286,7 @@ export function createCatalogProductMeasureSweepRunners({
     createScheduledJobRunner(type, 60_000, controlPlane, async () => {
       let held: string | null = null;
       const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
-        maxDurationMs: 5_000,
+        maxDurationMs: 10_000,
         sourcesAreCurrent: async () => {
           held = await readSourceHoldReason(runtime, [
             "catalog-item-projection",
@@ -315,10 +315,8 @@ type CreateCatalogBulkJobRunnersConfig = Readonly<{
   leaseTtlMs: number;
   sourceObservationBulkJobWorkflowMaxActiveClaims: number;
   sourceObservationBulkJobMaxActiveClaimsPerJob: number;
-  sourceObservationIntegrationJobLaneCount: number;
   sourceObservationIntegrationJobWorkflowMaxActiveClaims: number;
   sourceObservationIntegrationJobMaxActiveClaimsPerJob: number;
-  catalogAuthoringBulkJobLaneCount: number;
   catalogAuthoringBulkJobWorkflowMaxActiveClaims: number;
   catalogAuthoringBulkJobMaxActiveClaimsPerJob: number;
 }>;
@@ -386,7 +384,7 @@ export function createCatalogBulkJobRunners({
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.source-observation-integration-jobs",
-        laneCount: input.sourceObservationIntegrationJobLaneCount,
+        laneCount: 1,
         runLane: async (lane) => ({
           processed: await processNextIntegrationJob({
             claimOwnerId: `${input.workerId}:${lane.laneName}`,
@@ -407,7 +405,7 @@ export function createCatalogBulkJobRunners({
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.authoring-bulk-jobs",
-        laneCount: input.catalogAuthoringBulkJobLaneCount,
+        laneCount: 1,
         runLane: async (lane) => ({
           processed: (await processNextAuthoringBulkJob({
             claimOwnerId: `${input.workerId}:${lane.laneName}`,

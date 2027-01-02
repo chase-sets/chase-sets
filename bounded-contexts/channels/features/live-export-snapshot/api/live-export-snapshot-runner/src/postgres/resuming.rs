@@ -2,7 +2,10 @@
 //! nobody could confirm goes on once a later export was read. A change the
 //! export already shows is recorded as applied, and any other is sent again.
 use super::{CHANNELS, Pass, execute, get, instant, rows};
-use crate::links;
+use crate::{
+    links,
+    shown::{Live, shows},
+};
 use chase_sets_channels_desired_state_runner::{
     link::Report,
     postgres::{enqueue_repair, record_outcome, wanted},
@@ -13,7 +16,7 @@ use chase_sets_projection_runner::postgres::{
     steps::{Fault, Steps},
 };
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 use tokio_postgres::{Row, types::ToSql};
 
@@ -270,7 +273,7 @@ async fn record_shown(
     // TCGplayer keeps the row of a listing that sold out at zero, so a missing one
     // proves nothing, not even a withdrawal.
     let shows = match found.first() {
-        Some(row) => shows(&get(sent, 1)?, &Live::read(row)?).ok_or(Error::Handler)?,
+        Some(row) => shows(&get(sent, 1)?, &live(row)?).ok_or(Error::Handler)?,
         None => false,
     };
     if !shows {
@@ -300,41 +303,13 @@ async fn record_shown(
 }
 
 /// One listing as the newest export has it.
-pub(crate) struct Live {
-    pub quantity: i32,
-    pub delta: i32,
-    pub minor: Option<i64>,
-    pub currency: String,
-}
-
-impl Live {
-    fn read(row: &Row) -> Result<Self, Error> {
-        Ok(Self {
-            quantity: get(row, 0)?,
-            delta: get(row, 1)?,
-            minor: get(row, 2)?,
-            currency: get(row, 3)?,
-        })
-    }
-}
-
-/// `showsChange`: whether Live is exactly what the change asked for, with nothing
-/// still waiting on it. None is a change that names no quantity and price.
-pub(crate) fn shows(change: &Value, live: &Live) -> Option<bool> {
-    if live.delta != 0 {
-        return Some(false);
-    }
-    if change["kind"] == "delist" {
-        return Some(live.quantity == 0);
-    }
-    let draft = change.get("draft")?;
-    let price = draft.get("price")?;
-    let [quantity, minor] = [draft.get("quantity")?, price.get("amountMinor")?].map(Value::as_f64);
-    Some(
-        quantity? == f64::from(live.quantity)
-            && price.get("currency")? == live.currency.as_str()
-            && live.minor.is_some_and(|live| Some(live as f64) == minor),
-    )
+fn live(row: &Row) -> Result<Live, Error> {
+    Ok(Live {
+        quantity: get(row, 0)?,
+        delta: get(row, 1)?,
+        minor: get(row, 2)?,
+        currency: get(row, 3)?,
+    })
 }
 
 /// `readSourceEventContext`: the context of the event an operation was sent for.

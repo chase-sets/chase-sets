@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CatalogProviderIntegrationProfile } from "../profile-types";
+import { specialPrintRules } from "./special-prints";
 
 export const tcgdexPokemonTcgProviderProfile = {
   providerKey: "tcgdex",
@@ -149,6 +150,13 @@ export const tcgdexPokemonTcgProviderProfile = {
         parallelSet: false,
       },
       {
+        variantKey: "1999-2000-print",
+        sourceKeys: ["1999-2000"],
+        displayName: "1999-2000 Print",
+        sortOrder: 17,
+        parallelSet: false,
+      },
+      {
         variantKey: "1st-edition",
         sourceKeys: ["firstedition", "1stedition", "1st-edition", "first-edition"],
         displayName: "1st Edition",
@@ -243,6 +251,7 @@ export const tcgdexPokemonTcgProviderProfile = {
         sortOrder: 64,
         parallelSet: true,
       },
+      ...specialPrintRules,
     ],
     unknownVariantLabelPrefix: "Unclassified Variant",
     duplicateReferenceRule: "drop-repeated-across-variants",
