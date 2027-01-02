@@ -87,7 +87,8 @@ describe("a scheduled provider scope refresh with a profile it cannot read", () 
         [1, 1],
         [1, 0],
       ]);
-      expect([...first.providers, ...second.providers].map(({ providerKey, status }) => [providerKey, status])).toEqual([
+      const providers = [...first.providers, ...second.providers];
+      expect(providers.map(({ providerKey, status }) => [providerKey, status])).toEqual([
         ["ygojson", "failed"],
         ["ygoprodeck", "succeeded"],
       ]);
