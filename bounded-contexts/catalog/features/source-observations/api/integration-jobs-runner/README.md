@@ -21,8 +21,8 @@ keeps the lane to itself, logs why, and its host starts with all its other group
 - where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
   `nativePictures` decides, as for the bulk review lane
 - where the worker has an account at Scrydex (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) and runs elsewhere
-  than in staging (`catalog-imports`), because the checks of that account are kept from staging alone; see
-  [Scrydex](#scrydex)
+  than in staging or production (`catalog-imports`), because the checks of that account are kept from
+  those two alone; see [Scrydex](#scrydex)
 
 ## One pass
 
@@ -445,7 +445,6 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Keep the checks of Scrydex's account from production too, or the worker keeps the lane there.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.
