@@ -158,7 +158,7 @@ fn the_rules_are_the_incumbent_text() {
             0xf957_32f6_3611_b46d,
         ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
-        (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),
+        (MTGJSON, PLAN, PLAN_END, 0x29b9_8517_9e6c_8819),
         (LORCANAJSON, PLAN, PLAN_END, 0xfb76_e32b_43d4_dc1a),
         (
             LORCANAJSON,
@@ -203,6 +203,12 @@ fn the_rules_are_the_incumbent_text() {
             "export function wholeChampionshipRefusal(",
             "\n}\n",
             0x5650_19c3_0db8_fb53,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function mtgjsonCardsRefusal(",
+            "\n}\n",
+            0x9a2e_0609_0fb4_88e9,
         ),
         (YGOPRODECK, PLAN, PLAN_END, 0xc537_50bb_25bb_415f),
         (

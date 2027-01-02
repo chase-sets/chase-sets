@@ -133,7 +133,12 @@ fn mtgjson(unit: &str, set: Option<&str>) -> Result<Import, String> {
         &["mtgjson:mtg:single-card:reference-data", SET],
         unit,
     )?;
-    set.ok_or("MTGJSON import planning requires setCode.")?;
+    let set = set.ok_or("MTGJSON import planning requires setCode.")?;
+    if unit != SET
+        && let Some(words) = championship::mtgjson_cards_refused(set)
+    {
+        return Err(words);
+    }
     Ok(if unit == SET {
         import(
             Some(1),

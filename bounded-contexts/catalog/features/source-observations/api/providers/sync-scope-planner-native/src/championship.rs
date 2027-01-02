@@ -95,6 +95,18 @@ pub fn whole_refused(code: &str) -> Option<String> {
     ))
 }
 
+/// Why MTGJSON's cards are not imported by the code of one of the nine sets, which it has too, or of
+/// one of their decks. `mtgjsonCardsRefusal`.
+pub fn mtgjson_cards_refused(code: &str) -> Option<String> {
+    let code = deck(code).map_or_else(|| code.to_lowercase(), |deck| deck.scryfall_set.clone());
+    let Year { set, name, decks } = YEARS.iter().find(|year| year.set == code)?;
+    let codes: Vec<_> = decks.iter().map(|deck| deck.code.as_str()).collect();
+    Some(format!(
+        "MTGJSON keeps {name} ({set}) in one set, but here each deck is a set of its own. Import its decks from Scryfall: {}.",
+        codes.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +176,28 @@ mod tests {
         for code in ["tsp", "TSP", "40k", "wc99-mlp"] {
             assert_eq!(code_refused(code), None, "{code}");
         }
+    }
+
+    #[test]
+    fn mtgjsons_cards_of_a_year_are_refused_and_its_set_is_not() {
+        let words = "MTGJSON keeps World Championship Decks 1999 (wc99) in one set, but here each deck is a set of its own. Import its decks from Scryfall: wc99-js, wc99-kb, wc99-mlp, wc99-ml.";
+        let planned = |form: &str, set_name| {
+            let asked = Asked {
+                set_id: None,
+                set_name: Some(set_name),
+            };
+            let unit = format!("mtgjson:mtg:{form}:reference-data");
+            plan("mtgjson", &unit, asked)
+        };
+        for code in ["WC99", "wc99", "WC99-MLP"] {
+            assert_eq!(planned("single-card", code), Planned::Refused(words.into()));
+        }
+        for year in YEARS.iter() {
+            let code = year.set.to_uppercase();
+            assert!(matches!(planned("single-card", &code), Planned::Refused(_)));
+            assert!(matches!(planned("set", &code), Planned::Import(_)));
+        }
+        assert!(matches!(planned("single-card", "TSP"), Planned::Import(_)));
     }
 
     /// One card of each deck as Scryfall numbers it, with the player its bio names.

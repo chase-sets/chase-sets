@@ -69,3 +69,12 @@ export function wholeChampionshipRefusal(setCode: string): string | undefined {
   const codes = championshipDecksOf(year.set).map((deck) => deck.code);
   return `${year.name} (${year.set}) is imported one deck at a time, because each deck is a set of its own. Choose one of ${codes.join(", ")}.`;
 }
+
+/** Why MTGJSON's cards are not imported by the code of one of the nine sets, which it has too, or of one of their decks. */
+export function mtgjsonCardsRefusal(setCode: string): string | undefined {
+  const set = championshipDeck(setCode)?.scryfallSet ?? setCode.toLowerCase();
+  const year = years.find((candidate) => candidate.set === set);
+  if (!year) return undefined;
+  const codes = championshipDecksOf(set).map((deck) => deck.code);
+  return `MTGJSON keeps ${year.name} (${set}) in one set, but here each deck is a set of its own. Import its decks from Scryfall: ${codes.join(", ")}.`;
+}

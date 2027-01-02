@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  createMtgjsonProviderAdapter,
+  MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY as mtgjsonSets,
+  MTGJSON_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY as mtgjsonCards,
+} from "../mtgjson/adapter";
 import { createScryfallProviderAdapter, SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY as unitKey } from "./adapter";
 import deckCards from "./championship-deck-cards.json" with { type: "json" };
 import { championshipDeckOfCard, championshipDecksOf } from "./championship-decks";
@@ -126,5 +131,47 @@ describe("the decks of the Magic World Championships", () => {
       ...{ unitKey, optionKind: "cards", parentValues: { setCode: "wc99-mlp" } },
     });
     expect(offered.items.map(({ value, label }) => [value, label])).toEqual([["b", "Card b - WC99-MLP - mlp121"]]);
+  });
+});
+
+describe("MTGJSON's sets of the decks", () => {
+  const refusal =
+    "MTGJSON keeps World Championship Decks 1997 (wc97) in one set, but here each deck is a set of its own. " +
+    "Import its decks from Scryfall: wc97-js, wc97-jk, wc97-pm, wc97-sg.";
+  const year = { code: "WC97", name: "World Championship Decks 1997", cards: [{ uuid: "u1", number: "jk352" }] };
+  const over = () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data: year }));
+    const adapter = createMtgjsonProviderAdapter({ fetch });
+    const imported = async (unit: typeof mtgjsonCards, values: Readonly<Record<string, string>>) => {
+      const payloads = [];
+      const plan = await adapter.planImport({ unitKey: unit, scopeKey: "set", values });
+      for await (const payload of adapter.fetchPayloads(plan)) payloads.push(payload);
+      return payloads;
+    };
+    return { adapter, fetch, imported };
+  };
+
+  it.each([{ setName: "WC97" }, { setCode: " wc97 " }, { setCode: "WC97-JK" }, { setCode: "WC97", uuid: "u1" }])(
+    "gives no cards for %o, and is not asked",
+    async (values) => {
+      const { fetch, imported } = over();
+      await expect(imported(mtgjsonCards, values)).rejects.toThrow(refusal);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("gives no cards of any of the nine, and still gives each as a set", async () => {
+    const { adapter, imported } = over();
+    for (const setCode of yearsSets.map((set) => set.toUpperCase())) {
+      const plan = (unit: typeof mtgjsonCards) =>
+        adapter.planImport({ unitKey: unit, scopeKey: "set", values: { setCode } });
+      await expect(plan(mtgjsonCards)).rejects.toThrow("Import its decks from Scryfall");
+      await expect(plan(mtgjsonSets)).resolves.toMatchObject({ planKey: `mtgjson:set:${setCode}` });
+    }
+    await expect(imported(mtgjsonSets, { setCode: "WC97" })).resolves.toMatchObject([{ externalKey: "set:WC97" }]);
+  });
+
+  it("gives no cards where the file of another set turns out to be a year's", async () => {
+    await expect(over().imported(mtgjsonCards, { setCode: "TSP" })).rejects.toThrow(refusal);
   });
 });

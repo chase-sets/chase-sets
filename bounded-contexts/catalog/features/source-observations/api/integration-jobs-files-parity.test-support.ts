@@ -111,6 +111,10 @@ export async function setsInOneFile(bench: Bench) {
   // No request can name one card.
   const one = { provider: "mtgjson", ingestionUnitKey: CARDS, productId: "1" };
   await both("jc-one-card", await imported({}, { payload: { scope: one } }));
+  // A year of World Championship decks, by its code and in the file of another set.
+  await both("jc-decks", await imported({ setId: null, setName: "WC97" }));
+  provider.says(file([card("1")], { code: "WC97" }));
+  await both("jc-decks-sent", await imported());
   await gone();
   // JavaScript has words of its own for what it cannot read.
   const unreadable: Readonly<Record<string, World>> = {

@@ -412,13 +412,13 @@ fn the_rules_are_the_incumbent_text() {
             MTGJSON,
             "    async planImport(scope) {",
             "\n    async getCredentialReadiness(",
-            0x7785_4f49_2483_698e,
+            0xe961_78d0_d51e_a0b4,
         ),
         (
             MTGJSON,
             "async function fetchMtgjsonSet(",
             "\nfunction findMtgjsonCard(",
-            0x85a3_dc13_7806_83a6,
+            0x3688_4ea4_f4e2_589f,
         ),
         (
             MTGJSON_SET,

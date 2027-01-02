@@ -376,7 +376,8 @@ operator does this once, in admin and before the first deck is imported:
    decks' records.
 3. Add `section-of` to each deck's record, beside its `part-of`. Decks with
    `ptc-` in front of their code go under 1996, those with `wc97-` under 1997,
-   and so on to `wc04-` under 2004.
+   and so on to `wc04-` under 2004. The parent picker in admin lists only the
+   first 500 sets, so check before the first one that the year can be selected.
 4. Import the decks.
 
 A Scryfall mapping of a whole year that was accepted before this rule no longer
@@ -396,8 +397,12 @@ cards without the `a` that the lists give them (`ar128`, `ar293`, `jt128`,
 end with how far the player came. Scryfall calls that year "Pro Tour Collector
 Set"; the year in "Pro Tour Collector Set 1996" is ours.
 
-MTGJSON also lists the nine sets, and an import of one from MTGJSON still takes
-the whole year into one set. Do not map them for the MTGJSON card unit.
+MTGJSON also lists the nine sets, each as one set. Its card unit refuses them,
+and the deck codes, in the same way: the refusal lists the decks to import from
+Scryfall. Its set unit still imports a year as a set. Discovery can accept
+MTGJSON's mapping of a year to the year's record by itself, because both have the
+same name. Every card sync of that record then fails, so revoke its mapping for
+the MTGJSON card unit.
 
 ## Scrydex One Piece Production Shape
 
