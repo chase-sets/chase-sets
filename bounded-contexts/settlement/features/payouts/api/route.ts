@@ -6,6 +6,7 @@ import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { loggablePayoutFailure } from "./payout-primitives";
+import { PayoutDestinationUnavailableError } from "./payout-request-lifecycle";
 import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { sellerPayout } from "../domain/seller-failure";
@@ -476,6 +477,9 @@ export function createPayoutRoutes(services: PayoutServices) {
         201,
       );
     } catch (error) {
+      if (error instanceof PayoutDestinationUnavailableError) {
+        return c.json({ error: { code: error.code, message: error.message } }, 503);
+      }
       // Only words written for the caller are a refusal. A client that took anything else for one would ask again
       // under a new key.
       if (!(error instanceof SettlementDomainError)) {

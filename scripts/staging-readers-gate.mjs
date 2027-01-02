@@ -13,7 +13,7 @@ export const STAGING_READERS_GATE_VERSION = "staging-readers-gate/v1";
 /** The only address the script ever asks. It sends the admin's password there, so nothing can set another. */
 export const STAGING_ADMIN_ORIGIN = "https://admin.staging.chasesets.com";
 export const DEFAULT_BUDGET_MS = 300_000;
-/** A report waits this long at most, so that its step ends well inside the three minutes the runner gives it. */
+/** A report waits this long at most, so that it holds a release up for less than two minutes. */
 export const REPORT_BUDGET_MS = 100_000;
 export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_NAMES = "all";

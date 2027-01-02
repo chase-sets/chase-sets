@@ -7,6 +7,7 @@ use crate::{
     offers::Observed,
     sha256,
 };
+use std::slice::from_ref;
 
 fn stock(item: &str, product: Option<&str>, change: impl FnOnce(&mut Stock)) -> Stock {
     let mut stock = Stock {
@@ -197,6 +198,51 @@ fn an_item_id_as_its_sku_names_a_copy_and_anything_unknown_is_asked_about() {
     assert!(!confirmed.scan.unidentified);
     let next = check(&[], &stock, &census, Some(&confirmed.scan)).scan();
     assert!(!next.scan.unidentified);
+}
+
+#[test]
+fn the_seller_answers_for_one_unknown_listing_outside_alone() {
+    let unknown = |id| selling(id, |it| it.product = None);
+    let census = Census::Complete(vec![unknown("first"), unknown("second")]);
+    let stock = [stock("item-x", None, |_| {})];
+    let asked = check(&[], &stock, &census, None).scan();
+    let keys = |found: &Matched| -> Vec<Option<String>> {
+        rows(found)
+            .iter()
+            .map(|row| row.dismiss_key.clone())
+            .collect()
+    };
+    let kinds = |found: &Matched| rows(found).iter().map(|row| row.found).collect::<Vec<_>>();
+    let asked_by = keys(&asked);
+    let [Some(first), Some(second)] = &asked_by[..] else {
+        panic!("{:?}", rows(&asked));
+    };
+    assert_ne!(first, second);
+    let answer = |prior: &Matched, choices: &[&String], confirm_unknown| {
+        let action = Action::Review {
+            proof: prior.scan.proof.clone(),
+            choices: choices.iter().map(|key| (*key).clone()).collect(),
+            confirm_unknown,
+        };
+        check(&[], &stock, &census, Some(&prior.scan)).does(&action)
+    };
+    let one = answer(&asked, &[first], false).unwrap();
+    assert_eq!(kinds(&one), ["unmatched", "unknown"]);
+    assert_eq!(keys(&one), [None, Some(second.clone())]);
+    assert!(one.scan.unidentified && one.screen.can_review && one.screen.held);
+    assert_eq!(one.screen.unknown, 1);
+    let next = check(&[], &stock, &census, Some(&one.scan)).scan();
+    assert_eq!(next.screen.unknown, 1);
+    assert!(!answer(&one, &[second], false).unwrap().scan.unidentified);
+    assert!(!answer(&asked, &[first], true).unwrap().scan.unidentified);
+    // The same answer sent twice changes nothing, and one that fits no listing is refused.
+    assert_eq!(answer(&one, &[first], false).unwrap().scan, one.scan);
+    let none = answer(&one, &[&sha256("another listing")], false);
+    assert_eq!(none, Err(Refusal::GenerationConflict));
+    // Without the right to change anything at eBay there is no answer to give.
+    let mut reading = check(&[], &stock, &census, None);
+    reading.scope.writable = false;
+    assert_eq!(keys(&reading.scan()), [None, None]);
 }
 
 #[test]
@@ -536,5 +582,25 @@ fn what_is_outside_counts_in_the_incumbents_text() {
     let left = check(&[], &[], &census, Some(&first)).does(&answer);
     let listed = listed.replace(r#""epid-ok""#, "null");
     let dismissal = sha256(&format!(r#"["legacy",{listed}]"#));
-    assert_eq!(left.unwrap().scan.dismissed, [dismissal]);
+    assert_eq!(left.unwrap().scan.dismissed, from_ref(&dismissal));
+    // Beside an offer whose title only the search has, each is answered for by its own key.
+    let titled = listing("123", |it| it.title = Some("Card A".into()));
+    let unnamed = selling("ok", |it| it.product = None);
+    let census = Census::Complete(vec![titled, unnamed]);
+    let offers = [offer(|it| {
+        it.title = None;
+        it.product = None;
+    })];
+    let asked = check(&offers, &[], &census, None).scan();
+    let nameless = serde_json::to_string(&offers[0].offer).unwrap();
+    let snapshot = sha256(&format!(
+        r#"[{scope},[{nameless}],[],[{listed}],[],{{"shownTitles":[["900","Card A"]]}}]"#
+    ));
+    let key = sha256(&format!(
+        r#"["{snapshot}","dismiss-unknown","{dismissal}"]"#
+    ));
+    assert_eq!(rows(&asked)[0].dismiss_key, Some(key));
+    let dismissal = sha256(&format!(r#"[{nameless},[],"Card A"]"#));
+    let key = format!(r#"["{snapshot}","900","dismiss-unknown","{dismissal}"]"#);
+    assert_eq!(asked.screen.rows[0].dismiss_key, Some(sha256(&key)));
 }

@@ -216,11 +216,14 @@ impl Readiness {
         Ok(self.age(now)?.is_some_and(|age| age > 30 * DAY))
     }
 
+    /// `payoutSetupIsComplete`
+    pub fn is_complete(&self) -> bool {
+        self.is_ready() && self.has_provider_account() && !self.has_missing_requirements()
+    }
+
     /// `payoutReadinessStalenessIsOnlySetupBlocker`
     pub fn is_only_stale(&self, now: i64) -> Result<bool, DbError> {
-        let is_whole =
-            self.is_ready() && self.has_provider_account() && !self.has_missing_requirements();
-        Ok(is_whole && self.is_stale(now)?)
+        Ok(self.is_complete() && self.is_stale(now)?)
     }
 
     /// `payoutDestinationCoolingWindowEndsAt`: where payouts go was changed within a day.

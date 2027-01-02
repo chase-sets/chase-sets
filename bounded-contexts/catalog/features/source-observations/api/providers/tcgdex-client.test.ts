@@ -810,7 +810,7 @@ describe("TCGdex client", () => {
 
       expect(observations.map((observation) => observation.externalKey)).toEqual(["base2-45", "base2-45:1st-edition"]);
       expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual([
-        "Standard Set",
+        "Unlimited",
         "1st Edition",
       ]);
       expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
@@ -823,7 +823,7 @@ describe("TCGdex client", () => {
     it.each([
       [{ reverse: true }, ["Standard Set"]],
       [{ holo: true, reverse: true }, ["Standard Set Foil"]],
-      [{ firstEdition: true, reverse: true }, ["Standard Set", "1st Edition"]],
+      [{ firstEdition: true, reverse: true }, ["Unlimited", "1st Edition"]],
     ])("keeps the card when its marks are %o", async (variants, labels) => {
       const observations = await importCard({ setId: "neo4", variants });
 
