@@ -190,7 +190,12 @@ export async function listingMatches(bench: Bench) {
   await tells("a day of all sellers", look, '"deferred":"app-daily"', '"managementAvailable":false');
 
   // Several limits at once: the first is named, with the time at which the last of them leaves room. 2,000 calls of
-  // others and 264 of the seller are 297 too many for one more check.
+  // others and 264 of the seller are 297 too many for one more check. The checks of other sellers above count too, so they
+  // are moved out of the day.
+  await change(
+    bench,
+    "UPDATE channels_ebay_listing_census_reservations SET reserved_at = reserved_at - interval '2 days'",
+  );
   for (const [name, others, own, last] of [
     ["the seller's", 80_000, 7200, "own"],
     ["that of all sellers", 7200, 80_000, "others"],
