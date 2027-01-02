@@ -84,6 +84,15 @@ function hasGeneratedProvenance(file, changedPaths) {
   return changedPaths.has(normalizePath(match[1]));
 }
 
+// The part of a patch this policy reads. A file carrying only this classifies as with its whole patch.
+export function patchProvenance(patch) {
+  if (typeof patch !== "string") return null;
+  return [SNAPSHOT_PROVENANCE_HEADER, GENERATED_PROVENANCE_HEADER]
+    .map((header) => patch.match(header)?.[0])
+    .filter(Boolean)
+    .join("\n");
+}
+
 function classifyExclusion(file, changedPaths) {
   if (LOCKFILE_PATHS.has(file.filename)) {
     return hasManifestCompanion(changedPaths) ? "lockfile-mechanical-churn" : null;

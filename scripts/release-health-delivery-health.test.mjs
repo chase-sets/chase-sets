@@ -430,7 +430,7 @@ describe("scheduled collection", () => {
     }
   });
 
-  it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
+  it.each([null, "wrong-attempt", "no-quota", "transient"])(
     "uses only exact attempt timing and leaves out an old run whose metadata changed today (%s)",
     async (defect) => {
       const fixture = emptyRepositoryTransport();
@@ -491,8 +491,9 @@ describe("scheduled collection", () => {
                 response = Response.json({ ...merge, updated_at: "2026-07-17T10:03:00Z" });
               else throw new Error("unexpected historical timing lookup");
             } else response = await fixture.fetchImpl(input, request);
-            if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
-              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
+            if (path.endsWith("/workflows/platform-pr.yml/runs"))
+              // Lookups go on above the share left for other workflows; none fit at it.
+              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "1500" : "1502");
             // Search has its own, much smaller quota and must not stand in for the core one.
             if (path === "/search/issues") {
               response.headers.set("x-ratelimit-remaining", "27");
@@ -514,7 +515,7 @@ describe("scheduled collection", () => {
       expect(record.windows.rolling7d.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 180);
       expect(record.windows.lastN.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 143);
       expect(attempted.sort()).toEqual(
-        defect === "no-quota" || defect === "unknown-quota"
+        defect === "no-quota"
           ? []
           : [
               `/repos/${testRepository}/actions/runs/${rerun.id}/attempts/2`,
@@ -863,6 +864,8 @@ describe("scheduled collection", () => {
       { ...policy.collection, surprise: true },
       { ...policy.collection, workflowSources: { ...policy.collection.workflowSources, surprise: "other.yml" } },
       { ...policy.collection, maxPages: 21 },
+      { ...policy.collection, requestLimit: 5_001 },
+      { ...policy.collection, allowanceReserve: undefined },
     ]) {
       const fetchImpl = vi.fn();
       await expect(
@@ -1112,7 +1115,8 @@ describe("first-attempt workflow success", () => {
     const client = clientFor([synthetic(), synthetic(), synthetic(1002, { head_sha: "invalid", run_attempt: 2 })]);
     const result = await collectDeliveryHealth(options, { policy, client });
     expect(metric(result).firstAttempt).toMatchObject({ numerator: 0, denominator: 0, unknown: 3, successRate: null });
-    expect(client.calls.filter((call) => call.includes("/attempts/1"))).toEqual([]);
+    // Only the rerun could need its first attempt read; the other reads are the exact ends of single attempts.
+    expect(client.calls.filter((call) => call.includes("/runs/1002/attempts/1"))).toEqual([]);
   });
 
   it("keeps an empty cohort unavailable", async () => {
@@ -2766,6 +2770,762 @@ describe("release-health artifact archives", () => {
     expect(JSON.parse(entries.get("production-release.json").toString("utf8"))).toEqual({
       schemaVersion: "release-health/v1",
     });
+  });
+});
+
+describe("facts kept from the previous record", () => {
+  const checkedAt = "2026-07-18T12:00:00.000Z";
+  const factsWorkflow = ".github/workflows/platform-delivery-health.yml";
+  const listed = (id, conclusion, overrides = {}) => {
+    const {
+      jobs: _jobs,
+      releaseArtifacts: _records,
+      ...run
+    } = deployRun(id, conclusion, {
+      status: "completed",
+      repository: { full_name: testRepository },
+      ...overrides,
+    });
+    return run;
+  };
+  const job = (runId, index, name, conclusion, steps = [], attempt = 1) => ({
+    id: runId * 10 + index,
+    run_id: runId,
+    run_attempt: attempt,
+    name,
+    status: conclusion ? "completed" : "in_progress",
+    conclusion,
+    started_at: iso(45 - index),
+    completed_at: conclusion ? iso(40 - index) : null,
+    labels: ["ubuntu-latest"],
+    html_url: "https://github.com/" + testRepository + "/actions/runs/" + runId + "/job/" + index,
+    steps: steps.map(([stepName, stepConclusion], number) => ({
+      name: stepName,
+      conclusion: stepConclusion,
+      status: "completed",
+      number: number + 1,
+      started_at: iso(44),
+      completed_at: iso(43),
+    })),
+  });
+  const history = () => ({
+    runs: [
+      listed(400, "success"),
+      listed(401, "failure"),
+      listed(402, "cancelled"),
+      listed(403, null, { status: "in_progress" }),
+      listed(404, "success", { display_title: "Platform Deploy (staging recovery only)" }),
+    ],
+    jobs: {
+      400: [
+        job(400, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "skipped"]]),
+        job(400, 2, "Deploy Staging", "success", [["Mark staging applied", "success"]]),
+        job(400, 3, "Deploy Production", "success"),
+      ],
+      401: [
+        job(401, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "skipped"]]),
+        job(401, 2, "Deploy Staging", "failure", [["Deploy staging Kubernetes release", "failure"]]),
+        job(401, 3, "Deploy Production", "skipped"),
+      ],
+      403: [job(403, 1, "Resolve Release", "success"), job(403, 2, "Deploy Staging", null)],
+      404: [
+        job(404, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "success"]]),
+        job(404, 2, "Deploy Staging", "success", [["Mark staging applied", "success"]]),
+        job(404, 3, "Deploy Production", "skipped"),
+      ],
+    },
+    records: {
+      400: [
+        ["production-release.json", { ...releaseRecord("success"), releaseCommit: "a".repeat(40) }],
+        ["production-deploy-root-cause.json", { schemaVersion: "platform-deploy-root-cause/v1", detail: "none" }],
+      ],
+      401: [
+        [
+          "staging-release.json",
+          {
+            ...releaseRecord("failure", {
+              stagingResult: "failure",
+              stagingApplied: false,
+              productionResult: "skipped",
+            }),
+            attempt: { result: "failure", phase: "staging", reason: "staging-deploy" },
+          },
+        ],
+      ],
+    },
+  });
+  // GitHub's answers for a repository whose only history is these deploy runs.
+  const transport = (
+    {
+      runs,
+      jobs,
+      records,
+      prRuns = [],
+      verifications = [],
+      pulls = [],
+      pullFiles = {},
+      pullReviews = {},
+      pullChanged = {},
+    },
+    { previous, failedJobs = [], remaining = "4000" } = {},
+  ) => {
+    const ledger = [];
+    const json = (body) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "x-ratelimit-remaining": remaining } });
+    const fetchImpl = async (url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname.replace("/repos/" + testRepository, "");
+      ledger.push(path);
+      if (path === "/graphql")
+        return json({
+          data: {
+            search: { issueCount: pulls.length, nodes: pulls, pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        });
+      if (path === "/search/issues") return json({ total_count: 0, items: [] });
+      const pull = /^\/pulls\/(\d+)(\/files|\/reviews)?$/.exec(path);
+      if (pull?.[2] === "/files") return json(pullFiles[pull[1]]);
+      if (pull?.[2] === "/reviews") return json(pullReviews[pull[1]]);
+      if (pull)
+        return json({ number: Number(pull[1]), changed_files: pullChanged[pull[1]] ?? pullFiles[pull[1]].length });
+      if (path === "/actions/workflows/platform-delivery-health.yml/runs")
+        return json({ total_count: previous ? 1 : 0, workflow_runs: previous ? [previous.run] : [] });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
+        return json({ total_count: runs.length, workflow_runs: runs });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.platformPr + "/runs")
+        return json({ total_count: prRuns.length, workflow_runs: prRuns });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.ephemeralVerification + "/runs")
+        return json({ total_count: verifications.length, workflow_runs: verifications });
+      if (path.includes("/workflows/")) return json({ total_count: 0, workflow_runs: [] });
+      const attempt = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
+      if (attempt) {
+        const listedRun = prRuns.find((run) => run.id === Number(attempt[1]));
+        return json({ ...listedRun, run_attempt: Number(attempt[2]), updated_at: iso(30) });
+      }
+      const [, kind, id, part] = /^\/actions\/(runs|artifacts)\/(\d+)\/(jobs|artifacts|zip)$/.exec(path) ?? [];
+      if (part === "jobs") {
+        if (failedJobs.includes(Number(id))) return new Response("{}", { status: 500 });
+        return json({ total_count: (jobs[id] ?? []).length, jobs: jobs[id] ?? [] });
+      }
+      if (part === "artifacts") {
+        const artifacts =
+          previous && Number(id) === previous.run.id
+            ? [previous.artifact]
+            : records[id]
+              ? [{ id: Number(id) + 5000, name: "production-release-health" }]
+              : [];
+        return json({ total_count: artifacts.length, artifacts });
+      }
+      if (kind === "artifacts" && previous && Number(id) === previous.artifact.id)
+        return new Response(previous.archive);
+      if (kind === "artifacts")
+        return new Response(
+          buildZip(records[Number(id) - 5000].map(([name, record]) => [name, JSON.stringify(record), 8])),
+        );
+      throw new Error("Unexpected synthetic request " + path);
+    };
+    return { fetchImpl, ledger };
+  };
+  const collect = (fixture, collectionPolicy = policy) =>
+    collectDeliveryHealth(
+      {
+        repository: testRepository,
+        checkedAt,
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: fixture.fetchImpl,
+        sleep: async () => {},
+      },
+      { policy: collectionPolicy },
+    );
+  const previousRecord = (facts, overrides = {}) => {
+    const archive =
+      overrides.archive ??
+      buildZip([
+        ["delivery-health.json", "{}", 8],
+        ["delivery-health-facts.json", JSON.stringify(facts), 8],
+      ]);
+    return {
+      run: {
+        id: 9001,
+        head_branch: "main",
+        path: factsWorkflow,
+        repository: { full_name: testRepository },
+        head_repository: { full_name: testRepository },
+        ...overrides.run,
+      },
+      artifact: {
+        id: 77,
+        name: "delivery-health-9001",
+        expired: false,
+        size_in_bytes: archive.length,
+        ...overrides.artifact,
+      },
+      archive,
+    };
+  };
+  const reads = (ledger, part) =>
+    ledger
+      .map((path) => new RegExp("^/actions/runs/(\\d+)/" + part + "$").exec(path)?.[1])
+      .filter(Boolean)
+      .map(Number)
+      .sort();
+  const releases = (record) =>
+    Object.fromEntries(Object.entries(record.windows).map(([name, window]) => [name, window.releases]));
+
+  it("gives the same release numbers from the kept fields as from GitHub's full answers", async () => {
+    const source = history();
+    const first = await collect(transport(source));
+    const untrimmed = buildDeliveryHealth({
+      checkedAt,
+      publicationMode: "hourly",
+      repository: testRepository,
+      policy,
+      source: {
+        pulls: [],
+        platformPrRuns: [],
+        ephemeralRuns: [],
+        circuits: [],
+        artifactFailures: [],
+        deployRuns: source.runs.map((run) => ({
+          ...run,
+          jobs: source.jobs[run.id] ?? [],
+          releaseArtifacts: (source.records[run.id] ?? []).map(([, record]) => record),
+        })),
+      },
+    });
+    expect(releases(first.record)).toEqual(releases(untrimmed.record));
+    expect(first.record.windows.rolling24h.releases.actual.runCount).toBe(3);
+    // The staging recovery counts only through its job and step names.
+    expect(first.record.windows.rolling24h.releases.staging).toMatchObject({ eligible: 3, numerator: 2 });
+    expect(JSON.stringify(first.facts)).not.toContain("html_url");
+    expect(first.facts.deployRuns[400].releaseArtifacts).toEqual([
+      expect.objectContaining({ schemaVersion: "release-health/v1", releaseCommit: "a".repeat(40) }),
+      { schemaVersion: "platform-deploy-root-cause/v1" },
+    ]);
+  });
+
+  it("opens a finished deploy run once and a run without jobs never for artifacts", async () => {
+    const firstFixture = transport(history());
+    const first = await collect(firstFixture);
+    expect(reads(firstFixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+    expect(reads(firstFixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
+    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+
+    // Only a finished run is taken from the file, whatever the file says about a running one.
+    const running = { attempt: 1, conclusion: null, startedAt: iso(49), jobs: [], releaseArtifacts: [] };
+    const written = { ...first.facts, deployRuns: { ...first.facts.deployRuns, 403: running } };
+    const secondFixture = transport(history(), { previous: previousRecord(written) });
+    const second = await collect(secondFixture);
+    expect(reads(secondFixture.ledger, "jobs")).toEqual([403]);
+    expect(reads(secondFixture.ledger, "artifacts")).toEqual([403, 9001]);
+    expect(secondFixture.ledger.filter((path) => path.endsWith("/zip"))).toEqual(["/actions/artifacts/77/zip"]);
+    expect(second.record.windows).toEqual(first.record.windows);
+    expect(second.record.slis).toEqual(first.record.slis);
+    expect(second.record.completeness).toMatchObject({ status: first.record.completeness.status });
+    expect(second.facts).toEqual(first.facts);
+  });
+
+  it("reads a run again after a rerun, a changed outcome or a new start", async () => {
+    const first = await collect(transport(history()));
+    const changed = history();
+    changed.runs[0] = { ...changed.runs[0], run_attempt: 2 };
+    changed.jobs[400] = changed.jobs[400].map((entry) => ({ ...entry, run_attempt: 2 }));
+    changed.runs[1] = { ...changed.runs[1], conclusion: "success" };
+    changed.runs[2] = { ...changed.runs[2], run_started_at: iso(48) };
+    const fixture = transport(changed, { previous: previousRecord(first.facts) });
+    const second = await collect(fixture);
+    expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403]);
+    expect(second.facts.deployRuns[400]).toMatchObject({ attempt: 2 });
+    expect(second.facts.deployRuns[401]).toMatchObject({ conclusion: "success" });
+  });
+
+  it("does not keep a run that just finished, has no job or an unfinished one, or could not be read", async () => {
+    const source = history();
+    source.runs[0] = { ...source.runs[0], updated_at: iso(5) };
+    const fixture = transport(source, { failedJobs: [401] });
+    const { facts } = await collect(fixture);
+    expect(Object.keys(facts.deployRuns)).toEqual(["402", "404"]);
+    // A failed job read says nothing about artifacts, so they are still read.
+    expect(reads(fixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
+
+    // A run can be listed as finished while one of its jobs still runs and its record is not uploaded.
+    const early = history();
+    early.jobs[400][2] = job(400, 3, "Deploy Production", null);
+    // A run without jobs is final only when it was cancelled while it waited.
+    early.runs[2] = { ...early.runs[2], conclusion: "failure" };
+    expect(Object.keys((await collect(transport(early))).facts.deployRuns)).toEqual(["401", "404"]);
+  });
+
+  it.each([
+    ["another branch", { run: { head_branch: "codex/other" } }],
+    ["another workflow", { run: { path: ".github/workflows/other.yml" } }],
+    ["another repository", { run: { head_repository: { full_name: "fork/chase-sets" } } }],
+    ["an expired artifact", { artifact: { expired: true } }],
+    ["an oversized artifact", { artifact: { size_in_bytes: 65 * 1024 * 1024 } }],
+    ["a broken archive", { archive: Buffer.from("not a zip") }],
+    ["another facts version", { facts: { schemaVersion: "delivery-health-facts/v0" } }],
+    ["facts of another repository", { facts: { repository: "fork/chase-sets" } }],
+    ["facts without runs", { facts: { deployRuns: null } }],
+    ["facts written after this collection's cutoff", { facts: { generatedAt: "2026-07-18T12:00:01.000Z" } }],
+    ["facts without a time", { facts: { generatedAt: undefined } }],
+    [
+      "a run entry of the wrong shape",
+      { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 402: { jobs: "x" }, 404: { jobs: "x" } } } },
+    ],
+    [
+      "a run entry without jobs, or with jobs for a run that had none",
+      { facts: { deployRuns: { 400: { jobs: [] }, 401: { jobs: [] }, 402: { jobs: [5] }, 404: { jobs: [] } } } },
+    ],
+    [
+      "a run entry with an unfinished job",
+      {
+        facts: {
+          deployRuns: Object.fromEntries([400, 401, 402, 404].map((id) => [id, { jobs: [{ status: "in_progress" }] }])),
+        },
+      },
+    ],
+  ])("reads every run as before when the previous record is %s", async (_name, overrides) => {
+    const first = await collect(transport(history()));
+    const kept = overrides.facts
+      ? {
+          ...first.facts,
+          ...overrides.facts,
+          ...(overrides.facts.deployRuns && {
+            deployRuns: Object.fromEntries(
+              Object.entries(first.facts.deployRuns).map(([id, fact]) => [
+                id,
+                typeof overrides.facts.deployRuns[id] === "object"
+                  ? { ...fact, ...overrides.facts.deployRuns[id] }
+                  : overrides.facts.deployRuns[id],
+              ]),
+            ),
+          }),
+        }
+      : first.facts;
+    const fixture = transport(history(), { previous: previousRecord(kept, overrides) });
+    const second = await collect(fixture);
+    expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+    expect(second.record.windows).toEqual(first.record.windows);
+    expect(second.record.completeness).toEqual(first.record.completeness);
+    expect(second.facts).toEqual(first.facts);
+  });
+
+  const checked = (id, overrides = {}) => ({
+    id,
+    workflow_id: 274293632,
+    event: "pull_request",
+    repository: { full_name: testRepository },
+    head_sha: "a".repeat(40),
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    created_at: iso(60),
+    run_started_at: iso(50),
+    updated_at: iso(5),
+    ...overrides,
+  });
+  const endReads = (ledger, attempts) =>
+    ledger.filter((path) => attempts.some((attempt) => path.endsWith("/runs/" + attempt))).sort();
+  const timed = (record) => record.windows.rolling24h.prs.platformPr.combined.executionSeconds;
+
+  it("asks for a finished check run's end once, and needs no allowance for an end it kept", async () => {
+    const source = {
+      ...history(),
+      prRuns: [checked(500), checked(501, { run_attempt: 2, run_started_at: iso(45) }), checked(502)],
+    };
+    const ends = ["500/attempts/1", "500/attempts/2", "501/attempts/2", "502/attempts/1"];
+    const firstFixture = transport(source);
+    const first = await collect(firstFixture);
+    expect(endReads(firstFixture.ledger, ends)).toHaveLength(3);
+    expect(timed(first.record)).toEqual({ sampleCount: 3, p50: 1200, p90: 1200, collectionComplete: true });
+    expect(first.facts.timing).toEqual({
+      500: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 },
+      501: { attempt: 2, conclusion: "success", startedAt: iso(45), seconds: 900 },
+      502: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 },
+    });
+
+    // Nothing is left of the allowance this job may spend on lookups.
+    const secondFixture = transport(source, { previous: previousRecord(first.facts), remaining: "1500" });
+    const second = await collect(secondFixture);
+    expect(endReads(secondFixture.ledger, ends)).toEqual([]);
+    expect(timed(second.record)).toEqual(timed(first.record));
+    expect(second.facts.timing).toEqual(first.facts.timing);
+
+    const rerun = { ...source, prRuns: [checked(500, { run_attempt: 2 }), ...source.prRuns.slice(1)] };
+    const thirdFixture = transport(rerun, { previous: previousRecord(first.facts) });
+    const third = await collect(thirdFixture);
+    // The first attempt of a rerun is a separate read, for first-attempt success.
+    expect(endReads(thirdFixture.ledger, ends.slice(1))).toEqual(["/actions/runs/500/attempts/2"]);
+    expect(third.facts.timing[500]).toMatchObject({ attempt: 2, seconds: 1200 });
+
+    const { timing } = first.facts;
+    const unusable = {
+      500: { ...timing[500], startedAt: iso(51) },
+      501: { ...timing[501], conclusion: "failure" },
+      502: { ...timing[502], seconds: -1 },
+    };
+    const fourthFixture = transport(source, { previous: previousRecord({ ...first.facts, timing: unusable }) });
+    const fourth = await collect(fourthFixture);
+    expect(endReads(fourthFixture.ledger, ends)).toHaveLength(3);
+    expect(fourth.facts.timing).toEqual(timing);
+
+    // One request above the reserve, every end is still read.
+    const amplefixture = transport(source, { remaining: "1501" });
+    expect(timed((await collect(amplefixture)).record)).toMatchObject({ sampleCount: 3, collectionComplete: true });
+    expect(endReads(amplefixture.ledger, ends)).toHaveLength(3);
+  });
+
+  it("starts no run or pull request once the allowance is short, finishes the one it began, reports the rest unread and reads it next time", async () => {
+    const source = {
+      ...history(),
+      prRuns: [checked(500), checked(501, { run_attempt: 2, run_started_at: iso(45) })],
+      verifications: [listed(600, "success")],
+      // The older pull request is listed first.
+      pulls: [
+        [7, 200],
+        [8, 100],
+      ].map(([number, minutes]) => ({
+        number,
+        state: "MERGED",
+        isDraft: false,
+        createdAt: iso(300),
+        updatedAt: iso(minutes),
+        mergedAt: iso(minutes),
+        timelineItems: { nodes: [] },
+      })),
+      pullFiles: { 7: [], 8: [] },
+      pullReviews: { 7: [], 8: [] },
+    };
+    // Newest first: 403, 401, 404, 402, 400.
+    [55, 52, 54, 51, 53].forEach((minutes, index) => {
+      source.runs[index] = { ...source.runs[index], created_at: iso(minutes) };
+    });
+    const limited = (requestLimit) => ({
+      ...policy,
+      collection: { ...policy.collection, concurrency: 1, requestLimit },
+    });
+    const optional = (ledger) => ledger.filter((path) => /^\/pulls\/|\/(jobs|artifacts|zip|attempts\/\d+)$/.test(path));
+    const breaching = ({ record }) => record.slis.filter((sli) => sli.status === "breaching").map((sli) => sli.id);
+    const full = await collect(transport(source));
+
+    // The lists alone already pass the limit: nothing is read per run or pull request.
+    const noneFixture = transport(source);
+    const none = await collect(noneFixture, limited(0));
+    expect(optional(noneFixture.ledger)).toEqual([]);
+    expect(none.record.completeness.reasons).toEqual(
+      expect.arrayContaining([
+        ...[400, 401, 402, 403, 404, 600].map((id) => "source:jobs:" + id),
+        "truncated:pull-request-nested-data",
+      ]),
+    );
+    expect(none.record.completeness.reasons).toContain("source:request-allowance");
+    expect(none.record.completeness.actualReleases.status).toBe("partial");
+    // An unread run is no release, an unread end no duration and an unread first attempt no outcome.
+    expect(releases(full.record).rolling7d.actual.runCount).toBe(3);
+    expect(releases(none.record).rolling7d).toMatchObject({ actual: { runCount: 0 }, staging: { eligible: 0 } });
+    expect(timed(none.record)).toMatchObject({ sampleCount: 0, p90: null, collectionComplete: false });
+    const firstAttempts = ({ record }) => record.windows.rolling24h.prs.platformPr.pullRequest.firstAttempt;
+    expect(firstAttempts(full)).toMatchObject({ unknown: 0, coverage: "complete", collectionComplete: true });
+    expect(firstAttempts(none)).toMatchObject({
+      unknown: 1,
+      coverage: "partial",
+      collectionComplete: false,
+      successRate: null,
+    });
+    expect(breaching(none)).toEqual(breaching(full));
+    expect(none.facts).toMatchObject({ deployRuns: {}, timing: {}, pulls: {} });
+
+    // The counter of the answers stops them the same way, whatever the number of requests.
+    const shortFixture = transport(source, { remaining: "1500" });
+    const short = await collect(shortFixture);
+    expect(shortFixture.ledger).toEqual(noneFixture.ledger);
+    expect(short.record.completeness.reasons).toEqual(none.record.completeness.reasons);
+
+    // Four more requests read a first attempt and the newest run, and leave one for the next run.
+    // It is read to its end, two requests past the limit: the check is made per run, not per request.
+    const someFixture = transport(source);
+    const some = await collect(someFixture, limited(noneFixture.ledger.length + 4));
+    expect(someFixture.ledger).toHaveLength(noneFixture.ledger.length + 6);
+    expect(reads(someFixture.ledger, "jobs")).toEqual([401, 403]);
+    expect(reads(someFixture.ledger, "artifacts")).toEqual([401, 403]);
+    expect(someFixture.ledger.filter((path) => path.endsWith("/zip"))).toHaveLength(1);
+    expect(optional(someFixture.ledger)).toHaveLength(6);
+    expect(some.record.completeness.reasons.filter((reason) => reason.startsWith("source:jobs:"))).toEqual([
+      "source:jobs:404",
+      "source:jobs:402",
+      "source:jobs:400",
+      "source:jobs:600",
+    ]);
+    expect(Object.keys(some.facts.deployRuns)).toEqual(["401"]);
+
+    // One pull request short of everything, the older one is left.
+    const everything = transport(source);
+    await collect(everything, limited(5_000));
+    const lastFixture = transport(source);
+    const last = await collect(lastFixture, limited(everything.ledger.length - 4));
+    expect(lastFixture.ledger.filter((path) => path.startsWith("/pulls/"))).toEqual([
+      "/pulls/8",
+      "/pulls/8/files",
+      "/pulls/8/reviews",
+    ]);
+    expect(last.record.completeness.reasons).toEqual([
+      "source:request-allowance",
+      "truncated:pull-request-nested-data",
+    ]);
+
+    // With only exact ends withheld, the record still says that it is incomplete.
+    const timedOnly = { ...history(), prRuns: [checked(500)] };
+    const allTimed = transport(timedOnly);
+    await collect(allTimed, limited(5_000));
+    const untimed = await collect(transport(timedOnly), limited(allTimed.ledger.length - 1));
+    expect(untimed.record.completeness).toMatchObject({ status: "partial", reasons: ["source:request-allowance"] });
+    expect(timed(untimed.record)).toMatchObject({ sampleCount: 0, p90: null, collectionComplete: false });
+    expect(Object.keys(last.facts.pulls)).toEqual(["8"]);
+
+    // The next collection reads what was left and gives the numbers of one that read everything.
+    const nextFixture = transport(source, { previous: previousRecord(some.facts) });
+    const next = await collect(nextFixture);
+    // A verification run is not kept, so its jobs are read again.
+    expect(reads(nextFixture.ledger, "jobs")).toEqual([400, 402, 403, 404, 600]);
+    expect(next.record.windows).toEqual(full.record.windows);
+    expect(next.record.slis).toEqual(full.record.slis);
+    expect(next.record.completeness).toEqual(full.record.completeness);
+    expect(next.facts).toEqual(full.facts);
+  });
+
+  it("reads a pull request's files and reviews again only after it changed", async () => {
+    const generated =
+      "@@ -1 +1 @@\n // Generated by scripts/sync-workspace-metadata.mjs. Do not edit by hand.\n" +
+      "+row\n".repeat(400);
+    const pull = {
+      number: 7,
+      state: "MERGED",
+      isDraft: false,
+      createdAt: iso(300),
+      updatedAt: iso(200),
+      mergedAt: iso(200),
+      timelineItems: { nodes: [] },
+    };
+    const changed = (filename, additions, deletions, rest = {}) => ({
+      sha: "a".repeat(40),
+      filename,
+      status: "modified",
+      additions,
+      deletions,
+      changes: additions + deletions,
+      blob_url: "https://github.com/" + testRepository + "/blob/main/" + filename,
+      ...rest,
+    });
+    const files = [
+      changed("scripts/sync-workspace-metadata.mjs", 3, 1, { patch: "@@ -1 +1 @@\n+line" }),
+      changed("deployables/platform-api/src/generated/context-registry.ts", 400, 0, { patch: generated }),
+      // Counted for its earlier name, although its patch proves it generated.
+      changed("deployables/platform-api/src/generated/moved.ts", 7, 0, {
+        status: "renamed",
+        previous_filename: "docs/moved.md",
+        patch: generated,
+      }),
+      // Without lines or a patch, a rename counts as a file and anything else as binary.
+      changed("assets/renamed.png", 0, 0, { status: "renamed", previous_filename: "assets/old.png" }),
+      changed("assets/logo.png", 0, 0, { status: "added" }),
+    ];
+    const reviews = [
+      { id: 1, state: "APPROVED" },
+      { id: 2, state: "COMMENTED" },
+    ];
+    const source = { ...history(), pulls: [pull], pullFiles: { 7: files }, pullReviews: { 7: reviews } };
+    const pullReads = (ledger) => ledger.filter((path) => path.startsWith("/pulls/")).sort();
+    const measured = (record) => {
+      const { changedFiles, nonGeneratedChurn, reviews: reviewCounts, prScope } = record.windows.rolling24h.prs;
+      return { changedFiles, nonGeneratedChurn, reviewCounts, prScope };
+    };
+
+    const firstFixture = transport(source);
+    const first = await collect(firstFixture);
+    expect(pullReads(firstFixture.ledger)).toEqual(["/pulls/7", "/pulls/7/files", "/pulls/7/reviews"]);
+    const untrimmed = buildDeliveryHealth({
+      checkedAt,
+      publicationMode: "hourly",
+      repository: testRepository,
+      policy,
+      source: {
+        pulls: [
+          {
+            number: 7,
+            state: "MERGED",
+            createdAt: pull.createdAt,
+            updatedAt: pull.updatedAt,
+            readyForReviewAt: pull.createdAt,
+            mergedAt: pull.mergedAt,
+            changedFiles: 5,
+            reviewCount: 2,
+            approvedReviewCount: 1,
+            files,
+          },
+        ],
+        platformPrRuns: [],
+        deployRuns: [],
+        ephemeralRuns: [],
+        circuits: [],
+        artifactFailures: [],
+      },
+    });
+    expect(measured(first.record)).toEqual(measured(untrimmed.record));
+    // The generated file is left out only through the header in its patch.
+    expect(measured(first.record)).toMatchObject({
+      changedFiles: { p50: 5 },
+      reviewCounts: { submitted: 2, approved: 1 },
+      prScope: { evaluated: 1, normalizedLines: { p50: 11 }, normalizedFiles: { p50: 3 } },
+    });
+    expect(first.facts.pulls[7].files[1].patch).toBe(
+      "// Generated by scripts/sync-workspace-metadata.mjs. Do not edit by hand.",
+    );
+    expect(JSON.stringify(first.facts.pulls)).not.toMatch(/blob_url|\+row/);
+
+    const secondFixture = transport(source, { previous: previousRecord(first.facts) });
+    const second = await collect(secondFixture);
+    expect(pullReads(secondFixture.ledger)).toEqual([]);
+    expect(measured(second.record)).toEqual(measured(first.record));
+    expect(second.facts.pulls).toEqual(first.facts.pulls);
+
+    const moved = { ...source, pulls: [{ ...pull, updatedAt: iso(100) }] };
+    const thirdFixture = transport(moved, { previous: previousRecord(first.facts) });
+    const third = await collect(thirdFixture);
+    expect(pullReads(thirdFixture.ledger)).toHaveLength(3);
+    expect(third.facts.pulls[7].updatedAt).toBe(iso(100));
+
+    // An entry that fails the checks a fresh answer gets is read again and never fails the report.
+    const kept = first.facts.pulls[7];
+    for (const entry of [
+      7,
+      { ...kept, files: [null] },
+      { ...kept, files: [{ ...kept.files[0], status: "unheard-of" }] },
+      { ...kept, files: [{ ...kept.files[0], additions: "3" }] },
+      { ...kept, reviewCount: "2" },
+      { ...kept, files: [] },
+      { ...kept, changedFiles: 6 },
+      { ...kept, approvedReviewCount: 3 },
+      { ...kept, approvedReviewCount: -1 },
+    ]) {
+      const fixture = transport(source, { previous: previousRecord({ ...first.facts, pulls: { 7: entry } }) });
+      const again = await collect(fixture);
+      expect(pullReads(fixture.ledger)).toHaveLength(3);
+      expect(again.record.completeness).toEqual(first.record.completeness);
+      expect(again.facts.pulls).toEqual(first.facts.pulls);
+    }
+
+    // Only a merged pull request is final, and only once its details have had time to settle.
+    const open = { ...source, pulls: [{ ...pull, state: "OPEN", mergedAt: null }] };
+    const openFixture = transport(open, { previous: previousRecord(first.facts) });
+    expect((await collect(openFixture)).facts.pulls).toEqual({});
+    expect(pullReads(openFixture.ledger)).toHaveLength(3);
+    const fresh = { ...source, pulls: [{ ...pull, updatedAt: iso(5), mergedAt: iso(5) }] };
+    expect((await collect(transport(fresh))).facts.pulls).toEqual({});
+    // One whose file list came back shorter than its own count is neither kept nor a sample.
+    const short = await collect(transport({ ...source, pullChanged: { 7: 6 } }));
+    expect(short.facts.pulls).toEqual({});
+    expect(measured(short.record)).toMatchObject({ nonGeneratedChurn: { sampleCount: 0 }, prScope: { evaluated: 0 } });
+    expect(short.record.windows.rolling24h.prs.detailsUnread).toBe(1);
+    expect(short.record.completeness.reasons).toEqual(["truncated:pull-request-nested-data"]);
+
+    // A pull request whose files and reviews were not read is no sample of size, churn, reviews or scope.
+    const unread = await collect(transport(source, { remaining: "1500" }));
+    expect(measured(unread.record)).toMatchObject({
+      changedFiles: { sampleCount: 0, p50: null },
+      nonGeneratedChurn: { sampleCount: 0, p50: null },
+      reviewCounts: { submitted: 0, approved: 0 },
+      prScope: { evaluated: 0 },
+    });
+    expect(unread.record.windows.rolling24h.prs).toMatchObject({ created: 1, detailsUnread: 1 });
+    expect(first.record.windows.rolling24h.prs.detailsUnread).toBe(0);
+    expect(unread.record.completeness.reasons).toEqual(
+      expect.arrayContaining(["source:request-allowance", "truncated:pull-request-nested-data"]),
+    );
+  });
+
+  it("spends single, bounded requests on the previous record, and one when it does not answer", async () => {
+    const first = await collect(transport(history()));
+    const fixture = transport(history(), { previous: previousRecord(first.facts) });
+    const bounded = [];
+    const watching = (unanswered) => async (url, request) => {
+      const path = new URL(url).pathname.split("/actions/")[1];
+      if (request?.signal) bounded.push(path);
+      return path === unanswered ? new Response("{}", { status: 503 }) : fixture.fetchImpl(url, request);
+    };
+    await collect({ fetchImpl: watching() });
+    expect(bounded).toEqual(["workflows/platform-delivery-health.yml/runs", "runs/9001/artifacts", "artifacts/77/zip"]);
+    expect(reads(fixture.ledger, "jobs")).toEqual([403]);
+
+    for (const unanswered of bounded.splice(0)) {
+      fixture.ledger.length = 0;
+      const second = await collect({ fetchImpl: watching(unanswered) });
+      expect(bounded.splice(0).filter((path) => path === unanswered)).toHaveLength(1);
+      expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+      expect(second.record.completeness).toEqual(first.record.completeness);
+    }
+  });
+
+  it("passes the previous facts on when the lists they are compared with cannot be read", async () => {
+    const first = await collect(transport(history()));
+    const previous = {
+      ...first.facts,
+      timing: { 500: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 } },
+      pulls: { 7: { updatedAt: iso(200), changedFiles: 0, files: [], reviewCount: 0, approvedReviewCount: 0 } },
+    };
+    const fixture = transport(history(), { previous: previousRecord(previous) });
+    const { platformDeploy, platformPr } = policy.collection.workflowSources;
+    const unreadable = ["/graphql", "/workflows/" + platformDeploy + "/runs", "/workflows/" + platformPr + "/runs"];
+    const fetchImpl = async (url) =>
+      unreadable.some((path) => new URL(url).pathname.endsWith(path))
+        ? new Response("{}", { status: 500 })
+        : fixture.fetchImpl(url);
+    const second = await collect({ fetchImpl });
+    expect(second.record.completeness.status).not.toBe("complete");
+    expect(second.facts).toEqual(previous);
+  });
+
+  it("writes the facts beside the record, in the folder the workflow uploads under the name the next run looks for", async () => {
+    const workflow = parse(
+      await readFile(new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url), "utf8"),
+    );
+    const steps = workflow.jobs.publish.steps;
+    const folder = "artifacts/release-health/delivery-health/";
+    expect(steps.find((step) => step.id === "collect").run).toContain("--out " + folder + "delivery-health.json");
+    expect(steps.find((step) => step.name === "Upload delivery-health record").with).toMatchObject({
+      name: "delivery-health-$" + "{{ github.run_id }}",
+      path: folder,
+    });
+    expect(workflow.permissions.actions).toBe("read");
+
+    const fixture = transport(history());
+    const directory = await mkdtemp(join(tmpdir(), "delivery-health-facts-"));
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(fixture.fetchImpl);
+    try {
+      const status = await runDeliveryHealthCommand(
+        [
+          "--repository",
+          testRepository,
+          "--checked-at",
+          checkedAt,
+          "--out",
+          join(directory, "delivery-health.json"),
+          "--github-summary",
+          join(directory, "summary.md"),
+          "--update-issues",
+          "false",
+        ],
+        {},
+        { policy },
+      );
+      expect(status).toBe(0);
+      const facts = JSON.parse(await readFile(join(directory, "delivery-health-facts.json"), "utf8"));
+      expect(facts).toMatchObject({ schemaVersion: "delivery-health-facts/v1", repository: testRepository });
+      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+    } finally {
+      spy.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });
 
