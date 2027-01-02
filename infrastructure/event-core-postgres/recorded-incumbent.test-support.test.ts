@@ -35,9 +35,11 @@ async function spec(
     types = ["page.made"],
     steps = ["a", "b"],
     utc = true,
+    gone = false,
   } = {},
 ) {
   let pages: Page[] = [];
+  const nativePages: Page[] = [];
   const ran: string[] = [];
   const kept = await openRecordedIncumbent({
     spec: pathToFileURL(join(folder, "pages-native-runner-parity.db.test.ts")).href,
@@ -50,10 +52,15 @@ async function spec(
           ? [{ events: "1", digest: fixture }]
           : [{ type: "page.made", events: "1" }],
     ),
-    incumbent: pool((sql) => (sql.startsWith("SELECT") ? pages : [])),
+    native: pool((sql) => {
+      if (!sql.startsWith("SELECT")) throw new Error("the record changes nothing natively");
+      return [...nativePages];
+    }),
+    ...(gone ? {} : { incumbent: pool((sql) => (sql.startsWith("SELECT") ? pages : [])) }),
   });
   const seen: unknown[] = [];
   for (const step of steps) {
+    nativePages.push({ ...made, id: step });
     seen.push(
       await kept.ran(step, async () => {
         ran.push(step);
@@ -97,8 +104,8 @@ describe("a recorded incumbent", () => {
       `  {"id":"${id}","at":{"$":"date","is":"1970-01-01T00:00:00.000Z"},"raw":{"$":"bytes","is":"78"},"count":{"$":"bigint","is":"1"},"none":null}`;
     expect(readFileSync(file(), "utf8").replace(/ [0-9a-f]{8}$/gmu, " #")).toBe(
       [
-        "# What TypeScript did in pages-native-runner-parity.db.test.ts. Written by that spec, not by hand.",
-        "postgres 16 18",
+        "# What pages-native-runner-parity.db.test.ts has to leave behind. Written by that spec.",
+        "from TypeScript on PostgreSQL 16 18",
         "event page.made 1",
         "",
         "## a, after 1 events one",
@@ -117,6 +124,9 @@ describe("a recorded incumbent", () => {
         "## refused, after 1 events one",
         '  threw "no such page"',
         "",
+        "## end, after 1 events one",
+        "  null",
+        "",
       ].join("\n"),
     );
   });
@@ -127,6 +137,35 @@ describe("a recorded incumbent", () => {
     await spec("write", 18);
     await expect(spec("", 18, { made: { id: "a", at: 1 } })).rejects.toThrow("record it again");
     await spec("", 18);
+    // A whole record gives way to a new one, which is half until the other server has met it.
+    await spec("write", 18, { made: { id: "a", at: 1 } });
+    await expect(spec("alone", 18)).rejects.toThrow("recorded on PostgreSQL 18 only");
+    await expect(spec("write", 16)).rejects.toThrow("PostgreSQL 18 wrote it");
+    await spec("write", 16, { made: { id: "a", at: 1 } });
+    await spec("alone", 16);
+  });
+
+  it("is recorded from the native side once TypeScript is gone", async () => {
+    await spec("write", 16);
+    await spec("write", 18);
+    const old = readFileSync(file(), "utf8");
+    // It always runs alone then, and what has not changed stays TypeScript's.
+    const before = await spec("", 18, { gone: true });
+    expect(before.ran).toEqual([]);
+    await spec("write", 18, { gone: true });
+    expect(readFileSync(file(), "utf8")).toBe(old);
+
+    const change = { gone: true, made: { id: "a", at: 1 } as Page, fixture: "two", steps: ["a", "b", "c"] };
+    await expect(spec("", 18, change)).rejects.toThrow("read the diff");
+    await spec("write", 16, change);
+    await expect(spec("", 18, change)).rejects.toThrow("recorded on PostgreSQL 16 only");
+    await spec("write", 18, change);
+    const after = await spec("", 16, change);
+    expect(readFileSync(file(), "utf8")).toContain("from the native side on PostgreSQL 16 18\n");
+    // Results of earlier runs are kept, and a new run has none.
+    expect([0, 2, 4].map((at) => after.seen[at])).toEqual([before.seen[0], before.seen[2], null]);
+    expect(after.seen[5]).toEqual(["a", "b", "c"].map((id) => ({ id, at: 1 })));
+    expect(after.seen.slice(6)).toEqual([2, "no such page"]);
   });
 
   it("tells a changed fixture as one", async () => {
@@ -143,6 +182,7 @@ describe("a recorded incumbent", () => {
     await expect(spec("write", 18, { types: ["page.made", "page.gone"] })).rejects.toThrow("no event of page.gone");
     await expect(spec("write", 18, { utc: false })).rejects.toThrow("UTC");
     await expect(spec("write", 18, { steps: ["a", "a"] })).rejects.toThrow('"a" cannot name another run');
+    await expect(spec("write", 18, { steps: ["end"] })).rejects.toThrow('"end" cannot name another run');
     await expect(spec("both", 18)).rejects.toThrow("write, alone or not set");
     await expect(spec("alone", 18)).rejects.toThrow("nothing was recorded");
     expect(existsSync(file())).toBe(false);

@@ -352,6 +352,7 @@ it.skipIf(!config)(
         spec: import.meta.url,
         major: config.major,
         source,
+        native,
         incumbent: fixture.inc,
       });
       const inc = recorded.pool;

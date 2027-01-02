@@ -27,6 +27,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import {
+  countedTablesSql,
   fixedEventIdentity,
   openRecordedIncumbent,
 } from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
@@ -266,19 +267,8 @@ const ledger = (db: PgQueryable) =>
     db,
     "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
   );
-// The row count of every table: a handler that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
-  const tables = await all(
-    db,
-    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
-  );
-  return all(
-    db,
-    tables
-      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
-      .join(" UNION ALL "),
-  );
-}
+// The row count of every table that has any: a handler that wrote anywhere else would show.
+const counts = (db: PgQueryable) => all(db, countedTablesSql);
 // Every deterministic column. Only error_message differs by design: the native
 // runner records a fixed rejection, the incumbent the message of its error.
 const quarantine = async (db: PgQueryable) => ({
@@ -389,6 +379,7 @@ it.skipIf(!config)(
         spec: import.meta.url,
         major: config.major,
         source,
+        native,
         incumbent: fixture.inc,
       });
       const inc = recorded.pool;

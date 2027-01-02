@@ -14,17 +14,29 @@ import type { PgQueryResult, PgTransactionalPool } from "./types";
  * `RUNNER_PARITY_RECORD` says what a run does with the file beside the spec:
  * - unset: both sides run. Where there is a file, TypeScript has to do what it says.
  * - `write`: both sides run, and the file is written once the spec has passed. It counts when PostgreSQL 16 and 18 have
- *   both written the same. Delete the file to record anew.
+ *   both written the same.
  * - `alone`: TypeScript does not run. Its answers come from the file.
+ *
+ * A spec whose TypeScript is gone passes no `incumbent`. It always runs alone, and `write` then takes the rows from the
+ * native side: whoever does that has to read the file's diff, because nothing else vouches for it.
  */
 export type RecordedIncumbent = Readonly<{
   /** Whether the native side runs without TypeScript, which then cannot be handed anything. */
   alone: boolean;
-  /** The incumbent's database. Each statement sent with `query` outside `ran` is kept with its answer. */
+  /**
+   * The incumbent's database. Each statement sent with `query` outside `ran` is kept with its answer. A connection of
+   * its own is for fixtures only: what it reads or writes is not kept.
+   */
   pool: PgTransactionalPool;
-  /** Something TypeScript does, under a name no other has. What it returns has to be the same on every run. */
+  /**
+   * Something TypeScript does, under a name no other has. What it returns has to be the same on every run. An error is
+   * kept as its message alone, without a class or code.
+   */
   ran: <T>(label: string, work: () => Promise<T>) => Promise<T>;
-  /** The payload of this source event is not the same on every run from here on, and no longer counts as one. */
+  /**
+   * The payload of this source event is not the same on every run from here on. It no longer counts in the hash of the
+   * source events, so a change of it only shows in the rows it leads to.
+   */
   mended: (globalPosition: number) => void;
   /** Ends the record. Every one of these types has to be among the source's events. */
   finish: (eventTypes: readonly string[]) => Promise<void>;
@@ -40,6 +52,13 @@ const majors = [16, 18];
 const recordEnvironment = "RUNNER_PARITY_RECORD";
 const heading = "## ";
 const same = "  = ";
+
+/** Each table of the schema that holds rows, and how many. A new table that stays empty does not change the answer. */
+export const countedTablesSql = `SELECT name,rows FROM (
+    SELECT c.relname::text AS name,
+      (xpath('/row/n/text()',query_to_xml(format('SELECT count(*) AS n FROM %I.%I',n.nspname,c.relname),false,true,'')))[1]::text::int AS rows
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r'
+  ) counted WHERE rows>0 ORDER BY name COLLATE "C"`;
 
 /** Ids and times that are the same on every run, for the store that appends a spec's source events. */
 export function fixedEventIdentity(): { now: () => IsoUtcTimestamp; createEventId: () => EventId } {
@@ -57,7 +76,9 @@ export async function openRecordedIncumbent(
     spec: string;
     major: number;
     source: PgTransactionalPool;
-    incumbent: PgTransactionalPool;
+    native: PgTransactionalPool;
+    /** Absent once the group's TypeScript is gone. */
+    incumbent?: PgTransactionalPool;
     mode?: string;
   }>,
 ): Promise<RecordedIncumbent> {
@@ -66,24 +87,35 @@ export async function openRecordedIncumbent(
   const spec = fileURLToPath(config.spec);
   const file = spec.replace(/\.test\.ts$/u, "") + ".recorded.txt";
   if (file === spec + ".recorded.txt") throw new Error("A recorded parity spec is a .test.ts file.");
-  const title = `# What TypeScript did in ${basename(spec)}. Written by that spec, not by hand.`;
-  const alone = mode === "alone";
-  const kept = existsSync(file) ? parseRecord(readFileSync(file, "utf8"), title) : undefined;
+  const title = `# What ${basename(spec)} has to leave behind. Written by that spec.`;
+  const { incumbent } = config;
+  const alone = mode === "alone" || !incumbent;
+  const author = incumbent ? "TypeScript" : "the native side";
+  const again = incumbent
+    ? "If the spec or its TypeScript changed on purpose, record it again on PostgreSQL 16 and 18."
+    : "If the change is intended, record it from the native side on PostgreSQL 16 and 18, and read the diff.";
+  /** Writes the record from the native side, with what the last one says TypeScript returned. */
+  const accepts = !incumbent && mode === "write";
+  const kept = existsSync(file) ? parseRecord(readFileSync(file, "utf8"), title, again) : undefined;
   if (alone && !kept) throw new Error(`${basename(file)} is missing: nothing was recorded.`);
-  if (alone && !isDeepStrictEqual(kept!.majors, majors))
+  if (alone && !accepts && !isDeepStrictEqual(kept!.majors, majors))
     throw new Error(`${basename(file)} was recorded on PostgreSQL ${kept!.majors.join(" and ")} only.`);
   const { rows: zone } = await config.source.query<{ utc: boolean }>("SELECT extract(timezone FROM now())=0 AS utc");
   if (!zone[0]?.utc) throw new Error("A recorded parity spec needs a server in UTC: its rows hold times as text.");
 
   const entries: Entry[] = [];
   const mended = new Set<number>();
-  const labels = new Set<string>();
+  const labels = new Set(["end"]);
   let running = 0;
 
   const begin = (head: string): Entry => {
     const entry: Entry = { head };
     const at = entries.push(entry) - 1;
-    if (alone) {
+    if (accepts) {
+      const old = kept!.entries.find((recorded) => nameOf(recorded.head) === nameOf(head));
+      // A run that is new has no result yet. Where the spec looks at one, it is written into the file by hand.
+      if (old || head.startsWith(heading)) entry.outcome = old?.outcome ?? { kind: "value", value: "null" };
+    } else if (alone) {
       const recorded = kept!.entries[at];
       if (recorded?.head !== head)
         throw new Error(`The record has "${recorded?.head ?? "nothing more"}" where the spec has "${head}". ${again}`);
@@ -104,11 +136,15 @@ export async function openRecordedIncumbent(
   };
 
   async function query<Row>(sql: string, values: readonly unknown[] = []): Promise<PgQueryResult<Row>> {
-    if (running > 0) return config.incumbent.query<Row>(sql, values);
+    if (running > 0) return incumbent!.query<Row>(sql, values);
     const entry = begin(statementName(sql, values));
-    if (!alone)
+    const reads = /^\s*(?:select|with)\b/iu.test(sql) && !/\b(?:insert|update|delete)\b/iu.test(sql);
+    // What changes TypeScript's database changes the native one in a statement of its own.
+    if (accepts && !reads) entry.outcome ??= { kind: "rows", rows: [], changed: null };
+    const database = accepts ? (reads ? config.native : undefined) : alone ? undefined : incumbent;
+    if (database)
       try {
-        const { rows, rowCount } = await config.incumbent.query<Row>(sql, values);
+        const { rows, rowCount } = await database.query<Row>(sql, values);
         entry.outcome = { kind: "rows", rows: rows.map(toText), changed: rows.length > 0 ? null : (rowCount ?? null) };
       } catch (error) {
         entry.outcome = { kind: "threw", message: messageOf(error) };
@@ -122,7 +158,13 @@ export async function openRecordedIncumbent(
 
   return {
     alone,
-    pool: { connect: () => config.incumbent.connect(), query: query as PgTransactionalPool["query"] },
+    pool: {
+      connect: async () => {
+        if (!incumbent) throw new Error("TypeScript's database is gone: nothing can be written to it.");
+        return incumbent.connect();
+      },
+      query: query as PgTransactionalPool["query"],
+    },
     mended: (globalPosition) => void mended.add(globalPosition),
     async ran<T>(label: string, work: () => Promise<T>): Promise<T> {
       if (!/^[\w .-]+$/u.test(label) || labels.has(label)) throw new Error(`"${label}" cannot name another run.`);
@@ -150,25 +192,28 @@ export async function openRecordedIncumbent(
           GROUP BY event_type ORDER BY event_type COLLATE "C"`,
         [eventTypes],
       );
+      begin(`${heading}end, ${await sourceEvents()}`).outcome = { kind: "value", value: "null" };
       const missing = eventTypes.filter((type) => !rows.some((row) => row.type === type));
       if (missing.length > 0) throw new Error(`The spec has no event of ${missing.join(", ")}.`);
-      if (alone && entries.length !== kept!.entries.length)
-        throw new Error(`The record goes on with "${kept!.entries[entries.length]!.head}". ${again}`);
       const now = { types: rows.map((row) => `${row.type} ${row.events}`), entries };
       const body = renderBody(now);
-      if (kept) {
-        const before = renderBody(kept);
-        if (body !== before) throw new Error(`${basename(file)} ${firstDifference(before, body)} ${again}`);
-      }
-      if (mode !== "write") return;
-      const written = majors.filter((major) => major === config.major || kept?.majors.includes(major));
-      writeFileSync(file, `${title}\npostgres ${written.join(" ")}\n${body}`);
+      const before = kept && renderBody(kept);
+      const differs = before !== undefined && body !== before;
+      const other = kept?.majors.length === 1 && kept.majors[0] !== config.major && kept.author === author;
+      // A whole record that says something else is begun anew. Half of one has to be met by the other server.
+      if (differs && (mode !== "write" || other))
+        throw new Error(
+          `${basename(file)} ${firstDifference(before, body)} ${other ? `PostgreSQL ${kept.majors[0]} wrote it.` : again}`,
+        );
+      if (mode !== "write" || (kept && !differs && kept.author !== author)) return;
+      const written = majors.filter((major) => major === config.major || (!differs && kept?.majors.includes(major)));
+      writeFileSync(file, `${title}\nfrom ${author} on PostgreSQL ${written.join(" ")}\n${body}`);
     },
   };
 }
 
-const again =
-  "If the spec or its TypeScript changed on purpose, delete the file and record it again on PostgreSQL 16 and 18.";
+/** An entry's name without the source events it came after. */
+const nameOf = (head: string) => head.replace(/, after \d+ events \w+$/u, "");
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -253,11 +298,12 @@ function renderBody({ types, entries }: Body): string {
   return lines.join("\n") + "\n";
 }
 
-function parseRecord(text: string, title: string): Body & { majors: readonly number[] } {
+function parseRecord(text: string, title: string, again: string): Body & { author: string; majors: readonly number[] } {
   // A checkout may have turned the line ends.
   const [first, server, ...lines] = text.replaceAll("\r\n", "\n").split("\n");
   const unreadable = () => new Error("The record cannot be read. " + again);
-  if (first !== title || !server?.startsWith("postgres ") || lines.pop() !== "") throw unreadable();
+  const origin = /^from (TypeScript|the native side) on PostgreSQL ([\d ]+)$/u.exec(server ?? "");
+  if (first !== title || !origin || lines.pop() !== "") throw unreadable();
   const last = new Map<string, readonly string[]>();
   const types: string[] = [];
   const entries: Entry[] = [];
@@ -297,7 +343,7 @@ function parseRecord(text: string, title: string): Body & { majors: readonly num
     } else rows.push(told);
   }
   end();
-  return { types, entries, majors: server.slice("postgres ".length).split(" ").map(Number) };
+  return { types, entries, author: origin[1]!, majors: origin[2]!.split(" ").map(Number) };
 }
 
 function firstDifference(before: string, after: string): string {

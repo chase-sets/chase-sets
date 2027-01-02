@@ -285,8 +285,8 @@ counted and hashed so that a changed fixture is told as one.
 `RUNNER_PARITY_RECORD` chooses what a run does:
 
 - Not set: both sides run and are compared as before. Where there is a file, TypeScript has to do what it says.
-- `write`: the same, and the file is written once the test has passed. Delete the old one first, then run it on
-  PostgreSQL 16 and on 18. The second run has to do what the first wrote, or it fails.
+- `write`: the same, and the file is written once the test has passed. Run it on PostgreSQL 16 and on 18: the second run
+  has to do what the first wrote, or it fails.
 - `alone`: TypeScript does not run, and the native side is compared with the file. A file that only one of the two
   servers wrote is refused.
 
@@ -299,8 +299,16 @@ What the test has to do for it:
   recovery.
 - End with `recorded.finish(eventTypes)`, which refuses a test without an event of each type.
 
-Once the TypeScript is gone, pass `mode: "alone"` to `openRecordedIncumbent`. New cases are then written by hand.
+Before the TypeScript goes, run the test `alone` on both servers and say so in that change. A test can pass with both
+sides and still need something of TypeScript's. The workflow `Native Parity` does it with `recorded` set.
+
+Once the TypeScript is gone, leave `incumbent` out. The test then always runs alone. For a new case, a changed schema or
+an intended change of the native side, run it with `write` on both servers: the rows then come from the native side and
+the results of `ran` from the last file (a new one is `null`, and is written into the file by hand where the test looks at
+it). Nothing but the file's diff then says whether those rows are right, so check each changed one against the rule. The
+file's second line says who wrote it.
 
 The file cannot show the handover between the two, two workers that meet on one lease, or a value the native side leaves
-to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend the
-source event (`recorded.mended`).
+to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend
+the source event (`recorded.mended`), whose payload then no longer counts in the hash. An error is kept as its message
+alone. Whether TypeScript still does what the file says shows only in a run of both sides.

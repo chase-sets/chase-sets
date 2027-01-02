@@ -26,6 +26,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import {
+  countedTablesSql,
   fixedEventIdentity,
   openRecordedIncumbent,
 } from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
@@ -249,16 +250,8 @@ async function heads(db: PgQueryable) {
     )
   ).rows;
 }
-// The row count of every table: a command that wrote anywhere else would show.
-async function counts(db: PgQueryable) {
-  const { rows } = await db.query<{ name: string }>(
-    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
-  );
-  const { rows: counted } = await db.query(
-    rows.map(({ name }) => `SELECT '${name}' AS name,count(*)::int AS count FROM "${name}"`).join(" UNION ALL "),
-  );
-  return counted;
-}
+// The row count of every table that has any: a command that wrote anywhere else would show.
+const counts = async (db: PgQueryable) => (await db.query(countedTablesSql)).rows;
 // Where the checkpoint and its recovery marker stand, and the group's generation.
 async function reached(db: PgQueryable) {
   const { rows } = await db.query(
@@ -385,6 +378,7 @@ it.skipIf(!config)(
         spec: import.meta.url,
         major: config.major,
         source,
+        native,
         incumbent: fixture.inc,
       });
       const inc = recorded.pool;
