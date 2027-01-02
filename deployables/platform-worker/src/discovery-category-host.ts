@@ -46,6 +46,7 @@ import {
   nativeJobDelivers,
   nativeJobRunsApart,
   nativeJobStandsAlone,
+  nativeJobWaitsForReaders,
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
   validNativeEbay,
@@ -1072,6 +1073,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     !(catalogPictures && validNativePictures(catalogPictures))
   )
     refused();
+  if (!pools && jobs.some(({ name }) => nativeJobWaitsForReaders(name))) refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
@@ -2788,6 +2790,12 @@ export async function startDiscoveryCategoryNative(
   if (schedule && !idle) {
     schedule = undefined;
     refuseSchedule("binding");
+  }
+  // A lane that waits for those who show a set's cards reads how far they are through the idle check's URLs.
+  if (!idle) {
+    for (const { name } of jobs.filter((job) => nativeJobWaitsForReaders(job.name)))
+      refuseJob(name, "host", "idle-check");
+    jobs = jobs.filter((job) => !nativeJobWaitsForReaders(job.name));
   }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.

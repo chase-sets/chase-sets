@@ -831,6 +831,9 @@ export const nativeApiStagingExcept = [
   // What several photos of a listing show, said at once. Tried in previews first.
   "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
+  // Importing a set, by a sync or by itself. Tried in previews first.
+  "POST /api/catalog/source-observations/catalog-sync-scope/runs",
+  "POST /api/catalog/source-observations/integration-jobs",
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.

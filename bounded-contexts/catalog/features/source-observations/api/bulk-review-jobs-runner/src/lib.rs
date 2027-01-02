@@ -15,6 +15,7 @@ pub mod postgres;
 pub mod promotion;
 #[cfg(test)]
 mod tests;
+pub mod wait;
 
 /// One stored event of a stream a review decides on.
 #[derive(Debug, Clone, PartialEq)]

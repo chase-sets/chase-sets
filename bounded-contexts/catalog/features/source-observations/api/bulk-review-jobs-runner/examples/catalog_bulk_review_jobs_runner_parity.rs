@@ -1,10 +1,12 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
 use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::{
+        brake::{Answer, Brake, Readers},
         pictures::{BucketSettings, Studio, StudioSettings},
         *,
     },
     promotion::rollout::{Rollout, Work},
+    wait::{Lag, Stored},
 };
 use chase_sets_projection_runner::{
     postgres::{append::commit_wakes, contexts::keep, lane::worker_stopping},
@@ -13,7 +15,10 @@ use chase_sets_projection_runner::{
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 use url::Url;
@@ -63,6 +68,32 @@ fn studio(of: &Value) -> Option<Studio> {
         public_url: text("publicUrl")?,
         stand_in: Some(here),
     })
+}
+
+/// A reader of a set's cards that is as far behind as the fixture says, and moves.
+#[derive(Debug)]
+struct Behind(Vec<i64>, AtomicUsize);
+
+impl Readers for Behind {
+    fn lags(&self) -> Answer<'_, Vec<Lag>> {
+        let read = self.1.fetch_add(1, Ordering::SeqCst);
+        let behind = self.0.get(read).or(self.0.last()).copied();
+        let stored = behind.map(|behind| Stored {
+            behind,
+            checkpoint: i64::try_from(read).unwrap_or(i64::MAX),
+            is_rebuilt: false,
+        });
+        let lag = Lag {
+            context: "discovery",
+            projection: "search",
+            stored,
+        };
+        Box::pin(async { Ok(vec![lag]) })
+    }
+
+    fn is_promotion_left(&self) -> Answer<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
 }
 
 /// How many counts a pass gave, and how many jobs it named as failed.
@@ -126,12 +157,45 @@ async fn probe(data: Value) -> Option<String> {
             None => None,
             Some(of) => Some(Arc::new(studio(of)?)),
         },
+        claims: match data.get("claims") {
+            None => None,
+            Some(of) => {
+                let most = |at: usize| i32::try_from(of.get(at)?.as_i64()?).ok();
+                Some(Claims {
+                    workflow: most(0)?,
+                    job: most(1)?,
+                })
+            }
+        },
+        brake: match data.get("behind") {
+            None => None,
+            Some(of) => {
+                let behind = of.as_array()?.iter().map(Value::as_i64);
+                let behind = Behind(behind.collect::<Option<_>>()?, AtomicUsize::new(0));
+                Some(Arc::new(Brake::new(Box::new(behind))))
+            }
+        },
     };
     // As a host does.
     if !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings) {
         return Some("settings refused".into());
     }
-    Some(match run_bulk_reviews(interval, target, control, owner).await {
+    let first = async || run_bulk_reviews(interval, target, control, owner).await;
+    let second = async || run_second_bulk_reviews(interval, target, control, owner).await;
+    Some(match data.get("lane").map(Value::as_u64) {
+        None | Some(Some(1)) => said(first().await),
+        Some(Some(2)) => said(second().await),
+        // Both at once, as in one host.
+        Some(Some(12)) => {
+            let (first, second) = tokio::join!(first(), second());
+            format!("{}; {}", said(first), said(second))
+        }
+        Some(_) => return None,
+    })
+}
+
+fn said(ran: Result<Done, Error>) -> String {
+    match ran {
         Ok(done) => receipt(&done),
         Err(Error::Identity) => "identity refused".into(),
         Err(Error::Lease) => "lease lost".into(),
@@ -140,7 +204,7 @@ async fn probe(data: Value) -> Option<String> {
         Err(Error::Drain) => "drain unconfirmed".into(),
         Err(Error::Session) => "session refused".into(),
         Err(_) => "pass refused".into(),
-    })
+    }
 }
 
 /// The next line of the input, or nothing where it ends or is too long.

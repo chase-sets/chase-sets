@@ -7,7 +7,7 @@
   "targetPattern": "bounded-contexts/checkout/features/cart/integrations/*",
   "classificationGuide": [
     "composite-projection-servable: default. Serve the route from a local view-owned projection fed by upstream events.",
-    "read-your-writes: the read follows the caller's own write; replace HTTP with a local mirror plus wake-before-wait (#2512).",
+    "read-your-writes: the read follows the caller's own write; replace HTTP with a local mirror plus a read-after-write freshness wait.",
     "genuinely-synchronous: only for reads that cannot be projected; requires a written justification."
   ],
   "entries": []

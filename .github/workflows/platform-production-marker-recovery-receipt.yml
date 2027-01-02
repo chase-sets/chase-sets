@@ -37,7 +37,8 @@ jobs:
       github.event.workflow_run.name == 'Platform Deploy' ||
       github.event.workflow_run.event == 'merge_group'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 5 minutes, and 30 that it waits at most for GitHub's API limit.
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
@@ -64,7 +65,7 @@ jobs:
       matrix:
         source: ${{ fromJSON(needs.find.outputs.sources) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     permissions:
       actions: read
       contents: read

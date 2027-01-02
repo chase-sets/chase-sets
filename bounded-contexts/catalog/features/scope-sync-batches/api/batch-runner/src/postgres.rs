@@ -8,6 +8,7 @@ use catalog_source_observation_run_status::{
     },
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{self, Rollout, Work};
+use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
@@ -19,10 +20,9 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::{Value, json};
-use std::{
-    cell::RefCell, collections::HashMap, num::NonZeroU32, sync::OnceLock, time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, sync::OnceLock, time::Duration};
 
+pub mod counts;
 mod paid;
 pub mod planned;
 mod requests;
@@ -35,7 +35,8 @@ pub use requests::{
     Closed, answered,
     current::{Current, current},
 };
-use start::{Start, Started, at, start};
+use start::at;
+pub use start::{Start, Started, start};
 
 const CATALOG: &str = "catalog";
 const TCGPLAYER: &str = "tcgplayer";
@@ -472,12 +473,12 @@ async fn begin(
         scope: &scope.scope,
         context: &scope.context,
         since: scope.since.as_deref(),
-        dispatch: &js::stringify(&json!([scope.batch, scope.id, attempt])),
-        purse: Purse {
+        dispatch: Some(&js::stringify(&json!([scope.batch, scope.id, attempt]))),
+        purse: Some(Purse {
             batch: &scope.batch,
             budget: &scope.budget,
             confirmed: &scope.confirmed,
-        },
+        }),
     };
     match start(handler, settings, &asked).await? {
         Started::Run(run) => {
@@ -504,6 +505,8 @@ async fn begin(
                 .await?;
             Ok(Begun::Left)
         }
+        // A batch has a limit, if only of none, and tells nothing of the account.
+        Started::NeedsLimit | Started::Elsewhere => Err(Error::State),
     }
 }
 
@@ -573,7 +576,7 @@ enum Observed {
 }
 
 /// `getCatalogSyncRun`, and what the worker makes of its status.
-async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<Observed, Error> {
+async fn observed(db: &impl Reads, run: &str, context: &Value) -> Result<Observed, Error> {
     let of = |at: &str| {
         context
             .pointer(at)
@@ -585,12 +588,10 @@ async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<O
         of("/audit/forAccountId"),
         of("/audit/performedByUserId"),
     );
-    let read = handler.prepare(LINKED_RUN_SQL).await?;
     let keys = [run, tenant, account, user, CANCELLED];
     let [run_, tenant_, account_, user_, cancelled_] = &keys;
-    let rows = handler
-        .query(&read, &[run_, tenant_, account_, user_, cancelled_])
-        .await?;
+    let binds = texts([run_, tenant_, account_, user_, cancelled_]);
+    let rows = db.read(LINKED_RUN_SQL, &binds).await?;
     let row = match rows.first() {
         Some(row) => match linked(row) {
             Some(row) => Some(row),

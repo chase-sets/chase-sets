@@ -243,13 +243,7 @@ fn starts_primary_reads_together_and_only_projects_exact_context_jobs() {
     assert_eq!(body["activeJobs"]["completeness"], "complete");
     assert_eq!(
         *f.calls.lock().unwrap(),
-        [
-            "readiness",
-            "profiles",
-            "recent",
-            "active",
-            "spend"
-        ]
+        ["readiness", "profiles", "recent", "active", "spend"]
     );
 }
 
@@ -303,10 +297,7 @@ fn absent_scope_never_reads_jobs_and_failed_sources_do_not_read_spend_or_fallbac
         body(&reply)["activeJobs"],
         json!({"items":[],"completeness":"complete"})
     );
-    assert_eq!(
-        *f.calls.lock().unwrap(),
-        ["readiness", "profiles", "spend"]
-    );
+    assert_eq!(*f.calls.lock().unwrap(), ["readiness", "profiles", "spend"]);
 
     for failed in ["readiness", "profiles", "recent", "active"] {
         let f = Fixture {

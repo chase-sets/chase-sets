@@ -238,7 +238,7 @@ components:
           memory: "128Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,POST /api/settlement/payouts,POST /api/settlement/payouts/preview"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/catalog/source-observations/catalog-sync-scope/runs,POST /api/catalog/source-observations/integration-jobs,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,POST /api/settlement/payouts,POST /api/settlement/payouts/preview"
         DATABASE_POOL_MAX: "2"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
@@ -572,10 +572,6 @@ components:
         value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"

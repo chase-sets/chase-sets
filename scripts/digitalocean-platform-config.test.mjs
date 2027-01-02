@@ -3120,7 +3120,7 @@ const markerPublishers = [
     consumer: "Mark production release",
     mintIf: undefined,
     consumerIf: undefined,
-    command: "node ./scripts/production-release-marker.mjs publish",
+    command: "node ./scripts/production-release-marker.mjs publish --wait-for-api-limit",
   },
   {
     jobId: "reconcile-production-marker",

@@ -92,10 +92,19 @@ export function validNativePictures(pictures: NativePictures) {
   return readable && validNativeBucket(pictures);
 }
 
+/** As `getPositiveNumberEnv` reads a count: what is no number above zero is the default, 1. */
+function positiveCount(value: string | undefined) {
+  const count = Number(value ?? 1);
+  return Number.isFinite(count) && count > 0 ? count : 1;
+}
+
+/** How many of the units its lanes take, this worker's own included, may be claimed at once. Nobody claims a part of one. */
+const claimLimit = (value: string | undefined) => String(Math.max(1, Math.floor(positiveCount(value))));
+
 /**
  * The host's settings for the lanes that promote the providers' records: each stop by its own name,
  * set or not, since the host refuses to start without one, whether Catalog takes this worker for
- * production, and where the pictures go.
+ * production, how many units may be claimed at once, and where the pictures go.
  */
 export function nativeCatalogPromotionEnvironment(
   pictures: NativePictures,
@@ -105,6 +114,8 @@ export function nativeCatalogPromotionEnvironment(
   return {
     ...Object.fromEntries(PROMOTION_STOPS.map((name) => [name, environment[name] ?? ""])),
     NATIVE_CATALOG_PRODUCTION: deployed?.toLowerCase() === "production" ? "on" : "off",
+    NATIVE_CATALOG_CLAIMS: claimLimit(environment.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS),
+    NATIVE_CATALOG_CLAIMS_PER_JOB: claimLimit(environment.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB),
     ...pictureEnvironment("NATIVE_CATALOG_PICTURE", pictures),
   };
 }
@@ -115,9 +126,7 @@ export function nativeCatalogPromotionEnvironment(
  * imports before its own jobs, and only one runtime may.
  */
 export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
-  // As `getPositiveNumberEnv` reads it: what is no number above zero is the default.
-  const lanes = Number(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT ?? 1);
-  const hasOneLane = lanes === 1 || !Number.isFinite(lanes) || lanes <= 0;
+  const hasOneLane = positiveCount(environment.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT) === 1;
   return hasOneLane && !environment.SCRYDEX_API_KEY?.trim();
 }
 

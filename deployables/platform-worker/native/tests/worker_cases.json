@@ -331,11 +331,12 @@
       "CHASE_SETS_IMPLEMENTATION_SHA": "0123456789abcdef0123456789abcdef01234567",
       "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
       "WORKER_NATIVE_PROJECTION_GROUPS": "allocation,hold,hold-collision,item,item-ledger,recovered-item,reservation,restock-decision,storage-location,turnaround,authenticity,dismissal,scope-mapping,catalog-category,catalog-field,catalog-template,blueprint,component,dimension,reference-data,scope-registry,admin-blueprint,admin-category,admin-component,admin-item,source-observe,alias,measures,catalog-item,product-contents,cart,checkout-session,shared-page,api-key,invitation,user-preferences,shipping-address,founder-claim,postage-policy,payment-page,order-email,support-cancel,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,evidence-erasure,founders-window,founder-number,case-opening,case-delivery,reserve-outcome,payment-capture,offer-accept,offer-batch-end,offer-work,channel-sold,collision-case,measure-publish,order-page,ship-cancel,hold-facts,balance-pause,inventory-supply,payout-hold,shipped-outcome,coverage-reserve,coverage-recover,returned-stock,recovered-intake,shipment-source,order-reserve,order-dispatch,group-admission,order-source,fraud-hold,channel-order,label-postage,payment-source,funding-source,buyer-instrument,instrument-check,account-closure,dispute-submit,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,waitlist,payout-readiness,coverage,payouts,payout-email,wallets,auth-account,auth-capability,auth-invitation,auth-membership,auth-user,item-facts,channel-shipped,channel-catalog,channel-stock,channel-listing,channel-state,channel-connect,sync-run,checkout-supply,checkout-offer,pay-affordance,payment-summary,list-picker,saved-list,terms-account,alert-notify,alert-page,listing-photo,fulfill-account,support-return,shipment-email,channel-record,shipment-page,return-shipment,inv-catalog,cart-catalog,cart-picture,list-catalog,listing-catalog,listing-picture,card-variant,policy-channels,policy-feedback,policy-discovery,policy-identity,policy-market,policy-ordering,policy-payments,policy-ops,policy-pricing,policy-presence,policy-settle,policy-terms,turnaround-pub,review-account,review-orders,review-ships,review-support,metrics-orders,metrics-ships,metrics-support,metrics-disputes,dispute-holds,dispute-orders,dispute-support,notice-disputes,offer-payment,offer-policy,managed-offer,offer,review-hold,review,review-notice,ordering-supply,ordering-account,dispute-evidence,payment-orders,refunds,wallet-funding,payment-email,refund-email,account-appeal,terms-attention,support-orders,return-label,support-email,price-fulfill,price-market,price-orders,price-inventory,price-catalog,discovery-offer,item-detail,feed-row,identity-account,consent,consent-state,membership,identity-user,magic-link-email,auth-session,csat-invitation,feedback-case,case-attention,ops-feedback,csat-analytics,evidence-locator,ebay-setup,support-page,affected-line,refund-basis,seller-accounts,sell-list,listing-options,payments-risk,support-hold,hold-release,market,ship-evidence,doc-review,list-valuation,review-opp,money-timeline,risk-alert,reported-content,appeal-interest,compliance-sales,waitlist-email,account-page,listing-supply,settle-risk,listing-page,market-trades,notice-facts,repricing-signal,observe-retry,listing-stock,sold-quantity,quantity-claims,desired-state,order-webhook,seller-evidence,cancel-refund,support-refund",
-      "WORKER_NATIVE_JOBS": "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,marketplace.unlisted-stock-work,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,settlement.liability-reconciliation,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,discovery.search-embedding-enrichment,discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-order-fulfillment-observations,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,retention-sweeps,durable-jobs.retention,work-signals.cleanup,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-grant-revocation-recovery,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+      "WORKER_NATIVE_JOBS": "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,marketplace.unlisted-stock-work,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,settlement.liability-reconciliation,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,discovery.search-embedding-enrichment,discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-order-fulfillment-observations,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,retention-sweeps,durable-jobs.retention,work-signals.cleanup,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-grant-revocation-recovery,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
       "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED": "true",
       "EBAY_LISTING_COMPARISON_ENABLED": "true",
       "EBAY_LISTING_PHOTOS_ENABLED": "true",
-      "LOST_DISPUTE_CANCELLATION_FROM": "2027-01-15T00:00:00.000Z"
+      "LOST_DISPUTE_CANCELLATION_FROM": "2027-01-15T00:00:00.000Z",
+      "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2"
     },
     "runs": [
       "auth.agent-grant-revocation-recovery",
@@ -375,6 +376,7 @@
       "inventory.checkout-hold-expiry",
       "job:catalog.authoring-bulk-jobs.lane-1",
       "job:catalog.source-observation-bulk-jobs.lane-1",
+      "job:catalog.source-observation-bulk-jobs.lane-2",
       "job:catalog.source-observation-integration-jobs.lane-1",
       "job:channels.ebay-listing-checks.lane-1",
       "job:channels.ebay-listing-labels.lane-1",
@@ -564,12 +566,14 @@
       "DISCOVERY_CATEGORY_SOCKET": "socket",
       "DISCOVERY_IDLE_SOCKET": "socket",
       "DISCOVERY_PICKER_SOCKET": "socket",
-      "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+      "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
       "DISCOVERY_SCHEDULE_DELIVERIES": "auth.agent-webhook-dispatcher,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
       "DISCOVERY_SCHEDULE_OWNER": "worker-1",
       "DISCOVERY_SCHEDULE_SOCKET": "socket",
       "DISCOVERY_SEARCH_ALIASES": "on",
       "DISCOVERY_SEARCH_SOCKET": "socket",
+      "NATIVE_CATALOG_CLAIMS": "1",
+      "NATIVE_CATALOG_CLAIMS_PER_JOB": "1",
       "NATIVE_CATALOG_ENVIRONMENT": "staging",
       "NATIVE_CATALOG_PICTURE_ACCESS_KEY_ID": "a",
       "NATIVE_CATALOG_PICTURE_BUCKET": "files",
@@ -1020,6 +1024,9 @@
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_INTERVAL_MS": "1000",
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_SOCKET": "socket",
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_WAKES": "catalog,marketplace",
+      "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": "1000",
+      "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_SOCKET": "socket",
+      "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": "catalog,marketplace",
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_INTERVAL_MS": "1000",
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_SOCKET": "socket",
       "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_WAKES": "catalog,marketplace",
@@ -1344,6 +1351,8 @@
         "DISCOVERY_CATEGORY_SETTLEMENT_URL": null,
         "DISCOVERY_SCHEDULE_APART": "",
         "DISCOVERY_SCHEDULE_DELIVERIES": "",
+        "NATIVE_CATALOG_CLAIMS": null,
+        "NATIVE_CATALOG_CLAIMS_PER_JOB": null,
         "NATIVE_CATALOG_ENVIRONMENT": null,
         "NATIVE_CATALOG_PICTURE_ACCESS_KEY_ID": null,
         "NATIVE_CATALOG_PICTURE_BUCKET": null,
@@ -1794,6 +1803,9 @@
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_INTERVAL_MS": null,
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_SOCKET": null,
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_WAKES": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_SOCKET": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": null,
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_INTERVAL_MS": null,
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_SOCKET": null,
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_WAKES": null,
@@ -2078,6 +2090,7 @@
         ["fulfillment.channel-label-purchase-reconciliation", "easypost"],
         ["fulfillment.postage-operation-reconciliation", "easypost"],
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
         ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"]
       ]
     },
@@ -2108,7 +2121,7 @@
         "catalog.display-identity-recompute"
       ],
       "given": {
-        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_GOOGLE_MERCHANT_ACCOUNT_ID": null,
         "NATIVE_GOOGLE_MERCHANT_COUNTRY": null,
         "NATIVE_GOOGLE_MERCHANT_DATA_SOURCE_ID": null,
@@ -2250,6 +2263,7 @@
         "NATIVE_JOB_INVENTORY_CHECKOUT_HOLD_EXPIRY_WAKES": "off",
         "NATIVE_JOB_JOB_CATALOG_AUTHORING_BULK_JOBS_LANE_1_WAKES": "off",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_WAKES": "off",
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": "off",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_WAKES": "off",
         "NATIVE_JOB_JOB_CHANNELS_EBAY_LISTING_CHECKS_LANE_1_WAKES": "off",
         "NATIVE_JOB_JOB_CHANNELS_EBAY_LISTING_LABELS_LANE_1_WAKES": "off",
@@ -2350,6 +2364,7 @@
         "NATIVE_JOB_INVENTORY_CHECKOUT_HOLD_EXPIRY_WAKES": "marketplace",
         "NATIVE_JOB_JOB_CATALOG_AUTHORING_BULK_JOBS_LANE_1_WAKES": "marketplace",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_1_WAKES": "marketplace",
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": "marketplace",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_INTEGRATION_JOBS_LANE_1_WAKES": "marketplace",
         "NATIVE_JOB_JOB_CHANNELS_EBAY_LISTING_CHECKS_LANE_1_WAKES": "off",
         "NATIVE_JOB_JOB_CHANNELS_EBAY_LISTING_LABELS_LANE_1_WAKES": "off",
@@ -2594,7 +2609,7 @@
         "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED": null,
         "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_CACHE_ONLY": null,
         "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_DISABLED": null,
-        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_EVIDENCE_ACCESS_KEY_ID": null,
         "NATIVE_EVIDENCE_BINDING_JSON": null,
         "NATIVE_EVIDENCE_BUCKET": null,
@@ -2716,6 +2731,8 @@
       "env": {
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "2",
         "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2",
         "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT": "2",
         "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT": "2",
         "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "2",
@@ -2726,7 +2743,6 @@
       },
       "begins": [
         "job:catalog.authoring-bulk-jobs.lane-2",
-        "job:catalog.source-observation-bulk-jobs.lane-2",
         "job:channels.outbound-operations.lane-2",
         "job:inventory.import-batch-jobs.lane-2",
         "job:pricing.bulk-reprice-jobs.lane-2",
@@ -2737,7 +2753,10 @@
       ],
       "ends": [],
       "leftOut": [],
-      "given": {}
+      "given": {
+        "NATIVE_CATALOG_CLAIMS": "2",
+        "NATIVE_CATALOG_CLAIMS_PER_JOB": "2"
+      }
     },
     {
       "name": "a second lane of imports",
@@ -2758,6 +2777,50 @@
       "ends": [],
       "leftOut": [],
       "given": {}
+    },
+    {
+      "name": "one lane of promotions",
+      "env": {
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "1"
+      },
+      "begins": [],
+      "ends": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "leftOut": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "given": {
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_SOCKET": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": null
+      }
+    },
+    {
+      "name": "a number of promotion lanes that is none",
+      "env": {
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": ""
+      },
+      "begins": [],
+      "ends": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "leftOut": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "given": {
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_SOCKET": null,
+        "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_WAKES": null
+      }
+    },
+    {
+      "name": "promotions that claim more at once",
+      "env": {
+        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "4",
+        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_CLAIMS": "4",
+        "NATIVE_CATALOG_CLAIMS_PER_JOB": "2"
+      }
     },
     {
       "name": "a key for Scrydex",
@@ -2831,6 +2894,7 @@
         ["fulfillment.channel-label-purchase-reconciliation", "easypost"],
         ["fulfillment.postage-operation-reconciliation", "easypost"],
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
         ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
         ["support-evidence-operation-cleanup", "evidence"],
         ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
@@ -2893,6 +2957,7 @@
         ["public-presence.notification-dispatcher", "email"],
         ["settlement.notification-dispatcher", "email"],
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
         ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
         ["support-evidence-operation-cleanup", "evidence"],
         ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
@@ -2926,6 +2991,7 @@
         ["public-presence.notification-dispatcher", "email"],
         ["settlement.notification-dispatcher", "email"],
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
         ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
         ["support-evidence-operation-cleanup", "evidence"],
         ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
@@ -2944,6 +3010,7 @@
       "leftOut": [],
       "refused": [
         ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
         ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
         ["support-evidence-operation-cleanup", "evidence"],
         ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
@@ -3151,7 +3218,7 @@
         "channels.ebay-listing-comparison"
       ],
       "given": {
-        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_EBAY_CLIENT_ID": null,
         "NATIVE_EBAY_CLIENT_SECRET": null,
         "NATIVE_EBAY_ENVIRONMENT": "off",
@@ -3206,7 +3273,7 @@
       "ends": ["support-evidence-operation-cleanup"],
       "leftOut": ["support-evidence-operation-cleanup"],
       "given": {
-        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
+        "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_EVIDENCE_ACCESS_KEY_ID": null,
         "NATIVE_EVIDENCE_BINDING_JSON": null,
         "NATIVE_EVIDENCE_BUCKET": null,
@@ -3438,7 +3505,9 @@
       "leftOut": [],
       "refused": [
         ["native-idle-check", "binding"],
-        ["native-schedule", "binding"]
+        ["native-schedule", "binding"],
+        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
       ]
     },
     {
@@ -3461,7 +3530,9 @@
       "leftOut": [],
       "refused": [
         ["native-idle-check", "binding"],
-        ["native-schedule", "binding"]
+        ["native-schedule", "binding"],
+        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
       ]
     },
     {
@@ -3574,7 +3645,9 @@
         ["durable-jobs.retention", "binding"],
         ["settlement.notification-dispatcher", "binding"],
         ["native-idle-check", "binding"],
-        ["native-schedule", "binding"]
+        ["native-schedule", "binding"],
+        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
       ]
     },
     {
@@ -3640,6 +3713,8 @@
       "refused": [
         ["native-idle-check", "binding"],
         ["native-schedule", "binding"],
+        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
+        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"],
         ["host", "binding"]
       ]
     }

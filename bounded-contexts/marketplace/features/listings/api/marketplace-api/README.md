@@ -217,8 +217,9 @@ in Inventory.
    the two is finished by the next one. A listing that as many accounts reported as the policy
    `marketplace.listing-report-auto-unlist` asks for, within its days, goes off sale (`listing_reports.rs`): 3 in 7
    days unless that policy says otherwise. What a visitor reports is for the operators, and is not counted. That is an append of its own between the two, which settles what rests on
-   the listing first and is tried up to three times. A report made before the listing last went on sale does not take
-   it off again, unless it is the one that is sent.
+   the listing first and is tried up to three times, but not where its COMMIT got no answer in time: that is 500, and
+   the same report sent again does the rest. A report made before the listing last went on sale does not take it off
+   again, unless it is the one that is sent.
 3. A review is decided from its own events, and appended at the version they were read at. Which review an
    account may change, and whether it may write one of an order, is asked of the read model. The id of a new one
    is made of the order, the direction and how many of it were taken back, so of two sent at once, to whichever
@@ -292,8 +293,10 @@ in Inventory.
     it. A change of a photo has no such name and is 500 at once. So is a connection or a query that took too long.
 17. Whoever publishes a listing or accepts an offer is refused where Channels knows of an eBay listing that may still
     sell the item or has sold it. To publish, Channels is asked before the certificate, the price, the evidence and
-    the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask. An
-    eBay listing the seller has confirmed, and one that is managed here, hold nothing back.
+    the stock are looked at, and for an offer once there is stock for it. A new quantity for a listing that sold every
+    unit asks last of all, because the listing goes back on sale with it. Where its seller had paused it before, it stays
+    paused, and only publishing asks. No other change of a quantity asks. An eBay listing the seller has confirmed, and
+    one that is managed here, hold nothing back.
 18. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A

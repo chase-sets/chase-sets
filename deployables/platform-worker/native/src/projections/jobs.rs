@@ -204,6 +204,7 @@ jobs! {
     "catalog.display-identity-recompute" => catalog_recomputes::run_display_identity_recompute, DisplayIdentityRecompute;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
+    "job:catalog.source-observation-bulk-jobs.lane-2" => catalog_reviews::run_second_bulk_reviews, SecondBulkReviews, FURTHER;
     "job:catalog.source-observation-integration-jobs.lane-1" => catalog_imports::run_imports, Imports, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
@@ -420,20 +421,26 @@ pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
     provider_scopes::STOPS.into_iter()
 }
 
-/// The lane that promotes what an operator chose of the providers' records, and the one that imports
-/// them and brings those promoted earlier up to date. The worker gives both, before their first
-/// pass, each setting that may stop a promotion by its own name (`promotion_stops`), whether this is
-/// production, `on` or `off` (`PROMOTES_IN_PRODUCTION`), and where it makes and keeps the cards'
-/// pictures (`PICTURES` and, for another address than the region's own at AWS, `PICTURES_ENDPOINT`).
+/// The lanes that promote what an operator chose of the providers' records, two at most, and the one
+/// that imports them and brings those promoted earlier up to date. The worker gives each, before its
+/// first pass, every setting that may stop a promotion by its own name (`promotion_stops`), whether
+/// this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`), how many records may be claimed at a
+/// time (`CLAIMS`), and where it makes and keeps the cards' pictures (`PICTURES` and, for another
+/// address than the region's own at AWS, `PICTURES_ENDPOINT`).
 pub const PROMOTING: &str = "job:catalog.source-observation-bulk-jobs.lane-1";
+pub const PROMOTING_TOO: &str = "job:catalog.source-observation-bulk-jobs.lane-2";
+/// Each of them has an admission of its own, so that they work beside each other.
+pub const PROMOTIONS: [&str; 2] = [PROMOTING, PROMOTING_TOO];
 pub const IMPORTING: &str = "job:catalog.source-observation-integration-jobs.lane-1";
 pub fn promotes(name: &str) -> bool {
-    [PROMOTING, IMPORTING].contains(&name)
+    PROMOTIONS.contains(&name) || name == IMPORTING
 }
 pub fn promotion_stops() -> impl Iterator<Item = &'static str> {
     promotion_stops::SETTINGS.into_iter()
 }
 pub const PROMOTES_IN_PRODUCTION: &str = "NATIVE_CATALOG_PRODUCTION";
+/// Whole numbers: of all jobs together and of one, by the lanes of every runtime.
+pub const CLAIMS: [&str; 2] = ["NATIVE_CATALOG_CLAIMS", "NATIVE_CATALOG_CLAIMS_PER_JOB"];
 /// The program that makes a picture's sizes, the libvips it does so with, the address anyone
 /// reads the bucket at, and the bucket, whose last setting is `on` or `off`.
 pub const PICTURES: [&str; 8] = [

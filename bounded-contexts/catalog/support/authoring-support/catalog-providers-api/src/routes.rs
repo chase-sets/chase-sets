@@ -3,16 +3,17 @@
 use crate::{
     CATALOG, NAME, batches, confirm,
     connections::{self, Standing},
-    ledger, overview, queue, scopes,
+    counts, ledger, overview, queue, refresh, scopes,
     scrydex::Scrydex,
     units,
     usage::{Account, Usage},
-    workbench::{self, SOURCE_OPTIONS, SURFACE},
+    workbench::{self, IMPORT_PREVIEW, SOURCE_OPTIONS, SURFACE},
 };
 use catalog_scope_sync_count_quote::CountAccountSlot;
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Refusals,
     Relayed, Rule, Setting, Waits,
+    sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_catalog_api::{
     PROJECTIONS,
@@ -21,6 +22,7 @@ use chase_sets_catalog_api::{
     requests::{ATTENTION_QUEUE, Stop, any},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Controls, EVIDENCE_SETTINGS};
+use chase_sets_catalog_provider_scope_refresh_runner::postgres::Settings;
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_projection_runner::{js, time};
 use http::Method;
@@ -30,15 +32,34 @@ use std::sync::Arc;
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
 const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
 const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
+const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
+const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
+const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
+
+/// What is told of counts, which nobody in between keeps.
+const COUNTS: [&str; 3] = [QUOTE, QUOTED, ACQUIRE];
+const UNKEPT: &[(&str, &str)] = &[("cache-control", "no-store")];
 
 const KEY: &str = "SCRYDEX_API_KEY";
 const TEAM: &str = "SCRYDEX_TEAM_ID";
 /// A plain HTTP address on this machine that is asked instead of Scrydex, for a test.
 const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
+/// The same in front of the providers that cost nothing. It answers for `https://host/path` at
+/// `<address>/host/path`.
+const PROVIDERS_STAND_IN: &str = "NATIVE_CATALOG_PROVIDERS_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 5] = [KEY, TEAM, STAND_IN, CREDENTIALS, scopes::STAND_IN];
+const OWN: [&str; 7] = [
+    KEY,
+    TEAM,
+    STAND_IN,
+    PROVIDERS_STAND_IN,
+    CREDENTIALS,
+    scopes::STAND_IN,
+    TRUSTS_PROXY.name,
+];
 
 /// Each may be missing, which has a meaning of its own.
 const SETTINGS: [Setting; EVIDENCE_SETTINGS.len() + OWN.len()] = {
@@ -93,9 +114,14 @@ pub static CONTEXT: Context = Context {
             of_an_operator(ATTENTION_QUEUE, Waits::All),
             of_an_operator(SURFACE, Waits::All),
             of_an_operator(SOURCE_OPTIONS, Waits::All),
+            of_an_operator(IMPORT_PREVIEW, Waits::All),
             rule(Method::POST, PREVIEW, "catalog.manage", Waits::None),
             rule(Method::POST, CONFIRM, "catalog.manage", Waits::None),
+            rule(Method::POST, QUOTE, "catalog.manage", Waits::None),
+            rule(Method::POST, ACQUIRE, "catalog.manage", Waits::None),
             rule(Method::POST, CREATE, "catalog.manage", Waits::None),
+            rule(Method::POST, REFRESH, "catalog.manage", Waits::None),
+            of_an_operator(QUOTED, Waits::All),
         ],
         relayed: &[
             // The Catalog's other context answers it.
@@ -117,7 +143,7 @@ struct Routes {
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         let able = Able::of(|name| hosted.setting(name).map(str::to_owned));
-        let standing = able.and_then(|able| able.standing(hosted.database(CATALOG)));
+        let standing = able.and_then(|able| able.standing(hosted));
         let asking = match &standing {
             Some(Standing::Asking(asking)) => Some(Arc::clone(asking)),
             Some(Standing::NoKey(_)) | None => None,
@@ -148,6 +174,7 @@ struct Key {
     scrydex: Scrydex,
     slot: CountAccountSlot,
     environment: String,
+    discovery: Settings,
 }
 
 impl Able {
@@ -158,10 +185,13 @@ impl Able {
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
             (None | Some("present"), Some((key, team))) => {
                 let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;
+                let stand_in = set(PROVIDERS_STAND_IN);
+                let discovery = Settings::read(&setting, stand_in.as_deref()).ok()?;
                 Some(Key {
                     slot: ledger::slot(&environment)?,
                     scrydex: Scrydex::new(&key, &team, set(STAND_IN).as_deref())?,
                     environment,
+                    discovery: discovery.with_lists_of(refresh::LONGEST_LIST),
                 })
             }
             (Some("missing"), None) => None,
@@ -173,7 +203,8 @@ impl Able {
         })
     }
 
-    fn standing(self, catalog: Pool) -> Option<Standing> {
+    fn standing(self, hosted: &Hosted) -> Option<Standing> {
+        let catalog = hosted.database(CATALOG);
         let since = time::iso(dates::now())?;
         let Self { controls, key } = self;
         Some(match key {
@@ -183,6 +214,8 @@ impl Able {
                 environment: key.environment,
                 controls,
                 since,
+                discovery: Arc::new(key.discovery),
+                sites: Sites::of(hosted),
             })),
             None => Standing::NoKey(NoKey {
                 catalog,
@@ -215,7 +248,7 @@ impl NoKey {
     }
 }
 
-/// What a process needs to ask Scrydex for the Catalog.
+/// What a process needs to ask providers for the Catalog.
 pub struct Asking {
     pub catalog: Pool,
     /// Whose counts of a provider's sets are read.
@@ -224,6 +257,9 @@ pub struct Asking {
     /// When the settings were read.
     since: String,
     pub account: Arc<Account>,
+    /// How the providers that cost nothing are asked what they list.
+    pub discovery: Arc<Settings>,
+    sites: Sites,
 }
 
 impl Asking {
@@ -234,6 +270,43 @@ impl Asking {
         let usage = self.account.usage().await?;
         units::told(&versions, &self.controls, &usage, (&self.since, &now()?))
     }
+
+    /// What is asked of the counts of sets, by an administrator of the platform and from its own pages.
+    async fn counts(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        if !counts::is_admitted(&rule.method, &call, acting.as_ref(), self.sites) {
+            return Ok(counts::forbidden());
+        }
+        let caller = call.signed_in()?.clone();
+        let answer = if rule.path == QUOTED {
+            counts::quoted(self, &caller, call.params.get("quoteId"), &call.query).await
+        } else {
+            match any(call.body).await {
+                Ok(sent) => {
+                    let sent = sent.unwrap_or_default();
+                    if rule.path == ACQUIRE {
+                        counts::acquired(self, &caller, &sent).await
+                    } else {
+                        counts::quote(self, &caller, &sent).await
+                    }
+                }
+                Err(stop) => Err(stop),
+            }
+        };
+        told(answer)
+    }
+}
+
+/// The answer to a request, whatever it came to.
+fn told(answer: Result<Answer, Stop>) -> Result<Answer, Failed> {
+    match answer {
+        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
+        Err(Stop::Failed(failed)) => Err(failed),
+    }
 }
 
 pub fn now() -> Result<String, Failed> {
@@ -241,6 +314,20 @@ pub fn now() -> Result<String, Failed> {
 }
 
 impl Answers for Routes {
+    /// Scrydex is asked for one set after the other, and each may take a second or more. A provider's lists
+    /// take as long as it likes.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        [ACQUIRE, REFRESH].contains(&rule.path)
+    }
+
+    fn always(&self, rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        if COUNTS.contains(&rule.path) {
+            UNKEPT
+        } else {
+            &[]
+        }
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -253,10 +340,7 @@ impl Answers for Routes {
     ) -> Answering {
         Box::pin(async move {
             if let (CREATE, Some(desk)) = (rule.path, &self.scopes) {
-                return match scopes::asked(desk, call).await {
-                    Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
-                    Err(Stop::Failed(failed)) => Err(failed),
-                };
+                return told(scopes::asked(desk, call).await);
             }
             let asking = self.asking.as_ref();
             let Some(asking) = asking.filter(|_| rule.path != CREATE) else {
@@ -269,6 +353,9 @@ impl Answers for Routes {
                 }
                 return Ok(Answer::relayed());
             };
+            if COUNTS.contains(&rule.path) {
+                return asking.counts(rule, call, acting).await;
+            }
             match (rule.path, &call.caller) {
                 (READINESS, _) => asking.readiness().await.map(Answer::ok),
                 (OVERVIEW, Some(caller)) => overview::told(asking, caller, &call.query).await,
@@ -279,6 +366,21 @@ impl Answers for Routes {
                 }
                 (SOURCE_OPTIONS, Some(caller)) => {
                     workbench::source_options(asking, caller, &call.query).await
+                }
+                (IMPORT_PREVIEW, Some(caller)) => {
+                    workbench::import_preview(asking, caller, &call.query).await
+                }
+                (REFRESH, Some(caller)) => {
+                    let named = call.params.get("providerKey");
+                    let Some(provider) = refresh::free(named) else {
+                        changes_only_databases();
+                        if let Err(answer) = call.body.read().await {
+                            return Ok(answer);
+                        }
+                        return Ok(Answer::relayed());
+                    };
+                    let trace = call.trace.as_ref();
+                    refresh::run(asking, caller, trace, &call.commits, provider).await
                 }
                 (PREVIEW | CONFIRM, Some(caller)) => {
                     let trace = call.trace.as_ref();
@@ -291,10 +393,7 @@ impl Answers for Routes {
                         }
                         Err(stop) => Err(stop),
                     };
-                    match answer {
-                        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
-                        Err(Stop::Failed(failed)) => Err(failed),
-                    }
+                    told(answer)
                 }
                 _ => Err(Failed("no handler for this route".into())),
             }

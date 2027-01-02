@@ -631,6 +631,12 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:catalog.authoring-bulk-jobs.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:catalog.source-observation-bulk-jobs.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:catalog.source-observation-integration-jobs.lane-1", true)).toBe(3);
+    // Each lane that promotes sets runs beside the other one, an import and a delivery.
+    const promotions = [1, 2].map((lane) => `job:catalog.source-observation-bulk-jobs.lane-${lane}`);
+    expect(nativeDispatchPassSessions(promotions.join(","), true)).toBe(6);
+    const beside = ["job:catalog.source-observation-integration-jobs.lane-1", "auth.notification-dispatcher"];
+    expect(nativeDispatchPassSessions([...promotions, ...beside].join(","), true)).toBe(13);
+    expect(nativeDispatchPassSessions(`${input.productionNativeJobs},${promotions.join(",")}`, true)).toBe(13);
     expect(nativeDispatchPassSessions("support-evidence-operation-cleanup", true)).toBe(2);
     // And the grants.
     expect(nativeDispatchPassSessions("auth.agent-webhook-dispatcher", true)).toBe(3);

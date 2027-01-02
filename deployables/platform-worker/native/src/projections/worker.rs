@@ -41,6 +41,13 @@ const POOLER: u16 = 25_061;
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
 /// How many lanes of imports the worker has.
 const IMPORT_LANES: &str = "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT";
+/// How many lanes promote sets, and how many records they all may have claimed at a time: of every
+/// job together and of one.
+const PROMOTION_LANES: &str = "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT";
+const PROMOTION_CLAIMS: [&str; 2] = [
+    "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
+    "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
+];
 
 const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
 const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
@@ -280,6 +287,10 @@ impl Worker<'_> {
         let pools = self.pools(&served, &bound, is_local);
         if pools.is_none() {
             missing.push(refused("native-idle-check", "binding"));
+            // They read how far those who show a set's cards are at the same addresses.
+            let waiting = served.iter().map(|part| part.name());
+            let waiting = waiting.filter(|name| jobs::PROMOTIONS.contains(name));
+            missing.extend(waiting.map(|name| refused(name, "idle-check")));
         }
         let control = self.pool("control", &bound, is_local);
         if pools.is_none() || control.is_none() || !owner_name(self.owner) {
@@ -369,8 +380,16 @@ impl Worker<'_> {
             "channels.ebay-listing-comparison" => sells && settings.ebay_listings.comparison,
             jobs::DELETING => self.may_delete_evidence(),
             jobs::SINCE => settings.lost_dispute_cancellation_from.is_some(),
+            jobs::PROMOTING_TOO => self.lanes(PROMOTION_LANES) >= 2.0,
             _ => true,
         }
+    }
+
+    /// How many lanes, or claims of theirs, the variable of this name asks for.
+    pub fn lanes(&self, variable: &str) -> f64 {
+        let mut lanes = self.settings.lanes.iter();
+        let count = lanes.find(|(name, _)| *name == variable);
+        count.map_or(1.0, |(_, count)| *count)
     }
 
     fn may_delete_evidence(&self) -> bool {
@@ -964,6 +983,11 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
         jobs::PROMOTES_IN_PRODUCTION.to_owned(),
         on_or_off(is_production),
     );
+    // At least one, as the TypeScript lanes round it.
+    for (name, variable) in jobs::CLAIMS.into_iter().zip(PROMOTION_CLAIMS) {
+        let most = worker.lanes(variable).floor().max(1.0);
+        given.insert(name.to_owned(), whole(most)?.to_string());
+    }
     Some(given)
 }
 
@@ -975,8 +999,7 @@ fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
         let value = (worker.env)(name).map(|value| value.trim().to_owned());
         value.filter(|value| !value.is_empty())
     };
-    let mut lanes = worker.settings.lanes.iter();
-    let has_more = lanes.any(|(name, count)| *name == IMPORT_LANES && *count != 1.0);
+    let has_more = worker.lanes(IMPORT_LANES) != 1.0;
     if has_more || text("SCRYDEX_API_KEY").is_some() {
         return None;
     }

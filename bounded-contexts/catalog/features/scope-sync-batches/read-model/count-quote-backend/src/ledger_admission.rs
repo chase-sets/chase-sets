@@ -651,7 +651,8 @@ fn contains_target(raw: &RawValue, target: &CountDebitBinding<'_>) -> Result<boo
     Ok(false)
 }
 
-fn blocks_claim(row: &CountClaimLatestDebit, now: i64) -> bool {
+/// Whether a count was asked for lately, or it is not known what came of it.
+pub fn blocks_claim(row: &CountClaimLatestDebit, now: i64) -> bool {
     let Some(result) = row.result.as_deref() else {
         return true;
     };

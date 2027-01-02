@@ -217,7 +217,7 @@ export const kept = withScrydex(async (bench, scrydex) => {
       `INSERT INTO ${versions} SELECT (jsonb_populate_record(one, jsonb_build_object(
           'profile_version', 'told-' || $1::text, 'lifecycle', $2::text, 'active', false,
           'authoring_audit_json', $3::jsonb))).*
-        FROM ${versions} one WHERE provider_key = 'tcgplayer' ORDER BY profile_version, profile_key LIMIT 1`,
+        FROM ${versions} one WHERE provider_key = 'tcgplayer' ORDER BY one.profile_key, one.profile_version LIMIT 1`,
       [String(n), lifecycle, JSON.stringify(audit)],
     );
   await ask("profiles");

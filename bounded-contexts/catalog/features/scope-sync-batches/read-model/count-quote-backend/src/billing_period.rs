@@ -144,6 +144,11 @@ fn reserve_credits(
     bounded_integer(fields["credits"], 0, SAFE_INTEGER)
 }
 
+/// The run that a reserve was made in. None where it is no reserve, whose credits nobody knows then.
+pub fn period_run(reserve: &RawValue) -> Option<String> {
+    string(period_reserve_fields(reserve)?["runId"])
+}
+
 pub(crate) fn period_reserve_fields(raw: &RawValue) -> Option<Fields<'_>> {
     let fields: Fields<'_> = from_str(raw.get()).ok()?;
     if !shape(
@@ -154,7 +159,7 @@ pub(crate) fn period_reserve_fields(raw: &RawValue) -> Option<Fields<'_>> {
         return None;
     }
     let run_id = string(fields["runId"])?;
-    if !(1..=200).contains(&run_id.encode_utf16().count()) {
+    if !(1..=200).contains(&run_id.chars().count()) {
         return None;
     }
     date(fields["startsAt"])?;
@@ -177,6 +182,26 @@ mod tests {
             fields.extend(patch.clone());
         }
         Value::Object(fields)
+    }
+
+    #[test]
+    fn a_run_is_named_by_what_a_reserve_says() {
+        let fixtures: Value = from_str(include_str!("../tests/count-period-cases.json")).unwrap();
+        let run = |patch: &Value| {
+            period_run(&to_raw_value(&overlay(&fixtures["base"]["reserve"], patch)).unwrap())
+        };
+        // Its length is counted in characters, as zod counts it.
+        let long = "\u{1f600}".repeat(200);
+        assert_eq!(run(&json!({ "runId": long })), Some(long.clone()));
+        for refused in [
+            json!({ "runId": long + "a" }),
+            json!({ "runId": "" }),
+            json!({ "runId": null }),
+            json!({ "credits": -1 }),
+            json!({ "other": 1 }),
+        ] {
+            assert_eq!(run(&refused), None, "{refused}");
+        }
     }
 
     #[test]

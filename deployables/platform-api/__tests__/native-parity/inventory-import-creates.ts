@@ -34,6 +34,8 @@ function upload({ at }: Bench, { body, type, attempt = next(), caller = "owner" 
   return at(files, caller, { method: "POST", body, headers });
 }
 
+/** More than one row may have. */
+const long = "x".repeat(256 * 1_024 + 1);
 const csv = "sellerSku,totalQuantity,Condition\nA-1,1,Near Mint\nB-2,2,";
 const plain = { csvText: csv } as const;
 const row = (rowNumber: unknown, values: unknown = { sellerSku: "A-1", totalQuantity: "1" }) => ({ rowNumber, values });
@@ -101,6 +103,15 @@ export async function refused(bench: Bench) {
         { body: { csvText: `a,b\n${"1,2\n".repeat(1_200)}1` } },
         "Row 1202 doesn't have",
       ],
+      [
+        "with too many names",
+        { body: { csvText: `\na${",".repeat(2_000)}\n1` } },
+        "Row 2 names more than 2,000 columns",
+      ],
+      ["with too long a name", { body: { csvText: `${"a".repeat(262_145)}\n1` } }, "Row 1 names more than 2,000"],
+      ["with too long a row that is short", { body: { csvText: `a,b\n${long}` } }, "Row 2 doesn't have"],
+      ["with an open quote in too long a row", { body: { csvText: `a\n"${long}` } }, "The quotes in row 2 don't"],
+      ["with a bell in too long a row", { body: { parsedRows: [row(2, { a: `\u0007${long}` })] } }, unread],
       ["with an open quote", { body: { csvText: 'a,b\n1,"2' } }, "The quotes in row 2 don't"],
       ["with a quote in a value", { body: { csvText: 'a,b\n1,2\n1,x"y"' } }, "The quotes in row 3 don't"],
       ["with a bell", { body: { csvText: "a,b\n1,\u0007" } }, unread],
@@ -186,8 +197,6 @@ export async function refused(bench: Bench) {
   // What it has no room for is answered by the TypeScript API behind it.
   await untouched(bench, "files that are too large for the native host", async () => {
     for (const [name, text, word] of [
-      ["with a row of 300 KiB", `a\n"${"x".repeat(300 * 1024)}`, "The quotes in row 2"],
-      ["with 2,500 columns", `a${",".repeat(2_499)}\n1`, "The column names in row 1"],
       ["of 9 MiB", `a,b\n${"x".repeat(9 * 1024 * 1024)}`, "Row 2 doesn't have"],
     ] as const) {
       const title = `a file ${name}`;
@@ -326,6 +335,46 @@ export async function taken(bench: Bench) {
     [
       "with much to keep",
       { body: { csvText: `sellerSku,option:finish\n${`A-1,${"x".repeat(1_000)}\n`.repeat(1_200)}` } },
+    ],
+    [
+      "with rows that are too long",
+      {
+        body: {
+          csvText: [
+            "sellerSku,totalQuantity,note",
+            `A-1,1,${"x".repeat(256 * 1_024 - 6)}`,
+            `A-2,1,${"x".repeat(256 * 1_024 - 5)}`,
+            "",
+            `A-3,1,"${"\u00e9".repeat(131_068)}"`,
+            `A-4,1,"${'""'.repeat(131_068)}"`,
+            `A-5,1,"${'""'.repeat(131_069)}"`,
+            `,,"${" ".repeat(300_000)}"`,
+            "A-6,2,",
+          ].join("\r\n"),
+        },
+      },
+    ],
+    [
+      "of a Live export with a row that is too long",
+      { body: { csvText: `${live}\n5003,${long},Base,Mew,Near Mint,,1,0,2`, sourceKey: "tcgplayer-csv" } },
+    ],
+    [
+      "of eBay with a row that is too long",
+      { body: { csvText: `${graded}\n101,${long},,1,1,USD,PSA,0012`, sourceKey: "ebay-csv" } },
+    ],
+    [
+      "in rows that are too large",
+      {
+        body: {
+          parsedRows: [
+            row(2, Object.fromEntries(Array.from({ length: 2_000 }, (_, at) => [`c${at}`, ""]))),
+            row(3, Object.fromEntries(Array.from({ length: 2_001 }, (_, at) => [`c${at}`, ""]))),
+            row(4, { sellerSku: "A-1", note: "x".repeat(256 * 1_024 - 16) }),
+            row(5, { sellerSku: "A-1", note: "x".repeat(256 * 1_024 - 15) }),
+            row(6),
+          ],
+        },
+      },
     ],
     ["of 2 MiB", { body: { csvText: `sellerSku,note\n${`A-1,"${"\n".repeat(20_000)}"\n`.repeat(105)}` } }],
   ] as const satisfies readonly (readonly [string, Sent])[]) {

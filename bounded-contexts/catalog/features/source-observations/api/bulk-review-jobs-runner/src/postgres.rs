@@ -7,6 +7,8 @@ use crate::{
     observation::{self, Review, Row as Observation},
     promotion::{apply, rollout::Rollout},
 };
+use brake::Brake;
+pub use chase_sets_projection_runner::postgres::lane::Limits as Claims;
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
@@ -18,8 +20,8 @@ use chase_sets_projection_runner::{
         Handler,
         append::{Context, Decided, now},
         lane::{
-            self, Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled,
-            Record, Unit, UnitEnd, UnitState, Units, run_lane_fenced,
+            self, Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Limits, Parent,
+            Reconciled, Record, Unit, UnitEnd, UnitState, Units, run_lane_fenced,
         },
     },
     signals,
@@ -33,6 +35,7 @@ use std::{
 };
 use tokio_postgres::{Row, types::FromSql};
 
+pub mod brake;
 pub mod pictures;
 mod promotion;
 pub mod shown;
@@ -92,6 +95,13 @@ const COUNT_CANCELLED: &str = "UPDATE catalog_source_observation_bulk_review_job
          OR COALESCE(jsonb_array_length(result->'outcomes'), 0)
              < ($2::jsonb->>'completed')::integer)";
 
+/// `promotionLeft`: whether a job of `wait::WAITING` is queued or running.
+pub const PROMOTION_LEFT: &str = "SELECT 1
+     FROM catalog_source_observation_bulk_review_jobs
+     WHERE status IN ('queued', 'running')
+       AND job_kind IN ('merge-candidate-promote-application-v1', 'merge-candidate-promote')
+     LIMIT 1";
+
 /// Where repricing requests end.
 const MARKETPLACE: &str = "marketplace";
 /// The contexts the lane works on beside Catalog. The host names them.
@@ -106,6 +116,12 @@ pub struct Settings {
     pub reapplies: Rollout,
     /// Without one, a card whose picture has to be made cannot be promoted.
     pub pictures: Option<Arc<Studio>>,
+    /// How many units may be claimed at a time by all lanes of both kinds, the incumbent's too
+    /// (`SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
+    /// `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB`). One where it is not said.
+    pub claims: Option<Claims>,
+    /// What lets a set's promotion wait for its readers. Without one it never does.
+    pub brake: Option<Arc<Brake>>,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -115,26 +131,58 @@ pub fn keep(settings: Settings) -> bool {
     SETTINGS.set(settings).is_ok()
 }
 
-/// One leased pass of `catalog.source-observation-bulk-jobs`, after the host has named the
-/// settings.
+/// One leased pass of the first lane of `catalog.source-observation-bulk-jobs`, after the host has
+/// named the settings.
 pub async fn run_bulk_reviews(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
+    run_named::<1>(interval_ms, target, control, owner).await
+}
+
+/// The same of the second lane, which works beside the first.
+pub async fn run_second_bulk_reviews(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    run_named::<2>(interval_ms, target, control, owner).await
+}
+
+async fn run_named<const LANE: u8>(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
     let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
-    let lane = BulkReviews { settings };
+    let lane = BulkReviews::<LANE> { settings };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }
 
-pub struct BulkReviews {
+/// Lane `LANE` of them, 1 or 2. Each has its lease, its schedule and the claims it keeps between
+/// passes under its own name.
+pub struct BulkReviews<const LANE: u8 = 1> {
     settings: Settings,
 }
 
-impl Lane for BulkReviews {
+const fn named(lane: u8) -> &'static str {
+    match lane {
+        1 => "job:catalog.source-observation-bulk-jobs.lane-1",
+        2 => "job:catalog.source-observation-bulk-jobs.lane-2",
+        _ => panic!("there are two lanes"),
+    }
+}
+
+/// The second one under a name of its own, for the host's registry.
+pub type SecondBulkReviews = BulkReviews<2>;
+
+impl<const LANE: u8> Lane for BulkReviews<LANE> {
     const SCHEDULE: Schedule = Schedule {
-        name: "job:catalog.source-observation-bulk-jobs.lane-1",
+        name: named(LANE),
         target: "catalog",
         statement_seconds: NonZeroU32::new(15).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
@@ -178,9 +226,23 @@ impl Lane for BulkReviews {
     /// reserved of it.
     const TERMINALS: Option<&'static str> = Some(MARKETPLACE);
 
+    fn limits(&self) -> Option<Limits> {
+        self.settings.claims
+    }
+
+    async fn held_back(&self) -> &'static [&'static str] {
+        match &self.settings.brake {
+            Some(brake) => brake.held_back().await,
+            None => &[],
+        }
+    }
+
     /// `processNextBulkReviewJob` of one unit: its decision, what it writes, the unit
     /// and its job are one transaction. A promotion has several.
     async fn unit(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
+        if let Some(brake) = &self.settings.brake {
+            brake.claimed(&claim.job().kind);
+        }
         let promoting = [
             candidate::PROMOTION,
             observation::PROMOTE,
@@ -318,7 +380,7 @@ impl Lane for BulkReviews {
     }
 }
 
-impl Promotes for BulkReviews {
+impl<const LANE: u8> Promotes for BulkReviews<LANE> {
     fn settings(&self) -> &Settings {
         &self.settings
     }
