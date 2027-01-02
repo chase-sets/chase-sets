@@ -10,6 +10,7 @@ import {
   laneForJob,
   mergeCircuitRecord,
   normalizeFailureFingerprint,
+  nothingToRecord,
   repeatedFailureEjectionCandidates,
   parseCircuitMarker,
   parseMergeGroupFailureSignaturesArgs,
@@ -1777,8 +1778,99 @@ describe("automatic deploys without a workflow_run event", () => {
       return record;
     };
     const issue = (number) => state.issues.find((entry) => entry.number === number);
-    return { state, pass, issue, marker: (number) => parseCircuitMarker(issue(number).body) };
+    return { state, fetchImpl, pass, issue, marker: (number) => parseCircuitMarker(issue(number).body) };
   }
+
+  describe("after a successful merge group", () => {
+    const passed = { sourceWorkflow: "Platform PR", sourceConclusion: "success" };
+    const idleAfter = async (github, at, options = passed) => {
+      github.state.writes = [];
+      github.state.reads = 0;
+      const idle = await nothingToRecord({
+        repository,
+        checkedAt: minute(at),
+        recentDeploys: 100,
+        fetchImpl: github.fetchImpl,
+        apiBaseUrl: "https://api.github.test",
+        ...options,
+      });
+      expect(github.state.writes).toEqual([]);
+      if (idle) {
+        // The proof: a whole pass would have written nothing.
+        await github.pass(at);
+        expect(github.state.writes).toEqual([]);
+      }
+      return idle;
+    };
+    const superseded = (id, at) => {
+      const entry = deploy(id, at, "cancelled");
+      entry.run.created_at = minute(at - 3);
+      entry.jobs = [];
+      return entry;
+    };
+    const created = (entry, at) => ({ ...entry, run: { ...entry.run, created_at: minute(at) } });
+
+    it("is idle while every deploy succeeded or gave way to a newer one", async () => {
+      const github = fakeGitHub({
+        issues: [unrelated],
+        deploys: [created(deploy(103, 30, "success"), 6), superseded(102, 6), deploy(101, 5, "success")],
+      });
+      expect(await idleAfter(github, 31)).toBe(true);
+    });
+
+    it("finds a failed deploy, and then each of the three successes that recover it", async () => {
+      const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
+      expect(await idleAfter(github, 1)).toBe(false);
+      await github.pass(1);
+      expect(await idleAfter(github, 2)).toBe(true);
+      for (const [index, at] of [30, 60, 90].entries()) {
+        github.state.deploys.unshift(deploy(101 + index, at, "success"));
+        expect(await idleAfter(github, at + 1)).toBe(false);
+        await github.pass(at + 1);
+        expect(await idleAfter(github, at + 2)).toBe(true);
+      }
+      expect(github.marker(50).state).toBe("recovered");
+      // Somebody opens it again by hand.
+      github.issue(50).state = "open";
+      expect(await idleAfter(github, 95)).toBe(false);
+    });
+
+    it("finds a failure in a deploy that was cancelled or started again later", async () => {
+      const failedStage = { conclusion: "failure" };
+      const cancelled = retried(100, 0, [failedStage]);
+      expect(await idleAfter(fakeGitHub({ issues: [unrelated], deploys: [cancelled] }), 1)).toBe(false);
+      const running = retried(100, 0, [failedStage, { conclusion: null }]);
+      running.run.conclusion = null;
+      expect(await idleAfter(fakeGitHub({ issues: [unrelated], deploys: [running] }), 1)).toBe(false);
+    });
+
+    it("counts the success while a merge-group circuit is active, even when its issue was closed by hand", async () => {
+      const record = mergeCircuitRecord(
+        null,
+        buildDeliveryFailureSignature({ lane: "merge-group", workflow: "Platform PR", job: "Unit Tests" }),
+        [{ runId: 2, runAttempt: 1, jobId: 3, candidateSha: "a".repeat(40), observedAt: minute(0) }],
+        minute(0),
+      );
+      const body = renderCircuitSummary({ ...record, canonicalIssueNumber: 60 });
+      for (const state of ["open", "closed"]) {
+        const github = fakeGitHub({ issues: [{ number: 60, user, state, title: "Synthetic circuit", body }] });
+        expect(await idleAfter(github, 5)).toBe(false);
+      }
+    });
+
+    it("never skips another source, a failed group or the daily pass", async () => {
+      const github = fakeGitHub({ issues: [unrelated] });
+      for (const options of [
+        {},
+        { ...passed, sourceConclusion: "failure" },
+        { ...passed, sourceConclusion: "cancelled" },
+        { ...passed, sourceWorkflow: "Platform Deploy" },
+        { ...passed, sourceWorkflow: "Platform Ephemeral Verification" },
+      ]) {
+        expect(await idleAfter(github, 5, options)).toBe(false);
+      }
+    });
+  });
 
   it("marks an open deploy incident on the next pass and leaves it alone after that", async () => {
     const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
@@ -2173,6 +2265,28 @@ describe("workflow contracts", () => {
       types: ["completed"],
     });
     expect(workflow.jobs.evaluate.permissions.issues).toBe("write");
+  });
+
+  it("leaves out the record and the receipts only after an idle pass", async () => {
+    const workflow = parse(
+      await readFile(
+        new URL("../.github/workflows/platform-merge-group-failure-signatures.yml", import.meta.url),
+        "utf8",
+      ),
+    );
+    const { evaluate, receipts } = workflow.jobs;
+    expect(evaluate.outputs).toEqual({ idle: "${{ steps.evaluate.outputs.idle }}" });
+    const evaluation = evaluate.steps.find((step) => step.id === "evaluate");
+    expect(evaluation.env.SOURCE_CONCLUSION).toBe("${{ github.event.workflow_run.conclusion || '' }}");
+    const conditional = evaluate.steps.filter((step) => step.if?.includes("idle"));
+    expect(conditional.map((step) => step.if)).toEqual(
+      Array(2).fill("${{ always() && steps.evaluate.outputs.idle != 'true' }}"),
+    );
+    expect(receipts).toMatchObject({
+      needs: "evaluate",
+      if: "${{ !cancelled() && needs.evaluate.result != 'skipped' && needs.evaluate.outputs.idle != 'true' }}",
+      uses: "./.github/workflows/platform-production-marker-recovery-receipt.yml",
+    });
   });
 
   it("requires one canonical delivery failure signature receipt", async () => {
