@@ -18,6 +18,16 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", ulid::Ulid::new())
 }
 
+/// `text` in the language a stored text is shown in, beside the other languages it has
+/// (`english` when it has none, or when the text is taken away).
+fn retold(stored: &Value, text: &str) -> Value {
+    let (text, locale) = (text.trim(), stored["defaultLocale"].as_str());
+    let mut values = stored["values"].as_object().cloned().unwrap_or_default();
+    let Some(locale) = locale.filter(|_| !text.is_empty() && !values.is_empty()) else { return english(text) };
+    values.insert(locale.into(), json!(text));
+    json!({ "defaultLocale": locale, "values": values })
+}
+
 /// `localizedTextMapFromEnglish`: the text in English, or no text.
 pub fn english(text: &str) -> Value {
     let text = text.trim();
@@ -380,7 +390,7 @@ impl RefRecordInput {
     /// `createReferenceRecord`'s body (with the id) or `reviseReferenceRecord`'s. A row with
     /// only one of its two values is the pilot's own check (admin-web's Add Relationship does
     /// nothing then); empty rows are left out, and a repeated relationship is sent once.
-    pub fn body(&self, p: Pilot, create: bool) -> Result<Value, Errors> {
+    pub fn body(&self, p: Pilot, stored: Option<&ReferenceRecord>) -> Result<Value, Errors> {
         let mut relationships: Vec<(&str, &str)> = Vec::new();
         for (kind, id) in self.rows().into_iter().map(|(k, id)| (k.trim(), id.trim())) {
             match (kind.is_empty(), id.is_empty()) {
@@ -401,12 +411,13 @@ impl RefRecordInput {
         let mut body = json!({
             "typeKey": self.type_key,
             "key": self.key,
-            "name": english(&self.name),
-            "description": english(&self.description),
+            "name": stored.map_or_else(|| english(&self.name), |of| retold(&of.name_i18n, &self.name)),
+            "description": stored
+                .map_or_else(|| english(&self.description), |of| retold(&of.description_i18n, &self.description)),
             "attributes": parse_attributes(&self.attributes),
             "relationships": relationships,
         });
-        if create {
+        if stored.is_none() {
             body["referenceRecordId"] = json!(self.reference_record_id);
         }
         Ok(body)

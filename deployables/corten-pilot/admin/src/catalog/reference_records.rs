@@ -11,11 +11,13 @@
 //! | `GET /catalog/reference-records/bulk?...`, `POST .../bulk/confirm?...` | a bulk change's preview; starts it |
 //! | `GET /catalog/reference-records/{id}`, `GET` and `POST .../edit`, `POST .../lifecycle` | the record; its edit dialog and revise; its status |
 //!
-//! The create and edit dialogs read the active types and up to 500 records (admin-web's loaders
-//! read the same on every list and page load); here only opening a dialog reads them.
+//! The create and edit dialogs read the active types and up to 500 records, and as many of
+//! the record's own type; only opening a dialog reads them.
+use std::collections::HashSet;
+
 use corten::{LiveResponse, LiveSince, http::HeaderMap, prelude::*};
 use futures_util::future::join;
-use platform::receipt::Receipt;
+use platform::{api::segment, receipt::Receipt};
 use serde_json::Value;
 
 use super::{
@@ -148,13 +150,19 @@ pub mod url {
     }
 }
 
-/// What a record's form picks from (`limit=500&status=active` types, `limit=500` records, as
-/// admin-web reads them). A failed read leaves that list empty: the type is then typed, and a
-/// row's record is kept by its id.
-async fn choices(caller: &Caller<'_>) -> RefChoices {
-    let (types, records) = join(
+/// What a record's form picks from: the active types, and the first 500 records by name. There are
+/// more records than that, so a form for a record of `own_type` reads the records of its type too:
+/// a gallery can then name the release it is a section of. A failed read leaves its list out: the
+/// type is then typed, and a row's record is kept by its id.
+async fn choices(caller: &Caller<'_>, own_type: Option<&str>) -> RefChoices {
+    let of_type = async {
+        let Some(key) = own_type.filter(|key| !key.is_empty()) else { return Ok(Vec::new()) };
+        let query = format!("limit=500&typeKey={}", segment(key));
+        caller.list::<ReferenceRow>(Kind::ReferenceRecords, &query).await.map(|list| list.items)
+    };
+    let (types, (records, of_type)) = join(
         caller.list::<ReferenceType>(Kind::ReferenceTypes, "limit=500&status=active"),
-        caller.list::<ReferenceRow>(Kind::ReferenceRecords, "limit=500"),
+        join(caller.list::<ReferenceRow>(Kind::ReferenceRecords, "limit=500"), of_type),
     )
     .await;
     if let Err(error) = &types {
@@ -163,7 +171,13 @@ async fn choices(caller: &Caller<'_>) -> RefChoices {
     if let Err(error) = &records {
         tracing::warn!("reference records read for a record's form failed: {error}");
     }
-    RefChoices { types: types.map(|l| l.items).unwrap_or_default(), records: records.map(|l| l.items).unwrap_or_default() }
+    if let Err(error) = &of_type {
+        tracing::warn!("reference records of a form's type read failed: {error}");
+    }
+    let mut records = records.map(|l| l.items).unwrap_or_default();
+    let listed: HashSet<String> = records.iter().map(|r| r.reference_record_id.clone()).collect();
+    records.extend(of_type.unwrap_or_default().into_iter().filter(|r| !listed.contains(&r.reference_record_id)));
+    RefChoices { types: types.map(|l| l.items).unwrap_or_default(), records }
 }
 
 async fn list(
@@ -262,7 +276,7 @@ async fn new_dialog(
 ) -> HtmlResult {
     let query = route.query;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let choices = choices(&caller).await;
+    let choices = choices(&caller, None).await;
     let first = choices.types.first().map(|ty| ty.key.as_str());
     let draft = RecordDraft { form: Draft::new(RefRecordInput::blank(first)), choices };
     if let Some(script) = req.action() {
@@ -286,13 +300,14 @@ async fn create(
     let action = url::RefRecords::of(&query).href();
     let none = url::ListNotice::default();
     if let Some(next) = input.rerowed() {
-        let draft = RecordDraft { form: Draft::new(next), choices: choices(&caller).await };
+        let choices = choices(&caller, Some(&next.type_key)).await;
+        let draft = RecordDraft { form: Draft::new(next), choices };
         if let Some(script) = req.action() {
             return script.patch(views::RefRecordCreateDialog { t: req.t(), p: req.t(), action: &action, draft: &draft });
         }
         return page_list(&req, &staff.viewer, &config, &headers, &query, &none, Some(draft), None).await;
     }
-    let errors = match input.body(req.t(), true) {
+    let errors = match input.body(req.t(), None) {
         Ok(body) => match command(&caller, Method::POST, Kind::ReferenceRecords, "", Some(&body)).await {
             Sent::Written(written) => {
                 return to_record(&req, &input.reference_record_id, &written, Done::Created);
@@ -302,7 +317,8 @@ async fn create(
         },
         Err(errors) => errors,
     };
-    let draft = RecordDraft { form: Draft { input, errors }, choices: choices(&caller).await };
+    let choices = choices(&caller, Some(&input.type_key)).await;
+    let draft = RecordDraft { form: Draft { input, errors }, choices };
     let form = views::RefRecordCreateDialog { t: req.t(), p: req.t(), action: &action, draft: &draft };
     req.invalid(&draft.form.errors, form, || {
         page_list(&req, &staff.viewer, &config, &headers, &query, &none, Some(draft.clone()), None)
@@ -372,11 +388,11 @@ async fn edit_dialog(
     let (id, opened) = (route.id, route.opened);
     let receipt = Receipt::from_param(opened.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
-    let (record, choices) = join(caller.get::<ReferenceRecord>(Kind::ReferenceRecords, &id), choices(&caller)).await;
-    let record = match record {
+    let record = match caller.get::<ReferenceRecord>(Kind::ReferenceRecords, &id).await {
         Ok(record) => record,
         Err(error) => return read_failed(&req, error, receipt.is_some()),
     };
+    let choices = choices(&caller, Some(&record.type_key)).await;
     let draft = RecordDraft { form: Draft::new(RefRecordInput::of(&record)), choices };
     if let Some(script) = req.action() {
         return script.patch(views::RefRecordEditDialog { t: req.t(), p: req.t(), id: &id, draft: &draft });
@@ -398,14 +414,20 @@ async fn revise(
     let caller = config.platform.caller(&headers, config.proto, None);
     let after = After::default();
     if let Some(next) = input.rerowed() {
-        let draft = RecordDraft { form: Draft::new(next), choices: choices(&caller).await };
+        let choices = choices(&caller, Some(&next.type_key)).await;
+        let draft = RecordDraft { form: Draft::new(next), choices };
         if let Some(script) = req.action() {
             return script.patch(views::RefRecordEditDialog { t: req.t(), p: req.t(), id: &id, draft: &draft });
         }
         let forms = RefRecordForms { edit: Some(draft), ..Default::default() };
         return record_page(&req, &staff.viewer, &config, &headers, &id, &after, forms).await;
     }
-    let errors = match input.body(req.t(), false) {
+    // The form has the words of one language; the record's others are sent back as they are.
+    let record = match caller.get::<ReferenceRecord>(Kind::ReferenceRecords, &id).await {
+        Ok(record) => record,
+        Err(error) => return read_failed(&req, error, false),
+    };
+    let errors = match input.body(req.t(), Some(&record)) {
         Ok(body) => match command(&caller, Method::PUT, Kind::ReferenceRecords, &under(&id, &[]), Some(&body)).await {
             Sent::Written(written) => return to_record(&req, &id, &written, Done::Revised),
             Sent::Refused(errors) => errors,
@@ -413,7 +435,8 @@ async fn revise(
         },
         Err(errors) => errors,
     };
-    let draft = RecordDraft { form: Draft { input, errors }, choices: choices(&caller).await };
+    let choices = choices(&caller, Some(&input.type_key)).await;
+    let draft = RecordDraft { form: Draft { input, errors }, choices };
     let form = views::RefRecordEditDialog { t: req.t(), p: req.t(), id: &id, draft: &draft };
     let forms = RefRecordForms { edit: Some(draft.clone()), ..Default::default() };
     req.invalid(&draft.form.errors, form, || record_page(&req, &staff.viewer, &config, &headers, &id, &after, forms)).await
