@@ -393,6 +393,12 @@ export async function goes(bench: Bench) {
   for (const [name, reply, code, times] of [
     ["another bank account", to({ last4: "1" }), isWaiting, 2],
     ["another account at Stripe", { body: { ...own, id: "acct_parity_2" } }, "validation_failed", 0],
+    [
+      "another one, and somebody else's",
+      { body: { ...own, id: "acct_parity_2", metadata: { chase_sets_account_id: "acc_else" } } },
+      "validation_failed",
+      0,
+    ],
     ["somebody else's", { body: { ...own, metadata: { chase_sets_account_id: "acc_else" } } }, isUnknown, 0],
     ["an account Stripe does not know", refusal(404), isUnknown, 0],
     ["a failure of Stripe's", refusal(500), isUnknown, 0],
