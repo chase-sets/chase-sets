@@ -759,7 +759,7 @@ mod tests {
                 EXCEPT => "checkout:writes",
                 "HOSTS" => "chasesets.test",
                 "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
-                "DATABASE_URL_PRICING" => return None,
+                "DATABASE_URL_PRICING" | "DATABASE_URL_CHANNELS" => return None,
                 _ if name.starts_with("DATABASE_URL_") => "postgresql://api@own:5432/one",
                 _ => return None,
             };
@@ -767,8 +767,11 @@ mod tests {
         };
         let config = Config::from(var, crate::CONTEXTS).unwrap();
         assert!(Native::new(&config).0.contexts.contains_key("checkout"));
-        let opened = pools(&config)["pricing"].session().await;
-        assert!(matches!(opened, Err(DbError::Unavailable)));
+        let opened = pools(&config);
+        for name in ["pricing", "channels"] {
+            let opened = opened[name].session().await;
+            assert!(matches!(opened, Err(DbError::Unavailable)), "{name}");
+        }
     }
 
     #[test]

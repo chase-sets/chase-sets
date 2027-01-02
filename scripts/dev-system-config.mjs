@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { buildMinimalProcessEnvironment } from "./lib/process.mjs";
 import { browserE2eLifecyclePathEnv } from "./browser-e2e-evidence.mjs";
-import { doksProductionNativeProjectionGroups } from "./render-platform-helm-values.mjs";
+import { doksProductionNativeProjectionGroups, listedNativeGroups } from "./render-platform-helm-values.mjs";
 
 export function readSandboxPostgresSettings({ invocation, env, execute = spawnSync }) {
   const settings = ["max_connections", "superuser_reserved_connections", "reserved_connections"];
@@ -215,7 +215,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     WORKER_DISCOVERY_SEARCH_HOST: "native",
     WORKER_DISCOVERY_PICKER_HOST: "native",
     // The groups production runs natively, so browser tests exercise the runners its users get.
-    WORKER_NATIVE_PROJECTION_GROUPS: doksProductionNativeProjectionGroups.join(","),
+    WORKER_NATIVE_PROJECTION_GROUPS: listedNativeGroups(doksProductionNativeProjectionGroups),
     WORKER_NATIVE_JOBS:
       "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,inventory.channel-sku-rematch,channels-order-fulfillment-observations,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,durable-jobs.retention,work-signals.cleanup,auth.agent-grant-revocation-recovery",
     WORKER_DISCOVERY_HOST_BINARY: binary,

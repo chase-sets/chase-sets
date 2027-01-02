@@ -1,4 +1,4 @@
-use crate::{OWNED_TABLES, REPLAY, STREAM_PREFIXES, Statement, Stop, TRUNCATE, plan};
+use crate::{NotAnObject, OWNED_TABLES, REPLAY, STREAM_PREFIXES, Statement, TRUNCATE, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -83,10 +83,9 @@ impl Projection for Cases {
         match plan(row) {
             Ok(Some(statement)) => run(handler, &statement).await,
             Ok(None) => Ok(()),
-            // A row the incumbent stalls on itself (a non-object payload) or
-            // applies in a form this port does not build (an array or object
-            // bind): stall the group rather than quarantine its stream.
-            Err(Stop::Data | Stop::ArrayBind(_) | Stop::ObjectBind(_)) => Err(Error::State),
+            // The incumbent stalls on such a row too: stall the group rather
+            // than quarantine its stream.
+            Err(NotAnObject) => Err(Error::State),
         }
     }
 }

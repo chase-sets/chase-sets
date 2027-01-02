@@ -240,7 +240,7 @@ async fn add(work: &mut Work<'_>, slab: &Listed<'_>) -> Result<Added, Stop> {
     // One slab of the account at a time, so that the same listing asked for twice at once is one item.
     work.lock(&format!("listed-slabs:{account}")).await?;
     let id = id(account, slab.source);
-    let (row, item) = (format!("imr_slab_{id}"), format!("inv_slab_{id}"));
+    let (row, item) = (format!("imr_slab_{id}"), item(account, slab.source));
     let added = Added::Added {
         item: item.clone(),
         listing: format!("lst_slab_{id}"),
@@ -351,6 +351,11 @@ async fn add(work: &mut Work<'_>, slab: &Listed<'_>) -> Result<Added, Stop> {
     Ok(added)
 }
 
+/// The item one listing of an account becomes, known before it is added (`listedSlabItemId`).
+pub fn item(account: &str, source: &str) -> String {
+    format!("inv_slab_{}", id(account, source))
+}
+
 /// What the item, its draft and its message are named after.
 fn id(account: &str, source: &str) -> String {
     let mut id = digest(&js::stringify(&json!([account, source])));
@@ -368,6 +373,7 @@ mod tests {
         let one = id("acc_1", "ebay:sandbox:110");
         assert_eq!(one, "f0b5a0badde4e0f45120366239b6c190");
         assert_ne!(one, id("acc_2", "ebay:sandbox:110"));
+        assert_eq!(item("acc_1", "ebay:sandbox:110"), format!("inv_slab_{one}"));
     }
 
     #[test]

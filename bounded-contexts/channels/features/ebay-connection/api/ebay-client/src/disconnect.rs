@@ -5,7 +5,7 @@
 //!
 //! All of it but `Pairing::end_grant` belongs in one transaction of `closure::change`.
 use crate::{
-    DISCONNECTED, PROVIDER, Status,
+    DISCONNECTED, PROVIDER, Status, card_origins,
     evidence::withdraw,
     pairing::{LOCK_CONNECTION, LOCK_STREAM, stream},
     postgres::{Credential, current},
@@ -24,7 +24,7 @@ pub use crate::{
 
 /// What the incumbent's `disconnectEffect` does to a Connection, in its order. The
 /// first is `credentials.delete`, whose other comparisons are with columns that take
-/// one value.
+/// one value. Which cards came from it is kept once its order reads are gone.
 pub(crate) const DROP_CREDENTIAL: &str = "DELETE FROM channels_connection_credentials
         WHERE row_id = $1 AND token_generation = $2 AND envelope_revision = $3 AND account_id = $4
         AND connection_id = $5 AND provider_key = $6 AND environment = $7 AND key_id = $8
@@ -142,7 +142,12 @@ async fn forget_ebay(
     if dropped != 1 {
         return Err(Error::State);
     }
-    for sql in FORGET {
+    let (reads, rest) = FORGET.split_at(2);
+    for sql in reads {
+        handler.run(sql, &[&connection]).await?;
+    }
+    card_origins::keep(handler, connection).await?;
+    for sql in rest {
         handler.run(sql, &[&connection]).await?;
     }
     handler.run(FAIL_OPERATIONS, &[&connection, &at]).await?;

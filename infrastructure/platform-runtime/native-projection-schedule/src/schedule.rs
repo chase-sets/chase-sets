@@ -122,6 +122,10 @@ pub enum Event {
         group: usize,
         outcome: Recovery,
     },
+    /// A recovery's first step here is done and others follow. A long rebuild tells nothing else until it ends.
+    Recovering {
+        group: usize,
+    },
     /// The contexts that go unread, whenever they change.
     Unread {
         contexts: Vec<&'static str>,
@@ -280,6 +284,8 @@ struct Recovering {
     steps: Steps,
     /// Where the sources ended before its first step.
     heads: Vec<i64>,
+    /// Whether the worker was told of it.
+    told: bool,
 }
 
 /// What lies between a group's checkpoints and the ends of its sources, by how soon somebody
@@ -1455,6 +1461,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                         self.tracks[i].borrow_mut().recovering = Some(Recovering {
                             steps: Steps::default(),
                             heads,
+                            told: false,
                         });
                         self.gates[i].recovering.set(true);
                         match beside {
@@ -1637,7 +1644,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             let _ = self.store.clear_ready(group).await;
         }
         let outcome = match then {
-            Then::Again { .. } => return Ended::Continues,
+            Then::Again { .. } => {
+                let mut track = self.tracks[i].borrow_mut();
+                let told = track.recovering.as_mut().map(|r| &mut r.told);
+                if told.is_some_and(|told| !std::mem::replace(told, true)) {
+                    self.host.report(Event::Recovering { group: i });
+                }
+                return Ended::Continues;
+            }
             Then::Contended => Recovery::Contended,
             Then::Failed => Recovery::Failed(match step {
                 Step::Reset => RESET_TWICE,

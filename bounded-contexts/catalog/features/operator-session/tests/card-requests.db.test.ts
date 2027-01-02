@@ -46,18 +46,30 @@ describeDb("a set's TCGplayer card request", () => {
         VALUES ($1, 'one-piece', 'set', 'set', $1, $1, 'Romance Dawn', 'active')`,
       [scopeId],
     );
-    const { mappingId } = await proposeProviderScopeMapping(
-      services.providerScopeMappings,
-      {
-        scopeRecordId: scopeId,
-        providerKey: "tcgplayer",
-        unitKey,
-        // As the admin's form for a mapping sends it: without the product line.
-        coordinates: { setName: set.setName },
-        autoAccept: true,
-      },
-      testContext,
-    );
+    const map = (setName: string) =>
+      proposeProviderScopeMapping(
+        services.providerScopeMappings,
+        {
+          scopeRecordId: scopeId,
+          providerKey: "tcgplayer",
+          unitKey,
+          // As the admin's form for a mapping sends it: without the product line.
+          coordinates: { setName },
+          autoAccept: true,
+        },
+        testContext,
+      );
+    // The accepted name is an old one, which the operator then corrects.
+    expect(await map("Romance Dawn Pre-Release")).toMatchObject({ changed: true, replaced: false });
+    const { mappingId, ...corrected } = await map(set.setName);
+    expect(corrected).toEqual({
+      reviewStatus: "accepted",
+      version: 4,
+      changed: true,
+      replaced: true,
+      itemsWithProductId: 0,
+    });
+    expect(await map(set.setName)).toMatchObject({ changed: false, replaced: false, version: 4 });
     const handlers = buildProviderScopeMappingProjectionHandlers(pool);
     for (const event of await store.readStream({
       streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${mappingId}`,
@@ -119,6 +131,14 @@ describeDb("a set's TCGplayer card request", () => {
       command: { type: "RemoveDraftCatalogItem" },
       context: testContext,
     });
+
+    await pool.query(
+      `INSERT INTO catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:1', 'itm_zoro'), ('tcgplayer', 'product:1:foil', 'itm_zoro'),
+              ('cardmarket', 'product:2', 'itm_zoro_alt')`,
+    );
+    expect(await services.providerScopeMappings.countItemsWithProductId(scopeId, "tcgplayer")).toBe(1);
+    await pool.query("DELETE FROM catalog_external_catalog_item_references");
 
     const linked = async () =>
       (

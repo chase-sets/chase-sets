@@ -474,8 +474,8 @@ jobs:
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for a native host, and 30 for the build.
-    timeout-minutes: 40
+    # Up to 15 minutes of waiting for a native host, and 30 for the build.
+    timeout-minutes: 45
     # Runs beside the deployment contract preflight, which Deploy Staging waits for.
     needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
@@ -510,11 +510,11 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
-        # accepts is final: the build and its boot smoke do not fall back to compiling. While main still compiles a
-        # host with these inputs, the script waits for it, for up to 10 minutes.
+        # accepts is final: the build and its boot smoke do not fall back to compiling. While a host with these inputs
+        # still compiles, the script waits for it, for up to 15 minutes.
         if: inputs.staging_recovery_only != true
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -1814,6 +1814,23 @@ jobs:
             --field platform_image_digest="$PLATFORM_IMAGE_DIGEST"
           echo "Dispatched advisory staging evidence for ${RELEASE_COMMIT}@${PLATFORM_IMAGE_DIGEST}."
 
+      - name: Check the staging groups only the native host runs
+        timeout-minutes: 8
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
+
       - name: Smoke check
         timeout-minutes: 12
         if: env.SHOULD_DEPLOY != 'false'
@@ -2007,6 +2024,7 @@ jobs:
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           SMOKE_SELLER_CHANGES: warn
+          SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2027,7 +2045,8 @@ jobs:
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
-      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it once.
+      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
+      # once, and scripts/smoke-account-changes.mjs makes the other changes counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2040,13 +2059,20 @@ jobs:
             kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
-              { grep -F '/api/marketplace/account/order-capacity' || true; } |
+              { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
           }
-          native="$(answered platform-api-native)"
-          typescript="$(answered platform-api)"
-          echo "Changes of the open order limit since the money smoke began (2 expected): $native answered by the native host, $typescript by the TypeScript API." |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          tell() {
+            native="$(answered platform-api-native "$3")"
+            typescript="$(answered platform-api "$3")"
+            echo "Changes of $1 since the money smoke began ($2 expected): $native answered by the native host, $typescript by the TypeScript API." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          tell "the open order limit" 2 /api/marketplace/account/order-capacity
+          tell "notification settings" 3 /api/notifications/preferences/
+          tell "which notifications were read" 2 /api/notifications/center/
+          tell "saved lists" 6 /api/collections/
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
@@ -3122,10 +3148,16 @@ jobs:
             echo "Required production domains were not present in Terraform outputs." >&2
             exit 1
           fi
+          # One host often answers 502 once just after the rollout, so the pause is short. The limit for each domain is
+          # an hour.
           wait_for_domain() {
-            local hostname="$1"
-            local url="https://${hostname}"
-            curl --fail --silent --show-error --head --retry 120 --retry-delay 30 --retry-all-errors --max-time 15 "$url" >/dev/null
+            local url="https://$1"
+            echo "Waiting for ${url}."
+            curl --fail --silent --show-error --head --retry 720 --retry-delay 5 --retry-max-time 3600 \
+              --retry-all-errors --max-time 15 "$url" >/dev/null || {
+              echo "${url} did not answer without an error within an hour." >&2
+              return 1
+            }
           }
 
           for hostname in "${public_domains[@]}" "${marketplace_domains[@]}" "$admin_domain"; do
@@ -3197,6 +3229,22 @@ jobs:
         env:
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
+
+      - name: Check the production groups only the native host runs
+        timeout-minutes: 8
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
 
       - name: Smoke check
         timeout-minutes: 15

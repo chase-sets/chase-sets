@@ -32,6 +32,13 @@ No transaction is open while eBay is asked.
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
 
+A finished check also says of each card that was added from an eBay listing whether that listing
+is still for sale. One with nothing left, or that is nowhere, has sold or ended, unless it is
+managed here. A listing without a readable quantity, an inactive one and one that eBay was asked
+to move say nothing, and neither does a check that could not read every listing. What was added
+or confirmed by the seller after the check began stays as it is, and a listing seen within an
+hour of its sale is not taken for one that is for sale again.
+
 A graded card whose certificate the last check saw for sale on eBay is not listed again,
 whatever the seller answered about that listing and whenever the card was added here. Listings
 that ended or have no stock left do not count. Without a list of a check, and while one is
@@ -158,8 +165,8 @@ The Channels role needs:
 - UPDATE on `channels_ebay_listing_checks` and `channels_ebay_listing_census_reservations`;
 - UPDATE and DELETE on `channels_ebay_new_listings`;
 - INSERT and UPDATE on `channel_connection_health`, `channel_connection_attention`,
-  `channels_ebay_order_reads`, `channels_ebay_sale_links`, `channel_order_attention` and
-  `event_store_streams`;
+  `channels_ebay_order_reads`, `channels_ebay_sale_links`, `channels_ebay_card_origins`,
+  `channel_order_attention` and `event_store_streams`;
 - DELETE on `channels_ebay_order_lines`;
 - INSERT on `event_store_events`, and USAGE on `event_store_events_global_position_seq`.
 
