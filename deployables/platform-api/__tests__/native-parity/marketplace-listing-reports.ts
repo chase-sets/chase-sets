@@ -27,6 +27,7 @@ import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, refused, says, storing, tell, whyNot } from "./marketplace-review-told";
 import { listing, type Row } from "./marketplace-words";
 import * as strikes from "./marketplace-strikes";
+import { slowly } from "./slow-commits";
 import { ago, day, hour } from "./times";
 
 const [submitted, unlisted, completed] = [
@@ -576,6 +577,18 @@ export async function reportsHeldUp(bench: Bench) {
   await behind(bench, "enough behind its end", appending(bench, gone, 2, withdrawn), 201, 3, none);
   const right = { reportCount: 3, autoUnlisted: false };
   await taken(bench, "enough behind its end, again", 0, none, right, "back");
+  await bench.sync();
+}
+
+/** Nobody knows in time whether enough reports took the listing off sale. The same report does the rest. */
+export async function reportsUnanswered(bench: Bench) {
+  const [, ask] = await almost(bench);
+  const name = "enough without an answer";
+  await slowly(bench, context, unlisted, async () => {
+    await bench.compare.same(name, 500, ask);
+  });
+  await align(bench);
+  await taken(bench, `${name}, again`, 1, ask, enough, "back");
   await bench.sync();
 }
 

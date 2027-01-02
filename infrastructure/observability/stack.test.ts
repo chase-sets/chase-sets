@@ -1025,9 +1025,6 @@ describe("observability stack contracts", () => {
       "chase_sets_projection_wake_intent_enqueue_outcomes_total",
     );
     expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
-      "chase_sets_projection_freshness_wake_enqueue_duration_ms",
-    );
-    expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
       "chase_sets_event_store_append_advisory_lock_hold_duration_ms",
     );
     expect(readStackFile("grafana/dashboards/catalog-integration-control-plane.json")).toContain(

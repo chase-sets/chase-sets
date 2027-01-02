@@ -19,7 +19,7 @@ const RULES: [(&str, &str, &str); 2] = [
     (
         "domain/listing-stock.ts",
         STOCK_TS,
-        "ba874fce07f0d0448620941a48beb4e532008d103e6d543c122edee8115909e4",
+        "80487dd507584e6e28ae4b64eb0ff93ce00d8342f4a21e957e873d60fd608408",
     ),
 ];
 

@@ -52,7 +52,8 @@ const cases = [
   fixture("Pikachu 10 PSA", "Pikachu 10", ["psa"]),
   fixture("Pikachu 10", null, []),
   fixture("Pikachu PSA 10", null, [], {}, ["psa"]),
-  fixture("Pikachu PSA 10", "Pikachu 10", ["psa"], { dimensionFilters: [{ dimensionId: "grade", optionId: "ten" }] }),
+  // A filter that names one of the grades with this number already says which one is meant.
+  fixture("Pikachu PSA 10", "Pikachu", ["psa"], { dimensionFilters: [{ dimensionId: "grade", optionId: "ten" }] }),
   fixture("Pikachu PSA 10", "Pikachu", [], {
     dimensionFilters: [
       { dimensionId: "company", optionId: "psa" },
