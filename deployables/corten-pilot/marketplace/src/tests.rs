@@ -12002,6 +12002,11 @@ async fn a_category_opens_on_its_games_sets_and_what_is_for_sale_until_something
         assert_eq!(html.contains(">Relevance<"), asked == "q=pika", "{asked}: {html}");
         assert_eq!(html.matches(">Title A-Z<").count(), 1, "{asked}: {html}");
     }
+    // Everything by title is still everything, not the landing, which an address with no sort would be.
+    let (_, _, html) = pilot.send(get("/search?sort=newest", None)).await;
+    assert!(html.contains(r#"<option value="title_asc">Title A-Z</option>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/search?sort=title_asc", None)).await;
+    assert!(html.contains(r#"id="search-results-heading""#) && !html.contains("home-games-heading"), "{html}");
     let (_, _, html) = pilot.send(get("/categories/singles-x1?more=24", None)).await;
     assert!(!html.contains("category-sets-heading"), "more of the results are asked for: {html}");
 

@@ -153,13 +153,16 @@ static NO_RESULTS: SearchResults = SearchResults {
 };
 
 /// The sorts the page offers, by value. Without words nothing is more relevant than the rest and the API
-/// lists by title, so that is what the order is called.
-fn sorts(t: SearchMsg, terms: &Terms) -> Vec<(&'static str, &'static str)> {
+/// lists by title, so that is what the order is called. Outside a category a sort can be all that is asked,
+/// and then it stays one: without it the address is the landing's.
+fn sorts(t: SearchMsg, terms: &Terms, in_category: bool) -> Vec<(&'static str, &'static str)> {
     const TITLE: &str = "title_asc";
-    let first = match (terms.q.trim().is_empty(), terms.sort == TITLE) {
-        (false, _) => vec![(RELEVANCE, t.page_relevance()), (TITLE, t.page_title_a_z())],
-        (true, false) => vec![(RELEVANCE, t.page_title_a_z())],
-        (true, true) => vec![(TITLE, t.page_title_a_z())],
+    let first = if !terms.q.trim().is_empty() {
+        vec![(RELEVANCE, t.page_relevance()), (TITLE, t.page_title_a_z())]
+    } else if terms.sort == RELEVANCE || (in_category && terms.sort != TITLE) {
+        vec![(RELEVANCE, t.page_title_a_z())]
+    } else {
+        vec![(TITLE, t.page_title_a_z())]
     };
     let rest = [
         ("title_desc", t.page_title_z_a()),
@@ -275,7 +278,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing
         chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
-        let label = sorts(t, terms).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
+        let label = sorts(t, terms, !screen.category.is_empty()).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
         chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
@@ -376,7 +379,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                             form={form}
                             on:change={handlers::sortPlace(target, screen.category.is_empty(), RELEVANCE, fallback.clone())}
                         >
-                            for (value, label) in sorts(t, terms) {
+                            for (value, label) in sorts(t, terms, !screen.category.is_empty()) {
                                 <option value={value} selected={terms.sort == value}>{label}</option>
                             }
                         </select>
