@@ -535,7 +535,9 @@ it.skipIf(!fixture)(
         // A product sold in a condition that its policy does not order has no private curve.
         const matched = last.get("private curve by a SKU")!;
         const { policies } = matched;
-        const unordered = { ...policies, demandCurve: { ...policies.demandCurve, conditionOrder: ["Unknown"] } };
+        // No stored policy orders fewer than two.
+        const conditionOrder = ["Unknown", "Other"];
+        const unordered = { ...policies, demandCurve: { ...policies.demandCurve, conditionOrder } };
         const uncurved = await agreed({ ...matched, policies: unordered }, "A page of unordered conditions");
         expect([...reached(uncurved)].join()).not.toContain("private curve by");
         await store(matched, pricing, inventory);
