@@ -304,7 +304,11 @@ function firstDifference(before: string, after: string): string {
   const [old, now] = [before.split("\n"), after.split("\n")];
   const at = now.findIndex((line, index) => line !== old[index]);
   const place = at < 0 ? now.length : at;
-  const step = now.slice(0, place + 1).findLast((line) => line.startsWith(heading)) ?? "the start";
+  const step =
+    now
+      .slice(0, place + 1)
+      .filter((line) => line.startsWith(heading))
+      .at(-1) ?? "the start";
   const shown = (line: string | undefined) => (line === undefined ? "nothing more" : line.slice(0, 400));
   return `has, in ${step.replace(heading, "")}:\n${shown(old[place])}\nand this run:\n${shown(now[place])}\n`;
 }
