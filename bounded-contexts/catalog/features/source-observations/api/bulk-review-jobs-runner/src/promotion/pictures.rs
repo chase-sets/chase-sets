@@ -29,10 +29,7 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("lorcast", &["cards.lorcast.io"]),
     ("scrydex", &[SCRYDEX, "cdn.scrydex.com"]),
     ("scryfall", &["cards.scryfall.io"]),
-    (
-        "tcgdex",
-        &["assets.tcgdex.net", POKEMON_TCG_DATA, SCRYDEX],
-    ),
+    ("tcgdex", &["assets.tcgdex.net", POKEMON_TCG_DATA, SCRYDEX]),
     ("ygojson", &["ms.yugipedia.com"]),
     ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];

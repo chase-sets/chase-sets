@@ -295,13 +295,17 @@ impl Plan {
 /// `buildImageDisclaimer`
 fn disclaimer(label: &str, picture: &str) -> String {
     if pictures::is_of_print(picture) {
-        return format!("There is no image of this print. This Catalog Item represents the {label} variant, and the image shows the print most like it.");
+        return format!(
+            "There is no image of this print. This Catalog Item represents the {label} variant, and the image shows the print most like it."
+        );
     }
     let of = match pictures::is_of_pokemon_tcg_data(picture) {
         true => "Pokemon TCG Data",
         false => "TCGDex",
     };
-    format!("{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern.")
+    format!(
+        "{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern."
+    )
 }
 
 impl Set {

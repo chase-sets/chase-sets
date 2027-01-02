@@ -289,9 +289,7 @@ impl Studio {
                 let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
                 let (hash, mut prepared, source, sizes) =
                     match self.process(&body, is_encoded, *corner, &known).await? {
-                        Reply::Refused(_)
-                            if matches!(way, Way::PokemonTcgData | Way::Scrydex) =>
-                        {
+                        Reply::Refused(_) if matches!(way, Way::PokemonTcgData | Way::Scrydex) => {
                             let of = match way {
                                 Way::Scrydex => "Scrydex",
                                 _ => "Pokemon TCG Data",

@@ -1355,7 +1355,10 @@ fn a_print_has_its_own_picture_where_there_is_one() {
     let machamp = payloads.unwrap().remove(0);
     assert_eq!(machamp["imageBaseUrl"], pictures::of_print("base1-8u"));
     let said = machamp["imageDisclaimer"].as_str().unwrap();
-    assert!(said.starts_with("There is no image of this print."), "{said}");
+    assert!(
+        said.starts_with("There is no image of this print."),
+        "{said}"
+    );
 }
 
 #[test]

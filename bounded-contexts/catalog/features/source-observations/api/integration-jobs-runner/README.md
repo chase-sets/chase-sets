@@ -216,6 +216,11 @@ Before that, an English card without a picture is looked up in
 name. If it is there, the address of the file at pokemon-tcg-data is recorded, as it is. A test holds the list to
 that of the TypeScript.
 
+TCGdex has one picture for a card, whatever prints it has. A print of an English card that is listed in
+[`src/tcgdex/scrydex-print-pictures.json`](src/tcgdex/scrydex-print-pictures.json) by set, number and variant gets
+the picture of it at Scrydex, or that of the print most like it, which its record then says. A test holds this list
+to that of the TypeScript too.
+
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are ball or Team Rocket patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.

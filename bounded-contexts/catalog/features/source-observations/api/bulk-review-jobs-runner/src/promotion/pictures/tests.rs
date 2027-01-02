@@ -323,7 +323,8 @@ fn a_prints_own_picture_is_the_file_itself_and_may_be_missing() {
     assert!(is_of_another_print(&facts, &held("tcgdex", shared)));
     assert!(!is_of_another_print(&facts, &held("tcgdex", &address)));
     assert!(!is_of_another_print(&facts, &held("other", shared)));
-    let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": "https://assets.tcgdex.net/en/a/1" });
+    let facts =
+        json!({ "kind": "pokemon-card", "imageBaseUrl": "https://assets.tcgdex.net/en/a/1" });
     assert!(!is_of_another_print(&facts, &held("tcgdex", shared)));
 }
 

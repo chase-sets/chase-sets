@@ -80,7 +80,10 @@ fn gives_no_page_an_address_at_scrydex() {
     for (provider, url) in [
         ("scrydex", "https://cdn.scrydex.com/card.png"),
         ("scrydex", "https://images.scrydex.com/card.png"),
-        ("tcgdex", "https://images.scrydex.com/pokemon/base1-4u/large"),
+        (
+            "tcgdex",
+            "https://images.scrydex.com/pokemon/base1-4u/large",
+        ),
     ] {
         let row = json!({
             "provider_key": provider,
