@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
 import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import {
   DEFAULT_FRESH_WRITE_MAX_AGE_MS,
@@ -185,7 +186,7 @@ function refusalOf(error: unknown): Readonly<{ code: string; message: string }> 
   }
 
   // Another change of the same checkout was saved first, so this one was not.
-  if (error instanceof Error && code === "concurrency_conflict") {
+  if (error instanceof Error && code === "concurrency_conflict" && isStoreConflict(error)) {
     return { code, message: t("checkout.features.sessions.api.route.changed.meanwhile") };
   }
 

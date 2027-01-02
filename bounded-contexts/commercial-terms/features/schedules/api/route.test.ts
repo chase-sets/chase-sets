@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { CommercialTermsApiEnv } from "../../../api";
 import { createScheduleRoutes } from "./route";
 import type { ScheduleServices } from "./runtime";
@@ -29,10 +31,39 @@ function createApp(services: Partial<ScheduleServices>, permissions: readonly st
     await next();
   });
   app.route("/", createScheduleRoutes(services as ScheduleServices, {} as ResolutionServices));
+  app.onError(errorHandler);
   return app;
 }
 
 describe("commercial terms schedule routes", () => {
+  it.each([
+    ["createSchedule", "POST", "/"],
+    ["reviseSchedule", "PUT", "/cts_business"],
+  ] as const)("does not refuse a change that may be stored: %s", async (service, method, path) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const response = await createApp({ [service]: failing }, ["commercial-terms.manage"]).request(path, {
+        method,
+        body: JSON.stringify({
+          label: "Business",
+          accountType: "business",
+          marketplaceSalesFeePercentageBps: 650,
+          marketplaceSalesFeeFixedAmount: "0.00",
+          shippingAllowancePercentageBps: 750,
+          status: "active",
+          effectiveFrom: "2026-05-01T00:00:00.000Z",
+        }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(failing).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("returns a command snapshot when creating a schedule", async () => {
     const createSchedule = vi.fn(async () => ({ scheduleId: "cts_business", version: 1 }));
     const app = createApp({ createSchedule }, ["commercial-terms.manage"]);
