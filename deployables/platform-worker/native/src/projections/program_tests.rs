@@ -9,17 +9,8 @@ fn read(env: &Texts) -> Result<Program, Vec<String>> {
     Program::read(&|name| env.get(name).cloned(), "/run/worker", &|_| true)
 }
 
-/// Every setting there is but the eBay application, with which a job runs that has no native runner.
-fn startable(edits: &[(&str, Option<&str>)]) -> Texts {
-    let mut env = with(edits);
-    env.retain(|name, _| {
-        !name.starts_with("EBAY_APPLICATION_CLIENT_") && name != "EBAY_OAUTH_RUNAME"
-    });
-    env
-}
-
 fn program() -> Program {
-    read(&startable(&[])).expect("a program")
+    read(&everything()).expect("a program")
 }
 
 fn objects(lines: &str) -> Vec<Value> {
@@ -29,11 +20,8 @@ fn objects(lines: &str) -> Vec<Value> {
 
 #[test]
 fn a_part_without_a_native_runner_keeps_it_from_starting() {
-    let origins = "channels.ebay-card-origins: typescript-only";
-    assert_eq!(read(&everything()).err().expect("a refusal"), [origins]);
-
     let recheck = "channels.listing-recheck: typescript-only";
-    let env = startable(&[("CHANNEL_LISTING_RECHECK_ENABLED", Some("true"))]);
+    let env = with(&[("CHANNEL_LISTING_RECHECK_ENABLED", Some("true"))]);
     assert_eq!(read(&env).err().expect("a refusal"), [recheck]);
 
     let groups = everything()["WORKER_NATIVE_PROJECTION_GROUPS"].replace("policy-pricing", "");
@@ -81,7 +69,7 @@ fn its_jobs_are_named_before_the_line_that_starts_them() {
 #[test]
 fn it_begins_anew_later_each_time_that_it_did_not_last() {
     let after = |restarts: &str, seconds| {
-        let program = read(&startable(&[(RESTARTS, Some(restarts))])).expect("a program");
+        let program = read(&with(&[(RESTARTS, Some(restarts))])).expect("a program");
         let (restarts, pause) = program.pause(Duration::from_secs(seconds));
         (restarts, pause.as_secs())
     };
@@ -199,6 +187,37 @@ fn it_shows_itself_as_the_typescript_worker_does() {
     assert_eq!(beat["runtimeProfile"], status["runtimeProfile"]);
     let consumed = beat["consumedEventTypes"].as_array().expect("a list");
     assert!(!consumed.is_empty());
+}
+
+/// A release waits for these (scripts/native-only-groups-check.mjs).
+#[test]
+fn its_status_confirms_each_group_that_its_host_has_served() {
+    let program = program();
+    let confirmed = || {
+        let status = program.status();
+        let of = |group: &Value| group["confirmed"].as_bool().expect("whether it is");
+        [
+            of(&status["discoveryCategoryHost"]),
+            of(&status["discoverySearchHost"]),
+            of(&status["nativeProjectionGroups"]["hold"]),
+        ]
+    };
+    assert_eq!(confirmed(), [false; 3]);
+    let serves = |group: &str| {
+        let ran = json!({ "event": "ran", "group": group, "outcome": "applied", "runMs": 1, "processed": 0 });
+        program.hear_group(&ran.to_string());
+    };
+    serves("category");
+    assert_eq!(confirmed(), [true, false, false]);
+    serves("search");
+    serves("hold");
+    assert_eq!(confirmed(), [true; 3]);
+    // By what the host calls them.
+    let all = known::groups().filter_map(|line| line["group"].as_str());
+    let all: std::collections::BTreeSet<&str> = all.collect();
+    for name in ["category", "search", "hold"] {
+        assert!(all.contains(name), "{name}");
+    }
 }
 
 #[test]

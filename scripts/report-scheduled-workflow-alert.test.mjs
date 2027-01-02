@@ -170,7 +170,12 @@ const callerCases = [
   },
   { file: "platform-db-duration-drift.yml", producers: ["digest"], schedules: ["0 16 * * *"] },
   { file: "platform-delivery-health.yml", producers: ["publish"], schedules: ["17 * * * *", "43 8 * * *"] },
-  { file: "platform-merge-group-failure-signatures.yml", producers: ["evaluate"], schedules: ["37 12 * * *"] },
+  {
+    file: "platform-merge-group-failure-signatures.yml",
+    producers: ["evaluate"],
+    unreported: ["receipts"],
+    schedules: ["37 12 * * *"],
+  },
   { file: "platform-merge-queue-posture.yml", producers: ["posture"], schedules: ["17 11 * * *"] },
   {
     file: "platform-preview-cleanup.yml",
@@ -267,10 +272,10 @@ function assertFailureObserved(workflow, producer, failedStep = 0) {
   expect(reachedAlerts(workflow, { [producer]: { result: "failure", failedStep } })).toHaveLength(1);
 }
 
-function assertReporterBoundary(workflow, { producers, prerequisite, advisory }) {
+function assertReporterBoundary(workflow, { producers, prerequisite, advisory, unreported = [] }) {
   const reporter = workflow.jobs.reporter;
   const expectedNeeds = prerequisite ? [prerequisite, ...producers] : [...producers];
-  expect(Object.keys(workflow.jobs).sort()).toEqual([...expectedNeeds, "reporter"].sort());
+  expect(Object.keys(workflow.jobs).sort()).toEqual([...expectedNeeds, ...unreported, "reporter"].sort());
   expect(dependencies(reporter).sort()).toEqual(expectedNeeds.sort());
   expect(reporter.permissions).toEqual({ contents: "read", issues: "write" });
   expect(reporter.environment).toBeUndefined();

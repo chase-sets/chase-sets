@@ -28,7 +28,10 @@ use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Param, Session, Type, append, column, now,
 };
 use serde_json::{Value, json};
-use std::ops::{Deref, DerefMut};
+use std::{
+    ops::{Deref, DerefMut},
+    time::Instant,
+};
 
 pub const LATEST: &str = "SELECT * FROM channel_connector_pairings WHERE connection_id = $1
       ORDER BY created_sequence DESC LIMIT 1 FOR UPDATE";
@@ -559,13 +562,14 @@ impl Connector {
         self.close(db, &pairing).await
     }
 
-    /// `exchange`: new tokens for an extension that is still let in. Auth has given them by the time that is
-    /// looked at, so none of this is done twice, and who gets no answer has to pair again.
+    /// `exchange`: new tokens for an extension that is still let in. Auth gives them last, because that ends the
+    /// ones it has. Until then whatever fails leaves those good, and the extension may ask again.
     pub async fn exchange(&self, sent: Value, identity: &mut Identity) -> Result<Value, Refusal> {
+        let begun = Instant::now();
         let exchange = Exchange::of(sent)?;
         let is_first = matches!(exchange.read()?.1, grants::By::Code { .. });
-        let (grant, mut tokens) =
-            grants::exchange(&self.auth, &exchange, self.lifetimes()?).await?;
+        let lifetimes = self.lifetimes()?;
+        let grant = grants::shown(&self.auth, &exchange).await?;
         let of = grant.binding()?;
         let which = Which {
             account: of.account,
@@ -574,6 +578,8 @@ impl Connector {
         let mut held = self.hold(which).await?;
         let done = self.recovered(&mut held, which, &grant, is_first).await;
         finish(held.db, done).await?;
+        // The pairing may have ended since. That ends its grant too, and then there is nothing to exchange.
+        let mut tokens = grants::exchange(&self.auth, &exchange, lifetimes, begun).await?;
         identity.is(of.connection, Some(of.pairing));
         tokens["connection_id"] = of.connection.into();
         Ok(tokens)

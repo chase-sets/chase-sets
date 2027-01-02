@@ -19,14 +19,9 @@ const LIMIT: Duration = Duration::from_secs(6);
 type Runs = fn(&Settings) -> bool;
 
 /// The jobs that only the TypeScript worker has, and whether these settings let it run them.
-const UNPORTED: [(&str, Runs); 2] = [
-    ("channels.ebay-card-origins", |settings| {
-        settings.ebay.is_some()
-    }),
-    ("channels.listing-recheck", |settings| {
-        settings.rechecks_channel_listings
-    }),
-];
+const UNPORTED: [(&str, Runs); 1] = [("channels.listing-recheck", |settings| {
+    settings.rechecks_channel_listings
+})];
 
 /// The durable work whose number of lanes each variable says.
 const LANES: [(&str, &str); 10] = [

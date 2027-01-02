@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { censusSourceUrl, disposableUrl, parseBinaryReport, planCensus } from "../src/native-group-census";
+import {
+  censusSeconds,
+  censusSourceUrl,
+  disposableUrl,
+  parseBinaryReport,
+  planCensus,
+} from "../src/native-group-census";
 
 const CA = "/runner/tmp/digitalocean-managed-postgres-ca.pem";
 const BUNDLE = "/census/runner/digitalocean-managed-postgres-ca.pem";
@@ -236,6 +242,16 @@ describe("parseBinaryReport", () => {
   });
 });
 
+describe("censusSeconds", () => {
+  it("takes whole minutes that leave the last step its time, and nothing else", () => {
+    expect(censusSeconds(undefined)).toBeUndefined();
+    expect(censusSeconds("1")).toBe(60);
+    expect(censusSeconds("70")).toBe(4200);
+    for (const bad of ["", "0", "71", "100", "-5", "1.5", "5m", " 5", "1e1", "none"])
+      expect(() => censusSeconds(bad)).toThrow("The minutes must be a whole number from 1 to 70.");
+  });
+});
+
 describe("the census workflow", () => {
   // A recursive `pnpm --filter ... exec` reports any failing child as 1, so the
   // census's review status (2) would end the job as a failure without a summary.
@@ -250,6 +266,15 @@ describe("the census workflow", () => {
       expect(call).toContain("pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts");
       expect(call).not.toContain("--filter");
     }
+    // Every choice of minutes is one the census takes, and only the census itself gets it: a plan reads nothing.
+    const choices = workflow
+      .split("      minutes:\n")[1]!
+      .split("      confirm:\n")[0]!
+      .matchAll(/- "([^"]+)"/gu);
+    const minutes = [...choices].map((choice) => choice[1]!);
+    expect(minutes).toEqual(["5", "10", "20", "40"]);
+    for (const choice of minutes) expect(censusSeconds(choice)).toBe(Number(choice) * 60);
+    expect(workflow.split('args+=(--minutes "$CENSUS_MINUTES")')).toHaveLength(2);
     expect(workflow).toContain('elif [ "$status" -eq 2 ]; then\n            echo "result=review" >> "$GITHUB_OUTPUT"');
   });
 });

@@ -329,9 +329,23 @@ export async function mappings(bench: Bench) {
       reason: { toString: 1 },
     });
   await decide("none, for no text", 400, { intent: "accept", mappingIds: [], reason: { toString: 1 } });
+  const isWaiting = (waitingOnly: unknown, intent = "accept") => ({ intent, mappingIds: [one], waitingOnly });
+  for (const waitingOnly of [null, 0, "", "true", {}, []])
+    await decide(`those that wait, ${JSON.stringify(waitingOnly)}`, 400, isWaiting(waitingOnly));
+  await decide("those that wait, for nothing", 400, isWaiting(7, "reject"));
+  await decide("those that wait, of none", 400, { ...isWaiting(7), mappingIds: [] });
 
   await decide("rejected", 200, { intent: "reject", mappingIds: [one, 7, one, nothing], reason: ` ${words}` });
   await decide("rejected again", 200, { intent: "reject", mappingIds: [one], reason: "again" });
+  const left = async (name: string, mappingIds: readonly string[], expected: readonly string[], door = {}) => {
+    const body = { intent: "accept", mappingIds, waitingOnly: true, reason: "a" };
+    const { native } = await decide(name, 200, body, door);
+    const told = native.json<{ applied: readonly { reviewStatus: string }[] }>().applied;
+    const got = told.map((each) => each.reviewStatus).join(" ");
+    compare.note(`mappings: ${name}`, got === expected.join(" ") ? null : `are ${got}`);
+  };
+  await left("rejected, not waiting", [one, nothing], ["rejected", "rejected"]);
+  await left("rejected, not waiting, at the other host", [one], ["rejected"], { door: "back" });
   await decide("rejected, revoked", 400, { intent: "revoke", mappingIds: [one], reason: "a" });
   await propose("rejected, proposed again", 201, { ...about, confidence: "high" });
   await decide("rejected, accepted after all", 200, { intent: "accept", mappingIds: [one] });
@@ -341,6 +355,15 @@ export async function mappings(bench: Bench) {
   await decide("one of two that can be revoked", 400, { intent: "revoke", mappingIds: [one, nothing], reason: "a" });
   await decide("revoked again", 200, { intent: "revoke", mappingIds: [one, read], reason: "b" });
   await decide("revoked, rejected", 400, { intent: "reject", mappingIds: [one], reason: "a" });
+  const waits = await propose("one that waits", 201, { ...about, unitKey: "waits" });
+  await left(
+    "those that wait, of four",
+    [one, waits, surely, nothing],
+    ["revoked", "accepted", "accepted", "rejected"],
+  );
+  await left("one that nobody rejected", [waits], ["accepted"]);
+  await decide("revoked where it waits", 200, { ...isWaiting(true, "revoke"), mappingIds: [waits], reason: "a" });
+  await decide("revoked, accepted where it need not wait", 200, { ...isWaiting(false), mappingIds: [waits] });
   await propose("revoked, proposed and accepted", 201, { ...about, autoAccept: true, reason: "\n" }, { door: "back" });
   await decide("revoked at the native host", 200, { intent: "revoke", mappingIds: [one], reason: "c" });
   await propose("revoked, proposed and accepted at the native host", 201, { ...about, autoAccept: true });
