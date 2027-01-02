@@ -123,6 +123,8 @@ aws s3api delete-object --bucket chase-sets-terraform-state --key '<recovery key
 - `DIGITALOCEAN_REGISTRY_TOKEN` is for registry cleanup only.
 - Environment `DIGITALOCEAN_ACCESS_TOKEN` performs environment-scoped Terraform and Kubernetes operations.
 
+The [DigitalOcean OAuth scope inventory](../../.github/digitalocean-oauth-scopes.json) is the exact grant list for those three tokens. Follow [automatic DigitalOcean token rotation](./credential-rotation.md#automatic-digitalocean-token-rotation) to seed, prove and activate replacements. Do not change a release secret to an unproven DEPLOY candidate.
+
 Spaces and Terraform-state least privilege remain separate follow-up work.
 
 ## Validation
