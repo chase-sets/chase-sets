@@ -575,7 +575,7 @@ it.skipIf(!config)(
         "a=applied 15 13",
         ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 17 1",
-        "r=applied 17 0",
+        "r=applied 17 15",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',

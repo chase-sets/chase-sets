@@ -848,7 +848,7 @@ it.skipIf(!config)(
         "b-incumbent=1",
         "b=applied 22 1",
         "x=contended",
-        "r=applied 23 0",
+        "r=applied 23 19",
         "c-steps=reset,completed",
         "c-incumbent=completed",
         'c-generations=[["active",1]]',

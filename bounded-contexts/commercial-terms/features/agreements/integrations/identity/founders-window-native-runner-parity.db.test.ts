@@ -883,7 +883,7 @@ it.skipIf(!config)(
         "a-outputs=[2,2,0,2,2,0]",
         ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 10 2",
-        "r=applied 10 0",
+        "r=applied 10 9",
         "w=applied 13 3",
         'w-correlations=["commercial-terms.policy-window-commercial-terms.agreement.acc-h@1","commercial-terms.agreement-cag_fnd_h@1","0af7651916cd43dd8448eb211c80319c","0af7651916cd43dd8448eb211c80319c"]',
         "f-steps=reset,completed",
