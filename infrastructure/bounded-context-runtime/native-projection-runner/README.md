@@ -273,3 +273,34 @@ lanes use.
   leaves nothing, that the streams are locked in the order given with no append held up
   meanwhile, and that both can write the same streams at once.
 - Each job and lane has a parity test of its own beside its crate.
+
+## Recording TypeScript's half
+
+A parity test needs TypeScript's side for as long as there is one. Before a group's TypeScript is removed, its parity
+test can keep what that side did in a file beside it, `<the test>.recorded.txt`, through
+`openRecordedIncumbent` in `../../event-core-postgres/recorded-incumbent.test-support.ts`. The file holds the result of
+each thing TypeScript did and the rows the test read from its database afterwards, each row once, with the source events
+counted and hashed so that a changed fixture is told as one.
+
+`RUNNER_PARITY_RECORD` chooses what a run does:
+
+- Not set: both sides run and are compared as before. Where there is a file, TypeScript has to do what it says.
+- `write`: the same, and the file is written once the test has passed. Delete the old one first, then run it on
+  PostgreSQL 16 and on 18. The second run has to do what the first wrote, or it fails.
+- `alone`: TypeScript does not run, and the native side is compared with the file. A file that only one of the two
+  servers wrote is refused.
+
+What the test has to do for it:
+
+- Give its source store `fixedEventIdentity()`, so that ids and times are the same on every run.
+- Use `recorded.pool` as TypeScript's database, and put each thing TypeScript does there into `recorded.ran(label, ..)`.
+  What that returns is kept, so return what the test looks at and nothing that differs between runs.
+- Skip, when `recorded.alone`, what hands the native side's database to TypeScript, and start that database with a native
+  recovery.
+- End with `recorded.finish(eventTypes)`, which refuses a test without an event of each type.
+
+Once the TypeScript is gone, pass `mode: "alone"` to `openRecordedIncumbent`. New cases are then written by hand.
+
+The file cannot show the handover between the two, two workers that meet on one lease, or a value the native side leaves
+to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend the
+source event (`recorded.mended`).
