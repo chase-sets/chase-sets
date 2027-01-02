@@ -220,8 +220,8 @@ it("wires the staging pair before mutation and only into the two storage-consumi
     expect(configuration).toBeGreaterThan(validate);
     expect(use).toBeGreaterThan(configuration);
     expect(job.environment).toBe("staging");
-    expect(job.steps[validate].run).toContain('staging-runtime-spaces.mjs" validate');
-    expect(job.steps[use].run).toMatch(/staging-runtime-spaces\.mjs" (apply|run)/);
+    expect(job.steps[validate].run).toContain("node scripts/staging-runtime-spaces.mjs validate");
+    expect(job.steps[use].run).toMatch(/node scripts\/staging-runtime-spaces\.mjs (apply|run)/);
     for (const [id, definition] of Object.entries(jobs)) {
       const { steps, ...other } = definition;
       expect(JSON.stringify(other)).not.toContain(stagingSpacesBundle);

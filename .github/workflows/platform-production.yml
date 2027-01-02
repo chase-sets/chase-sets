@@ -1285,7 +1285,8 @@ jobs:
           storage="$RUNNER_TEMP/staging-runtime-spaces"
           mkdir -p "$storage"
           git archive "$GITHUB_SHA" scripts/staging-runtime-spaces.mjs scripts/lib/credential-bundle.mjs | tar -x -C "$storage"
-          node "$storage/scripts/staging-runtime-spaces.mjs" validate
+          cd "$storage"
+          node scripts/staging-runtime-spaces.mjs validate
 
       - name: Check out release commit
         run: |
@@ -1675,11 +1676,11 @@ jobs:
         run: |
           set -euo pipefail
           # The release can be older than this script, so it comes from the workflow's commit.
-          applier="$RUNNER_TEMP/runtime-secret"
+          applier="$RUNNER_TEMP/staging-runtime-spaces"
           mkdir -p "$applier"
           git archive "$GITHUB_SHA" scripts/apply-runtime-secret.mjs | tar -x -C "$applier"
           cd "$applier"
-          node "$RUNNER_TEMP/staging-runtime-spaces/scripts/staging-runtime-spaces.mjs" apply \
+          node scripts/staging-runtime-spaces.mjs apply \
             node scripts/apply-runtime-secret.mjs staging "$GITHUB_WORKSPACE"
 
       - name: Reconcile staging managed Postgres CA trust

@@ -107,7 +107,8 @@ jobs:
           storage="$RUNNER_TEMP/staging-runtime-spaces"
           mkdir -p "$storage"
           git archive "$GITHUB_SHA" scripts/staging-runtime-spaces.mjs scripts/lib/credential-bundle.mjs | tar -x -C "$storage"
-          node "$storage/scripts/staging-runtime-spaces.mjs" validate
+          cd "$storage"
+          node scripts/staging-runtime-spaces.mjs validate
 
       - name: Resolve release commit
         env:
@@ -145,8 +146,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/representative-commerce-state
-          node "$RUNNER_TEMP/staging-runtime-spaces/scripts/staging-runtime-spaces.mjs" run \
-            pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
+          cd "$RUNNER_TEMP/staging-runtime-spaces"
+          node scripts/staging-runtime-spaces.mjs run \
+            pnpm --dir "$GITHUB_WORKSPACE" --filter @chase-sets/app-platform-api run representative-commerce-state:production
 
       - name: Remove managed Postgres CA
         if: always()
