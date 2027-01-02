@@ -65,7 +65,7 @@ describe("parseBulkRepriceCsv", () => {
     );
 
     expect(rows[0]!.validationErrors).toEqual([
-      "New price '10000000000.00' is not a valid positive money amount with at most two decimals, at or below 9999999999.99.",
+      "New price '10000000000.00' is not a valid positive money amount at or below 9999999999.99.",
     ]);
     expect(rows[1]!.validationErrors).toEqual([]);
   });
@@ -80,10 +80,18 @@ describe("parseBulkRepriceCsv", () => {
     for (const [row] of [csv, json]) expect(row).toMatchObject({ newPriceAmount: price, validationErrors: [] });
   });
 
-  it.each(["10.505", "0.3501", "0.0049", "0.0000", "1.00000x", "5."])("refuses %s and never rounds it", (price) => {
+  it.each(["10.505", "0.3501", "0.0049"])("refuses %s and never rounds it", (price) => {
+    const [row] = parseBulkRepriceCsv(["sellerSku,listingId,newPrice", `ABC-123,,${price}`].join("\n"));
+    expect(row).toMatchObject({
+      newPriceAmount: price,
+      validationErrors: [`New price '${price}' has more than two decimals.`],
+    });
+  });
+
+  it.each(["0.0000", "1.00000x", "5."])("refuses %s as no price, by the name it was given", (price) => {
     const [row] = parseBulkRepriceCsv(["sellerSku,listingId,newPrice", `ABC-123,,${price}`].join("\n"));
     expect(row!.validationErrors).toEqual([
-      `New price '${price}' is not a valid positive money amount with at most two decimals, at or below 9999999999.99.`,
+      `New price '${price}' is not a valid positive money amount at or below 9999999999.99.`,
     ]);
   });
 

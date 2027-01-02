@@ -1303,7 +1303,12 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     });
     expect(await runtime.listJobRows(job.jobId)).toEqual([
       expect.objectContaining({ row_number: 2, outcome: "applied", requested_price_amount: "21.35" }),
-      expect.objectContaining({ row_number: 3, outcome: "failed", requested_price_amount: null }),
+      expect.objectContaining({
+        row_number: 3,
+        outcome: "failed",
+        requested_price_amount: null,
+        error_message: "New price '21.3501' has more than two decimals.",
+      }),
     ]);
   });
 
@@ -1340,8 +1345,7 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       expect.objectContaining({
         row_number: 1,
         outcome: "failed",
-        error_message:
-          "New price '10000000000.00' is not a valid positive money amount with at most two decimals, at or below 9999999999.99.",
+        error_message: "New price '10000000000.00' is not a valid positive money amount at or below 9999999999.99.",
       }),
       expect.objectContaining({ row_number: 2, outcome: "applied" }),
     ]);
