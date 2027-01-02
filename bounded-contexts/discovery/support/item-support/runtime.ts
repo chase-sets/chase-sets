@@ -12,7 +12,7 @@ import {
   type DiscoverySearchRetrievalOptions,
 } from "../../features/search/api/runtime";
 import { readCardSets } from "../../features/search/read-model/card-sets";
-import { answerUnfilteredCountsFromStore } from "../../features/search/read-model/search-facet-store";
+import { isUnfilteredSearch, storedUnfilteredCounts } from "../../features/search/read-model/search-facet-store";
 
 export type DiscoveryItemsServices = Readonly<{
   market: DiscoveryMarketServices;
@@ -27,15 +27,21 @@ export function createDiscoveryItemRuntime(
   searchRetrieval: DiscoverySearchRetrievalOptions,
 ): DiscoveryItemsServices {
   const market = createDiscoveryMarketRuntime(deps);
-  const search = createDiscoveryItemSearchRuntime(deps, {
-    ...searchRetrieval,
-    // The counts of a search nobody filtered outlive the process: see search-facet-store.ts.
-    facetCache:
-      searchRetrieval.facetCache &&
-      answerUnfilteredCountsFromStore(searchRetrieval.facetCache, deps.db, {
-        onFailure: (error) => searchRetrieval.recordSearchRetrievalFailure?.({ error }),
-      }),
-  });
+  const filtered = createDiscoveryItemSearchRuntime(deps, searchRetrieval);
+  // An unfiltered search takes its filter counts from the row the database keeps: see search-facet-store.ts.
+  const unfiltered =
+    searchRetrieval.facetCache && deps.pool
+      ? createDiscoveryItemSearchRuntime(deps, {
+          ...searchRetrieval,
+          facetCache: storedUnfilteredCounts(deps.pool, {
+            onFailure: (error) => searchRetrieval.recordSearchRetrievalFailure?.({ error }),
+          }),
+        })
+      : filtered;
+  const search: DiscoveryItemSearchServices = {
+    ...filtered,
+    searchItems: (params, options) => (isUnfilteredSearch(params) ? unfiltered : filtered).searchItems(params, options),
+  };
   const detail = createDiscoveryItemDetailRuntime(deps, {
     semanticSimilarItemsEnabled: Boolean(searchRetrieval.provider),
   });

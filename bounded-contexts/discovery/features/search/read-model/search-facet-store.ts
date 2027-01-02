@@ -1,168 +1,122 @@
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { EMPTY_QUERY_VOCABULARY } from "../domain/query-vocabulary-policy";
+import { searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
 import type { SearchFacetCache, SearchFacets } from "./search-facet-cache";
 
 /**
- * Names the statements that count a search nobody filtered, and the shape of what they answer.
+ * Names the statements that count an unfiltered search, and the shape of what they answer.
  * Counts stored under another name are never read, so a change to either takes a new name.
  */
 export const UNFILTERED_COUNTING_RULE = "2027-01-01";
 
-// A count this old or older is counted again before it is shown.
-const STORED_COUNTS_SHOWN_FOR_SECONDS = 86_400;
-// A stored count is replaced once a count begun this much later is known.
-const STORED_COUNTS_KEPT_FOR_SECONDS = 60;
+// Stored counts this old are not shown: the request counts instead.
+const SHOWN_FOR_SECONDS = 86_400;
+// Stored counts this old are counted again, behind the answer that showed them.
+const RECOUNTED_AFTER_SECONDS = 600;
+// A process reads the stored counts again after this long.
+const HELD_FOR_MS = 60_000;
 
-const READ_STORED_COUNTS_SQL = `SELECT counts
-  FROM discovery_search_unfiltered_counts
-  WHERE counting_rule = $1 AND counted_at > now() - make_interval(secs => $2)`;
+const READ_SQL = `SELECT counts, EXTRACT(EPOCH FROM now() - counted_at)::float8 AS age_seconds
+  FROM discovery_search_unfiltered_counts WHERE counting_rule = $1`;
+const LOCK_SQL = `SELECT pg_try_advisory_xact_lock(hashtextextended('discovery_search_unfiltered_counts', 0)) AS locked`;
+// now() is when the transaction began, which is before it counted.
+const WRITE_SQL = `INSERT INTO discovery_search_unfiltered_counts AS stored (counting_rule, counts, counted_at)
+  VALUES ($1, $2::jsonb, now())
+  ON CONFLICT (counting_rule) DO UPDATE SET counts = EXCLUDED.counts, counted_at = EXCLUDED.counted_at
+    WHERE stored.counted_at < EXCLUDED.counted_at`;
 
-// The time of a count is when it began, on the database's clock. A count begun earlier than the
-// stored one, or less than the kept time after it, changes nothing.
-const WRITE_STORED_COUNTS_SQL = `INSERT INTO discovery_search_unfiltered_counts AS stored (counting_rule, counts, counted_at)
-  VALUES ($1, $2::jsonb, now() - make_interval(secs => $3))
-  ON CONFLICT (counting_rule) DO UPDATE
-    SET counts = EXCLUDED.counts, counted_at = EXCLUDED.counted_at
-    WHERE stored.counted_at < EXCLUDED.counted_at - make_interval(secs => $4)`;
+type StoredCounts = Readonly<{ counts: SearchFacets; age_seconds: number }>;
 
-const WAITING = Symbol("waiting");
-const noCounts = () => undefined;
+/** Whether a search has no words, no filter and no price order, so that it counts every active item. */
+export function isUnfilteredSearch(params: DiscoverySearchParams = {}): boolean {
+  const {
+    limit: _limit,
+    offset: _offset,
+    cursor: _cursor,
+    includeTotal: _total,
+    interpreted: _marker,
+    ...scope
+  } = params;
+  const { sort, status = "active", inStock = false, ...filters } = scope;
+  return (
+    sort !== "price_asc" &&
+    sort !== "price_desc" &&
+    status === "active" &&
+    !inStock &&
+    Object.values(filters).every((value) => value === undefined || (Array.isArray(value) && value.length === 0))
+  );
+}
+
+/** Counts every active item, with the statements any unfiltered search sends. */
+async function countUnfiltered(db: PgQueryable): Promise<SearchFacets> {
+  const options = { queryVocabulary: EMPTY_QUERY_VOCABULARY, loadMarketSummaries: false };
+  const { facets, category_counts } = await searchDiscoveryItems(db, { limit: 1 }, options);
+  return { facets, category_counts };
+}
 
 /**
- * Answers a search nobody filtered from the counts the database keeps, when this process would
- * otherwise make the request wait for a count: after a start, or when its own count is too old.
- * The count still runs, once, behind the answer, and every count is written back. Counting that
- * search reads every active item, which takes longer than a page waits for its answer.
- *
- * Only these counts can be old, up to a day for the first answer. Filtered searches, and a
- * database without a readable row, count as before. Reading or writing the row never fails a search.
+ * The filter counts of an unfiltered search, answered from one row the database keeps. Counting
+ * reads every active item, which takes longer than a page waits and holds a connection meanwhile.
+ * So a process reads the row, at most once a minute, and shows counts up to a day old. A row over
+ * ten minutes old is counted again behind the answer, by one transaction in the whole database at
+ * a time. Only without a usable row does a request wait for a count, as it did before there was a
+ * row. Reading or writing the row never fails a search.
  */
-export function answerUnfilteredCountsFromStore(
-  cache: SearchFacetCache,
-  db: PgQueryable,
+export function storedUnfilteredCounts(
+  pool: PgTransactionalPool,
   options: Readonly<{ onFailure?: (error: unknown) => void; now?: () => number }> = {},
 ): SearchFacetCache {
   const { onFailure, now = () => performance.now() } = options;
-  const tell = (error: unknown) => {
+  let held: Readonly<{ counts: SearchFacets; until: number }> | undefined;
+  let reading: Promise<SearchFacets> | undefined;
+  let recounting: Promise<SearchFacets | undefined> | undefined;
+  const failed = (error: unknown): undefined => {
     try {
       onFailure?.(error);
     } catch {
       // Telling of a failure must not become one.
     }
   };
-  const told = new WeakSet<object>();
-  // A count that fails behind an answer reaches no request, so it is told here, once.
-  const tellOnce = (error: unknown) => {
-    if (typeof error === "object" && error !== null) {
-      if (told.has(error)) return;
-      told.add(error);
-    }
-    tell(error);
+
+  const stored = async (db: PgQueryable): Promise<StoredCounts | undefined> => {
+    const result = await db.query<{ counts: Partial<SearchFacets> | null; age_seconds: number }>(READ_SQL, [
+      UNFILTERED_COUNTING_RULE,
+    ]);
+    const row = result.rows[0];
+    const usable = Array.isArray(row?.counts?.facets) && Array.isArray(row.counts.category_counts);
+    return usable ? (row as StoredCounts) : undefined;
   };
 
-  const stored = async (): Promise<SearchFacets | undefined> => {
-    try {
-      const result = await db.query<{ counts: unknown }>(READ_STORED_COUNTS_SQL, [
-        UNFILTERED_COUNTING_RULE,
-        STORED_COUNTS_SHOWN_FOR_SECONDS,
-      ]);
-      return readableCounts(result.rows[0]?.counts);
-    } catch (error) {
-      tell(error);
-      return undefined;
-    }
-  };
+  // Answers nothing when another transaction is counting, or when this one failed.
+  const recount = () =>
+    (recounting ??= withPgTransaction(pool, async (tx) => {
+      const lock = await tx.query<{ locked: boolean }>(LOCK_SQL);
+      if (!lock.rows[0]?.locked) return undefined;
+      const row = await stored(tx);
+      if (row && row.age_seconds < RECOUNTED_AFTER_SECONDS) return row.counts;
+      const counts = await countUnfiltered(tx);
+      await tx.query(WRITE_SQL, [UNFILTERED_COUNTING_RULE, JSON.stringify(counts)]);
+      return counts;
+    })
+      .catch(failed)
+      .finally(() => (recounting = undefined)));
 
-  const store = async (counts: SearchFacets, beganAt: number): Promise<void> => {
-    try {
-      await db.query(WRITE_STORED_COUNTS_SQL, [
-        UNFILTERED_COUNTING_RULE,
-        JSON.stringify(counts),
-        Math.max(0, now() - beganAt) / 1_000,
-        STORED_COUNTS_KEPT_FOR_SECONDS,
-      ]);
-    } catch (error) {
-      tell(error);
+  const read = async (): Promise<SearchFacets> => {
+    const row = await stored(pool).catch(failed);
+    if (row && row.age_seconds < SHOWN_FOR_SECONDS) {
+      if (row.age_seconds >= RECOUNTED_AFTER_SECONDS) void recount();
+      return row.counts;
     }
+    return (await recount()) ?? countUnfiltered(pool);
   };
 
   return {
-    async read(key, load) {
-      if (!countsEverySearchableItem(key)) return cache.read(key, load);
-      const counted = cache.read(key, async () => {
-        const beganAt = now();
-        const counts = await load();
-        void store(counts, beganAt);
-        return counts;
-      });
-      // The cache answers at once from a count it holds. Otherwise this request would wait for one.
-      const held = await Promise.race<SearchFacets | typeof WAITING>([counted, WAITING]);
-      if (held !== WAITING) return held;
-      const kept = await Promise.race([stored(), counted.then(noCounts, noCounts)]);
-      if (!kept) return counted;
-      counted.catch(tellOnce);
-      return kept;
+    async read() {
+      if (held && now() < held.until) return held.counts;
+      reading ??= read()
+        .then((counts) => (held = { counts, until: now() + HELD_FOR_MS }).counts)
+        .finally(() => (reading = undefined));
+      return reading;
     },
   };
-}
-
-const EMPTY_FILTER_LISTS = new Set(["categories", "fieldFilters", "referenceFilters", "dimensionFilters"]);
-
-/**
- * Whether a facet cache key is that of a search over every active item: no words, no filter and
- * no price order. A key this does not know is taken as filtered, so it is counted as before.
- */
-export function countsEverySearchableItem(key: string): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(key);
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(parsed) || parsed.length !== 3) return false;
-  const [scope, priceOrder, words] = parsed as unknown[];
-  if (!Array.isArray(scope) || priceOrder !== false || words !== null) return false;
-  return scope.every((entry: unknown) => {
-    if (!Array.isArray(entry) || entry.length !== 2) return false;
-    const [name, value] = entry as [unknown, unknown];
-    if (name === "status") return value === "active";
-    if (name === "inStock") return value === false;
-    if (name === "interpreted") return typeof value === "boolean";
-    return typeof name === "string" && EMPTY_FILTER_LISTS.has(name) && Array.isArray(value) && value.length === 0;
-  });
-}
-
-const FACET_KINDS = new Set(["field", "reference", "dimension"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isCount(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** The stored counts, when they have the shape a search answers with; otherwise nothing. */
-function readableCounts(value: unknown): SearchFacets | undefined {
-  if (!isRecord(value) || !Array.isArray(value.facets) || !Array.isArray(value.category_counts)) return undefined;
-  const facets = value.facets.every(
-    (group: unknown) =>
-      isRecord(group) &&
-      typeof group.id === "string" &&
-      typeof group.kind === "string" &&
-      FACET_KINDS.has(group.kind) &&
-      typeof group.label === "string" &&
-      Array.isArray(group.values) &&
-      group.values.every(
-        (entry: unknown) =>
-          isRecord(entry) &&
-          typeof entry.id === "string" &&
-          typeof entry.label === "string" &&
-          isCount(entry.count) &&
-          typeof entry.selected === "boolean",
-      ),
-  );
-  const categories = value.category_counts.every(
-    (entry: unknown) => isRecord(entry) && typeof entry.slug === "string" && isCount(entry.count),
-  );
-  return facets && categories ? (value as SearchFacets) : undefined;
 }
