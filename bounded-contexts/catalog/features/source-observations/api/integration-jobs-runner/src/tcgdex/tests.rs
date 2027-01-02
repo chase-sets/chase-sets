@@ -165,7 +165,8 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
             json!({ "type": "normal", "thirdParty": { "tcgplayer": 1 } }),
             json!({ "type": "reverse", "thirdParty": { "tcgplayer": 1 } }),
         ];
-        json!({ "variants": marks, "variants_detailed": [&plain[..], more].concat() })
+        let details = [&plain[..], more].concat();
+        json!({ "variants": marks, "variants_detailed": details })
     };
     let marks = json!({ "normal": true, "reverse": true, "holo": true });
     let cosmos = json!({ "type": "holo", "foil": "cosmos", "thirdParty": { "tcgplayer": 3 } });
