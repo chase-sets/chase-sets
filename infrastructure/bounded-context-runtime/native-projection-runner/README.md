@@ -302,11 +302,11 @@ What the test has to do for it:
 Before the TypeScript goes, run the test `alone` on both servers and say so in that change. A test can pass with both
 sides and still need something of TypeScript's. The workflow `Native Parity` does it with `recorded` set.
 
-Once the TypeScript is gone, leave `incumbent` out. The test then always runs alone. For a new case, a changed schema or
-an intended change of the native side, run it with `write` on both servers: the rows then come from the native side and
-the results of `ran` from the last file (a new one is `null`, and is written into the file by hand where the test looks at
-it). Nothing but the file's diff then says whether those rows are right, so check each changed one against the rule. The
-file's second line says who wrote it.
+Once the TypeScript is gone, leave `incumbent` out, and with it whatever the test writes there through a connection of its
+own. The test then always runs alone. For a new case, a changed schema or an intended change of the native side, run it
+with `write` on both servers: the rows then come from the native side and the results of `ran` from the last file (a new
+one is `null`, and is written into the file by hand where the test looks at it). Nothing but the file's diff then says
+whether those rows are right, so check each changed one against the rule. The file's second line says who wrote it.
 
 The file cannot show the handover between the two, two workers that meet on one lease, or a value the native side leaves
 to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend
