@@ -1481,6 +1481,7 @@
   "scope_detail.journey.status.no_candidates": "No candidates yet",
   "scope_detail.journey.status.promotion_queued": "Promotion queued",
   "scope_detail.journey.status.promotion_running": "Promoting",
+  "scope_detail.journey.status.importing": "Importing",
   "scope_detail.journey.banner.empty.title": "No coverage yet",
   "scope_detail.journey.banner.empty.description": "This scope has no language editions recorded yet. Run a sync to observe its first coverage.",
   "scope_detail.journey.banner.partial_failure.title": "Candidate review is showing partial data",

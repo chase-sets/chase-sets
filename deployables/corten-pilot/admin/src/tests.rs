@@ -3109,6 +3109,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             Method::GET,
             path @ ("/scope-records/scp_done/journey"
             | "/scope-records/scp_importing/journey"
+            | "/scope-records/scp_newer_importing/journey"
             | "/scope-records/scp_newer/journey"
             | "/scope-records/scp_newer_running/journey"
             | "/scope-records/scp_empty/journey"),
@@ -3127,6 +3128,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             | "/scope-records/scp_next/journey"
             | "/scope-records/scp_promoting/journey"
             | "/scope-records/scp_failures/journey"
+            | "/scope-records/scp_ready_importing/journey"
             | "/scope-records/scp_cancelled/journey"
             | "/scope-records/scp_stopped/journey"),
         ) => {
@@ -3311,14 +3313,15 @@ fn scope_promotion(id: &str) -> Response {
         "scp_done" => ("completed", 227, 3, 0, Value::Null),
         "scp_newer" => ("completed", 227, 0, 0, Value::Null),
         "scp_newer_running" => ("running", 9, 0, 0, Value::Null),
-        "scp_importing" => ("completed", 227, 0, 0, Value::Null),
+        "scp_importing" | "scp_newer_importing" => ("completed", 227, 0, 0, Value::Null),
+        "scp_ready_importing" => ("completed", 227, 3, 0, Value::Null),
         "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
     };
     Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
                                 "ownJobId": own },
                  "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 },
-                 "importing": id == "scp_importing" }))
+                 "importing": id.ends_with("importing") }))
     .into_response()
 }
 
@@ -7162,11 +7165,25 @@ async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
     let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
     let importing = "An import of this scope is queued or running.";
 
-    let (_, actions) = promotion_parts(&pilot, "scp_importing").await;
+    let (journey, actions) = promotion_parts(&pilot, "scp_importing").await;
     assert!(actions.contains(importing) && !actions.contains(promote), "{actions}");
+    assert!(journey.contains(importing) && !journey.contains("This scope is complete"), "{journey}");
     assert!(actions.contains(r#"data-catalog-merge-candidate-bulk-defer="true""#), "{actions}");
-    let (_, actions) = promotion_parts(&pilot, "scp_done").await;
+    let (journey, actions) = promotion_parts(&pilot, "scp_done").await;
     assert!(!actions.contains(importing) && actions.contains(promote), "{actions}");
+    assert!(!journey.contains(importing), "{journey}");
+
+    // Nor does the journey send anyone to the button that is not there; its counts stay.
+    for (id, count) in
+        [("scp_newer_importing", "To promote again: 94"), ("scp_ready_importing", "Candidates ready to promote: 227")]
+    {
+        let (journey, actions) = promotion_parts(&pilot, id).await;
+        assert!(journey.contains(importing) && journey.contains("Importing") && journey.contains(count), "{id}: {journey}");
+        for words in ["Use Promote all ready", "Promote again", "This scope is ready to promote", "Ready to promote"] {
+            assert!(!journey.contains(words), "{id} {words}: {journey}");
+        }
+        assert!(!actions.contains(promote), "{id}: {actions}");
+    }
 }
 
 #[tokio::test]

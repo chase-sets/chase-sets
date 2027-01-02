@@ -283,6 +283,8 @@ pub struct Journey {
     pub cards: Option<CandidateCounts>,
     /// Its promoted cards that need another promotion. None while one is queued or running.
     pub newer: u64,
+    /// Whether an import of the scope is queued or running: its page offers no promotion until it ends.
+    pub importing: bool,
     pub complete: bool,
     pub promotion: Promotion,
     pub sync: Sync,
@@ -422,6 +424,7 @@ impl From<JourneyOverview> for Journey {
             pending: overview.pending_candidate_count,
             cards: overview.cards,
             newer: 0,
+            importing: false,
             complete: overview.complete,
             promotion: overview.promotion_readiness,
             sync: overview.sync_freshness,
@@ -502,7 +505,7 @@ async fn screen(caller: &Caller<'_>, id: &str, cursor: Option<&str>, query: &str
     let editions = language_editions.map(|review| review.editions.into_iter().map(Edition::from).collect());
     let workspace =
         workspace.map(|workspace| crate::catalog::daily::DailyScreen { promotion: promotion.clone(), importing, ..workspace });
-    let mut journey = Journey::from(overview);
+    let mut journey = Journey { importing, ..Journey::from(overview) };
     if promotion.as_ref().is_some_and(PromotionRun::is_open) {
         journey.promote();
     } else if newer_cards > 0 {

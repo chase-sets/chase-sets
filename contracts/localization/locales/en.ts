@@ -3599,6 +3599,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.complete": "Complete",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.conflict": "Needs review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.empty": "Awaiting coverage",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.importing": "Importing",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.noCandidates": "No candidates yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.partialFailure": "Partial data",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.projectionLag": "Sync lagging",

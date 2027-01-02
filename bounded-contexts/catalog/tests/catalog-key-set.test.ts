@@ -14,8 +14,8 @@ import { catalogEnglishTranslations } from "../support/shell-support/localizatio
 // Tripwire for unintended catalog locale key changes. Rebaseline this fingerprint
 // in the same PR whenever you intentionally add/remove/rename catalog keys.
 const englishCatalogKeySet = {
-  count: 3316,
-  sha256: "2ccf235b3bb5802feb925cce535962f36949edf284725c72d43d30dc474e161e",
+  count: 3317,
+  sha256: "0844c8250bb8fd77d59c0088eb5c3371597bcb1db21ad92a5bf42ae195487870",
 } as const;
 
 describe("catalog locale key set", () => {
