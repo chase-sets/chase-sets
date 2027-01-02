@@ -182,6 +182,18 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
         version("reverse", 677029, { foil: "tinsel" }),
       ],
     },
+    {
+      variants: marks("holo", "normal", "reverse"),
+      variants_detailed: [
+        version("normal", 679001),
+        version("reverse", 679001),
+        version("holo", 679249, { foil: "cosmos" }),
+        version("normal", 679300, { stamp: ["pokemon-center"] }),
+        version("holo", null, { stamp: ["staff", "pre-release"] }),
+        version("normal", 679301, { stamp: ["snowflake"] }),
+        version("holo", 679302, { stamp: ["snowflake"] }),
+      ],
+    },
   ],
   // The last, which is imported again below.
   ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
