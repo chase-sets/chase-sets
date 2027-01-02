@@ -126,6 +126,7 @@ import {
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
 import { operatorRemovedAddress, showsOperatorPicture } from "./operator-picture";
+import { pictureNoteCommand, plannedPictureNote } from "./picture-note";
 import { publishPokemonEnglishName, statesPokemonSpecies } from "./pokemon-english-name-publication";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
@@ -233,6 +234,8 @@ type ItemAuthor = Readonly<{
   normalized: CatalogItemPromotableSourceObservationNormalized | SourceObservationYugiohCardPrintNormalized;
   version: CatalogProviderIntegrationProfileVersionRecord;
 }>;
+
+type NormalizedRecord = Readonly<{ normalized: SourceObservationState["normalized"] }>;
 
 type ResolvedMember = ItemAuthor &
   Readonly<{
@@ -878,7 +881,8 @@ async function prepareApplicationPlan(
   if (mode === "create" && snapshot.promotionIntent !== "create-catalog-item")
     throw blocked("missing-catalog-item-target", "the reviewed intent requires an existing Catalog Item");
 
-  const assetPlan = showsOperatorPicture(targetId, session.evidence)
+  const isOperatorPicture = showsOperatorPicture(targetId, session.evidence);
+  const assetPlan = isOperatorPicture
     ? null
     : await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
   const planned = await planCatalogMergeCandidatePromotionCommands({
@@ -906,6 +910,10 @@ async function prepareApplicationPlan(
     catalog,
     createCatalogItemId: mode === "create" ? (targetId as CatalogItemId) : null,
     assetPlan,
+    pictureNote: plannedPictureNote(
+      resolved.map(({ normalized }) => normalized),
+      { isPlanned: Boolean(assetPlan?.productAssetSets), isOperators: isOperatorPicture },
+    ),
     resolvedConflicts,
     promoteAsDraft: false,
     currentItem: mode === "create" ? null : promotionCurrentItem(target),
@@ -1113,9 +1121,10 @@ async function publishEnglishName(
 /**
  * Whole-game replay preserves terminal candidates. On an already applied target,
  * fill only a missing picture, card back or card variant, cut the corners of its
- * own card picture, carry over facts its providers have since corrected, replace
- * a printed name nobody can read, and point it at its scope's Set when promotion
- * chose another record; never change its approval or retained plan.
+ * own card picture, say when that picture shows another print, carry over facts its
+ * providers have since corrected, replace a printed name nobody can read, and point
+ * it at its scope's Set when promotion chose another record; never change its
+ * approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -1220,6 +1229,22 @@ async function backfillAppliedCandidateItem(
     ? await resolveCurrentAuthors(ports, printMembers)
     : [];
   const printAuthors = namingAuthors.some(({ normalized }) => namesAnother(normalized)) ? namingAuthors : [];
+  const noteFor = (state: CatalogItemState, stored: readonly StoredEvent[], records: readonly NormalizedRecord[]) =>
+    pictureNoteCommand(
+      state,
+      stored,
+      records.map(({ normalized }) => normalized),
+      plan.mode !== "link-existing",
+    );
+  const noteAuthors =
+    sharedPicture &&
+    noteFor(
+      item,
+      history,
+      describing.map(({ current }) => current),
+    )
+      ? await resolveCurrentAuthors(ports, describing)
+      : [];
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
@@ -1240,6 +1265,7 @@ async function backfillAppliedCandidateItem(
     !needsPicture &&
     !uncutPicture &&
     printAuthors.length === 0 &&
+    noteAuthors.length === 0 &&
     !needsCardBack &&
     !needsCardVariant &&
     !needsScopeReference &&
@@ -1273,6 +1299,7 @@ async function backfillAppliedCandidateItem(
     authors.length === 0 ||
     (!uncutPicture &&
       printAuthors.length === 0 &&
+      noteAuthors.length === 0 &&
       !needsCardBack &&
       !cardVariant &&
       corrections.length === 0 &&
@@ -1297,6 +1324,7 @@ async function backfillAppliedCandidateItem(
           ...authors,
           ...pictureAuthors,
           ...printAuthors,
+          ...noteAuthors,
           ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : []),
         ].map(({ version }) => version),
       ),
@@ -1327,10 +1355,9 @@ async function backfillAppliedCandidateItem(
     );
   const assets = needsCandidatePicture(target, baseline) ? await prepared(pictureAuthors) : null;
   // An operator's choice stays, and so does a picture that changed meanwhile.
+  const isPicturedByOperator = showsOperatorPicture(String(target.id), session.evidence);
   const replacesShared =
-    printAuthors.length > 0 &&
-    isDeepStrictEqual(onlyPicture(target), sharedPicture) &&
-    !showsOperatorPicture(String(target.id), session.evidence);
+    printAuthors.length > 0 && isDeepStrictEqual(onlyPicture(target), sharedPicture) && !isPicturedByOperator;
   const [printPicture] = (replacesShared && (await prepared(printAuthors))?.productAssetSets) || [];
   const recut = printAuthors.length > 0 && !printPicture ? await cut() : earlyCut;
   pictureFailure ??= recut?.pictureFailure;
@@ -1341,7 +1368,7 @@ async function backfillAppliedCandidateItem(
     cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
       ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
       : [];
-  const events = [
+  const pictureEvents = [
     ...(printPicture && sharedPicture
       ? replacePicture(target, sharedPicture, printPicture)
       : recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
@@ -1358,6 +1385,18 @@ async function backfillAppliedCandidateItem(
           }),
         ]
       : []),
+  ];
+  const note = isPicturedByOperator
+    ? null
+    : noteFor(pictureEvents.reduce(evolveCatalogItem, target), baseline, [
+        ...printAuthors,
+        ...pictureAuthors,
+        ...noteAuthors,
+      ]);
+  const noteEvents = note ? decideCatalogItem(target, note) : [];
+  const events = [
+    ...pictureEvents,
+    ...noteEvents,
     ...(fallback && needsImageFallback(target, baseline) ? decideCatalogItem(target, fallback) : []),
     ...cardVariantCommands.flatMap((command) => decideCatalogItem(target, command)),
   ];
@@ -1370,7 +1409,8 @@ async function backfillAppliedCandidateItem(
     .map(({ fieldId, value }) => ({ type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }));
   if (name) {
     const others = [...cardVariantCommands, ...correctionCommands];
-    correctionCommands.push(...(await renameCommands(ports.deps, target, baseline, name, others)));
+    const described = noteEvents.reduce(evolveCatalogItem, target);
+    correctionCommands.push(...(await renameCommands(ports.deps, described, baseline, name, others)));
   }
   const finish = accepted.find(({ fieldId }) => fieldId === finishFieldId);
   const correctionEvents = [

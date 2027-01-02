@@ -2399,6 +2399,117 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("the note that a Pokemon card's picture shows another print", () => {
+    const shared = "https://assets.tcgdex.net/en/base/base1/4";
+    const own = "https://images.scrydex.com/pokemon/base1-4r/large";
+    const note =
+      "TCGDex provides one image for this card number. This Catalog Item represents the Reverse Holofoil variant, so the image may not show the exact foil or pattern.";
+    const { connector } = catalogProviderIntegrationProfileVersions.find(
+      ({ providerKey }) => providerKey === "tcgdex",
+    )!.profile;
+    const reverse = (imageBaseUrl: string, imageDisclaimer: string | null) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl, imageDisclaimer });
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const answer = async (fixture: Awaited<ReturnType<typeof arrange>>, type: "webp" | "png" = "webp") => {
+      const background = type === "webp" ? "#f4c700" : "#0044cc";
+      const scan = sharp({ create: { width: 63, height: 88, channels: 3, background } }).toFormat(type);
+      fixture.fetcher.mockResolvedValueOnce(
+        new Response(new Uint8Array(await scan.toBuffer()), { headers: { "content-type": `image/${type}` } }),
+      );
+    };
+    const description = (fixture: Awaited<ReturnType<typeof arrange>>) => fixture.item().description.values.en ?? "";
+    const say = (fixture: Awaited<ReturnType<typeof arrange>>, words: string) =>
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "ReviseCatalogItemMetadata",
+          title: fixture.item().title,
+          subtitle: fixture.item().subtitle,
+          description: { defaultLocale: "en", values: { en: words } },
+        }),
+      );
+
+    /** The Item as the scope review made it before it wrote the note, and the record that has one. */
+    async function arrangeWithoutNote() {
+      const fixture = await arrange([reverse(shared, null)]);
+      await answer(fixture);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(description(fixture)).toBe("");
+      fixture.recordObservation({ ...reverse(shared, note).observation, sourceRecordHash: "synthetic-with-note" });
+      return fixture;
+    }
+
+    it("is written with the picture", async () => {
+      const fixture = await arrange([reverse(shared, note)]);
+      await answer(fixture);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+      expect(description(fixture)).toBe(note);
+    });
+
+    it("waits for the picture when its host has none yet", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([reverse(shared, note)]);
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(description(fixture)).toBe("");
+
+      await answer(fixture);
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      expect(description(fixture)).toBe(note);
+    });
+
+    it("is added once to an Item promoted without it", async () => {
+      const fixture = await arrangeWithoutNote();
+      const before = fixture.item();
+      const events = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_note")).resolves.toMatchObject({ status: "promoted" });
+      expect(
+        fixture
+          .itemEvents()
+          .slice(events)
+          .map(({ type }) => type),
+      ).toEqual(["catalog.catalog-item.metadata-revised"]);
+      expect(fixture.item()).toEqual({ ...before, description: { defaultLocale: "en", values: { en: note } } });
+
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.itemEvents()).toHaveLength(events + 1);
+    });
+
+    it.each([
+      ["someone's own words", ["A card with a printing error."]],
+      ["a description someone emptied", ["A card with a printing error.", ""]],
+    ])("does not replace %s", async (_what, words) => {
+      const fixture = await arrangeWithoutNote();
+      for (const said of words) say(fixture, said);
+      await expect(fixture.apply("job_synthetic_own_words")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(description(fixture)).toBe(words.at(-1));
+    });
+
+    it("is not added beside a picture an operator gave", async () => {
+      const fixture = await arrangeWithoutNote();
+      const imageUrls = ["https://assets.example/operator.webp"];
+      fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      await expect(fixture.apply("job_synthetic_operator")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(description(fixture)).toBe("");
+    });
+
+    it("goes when the Item gets its print's own picture", async () => {
+      const fixture = await arrange([reverse(shared, note)]);
+      await answer(fixture);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordObservation({ ...reverse(own, null).observation, sourceRecordHash: "synthetic-own-print" });
+      await answer(fixture, "png");
+      await expect(fixture.apply("job_synthetic_print")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toMatchObject([
+        { sourcePolicy: { sourceUrlHost: "images.scrydex.com" } },
+      ]);
+      expect(description(fixture)).toBe("");
+    });
+  });
+
   describe("a card picture made before Catalog cut a card's corners", () => {
     const tcgdex = catalogProviderIntegrationProfileVersions.find(({ providerKey }) => providerKey === "tcgdex")!;
     const cards = {

@@ -187,6 +187,8 @@ export type CatalogMergeCandidatePromotionPlanInput = Readonly<{
   catalog: CatalogMergeCandidatePromotionCatalogMapping;
   createCatalogItemId?: CatalogItemId | null;
   assetPlan?: CatalogMergeCandidatePromotionAssetPlan | null;
+  /** The Item's description. `null` keeps the one it has. */
+  pictureNote?: string | null;
   resolvedConflicts?: readonly CatalogMergeCandidateConflictResolution[];
 }>;
 
@@ -371,6 +373,7 @@ function constructCatalogMergeCandidatePromotionCommands(
     catalog,
     fieldChanges,
     assetPlan,
+    pictureNote: input.pictureNote === undefined ? "" : input.pictureNote,
   });
 
   return {
@@ -600,6 +603,7 @@ function catalogItemCommandsForCandidatePromotion(input: {
   catalog: CatalogMergeCandidatePromotionCatalogMapping;
   fieldChanges: readonly CatalogMergeCandidatePromotionFieldChange[];
   assetPlan: CatalogMergeCandidatePromotionAssetPlan | null;
+  pictureNote: string | null;
 }): readonly CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
   const title = candidateTitle(input.snapshot);
@@ -612,7 +616,7 @@ function catalogItemCommandsForCandidatePromotion(input: {
       languageCode: input.snapshot.identity.languageCode,
       title: localizedText(title),
       subtitle: localizedText(subtitle),
-      description: localizedText(""),
+      description: localizedText(input.pictureNote ?? ""),
     });
     commands.push({
       type: "AssignBlueprintToCatalogItem",
@@ -624,7 +628,7 @@ function catalogItemCommandsForCandidatePromotion(input: {
       languageCode: input.snapshot.identity.languageCode,
       title: localizedText(title),
       subtitle: localizedText(subtitle),
-      description: localizedText(""),
+      ...(input.pictureNote === null ? {} : { description: localizedText(input.pictureNote) }),
     });
   }
 

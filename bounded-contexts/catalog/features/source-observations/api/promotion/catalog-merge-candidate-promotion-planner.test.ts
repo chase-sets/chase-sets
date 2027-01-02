@@ -236,6 +236,26 @@ describe("Catalog Merge Candidate promotion planner", () => {
     expect(reapplied.plan.promotableChange).toEqual(first.plan.promotableChange);
   });
 
+  it("writes the picture's note as the description, and can keep the one an Item has", async () => {
+    const snapshot = candidateSnapshot({
+      conflicts: [],
+      promotionIntent: "update-catalog-item",
+      matches: { catalogItemId: "cat_existing", productIds: [] },
+    });
+    const descriptionFor = async (pictureNote?: string | null) => {
+      const result = await planPromotion({
+        candidate: { candidateId: "cand_charizard", status: "ready", snapshot },
+        catalog: catalogMapping(),
+        ...(pictureNote === undefined ? {} : { pictureNote }),
+      });
+      if (result.status !== "planned") throw new Error("Expected a planned result.");
+      return (result.plan.commands[0] as { description?: unknown }).description;
+    };
+    expect(await descriptionFor()).toEqual({ defaultLocale: "en", values: { en: "" } });
+    expect(await descriptionFor("Another print.")).toEqual({ defaultLocale: "en", values: { en: "Another print." } });
+    expect(await descriptionFor(null)).toBeUndefined();
+  });
+
   it("blocks candidates with ambiguity or unresolved Product reference selection", async () => {
     const result = await planPromotion({
       candidate: {
