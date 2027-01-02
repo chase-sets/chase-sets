@@ -897,11 +897,12 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
       { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
-      // As in staging, the host schedules its groups itself, lets caught-up ones rest and may pass a small one
-      // beside a long pass.
+      // As in staging, the host schedules its groups and jobs itself, lets caught-up groups rest and may pass a
+      // small one beside a long pass.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
+      { name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" },
       ...productionEbayEnv,
       prepaidBalance,
     ]);
@@ -921,9 +922,7 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_TURNS")).toBe(false);
-    // Only staging's host runs its jobs by its own schedule.
-    for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some(({ name }) => name === "WORKER_NATIVE_JOB_SCHEDULE")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOB_SCHEDULE")).toBe(false);
     // Only staging's host sends its own log lines and metrics.
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.some(({ name }) => name === "WORKER_NATIVE_TELEMETRY")).toBe(false);
