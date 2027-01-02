@@ -685,10 +685,7 @@
         "WORKER_WAKE_DISABLED_PROJECTIONS": " ordering:b, catalog:a:c,,ordering:b"
       },
       "changes": {
-        "wakesIgnoredFor": [
-          "catalog:a:c",
-          "ordering:b"
-        ]
+        "wakesIgnoredFor": ["catalog:a:c", "ordering:b"]
       }
     },
     {
@@ -714,10 +711,7 @@
         "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS": "usr_b, usr_a,usr_b"
       },
       "changes": {
-        "attentionRecipients": [
-          "usr_a",
-          "usr_b"
-        ]
+        "attentionRecipients": ["usr_a", "usr_b"]
       }
     },
     {
@@ -736,12 +730,8 @@
         "WORKER_NATIVE_JOBS": "catalog.product-measure-sweep"
       },
       "changes": {
-        "groups": [
-          "policy-pricing"
-        ],
-        "jobs": [
-          "catalog.product-measure-sweep"
-        ]
+        "groups": ["policy-pricing"],
+        "jobs": ["catalog.product-measure-sweep"]
       }
     },
     {
@@ -1094,10 +1084,7 @@
         "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "catalog, ordering,,catalog"
       },
       "changes": {
-        "decisions.announced": [
-          "catalog",
-          "ordering"
-        ]
+        "decisions.announced": ["catalog", "ordering"]
       }
     },
     {
@@ -1107,9 +1094,7 @@
         "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*,catalog"
       },
       "changes": {
-        "decisions.announced": [
-          "catalog"
-        ]
+        "decisions.announced": ["catalog"]
       }
     },
     {
@@ -2236,9 +2221,7 @@
         "databases.listeners.public-presence": "postgres://production/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
         "databases.shared": null,
         "databases.signals": "postgres://production/PLATFORM_WORK_SIGNAL_DATABASE_URL",
-        "decisions.announced": [
-          "public-presence"
-        ],
+        "decisions.announced": ["public-presence"],
         "decisions.isIndexed": false,
         "deployment": "production",
         "ebay.clientId": "production EBAY_APPLICATION_CLIENT_ID",
@@ -2248,13 +2231,9 @@
         "ebayListings.labels": true,
         "ebayListings.photos": true,
         "ebayListings.stock": true,
-        "groups": [
-          "policy-pricing"
-        ],
+        "groups": ["policy-pricing"],
         "hasChannelKeyring": true,
-        "jobs": [
-          "catalog.product-measure-sweep"
-        ],
+        "jobs": ["catalog.product-measure-sweep"],
         "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
         "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
         "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
@@ -2493,13 +2472,9 @@
         "ebay.isProduction": false,
         "ebay.redirectName": "staging EBAY_OAUTH_RUNAME",
         "ebayListings.photos": true,
-        "groups": [
-          "policy-pricing"
-        ],
+        "groups": ["policy-pricing"],
         "hasChannelKeyring": true,
-        "jobs": [
-          "catalog.product-measure-sweep"
-        ],
+        "jobs": ["catalog.product-measure-sweep"],
         "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
         "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
         "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
