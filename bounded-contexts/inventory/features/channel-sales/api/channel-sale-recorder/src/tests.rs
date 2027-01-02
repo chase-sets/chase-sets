@@ -604,7 +604,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "stock-count.ts",
             STOCK_COUNT,
-            "6be60ae0fccd384a1af942a0d4c9edadc6fe6a17dced1671dcbfe7a09094adb7",
+            "77a75dfd273e4dcd22b19e585aa8bc25e6ae742989c99af48f828394007f881d",
         ),
         (
             "reduceItem",
