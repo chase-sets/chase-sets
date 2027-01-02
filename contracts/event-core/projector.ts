@@ -207,7 +207,11 @@ export type ProjectionRunContext = Readonly<{
 export type ProjectionHandlerSet = Readonly<{
   projectionName: string;
   handlers: ProjectorHandlerMap;
-  /** Allows the write runtime to apply this same-context projection after commit. */
+  /**
+   * For a projection of its own context's events: a read that names an event counts it as seen once the
+   * application ledger has it as applied, before the checkpoint has passed it. Nothing applies it in the
+   * request; native hosts and their fixtures know the setting by this name.
+   */
   inlineApply?: boolean;
   batchSize?: number;
   checkpointBatchSize?: number;

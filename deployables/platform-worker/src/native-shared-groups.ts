@@ -17,8 +17,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
  * worker's decision whether those appends notify the wake relay. A single-source
- * group whose facts the API also applies as it commits them declares
- * `inlineApply`; its runner passes over a fact the API has applied. A
+ * group whose reads count a fact as seen once it is applied, before the
+ * checkpoint has passed it, declares `inlineApply`. A
  * group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle (a single-source group's only),
@@ -1468,7 +1468,7 @@ export function sharedGroupAsksStripe(name: NativeSharedGroupName) {
   return "asksStripe" in NATIVE_SHARED_GROUPS[name];
 }
 
-/** Whether the API also applies a registered group's facts as it commits them. */
+/** Whether a read counts a registered group's fact as seen once it is applied, before its checkpoint. */
 export function sharedGroupAppliesInline(name: NativeSharedGroupName) {
   return "inlineApply" in NATIVE_SHARED_GROUPS[name];
 }

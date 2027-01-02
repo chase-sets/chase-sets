@@ -53,7 +53,7 @@ export const contextManifest = {
       id: "pricing.repricing-dry-run-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "pricingRepricingDryRunJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createPricingJobRunners",
       group: "jobs",
@@ -65,7 +65,7 @@ export const contextManifest = {
       id: "pricing.recommendation-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "pricingRecommendationJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createPricingJobRunners",
       group: "jobs",
@@ -77,7 +77,7 @@ export const contextManifest = {
       id: "pricing.repricing-evaluation-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "pricingRepricingEvaluationJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createPricingJobRunners",
       group: "jobs",
