@@ -2062,7 +2062,7 @@ jobs:
           tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
           tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
-          tell "the listing" "8, or more where one was asked for again," /api/marketplace/account/listings
+          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
       - name: Promote staging Argo Rollouts
