@@ -75,6 +75,35 @@ const schemaOf = (company: Row, form_ = "Graded") => {
   };
 };
 const psa = { PSA: gradingCompany.optionIds.psa };
+type Schema = ReturnType<typeof schemaOf>;
+/** A card's schema with other choices for its grade. */
+const graded = (
+  schema: Schema,
+  allowedOptions: (options: Schema["dimensions"][number]["allowedOptions"]) => unknown,
+) => ({
+  ...schema,
+  dimensions: schema.dimensions.map((of) =>
+    of.dimensionId === grade.dimensionId ? { ...of, allowedOptions: allowedOptions(of.allowedOptions) } : of,
+  ),
+});
+const only = (schema: Schema, ...ids: readonly string[]) => ({
+  canonicalDimensionOrder: schema.canonicalDimensionOrder.filter(({ dimensionId }) => ids.includes(dimensionId)),
+  dimensions: schema.dimensions.filter(({ dimensionId }) => ids.includes(dimensionId)),
+});
+const { psa: byPsa, cgc: byCgc } = gradingCompany.optionIds;
+/** Cards that leave out the grading company or the grade of the listings here. */
+const leftOut = {
+  cat_other: schemaOf({ CGC: byCgc }),
+  cat_lower: graded(schemaOf(psa), (options) => options.filter(({ optionId }) => optionId !== ten)),
+  // Another company's grade.
+  cat_apart: graded(schemaOf({ ...psa, CGC: byCgc }), (options) =>
+    options.map((option) => ({
+      ...option,
+      appliesWhen: [{ dimensionId: gradingCompany.dimensionId, optionIds: [byCgc] }],
+    })),
+  ),
+};
+export const cardsLeavingOut = Object.keys(leftOut);
 
 /** What is in stock, where it can be kept, and the cards an item can be of. */
 async function seedStock(inventory: PgTransactionalPool, { accountId }: Shop) {
@@ -95,11 +124,21 @@ async function seedStock(inventory: PgTransactionalPool, { accountId }: Shop) {
     ["cat_card", schemaOf(psa)],
     ["cat_draft", schemaOf(psa), "draft"],
     ["cat_box", null],
-    ["cat_other", schemaOf({ CGC: gradingCompany.optionIds.cgc })],
+    ...Object.entries(leftOut).map(([id, schema]) => [id, schema] as const),
     // It only sounds like a graded one.
     ["cat_odd", schemaOf(psa, "Graded card")],
     // It does not say who graded it.
-    ["cat_unnamed", schemaOf({ " ": gradingCompany.optionIds.psa })],
+    ["cat_unnamed", schemaOf({ " ": byPsa })],
+    // Nothing is known of its company, or of any of its grading.
+    [
+      "cat_unheard",
+      only(
+        graded(schemaOf(psa), () => []),
+        form.dimensionId,
+        grade.dimensionId,
+      ),
+    ],
+    ["cat_ungraded", only(schemaOf(psa), form.dimensionId)],
   ] as const)
     await insert(inventory, "inventory_catalog_items", {
       catalog_item_id: id,

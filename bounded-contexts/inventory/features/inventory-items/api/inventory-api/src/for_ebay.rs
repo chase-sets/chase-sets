@@ -10,7 +10,7 @@ use crate::{
     location_changes::{ARCHIVED, CREATED, UPDATED, stream as place_stream},
     mutations::{Making, Stop, Work, text},
     new_items::{self, Item},
-    routes, stock,
+    routes, selection, stock,
 };
 use chase_sets_api_mounts::{Caller, Commits, Failed, Hosted, rows};
 use chase_sets_event_store::{Pool, Stored, Trace, Type, column, read_stream};
@@ -77,7 +77,8 @@ pub enum Added {
     SoldOut {
         item: String,
     },
-    /// What stands in the way: the `certificate`, the `location` or the `card`.
+    /// What stands in the way: the `certificate`, the `location`, the `card`, or the `grade` where the
+    /// card has no product for its grading company and grade yet.
     Refused(&'static str),
 }
 
@@ -275,9 +276,16 @@ async fn add(work: &mut Work<'_>, slab: &Listed<'_>) -> Result<Added, Stop> {
     let (name, code): (Option<String>, Option<String>) = (column(place, 1)?, column(place, 2)?);
     let address: Option<Value> = column(place, 3)?;
 
-    let product = new_items::product(work, slab.card, slab.options, new_items::NOT_ACTIVE).await;
-    let Some((product, kind)) = possible(product)? else {
+    let schema = new_items::schema(work, slab.card, new_items::NOT_ACTIVE).await;
+    let Some(schema) = possible(schema)? else {
         return Ok(Added::Refused("card"));
+    };
+    let schema = schema.as_ref();
+    let product = new_items::product_of(slab.card, schema, slab.options);
+    let Some((product, kind)) = possible(product)? else {
+        let is_grade = selection::leaves_out_grade(schema, slab.options);
+        let is_grade = is_grade.map_err(|_| rows::unread())?;
+        return Ok(Added::Refused(if is_grade { "grade" } else { "card" }));
     };
     let graded = possible(new_items::graded(kind, Some(Some(slab.number))))?;
     let Some(graded) = graded.filter(|graded| !graded.is_null()) else {
