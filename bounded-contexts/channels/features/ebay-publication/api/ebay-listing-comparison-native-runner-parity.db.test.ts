@@ -869,7 +869,12 @@ it.skipIf(!config)(
             ebay.says({ [offerOf(cardsOf(seller)[0]!)]: [{ first }] });
             return died(run());
           };
-        const dies = async () => kill();
+        // By then the other listing has been asked about too.
+        const bothAsked = () => pause(2_000);
+        const dies = async () => {
+          await bothAsked();
+          kill();
+        };
         const stealing = async () => {
           await native.control.query(
             `UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now()+interval '1 hour'
@@ -879,8 +884,10 @@ it.skipIf(!config)(
           // The holder renews every second.
           await pause(2_500);
         };
-        const cutting = () =>
-          pools.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1", [roles[0]]);
+        const cutting = async () => {
+          await bothAsked();
+          await pools.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1", [roles[0]]);
+        };
         let released: Promise<unknown> = Promise.resolve();
         /** Keeps the looks from everybody for so long. */
         const holding = (milliseconds: number) => async () => {
@@ -1008,7 +1015,7 @@ const RECEIPTS: readonly string[] = [
   "h-claiming=died | interval unfinished | asked 0 | gone: found due | stays: compared due",
   "h-claiming-mended=ran 3 3 3 | interval completed | asked 2 | gone: ended, compared due in 21600 s | stays: compared due in 21600 s | check 2 has 1, held 1",
   "h-asked-found=ran 2 2 2 | interval completed | asked 2 | gone: found due in 900 s | stays: compared due in 21600 s",
-  "h-asked=died | interval unfinished | asked 1 | gone: found due in 21600 s | stays: compared due in 21600 s",
+  "h-asked=died | interval unfinished | asked 2 | gone: found due in 21600 s | stays: compared due in 21600 s",
   "h-asked-mended=ran 3 3 3 | interval completed | asked 2 | gone: ended, compared due in 21600 s | stays: compared due in 21600 s | check 2 has 1, held 1",
   "h-recording-found=ran 2 2 2 | interval completed | asked 2 | gone: found due in 900 s | stays: compared due in 21600 s",
   "h-recording=died | interval unfinished | asked 2 | gone: confirmed due in 21600 s | stays: compared due in 21600 s",
@@ -1017,7 +1024,7 @@ const RECEIPTS: readonly string[] = [
   "h-stolen=lease lost | interval unfinished | asked 2 | gone: found due in 21600 s | stays: compared due in 21600 s",
   "h-stolen-mended=ran 3 3 3 | interval completed | asked 2 | gone: ended, compared due in 21600 s | stays: compared due in 21600 s | check 2 has 1, held 1",
   "h-cut-found=ran 2 2 2 | interval completed | asked 2 | gone: found due in 900 s | stays: compared due in 21600 s",
-  "h-cut=drain unconfirmed | interval unfinished | asked 1 | gone: found due in 21600 s | stays: compared due in 21600 s",
+  "h-cut=drain unconfirmed | interval unfinished | asked 2 | gone: found due in 21600 s | stays: compared due in 21600 s",
   "h-cut-mended=ran 3 3 3 | interval completed | asked 2 | gone: ended, compared due in 21600 s | stays: compared due in 21600 s | check 2 has 1, held 1",
   "h-locked-found=ran 2 2 2 | interval completed | asked 2 | gone: found due in 900 s | stays: compared due in 21600 s",
   "h-locked=ran 3 3 3 | interval completed | asked 2 | gone: ended, compared due in 21600 s | stays: compared due in 21600 s | check 2 has 1, held 1",
