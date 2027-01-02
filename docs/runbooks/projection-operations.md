@@ -79,7 +79,7 @@ Do not ask publishers to re-run the command as the first response. Publishers al
 
 A release's bootstrap can store events that make projections rebuild what they hold for every item, and production receives the same events a few minutes after staging. So the staging step `Check that staging's projections applied the release` of Platform Deploy checks that every projection on staging has applied what staging held once the release was deployed there.
 
-For now the step only reports. When it would have stopped a release it prints the warning **Staging readers gate, report only**, which names the projections, and the release goes on. It also only warns when it cannot sign in, cannot read the status or fails in any other way. It becomes a stop when `STAGING_READERS_GATE_MODE` of that step in `.github/workflows/platform-production.yml` is `stop`. As a stop it fails the staging job, and with it the production deployment, unless every projection is level. What follows describes the stop, and the report says the same things without failing.
+For now the step only reports. When it would have stopped a release it prints the warning **Staging readers gate, report only**, which names the projections, and the release goes on. It also only warns when it cannot sign in, cannot read the status or fails in any other way, and says that as a stop this would have failed the release. As a report it waits at most 5 minutes, whatever `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS` says. It becomes a stop when `STAGING_READERS_GATE_MODE` of that step in `.github/workflows/platform-production.yml` is `stop`. As a stop it fails the staging job, and with it the production deployment, unless every projection is level. What follows describes the stop, and the report says the same things without failing.
 
 What the step does:
 
@@ -93,6 +93,7 @@ When the step stops a release, its error and its summary name each projection th
 
 1. If every projection the step names moved during the wait, and none needs recovery or a rebuild, they are still working through events, however many are left, for example during a large import. The step then says so. Do not rebuild or retry them. Watch them in Projection Operations on staging. The next merge to main releases again, or dispatch Platform Deploy for main once they are level.
 2. If a projection did not move, needs recovery or a rebuild, or moves far too slowly to finish, find out why before anything else is released. When the events came from the release's own bootstrap, production's projections would have to do the same work. Correct the change or the projection first.
+3. If no projection moved at all, check first whether staging's worker was stopped during the wait. The Platform Staging Advisory Evidence run of the release before stops it while it seeds its scenario, and it starts only once no Deploy Staging job is active, so it can overlap the next release's check but not its own. Once the worker runs again and the projections are level, the next merge to main releases again, or dispatch Platform Deploy for main.
 
 The release that repairs a slow projection may itself be unable to pass, because staging is still behind on the earlier events. For that one release, set one of two variables in the `staging` environment:
 

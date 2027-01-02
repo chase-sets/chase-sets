@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { classifyDeploymentRootCause, STAGING_VERIFICATION_STEPS } from "./platform-deploy-incident.mjs";
 import {
   DEFAULT_BUDGET_MS,
+  hardLimitMs,
   DEFAULT_NAMES,
   DEFAULT_POLL_INTERVAL_MS,
   EVIDENCE_PATH,
@@ -464,10 +465,35 @@ describe("staging readers gate", () => {
       expect(run.exit).toBe(0);
       expect(run.err).toBe("");
       expect(run.out).toContain(`${warning}The staging readers gate could not check this release (`);
-      expect(run.out).toContain("so it says nothing about staging's projections. The release goes on");
+      expect(run.out).toContain(
+        "). As a stop this would have failed the release. It says nothing about staging's projections. " +
+          "The release goes on",
+      );
+      expect(run.summary).toContain("As a stop this would have failed the release.");
       expect(run.out).toContain(why);
       expect(run.out).not.toContain("would have stopped");
       expect(run.record).toMatchObject({ mode: "report", wouldHaveStopped: true, promotionDecision: "proceed" });
+    });
+
+    it("waits no longer than the default as a report, whatever the variable asks for", async () => {
+      const long = { PROJECTION_CONVERGENCE_BUDGET_MS: "3600000" };
+      const run = await gate([status(search(90, 100))], { ...report, ...long });
+
+      expect(run.exit).toBe(0);
+      expect(run.reads).toHaveLength(DEFAULT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
+      expect(run.out).toContain("As a report the wait ends after 300000 ms, not after the 3600000 ms");
+      expect(run.out).not.toContain("Staging readers gate overridden");
+      expect(run.record.budgetMs).toBe(DEFAULT_BUDGET_MS);
+      expect(hardLimitMs({ ...report, ...long })).toBe(DEFAULT_BUDGET_MS + 60_000);
+      expect(hardLimitMs({ ...report, PROJECTION_CONVERGENCE_BUDGET_MS: "10000" })).toBe(70_000);
+      expect(hardLimitMs({ ...report, PROJECTION_CONVERGENCE_BUDGET_MS: "five minutes" })).toBe(
+        DEFAULT_BUDGET_MS + 60_000,
+      );
+
+      // A stop waits as long as an operator asked for.
+      const stop = await gate([status(search(90, 100))], { PROJECTION_CONVERGENCE_BUDGET_MS: "600000" });
+      expect(stop.reads).toHaveLength(600_000 / DEFAULT_POLL_INTERVAL_MS + 1);
+      expect(hardLimitMs(long)).toBe(3_660_000);
     });
 
     it("stops the release with the same readings once the mode is stop, or is not given", async () => {
@@ -524,7 +550,7 @@ describe("the gate in a release", () => {
   const bash = process.platform === "win32" && existsSync(gitBash) ? gitBash : "bash";
 
   /** Runs the step's own shell with a terraform and a node that end as told. */
-  function runStep(mode, { terraform = 0, node = 0 } = {}) {
+  function runStep(mode, { terraform = 0, node = 0, hangs = null, run = gateStep.run } = {}) {
     const root = mkdtempSync(join(tmpdir(), "staging-readers-gate-step-"));
     roots.push(root);
     for (const [name, exit] of [
@@ -537,7 +563,17 @@ describe("the gate in a release", () => {
       );
       chmodSync(join(root, name), 0o755);
     }
-    const result = spawnSync(bash, ["-c", gateStep.run], {
+    if (hangs) {
+      // Named by its path, because Git Bash looks for git in its own folders first.
+      const hung = `${root.replaceAll("\\", "/")}/${hangs}`;
+      writeFileSync(hung, "#!/bin/sh\nexec sleep 120\n");
+      chmodSync(hung, 0o755);
+      // The same shell, with a second instead of its one or two minutes for the command that hangs.
+      const limited = hangs === "terraform" ? "timeout -k 10 120 terraform " : "timeout -k 10 60 git ";
+      expect(run).toContain(limited);
+      run = run.replace(limited, () => `timeout -k 2 1 "${hung}" `);
+    }
+    const result = spawnSync(bash, ["-c", run], {
       cwd: root,
       encoding: "utf8",
       env: {
@@ -580,6 +616,7 @@ describe("the gate in a release", () => {
 
   it("never fails the release as a report, whatever goes wrong, and fails it as a stop", () => {
     const warning = `::warning title=${REPORT_TITLE}::The check of staging's projections did not run to its end`;
+    const asStop = "As a stop this would have failed the release. It says nothing about staging's projections.";
 
     const fine = runStep("report");
     expect(fine).toMatchObject({ status: 0 });
@@ -589,16 +626,31 @@ describe("the gate in a release", () => {
 
     const crashed = runStep("report", { node: 3 });
     expect(crashed.status).toBe(0);
-    expect(crashed.out).toContain(`${warning} (exit 3)`);
+    expect(crashed.out).toContain(`${warning} (exit 3). ${asStop}`);
     const noDomain = runStep("report", { terraform: 1 });
     expect(noDomain.status).toBe(0);
-    expect(noDomain.out).toContain(`${warning} (exit 70)`);
+    expect(noDomain.out).toContain(`${warning} (exit 70). ${asStop}`);
     expect(noDomain.calls).not.toContain("node ");
 
     expect(runStep("stop", { node: 1 })).toMatchObject({ status: 1 });
     expect(runStep("stop", { terraform: 1 })).toMatchObject({ status: 70 });
     expect(runStep("stop")).toMatchObject({ status: 0 });
   });
+
+  it("ends a Terraform read or a git read that hangs, instead of hanging the release", () => {
+    expect(gateStep.run).toContain('"$(timeout -k 10 120 terraform output -raw admin_domain)"');
+    expect(gateStep.run).toContain('timeout -k 10 60 git -C "$GITHUB_WORKSPACE" archive');
+    expect(gateStep["timeout-minutes"]).toBeUndefined();
+    for (const hangs of ["terraform", "git"]) {
+      const startedAt = Date.now();
+      const reported = runStep("report", { hangs });
+      expect(Date.now() - startedAt).toBeLessThan(60_000);
+      expect(reported.status).toBe(0);
+      expect(reported.out).toContain("did not run to its end (exit 70)");
+      expect(reported.calls).not.toContain("node ");
+      expect(runStep("stop", { hangs }).status).toBe(70);
+    }
+  }, 240_000);
 
   it("ends by itself when the script fails, as a report without failing and as a stop with a failure", () => {
     // The folder for the evidence cannot be made inside a file.
@@ -614,6 +666,7 @@ describe("the gate in a release", () => {
     const reported = run("report");
     expect(reported.status).toBe(0);
     expect(reported.stdout).toContain(`::warning title=${REPORT_TITLE}::The staging readers gate could not check this`);
+    expect(reported.stdout).toContain("As a stop this would have failed the release.");
     const stopped = run("stop");
     expect(stopped.status).toBe(1);
     expect(stopped.stderr).toContain("Staging projection convergence failed: ");

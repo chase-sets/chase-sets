@@ -1917,20 +1917,21 @@ jobs:
           # applied what staging held once the release was deployed. It compares positions with the source
           # heads it reads first, so an event stored during the wait holds nothing up.
           # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          # Neither the Terraform read nor git can hang the release: each is ended after its time.
           check() {
             local admin_domain gate
-            admin_domain="$(terraform output -raw admin_domain)" || return 70
+            admin_domain="$(timeout -k 10 120 terraform output -raw admin_domain)" || return 70
             cd ../../.. || return 70
             gate="$RUNNER_TEMP/staging-readers-gate"
             mkdir -p "$gate" || return 70
-            git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
+            timeout -k 10 60 git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
             cd "$gate" || return 70
             ADMIN_DOMAIN="$admin_domain" node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
           }
           status=0
           check || status=$?
           if [ "$status" -ne 0 ] && [ "$STAGING_READERS_GATE_MODE" = "report" ]; then
-            echo "::warning title=Staging readers gate, report only::The check of staging's projections did not run to its end (exit $status), so this release says nothing about them."
+            echo "::warning title=Staging readers gate, report only::The check of staging's projections did not run to its end (exit $status). As a stop this would have failed the release. It says nothing about staging's projections."
             status=0
           fi
           exit "$status"
