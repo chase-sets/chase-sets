@@ -41,6 +41,7 @@ const familyExpressions = [
     "storageLocations",
     "items",
     "listedSlabs",
+    "slabCorrections",
     "importBatches",
     "holds",
     "holdCleanupAuthority",

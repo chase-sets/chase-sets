@@ -305,6 +305,12 @@ export const contextManifest = {
         "Delivers durable inventory-draft-listing/v1 outbox messages to Marketplace's receipt consumer; committed import rows never create Marketplace drafts directly.",
     },
     {
+      portName: "slabCorrection",
+      providedBy: "platform-api",
+      purpose:
+        "Checks a graded card's eBay listing before its details are corrected, withdraws its Marketplace listings and prepares the new draft. Without it a card cannot be corrected.",
+    },
+    {
       portName: "readStockMarketPrices",
       providedBy: "platform-api",
       purpose:
