@@ -122,6 +122,10 @@ function callersOf(receiverPath) {
   );
 }
 
+/** The pull request's own job. The other caller, native-browser.yml, is no check of a pull request. */
+const pullRequestCaller = () =>
+  callersOf(receiver.relativePath).find(({ relativePath }) => relativePath === ".github/workflows/platform-pr.yml");
+
 function bashExecutable() {
   if (process.platform !== "win32") return "bash";
   const gitExecPath = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
@@ -336,7 +340,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(nativeHost).toEqual([
       {
         name: "Verify the native Discovery host",
-        run: "node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status",
+        run: 'node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status --worker "$COMPOSE_SMOKE_WORKER"',
       },
     ]);
     expect(receiverSteps.indexOf(nativeHost[0])).toBeGreaterThan(
@@ -458,9 +462,11 @@ describe("exact-target extraction and trigger/caller structure", () => {
   });
 
   it("has the complete trigger/caller matrix with one scoped PR caller and no merge-group widening", () => {
-    const callers = callersOf(receiver.relativePath);
-    expect(callers).toHaveLength(1);
-    const [{ workflow, jobId, job }] = callers;
+    expect(callersOf(receiver.relativePath).map(({ relativePath }) => relativePath)).toEqual([
+      ".github/workflows/native-browser.yml",
+      ".github/workflows/platform-pr.yml",
+    ]);
+    const { workflow, jobId, job } = pullRequestCaller();
     expect(Object.hasOwn(workflow.on, "pull_request")).toBe(true);
     expect(Object.hasOwn(workflow.on, "merge_group")).toBe(true);
     expect(jobId).toBe("compose-preview-smoke");
@@ -474,9 +480,15 @@ describe("exact-target extraction and trigger/caller structure", () => {
       target_sha: "${{ github.sha }}",
       expected_base_sha: "${{ github.event.pull_request.base.sha }}",
     });
-    // Only its caller starts it.
+    // Only its callers start it.
     expect(Object.keys(receiver.workflow.on)).toEqual(["workflow_call"]);
-    expect(Object.keys(receiver.workflow.on.workflow_call.inputs)).toEqual(["target_sha", "expected_base_sha"]);
+    expect(Object.keys(receiver.workflow.on.workflow_call.inputs)).toEqual([
+      "target_sha",
+      "expected_base_sha",
+      "worker",
+    ]);
+    // A pull request names no worker, so it has the one that is deployed.
+    expect(receiver.workflow.on.workflow_call.inputs.worker).toMatchObject({ required: false, default: "node" });
 
     const matrix = [
       {
@@ -559,14 +571,30 @@ describe("exact-target terminal behavior and isolation", () => {
     expect([...order].sort((left, right) => left - right)).toEqual(order);
   });
 
+  it("boots the worker without Node by hand and with the daily run, never for a pull request", () => {
+    const { workflow, job } = callersOf(receiver.relativePath)[0];
+    expect(Object.keys(workflow.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(job.with).toEqual({
+      target_sha: "${{ github.sha }}",
+      expected_base_sha: "${{ github.sha }}",
+      worker: "native",
+    });
+    expect(job.permissions).toEqual({ contents: "read" });
+    expect(job.secrets).toBeUndefined();
+    const boot = findStepByShape((step) => step.name === "Boot compose stack");
+    const [native, deployed] = boot.run.split("\nelse\n");
+    expect(native).toContain('if [ "$COMPOSE_SMOKE_WORKER" = native ]; then');
+    expect(native).toContain("-f docker-compose.pr-smoke.yml -f docker-compose.native-worker.yml up");
+    expect(deployed).toContain("docker compose -f docker-compose.pr-smoke.yml up");
+  });
+
   it("negative control: a known-bad image build remains an enforcing red caller and rollup result", () => {
-    const callers = callersOf(receiver.relativePath);
-    const caller = callers[0].job;
+    const { job: caller, workflow } = pullRequestCaller();
     const imageBuild = findStepByShape(
       (step) => typeof step.run === "string" && step.run.includes("docker buildx build"),
     );
     const toleratedSteps = receiverSteps.filter((step) => step["continue-on-error"] === true);
-    const rollup = callers[0].workflow.jobs["pr-required"];
+    const rollup = workflow.jobs["pr-required"];
     const rollupScript = rollup.steps.find((step) => step.name === "Verify required jobs")?.run;
 
     expect(receiverJob["continue-on-error"]).toBeUndefined();
@@ -588,7 +616,7 @@ describe("exact-target terminal behavior and isolation", () => {
     expect(receiver.text).not.toMatch(/^\s+environment:/mu);
     expect(receiver.text).not.toMatch(/\b(?:doctl|kubectl|terraform)\b/u);
     expect(receiver.workflow.permissions).toEqual({ contents: "read" });
-    expect(callersOf(receiver.relativePath)[0].job.secrets).toBeUndefined();
+    expect(pullRequestCaller().job.secrets).toBeUndefined();
   });
 
   it("records both immutable inputs and all trigger attribution in the job name and summary", () => {

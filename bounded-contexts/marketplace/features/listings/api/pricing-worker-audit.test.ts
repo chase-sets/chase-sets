@@ -60,11 +60,8 @@ describe("Pricing worker seller audit composition", () => {
       config: {
         workerId: "synthetic-worker",
         leaseTtlMs: 1000,
-        pricingRecommendationJobLaneCount: 1,
         pricingRecommendationJobWorkflowMaxActiveClaims: 1,
         pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-        pricingRepricingEvaluationJobLaneCount: 1,
-        pricingRepricingDryRunJobLaneCount: 1,
       },
       logger: { info() {}, warn() {}, error() {} },
     });
@@ -225,14 +222,10 @@ describe("Pricing worker seller audit composition", () => {
         config: {
           workerId: "synthetic-worker",
           leaseTtlMs: 1000,
-          pricingRecommendationJobLaneCount: 1,
           pricingRecommendationJobWorkflowMaxActiveClaims: 1,
           pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-          pricingBulkRepriceJobLaneCount: 1,
           pricingBulkRepriceJobWorkflowMaxActiveClaims: 1,
           pricingBulkRepriceJobMaxActiveClaimsPerJob: 1,
-          pricingRepricingEvaluationJobLaneCount: 1,
-          pricingRepricingDryRunJobLaneCount: 1,
         },
         logger: { info() {}, warn() {}, error() {} },
       });

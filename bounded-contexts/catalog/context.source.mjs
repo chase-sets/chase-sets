@@ -46,7 +46,7 @@ export const contextManifest = {
       id: "catalog.authoring-bulk-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "catalogAuthoringBulkJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createCatalogBulkJobRunners",
       group: "jobs",
