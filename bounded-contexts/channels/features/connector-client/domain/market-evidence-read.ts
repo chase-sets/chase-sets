@@ -16,6 +16,7 @@ import {
   type SellerMarketEvidenceWork,
 } from "../../connector-feed/domain/seller-market-evidence-work";
 import type { SellerMarketEvidenceSubmission } from "../../connector-feed/domain/seller-market-evidence";
+import { isChallenge } from "./tcgplayer-scheduler";
 import { anonymizeListingsExcludingSeller, marketEvidenceSellerDigest, type ObservedListing } from "./market-evidence";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
@@ -63,7 +64,9 @@ const maxMoneyCents = 999_999_999;
 
 class SignIn extends Error {}
 class Stop extends Error {}
-type Read = { ok: true; json: unknown } | { ok: false; httpStatusClass: Exclude<HttpStatusClass, "none"> };
+type Read =
+  | { ok: true; json: unknown }
+  | { ok: false; httpStatusClass: Exclude<HttpStatusClass, "none">; turnedAway?: boolean };
 
 export async function readSellerMarketEvidence(
   work: SellerMarketEvidenceWork,
@@ -114,7 +117,8 @@ export async function readSellerMarketEvidence(
       // A failed send or a cooling-down endpoint: this endpoint was not read.
       return { ok: false, httpStatusClass: "other" };
     }
-    if (response.status >= 400 && response.status < 500) return { ok: false, httpStatusClass: "4xx" };
+    if (response.status >= 400 && response.status < 500)
+      return { ok: false, httpStatusClass: "4xx", turnedAway: response.status === 429 || isChallenge(response) };
     if (response.status >= 500 && response.status < 600) return { ok: false, httpStatusClass: "5xx" };
     if (
       response.status !== 200 ||
@@ -344,7 +348,8 @@ export async function readSellerMarketEvidence(
   try {
     const session = await read("session", sessionUrl, null, "include");
     if (!session.ok) {
-      if (session.httpStatusClass === "4xx") throw new SignIn();
+      // A slow-down or a challenge says nothing about who is signed in.
+      if (session.httpStatusClass === "4xx" && !session.turnedAway) throw new SignIn();
       return { kind: "unavailable" };
     }
     const sellerKey = (session.json as { seller?: { sellerKey?: unknown } } | null)?.seller?.sellerKey;

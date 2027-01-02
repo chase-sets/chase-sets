@@ -21,6 +21,7 @@ import {
 } from "../domain/seller-market-evidence";
 import {
   fullMarketRead,
+  marketFirstDayWaitMs,
   marketFullReadAfterMs,
   marketPaceShare,
   marketRequestIntervalMs,
@@ -95,10 +96,18 @@ describe("seller market evidence pace", () => {
   });
 
   it("waits after an answer twice as long as its pages take, or the whole interval when it has gaps", () => {
-    const after = (salesPages: number, allRead: boolean) =>
-      nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead }).getTime() - Date.parse(issuedAt);
+    const after = (salesPages: number, allRead: boolean, firstDay = false) =>
+      nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead, firstDay }).getTime() - Date.parse(issuedAt);
     expect([0, 1, 3, 4].map((pages) => after(pages, true))).toEqual([20_000, 20_000, 60_000, 80_000]);
     expect(after(4, false)).toBe(marketRequestIntervalMs);
+    // The first day is slower for small reads too, and never shortens the wait after gaps.
+    expect([0, 1, 3, 4].map((pages) => after(pages, true, true))).toEqual(Array(4).fill(marketFirstDayWaitMs));
+    expect(after(4, false, true)).toBe(marketRequestIntervalMs);
+  });
+
+  it("asks for the asks of verified sellers only", () => {
+    expect(sellerMarketEvidencePosture.listingsVerifiedOnly).toBe(true);
+    expect(newestSalesMarketEvidencePosture.listingsVerifiedOnly).toBe(true);
   });
 });
 
