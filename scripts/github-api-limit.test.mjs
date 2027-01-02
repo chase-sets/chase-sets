@@ -1,74 +1,51 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse } from "yaml";
 import { API_LIMIT_WINDOW_MS, apiLimit } from "./github-api-limit.mjs";
 
 const START = 1_800_000_000_000;
 const MINUTE = 60_000;
-/** An answer with a limit that resets `minutes` after the start. */
-const usedUp = (minutes, { status = 403, remaining = "0", ...headers } = {}) =>
+/** A refusal by a limit that resets so many minutes after the start. */
+const usedUp = (minutes, { status = 403, ...headers } = {}) =>
   new Response("{}", {
     status,
-    headers: {
-      "x-ratelimit-remaining": remaining,
-      "x-ratelimit-reset": `${(START + minutes * MINUTE) / 1000}`,
-      ...headers,
-    },
+    headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": `${START / 1000 + minutes * 60}`, ...headers },
   });
 
-/** A limit on a clock that only moves while it sleeps. `rate` answers rate_limit from the minutes passed. */
-function clocked({ rate, ...options } = {}) {
+/** A limit on a clock that only moves while it sleeps. */
+function clocked(options = {}) {
   let clock = START;
   const sleeps = [];
   const logs = [];
-  const requests = [];
-  const limit = apiLimit({
-    env: { GH_TOKEN: "synthetic" },
-    now: () => clock,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
-    },
-    log: (line) => logs.push(line),
-    fetch: async (url, { headers }) => {
-      requests.push([url, headers.Authorization]);
-      return rate((clock - START) / MINUTE);
-    },
-    ...options,
-  });
-  return { limit, sleeps, logs, requests, pass: (minutes) => (clock += minutes * MINUTE) };
+  const sleep = async (ms) => {
+    sleeps.push(ms);
+    clock += ms;
+  };
+  const limit = apiLimit({ now: () => clock, sleep, log: (line) => logs.push(line), ...options });
+  return { limit, sleeps, logs, minutes: () => (clock - START) / MINUTE };
 }
-const core = (remaining, minutes = 20) =>
-  Response.json({ resources: { core: { limit: 5000, remaining, reset: (START + minutes * MINUTE) / 1000 } } });
 
-describe("waiting after an answer", () => {
-  it("waits until just after the reset, for 403 and 429", async () => {
-    for (const status of [403, 429]) {
-      const { limit, sleeps, logs } = clocked();
-      expect(await limit.answered(usedUp(20, { status }))).toBe(true);
-      expect(sleeps).toEqual([20 * MINUTE + 5_000]);
-      expect(logs).toEqual(["GitHub's API limit is used up. Waiting 1205 s until it resets."]);
-    }
+describe("waiting for GitHub's API limit", () => {
+  it.each([403, 429])("asks again every 30 seconds after HTTP %s, and not long after the reset", async (status) => {
+    const { limit, sleeps, logs } = clocked();
+    expect(await limit(usedUp(20, { status }))).toBe(true);
+    expect(await limit(usedUp(1, { status }))).toBe(true);
+    expect(await limit(usedUp(1, { status }))).toBe(true);
+    expect(await limit(usedUp(0, { status, "x-ratelimit-reset": "soon" }))).toBe(true);
+    expect(sleeps).toEqual([30_000, 30_000, 5_000, 30_000]);
+    expect(logs[0]).toBe("GitHub's API limit is used up. Asking again in 30 s.");
   });
 
-  it("waits as long as Retry-After says, also when requests remain", async () => {
+  it("keeps Retry-After in full, also when requests remain", async () => {
     const { limit, sleeps } = clocked();
-    expect(await limit.answered(usedUp(20, { remaining: "4000", "retry-after": "60" }))).toBe(true);
-    expect(sleeps).toEqual([65_000]);
-  });
-
-  it("still waits a little when the reset has just passed or is not named", async () => {
-    const { limit, sleeps } = clocked();
-    expect(await limit.answered(usedUp(-1))).toBe(true);
-    expect(await limit.answered(usedUp(0, { "x-ratelimit-reset": "soon" }))).toBe(true);
-    expect(sleeps).toEqual([5_000, 65_000]);
+    expect(await limit(usedUp(20, { "x-ratelimit-remaining": "4000", "retry-after": "120" }))).toBe(true);
+    expect(sleeps).toEqual([125_000]);
   });
 
   it.each([
-    ["a 403 with requests left", usedUp(20, { remaining: "12" })],
+    ["a 403 with requests left", usedUp(20, { "x-ratelimit-remaining": "12" })],
     ["a 403 that names no limit", new Response("{}", { status: 403 })],
     ["a 429 that names no limit", new Response("{}", { status: 429 })],
     ["a 404 that used the last request", usedUp(20, { status: 404 })],
@@ -76,94 +53,87 @@ describe("waiting after an answer", () => {
     ["an answer without headers", { status: 403 }],
   ])("does not wait for %s", async (_name, response) => {
     const { limit, sleeps, logs } = clocked();
-    expect(await limit.answered(response)).toBe(false);
+    expect(await limit(response)).toBe(false);
     expect([...sleeps, ...logs]).toEqual([]);
   });
 
-  it("never waits past its bound, which counts from the start and covers a whole window by default", async () => {
-    const { limit, sleeps, logs, pass } = clocked({ limitMs: 50 * MINUTE });
-    expect(await limit.answered(usedUp(30))).toBe(true);
-    pass(15);
-    expect(await limit.answered(usedUp(50))).toBe(false);
-    expect(sleeps).toHaveLength(1);
-    expect(logs.at(-1)).toMatch(/longer than this step can wait/);
-
-    expect(API_LIMIT_WINDOW_MS).toBeGreaterThan(60 * MINUTE + 5_000);
-    expect(await clocked().limit.answered(usedUp(60))).toBe(true);
+  it("stops at its bound, which covers a whole window by default", async () => {
+    for (const [options, bound] of [
+      [{}, API_LIMIT_WINDOW_MS / MINUTE],
+      [{ limitMs: 10 * MINUTE }, 10],
+    ]) {
+      const { limit, logs, minutes } = clocked(options);
+      while (await limit(usedUp(200)));
+      expect(minutes()).toBe(bound);
+      expect(logs.at(-1)).toMatch(/cannot wait any longer/);
+      expect(await limit(usedUp(200, { "retry-after": "1" }))).toBe(false);
+    }
+    expect(API_LIMIT_WINDOW_MS).toBeGreaterThan(60 * MINUTE);
   });
 });
 
-describe("waiting after a failed command", () => {
-  it("waits when the limit is used up, and runs the read again", async () => {
-    const { limit, sleeps, requests } = clocked({ rate: (minutes) => core(minutes < 20 ? 0 : 5000) });
-    let reads = 0;
-    const read = async () => {
-      reads += 1;
-      if (reads < 2) throw new Error("gh failed");
-      return "answer";
-    };
-    expect(await limit.retry(read)).toBe("answer");
-    expect(sleeps).toEqual([20 * MINUTE + 5_000]);
-    expect(requests).toEqual([["https://api.github.com/rate_limit", "Bearer synthetic"]]);
-  });
-
-  it.each([
-    ["requests remain", () => core(1)],
-    ["the limit resets after the bound", () => core(0, 90)],
-    ["GitHub refuses to say", () => new Response("{}", { status: 401 })],
-    ["GitHub does not answer", () => Promise.reject(new TypeError("fetch failed"))],
-    ["the answer is not the expected one", () => Response.json({})],
-  ])("keeps the failure when %s", async (_name, rate) => {
-    const { limit, sleeps } = clocked({ rate });
-    let reads = 0;
-    const read = () => {
-      reads += 1;
-      throw new Error("gh failed");
-    };
-    await expect(limit.retry(read)).rejects.toThrow("gh failed");
-    expect([reads, ...sleeps]).toEqual([1]);
-  });
-});
-
-// The stand-in commands are shell scripts, which Windows cannot start by these names.
-describe.skipIf(process.platform === "win32")("the automatic dispatch", () => {
-  const { run } = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8")).jobs[
-    "dispatch-release-candidate"
-  ].steps.at(-1);
-
-  /** `refusals` dispatches fail; the helper exits with the given codes in turn. */
-  const dispatch = (refusals, helperExits) => {
-    const directory = mkdtempSync(join(tmpdir(), "release-candidate-"));
-    const command = (name, body) => writeFileSync(join(directory, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+describe("the automatic dispatch", () => {
+  const commit = "a".repeat(40);
+  /** Runs the script against a server that gives these answers in turn. */
+  const dispatch = async (answers, env = {}) => {
+    const requests = [];
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      requests.push([request.method, request.url, request.headers.authorization, JSON.parse(body)]);
+      const [status, headers] = answers.shift();
+      response.writeHead(status, headers).end();
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
     try {
-      command("git", `[ "$1" != rev-parse ] || echo ${"a".repeat(40)}`);
-      command("gh", `echo "gh $*" >> calls\n[ "$(grep -c ^gh calls)" -gt ${refusals} ]`);
-      command(
-        "node",
-        `echo "node $*" >> calls\nexit "$(echo ${helperExits.join(" ")} | cut -d' ' -f"$(grep -c ^node calls)")"`,
-      );
-      const { status } = spawnSync("bash", ["-c", run.replace(/\$\{\{.*?\}\}/g, "value")], {
-        cwd: directory,
+      const child = spawn(process.execPath, [resolve("scripts/dispatch-automatic-release.mjs")], {
         env: {
-          PATH: `${directory}:${process.env.PATH}`,
-          RELEASE_COMMIT: "a".repeat(40),
-          GITHUB_STEP_SUMMARY: join(directory, "summary"),
+          ...process.env,
+          GH_TOKEN: "synthetic",
+          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+          GITHUB_REPOSITORY: "example/shop",
+          GITHUB_RUN_ID: "123",
+          GITHUB_RUN_ATTEMPT: "2",
+          RELEASE_COMMIT: commit,
+          ...env,
         },
       });
-      const calls = readFileSync(join(directory, "calls"), "utf8").trim().split("\n");
-      return { status, calls: calls.map((call) => call.split(" ").slice(0, 2).join(" ")) };
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      const [status] = await once(child, "close");
+      return { status, stderr, requests };
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      server.close();
     }
   };
-  const wait = "node ./scripts/github-api-limit.mjs";
+  const request = [
+    "POST",
+    "/repos/example/shop/actions/workflows/platform-production.yml/dispatches",
+    "Bearer synthetic",
+    {
+      ref: "main",
+      inputs: { release_ref: commit, dispatch_source: "automatic", dispatch_run_id: "123", dispatch_attempt: "2" },
+    },
+  ];
 
-  it("dispatches once when nothing refuses", () => {
-    expect(dispatch(0, [1])).toEqual({ status: 0, calls: ["gh workflow"] });
+  it("names its own run, and is sent again only after a limit refused it", async () => {
+    expect(await dispatch([[204, {}]])).toEqual({ status: 0, stderr: "", requests: [request] });
+    const past = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" };
+    const limited = await dispatch([
+      [403, past],
+      [204, {}],
+    ]);
+    expect(limited).toMatchObject({ status: 0, requests: [request, request] });
+  }, 30_000);
+
+  it.each([403, 422, 500])("is not repeated after HTTP %s", async (status) => {
+    const result = await dispatch([[status, { "x-ratelimit-remaining": "9" }]]);
+    expect(result).toMatchObject({ status: 1, requests: [request] });
+    expect(result.stderr).toContain(`GitHub answered HTTP ${status}`);
+    expect(result.stderr).not.toContain("synthetic");
   });
 
-  it("dispatches again only after the limit explained the refusal", () => {
-    expect(dispatch(1, [0])).toEqual({ status: 0, calls: ["gh workflow", wait, "gh workflow"] });
-    expect(dispatch(5, [0, 1])).toEqual({ status: 1, calls: ["gh workflow", wait, "gh workflow", wait] });
+  it("needs a commit", async () => {
+    expect(await dispatch([], { RELEASE_COMMIT: "main" })).toMatchObject({ status: 1, requests: [] });
   });
 });

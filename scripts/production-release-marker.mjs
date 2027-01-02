@@ -486,18 +486,21 @@ export async function readCompletePages(api, path, field) {
 }
 
 // The push token is minted just before this script starts and lives for an hour. A wait that ends within 50 minutes
-// leaves it ten for the checks and the push. A limit that resets later still fails the step.
+// leaves it ten for the checks and the push. A limit that is still used up by then fails the step.
 const apiLimitWaitMs = 50 * 60_000;
 
-export function markerApiLimit(env, { fetch, sleep = delay, log } = {}, runCommand = command) {
+export function markerApiLimit({ sleep = delay, now, log } = {}, runCommand = command) {
+  let loginAgeMs = Infinity;
   return apiLimit({
     limitMs: apiLimitWaitMs,
-    env,
-    fetch,
+    now,
     log,
     sleep: async (ms) => {
       await sleep(ms);
+      loginAgeMs += ms;
+      if (loginAgeMs < 30 * 60_000) return;
       // The job's registry login lives for an hour too. Without a new one the registry reads below decide.
+      loginAgeMs = 0;
       await runCommand("doctl", ["registry", "login", "--expiry-seconds", "3600"]).catch(() => {});
     },
   });
@@ -533,7 +536,7 @@ export function githubApi(
     fetch: fetchImpl = globalThis.fetch,
     sleep = delay,
     log = (line) => console.error(line),
-    limit = markerApiLimit(env, { fetch: fetchImpl, sleep, log }),
+    limit = markerApiLimit({ sleep, log }),
   } = {},
 ) {
   requireThat(
@@ -559,7 +562,7 @@ export function githubApi(
             },
             signal: AbortSignal.timeout(30_000),
           });
-        } while (await limit.answered(response));
+        } while (await limit(response));
       } catch (error) {
         failure = transientAuthorityFailure(error);
         requireThat(failure, `GitHub authority read failed: ${path} request error`);
@@ -782,7 +785,7 @@ async function writeMarkerSummary(identity, result, env, phase) {
   await appendFile(env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
 }
 
-async function readTransitionArtifact(api, limit, env, identity, job) {
+async function readTransitionArtifact(api, env, identity, job) {
   const artifacts = await readCompletePages(api, `actions/runs/${identity.runId}/artifacts`, "artifacts");
   const upload = step(job, uploadStepName, "success");
   const candidates = artifacts.filter(
@@ -802,11 +805,10 @@ async function readTransitionArtifact(api, limit, env, identity, job) {
   try {
     const archive = join(directory, "transition.zip");
     // gh handles the authenticated redirect without forwarding the token to arbitrary artifact hosts.
-    const { stdout } = await limit.retry(() =>
-      command("gh", ["api", `repos/${env.GITHUB_REPOSITORY}/actions/artifacts/${artifact.id}/zip`], {
-        encoding: "buffer",
-        env: { ...env, GH_TOKEN: env.GITHUB_TOKEN },
-      }),
+    const { stdout } = await command(
+      "gh",
+      ["api", `repos/${env.GITHUB_REPOSITORY}/actions/artifacts/${artifact.id}/zip`],
+      { encoding: "buffer", env: { ...env, GH_TOKEN: env.GITHUB_TOKEN } },
     );
     await writeFile(archive, stdout);
     const listing = await command("unzip", ["-Z1", archive]);
@@ -821,7 +823,7 @@ async function readTransitionArtifact(api, limit, env, identity, job) {
   }
 }
 
-async function readRetainedTransition(api, limit, env, runId, job) {
+async function readRetainedTransition(api, env, runId, job) {
   const artifacts = await readCompletePages(api, `actions/runs/${runId}/artifacts`, "artifacts");
   const upload = step(job, uploadStepName, "success");
   const candidates = artifacts.filter(
@@ -840,11 +842,10 @@ async function readRetainedTransition(api, limit, env, runId, job) {
   const directory = await mkdtemp(join(tmpdir(), "production-marker-source-"));
   try {
     const archive = join(directory, "transition.zip");
-    const { stdout } = await limit.retry(() =>
-      command("gh", ["api", `repos/${env.GITHUB_REPOSITORY}/actions/artifacts/${artifact.id}/zip`], {
-        encoding: "buffer",
-        env: { ...env, GH_TOKEN: env.GITHUB_TOKEN },
-      }),
+    const { stdout } = await command(
+      "gh",
+      ["api", `repos/${env.GITHUB_REPOSITORY}/actions/artifacts/${artifact.id}/zip`],
+      { encoding: "buffer", env: { ...env, GH_TOKEN: env.GITHUB_TOKEN } },
     );
     await writeFile(archive, stdout);
     const listing = await command("unzip", ["-Z1", archive]);
@@ -893,19 +894,27 @@ export function assertExclusiveMarkerWriter(census, currentRunId) {
   );
 }
 
-/** A census that had to wait for GitHub's API limit is read again from the start: its earlier pages are old by then. */
-export async function readMarkerWriters(env, limit, fetchImpl = globalThis.fetch) {
+// How long the pages of one census may take to read when GitHub's API limit holds them up.
+const writerCensusAgeMs = 5 * 60_000;
+
+/** The writer census, read again from the start when a wait for GitHub's API limit made its first pages old. */
+export async function readMarkerWriters(env, limit, { fetch: fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   for (;;) {
-    let waited = false;
+    const startedAt = now();
+    let old = false;
     const fetch = async (...request) => {
-      const response = await fetchImpl(...request);
-      waited = await limit.answered(response);
-      return response;
+      for (;;) {
+        const response = await fetchImpl(...request);
+        if (!(await limit(response))) return response;
+        old = now() - startedAt > writerCensusAgeMs;
+        // The census refuses this answer, which ends it.
+        if (old) return response;
+      }
     };
     try {
       return await readGitHubProductionWriterCensus({ env, fetch });
     } catch (error) {
-      if (!waited) throw error;
+      if (!old) throw error;
     }
   }
 }
@@ -1167,7 +1176,7 @@ export async function main(action, env, authorityRead = {}) {
   let identity;
   let knownProduction = "unknown";
   try {
-    const limit = markerApiLimit(env, authorityRead);
+    const limit = markerApiLimit(authorityRead);
     const api = githubApi(env, { ...authorityRead, limit });
     const runId = Number(env.GITHUB_RUN_ID);
     const attempt = Number(env.GITHUB_RUN_ATTEMPT);
@@ -1229,7 +1238,7 @@ export async function main(action, env, authorityRead = {}) {
       };
       // Step evidence decides first, so an interrupted verification is named before any artifact is read.
       admitPriorProductionJob(sourceJob, identity);
-      const retained = await readRetainedTransition(api, limit, env, sourceRunId, sourceJob);
+      const retained = await readRetainedTransition(api, env, sourceRunId, sourceJob);
       const marker = retained.transition.markerIdentity;
       requireThat(
         marker?.runId === sourceRunId &&
@@ -1320,8 +1329,7 @@ export async function main(action, env, authorityRead = {}) {
         readHistory: () => readHistory(options),
         readValues: async (revision) =>
           JSON.parse((await command("helm", buildHelmValuesArgs({ ...options, revision }))).stdout),
-        readAuthority: async () =>
-          readTransitionArtifact(api, limit, env, identity, await readPriorAuthority(api, identity)),
+        readAuthority: async () => readTransitionArtifact(api, env, identity, await readPriorAuthority(api, identity)),
         assertWriters: assertFresh,
         capture: () =>
           captureKubernetesRollbackTarget({

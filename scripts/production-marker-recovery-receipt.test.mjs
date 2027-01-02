@@ -518,7 +518,7 @@ describe("production marker recovery receipt workflow", () => {
       ["platform-production.yml", "platform-pr.yml", "platform-release-candidate.yml"].map(readWorkflow),
     );
     const dispatch = candidate.jobs["dispatch-release-candidate"].steps.at(-1);
-    expect(dispatch.run).toContain("gh workflow run platform-production.yml");
+    expect(dispatch.run).toContain("node ./scripts/dispatch-automatic-release.mjs");
     expect(dispatch.env.GH_TOKEN).toBe("${{ github.token }}");
     expect(workflow.on.workflow_run.workflows).toEqual([deploy.name, pullRequests.name]);
     expect(pullRequests.on).toHaveProperty("merge_group");

@@ -1,92 +1,68 @@
-#!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 // A used-up limit resets within the hour.
 export const API_LIMIT_WINDOW_MS = 61 * 60_000;
-// For clocks that differ a little, and so that no wait is ever empty.
+// GitHub counts this repository's requests in more than one place, each with its own reset, and does not say which one
+// answers. So the next request can succeed long before the reset that a refusal names.
+const ASK_AGAIN_MS = 30_000;
 const MARGIN_MS = 5_000;
-const UNKNOWN_RESET_MS = 60_000;
 
-/** How long GitHub asks to wait, or undefined when the answer does not say that a limit is used up. */
-function requestedWait({ status, headers }, now) {
+/** How long to wait before asking again, or undefined when the answer does not say that a limit is used up. */
+function pauseAfter({ status, headers }, now) {
   if (status !== 403 && status !== 429) return undefined;
   const number = (name) => {
     const value = headers?.get(name);
     return /^\d+$/.test(value ?? "") ? Number(value) : undefined;
   };
+  // GitHub counts requests before this time against the caller, so it is always kept.
   const retryAfter = number("retry-after");
-  if (retryAfter !== undefined) return retryAfter * 1000;
+  if (retryAfter !== undefined) return retryAfter * 1000 + MARGIN_MS;
   if (number("x-ratelimit-remaining") !== 0) return undefined;
-  const reset = number("x-ratelimit-reset");
-  return reset === undefined ? UNKNOWN_RESET_MS : reset * 1000 - now;
+  const untilReset = (number("x-ratelimit-reset") ?? Infinity) * 1000 - now;
+  return Math.min(Math.max(untilReset, 0) + MARGIN_MS, ASK_AGAIN_MS);
 }
 
 /**
- * Waits for GitHub's API limit, which all workflows of this repository share. No wait ends later than `limitMs` after
- * this call. Each method says whether it waited, and so whether the caller should ask GitHub again.
+ * Waits for GitHub's API limit, which all workflows of this repository share. Returns a function that takes an answer
+ * and says whether it waited, and so whether the caller should send the request again. No wait ends later than
+ * `limitMs` after this call.
  */
 export function apiLimit({
   limitMs = API_LIMIT_WINDOW_MS,
-  env = process.env,
-  fetch = globalThis.fetch,
   sleep = delay,
   now = Date.now,
   log = (line) => console.error(line),
 } = {}) {
   const deadline = now() + limitMs;
-  const pause = async (requested) => {
-    const ms = Math.max(0, requested) + MARGIN_MS;
-    const seconds = Math.ceil(ms / 1000);
+  return async (response) => {
+    const ms = pauseAfter(response, now());
+    if (ms === undefined) return false;
     if (now() + ms > deadline) {
-      log(`GitHub's API limit is used up for another ${seconds} s, which is longer than this step can wait.`);
+      log("GitHub's API limit is used up, and this step cannot wait any longer.");
       return false;
     }
-    log(`GitHub's API limit is used up. Waiting ${seconds} s until it resets.`);
+    log(`GitHub's API limit is used up. Asking again in ${Math.ceil(ms / 1000)} s.`);
+    await response.body?.cancel().catch(() => {});
     await sleep(ms);
     return true;
   };
-
-  /** For an answer to a request. */
-  const answered = async (response) => {
-    const requested = requestedWait(response, now());
-    if (requested === undefined || !(await pause(requested))) return false;
-    await response.body?.cancel().catch(() => {});
-    return true;
-  };
-
-  /** For a command that failed without showing its answer. Reading the limit does not count against it. */
-  const failed = async () => {
-    try {
-      const response = await fetch(`${env.GITHUB_API_URL || "https://api.github.com"}/rate_limit`, {
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${env.GH_TOKEN || env.GITHUB_TOKEN}`,
-        },
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) return await answered(response);
-      const { remaining, reset } = (await response.json()).resources.core;
-      return remaining === 0 && Number.isSafeInteger(reset) && (await pause(reset * 1000 - now()));
-    } catch {
-      return false;
-    }
-  };
-
-  /** Runs `read` again after each failure that the limit explains. Only for reads. */
-  const retry = async (read) => {
-    for (;;) {
-      try {
-        return await read();
-      } catch (error) {
-        if (!(await failed())) throw error;
-      }
-    }
-  };
-  return { answered, failed, retry };
 }
 
-// For a shell step: exits 0 after waiting, and 1 when the limit does not explain the failure or resets too late.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exitCode = (await apiLimit().failed()) ? 0 : 1;
+/** One request to this repository's API. A refused one was not carried out, so a POST can be sent again too. */
+export async function githubRequest(path, { method = "GET", body, env = process.env, limit = apiLimit() } = {}) {
+  let response;
+  do {
+    response = await fetch(`${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/${path}`, {
+      method,
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${env.GH_TOKEN}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } while (await limit(response));
+  if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} for ${path.split("?")[0]}.`);
+  return response;
 }

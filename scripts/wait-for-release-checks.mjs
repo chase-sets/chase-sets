@@ -1,38 +1,31 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { API_LIMIT_WINDOW_MS, apiLimit } from "./github-api-limit.mjs";
+import { API_LIMIT_WINDOW_MS, apiLimit, githubRequest } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 const REQUIRED_CHECK = "PR Required";
 const WAIT_SECONDS = 1_800;
 const POLL_SECONDS = 30;
 
-// One JSON object per line, because `gh --paginate` applies --jq to each page separately.
-function readCheckRuns(repository, commit) {
-  const output = execFileSync(
-    "gh",
-    [
-      "api",
-      "--paginate",
-      `repos/${repository}/commits/${commit}/check-runs?per_page=100`,
-      "--jq",
-      ".check_runs[] | {name, status, conclusion, html_url} | tojson",
-    ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
-  );
-  return output
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
+async function readCheckRuns(repository, commit, limit) {
+  const runs = [];
+  for (let page = 1; ; page += 1) {
+    const response = await githubRequest(`commits/${commit}/check-runs?per_page=100&page=${page}`, {
+      env: { ...process.env, GITHUB_REPOSITORY: repository },
+      limit,
+    });
+    const { total_count: total, check_runs: found } = await response.json();
+    runs.push(...found);
+    if (found.length === 0 || runs.length >= total) return runs;
+  }
 }
 
 // A commit can carry several runs of the check. One success is enough; without one, a finished run
-// that did not succeed refuses the release at once. A failed read refuses it too, unless GitHub's API limit
-// explains it: then this waits for the limit, and that time does not count as waiting for the check.
+// that did not succeed refuses the release at once. A failed read refuses it too.
+// Time spent waiting for GitHub's API limit does not count as waiting for the check.
 export async function waitForReleaseChecks({ repository, commit }, dependencies = {}) {
   const read = dependencies.readCheckRuns ?? readCheckRuns;
   const wait = dependencies.sleep ?? sleep;
@@ -42,12 +35,12 @@ export async function waitForReleaseChecks({ repository, commit }, dependencies 
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("A repository in owner/name form is required.");
   if (!isCommitSha(commit)) throw new Error("A 40-character release commit SHA is required.");
 
-  const limit = dependencies.limit ?? apiLimit({ limitMs: WAIT_SECONDS * 1_000 + API_LIMIT_WINDOW_MS });
+  const limit = apiLimit({ limitMs: WAIT_SECONDS * 1_000 + API_LIMIT_WINDOW_MS });
   let deadline = now() + WAIT_SECONDS * 1_000;
   for (;;) {
-    const readAt = now();
-    const runs = await limit.retry(() => read(repository, commit));
-    deadline += now() - readAt;
+    const askedAt = now();
+    const runs = await read(repository, commit, limit);
+    deadline += now() - askedAt;
     const completed = runs.filter((run) => run.name === REQUIRED_CHECK && run.status === "completed");
     const passed = completed.find((run) => run.conclusion === "success");
     if (passed) {

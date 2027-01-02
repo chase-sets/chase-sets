@@ -159,7 +159,7 @@ async function githubJson(path, token) {
         "X-GitHub-Api-Version": "2022-11-28",
       },
     });
-  } while (await limit.answered(response));
+  } while (await limit(response));
   if (!response.ok) throw new Error(`github-authority-read-${response.status}`);
   return response.json();
 }

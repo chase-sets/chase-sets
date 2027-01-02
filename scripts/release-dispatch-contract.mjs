@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { apiLimit } from "./github-api-limit.mjs";
+import { githubRequest } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 export const RELEASE_DISPATCH_SOURCES = Object.freeze(["automatic", "manual", "recovery", "emergency"]);
@@ -151,17 +150,8 @@ export function automaticDispatchCreatedAt(run, contract) {
   return run.created_at;
 }
 
-function readDispatchRun(repository, runId) {
-  const output = execFileSync("gh", ["api", `repos/${repository}/actions/runs/${runId}`], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  return JSON.parse(output);
-}
-
 async function main() {
-  const { GITHUB_OUTPUT, GITHUB_REPOSITORY, RELEASE_REF, STAGING_RECOVERY_ONLY } = process.env;
+  const { GITHUB_OUTPUT, RELEASE_REF, STAGING_RECOVERY_ONLY } = process.env;
   const result = validateReleaseDispatchContract(parseReleaseDispatchContractArgs(process.argv.slice(2)));
   if (result.errors.length > 0) {
     for (const error of result.errors) console.error(`- ${error}`);
@@ -175,7 +165,7 @@ async function main() {
   const createdAt =
     contract.source === "automatic"
       ? automaticDispatchCreatedAt(
-          await apiLimit().retry(() => readDispatchRun(GITHUB_REPOSITORY, contract.dispatchRunId)),
+          await (await githubRequest(`actions/runs/${contract.dispatchRunId}`)).json(),
           contract,
         )
       : "";

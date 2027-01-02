@@ -1,6 +1,6 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -121,7 +121,7 @@ describe("release dispatch contract", () => {
   });
 });
 
-// The stand-in gh is a shell script, which Windows cannot start by this name.
+// The step is a shell script.
 describe.skipIf(process.platform === "win32")("Validate release dispatch contract", () => {
   const step = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8")).jobs[
     "resolve-release"
@@ -134,24 +134,27 @@ describe.skipIf(process.platform === "win32")("Validate release dispatch contrac
     RELEASE_REF: releaseCommit,
   };
 
-  const run = (inputs, { answer = dispatchRun, ghExit = 0 } = {}) => {
+  /** Runs the step against a server that first refuses with `refusals`, and then answers. */
+  const run = async (inputs, { answer = dispatchRun, refusals = [] } = {}) => {
     const directory = mkdtempSync(join(tmpdir(), "release-dispatch-"));
+    const calls = [];
+    const pending = [...refusals];
+    const server = createServer((request, response) => {
+      calls.push([request.url, request.headers.authorization]);
+      const [status, headers] = pending.shift() ?? [200, {}];
+      response.writeHead(status, headers).end(JSON.stringify(answer));
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
     const read = (name) => (existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8") : null);
     try {
-      writeFileSync(join(directory, "answer.json"), JSON.stringify(answer));
-      writeFileSync(
-        join(directory, "gh"),
-        `#!/bin/sh\necho "$*" >> "${directory}/calls"\n[ ${ghExit} = 0 ] || exit ${ghExit}\ncat "${directory}/answer.json"\n`,
-        { mode: 0o755 },
-      );
-      const { status, stderr } = spawnSync("bash", ["-c", step.run], {
-        encoding: "utf8",
+      const child = spawn("bash", ["-c", step.run], {
         env: {
           HOME: directory,
-          PATH: `${directory}:${process.env.PATH}`,
+          PATH: process.env.PATH,
           ...Object.fromEntries(Object.keys(step.env).map((name) => [name, ""])),
+          GH_TOKEN: "synthetic",
+          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
           GITHUB_REPOSITORY: "example/shop",
-          GITHUB_API_URL: "http://127.0.0.1:1",
           GITHUB_OUTPUT: join(directory, "output"),
           RELEASE_COMMIT: releaseCommit,
           EMERGENCY_RELEASE: "false",
@@ -159,76 +162,57 @@ describe.skipIf(process.platform === "win32")("Validate release dispatch contrac
           ...inputs,
         },
       });
-      return { status, stderr, calls: read("calls"), output: read("output") };
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      const [status] = await once(child, "close");
+      return { status, stderr, calls, output: read("output") };
     } finally {
+      server.close();
       rmSync(directory, { recursive: true, force: true });
     }
   };
 
-  it("reads the named run and passes on when it was created", () => {
-    expect(run(automatic)).toEqual({
+  const call = ["/repos/example/shop/actions/runs/123", "Bearer synthetic"];
+
+  it("reads the named run and passes on when it was created", async () => {
+    expect(await run(automatic)).toEqual({
       status: 0,
       stderr: "",
-      calls: "api repos/example/shop/actions/runs/123\n",
+      calls: [call],
       output: `dispatch_created_at=${dispatchRun.created_at}\n`,
     });
   });
 
   it.each([
     ...foreignRuns.map(([name, change]) => [name, { answer: { ...dispatchRun, ...change } }]),
-    ["a run it cannot read", { ghExit: 1 }],
-  ])("refuses an automatic release that names %s", (_name, gh) => {
-    expect(run(automatic, gh)).toMatchObject({ status: 1, output: null });
+    ["a run it cannot read", { refusals: [[403, {}]] }],
+  ])("refuses an automatic release that names %s", async (_name, github) => {
+    expect(await run(automatic, github)).toMatchObject({ status: 1, output: null, calls: [call] });
   });
 
-  it("reads the run again once GitHub's API limit has reset", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "release-dispatch-"));
-    const server = createServer((request, response) =>
-      response.end(JSON.stringify({ resources: { core: { remaining: 0, reset: 1 } } })),
-    ).listen(0, "127.0.0.1");
-    await once(server, "listening");
-    try {
-      writeFileSync(join(directory, "answer.json"), JSON.stringify(dispatchRun));
-      const gh = `#!/bin/sh\n[ -e "${directory}/asked" ] || { touch "${directory}/asked"; exit 1; }\ncat "${directory}/answer.json"\n`;
-      writeFileSync(join(directory, "gh"), gh, { mode: 0o755 });
-      const child = spawn("bash", ["-c", step.run], {
-        stdio: "ignore",
-        env: {
-          PATH: `${directory}:${process.env.PATH}`,
-          ...automatic,
-          RELEASE_COMMIT: releaseCommit,
-          GH_TOKEN: "synthetic",
-          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
-          GITHUB_REPOSITORY: "example/shop",
-          GITHUB_OUTPUT: join(directory, "output"),
-        },
-      });
-      expect(await once(child, "close")).toEqual([0, null]);
-      expect(readFileSync(join(directory, "output"), "utf8")).toBe(`dispatch_created_at=${dispatchRun.created_at}\n`);
-    } finally {
-      server.close();
-      rmSync(directory, { recursive: true, force: true });
-    }
+  it("asks again when GitHub's API limit refused the read", async () => {
+    const limited = [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" }];
+    expect(await run(automatic, { refusals: [limited] })).toMatchObject({ status: 0, calls: [call, call] });
   }, 30_000);
 
-  it("refuses incomplete metadata before it asks GitHub", () => {
-    expect(run({ ...automatic, DISPATCH_RUN_ID: "123/../456" })).toMatchObject({
+  it("refuses incomplete metadata before it asks GitHub", async () => {
+    expect(await run({ ...automatic, DISPATCH_RUN_ID: "123/../456" })).toMatchObject({
       status: 1,
-      calls: null,
+      calls: [],
       output: null,
     });
   });
 
-  it("needs no dispatcher run for a release a person started", () => {
+  it("needs no dispatcher run for a release a person started", async () => {
     const manual = { DISPATCH_SOURCE: "manual", DISPATCH_REASON: "operator request" };
     for (const inputs of [manual, recovery, { ...recovery, RELEASE_REF: releaseCommit.toUpperCase() }]) {
-      expect(run(inputs)).toEqual({ status: 0, stderr: "", calls: null, output: "dispatch_created_at=\n" });
+      expect(await run(inputs)).toEqual({ status: 0, stderr: "", calls: [], output: "dispatch_created_at=\n" });
     }
   });
 
-  it("refuses a staging-only recovery that resolved to another commit", () => {
+  it("refuses a staging-only recovery that resolved to another commit", async () => {
     for (const RELEASE_REF of ["main", "b".repeat(40), ""]) {
-      const { status, stderr, output } = run({ ...recovery, RELEASE_REF });
+      const { status, stderr, output } = await run({ ...recovery, RELEASE_REF });
       expect({ status, output }).toEqual({ status: 1, output: null });
       expect(stderr).toContain("Staging-only recovery must resolve to the requested commit SHA.");
     }

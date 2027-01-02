@@ -1272,29 +1272,54 @@ describe("bounded GitHub authority reads", () => {
             "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + minutes * 60),
           },
         });
-    const reader = (outcomes) => {
-      const read = authority({ "actions/runs/1": outcomes });
+    /** The marker's limit on a clock that only moves while it waits. */
+    const waiter = () => {
+      let clock = Date.now();
+      const waits = [];
+      const sleep = async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      };
       const runCommand = vi.fn(async () => ({}));
-      const limit = markerApiLimit(authorityEnv, read.deps, runCommand);
-      return { ...read, runCommand, api: githubApi(authorityEnv, { ...read.deps, limit }) };
+      const log = vi.fn();
+      const now = () => clock;
+      return { waits, now, log, runCommand, limit: markerApiLimit({ sleep, now, log }, runCommand) };
     };
+    const minutes = (waits) => waits.reduce((sum, ms) => sum + ms, 0) / 60_000;
+    const login = ["doctl", ["registry", "login", "--expiry-seconds", "3600"]];
 
-    it.each([403, 429])("waits for HTTP %s and reads again, without using up a retry", async (status) => {
-      const read = reader([limited(30, status), failures["HTTP 503"], failures["HTTP 503"], { id: 1 }]);
+    it.each([403, 429])("waits after HTTP %s and reads again, without using up a retry", async (status) => {
+      const read = authority({
+        "actions/runs/1": [
+          limited(30, status),
+          failures["HTTP 503"],
+          limited(1, status),
+          failures["HTTP 503"],
+          { id: 1 },
+        ],
+      });
+      const { limit, waits, runCommand, log } = waiter();
       // A login that fails changes nothing here: the registry reads decide later.
-      read.runCommand.mockRejectedValueOnce(new Error("doctl failed"));
-      expect(await read.api("actions/runs/1")).toEqual({ id: 1 });
-      const [[wait], ...retries] = read.sleep.mock.calls;
-      expect(wait).toBeGreaterThan(30 * 60_000);
-      expect(wait).toBeLessThan(31 * 60_000);
-      expect(retries).toEqual([[1_000], [2_000]]);
-      // The wait can outlast the job's registry login.
-      expect(read.runCommand.mock.calls).toEqual([["doctl", ["registry", "login", "--expiry-seconds", "3600"]]]);
-      expectNoLeak(read.log.mock.calls.flat().join("\n"));
+      runCommand.mockRejectedValueOnce(new Error("doctl failed"));
+      expect(await githubApi(authorityEnv, { ...read.deps, limit })("actions/runs/1")).toEqual({ id: 1 });
+      expect(waits).toEqual([30_000, 30_000]);
+      expect(read.sleep.mock.calls).toEqual([[1_000], [2_000]]);
+      expect(runCommand.mock.calls).toEqual([login]);
+      expectNoLeak([...log.mock.calls, ...read.log.mock.calls].flat().join("\n"));
     });
 
-    // Two census passes: the first one is refused on its last read, after it saw no other writer.
-    const census = (minutes) => {
+    it("gives up after 50 minutes, while the push token and a renewed registry login still live", async () => {
+      const read = authority({ "actions/runs/1": Array(101).fill(limited(200)) });
+      const { limit, waits, runCommand } = waiter();
+      await expect(githubApi(authorityEnv, { ...read.deps, limit })("actions/runs/1")).rejects.toThrow(
+        "GitHub authority read failed: actions/runs/1 HTTP 403",
+      );
+      expect(minutes(waits)).toBe(50);
+      expect(runCommand.mock.calls).toEqual([login, login]);
+    });
+
+    /** Reads the writer census while the limit refuses `refusals` requests in a row, from the tenth on. */
+    const census = async (refusals) => {
       const requests = [];
       const own = {
         id: 1,
@@ -1302,46 +1327,48 @@ describe("bounded GitHub authority reads", () => {
         path: ".github/workflows/platform-production.yml",
         status: "in_progress",
       };
-      const late = { ...own, id: 2, path: ".github/workflows/platform-production-stale-helm-recovery.yml" };
-      const fetch = vi.fn(async (url) => {
+      const late = {
+        id: 2,
+        name: "Platform Production Stale Helm Recovery",
+        path: ".github/workflows/platform-production-stale-helm-recovery.yml",
+        status: "requested",
+      };
+      const fetch = async (url) => {
         const { pathname, searchParams } = new URL(url);
         const scope = `${pathname.split("/").at(-2)} ${searchParams.get("status")}`;
         requests.push(scope);
-        if (requests.length === 10) return limited(minutes)();
+        if (requests.length >= 10 && requests.length < 10 + refusals) return limited(200)();
         const runs = scope === "platform-production.yml in_progress" ? [own] : [];
-        if (requests.length > 10 && scope === "platform-production-stale-helm-recovery.yml requested")
-          runs.push({ ...late, name: "Platform Production Stale Helm Recovery", status: "requested" });
+        // Starts after the first look at its workflow.
+        if (requests.length > 10 && scope === "platform-production-stale-helm-recovery.yml requested") runs.push(late);
         return Response.json({ total_count: runs.length, workflow_runs: runs });
-      });
-      const read = authority({});
-      const limit = markerApiLimit(authorityEnv, read.deps, async () => {});
+      };
       vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const { limit, waits, now } = waiter();
       const env = { ...authorityEnv, GITHUB_RUN_ID: "1", GITHUB_WORKFLOW: "Platform Deploy" };
-      return { requests, sleep: read.sleep, found: readMarkerWriters(env, limit, fetch) };
+      const found = await readMarkerWriters(env, limit, { fetch, now }).catch((error) => error);
+      return { requests, waits, found };
     };
 
-    it("reads the whole writer census again after a wait, and sees a writer that came meanwhile", async () => {
-      const { requests, sleep, found } = census(30);
-      const { writerRuns } = await found;
-      expect(writerRuns.map(({ id }) => id)).toEqual([1, 2]);
-      expect(sleep).toHaveBeenCalledOnce();
-      expect(requests).toHaveLength(20);
-      expect(requests.slice(10)).toEqual(requests.slice(0, 10));
+    it("goes on with the writer census after a short wait", async () => {
+      const { requests, waits, found } = await census(2);
+      expect(found.writerRuns.map(({ id }) => id)).toEqual([1]);
+      expect(minutes(waits)).toBe(1);
+      expect(requests).toHaveLength(12);
     });
 
-    it("refuses the writer census when the limit resets too late", async () => {
-      const { requests, sleep, found } = census(51);
-      await expect(found).rejects.toThrow("failed with HTTP 403");
-      expect(sleep).not.toHaveBeenCalled();
-      expect(requests).toHaveLength(10);
+    it("reads the writer census from the start after a long wait, and sees a writer that came meanwhile", async () => {
+      const { requests, waits, found } = await census(11);
+      expect(found.writerRuns.map(({ id }) => id)).toEqual([1, 2]);
+      expect(minutes(waits)).toBe(5.5);
+      expect(requests).toHaveLength(30);
+      expect(requests.slice(20)).toEqual(requests.slice(0, 10));
     });
 
-    it("refuses at once when the limit resets after the push token could expire", async () => {
-      const read = reader([limited(51), { id: 1 }]);
-      await expect(read.api("actions/runs/1")).rejects.toThrow("GitHub authority read failed: actions/runs/1 HTTP 403");
-      expect(read.fetch).toHaveBeenCalledOnce();
-      expect(read.sleep).not.toHaveBeenCalled();
-      expect(read.runCommand).not.toHaveBeenCalled();
+    it("refuses the writer census when the limit outlasts the wait", async () => {
+      const { waits, found } = await census(1000);
+      expect(found.message).toContain("failed with HTTP 403");
+      expect(minutes(waits)).toBe(50);
     });
   });
 

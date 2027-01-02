@@ -67,17 +67,7 @@ jobs:
           # Never substitute a newer tip for the admitted commit.
           git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"
 
-          until gh workflow run platform-production.yml \
-            --repo "${{ github.repository }}" \
-            --ref main \
-            --field release_ref="$RELEASE_COMMIT" \
-            --field dispatch_source=automatic \
-            --field dispatch_run_id="${{ github.run_id }}" \
-            --field dispatch_attempt="${{ github.run_attempt }}"
-          do
-            # Waits while GitHub's API limit is used up, and stops this step when something else refused the dispatch.
-            node ./scripts/github-api-limit.mjs
-          done
+          node ./scripts/dispatch-automatic-release.mjs
           echo "Dispatched automatic release candidate ${RELEASE_COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
 
   request-merged-preview-cleanup:
