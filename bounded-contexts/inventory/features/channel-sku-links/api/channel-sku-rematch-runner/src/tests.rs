@@ -7,8 +7,8 @@ use crate::{
     },
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{
-        CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, SHARED_PRINTINGS, Synonym,
-        VARIANTS, YUGIOH_PRINTINGS, language_code, shared_printing,
+        CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, SHARED_PRINTINGS, SPECIAL_PRINT, Synonym,
+        VARIANTS, YUGIOH_PRINTINGS, language_code, proven_printings, shared_printing,
     },
 };
 use serde_json::{Value, json};
@@ -50,6 +50,11 @@ fn its_vocabulary_is_the_one_catalog_and_inventory_share() {
     assert_eq!(listed(CONDITIONS), entries("tcgplayerConditionSynonyms"));
     assert_eq!(listed(LANGUAGES), entries("tcgplayerLanguageSynonyms"));
     assert_eq!(listed(VARIANTS), entries("catalogCardVariantPrintings"));
+    let (prefix, printings) = SPECIAL_PRINT;
+    let keys = between(VOCABULARY_TS, "const specialPrintPrintingKeys = [", "]");
+    assert_eq!(quoted(keys), printings);
+    assert!(VOCABULARY_TS.contains(&format!("catalogSpecialPrintCardVariantPrefix = \"{prefix}\";")));
+    assert_eq!(proven_printings(Some("Special Print - Snowflake Stamp")), Some(printings));
     assert_eq!(
         listed(YUGIOH_PRINTINGS),
         entries("tcgplayerYugiohPrintingSynonyms")

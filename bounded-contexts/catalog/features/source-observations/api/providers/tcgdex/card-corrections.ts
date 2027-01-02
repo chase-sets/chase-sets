@@ -303,7 +303,8 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
-  const printed = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
+  const finished = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
+  const printed = language === "en" ? withSpecialPrints(finished, setId) : finished;
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
   if (ofGallery) return { ...printed, rarity: ofGallery };
@@ -676,6 +677,49 @@ function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: st
       return { ...version, foil: look };
     }),
   };
+}
+
+/**
+ * The card with a name for each print that did not come in a booster pack: its stamps in alphabetical order, and
+ * then its foil, as in `pre-release+staff`. Which of these names are a variant is up to the profile.
+ *
+ * Only a card with an ordinary print has special ones. In a promo or POP series each card is the print it is.
+ * Two finishes under one name are not told apart by it, so neither gets it.
+ */
+function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const details = card.variants_detailed ?? [];
+  if (blackStarPromoSetIds.has(setId) || /^pop\d+$/.test(setId) || !details.some(isOrdinaryPrint)) return card;
+  const names = details.map(specialPrintName);
+  return {
+    ...card,
+    variants_detailed: details.map((detail, index) => {
+      const name = names[index];
+      return name && names.filter((other) => other === name).length === 1 ? { ...detail, specialPrint: name } : detail;
+    }),
+  };
+}
+
+function specialStamps(detail: Readonly<Record<string, unknown>>): readonly string[] {
+  return [detail.stamp ?? []]
+    .flat()
+    .filter((stamp): stamp is string => typeof stamp === "string" && stamp.trim() !== "" && !isFirstEditionStamp(stamp))
+    .map((stamp) => stamp.trim());
+}
+
+function isOrdinaryPrint(detail: Readonly<Record<string, unknown>>): boolean {
+  return (
+    (detail.size ?? "standard") === "standard" &&
+    specialStamps(detail).length === 0 &&
+    (!detail.foil || detail.type === "reverse")
+  );
+}
+
+function specialPrintName(detail: Readonly<Record<string, unknown>>): string | null {
+  const isPlain =
+    (detail.size ?? "standard") === "standard" && ["", "unlimited"].includes(String(detail.subtype ?? ""));
+  const stamps = [...specialStamps(detail)].sort();
+  if (!isPlain || (stamps.length === 0 && (detail.type !== "holo" || !detail.foil))) return null;
+  return [...stamps, ...(typeof detail.foil === "string" && detail.foil ? [detail.foil] : [])].join("+");
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

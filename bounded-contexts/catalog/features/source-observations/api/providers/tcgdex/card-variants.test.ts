@@ -127,6 +127,103 @@ describe("the variants of a TCGdex card", () => {
     expect(names).toEqual(["Standard Set Foil", "Shadowless", "1st Edition"]);
   });
 
+  describe("prints that did not come in a booster pack", () => {
+    const labels = (card: Parameters<typeof correctTcgdexCard>[0], set = "dp5", language = "en") =>
+      read(correctTcgdexCard(card, set, language) as Parameters<typeof read>[0]);
+    const stamped = (type: string, product: number | null, stamp: readonly string[], more = {}) =>
+      version(type, product, { stamp, ...more });
+    const plain = [version("normal", 1), version("reverse", 1)];
+    const reverse = ["Parallel Set - Reverse Foil", "tcgplayer product:1:reverse-holofoil"];
+
+    it("are Items of their own, named by their stamps and foil, each with its product", () => {
+      // TCGdex dp5-20, with a staff print added.
+      const glaceon = {
+        variants: { normal: true, reverse: true, holo: true },
+        variants_detailed: [
+          ...plain,
+          stamped("normal", 2, ["platinum"]),
+          version("holo", 3, { foil: "cosmos" }),
+          stamped("holo", 4, ["staff", "pre-release"]),
+          stamped("reverse", 5, ["player-rewards-program"], { foil: "cosmos" }),
+        ],
+      };
+      expect(labels(glaceon)).toEqual([
+        ["Standard Set*", "tcgplayer product:1"],
+        // The only holo keeps the key an Item made before the foil had a name has.
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+        reverse,
+        ["Special Print - Platinum Stamp", "tcgplayer product:2"],
+        ["Special Print - Player Rewards Program Stamp, Cosmos Foil", "tcgplayer product:5"],
+        ["Special Print - Prerelease Staff Stamp", "tcgplayer product:4"],
+      ]);
+      const keys = tcgdexCardVariants(profile, correctTcgdexCard(glaceon, "dp5", "en")).map(({ key }) => key);
+      expect(keys).toEqual([
+        "standard",
+        "holofoil",
+        "reverse-holo",
+        "special-platinum",
+        "special-player-rewards-program-cosmos",
+        "special-pre-release-staff",
+      ]);
+    });
+
+    it("have a variant beside the card's ordinary holo", () => {
+      const card = {
+        variants: { holo: true, reverse: true },
+        variants_detailed: [version("holo", 1), version("reverse", 1), version("holo", 3, { foil: "cosmos" })],
+      };
+      expect(labels(card)).toEqual([
+        ["Standard Set Foil*", "tcgplayer product:1"],
+        reverse,
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+      ]);
+    });
+
+    it.each([
+      ["a World Championship deck's copy", stamped("normal", 2, ["jason-klaczynski"])],
+      ["an oversized card", stamped("normal", 2, ["snowflake"], { size: "jumbo" })],
+      ["a misprint", version("normal", 2, { subtype: "no-e-reader" })],
+      ["a misprint with a stamp", stamped("normal", 2, ["snowflake"], { subtype: "d-edition-error" })],
+      ["a reverse foil's look", version("reverse", 2, { foil: "league" })],
+    ])("leave out %s", (_, detail) => {
+      const card = { variants: { normal: true, reverse: true }, variants_detailed: [...plain, detail] };
+      expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
+    });
+
+    it("leave out a name that two finishes share", () => {
+      const card = {
+        variants: { normal: true, reverse: true },
+        variants_detailed: [...plain, stamped("normal", 2, ["snowflake"]), stamped("holo", 3, ["snowflake"])],
+      };
+      expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
+    });
+
+    it("are the card itself where it has no ordinary print, in a promo series and in another language", () => {
+      const only = { variants: { holo: true }, variants_detailed: [stamped("holo", 2, ["snowflake"])] };
+      expect(labels(only).map(([label]) => label)).toEqual(["Standard Set Foil*"]);
+      const card = { variants: { normal: true }, variants_detailed: [plain[0], stamped("holo", 2, ["snowflake"])] };
+      expect(labels(card)).toHaveLength(2);
+      for (const [set, language] of [
+        ["svp", "en"],
+        ["pop7", "en"],
+        ["dp5", "de"],
+      ])
+        expect(labels(card, set, language).map(([label]) => label)).toEqual(["Standard Set*"]);
+    });
+
+    it("stay unnamed for a stored profile version without them", () => {
+      const mapping = profile.normalizedObservationMapping;
+      const variantRules = mapping.variantRules.filter((rule) => !rule.variantKey.startsWith("special-"));
+      const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
+      const card = {
+        variants: { normal: true, holo: true },
+        variants_detailed: [plain[0], version("holo", 3, { foil: "cosmos" }), stamped("normal", 2, ["snowflake"])],
+      };
+      const names = tcgdexCardVariants(older, correctTcgdexCard(card, "dp5", "en")).map((of) => of.displayName);
+      expect(names).toEqual(["Standard Set", "Standard Set Foil"]);
+    });
+  });
+
   it("gives the red-cheeked Pikachu its own Item and leaves other special versions out", () => {
     // TCGdex base1-58.
     const redCheeks = { subtype: "shadowless-red-cheek" };
