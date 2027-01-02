@@ -28,8 +28,8 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let more = set.item_count > set.items.len() as u64;
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
     let current = move |edition: Option<&str>| (edition == own).then_some("page");
-    // On an edition's page these links lead to the whole of their set, which is not this page.
-    let here = if own.is_some() { "true" } else { "page" };
+    // On an edition's page these links lead to the whole of a set, so none of them is this page.
+    let here = |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
     let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
@@ -43,11 +43,11 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
             </header>
             if !set.sections.is_empty() {
                 <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_sections()}>
-                    <a href={url::Set { slug: release }} aria-current={(release == set.slug).then_some(here)}>
+                    <a href={url::Set { slug: release }} aria-current={here(release)}>
                         {p.set_whole_set()}
                     </a>
                     for section in &set.sections {
-                        <a href={url::Set { slug: &section.slug }} aria-current={(section.slug == set.slug).then_some(here)}>
+                        <a href={url::Set { slug: &section.slug }} aria-current={here(&section.slug)}>
                             {p.set_edition_count(pilot::SetEditionCount { edition: &section.name, count: section.item_count }).to_string()}
                         </a>
                     }
