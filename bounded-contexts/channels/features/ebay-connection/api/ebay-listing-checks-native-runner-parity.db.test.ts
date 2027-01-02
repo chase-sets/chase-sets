@@ -720,6 +720,11 @@ const nearMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
   { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
 ];
+/** An ungraded card in this condition. */
+const rawIn = (name: "mint" | "pristine") => [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
+  { dimensionId: condition.dimensionId, optionId: condition.optionIds[name] },
+];
 const gemMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
@@ -884,17 +889,21 @@ it.skipIf(!config)(
         /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
         grader?: "rcg" | "ags" | "fcg";
+        /** The condition of one that is not near mint. */
+        raw?: "mint" | "pristine";
+        /** What Catalog calls it. */
+        name?: string;
         /** The categories Catalog files it under. */
         filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader } = given;
+        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader, raw, name = card + " 1/99" } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
-        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : raw ? rawIn(raw) : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         if (of === card) {
           await db.query(
@@ -932,7 +941,7 @@ it.skipIf(!config)(
                   conditionDescriptors: [],
                 })
               : null,
-            card + " 1/99",
+            name,
             ago(200),
           ],
         );
@@ -1999,6 +2008,18 @@ it.skipIf(!config)(
         await pass("f-listed", "f");
         ebay.says({});
         await scans("f-checked", "f");
+        // A card states a condition that eBay has no value for, however long its name is.
+        await selling("f-stated", {
+          mint: { raw: "mint" },
+          pristine: { raw: "pristine" },
+          split: { raw: "mint", name: "A".repeat(64) + "\u{1f409}AAA" },
+          word: { raw: "mint", name: "A".repeat(90) },
+        });
+        await wants("f-stated");
+        ebay.says(publishing("f-stated", ["mint", "pristine", "split", "word"]));
+        await pass("f-stated", "f-stated");
+        ebay.says({});
+        await scans("f-stated-checked", "f-stated");
         // More of them than are sent at once.
         const lots = Array.from({ length: 8 }, (_, n) => "n" + n);
         await selling("f-many", Object.fromEntries(lots.map((card) => [card, {}])));
@@ -2980,6 +3001,8 @@ const RECEIPTS: readonly string[] = [
   "e-tried=ran 1 1 0 | interval completed | processed 1 | failed 0 of ? | incomplete | calls 0 of 0 | check.finished",
   "f-listed=ran 3 3 3 | interval completed | itmffirst offers+store+draft+publish, itmfsecond offers+store+draft+publish, itmfthird offers+store+draft+publish | processed 3 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmffirst sold 0, listing-itmfsecond sold 0, listing-itmfthird sold 0 | managed listing-itmffirst, managed listing-itmfsecond, managed listing-itmfthird, scan of 3 with 3 managed",
   "f-checked=ran 1 1 1 | interval completed | f items+search, itmffirst offers, itmfsecond offers, itmfthird offers | processed 1 | complete 3 of 3 | first 1/99 managed, second 1/99 managed, PSA 10 third 1/99 managed | free | calls 1 of 1 | counts: listing-itmffirst sold 0, listing-itmfsecond sold 0, listing-itmfthird sold 0 | scan of 3 with 3 managed",
+  "f-stated=ran 4 4 4 | interval completed | itmfstatedmint offers+store+draft+publish, itmfstatedpristine offers+store+draft+publish, itmfstatedsplit offers+store+draft+publish, itmfstatedword offers+store+draft+publish | processed 4 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmfstatedmint sold 0, listing-itmfstatedpristine sold 0, listing-itmfstatedsplit sold 0, listing-itmfstatedword sold 0 | managed listing-itmfstatedmint, managed listing-itmfstatedpristine, managed listing-itmfstatedsplit, managed listing-itmfstatedword, scan of 4 with 4 managed",
+  "f-stated-checked=ran 1 1 1 | interval completed | f-stated items+search, itmfstatedmint offers, itmfstatedpristine offers, itmfstatedsplit offers, itmfstatedword offers | processed 1 | complete 4 of 4 | mint 1/99 Mint condition managed, pristine 1/99 Pristine condition managed, AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA Mint condition managed, AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA Mint condition managed | free | calls 1 of 1 | counts: listing-itmfstatedmint sold 0, listing-itmfstatedpristine sold 0, listing-itmfstatedsplit sold 0, listing-itmfstatedword sold 0 | scan of 4 with 4 managed",
   "f-many=ran 8 8 8 | interval completed | itmfmanyn0 offers+store+draft+publish, itmfmanyn1 offers+store+draft+publish, itmfmanyn2 offers+store+draft+publish, itmfmanyn3 offers+store+draft+publish, itmfmanyn4 offers+store+draft+publish, itmfmanyn5 offers+store+draft+publish, itmfmanyn6 offers+store+draft+publish, itmfmanyn7 offers+store+draft+publish | processed 8 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmfmanyn0 sold 0, listing-itmfmanyn1 sold 0, listing-itmfmanyn2 sold 0, listing-itmfmanyn3 sold 0, listing-itmfmanyn4 sold 0, listing-itmfmanyn5 sold 0, listing-itmfmanyn6 sold 0, listing-itmfmanyn7 sold 0 | managed listing-itmfmanyn0, managed listing-itmfmanyn1, managed listing-itmfmanyn2, managed listing-itmfmanyn3, managed listing-itmfmanyn4, managed listing-itmfmanyn5, managed listing-itmfmanyn6, managed listing-itmfmanyn7, scan of 8 with 8 managed",
   "f-refused=ran 4 4 0 | interval completed | itmfrefuseddraft offers+store+draft, itmfrefusedoffers offers, itmfrefusedpublish offers+store+draft+publish, itmfrefusedstore offers+store | processed 4 | complete 0 of 0 | free | calls 1 of 1 | wanted: draft refused (eBay does not like the draft.), offers refused (eBay does not like the offers.), publish refused (eBay does not like the publish.), store refused (eBay does not like the store.)",
   "f-refused-again=ran 4 4 3 | interval completed | itmfrefuseddraft offers+store+draft, itmfrefusedoffers offers+store+draft+publish, itmfrefusedpublish offers+store+revise+publish, itmfrefusedstore offers+store+draft+publish | processed 4 | complete 0 of 0 | free | calls 1 of 1 | wanted: draft refused (eBay does not like the draft.) | counts: listing-itmfrefusedoffers sold 0, listing-itmfrefusedpublish sold 0, listing-itmfrefusedstore sold 0 | managed listing-itmfrefusedoffers, managed listing-itmfrefusedstore, managed listing-itmfrefusedpublish, scan of 3 with 3 managed",
