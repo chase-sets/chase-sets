@@ -83,6 +83,9 @@ function refuseUnlessAssisted(entry) {
       `${entry.name} has rotation external-owner; its owner is issue #${entry.owner}, so credential:rotate refuses it`,
     );
   }
+  if (entry.rotation === "on-demand") {
+    throw new RotationError(`${entry.name} has rotation on-demand; follow the recovery runbook instead`);
+  }
 }
 
 function selectValueGroup(inventory, entry, envs) {

@@ -127,6 +127,8 @@ describeParity(
     "an answer about a listing by every caller": async () => (await channel()).callers,
     "listings that are answered about": async () => (await channel()).answered,
     "what is said of all listings": async () => (await channel()).statements,
+    "questions of form that all listings answer": async () => (await channel()).forms,
+    "listings that are started over": async () => (await channel()).startedOver,
     "answers that wait for each other": async () => (await channel()).heldUp,
     "answers that are cut off": async () => (await channel()).failures,
     "fixes nobody may make": async () => (await rows()).refused,

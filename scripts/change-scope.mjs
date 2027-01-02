@@ -15,6 +15,7 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { dbTestsOfHelper, readTestImporters, unitTestsOfScript } from "./lib/db-test-helper-scope.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
+import { changedFileTexts } from "./lib/native-crate-test-scope.mjs";
 import {
   platformPrChangeDoesNotAffectDb,
   platformPrChangeDoesNotAffectPreview,
@@ -552,6 +553,7 @@ export function classifyChanges({
   workspaces = listWorkspacePackages({ repoRoot: rootDir }),
   baseDir = rootDir,
   unrelatedPlatformPrChange = false,
+  texts,
 }) {
   const normalizedFiles = changedFiles.map(normalizeFilePath).filter(Boolean).sort();
   const directlyRuntimeAffectedWorkspaces = new Set();
@@ -583,7 +585,7 @@ export function classifyChanges({
   const parityFiles = unrelatedPlatformPrChange
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
-  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
+  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles, texts);
   const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
@@ -1069,7 +1071,12 @@ export function resolveChangeScope(base, head, options = {}) {
     };
   }
   const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
-  const input = { changedFiles, workspaces, baseDir };
+  const input = {
+    changedFiles,
+    workspaces,
+    baseDir,
+    texts: changedFileTexts(comparisonBase, { root: options.cwd ?? repoRoot, head }),
+  };
   const scope = classifyChanges(input);
   // A workflow edit outside the preview's own setup leaves the choice of cluster, Compose or neither to the other files.
   let selectSmoke = (selected) => selected;

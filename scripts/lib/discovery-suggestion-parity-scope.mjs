@@ -1,6 +1,7 @@
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { changedFileTexts, sharedCargoFilesReach } from "./native-crate-test-scope.mjs";
 
 const search = "bounded-contexts/discovery/features/search/";
 const patterns = [
@@ -17,6 +18,10 @@ const support =
   /^bounded-contexts\/discovery\/support\/(?:client-support\/contracts|item-support\/route|runtime-support\/services)\.ts$/;
 const cargoConfiguration =
   /^(?:bounded-contexts\/(?:discovery\/(?:features\/(?:search\/(?:read-model\/)?)?)?)?)?(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
+// The root's Cargo files hold the versions of every crate under bounded-contexts/ and infrastructure/. They count only
+// when something moved that these two are built from, which are all this check builds outside the pilot.
+const sharedCargoFiles = new Set(["Cargo.toml", "Cargo.lock"]);
+const parityCrates = ["chase-sets-discovery-suggestions", "chase-sets-managed-postgres"];
 const discoveryTestConfiguration =
   /^bounded-contexts\/discovery\/(?:package\.json|tests\/(?:vitest\.config\.mjs|test-support\/vitest-setup\.ts))$/;
 const cortenServingInputs = [
@@ -49,16 +54,17 @@ export function touchesDiscoverySuggestionImage(files) {
   );
 }
 
-export function touchesDiscoverySuggestionParity(files) {
+export function touchesDiscoverySuggestionParity(files, texts) {
   return (
     touchesDiscoverySuggestionImage(files) ||
+    sharedCargoFilesReach(parityCrates, files, texts) ||
     files.some(
       (file) =>
         file === "infrastructure/bounded-context-runtime/test-support.ts" ||
         file === "vitest.shared.mjs" ||
         file === "pnpm-lock.yaml" ||
         support.test(file) ||
-        cargoConfiguration.test(file) ||
+        (cargoConfiguration.test(file) && !sharedCargoFiles.has(file)) ||
         discoveryTestConfiguration.test(file) ||
         nativeInputs.some((pattern) => pattern.test(file)) ||
         (file.startsWith(search) && patterns.some((pattern) => pattern.test(file.slice(search.length)))),
@@ -82,8 +88,8 @@ function selected(changedFilesJson, matches) {
   );
 }
 
-export function shouldRunDiscoverySuggestionParity(changedFilesJson) {
-  return selected(changedFilesJson, touchesDiscoverySuggestionParity);
+export function shouldRunDiscoverySuggestionParity(changedFilesJson, texts) {
+  return selected(changedFilesJson, (files) => touchesDiscoverySuggestionParity(files, texts));
 }
 
 export function shouldRunDiscoverySuggestionImage(changedFilesJson) {
@@ -96,5 +102,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     throw new Error("Expected no arguments or --image.");
   }
   const select = args.length === 1 ? shouldRunDiscoverySuggestionImage : shouldRunDiscoverySuggestionParity;
-  console.log(select(process.env.CHANGED_FILES_JSON));
+  console.log(select(process.env.CHANGED_FILES_JSON, changedFileTexts(process.env.CHANGED_FILES_BASE)));
 }

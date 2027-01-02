@@ -63,7 +63,10 @@ describe("credential inventory check (AC1)", () => {
   it("passes on the repository inventory, workflows and actions", () => {
     expect(checkCredentialInventory(resolve("."))).toEqual([]);
     const { inventory } = validateCredentialInventory(repositoryInventory);
-    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(15);
+    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(30);
+    expect(
+      inventory.entries.filter(({ name, optional }) => optional && /^DIGITALOCEAN_OAUTH_.+_BUNDLE$/.test(name)),
+    ).toHaveLength(12);
     for (const secret of ["STRIPE_WEBHOOK_SECRET_PREVIOUS", "STRIPE_WEBHOOK_DELIVERY_CAPTURE"]) {
       expect(inventory.entries.find(({ name }) => name === secret)).toMatchObject({
         scope: ["production"],
@@ -74,6 +77,25 @@ describe("credential inventory check (AC1)", () => {
       });
       expect(inventory.agentTier.keys.map(({ name }) => name)).not.toContain(secret);
     }
+  });
+
+  it("has no standing GitHub personal access token for the board or Stripe recovery", () => {
+    const { inventory } = validateCredentialInventory(repositoryInventory);
+    expect(inventory.byName.has("PROJECTS_TOKEN")).toBe(false);
+    expect(inventory.byName.get("ENVIRONMENT_SECRETS_TOKEN")).toMatchObject({
+      scope: ["production"],
+      rotation: "on-demand",
+      providerExpiryDays: 1,
+      maxAgeDays: null,
+      liveness: null,
+      proofWorkflows: [],
+      optional: true,
+    });
+  });
+
+  it("does not inventory the retired release qualification bucket credentials", () => {
+    expect(repositoryInventory.secrets.map(({ name }) => name)).not.toContain("RELEASE_EVIDENCE_SPACES_ACCESS_ID");
+    expect(repositoryInventory.secrets.map(({ name }) => name)).not.toContain("RELEASE_EVIDENCE_SPACES_SECRET_KEY");
   });
 
   it("names a referenced secret that has no entry", () => {
@@ -138,7 +160,7 @@ describe("credential inventory check (AC1)", () => {
     [
       "an unknown rotation",
       { rotation: "manual" },
-      "ALPHA_TOKEN: rotation must be automatic, assisted or external-owner",
+      "ALPHA_TOKEN: rotation must be one of: automatic, assisted, external-owner, on-demand",
     ],
     [
       "external-owner without an owner",
@@ -342,13 +364,14 @@ describe("agent tier in the credential inventory (AC1)", () => {
     );
 
     secret.scope = [];
-    access.liveness.bucket = candidate.secrets.find(
-      ({ name }) => name === "RELEASE_EVIDENCE_SPACES_ACCESS_ID",
-    ).liveness.bucket;
+    const productionPair = tierSecrets.filter(({ name }) => name.startsWith("PRODUCTION_SPACES_"));
+    candidate.secrets.push(...productionPair);
+    candidate.secrets.sort(byName);
+    access.liveness.bucket = productionPair[0].liveness.bucket;
     expect(validateCredentialInventory(candidate).errors).toEqual(
       [access, secret].map(
         ({ name }) =>
-          `agentTier ${name}: bucket ${access.liveness.bucket} is also used by production-scoped RELEASE_EVIDENCE_SPACES_ACCESS_ID`,
+          `agentTier ${name}: bucket ${access.liveness.bucket} is also used by production-scoped PRODUCTION_SPACES_ACCESS_ID`,
       ),
     );
   });

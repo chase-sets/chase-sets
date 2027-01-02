@@ -542,6 +542,45 @@ groups:
         labels:
           severity: warning
           runbook: projection-operations
+      - uid: worker-job-late
+        title: A timed job of the worker does not begin its next run
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              expr: min by (environment) (chase_sets_worker_job_late_seconds{environment=~"production|staging"})
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [600]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: A timed job of the worker in {{ $labels.environment }} is more than ten minutes late
+          description: A job that is due every minute or less often should have begun its next run more than ten minutes ago, or no worker could read when its jobs are due. The worker's log names the jobs (platform-worker.jobs.late). See Projection Operations, Late Job Alert.
+        labels:
+          severity: warning
+          runbook: projection-operations
       - uid: projection-freshness-pending-error
         title: Projection freshness pending rows with projection errors
         condition: C

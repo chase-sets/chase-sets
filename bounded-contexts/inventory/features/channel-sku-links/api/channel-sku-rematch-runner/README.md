@@ -15,6 +15,16 @@ This crate selects nothing. The worker's native host runs the job when
 answer with, so there is one copy of the rules and of the statements. `postgres/record.rs` is how the same API keeps
 what a seller's extension read of a SKU: the job does not use it, and works with what it stored.
 
+## What the seller answered before
+
+A SKU that is matched again keeps what its seller answered about it, where its link still holds that, and
+the link is written with the answers the SKU was resolved with. A printing they confirmed is checked like
+one that only the card settles: where the card holds another printing of theirs by now, the SKU is asked
+about its printing again and that one answer is dropped.
+
+A SKU may be a slab when the seller marked it as one, or when they have a graded copy of its card in
+stock. A statement that all their listings are raw outweighs the graded copy, but not the mark.
+
 ## Cards printed in one edition
 
 A Yu-Gi-Oh! card whose whole printed number is on the list of single editions settles its own
@@ -35,13 +45,13 @@ them.
 ## Differences from the incumbent
 
 - A pass holds the seller's form statement, then the card's printing where the list may
-  settle it, and then the Catalog Item, before it reads the stock and works out the
+  settle it or the seller confirmed it, and then the Catalog Item, before it reads the stock and works out the
   Product. A seller who changes that statement waits until the SKU is written, which
   takes several statements of 5 seconds each at most. The incumbent reads first, and
   works it out again, up to three times, when it finds under the same locks that
   something changed. Both write only what follows from the values they hold.
 - Whether the list may settle a SKU is known from the number on its listing and its printing, so
-  only such a SKU takes the lock of the card's printing, and its item is not read before that. The
+  only such a SKU, or one whose printing was confirmed, takes the lock of the card's printing, and its item is not read before that. The
   incumbent reads the item first. It takes no lock for a card that turns out to be another game's or
   in another language.
 - A pass takes one batch of 50, as the incumbent does, and starts no SKU after 10
