@@ -796,7 +796,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0x21c5_aabc_7aa3_4bda,
+            0x3bcc_7df6_ecc9_c61e,
         ),
         (
             BLUEPRINT_ROUTES,
@@ -857,7 +857,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x93a6_3319_b792_7a87,
+            0x5d54_97a9_5f6b_05e0,
         ),
         (
             ITEM_ROUTES,
@@ -875,19 +875,19 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x016f_76bd_0ab4_9963,
+            0x38f4_815f_b2b0_d36b,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0x4941_ff99_6db8_53f2,
+            0x256b_315a_08a3_009e,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkEditItemIds(",
             "",
-            0x1045_8911_8226_a229,
+            0xeb8d_5013_103b_44b7,
         ),
         (
             ITEM_QUERIES,
@@ -2833,7 +2833,7 @@ fn the_typescript_is_the_one_this_follows() {
             MEASURE_QUERIES,
             "export const optionApplicabilitySql = ",
             "\nexport async function listResolved",
-            0xb289_e5ec_5b21_7986,
+            0x813a_8c74_3a84_be7d,
         ),
         (
             MEASURE_QUERIES,
