@@ -1117,7 +1117,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x36cf_a5e9_f87f_d4a4,
         ),
-        (COMPOSE, "function attributable(", "", 0xac1d_920d_23d1_377d),
+        (COMPOSE, "function attributable(", "", 0x68ca_968d_f829_7a48),
         (PUBLICATION, "function before(", "", 0xe025_e6a8_229e_8431),
         (ATTRIBUTION, "const DAY_MS", "", 0xe557_d1e2_09f1_218c),
         (BOUNDARY, "  location: [", "\n", 0x19e1_c19c_5161_3f5c),

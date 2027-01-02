@@ -142,7 +142,7 @@ fn the_rules_are_the_incumbent_text() {
         facts,
         "export function turnaroundItemFact(",
         "export function turnaroundListingFact(",
-        0x490d_e754_a99e_e3ce,
+        0xed6a_baf0_28b7_3023,
     );
     let rules = &source[source.find(from).unwrap()..source.find(to).unwrap()];
     let found = rules.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -451,6 +451,71 @@ fn a_corrected_card_keeps_the_receipt_of_the_item_it_was_before() {
             assert_eq!(plan(ITEM_ADJUSTED, data).unwrap(), vec![]);
         }
     }
+}
+
+#[test]
+fn a_corrected_card_goes_on_from_the_entry_its_receipt_names() {
+    let data = |from: Value, receipt: Value| {
+        json!({
+            "itemId": "itm_1",
+            "accountId": "acc_1",
+            "correctedFromItemId": "itm_0",
+            "correctedFromReceipt": from,
+            "receipt": receipt,
+            "acquisitionOccurrence": {
+                "kind": "occurred",
+                "occurredAt": "2026-11-01T00:00:00.000Z",
+                "source": "seller-supplied",
+            },
+        })
+    };
+    let entry = |receipt: Option<&str>, corrects: Option<&str>| Statement {
+        sql: RECEIPT_ENTRY,
+        values: some(&[
+            Some("evt_1"),
+            receipt,
+            corrects,
+            Some("itm_1"),
+            Some("2"),
+            Some("actual"),
+            Some("USD"),
+            Some("500"),
+            None,
+            None,
+            Some(AT),
+        ]),
+    };
+    let from = json!({"receiptId": "evt_0", "entryId": "evt_00"});
+    let planned = plan(ITEM_CREATED, data(from.clone(), receipt())).unwrap();
+    assert_eq!(planned.len(), 2);
+    assert_eq!(planned[1], entry(Some("evt_0"), Some("evt_00")));
+    for loose in [json!("evt_0"), json!({})] {
+        let planned = plan(ITEM_CREATED, data(loose, receipt())).unwrap();
+        assert_eq!(planned[1], entry(None, None));
+    }
+    let nothing = json!({"quantity": 0});
+    for from in [from.clone(), json!(null)] {
+        let planned = plan(ITEM_CREATED, data(from, nothing.clone())).unwrap();
+        assert_eq!(planned.len(), 1);
+    }
+    for (from, receipt, thrown) in [
+        (from, json!(null), "receipt"),
+        (json!(null), receipt(), "correctedFromReceipt"),
+    ] {
+        assert_eq!(
+            plan(ITEM_CREATED, data(from, receipt)),
+            Err(Refusal::Throws(thrown))
+        );
+    }
+    // Without the item it was before, it is a purchase of its own.
+    let mut bought = data(json!(null), receipt());
+    bought
+        .as_object_mut()
+        .unwrap()
+        .remove("correctedFromItemId");
+    let values = &plan(ITEM_CREATED, bought).unwrap()[1].values;
+    assert_eq!(values[1..3], some(&[Some("evt_1"), None]));
+    assert_eq!(values[9].as_deref(), Some("seller-supplied"));
 }
 
 #[test]

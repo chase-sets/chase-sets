@@ -3,7 +3,16 @@ import { accounts, id, type CallerName } from "./callers";
 import type { Answer } from "./compare";
 import { sides } from "./databases";
 import { batches, batchId, jobId, jobs, runId, runs } from "./inventory-files";
-import { attemptId, attempts, derivedId, entries, items, linked, recovered } from "./inventory-fixtures";
+import {
+  attemptId,
+  attempts,
+  correctedCards,
+  derivedId,
+  entries,
+  items,
+  linked,
+  recovered,
+} from "./inventory-fixtures";
 import { receiptsTold } from "./inventory-receipts";
 import { card, cards, item, words } from "./inventory-words";
 import { expected } from "./payments-reads";
@@ -372,7 +381,11 @@ export async function links(bench: Bench) {
 export async function money(bench: Bench) {
   const { compare, at } = bench;
   type Report = Readonly<{
-    currencies: readonly Readonly<{ currencyCode: string; waitingCents: string; publishedCents: string }>[];
+    currencies: readonly Readonly<{
+      currencyCode: string;
+      inLotsUnpublishedCents: string;
+      publishedCents: string;
+    }>[];
     salesWithoutPrice: number;
     lotsNotAttributable: number;
   }>;
@@ -382,8 +395,19 @@ export async function money(bench: Bench) {
     return [report.currencies.map((one) => one.currencyCode), report.salesWithoutPrice, report.lotsNotAttributable];
   };
   expected(bench, "how long money is away", native, told, [["EUR", "JPY", "USD"], 1, 3]);
-  for (const caller of ["stranger", "recovery"] as const)
-    await compare.same(`the money of ${caller}`, 200, at(turnaround, caller));
+  await compare.same("the money of a stranger", 200, at(turnaround, "stranger"));
+  const corrected = await compare.same("the money of corrected cards", 200, at(turnaround, "recovery"));
+  // What the sale paid of it, on sale or not.
+  const paid = () =>
+    corrected.native
+      .json<Report>()
+      .currencies.map((one) => [one.currencyCode, one.inLotsUnpublishedCents, one.publishedCents]);
+  const cards = Object.entries(correctedCards).map(([currency, { cost, isListed }]) => {
+    const cents = String(cost ?? 0);
+    return isListed ? [currency, "0", cents] : [currency, cents, "0"];
+  });
+  // The one whose last cost is in another currency is told there, without a sale.
+  expected(bench, "the money of corrected cards", corrected.native, paid, [...cards, ["XTS", "0", "0"]]);
 }
 
 export async function callers(bench: Bench) {
