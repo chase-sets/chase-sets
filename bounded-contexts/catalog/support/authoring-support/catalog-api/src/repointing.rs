@@ -423,8 +423,8 @@ pub async fn settle(
         let (provider, name) = named(&unit)?;
         let at = (provider.as_str(), name.as_str());
         let old = Mapping::on(commands, was, at).await?;
-        let own = own(&old.proposed, proposal.text("name"));
-        for name in others(&old.proposed, own, proposal.text("name")) {
+        let selected = for_creation(&old.proposed, proposal);
+        for name in others(&old.proposed, selected.as_ref(), proposal.text("name")) {
             if !mapped.other_names.iter().any(|known| known == name) {
                 mapped.other_names.push(name.into());
             }
@@ -439,7 +439,6 @@ pub async fn settle(
             continue;
         }
         let sharing = sharing(commands, &unit, &now.proposal, [scope, was]).await?;
-        let selected = for_creation(&old.proposed, proposal);
         if let Some(why) = undecided(&now.proposal, proposal, selected.as_ref(), &sharing) {
             mapped.undecided.push(json!({
                 "mappingId": new.id,
@@ -474,7 +473,7 @@ fn carried_units(carried: &Value) -> Vec<Unit> {
 /// What the sets are called that are not the proposal's own.
 fn others<'a>(proposed: &'a [Value], own: Option<&Value>, name: &str) -> Vec<&'a str> {
     let others = sets(proposed).into_iter();
-    let others = others.filter(|one| own.is_none_or(|own| !std::ptr::eq(*one, own)));
+    let others = others.filter(|one| own.is_none_or(|own| coordinate(one) != coordinate(own)));
     let names = others.filter_map(observed);
     names.filter(|other| *other != name).collect()
 }
@@ -563,6 +562,14 @@ mod tests {
         assert_eq!(corrected["provenance"]["sourceId"], "current");
         let manual = a_proposal(json!({"evidence":{"tcgdexCreation":{"missing":true}}}));
         assert!(for_creation(&both[..1], &manual).is_none());
+        let mut different = event("old");
+        different["evidence"]["label"] = json!("Other name");
+        let events = [different];
+        let choice = for_creation(&events, &manual);
+        assert_eq!(
+            others(&events, choice.as_ref(), manual.text("name")),
+            ["Other name"]
+        );
     }
 
     #[test]

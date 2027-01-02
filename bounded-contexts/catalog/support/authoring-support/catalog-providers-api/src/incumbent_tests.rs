@@ -795,7 +795,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_FACTS,
             "export type ProposalSetFacts =",
             "",
-            0xb78a_e52c_b365_5247,
+            0xb548_11e6_820c_2efb,
         ),
         (
             TCGDEX_CLIENT,

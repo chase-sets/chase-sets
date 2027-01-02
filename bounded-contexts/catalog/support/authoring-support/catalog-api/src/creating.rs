@@ -57,10 +57,11 @@ pub struct Item {
 }
 
 impl Item {
-    fn can_fill(&self, why: Unsaid) -> bool {
+    fn can_fill(&self, why: Unsaid, proposal: Option<&Proposal>) -> bool {
+        let known = |name: &str| proposal.is_some_and(|one| !one.text(name).is_empty());
         matches!(why, Unsaid::NotListed)
-            && self.given.code.is_some()
-            && self.given.released.is_some()
+            && (self.given.code.is_some() || known("officialSetCode"))
+            && (self.given.released.is_some() || known("releaseDate"))
     }
 
     /// What the body of a request asks for. None for one that says anything else.
@@ -134,7 +135,8 @@ pub enum Unsaid {
 /// What came of asking a provider about a proposal. One that nobody had to ask about has none.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    Facts(Facts),
+    /// The facts, with the chosen observation when two English ids shared a name.
+    Facts(Facts, Option<Value>),
     /// The reason, and what was asked about.
     Nothing(Unsaid, Value),
     /// There was no time left to ask.
@@ -185,7 +187,7 @@ impl Creating<'_> {
             let (name, more) = match said.get(&item.id) {
                 _ if is_over => outcome("not-started", Value::Null),
                 Some(Said::Late) => outcome("not-started", Value::Null),
-                Some(Said::Nothing(why, details)) if !item.can_fill(*why) => {
+                Some(Said::Nothing(why, details)) if !item.can_fill(*why, proposal) => {
                     let why = match why {
                         Unsaid::NeverPrinted => &NEVER_PRINTED,
                         Unsaid::NotListed => &NOT_LISTED,
@@ -195,20 +197,14 @@ impl Creating<'_> {
                     outcome("refused", json!({ "error": why.told(details) }))
                 }
                 said => {
-                    let facts = match said {
-                        Some(Said::Facts(facts)) => Some(facts),
-                        _ => None,
-                    };
-                    let asked = Asked::Create(item.filled(proposal, facts));
                     // A retry must finish the same mapping even though it no longer asks TCGdex.
                     let missing = json!({ "missing": true });
-                    let tcgdex_creation = match said {
-                        Some(Said::Nothing(Unsaid::NotListed, _)) => Some(&missing),
-                        Some(Said::Facts(_)) => proposal
-                            .map(|one| &one.told["renamedSet"])
-                            .filter(|set| set.is_object()),
-                        _ => None,
+                    let (facts, tcgdex_creation) = match said {
+                        Some(Said::Nothing(Unsaid::NotListed, _)) => (None, Some(&missing)),
+                        Some(Said::Facts(facts, choice)) => (Some(facts), choice.as_ref()),
+                        _ => (None, None),
                     };
+                    let asked = Asked::Create(item.filled(proposal, facts));
                     let accept = Accept {
                         commands: &commands,
                         id: &item.id,
@@ -319,15 +315,20 @@ pub mod tests {
         )
         .unwrap()
         .remove(0);
-        assert!(item.can_fill(Unsaid::NotListed));
+        let known = a_proposal(json!({}));
+        assert!(item.can_fill(Unsaid::NotListed, None));
         for why in [Unsaid::Unavailable, Unsaid::NeverPrinted, Unsaid::Stopped] {
-            assert!(!item.can_fill(why));
+            assert!(!item.can_fill(why, Some(&known)));
         }
         let day = item.given.released.take();
-        assert!(!item.can_fill(Unsaid::NotListed));
+        assert!(!item.can_fill(Unsaid::NotListed, None));
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
         item.given.released = day;
         item.given.code = None;
-        assert!(!item.can_fill(Unsaid::NotListed));
+        assert!(!item.can_fill(Unsaid::NotListed, None));
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
+        item.given.released = None;
+        assert!(item.can_fill(Unsaid::NotListed, Some(&known)));
     }
 
     #[test]

@@ -1481,7 +1481,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROPOSAL_QUERIES,
             "const proposalColumns =",
             "\nexport async function listScopeRecordProposalsById(",
-            0xd9a1_d8a0_bd03_1475,
+            0xb441_46e9_83a8_ba01,
         ),
         (
             PROPOSAL_QUERIES,
@@ -1559,7 +1559,7 @@ fn the_typescript_is_the_one_this_follows() {
             CREATIONS,
             "export async function createScopesFromProposals(",
             "",
-            0x3670_1f77_7cc7_0783,
+            0x3220_c24a_4892_3eab,
         ),
         (
             DISCOVERY_ROUTES,
@@ -1583,7 +1583,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROPOSAL_QUERIES,
             "export async function listScopeRecordProposalsById(",
             "\nexport type ScopeRecordProposalPageInput =",
-            0x1ef5_ca6c_6db4_2b55,
+            0x14bf_d709_2b15_6a3b,
         ),
         (
             MAPPING_ROWS,
