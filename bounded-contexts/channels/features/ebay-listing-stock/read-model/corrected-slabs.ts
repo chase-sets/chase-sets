@@ -1,12 +1,18 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { managedSql } from "../../ebay-card-origins/read-model/schema";
 import { rememberAddedCards } from "../../ebay-card-origins/read-model/store";
+import { ebayCertificate, identifyingCertificate } from "../../ebay-connection/domain/condition";
 import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
 import { stockListSeconds } from "../domain/listing-stock";
 
 type Past = Readonly<{ accountId: string; earlierItemIds: readonly string[] }>;
-type Card = Readonly<{ accountId: string; itemId: string }>;
+type Card = Readonly<{
+  accountId: string;
+  itemId: string;
+  /** The number it has now and the one it is about to get: either can be on an eBay listing of it. */
+  certificationNumbers: readonly (string | null)[];
+}>;
 
 /** Listings these items were added from. A listing that came to be managed stays with its item. */
 const addedFromSql = `origin.account_id=$1 AND origin.item_id=ANY($2::text[]) AND origin.status='added' AND NOT ${managedSql}`;
@@ -44,11 +50,19 @@ type ChannelRefusal = (typeof refusals)[number];
  * Why a card can't become another inventory item now: it is for sale on a channel, or that is not known. The one listing
  * that may stay is the seller's own eBay listing it was added from, while the last reading shows it for sale.
  *
- * Any other eBay listing it had counts as live until a whole reading since then no longer finds the card there. That also
- * covers one that is up again under another number.
+ * Any other eBay listing it had counts as live until a whole reading since then rules the card out. It can be up again
+ * under another number, and a check matches no card that isn't for sale here. So the listings themselves are asked: none
+ * has its certification number, and each without a readable one is known to be something else.
  */
-async function readCard(db: PgQueryable, { accountId, itemId }: Card, withdrawnListingIds: readonly string[] = []) {
-  const { rows } = await db.query<Record<ChannelRefusal | "ownListing" | "knowsWithdrawn", boolean>>(
+async function readCard(
+  db: PgQueryable,
+  { accountId, itemId, certificationNumbers }: Card,
+  withdrawnListingIds: readonly string[] = [],
+) {
+  const certificates = certificationNumbers.flatMap((number) => identifyingCertificate(ebayCertificate(number)) ?? []);
+  const { rows } = await db.query<
+    Record<ChannelRefusal | "ownListing" | "knowsWithdrawn", boolean> & { ebayConnectionId: string | null }
+  >(
     `WITH listing AS (
        SELECT listing_id FROM channels_listing_publication_facts WHERE account_id=$1 AND inventory_item_id=$2
        UNION SELECT unnest($3::text[])),
@@ -81,14 +95,37 @@ async function readCard(db: PgQueryable, { accountId, itemId }: Card, withdrawnL
          LEFT JOIN channels_ebay_disconnect_records record ON record.connection_id=link.connection_id
          WHERE link.ebay AND link.over AND link.up
        UNION ALL SELECT origin.binding_id,origin.missing_at FROM origin WHERE NOT origin.own),
+     needed AS (
+       SELECT binding_id,since,false AS own,NULL::timestamptz AS seen_at FROM past
+       UNION ALL SELECT binding_id,NULL,true,seen_at FROM origin WHERE own),
      reading AS (
-       SELECT past.since,binding.current_connection_id,listing_check.state,listing_check.state='complete'
-           AND listing_check.deadline_at-interval '15 minutes'>coalesce(past.since,'-infinity')
-           AND listing_check.deadline_at-interval '15 minutes'>now()-make_interval(secs => $4)
-           AND scan.payload->>'legacy'='complete' AS read,coalesce(scan.payload->'heldItems' ? $2,false) AS held
-       FROM past LEFT JOIN channels_ebay_seller_bindings binding ON binding.binding_id=past.binding_id
+       SELECT needed.own,binding.current_connection_id,listing_check.state,
+         listing_check.state='complete' AND listing_check.result ? 'rows' AND NOT listing_check.result ? 'state'
+           AND listing_check.result#>>'{legacy,census}'='complete'
+           AND begun.at>coalesce(needed.since,'-infinity') AND begun.at>now()-make_interval(secs => $4)
+           /* A reading that was not clear about the seller's own listing leaves it as it was seen before. */
+           AND (NOT needed.own OR needed.seen_at>=date_trunc('milliseconds',begun.at)) AS read,
+         CASE WHEN needed.own THEN found.same>1 ELSE found.same>0 OR found.unclear>0
+           OR coalesce(scan.payload->'heldItems' ? $2,false)
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements(scan.payload->'assigned') link
+             WHERE link->>'inventoryItemId'=$2 AND NOT EXISTS (SELECT 1 FROM sale
+               WHERE sale.external_listing_id=link->>'externalListingId'
+                 AND (sale.ended_at IS NOT NULL OR sale.delisted_at IS NOT NULL))) END AS live
+       FROM needed LEFT JOIN channels_ebay_seller_bindings binding ON binding.binding_id=needed.binding_id
        LEFT JOIN channels_ebay_listing_checks listing_check ON listing_check.binding_id=binding.binding_id
          AND listing_check.connection_id=binding.current_connection_id
+       CROSS JOIN LATERAL (SELECT listing_check.deadline_at-interval '15 minutes' AS at) begun
+       CROSS JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE seen->>'certificate'=ANY($5::text[])) AS same,
+           count(*) FILTER (WHERE NOT (
+             (cardinality($5::text[])>0 AND coalesce(seen->>'certificate','') ~ '[1-9]')
+             OR coalesce(seen->>'status','') IN ('managed','linked')
+             OR (seen->>'match'='matched' AND seen->>'blocker' IS NULL) IS TRUE
+             /* The seller said that it is none of their stock here. */
+             OR (coalesce(seen->>'status',seen->>'match','')='unmatched' AND seen->>'leaveKey' IS NULL))) AS unclear
+         FROM jsonb_array_elements(CASE WHEN listing_check.result ? 'rows'
+           THEN (listing_check.result->'rows')||coalesce(listing_check.result#>'{legacy,rows}','[]') ELSE '[]' END) seen
+         WHERE NOT seen ? 'ended') found
        LEFT JOIN LATERAL (SELECT event.payload FROM event_store_events event
          WHERE event.stream_id='channels.ebay-listing-scan-' || binding.binding_id AND event.for_account_id=$1
            AND event.event_type='channels.ebay-listing-scan.completed'
@@ -116,18 +153,28 @@ async function readCard(db: PgQueryable, { accountId, itemId }: Card, withdrawnL
          OR EXISTS (SELECT 1 FROM reading WHERE reading.current_connection_id IS NULL) AS "ebay-disconnected",
        EXISTS (SELECT 1 FROM origin WHERE origin.missing_at IS NOT NULL AND origin.confirmed_at IS NULL AND NOT ${managedSql}) AS "ebay-ended",
        EXISTS (SELECT 1 FROM reading WHERE reading.read IS NOT TRUE)
-         OR EXISTS (SELECT 1 FROM origin WHERE origin.own AND (origin.seen_at IS NULL OR origin.seen_at<=now()-make_interval(secs => $4)))
          OR EXISTS (SELECT 1 FROM stock WHERE NOT EXISTS (SELECT 1 FROM origin)) AS "ebay-unread",
-       EXISTS (SELECT 1 FROM reading WHERE reading.held) AS "ebay-live",
+       EXISTS (SELECT 1 FROM reading WHERE reading.live) AS "ebay-live",
        EXISTS (SELECT 1 FROM stock) AS "ownListing",
+       /* Where the seller checks their eBay listings: the account that was not read well enough comes first. */
+       coalesce(
+         (SELECT current_connection_id FROM reading WHERE current_connection_id IS NOT NULL
+           ORDER BY (read AND NOT live) IS TRUE LIMIT 1),
+         (SELECT current_connection_id FROM origin WHERE current_connection_id IS NOT NULL LIMIT 1),
+         (SELECT connection_id FROM stock LIMIT 1),
+         (SELECT connection_id FROM link WHERE ebay AND up AND NOT over LIMIT 1)) AS "ebayConnectionId",
        NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS given(listing_id) WHERE NOT EXISTS (
          SELECT 1 FROM channels_listing_publication_facts fact
          WHERE fact.listing_id=given.listing_id AND fact.listing_status='withdrawn')) AS "knowsWithdrawn"`,
-    [accountId, itemId, withdrawnListingIds, stockListSeconds],
+    [accountId, itemId, withdrawnListingIds, stockListSeconds, certificates],
   );
-  const { ownListing, knowsWithdrawn, ...found } = rows[0]!;
+  const { ownListing, ebayConnectionId, knowsWithdrawn, ...found } = rows[0]!;
   // A publication that starts from older facts could still put the card up, so the withdrawal has to have arrived.
-  return { refusal: refusals.find((refusal) => found[refusal]) ?? (knowsWithdrawn ? null : "unconfirmed"), ownListing };
+  return {
+    refusal: refusals.find((refusal) => found[refusal]) ?? (knowsWithdrawn ? null : "unconfirmed"),
+    ownListing,
+    ebayConnectionId,
+  };
 }
 
 /**
@@ -147,11 +194,13 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
       accountId,
       fromItemId,
       toItemId,
+      certificationNumbers,
       withdrawnListingIds,
     }: Readonly<{
       accountId: string;
       fromItemId: string;
       toItemId: string;
+      certificationNumbers: Card["certificationNumbers"];
       withdrawnListingIds: readonly string[];
     }>) =>
       withPgTransaction(pool, async (db) => {
@@ -169,13 +218,20 @@ export function createSlabCorrectionChannelPort(pool: PgTransactionalPool) {
            ORDER BY connection_id,external_listing_id,variation FOR UPDATE`,
           [accountId, fromItemId],
         );
-        const { refusal } = await readCard(db, { accountId, itemId: fromItemId }, withdrawnListingIds);
+        const { refusal } = await readCard(
+          db,
+          { accountId, itemId: fromItemId, certificationNumbers },
+          withdrawnListingIds,
+        );
         if (refusal) return refusal;
+        // Only the old item is known as managed. Its listing is over by now, so the new item starts as a card that the
+        // seller says is here. A reading that finds the listing up again undoes that.
         await db.query(
           `INSERT INTO channels_ebay_card_origins (account_id,item_id,binding_id,external_listing_id,added_at,seen_at,
              missing_at,managed_at,sold_at,confirmed_at)
-           SELECT account_id,$3,binding_id,external_listing_id,added_at,seen_at,missing_at,managed_at,sold_at,confirmed_at
-           FROM channels_ebay_card_origins WHERE account_id=$1 AND item_id=$2
+           SELECT account_id,$3,binding_id,external_listing_id,added_at,seen_at,missing_at,managed_at,sold_at,
+             CASE WHEN ${managedSql} THEN coalesce(confirmed_at,greatest(now(),missing_at)) ELSE confirmed_at END
+           FROM channels_ebay_card_origins origin WHERE account_id=$1 AND item_id=$2
            ON CONFLICT DO NOTHING`,
           [accountId, fromItemId, toItemId],
         );

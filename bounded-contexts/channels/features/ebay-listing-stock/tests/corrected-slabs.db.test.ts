@@ -7,15 +7,21 @@ import { createSlabCorrectionChannelPort } from "../read-model/corrected-slabs";
 const f = fixture("corrected_slabs");
 const connectionId = "chn_shop";
 const ebayListing = "110000000001";
-const card = { accountId: owner, itemId: "inv_old" };
+const card = { accountId: owner, itemId: "inv_old", certificationNumbers: ["12345678"] };
 
 describe("where else a graded card is for sale", () => {
   const port = () => createSlabCorrectionChannelPort(f.db());
   const query = (sql: string, values: readonly unknown[] = []) => f.db().query(sql, [...values]);
   const rows = async (sql: string) => (await query(sql)).rows.map((row) => Object.values(row));
   const refusal = async () => (await port().readChannels(card)).refusal;
-  const prepare = (withdrawnListingIds = ["lst_old"]) =>
-    port().prepareItem({ accountId: owner, fromItemId: "inv_old", toItemId: "inv_new", withdrawnListingIds });
+  const prepare = (withdrawnListingIds = ["lst_old"], certificationNumbers = card.certificationNumbers) =>
+    port().prepareItem({
+      accountId: owner,
+      fromItemId: "inv_old",
+      toItemId: "inv_new",
+      certificationNumbers,
+      withdrawnListingIds,
+    });
   const move = (...earlierItemIds: string[]) =>
     port().moveAddedListing({ accountId: owner, itemId: "inv_new", earlierItemIds });
   const mayGoOnSale = (inventoryItemId: string) =>
@@ -74,17 +80,34 @@ describe("where else a graded card is for sale", () => {
        ON CONFLICT (connection_id,order_id,line_item_id) DO UPDATE SET state=$3`,
       [connectionId, ebayListing, state, owner],
     );
-  /** A listing check that began this many minutes ago, and the items it held for listings they can be. */
+  /** A listing check that began this many minutes ago, the items it held, and the listings it showed. */
   const check = async (
     minutes: number,
     held: readonly string[] = [],
-    change: { state?: string; legacy?: string } = {},
+    change: {
+      state?: string;
+      legacy?: string;
+      failed?: true;
+      rows?: object[];
+      outside?: object[];
+      assigned?: Record<string, string>[];
+    } = {},
   ) => {
     await query(
-      `INSERT INTO channels_ebay_listing_checks (binding_id,account_id,connection_id,fence,state,deadline_at)
-       VALUES ('ebs_shop',$1,$2,'fence',$3,now()-make_interval(mins => $4)+interval '15 minutes')
-       ON CONFLICT (binding_id) DO UPDATE SET state=EXCLUDED.state,deadline_at=EXCLUDED.deadline_at`,
-      [owner, connectionId, change.state ?? "complete", minutes],
+      `INSERT INTO channels_ebay_listing_checks (binding_id,account_id,connection_id,fence,state,deadline_at,result)
+       VALUES ('ebs_shop',$1,$2,'fence',$3,now()-make_interval(mins => $4)+interval '15 minutes',$5)
+       ON CONFLICT (binding_id) DO UPDATE SET state=EXCLUDED.state,deadline_at=EXCLUDED.deadline_at,result=EXCLUDED.result`,
+      [
+        owner,
+        connectionId,
+        change.state ?? "complete",
+        minutes,
+        JSON.stringify({
+          rows: change.rows ?? [],
+          legacy: { census: change.legacy ?? "complete", rows: change.outside ?? [] },
+          ...(change.failed ? { state: "failed", reason: "incomplete" } : {}),
+        }),
+      ],
     );
     const streamId = "channels.ebay-listing-scan-ebs_shop";
     const store = createPostgresEventStore({ pool: f.db() });
@@ -98,7 +121,12 @@ describe("where else a graded card is for sale", () => {
       events: [
         {
           eventType: "channels.ebay-listing-scan.completed",
-          payload: { connectionId, legacy: change.legacy ?? "complete", heldItems: [...held] },
+          payload: {
+            connectionId,
+            legacy: change.legacy ?? "complete",
+            heldItems: [...held],
+            assigned: change.assigned ?? [],
+          },
         },
       ],
     });
@@ -120,10 +148,10 @@ describe("where else a graded card is for sale", () => {
   });
 
   it("lets a card go that no channel has, also another seller's listing of it or an unfinished link aside", async () => {
-    expect(await port().readChannels(card)).toEqual({ refusal: null, ownListing: false });
+    expect(await port().readChannels(card)).toEqual({ refusal: null, ownListing: false, ebayConnectionId: null });
     await added(ebayListing, "acc_other", "inv_old");
     await link("pending", null);
-    expect(await port().readChannels(card)).toEqual({ refusal: null, ownListing: false });
+    expect(await port().readChannels(card)).toEqual({ refusal: null, ownListing: false, ebayConnectionId: null });
     expect(await prepare()).toBeNull();
     expect(await mayGoOnSale("inv_new")).toBe(true);
   });
@@ -212,6 +240,8 @@ describe("where else a graded card is for sale", () => {
       [61, {}],
       [1, { state: "failed" }],
       [1, { legacy: "deferred" }],
+      // A confirmation that failed keeps the earlier list beside it.
+      [1, { failed: true }],
     ] as const) {
       await check(minutes, [], change);
       expect(await refusal()).toBe("ebay-unread");
@@ -224,6 +254,63 @@ describe("where else a graded card is for sale", () => {
     expect(await prepare()).toBe("ebay-live");
     await check(1, ["inv_other"]);
     expect(await prepare()).toBeNull();
+  });
+
+  it("counts a listing on eBay as the card's unless the reading rules that out", async () => {
+    await saleLink("sku");
+    await query("UPDATE channels_ebay_sale_links SET ended_at=now()-interval '20 minutes'");
+    const answer = async (change: Parameters<typeof check>[2], numbers = card.certificationNumbers) => {
+      await check(1, [], change);
+      const read = (await port().readChannels({ ...card, certificationNumbers: numbers })).refusal;
+      expect(await prepare(["lst_old"], numbers)).toBe(read);
+      return read;
+    };
+    const offer = (row: object) => ({
+      rows: [{ certificate: null, quantity: 1, status: "unknown", leaveKey: null, ...row }],
+    });
+    const outside = (row: object) => ({
+      outside: [{ certificate: null, quantity: 1, match: "unknown", blocker: "unmatched", ...row }],
+    });
+    for (const change of [
+      // Listed again with its number, whatever the seller answered about it.
+      offer({ certificate: "12345678", status: "unmatched" }),
+      outside({ certificate: "12345678", match: "unmatched" }),
+      // Nothing says which card these are.
+      offer({}),
+      offer({ status: "unsupported" }),
+      offer({ certificate: "N/A" }),
+      offer({ status: "unmatched", leaveKey: "ask" }),
+      outside({}),
+      outside({ match: "missing" }),
+      outside({ match: "matched", blocker: "stock" }),
+      { assigned: [{ inventoryItemId: "inv_old", externalListingId: "110000000009" }] },
+    ])
+      expect(await answer(change), JSON.stringify(change)).toBe("ebay-live");
+    for (const change of [
+      offer({ certificate: "87654321" }),
+      offer({ certificate: "12345678", ended: true }),
+      offer({ status: "managed" }),
+      offer({ status: "unmatched" }),
+      outside({ match: "unmatched" }),
+      outside({ match: "matched", blocker: null }),
+      // The listing that ended can still be the one the last answer was about.
+      { assigned: [{ inventoryItemId: "inv_old", externalListingId: ebayListing }] },
+    ])
+      expect(await answer(change), JSON.stringify(change)).toBeNull();
+    // The number it is about to get is as good as the one it has. Without any, every listing nobody knows can be it.
+    expect(await answer(offer({ certificate: "87654321" }), ["12345678", "# 8765 4321"])).toBe("ebay-live");
+    expect(await answer(offer({ certificate: "87654321" }), [])).toBe("ebay-live");
+  });
+
+  it("lets a card go on sale that came from eBay, was managed there and ended", async () => {
+    await added();
+    await saleLink("sku");
+    await origin({ seen: 90 });
+    await query("UPDATE channels_ebay_sale_links SET ended_at=now()-interval '20 minutes'");
+    await check(5);
+    expect(await prepare()).toBeNull();
+    await move("inv_old");
+    expect(await mayGoOnSale("inv_new")).toBe(true);
   });
 
   it("asks for a reading after Chase Sets ended the listing itself", async () => {
@@ -242,9 +329,25 @@ describe("where else a graded card is for sale", () => {
     await origin();
     expect(await refusal()).toBe("ebay-unread");
     await origin({ seen: 61 });
+    await check(61);
     expect(await refusal()).toBe("ebay-unread");
-    await origin({ seen: 5 });
-    expect(await port().readChannels(card)).toEqual({ refusal: null, ownListing: true });
+    // The last reading was not clear about it.
+    await origin({ seen: 30 });
+    await check(5, ["inv_old"]);
+    expect(await refusal()).toBe("ebay-unread");
+    await origin({ seen: 4 });
+    await check(5, ["inv_old"], { failed: true });
+    expect(await refusal()).toBe("ebay-unread");
+    // Its number is on two listings.
+    const same = { certificate: "12345678", status: "duplicate" };
+    await check(5, ["inv_old"], { rows: [same, same] });
+    expect(await refusal()).toBe("ebay-live");
+    await check(5, ["inv_old"], { rows: [same] });
+    expect(await port().readChannels(card)).toEqual({
+      refusal: null,
+      ownListing: true,
+      ebayConnectionId: connectionId,
+    });
     expect(await mayGoOnSale("inv_new")).toBe(true);
     for (let time = 0; time < 2; time += 1) expect(await prepare()).toBeNull();
     // Its lock is there before the item is.
@@ -268,7 +371,8 @@ describe("where else a graded card is for sale", () => {
 
   it("refuses when the eBay account is disconnected, also after another one was connected", async () => {
     await added();
-    await origin({ seen: 5 });
+    await origin({ seen: 4 });
+    await check(5);
     const disconnect = () =>
       query("UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL");
     await disconnect();
@@ -290,7 +394,8 @@ describe("where else a graded card is for sale", () => {
   it("refuses while an order of it is being recorded or waits for an answer, and moves nothing then", async () => {
     await added();
     await saleLink("added");
-    await origin({ seen: 5 });
+    await origin({ seen: 4 });
+    await check(5);
     for (const state of ["pending", "recording", "unmapped", "refused", "in-check"]) {
       await orderLine(state);
       expect(await refusal()).toBe("order");

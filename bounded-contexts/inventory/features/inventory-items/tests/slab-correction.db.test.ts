@@ -64,7 +64,7 @@ describeDb("correcting a graded card", () => {
   let services: ReturnType<typeof inventoryModule.createServices>;
   /** What was asked of the card's listings and channels, in order. */
   let asked: string[];
-  let channels: { refusal: SlabCorrectionRefusal | null; ownListing: boolean };
+  let channels: { refusal: SlabCorrectionRefusal | null; ownListing: boolean; ebayConnectionId: string | null };
   let lastLook: SlabCorrectionRefusal | null;
   let past: { behind: boolean };
   let moves: unknown[];
@@ -82,7 +82,7 @@ describeDb("correcting a graded card", () => {
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(inventoryModule, pools.inventory);
     asked = [];
-    channels = { refusal: null, ownListing: false };
+    channels = { refusal: null, ownListing: false, ebayConnectionId: null };
     lastLook = null;
     past = { behind: false };
     moves = [];
@@ -296,12 +296,12 @@ describeDb("correcting a graded card", () => {
 
   it("changes nothing while a channel sells the card or may sell it", async () => {
     const old = await add();
-    channels = { refusal: "ebay-managed", ownListing: false };
+    channels = { refusal: "ebay-managed", ownListing: false, ebayConnectionId: "chn_shop" };
     expect(await correct(old)).toEqual({ outcome: "refused", reason: "ebay-managed" });
     expect(asked).toEqual(["channels"]);
     expect(await read(old)).toMatchObject({ refusal: "ebay-managed" });
     // It was free, and is not any more in the last look before the card moves.
-    channels = { refusal: null, ownListing: true };
+    channels = { refusal: null, ownListing: true, ebayConnectionId: "chn_shop" };
     lastLook = "order";
     expect(await correct(old)).toEqual({ outcome: "refused", reason: "order" });
     expect(await history(old)).toHaveLength(1);

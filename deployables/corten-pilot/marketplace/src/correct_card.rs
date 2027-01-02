@@ -67,6 +67,8 @@ pub struct Listing {
 pub struct Channels {
     /// It came from the seller's own eBay listing, which Chase Sets does not change.
     pub own_listing: bool,
+    /// The connected eBay account where its listings can be checked.
+    pub ebay_connection_id: Option<String>,
 }
 
 #[derive(Serialize)]

@@ -40,19 +40,22 @@ export type CardListing = Readonly<{
 
 /** Channels' side: where else the card is for sale. */
 export type SlabCorrectionChannels = Readonly<{
-  readChannels: (item: Item) => Promise<CardChannels>;
+  readChannels: (card: Item & CardNumbers) => Promise<CardChannels>;
   /**
    * Asks that once more right before the card moves. When nothing stands against it, what keeps the card off sale because
    * of its eBay listing also counts for the item it is about to become, from before that item exists.
    */
   prepareItem: (
-    move: Readonly<{ accountId: string; fromItemId: string; toItemId: string; withdrawnListingIds: readonly string[] }>,
+    move: CardNumbers &
+      Readonly<{ accountId: string; fromItemId: string; toItemId: string; withdrawnListingIds: readonly string[] }>,
   ) => Promise<SlabCorrectionRefusal | null>;
   /** What is left on a channel of the items the card was before. */
   readEarlierItems: (card: CardPast) => Promise<CardChannelsPast>;
   /** An eBay listing this card was added from sells the corrected item from now on, unless a sale of it is open. */
   moveAddedListing: (card: CardPast) => Promise<CardChannelsPast>;
 }>;
+/** The certification numbers a listing of the card can have: the one it has and the one it gets. */
+type CardNumbers = Readonly<{ certificationNumbers: readonly (string | null)[] }>;
 type CardPast = Item & Readonly<{ earlierItemIds: readonly string[] }>;
 export type CardChannelsPast = Readonly<{
   /** The eBay listing it was added from still names an earlier item. */
@@ -63,6 +66,8 @@ export type CardChannels = Readonly<{
   refusal: SlabCorrectionRefusal | null;
   /** It was added from the seller's own eBay listing, which Chase Sets does not change. */
   ownListing: boolean;
+  /** The connected eBay account where the seller can check this card's listings. */
+  ebayConnectionId: string | null;
 }>;
 
 export type SlabCorrectionPorts = Readonly<{ listings: SlabCorrectionListings; channels: SlabCorrectionChannels }>;
@@ -82,7 +87,7 @@ export type SlabCorrectionView = Readonly<{
   earlierItemId: string | null;
   laterItemId: string | null;
   listing: CardListing;
-  channels: Pick<CardChannels, "ownListing">;
+  channels: Pick<CardChannels, "ownListing" | "ebayConnectionId">;
 }>;
 export type SlabCorrectionResult =
   | Readonly<{ outcome: "refused"; reason: SlabCorrectionRefusal; itemId?: string }>
@@ -286,7 +291,7 @@ export function createSlabCorrectionServices(
   async function moveOnce(
     item: Item,
     slab: Slab,
-    withdrawnListingIds: readonly string[],
+    known: CardNumbers & Readonly<{ withdrawnListingIds: readonly string[] }>,
     context: EventStoreContext,
   ): Promise<string | SlabCorrectionRefusal> {
     const itemId = createId("inv") as InventoryItemId;
@@ -294,7 +299,7 @@ export function createSlabCorrectionServices(
       accountId: item.accountId,
       fromItemId: item.itemId,
       toItemId: itemId,
-      withdrawnListingIds,
+      ...known,
     });
     // The same correction sent twice at once may have moved it by now.
     if (refusal) return (await load(item))?.laterItemId ?? refusal;
@@ -345,7 +350,10 @@ export function createSlabCorrectionServices(
       const past = { ...item, earlierItemIds: await earlierItems(item.accountId, loaded) };
       const listing = await listings.readListing(past);
       const left = past.earlierItemIds.length ? await channels.readEarlierItems(past) : nothingLeft;
-      const { refusal, ownListing } = await channels.readChannels(item);
+      const { refusal, ownListing, ebayConnectionId } = await channels.readChannels({
+        ...item,
+        certificationNumbers: [gradedCard.certificationNumber ?? null],
+      });
       return {
         title: card?.title ?? null,
         subtitle: card?.subtitle ?? null,
@@ -366,7 +374,7 @@ export function createSlabCorrectionServices(
           ...listing,
           unfinished: loaded.state.totalQuantity > 0 && (listing.unfinished || left.behind),
         },
-        channels: { ownListing },
+        channels: { ownListing, ebayConnectionId },
       };
     },
 
@@ -393,11 +401,15 @@ export function createSlabCorrectionServices(
       if (!slab) return refused("card");
       if (isThe(loaded, slab)) return refused("unchanged");
       if (!(await certificateIsFree(accountId, loaded, slab))) return refused("certificate");
-      const elsewhere = await channels.readChannels(item);
+      const certificationNumbers = [
+        loaded.state.gradedCard.certificationNumber ?? null,
+        slab.gradedCard.certificationNumber,
+      ];
+      const elsewhere = await channels.readChannels({ ...item, certificationNumbers });
       if (elsewhere.refusal) return refused(elsewhere.refusal);
 
       const withdrawnListingIds = await listings.withdrawListings(item, context);
-      const moved = await moveOnce(item, slab, withdrawnListingIds, context);
+      const moved = await moveOnce(item, slab, { certificationNumbers, withdrawnListingIds }, context);
       return moved.startsWith("inv_") ? became(moved) : refused(moved as SlabCorrectionRefusal);
     },
 

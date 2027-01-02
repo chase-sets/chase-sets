@@ -43,6 +43,18 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         "ebay-live" => p.correct_card_refused_live(),
         _ => p.correct_card_refused_unable(),
     });
+    // Where the seller does what the refusal asks for.
+    let step = match (card.refusal.as_deref(), card.channels.ebay_connection_id.as_deref()) {
+        (Some("ebay-managed" | "ebay-unread" | "ebay-live"), Some(id)) => {
+            Some((url::EbayMatches { id, place: Default::default() }.href(), p.correct_card_check_ebay()))
+        }
+        (Some("ebay-managed" | "ebay-unread" | "ebay-live"), None) => {
+            Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_check_ebay()))
+        }
+        (Some("ebay-disconnected"), _) => Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_connect_ebay())),
+        (Some("ebay-ended"), _) => Some((url::EbayGone.href(), p.correct_card_check_card())),
+        _ => None,
+    };
     html! {
         <AccountHeader
             p={p}
@@ -54,6 +66,9 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
             <FormRefusal errors={&answer.errors} />
             if let Some(refusal) = refusal {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{refusal}</p></Alert>
+            }
+            if let Some((to, words)) = &step {
+                <RecordActions><a class={primary()} href={to}>{*words}</a></RecordActions>
             }
             if let Some(later) = &card.later_item_id {
                 <RecordActions>

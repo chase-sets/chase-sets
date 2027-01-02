@@ -23402,7 +23402,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             },
             "earlierItemId": (case == "new").then_some("inv_slab_old"), "laterItemId": later,
             "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless" | "unlisted") },
-            "channels": { "ownListing": case == "new" },
+            "channels": { "ownListing": case == "new", "ebayConnectionId": (case != "ebay-disconnected").then_some("chn_ebay") },
         }))
         .into_response(),
     )
@@ -23444,6 +23444,17 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
     ] {
         let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
         assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
+    }
+    // What eBay stands in the way of has a link to the page where the seller settles it.
+    for (case, to) in [
+        ("ebay-managed", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unread", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-live", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-ended", "/account/channels/ebay/cards"),
+        ("ebay-disconnected", "/account/channels/ebay"),
+    ] {
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
+        assert!(html.contains(&format!("href=\"{to}\"")), "{case}: {html}");
     }
     let (_, _, html) = pilot.send(get(&at("old"), Some("slab_lister"))).await;
     assert!(html.contains(r#"href="/account/inventory/items/inv_slab_new/correct""#), "{html}");
