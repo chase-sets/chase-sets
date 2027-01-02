@@ -847,23 +847,6 @@ export const nativeApiStreamRoutes = [
 // What a preview leaves to the TypeScript API by name: nothing.
 export const nativeApiPreviewExcept = [];
 
-// What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
-// single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
-// there before its entry here goes. A sync by hand is one piece, because who reads how it stands may end a pairing.
-export const manualSyncRoutes = [
-  "GET ",
-  "POST /compose",
-  "POST /ingest",
-  "POST /resume-listings",
-  "POST /runs/{runId}/download",
-  "POST /runs/{runId}/release",
-  "POST /runs/{runId}/retry-clamp",
-  "POST /runs/{runId}/upload-attempt",
-  "POST /runs/{runId}/validation-cancelled",
-  "POST /runs/{runId}/verify",
-].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
-
 // Signing in with a company begins and ends with a GET that stores something, so `auth:writes` leaves these out.
 export const socialSignInRoutes = [
   "GET /api/auth/admin/pilot/social/google/start",
@@ -882,6 +865,10 @@ export const ebaySignInRoutes = [
   "POST /api/channels/ebay/connections/{id}/setup",
 ];
 
+// What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
+// single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
+// not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
+// there before its entry here goes.
 export const nativeApiStagingExcept = [
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
   "POST /api/marketplace/account/listings/{id}/photos",
@@ -889,15 +876,10 @@ export const nativeApiStagingExcept = [
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   // What several photos of a listing show, said at once. Tried in previews first.
   "POST /api/marketplace/account/listings/{id}/photos/views",
-  ...manualSyncRoutes,
   ...ebaySignInRoutes,
   // Importing a set, by a sync or by itself. Tried in previews first.
   "POST /api/catalog/source-observations/catalog-sync-scope/runs",
   "POST /api/catalog/source-observations/integration-jobs",
-  // From which places a new connection sells. Tried in previews first.
-  "POST /api/channels/connections/{id}/activate",
-  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
-  "POST /api/channels/connections/{id}/disconnect",
   // Orders and pays for a checkout. Tried in previews first.
   "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.

@@ -12,13 +12,13 @@ export type Grants = Readonly<Record<Side, string>>;
 export type Request = Readonly<{ kind: string; requestId: string; productLineId: number }>;
 
 export const requests = "catalog_set_name_requests";
-const records = "catalog_scope_records";
-const mappings = "catalog_provider_scope_mappings";
+export const records = "catalog_scope_records";
+export const mappings = "catalog_provider_scope_mappings";
 export const observed = "catalog_provider_scope_observations";
 const versions = "catalog_provider_integration_profile_versions";
 const forwarding = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 export const unit = (form: string, game = "mtg") => `tcgplayer:${game}:${form}:source-observation-import`;
-const scopeOf = (name: string) => `csr_operator_${name}`;
+export const scopeOf = (name: string) => `csr_operator_${name}`;
 const mappingId = "psm_operator_set";
 
 /** Where the operators' pages are, as a proxy says it. */
@@ -37,7 +37,7 @@ export const current = (
 export const both = async ({ databases }: Bench, sql: string, context: "catalog" | "identity" = "catalog") => {
   for (const side of sides) await databases.on(side, context).query(sql);
 };
-const add = async ({ databases }: Bench, name: string, rows: readonly Row[]) => {
+export const add = async ({ databases }: Bench, name: string, rows: readonly Row[]) => {
   for (const side of sides) for (const row of rows) await insert(databases.on(side, "catalog"), name, row);
 };
 
@@ -121,7 +121,7 @@ export const set = {
   providerParticipation: { requiredUnitKeys: [unit("sealed-product")] },
 };
 
-const record = (name: string, domain: string, scope_kind: string): Row => ({
+export const record = (name: string, domain: string, scope_kind: string): Row => ({
   scope_record_id: scopeOf(name),
   product_domain: domain,
   scope_kind,
@@ -133,8 +133,8 @@ const record = (name: string, domain: string, scope_kind: string): Row => ({
 });
 
 /** A review of the mapping as its command stores it, and the row of the mapping as its projection then does. */
-async function review(bench: Bench, isProjected = true) {
-  const stream = `catalog.provider-scope-mapping-${mappingId}`;
+export async function review(bench: Bench, isProjected = true, mapping = mappingId) {
+  const stream = `catalog.provider-scope-mapping-${mapping}`;
   for (const side of sides) {
     const db = bench.databases.on(side, "catalog");
     await createPostgresEventStore({ pool: db }).appendToStream({
@@ -150,7 +150,7 @@ async function review(bench: Bench, isProjected = true) {
       await db.query(
         `UPDATE ${mappings} SET updated_at = (SELECT max(recorded_at) FROM event_store_events WHERE stream_id = $1)
           WHERE mapping_id = $2`,
-        [stream, mappingId],
+        [stream, mapping],
       );
   }
 }

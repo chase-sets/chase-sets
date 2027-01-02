@@ -19,6 +19,7 @@ import {
   classifyGuestBuyNowObservation,
   detectFreshWriteMetadata,
   evaluateProjectionConvergence,
+  normalizeConvergenceProjectionNames,
   evaluateWakeRuntimeReadiness,
   fetchProjectionStatusSnapshot,
   fetchWakeStatusSnapshot,
@@ -2447,6 +2448,19 @@ describe("guest Buy Now freshness probe", () => {
       converged: false,
       reasons: ["required-projection-group-not-found", "no-projection-groups-found"],
     });
+  });
+
+  it("waits for every group but the ones left out with a minus, as the release's readers gate does", () => {
+    const names = normalizeConvergenceProjectionNames("all, -auth-identity-invitation-projection");
+
+    expect(evaluateProjectionConvergence(laggingProjectionStatusSnapshot, names)).toMatchObject({
+      converged: true,
+      totalGroups: 1,
+      reasons: [],
+    });
+    expect(
+      evaluateProjectionConvergence(laggingProjectionStatusSnapshot, ["-checkout.session-projection"]),
+    ).toMatchObject({ converged: false, totalGroups: 1, laggingGroups: ["auth-identity-invitation-projection"] });
   });
 
   it("polls the projection-status surface until every group is caught up", async () => {
