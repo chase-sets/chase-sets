@@ -627,6 +627,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/catalog/source-observations/merge-candidates",
             "/api/catalog/source-observations/provider-profiles",
             "/api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact",
+            "/api/catalog/source-observations/scopes/{scopeRecordId}/promotion",
             "/api/catalog/source-observations/{id}",
             "/api/catalog/source-observations/{id}/evidence",
         ],
