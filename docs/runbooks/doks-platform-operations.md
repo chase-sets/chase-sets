@@ -154,6 +154,13 @@ The activation step runs `activate` twice at the same commit and digest:
 1. The first call freezes admission, captures every serving API and worker pod, and appends the activation once. Pods whose phase is `Failed` or `Succeeded`, such as evicted ones, never run again and are left out; a `Pending` or `Unknown` pod still refuses the activation.
 2. The second call is an in-run replay. It writes `{"replay": true}` and reinstalls the unfrozen floor, and it appends no event.
 
+Since the native host (`platform-api-native`) runs beside the TypeScript API in the same image, both are one member of the census, and both must be ready and of the release's image. The release script asks the TypeScript container as long as a pod has it, and the native host where no pod does:
+
+- `prepare` and `check-rollback` then read Identity's state from the native host (`chase-sets-platform-api activate-agent-grant-revocation --status`). If it refuses, as an image without that command does, so does the script.
+- `activate` stops with `revocation_activation_command_missing` before it fences anything, because only the TypeScript command turns revocations on.
+- The native host's log is plain text. Its lines count as unparsed, and its errors are not in the error counts.
+- A worker pod counts in the same way, with a native container named `platform-worker-native`. No environment has that container yet. What a worker pod supports is asked of the API's program in the worker's container, because every container of the image has it. For the receipt of sign-ins that end together it needs `CHASE_SETS_IMPLEMENTATION_SHA` and `CHASE_SETS_DEPLOYMENT_INSTANCE`, as the TypeScript container does. The answer says what the image supports, not what this worker runs: before an environment gets such a container, see that its jobs include `auth.agent-grant-revocation-recovery`. The status record counts that job's cycles from either container's log lines. Of a worker without Node, only that job's errors are in the error counts.
+
 A refusal prints one `revocation_*` code and fails the run. It never aborts or rolls back the healthy release. The incident is classified `agent-grant-revocation-activation-refused`. A real deploy failure before activation keeps the floor-checked abort and rollback.
 
 Each `prepare` and `activate` writes a post-command status record. The deploy job uploads the records as the `agent-grant-revocation-status-<environment>` artifact. When activation ran, the artifact also holds `activation.json` and `replay.json`. Each record contains:
@@ -162,7 +169,7 @@ Each `prepare` and `activate` writes a post-command status record. The deploy jo
 - the refusal code, if any;
 - the floor's minimum commit, its image digests and its frozen flag;
 - Identity's state, the activation event's identity and version, and the nonterminal count and oldest age;
-- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. It never keeps raw log lines.
+- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. That holds for the JSON lines of the TypeScript worker and for the text lines of a worker without Node, and a pass that the TypeScript worker reports in two lines counts once. It never keeps raw log lines.
 
 Identity reads its status in a read-only transaction and never calls `pending()`. The oldest age runs from the admission of the lowest-position nonterminal operation. When recovery has not adopted that operation yet, it runs from activation instead. A lease rewrite of `next_attempt_at` never resets it. Any section that cannot be read is recorded as `state: unknown` with a code. An unknown section, a truncated log, or an unobserved recovery cycle is never a pass.
 
@@ -189,7 +196,7 @@ The staging activation is the live rehearsal. Production activation is a separat
 
 DigitalOcean's DOKS/DOCR integration is the sole owner of platform image-pull credentials. It owns the source Secret in `kube-system`, reconciles a namespace-local Secret named `chase-sets`, and adds that name to each namespace's default ServiceAccount. GitHub Actions and the platform chart select the stable name `chase-sets`; they never generate, refresh, or select a parallel Docker-config Secret. DigitalOcean owns credential refresh and distribution timing. If that contract stops reconciling, fail closed and escalate to DigitalOcean support instead of creating a fallback credential or extending a credential TTL.
 
-Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, every private-image workload, and both quiescing and non-quiescing scenario-seed Jobs therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
+Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, and every private-image workload therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
 
 Disposable preview and ephemeral-verification workflows create their namespace first, then run `scripts/managed-registry-readiness.mjs` with a 120-second deadline. The named checks wait for both `secret/chase-sets` and the default ServiceAccount's `chase-sets` reference. A missing Secret, missing default ServiceAccount, missing reference, or expired deadline stops the deploy; there is no generated credential fallback or unbounded retry.
 
@@ -236,9 +243,11 @@ Use the immutable release reference and rollback target recorded by the workflow
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
 
+In staging the Job runs without TypeScript (`job.nativeCommand`). A migration, a step or a database that fails there fails the release, and nothing does the rest. Its last line begins with `[bootstrap] failed` and names the part. The reason stands there or in the line before it that begins with `[native-seed] problem:` or `[release-start] failed:`. A Job that ran out of time, or did not begin because a worker went on, says so with `[workers-stopped]`. To let the TypeScript one do it again, take `...nativeBootstrap.job` out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values. A release with a migration that runs TypeScript needs that too.
+
 A release with the warning **Native seed** has succeeded too: where `CHASE_SETS_NATIVE_SEED` is `true`, the native seed runs after the TypeScript seeds, and it made something that they had left out, or did not finish. Its lines begin with `[native-seed]`. To turn it off, take the setting out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values again.
 
-A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, as in staging, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again. To let the TypeScript one work alone again, give staging `nativeSchemaLookBootstrap` there in place of `nativeStagingBootstrap`.
+A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again. To let the TypeScript one work alone again, take `CHASE_SETS_NATIVE_SCHEMA_APPLY` out of `nativeStagingBootstrap`.
 
 ## Production Marker Recovery
 
@@ -681,7 +690,7 @@ If `recovery.json` reports `failure` rather than `refused`, the rollback was att
      --namespace chase-sets-platform --commit "$TARGET_COMMIT"
    ```
 
-   Stop if it refuses. It reads Identity's state through a running `platform-api` pod:
+   Stop if it refuses. It reads Identity's state through a running `platform-api` pod, from the container `platform-api` or, where no pod has that one, from `platform-api-native`:
 
    - With the policy but no such pod, it refuses with `revocation_status_api_pod_missing`. A new release refuses for the same reason, because `prepare` needs that pod too. There is no supported way around this. Do not delete the policy or skip the check. Find out why no pod runs, using read-only commands, and attach that and the saved policy to the incident. The incident owner decides what happens next, including any change that brings an API pod back, and takes operator-only actions to Todd.
    - With neither the policy nor a pod that answers, it succeeds without having checked anything. Treat that as unknown, not as approval, and take it to the incident owner in the same way.
@@ -752,7 +761,7 @@ For an image from `794c7bb787` or later and before `ccd9662f73`:
      );
    ```
 
-Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging an item can lack them in its events too. The worker job `catalog.product-measure-sweep` goes through the active items of each Blueprint once, and again only when its rules, Options or profiles change or an item failed. If an item still has no measures after that, look at the job's errors.
 
 ### Rehearsed Evidence (#4054)
 

@@ -148,7 +148,32 @@ fn a_printing_is_known_by_every_name_for_it() {
     }
     assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
     assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
+    assert!(proves(Some("1999-2000 Print"), "Unlimited Holofoil"));
     assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
+    assert!(NAMES.contains(r#"catalogSpecialPrintCardVariantPrefix = "Special Print - ";"#));
+    let keys = NAMES
+        .split_once("const specialPrintPrintingKeys = [")
+        .unwrap();
+    let keys = keys.1.split_once(']').unwrap().0;
+    let keys: Vec<&str> = keys.split('"').skip(1).step_by(2).collect();
+    let known: std::collections::BTreeSet<String> = named(&keys);
+    let own = OF_SPECIAL_PRINTS.concat();
+    assert_eq!(
+        own.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<std::collections::BTreeSet<_>>(),
+        known
+    );
+    for printing in ["Normal", "Holofoil", "Reverse Holofoil", "Unlimited"] {
+        assert!(
+            proves(Some("Special Print - Snowflake Stamp"), printing),
+            "{printing}"
+        );
+    }
+    assert!(!proves(
+        Some("Special Print - Snowflake Stamp"),
+        "1st Edition"
+    ));
     assert!(!proves(Some("Character"), "Holofoil"));
     assert!(!proves(None, "Normal"));
     assert!(!proves(Some("Standard Set"), ""));
@@ -164,6 +189,18 @@ fn the_statements_are_the_incumbents() {
         words.join(" ").replace("::text::jsonb", "::jsonb")
     };
     let store = plain(STORE);
+    // When a printing is settled is said once there, for each statement that asks.
+    let (_, settled) = store
+        .split_once(
+            "const settledPrintingSql = (link: string, selection: string, dimension: string) => `",
+        )
+        .unwrap();
+    let (settled, _) = settled.split_once("`;").unwrap();
+    let settled = settled
+        .replace("${link}", "other")
+        .replace("${selection}", "$3")
+        .replace("${dimension}", "$2");
+    let store = store.replace("${settledPrintingSql(\"other\", \"$3\", \"$2\")}", &settled);
     let tries = format!("export const channelSkuTriesBeforeHeld = {TRIES};");
     assert!(include_str!("../../../domain/seller-copy.ts").contains(&tries));
     for sql in [
@@ -227,7 +264,7 @@ fn the_decisions_are_the_incumbents() {
                 "export async function reopenSettledChannelSkuPrintingQuestions(",
                 "\n}\n",
             ),
-            "cb45bba2de6c03d0b81fd4d60aad0b19069e477127e674b0f762738890654054",
+            "950137c5b292290a54c0122ff88fda7c1e529abe977f95225815d546cbb6fe08",
         ),
         (
             "readDecidedChannelSkuProducts",

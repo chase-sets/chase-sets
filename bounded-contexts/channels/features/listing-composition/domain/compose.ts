@@ -42,7 +42,9 @@ export function composeChannelListingPublication(
   const profile = input.profile.profile;
   const settings = input.settings.settings;
   const listingReasons: ChannelPublicationBlockingReason[] = [];
-  if (input.connection.connectionStatus !== "active") listingReasons.push("connection-not-active");
+  // A pause sends nothing, so it takes nothing down either: what is wanted stays up to date and goes out on resume.
+  if (input.connection.connectionStatus !== "active" && input.connection.connectionStatus !== "paused")
+    listingReasons.push("connection-not-active");
   if (listing.listingStatus !== "active" && !isPausedByChannelInboundClamp(listing)) {
     listingReasons.push("listing-not-active");
   }

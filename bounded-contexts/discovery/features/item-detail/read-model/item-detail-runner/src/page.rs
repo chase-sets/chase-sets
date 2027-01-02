@@ -3,7 +3,7 @@
 use crate::plan::{Bind, json, localized_map, node, text};
 use crate::postgres::Db;
 use crate::sql;
-use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::{js, postgres::Error};
 use chrono::{DateTime, SecondsFormat, Utc};
 use icu_collator::{Collator, options::CollatorOptions};
 use icu_locale_core::locale;
@@ -11,7 +11,10 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Number, Value, json};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use tokio_postgres::{Row, types::Json};
+use tokio_postgres::{
+    Row,
+    types::{Json, ToSql},
+};
 
 /// Product schemas by blueprint, shared across one cascade slice.
 pub(crate) type Schemas = HashMap<String, Value>;
@@ -303,12 +306,7 @@ pub(crate) async fn refresh(
                 json!({ "categoryId": id, "slug": slug, "name": name })
             })
             .collect();
-        let blueprint = item.blueprint().map(|id| {
-            json!({
-                "blueprintId": id,
-                "name": blueprint_names.get(id).map_or(id, String::as_str),
-            })
-        });
+        let blueprint = item.blueprint().map(|id| named(id, &blueprint_names));
         let schema = item
             .blueprint()
             .and_then(|id| schemas.get(id))
@@ -527,6 +525,43 @@ fn rule(value: &Value) -> Result<Rule<'_>, Error> {
         clauses: clauses(value.get("appliesWhen"))?,
         allowed,
     })
+}
+
+/// What a page shows of a Blueprint.
+fn named(id: &str, names: &HashMap<String, String>) -> Value {
+    json!({
+        "blueprintId": id,
+        "name": names.get(id).map_or(id, String::as_str),
+    })
+}
+
+/// Gives each item's page what it shows of its Blueprint, as the mirrors have it now.
+/// `shown` keeps it for the next items.
+pub(crate) async fn show_blueprints(
+    db: &mut Db<'_, '_>,
+    items: &[(String, String)],
+    shown: &mut HashMap<String, (String, String)>,
+) -> Result<(), Error> {
+    let blueprints = unique(items.iter().map(|(_, blueprint)| blueprint.as_str()));
+    let (mut labels, mut texts) = (Vec::new(), Vec::new());
+    for id in &blueprints {
+        if !shown.contains_key(*id) {
+            let names = names(db, sql::BLUEPRINT_NAMES, &[id]).await?;
+            let schema = schema(db, id).await?;
+            let texts = (js::stringify(&named(id, &names)), js::stringify(&schema));
+            shown.insert((*id).to_owned(), texts);
+        }
+        let (label, schema) = shown[*id].clone();
+        labels.push(label);
+        texts.push(schema);
+    }
+    let (ids, of): (Vec<&str>, Vec<&str>) = items
+        .iter()
+        .map(|(id, blueprint)| (id.as_str(), blueprint.as_str()))
+        .unzip();
+    let binds: [&(dyn ToSql + Sync); 5] = [&ids, &of, &blueprints, &labels, &texts];
+    db.query(sql::PAGE_BLUEPRINTS, &binds).await?;
+    Ok(())
 }
 
 /// `buildProductSchema`.

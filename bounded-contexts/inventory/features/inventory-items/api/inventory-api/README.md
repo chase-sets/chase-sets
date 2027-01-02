@@ -2,7 +2,7 @@
 
 Twenty-three reads of what a seller has in stock, where it came from and where it may be sold, three changes
 that put something in stock, two of where stock is kept, four of how much there is or is free, one of
-where it may be sold, three of what a checkout keeps, two of what becomes of what came back, three of what a
+where it may be sold, three of what a checkout keeps, two of what becomes of what came back, four of what a
 channel's listings are, two of a seller's own record and three of a file to import, under `/api/inventory`,
 for the [native platform API](../../../../../../deployables/platform-api/native/README.md). Two more routes
 are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost comes to for each
@@ -58,7 +58,8 @@ a change the other made.
 | `GET /channel-skus` | `channel_skus.rs` |
 | `GET /channel-skus/items` | `channel_skus.rs`, `review_looks.rs` |
 | `POST /channel-skus/tcgplayer/form` | `channel_sku_changes.rs`, `review_looks.rs` |
-| `POST /channel-skus/tcgplayer/{skuId}/answer` | `channel_sku_changes.rs` |
+| `POST /channel-skus/tcgplayer/confirm-printings` | `printings.rs`, `channel_sku_changes.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/answer` | `channel_sku_changes.rs`, `printings.rs` |
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
@@ -389,11 +390,26 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    [native rematch](../../../channel-sku-links/api/channel-sku-rematch-runner/README.md), from the facts
    the connector read. `POST /channel-skus/tcgplayer/{skuId}/ignore` sets a listing aside, or takes it
    back.
-4. None of the three has a receipt. Each names the revision it answers, so the same one again is 409
-   `channel_sku_refused` and changes nothing. That is also the answer where another change took more
-   than 5 seconds.
-5. An answer holds the seller's statement and then the card until it is written, in the order the worker
-   holds them. So nothing it rests on changes under it.
+4. A card stands for one printing. An answer that confirms one is 409 `channel_sku_another_printing` where
+   another of the seller's listings of that card is of a different printing for sure, also where the
+   listing was confirmed before and is of another card by now. It is so for sure once it is matched, is
+   ready to be matched when the seller says that their listings are raw, or was confirmed. The names of one
+   edition, such as `1st Edition` and `First Edition`, are one printing. A listing whose card came in one
+   edition only is matched without that question, unless the seller has another printing of the card: then
+   an answer about its form leaves it asking which printing it is.
+5. `POST /channel-skus/tcgplayer/confirm-printings` confirms the printings of up to 100 listings at once. Each
+   is a change of its own, in the order sent, and the answer says what became of each. What was confirmed stays
+   where a later one fails, and the same page can be sent again. A listing is left to be looked at by itself
+   where the card may have another printing: another listing of it has one (`another-printing`), one that may be
+   the card is not read yet (`still-matching`), or there is stock of it that no matched listing accounts for
+   (`other-stock`).
+6. None of the four has a receipt. Each names the revision it answers, so the same one again is 409
+   `channel_sku_refused`, or `changed` on a page, and changes nothing. Where another change takes more than 5
+   seconds it is 500.
+7. An answer holds the seller's statement, then the printing of the card where one is confirmed or the card may
+   settle it, and then the card until it is written. Both APIs and the worker hold them in this order. So
+   nothing an answer rests on changes under it, and two printings that are confirmed or that the card settles
+   never come onto one card at once.
 
 ## How a seller's own record is taken in
 

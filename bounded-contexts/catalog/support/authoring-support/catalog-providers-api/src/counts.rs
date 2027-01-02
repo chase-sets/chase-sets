@@ -64,11 +64,6 @@ fn owner(caller: &Caller) -> QuoteOwner {
     QuoteOwner::from_admitted_context(&caller.tenant_id, &caller.account_id, &caller.user_id)
 }
 
-fn slot(asking: &Asking) -> Result<CountAccountSlot, Stop> {
-    let slot = ledger::slot(&asking.environment);
-    Ok(slot.ok_or_else(|| Failed("counts are not kept natively here".into()))?)
-}
-
 /// What was sent: a selection, and the most that it may take.
 fn asked(sent: &Value) -> Result<(&Value, Option<f64>), Stop> {
     let members = sent.as_object().ok_or_else(invalid)?;
@@ -116,7 +111,7 @@ pub async fn quote(asking: &Asking, caller: &Caller, sent: &Value) -> Result<Ans
     let selection = to_raw_value(&said(selection)).map_err(|_| rows::unread())?;
     let mut desk = Desk {
         asking,
-        slot: slot(asking)?,
+        slot: ledger::slot(&asking.environment),
         quote_id: Some(ledger::new_id(&mut asking.catalog.session().await?).await?),
     };
     let request = CountQuoteRequest {
@@ -163,9 +158,8 @@ impl CountQuoteContext for Desk<'_> {
         authority.map_err(untold)
     }
 
-    /// The routes are left to the TypeScript API without a key and a team.
     fn count_acquisition_enabled(&self) -> bool {
-        true
+        self.asking.account.scrydex().is_some()
     }
 }
 
@@ -192,7 +186,7 @@ pub async fn quoted(
     if query.names().any(|name| name != "view") || view.is_some_and(|view| view != PREPARATION) {
         return Err(invalid());
     }
-    let (slot, owner) = (slot(asking)?, owner(caller));
+    let (slot, owner) = (ledger::slot(&asking.environment), owner(caller));
     let mut kept = Kept::open(asking).await?;
     let quote = match view {
         Some(_) => {

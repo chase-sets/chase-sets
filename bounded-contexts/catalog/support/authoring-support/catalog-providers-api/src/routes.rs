@@ -1,12 +1,10 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
 use crate::{
-    CATALOG, NAME, batches, confirm,
-    connections::{self, Standing},
-    counts, ledger, overview, queue, refresh, scopes,
+    CATALOG, NAME, batches, confirm, connections, counts, ledger, overview, queue, refresh, scopes,
     scrydex::Scrydex,
     units,
-    usage::{Account, Usage},
+    usage::Account,
     workbench::{self, IMPORT_PREVIEW, SOURCE_OPTIONS, SURFACE},
 };
 use catalog_scope_sync_count_quote::CountAccountSlot;
@@ -30,12 +28,13 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
-const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
-const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+pub const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
+pub const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
-const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
+pub const REFRESH: &str =
+    "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 /// What is told of counts, which nobody in between keeps.
@@ -142,18 +141,20 @@ struct Routes {
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
-        let able = Able::of(|name| hosted.setting(name).map(str::to_owned));
-        let standing = able.and_then(|able| able.standing(hosted));
-        let asking = match &standing {
-            Some(Standing::Asking(asking)) => Some(Arc::clone(asking)),
-            Some(Standing::NoKey(_)) | None => None,
-        };
-        connections::share(hosted, standing);
         Self {
-            asking,
+            asking: asking(hosted),
             scopes: scopes::Desk::of(hosted),
         }
     }
+}
+
+/// One for the routes, for agents and for the connections to the providers, who share the check of
+/// Scrydex's account. None where the TypeScript API answers.
+pub fn asking(hosted: &Hosted) -> Option<Arc<Asking>> {
+    connections::share(hosted, || {
+        let able = Able::of(|name| hosted.setting(name).map(str::to_owned))?;
+        able.asking(hosted).map(Arc::new)
+    })
 }
 
 /// A setting without what stands around it. None for one that says nothing.
@@ -166,12 +167,8 @@ pub fn set(setting: impl Fn(&str) -> Option<String>, name: &str) -> Option<Strin
 /// What the settings of a process let it say of the providers.
 struct Able {
     controls: Controls,
-    /// None where there is none, and the settings say so.
-    key: Option<Key>,
-}
-
-struct Key {
-    scrydex: Scrydex,
+    /// None where there is no key, and the settings say so.
+    scrydex: Option<Scrydex>,
     slot: CountAccountSlot,
     environment: String,
     discovery: Settings,
@@ -182,46 +179,38 @@ impl Able {
     /// cannot be read, and where a check may not be kept.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let set = |name: &str| set(&setting, name);
-        let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
-            (None | Some("present"), Some((key, team))) => {
-                let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;
-                let stand_in = set(PROVIDERS_STAND_IN);
-                let discovery = Settings::read(&setting, stand_in.as_deref()).ok()?;
-                Some(Key {
-                    slot: ledger::slot(&environment)?,
-                    scrydex: Scrydex::new(&key, &team, set(STAND_IN).as_deref())?,
-                    environment,
-                    discovery: discovery.with_lists_of(refresh::LONGEST_LIST),
-                })
+        let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"));
+        let environment = environment.unwrap_or_else(|| "runtime".into());
+        let slot = ledger::slot(&environment);
+        let scrydex = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
+            // What Scrydex tells of the account is kept natively in staging and production only.
+            (None | Some("present"), Some((key, team))) if slot.keeps_usage() => {
+                Some(Scrydex::new(&key, &team, set(STAND_IN).as_deref())?)
             }
             (Some("missing"), None) => None,
             _ => return None,
         };
+        let stand_in = set(PROVIDERS_STAND_IN);
+        let discovery = Settings::read(&setting, stand_in.as_deref()).ok()?;
         Some(Self {
             controls: Controls::read(&setting).ok()?,
-            key,
+            scrydex,
+            slot,
+            environment,
+            discovery: discovery.with_lists_of(refresh::LONGEST_LIST),
         })
     }
 
-    fn standing(self, hosted: &Hosted) -> Option<Standing> {
+    fn asking(self, hosted: &Hosted) -> Option<Asking> {
         let catalog = hosted.database(CATALOG);
-        let since = time::iso(dates::now())?;
-        let Self { controls, key } = self;
-        Some(match key {
-            Some(key) => Standing::Asking(Arc::new(Asking {
-                account: Arc::new(Account::new(key.scrydex, key.slot, catalog.clone())),
-                catalog,
-                environment: key.environment,
-                controls,
-                since,
-                discovery: Arc::new(key.discovery),
-                sites: Sites::of(hosted),
-            })),
-            None => Standing::NoKey(NoKey {
-                catalog,
-                controls,
-                since,
-            }),
+        Some(Asking {
+            account: Arc::new(Account::new(self.scrydex, self.slot, catalog.clone())),
+            catalog,
+            environment: self.environment,
+            controls: self.controls,
+            since: time::iso(dates::now())?,
+            discovery: Arc::new(self.discovery),
+            sites: Sites::of(hosted),
         })
     }
 }
@@ -230,22 +219,6 @@ impl Able {
 /// it asks Scrydex itself, or is told that there is no key to ask with.
 pub fn tells_connections(setting: impl Fn(&str) -> Option<String>) -> bool {
     Able::of(setting).is_some()
-}
-
-/// What a process needs to tell of the providers where nobody has a key for Scrydex.
-pub struct NoKey {
-    catalog: Pool,
-    controls: Controls,
-    since: String,
-}
-
-impl NoKey {
-    /// The whole document.
-    pub async fn readiness(&self) -> Result<Value, Failed> {
-        let versions = units::versions(&self.catalog).await?;
-        let usage = Usage::without_a_key();
-        units::told(&versions, &self.controls, &usage, (&self.since, &now()?))
-    }
 }
 
 /// What a process needs to ask providers for the Catalog.

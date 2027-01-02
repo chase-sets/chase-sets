@@ -167,6 +167,29 @@ const itemRows: readonly Row[] = [
   }),
   inIndex(searched.hidden, "Pikachu to come", { status: "draft", blueprint_id: card }),
 ];
+/** The cards of `editionSet`, by Catalog's words for their printing. */
+export const editionItems: readonly Row[] = [
+  ["1st Edition", "first"],
+  ["1st Edition", "first"],
+  ["Shadowless", "shadowless"],
+  [" Shadowless - Red Cheeks ", "red-cheeks"],
+  ["Standard Set", "standard"],
+  ["Standard Set", "standard"],
+  ["Standard Set Foil", "standard-foil"],
+  ["1999-2000 Print", "last-print"],
+  ["Special Print - Cosmos Foil", "special-cosmos"],
+  ["Parallel Set - Reverse Foil", "reverse"],
+  ["1st Edition", "first", "draft"],
+  // No search finds a blank value.
+  ["1st Edition", " "],
+].map(([valueLabel, value, status = "active"], n) =>
+  inIndex(421 + n, `Card ${n} of an edition`, {
+    status,
+    field_filter_values: [rarity("common"), { ...printing(valueLabel), value }],
+    // The first is of a section too, and is found under both.
+    reference_filter_values: [ofSet("ref-editions"), ...(n === 0 ? [ofSet("ref-gallery")] : [])],
+  }),
+);
 
 const dimensions = [
   ["dim_form", "Form"],
@@ -247,6 +270,21 @@ const references: readonly Row[] = [
       relationships: [related(n === 4 ? "ref-game" : `ref-step-${n + 1}`)],
     }),
   ),
+];
+/** A release printed in several editions. The index has its id in lower case. */
+export const editionSet = reference("Editions", "set", { slug: "edition-set", updated_at: ago(day) });
+const sectionOf = (referenceId: string) => ({ relationshipType: "section-of", referenceId });
+/** The parts of it, and what is none: one not public yet and one that only belongs to it. */
+export const editionSections: readonly Row[] = [
+  reference("Gallery", "set", {
+    name: "The Editions: Gallery",
+    slug: "edition-gallery",
+    relationships: [related("ref-series"), sectionOf("ref-Editions")],
+  }),
+  reference("vault", "expansion", { slug: "edition-vault", relationships: [sectionOf("ref-Editions")] }),
+  reference("later", "set", { slug: "edition-later", status: "draft", relationships: [sectionOf("ref-Editions")] }),
+  reference("beside", "set", { slug: "edition-beside", relationships: [related("ref-Editions")] }),
+  reference("lost", "set", { slug: "edition-lost", relationships: [sectionOf("ref-nobody")] }),
 ];
 
 const selected = (optionId: string) => [{ dimensionId: "dim_form", optionId }];

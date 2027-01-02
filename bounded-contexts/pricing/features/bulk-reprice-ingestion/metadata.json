@@ -11,7 +11,7 @@
     "id": "pricing.bulk-reprice-jobs",
     "schedule": {
       "kind": "durable",
-      "laneCount": "pricingBulkRepriceJobLaneCount"
+      "laneCount": 1
     },
     "runnerExport": "createBulkRepriceIngestionJobRunners",
     "group": "jobs",

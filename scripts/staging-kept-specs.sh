@@ -37,9 +37,9 @@ export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${ma
 # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
 # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
 declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)
-# The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
+# The native Discovery host may still be catching up after the release. Wait, bounded and
 # before the lists' budgets start, for its category and search groups to report caught up
-# before the lists search the seeded items. The gate checks its budget between polls, so a hard
+# before the lists search the items they read. The gate checks its budget between polls, so a hard
 # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
 # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
 # finishing in time. Only its convergence fields are printed. In every case the lists still run.

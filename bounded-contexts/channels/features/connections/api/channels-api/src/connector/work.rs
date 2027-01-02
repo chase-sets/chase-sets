@@ -10,7 +10,8 @@ use super::{
     history::{self, due::Can},
     pairings::RETRY,
     skus::{Scope, is_ours},
-    taken::{CHANGES, TRACKED, UNTRACKED, Wanted},
+    taken::{CHANGES, TRACKED, Taken, UNTRACKED, Wanted},
+    unavailable,
 };
 use crate::{
     Row, configuration::Which, count, holds, iso, manual::bind::Said, manual::compose, read_on,
@@ -250,6 +251,15 @@ struct Given {
     messages: Option<Ask>,
 }
 
+/// What came of looking for work.
+enum Found {
+    Given(Box<Given>),
+    /// The access does not last long enough for any.
+    TooShort,
+    /// `Taken::TooSoon`
+    TooSoon,
+}
+
 impl Connector {
     /// None of what there is no room for here. Nothing has been done then.
     pub async fn works(
@@ -282,13 +292,15 @@ impl Connector {
             raises_wait: false,
             reads: false,
         };
-        let given = turn.takes(most, identity).await?;
-        let Some(given) = given else {
-            let lease = policy.lease_ms.to_string();
-            let told = vec![("x-channel-required-lease-ms", lease), turn.state()];
-            return Ok(Some(with(Answer::ok(policy.nothing()), told)?));
+        let told = match turn.takes(most, identity).await? {
+            Found::Given(given) => return turn.answer(*given).await.map(Some),
+            Found::TooShort => {
+                let lease = policy.lease_ms.to_string();
+                vec![("x-channel-required-lease-ms", lease), turn.state()]
+            }
+            Found::TooSoon => vec![turn.state()],
         };
-        turn.answer(given).await.map(Some)
+        Ok(Some(with(Answer::ok(policy.nothing()), told)?))
     }
 
     /// Whether what waits to be sent fits here, as far as one claim takes it.
@@ -430,13 +442,9 @@ impl Turn<'_> {
     }
 
     /// `reserveConnectorClaimedOperations`, while there is time for it.
-    async fn reserves(
-        &self,
-        most: i64,
-        kinds: Vec<&'static str>,
-    ) -> Result<Option<Value>, Refusal> {
+    async fn reserves(&self, most: i64, kinds: Vec<&'static str>) -> Result<Taken, Refusal> {
         if !self.reads || self.is_short()? {
-            return Ok(None);
+            return Ok(Taken::Given(None));
         }
         let of = self.by.of;
         let wanted = Wanted {
@@ -515,12 +523,8 @@ impl Turn<'_> {
             .await
     }
 
-    /// The work of this claim, in the order of `claim`. None where the access does not last long enough for any.
-    async fn takes(
-        &mut self,
-        most: i64,
-        identity: &mut Identity,
-    ) -> Result<Option<Given>, Refusal> {
+    /// The work of this claim, in the order of `claim`.
+    async fn takes(&mut self, most: i64, identity: &mut Identity) -> Result<Found, Refusal> {
         let (claim, of) = (self.claim, self.by.of);
         self.reads = self.takes_turns && self.is_active && claim.takes() && !self.is_short()?;
         let reads_orders = claim.orders == Some(May::Read) && claim.has_new_orders;
@@ -552,12 +556,15 @@ impl Turn<'_> {
         let waits =
             |kind: &&'static str| is_orders_turn && ["publish", "update", EXPORT].contains(kind);
         let now = kinds.iter().copied().filter(|kind| !waits(kind)).collect();
+        let Taken::Given(reservation) = self.reserves(most, now).await? else {
+            return Ok(Found::TooSoon);
+        };
         let mut given = Given {
-            reservation: self.reserves(most, now).await?,
+            reservation,
             ..Given::default()
         };
         if given.reservation.is_none() && self.is_active && self.is_short()? {
-            return Ok(None);
+            return Ok(Found::TooShort);
         }
         // Who would rather not have buyers told is asked only when nothing else waits.
         if claim.messages == Some(May::Ask) && self.may_read(&given) {
@@ -580,7 +587,11 @@ impl Turn<'_> {
         given.orders = self.orders(&given, identity).await?;
         // None can be read now after all, for example because their sales are being recorded.
         if is_orders_turn && given.reservation.is_none() && given.orders.is_none() {
-            given.reservation = self.reserves(most, kinds).await?;
+            // A row that was there a moment ago is never taken away.
+            let Taken::Given(reservation) = self.reserves(most, kinds).await? else {
+                return Err(unavailable("the row of a connection is gone"));
+            };
+            given.reservation = reservation;
         }
         if !skus_first {
             given.skus = self.skus(&given, identity).await?;
@@ -589,7 +600,7 @@ impl Turn<'_> {
         if !prices_first && !is_work(&given.orders) && !is_work(&given.skus) {
             given.prices = self.prices(&given, identity).await?;
         }
-        Ok(Some(given))
+        Ok(Found::Given(Box::new(given)))
     }
 
     /// `claimResponse`. With work that is all there is.

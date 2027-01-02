@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { correctTcgdexCard } from "./card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./card-variants";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
@@ -52,9 +53,24 @@ describe("the variants of a TCGdex card", () => {
       [["Standard Set*"], reverseFoil, masterBall],
     ],
     [
-      "me02.5-001, whose energy pattern has no Item of its own",
+      "me02.5-001, whose only reverse foil but the ball's has the energy pattern",
       { variants: marks, variants_detailed: [version("normal", null), ball("pokeball"), ball("energy")] },
-      [["Standard Set*"], reverseFoil, pokeBall],
+      [["Standard Set*"], ["Parallel Set - Energy Foil"], pokeBall],
+    ],
+    [
+      "M2a-001, with an energy pattern beside a plain one",
+      { variants: marks, variants_detailed: [version("normal", null), version("reverse", null), ball("energy")] },
+      [["Standard Set*"], reverseFoil, ["Parallel Set - Energy Foil"]],
+    ],
+    [
+      "sve-017, whose foil has no name here",
+      { variants: marks, variants_detailed: [version("normal", null), ball("tinsel")] },
+      [["Standard Set*"], ["Parallel Set"]],
+    ],
+    [
+      "dp5-92, with a league's foil beside a plain one",
+      { variants: marks, variants_detailed: [version("normal", null), version("reverse", null), ball("league")] },
+      [["Standard Set*"], reverseFoil],
     ],
     [
       "one marked in reverse foil alone",
@@ -79,7 +95,7 @@ describe("the variants of a TCGdex card", () => {
     expect(read(card).map(([name]) => name)).toEqual(["Standard Set*", ...reverseFoil, ...pokeBall]);
   });
 
-  it("tells Base Set's Unlimited, Shadowless and 1st Edition prints apart", () => {
+  it("tells Base Set's four prints apart", () => {
     // TCGdex base1-4.
     const charizard = {
       variants: { firstEdition: true, holo: true, normal: false, reverse: false },
@@ -91,11 +107,191 @@ describe("the variants of a TCGdex card", () => {
       ],
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     };
-    expect(read(charizard)).toEqual([
+    const prints = [
       ["Standard Set Foil*", "tcgplayer product:42382", "cardmarket product:273699"],
       ["Shadowless", "tcgplayer product:106999"],
       ["1st Edition", "tcgplayer product:106999:1st-edition"],
-    ]);
+    ];
+    const corrected = correctTcgdexCard(charizard, "base1", "en");
+    expect(read(corrected)).toEqual([...prints.slice(0, 2), ["1999-2000 Print"], prints[2]]);
+
+    // The same copyright line is no print of its own in Fossil, nor known of another language.
+    expect(read(correctTcgdexCard(charizard, "base3", "en"))).toEqual(prints);
+    expect(read(correctTcgdexCard(charizard, "base1", "de"))).toEqual(prints);
+
+    // A stored profile version without the name goes on as before.
+    const mapping = profile.normalizedObservationMapping;
+    const variantRules = mapping.variantRules.filter((rule) => rule.variantKey !== "1999-2000-print");
+    const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
+    const names = tcgdexCardVariants(older, corrected).map((variant) => variant.displayName);
+    expect(names).toEqual(["Standard Set Foil", "Shadowless", "1st Edition"]);
+  });
+
+  describe("prints that did not come in a booster pack", () => {
+    const labels = (card: Parameters<typeof correctTcgdexCard>[0], set = "dp5", language = "en") =>
+      read(correctTcgdexCard(card, set, language) as Parameters<typeof read>[0]);
+    const stamped = (type: string, product: number | null, stamp: readonly string[], more = {}) =>
+      version(type, product, { stamp, ...more });
+    const plain = [version("normal", 1), version("reverse", 1)];
+    const reverse = ["Parallel Set - Reverse Foil", "tcgplayer product:1:reverse-holofoil"];
+
+    it("are Items of their own, named by their stamps and foil, each with its product", () => {
+      // TCGdex dp5-20, with a staff print added.
+      const glaceon = {
+        variants: { normal: true, reverse: true, holo: true },
+        variants_detailed: [
+          ...plain,
+          stamped("normal", 2, ["platinum"]),
+          version("holo", 3, { foil: "cosmos" }),
+          stamped("holo", 4, ["staff", "pre-release"]),
+          stamped("reverse", 5, ["player-rewards-program"], { foil: "cosmos" }),
+        ],
+      };
+      expect(labels(glaceon)).toEqual([
+        ["Standard Set*", "tcgplayer product:1"],
+        // The only holo keeps the key an Item made before the foil had a name has.
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+        reverse,
+        ["Special Print - Platinum Stamp", "tcgplayer product:2"],
+        ["Special Print - Player Rewards Program Stamp, Cosmos Foil", "tcgplayer product:5"],
+        ["Special Print - Prerelease Staff Stamp", "tcgplayer product:4"],
+      ]);
+      const keys = tcgdexCardVariants(profile, correctTcgdexCard(glaceon, "dp5", "en")).map(({ key }) => key);
+      expect(keys).toEqual([
+        "standard",
+        "holofoil",
+        "reverse-holo",
+        "special-platinum",
+        "special-player-rewards-program-cosmos",
+        "special-pre-release-staff",
+      ]);
+    });
+
+    it("have a variant beside the card's ordinary holo", () => {
+      const card = {
+        variants: { holo: true, reverse: true },
+        variants_detailed: [version("holo", 1), version("reverse", 1), version("holo", 3, { foil: "cosmos" })],
+      };
+      expect(labels(card)).toEqual([
+        ["Standard Set Foil*", "tcgplayer product:1"],
+        reverse,
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+      ]);
+    });
+
+    it.each([
+      ["a World Championship deck's copy", stamped("normal", 2, ["jason-klaczynski"])],
+      ["an oversized card", stamped("normal", 2, ["snowflake"], { size: "jumbo" })],
+      ["a misprint", version("normal", 2, { subtype: "no-e-reader" })],
+      ["a misprint with a stamp", stamped("normal", 2, ["snowflake"], { subtype: "d-edition-error" })],
+      ["a reverse foil's look", version("reverse", 2, { foil: "league" })],
+      ["a stamp beside a known one", stamped("normal", 2, ["snowflake", "?"])],
+      ["a foil with a stamp's name", version("holo", 2, { foil: "snowflake" })],
+      ["a 1st Edition's foil", stamped("holo", 2, ["1st-edition"], { foil: "cosmos" })],
+      ["two stamps written as one", stamped("normal", 2, ["pre-release+staff"])],
+      ["an unknown subtype", stamped("normal", 2, ["snowflake"], { subtype: [] })],
+      ["an unknown foil", stamped("normal", 2, ["snowflake"], { foil: 5 })],
+      ["a name that TCGdex states", stamped("normal", 2, ["a-champion"], { specialPrint: "snowflake" })],
+    ])("leave out %s", (_, detail) => {
+      const card = { variants: { normal: true, reverse: true }, variants_detailed: [...plain, detail] };
+      expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
+    });
+
+    it("are not the holo that packs had, when the card has no other finish than that and its reverse foil", () => {
+      const card = {
+        variants: { holo: true, reverse: true },
+        variants_detailed: [
+          version("holo", 3, { foil: "cosmos" }),
+          plain[1],
+          version("normal", 7, { subtype: "no-e-reader" }),
+        ],
+      };
+      expect(labels(card)).toEqual([
+        ["Standard Set Foil*", "tcgplayer product:3"],
+        [reverse[0], "tcgplayer product:1"],
+      ]);
+    });
+
+    it("go on beside an entry that is no version", () => {
+      const details = [...plain, 42, stamped("normal", 2, ["snowflake"], { specialPrint: "staff" })];
+      const card = { variants: { normal: true, reverse: true }, variants_detailed: details as typeof plain };
+      expect(labels(card).map(([label]) => label)).toEqual([
+        "Standard Set*",
+        "Parallel Set - Reverse Foil",
+        "Special Print - Snowflake Stamp",
+      ]);
+    });
+
+    it("leave out a name that two finishes share", () => {
+      const card = {
+        variants: { normal: true, reverse: true },
+        variants_detailed: [...plain, stamped("normal", 2, ["snowflake"]), stamped("holo", 3, ["snowflake"])],
+      };
+      expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
+    });
+
+    it("keep the card's own holo however TCGdex writes it, and never take a misprint for it", () => {
+      const cosmos = version("holo", 3, { foil: "cosmos" });
+      const card = (...more: ReturnType<typeof version>[]) =>
+        labels({ variants: { normal: true, holofoil: true }, variants_detailed: [plain[0], ...more] });
+      const own = [
+        ["Standard Set*", "tcgplayer product:1"],
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+      ];
+      expect(card(cosmos)).toEqual(own);
+      expect(card(version("holo", 7, { subtype: "no-e-reader" }), cosmos)).toEqual(own);
+      expect(card(version("holofoil", 2), cosmos)).toEqual([
+        own[0],
+        ["Standard Set Foil", "tcgplayer product:2"],
+        own[1],
+      ]);
+    });
+
+    it("do not take the product recorded for the whole card", () => {
+      const card = {
+        variants: { normal: true, holo: true },
+        variants_detailed: [plain[0], version("holo", null, { foil: "cosmos" })],
+        thirdParty: { tcgplayer: 9 },
+        pricing: { tcgplayer: { holofoil: { productId: 9 } } },
+      };
+      expect(labels(card)).toEqual([["Standard Set*", "tcgplayer product:1"], ["Special Print - Cosmos Foil"]]);
+    });
+
+    it("each have a name and a key of their own", () => {
+      const rules = profile.normalizedObservationMapping.variantRules;
+      for (const all of [rules.map((rule) => rule.variantKey), rules.map((rule) => rule.displayName)])
+        expect(new Set(all).size).toBe(all.length);
+    });
+
+    it("are the card itself where it has no ordinary print, in a promo series and in another language", () => {
+      const only = { variants: { holo: true }, variants_detailed: [stamped("holo", 2, ["snowflake"])] };
+      expect(labels(only).map(([label]) => label)).toEqual(["Standard Set Foil*"]);
+      const card = { variants: { normal: true }, variants_detailed: [plain[0], stamped("holo", 2, ["snowflake"])] };
+      expect(labels(card)).toHaveLength(2);
+      for (const [set, language] of [
+        ["svp", "en"],
+        ["pop7", "en"],
+        ["dp5", "de"],
+      ])
+        expect(labels(card, set, language).map(([label]) => label)).toEqual(["Standard Set*"]);
+      const stated = {
+        ...card,
+        variants_detailed: [plain[0], stamped("holo", 2, ["staff"], { specialPrint: "staff" })],
+      };
+      expect(labels(stated, "dp5", "de")).toHaveLength(1);
+    });
+
+    it("stay unnamed for a stored profile version without them", () => {
+      const mapping = profile.normalizedObservationMapping;
+      const variantRules = mapping.variantRules.filter((rule) => !rule.variantKey.startsWith("special-"));
+      const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
+      const card = {
+        variants: { normal: true, holo: true },
+        variants_detailed: [plain[0], version("holo", 3, { foil: "cosmos" }), stamped("normal", 2, ["snowflake"])],
+      };
+      const names = tcgdexCardVariants(older, correctTcgdexCard(card, "dp5", "en")).map((of) => of.displayName);
+      expect(names).toEqual(["Standard Set", "Standard Set Foil"]);
+    });
   });
 
   it("gives the red-cheeked Pikachu its own Item and leaves other special versions out", () => {
@@ -186,6 +382,49 @@ describe("the variants of a TCGdex card", () => {
       ["Premium Parallel Set - Poke Ball", "tcgplayer product:610536"],
       ["Premium Parallel Set - Master Ball", "tcgplayer product:610637"],
     ]);
+  });
+
+  it("gives each pattern of Ascended Heroes its own Item and product", () => {
+    // TCGdex me02.5-044.
+    const hoothoot = {
+      variants: { normal: true, reverse: true },
+      variants_detailed: [
+        version("normal", 675856),
+        version("reverse", 676888, { foil: "duskball" }),
+        version("reverse", 677028, { foil: "energy" }),
+      ],
+    };
+    expect(read(hoothoot)).toEqual([
+      ["Standard Set*", "tcgplayer product:675856"],
+      ["Parallel Set - Energy Foil", "tcgplayer product:677028"],
+      ["Premium Parallel Set - Dusk Ball", "tcgplayer product:676888"],
+    ]);
+    // The Item made before the pattern had a name stays the same one.
+    expect(tcgdexCardVariants(profile, hoothoot).map(({ key }) => key)).toEqual([
+      "standard",
+      "reverse-holo",
+      "dusk-ball",
+    ]);
+  });
+
+  it("names no look that a stored profile version has no rule for", () => {
+    const older = {
+      ...profile,
+      normalizedObservationMapping: {
+        ...profile.normalizedObservationMapping,
+        variantRules: profile.normalizedObservationMapping.variantRules.filter(({ variantKey }) =>
+          ["standard", "holofoil", "reverse-holo", "poke-ball", "master-ball"].includes(variantKey),
+        ),
+      },
+    };
+    for (const foil of ["duskball", "energy", "tinsel"]) {
+      const card = { variants: marks, variants_detailed: [version("normal", null), ball(foil), ball("pokeball")] };
+      expect(tcgdexCardVariants(older, card).map(({ key, displayName }) => [key, displayName])).toEqual([
+        ["standard", "Standard Set"],
+        ["reverse-holo", "Parallel Set - Reverse Foil"],
+        ["poke-ball", "Premium Parallel Set - Poke Ball"],
+      ]);
+    }
   });
 
   it("prefers the ordinary version of a variant, then another foil, then a stamped one, never a jumbo", () => {

@@ -63,14 +63,40 @@ pub const VARIANTS: &[Synonym] = &[
         "Shadowless - Red Cheeks",
         &["unlimited", "unlimited-holofoil"],
     ),
+    ("1999-2000 Print", &["unlimited", "unlimited-holofoil"]),
     ("1st Edition", &["first-edition", "first-edition-holofoil"]),
     ("Parallel Set - Reverse Foil", &["reverse-holofoil"]),
-    ("Premium Parallel Set - Poke Ball", &["holofoil"]),
+    ("Parallel Set", &["reverse-holofoil"]),
+    ("Parallel Set - Energy Foil", &["reverse-holofoil"]),
+    ("Parallel Set - Firework Foil", &["reverse-holofoil"]),
+    ("Parallel Set - Set Logo Stamp", &["reverse-holofoil"]),
+    (
+        "Premium Parallel Set - Poke Ball",
+        &["holofoil", "reverse-holofoil"],
+    ),
     ("Premium Parallel Set - Master Ball", &["holofoil"]),
+    ("Premium Parallel Set - Dusk Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Friend Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Love Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Quick Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Team Rocket", &["reverse-holofoil"]),
     ("Nonfoil", &["normal"]),
     ("Foil", &["foil"]),
     ("Etched Foil", &["foil"]),
 ];
+
+/// Before the name of a print that did not come in a booster pack (`catalogSpecialPrintCardVariantPrefix`),
+/// and the printings such a label proves: its product tells the print and its SKU only the finish.
+pub const SPECIAL_PRINT: Synonym = (
+    "Special Print - ",
+    &[
+        "normal",
+        "holofoil",
+        "reverse-holofoil",
+        "unlimited",
+        "unlimited-holofoil",
+    ],
+);
 
 /// The printings TCGplayer can list under another printing's product, by the
 /// ending of the Catalog key each has there.
@@ -127,6 +153,9 @@ pub fn shared_printing(printing: &str) -> Option<&'static str> {
 /// `catalogCardVariantPrintingKeys`: None when the label proves nothing either way.
 pub fn proven_printings(variant: Option<&str>) -> Option<&'static [&'static str]> {
     let variant = key(variant?);
+    if variant.starts_with(&key(SPECIAL_PRINT.0)) {
+        return Some(SPECIAL_PRINT.1);
+    }
     let known = VARIANTS.iter().find(|(label, _)| key(label) == variant);
     known.map(|(_, printings)| *printings)
 }

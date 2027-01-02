@@ -70,15 +70,15 @@ fn the_typescript_is_the_one_this_follows() {
                 "export async function runQuiescedBootstrap(",
                 "\n}\n",
             ),
-            0x39b8_8312_da70_5096,
+            0x2789_3bfc_4390_1623,
         ),
         (
             part(QUIESCE, "export function createKubernetesClient(", "\n}\n"),
-            0x9938_9f5f_638b_b511,
+            0x74d0_573c_555d_6a55,
         ),
         (
             part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
-            0xdac5_df3c_aacb_28f7,
+            0x2276_68e8_1eb9_0255,
         ),
         // `agent_grant_revocation.rs`
         (
@@ -144,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x1fb7_f245_67bb_71a6,
+            0x5340_2899_0082_81e1,
         ),
         (
             part(
@@ -217,9 +217,9 @@ fn the_typescript_is_the_one_this_follows() {
             part(
                 OBSERVABILITY,
                 "export function projectionFreshnessAuditMetricRecords(",
-                "\nexport function projectionInlineApplyOutcomeMetricRecord(",
+                "\nexport function recordProjectionWakeNotificationEmitted(",
             ),
-            0xcfcf_1332_0019_033b,
+            0x9103_4f9c_f652_9ab0,
         ),
         (
             part(
@@ -233,7 +233,7 @@ fn the_typescript_is_the_one_this_follows() {
             part(
                 OBSERVABILITY,
                 "const projectionFreshnessEvaluationCounter =",
-                "\nconst projectionFreshnessWakeRequestCounter =",
+                "\nconst projectionWakeNotificationCounter =",
             ),
             0x96e5_3de7_d4c1_3ab4,
         ),

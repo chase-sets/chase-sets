@@ -121,8 +121,73 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "neo4",
 ]);
 
-/** Expansions whose reverse foil carries the expansion's logo. TCGdex lists it as a stamped version and marks none. */
+/** Expansions whose reverse foil TCGdex lists as a stamped version and marks nowhere. */
 const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
+
+/**
+ * Expansions whose reverse foils all look the same way, where TCGdex's API says so as a stamp or not at all:
+ * the set's logo in EX Team Rocket Returns to EX Power Keepers, fireworks in Legendary Collection. In `swsh1` it
+ * names a Quick Ball pattern of two Quick Ball cards, which is no parallel of its own.
+ */
+const reverseFoilLookBySet: ReadonlyMap<string, "set-logo" | "firework" | null> = new Map([
+  ...["ex7", "ex8", "ex9", "ex10", "ex11", "ex12", "ex13", "ex14", "ex15", "ex16"].map(
+    (setId) => [setId, "set-logo"] as const,
+  ),
+  ["lc", "firework"] as const,
+  ["swsh1", null] as const,
+]);
+
+/**
+ * The name of Base Set's last print here. Its cards have 1999-2000 in the copyright line. TCGdex calls it by a
+ * word that it also has for cards of Fossil, which are no print of their own: they share their products with the
+ * Unlimited ones.
+ */
+export const baseSetLastPrint = "1999-2000";
+
+function withLastPrint(card: CorrectableCard): Partial<CorrectableCard> {
+  if (!card.variants_detailed) return {};
+  return {
+    variants_detailed: card.variants_detailed.map((detail) =>
+      detail.subtype === "1999-2000-copyright" ? { ...detail, subtype: baseSetLastPrint } : detail,
+    ),
+  };
+}
+
+type GalleryRarities = readonly (readonly [lastNumber: number, rarity: string])[];
+
+const trainerGalleryRarities = (lastHolo: number, lastV: number): GalleryRarities => [
+  [lastHolo, "Trainer Gallery Holo Rare"],
+  [lastV, "Trainer Gallery Holo Rare V or VMAX"],
+  [28, "Trainer Gallery Ultra Rare"],
+  [30, "Trainer Gallery Secret Rare"],
+];
+
+/**
+ * The rarities of the galleries' own cards, by the last number of each. TCGdex has the main set's words for
+ * them. The Galarian Gallery's names are those of the legend in the player's guide of the Crown Zenith Elite
+ * Trainer Box. The Trainer Galleries' names and all numbers are those of the sets' lists on Bulbapedia, such as
+ * https://bulbapedia.bulbagarden.net/wiki/Crown_Zenith_(TCG), but for `swsh10tg`, whose numbers follow from the
+ * cards: V and VMAX, then Supporters, then the two golden ones. Only English names are known.
+ */
+const galleryRarities = new Map<string, GalleryRarities>([
+  ["swsh9tg", trainerGalleryRarities(12, 23)],
+  ["swsh10tg", trainerGalleryRarities(12, 23)],
+  ["swsh11tg", trainerGalleryRarities(11, 22)],
+  ["swsh12tg", trainerGalleryRarities(11, 22)],
+  [
+    "swsh12.5gg",
+    [
+      [34, "Galarian Gallery Holo Rare"],
+      [66, "Galarian Gallery Ultra Rare"],
+      [70, "Galarian Gallery Secret Rare"],
+    ],
+  ],
+]);
+
+function galleryRarity(card: CorrectableCard, setId: string): string | undefined {
+  const number = Number(/^(?:TG|GG)(\d+)$/.exec(String(card.localId ?? ""))?.[1] ?? 0);
+  return number > 0 ? galleryRarities.get(setId)?.find(([last]) => number <= last)?.[1] : undefined;
+}
 
 /**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
@@ -225,20 +290,25 @@ const japaneseCardCorrections: ReadonlyMap<string, Readonly<{ rarity: string; fi
 
 /** `setPrintedCount` is the printed count the set's own record states, for a card whose record leaves it out. */
 export function correctTcgdexCard<Card extends CorrectableCard>(
-  card: Card,
+  stated: Card,
   setId: string,
   languageCode: string,
   setPrintedCount?: number,
 ): Card {
+  const card = withoutSpecialPrints(stated);
   const language = languageCode.toLowerCase();
   const corrected = {
     ...card,
     ...(language === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "en" && setId === "base1" ? withLastPrint(card) : {}),
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
-  const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
+  const finished = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
+  const printed = language === "en" ? withSpecialPrints(finished, setId) : finished;
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
+  if (ofGallery) return { ...printed, rarity: ofGallery };
   if (printed.rarity && printed.rarity !== "None") return printed;
   const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
   if (listed) return { ...printed, rarity: listed };
@@ -590,6 +660,93 @@ export function specialCopyFinishes(
 /** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
 export function isFirstEditionStamp(stamp: unknown): boolean {
   return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
+}
+
+/** The card with the look of its set's reverse foils. It changes what they are called and not which there are. */
+function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const look = reverseFoilLookBySet.get(setId);
+  if (look === undefined || !card.variants_detailed) return card;
+  return {
+    ...card,
+    variants_detailed: card.variants_detailed.map((detail) => {
+      const isOrdinary = detail.type === "reverse" && !detail.subtype && (!detail.size || detail.size === "standard");
+      if (!isOrdinary) return detail;
+      if (look === null) return detail.foil === "quickball" ? { ...detail, foil: "" } : detail;
+      const isPlain = [detail.stamp ?? []].flat().length === 0 || (look === "set-logo" && isLogoReverseFoil(detail));
+      if (detail.foil || !isPlain) return detail;
+      const { stamp: _stamp, ...version } = detail;
+      return { ...version, foil: look };
+    }),
+  };
+}
+
+/**
+ * The card with a name for each print that did not come in a booster pack: its stamps in alphabetical order, and
+ * then its foil, as in `pre-release+staff` and `gamestop+foil:cosmos`. Which of these names are a variant is up to
+ * the profile.
+ *
+ * Only a card with an ordinary print has special ones, and a foil alone is one only beside a normal print or a
+ * plain holo: a card with no other finish than a holo and its reverse foil came in packs as that holo. In a promo
+ * or POP series each card is the print it is.
+ * Two finishes under one name are not told apart by it, so neither gets it.
+ */
+function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const details = card.variants_detailed ?? [];
+  if (blackStarPromoSetIds.has(setId) || /^pop\d+$/.test(setId) || !details.some(isOrdinaryPrint)) return card;
+  const isInPacks = details.some(
+    (detail) =>
+      isOrdinaryPrint(detail) && isNoSubtype(detail.subtype) && ["normal", "holo"].some((of) => of === detail.type),
+  );
+  const names = details.map(specialPrintName).map((name) => (name?.startsWith("foil:") && !isInPacks ? null : name));
+  return {
+    ...card,
+    variants_detailed: details.map((detail, index) => {
+      const name = names[index];
+      return name && names.filter((other) => other === name).length === 1 ? { ...detail, specialPrint: name } : detail;
+    }),
+  };
+}
+
+/** The name is ours, so one that TCGdex states says nothing. */
+function withoutSpecialPrints<Card extends CorrectableCard>(card: Card): Card {
+  const details = card.variants_detailed;
+  const isStated = (detail: unknown) => typeof detail === "object" && detail !== null && "specialPrint" in detail;
+  if (!details?.some(isStated)) return card;
+  const withoutName = ({ specialPrint: _stated, ...detail }: (typeof details)[number]) => detail;
+  return { ...card, variants_detailed: details.map((detail) => (isStated(detail) ? withoutName(detail) : detail)) };
+}
+
+/** TCGdex's stamps and foils are small words with dashes. Anything else is no name we know. */
+const printWord = /^[a-z0-9-]+$/;
+
+function specialStamps(detail: Readonly<Record<string, unknown>>): readonly string[] {
+  return [detail.stamp ?? []]
+    .flat()
+    .filter((stamp): stamp is string => typeof stamp === "string" && stamp.trim() !== "" && !isFirstEditionStamp(stamp))
+    .map((stamp) => stamp.trim());
+}
+
+function isOrdinaryPrint(detail: Readonly<Record<string, unknown>>): boolean {
+  return (
+    (detail.size ?? "standard") === "standard" &&
+    specialStamps(detail).length === 0 &&
+    (!detail.foil || detail.type === "reverse")
+  );
+}
+
+function isNoSubtype(subtype: unknown): boolean {
+  return [null, "", "unlimited"].some((of) => of === (subtype ?? null));
+}
+
+function specialPrintName(detail: Readonly<Record<string, unknown>>): string | null {
+  const { size, subtype, type } = detail;
+  const foil = detail.foil ?? "";
+  const isPlain = (size ?? "standard") === "standard" && isNoSubtype(subtype);
+  const isFoilAlone = type === "holo" && foil !== "" && [detail.stamp ?? []].flat().length === 0;
+  const stamps = [...specialStamps(detail)].sort();
+  if (!isPlain || (stamps.length === 0 && !isFoilAlone) || typeof foil !== "string") return null;
+  if (![...stamps, ...(foil ? [foil] : [])].every((word) => printWord.test(word))) return null;
+  return [...stamps, ...(foil ? [`foil:${foil}`] : [])].join("+");
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

@@ -40,6 +40,8 @@ export type ChannelSkuCatalogTarget = Readonly<{
   /** The item's Catalog card number, when Catalog set one: a listing with another number is another card. */
   cardNumber: string | null;
   blueprintId: string | null;
+  /** The seller has another printing of this card, so the only edition it came in settles nothing (`provesOnlyEdition`). */
+  holdsOtherPrinting?: boolean;
 }>;
 
 /**
@@ -113,6 +115,8 @@ export type ChannelSkuResolution =
       selectedOptions: readonly InventorySelectedOptionEntry[];
       /** Present when the item has a form: what proved it. */
       formEvidence: ChannelSkuFormEvidence | null;
+      /** Only the edition the card came in names its printing, so it may not join another printing of the seller's. */
+      printingSettledByCard?: true;
     }>
   | Readonly<{
       kind: "needs-you";
@@ -143,6 +147,16 @@ const dimensionNames: Readonly<Record<FactDimension, readonly string[]>> = {
 export const channelSkuPrintingConfirmationDimensionId = "channel-sku:printing";
 export function channelSkuPrintingConfirmationOptionId(printing: string): string {
   return `printing:${key(printing)}`;
+}
+
+/**
+ * Whether two SKUs of one card name the same printing. TCGplayer has more than one name for an
+ * edition (`1st Edition`, `First Edition`); every other name is compared as it is written.
+ */
+export function isSamePrinting(one: string, other: string): boolean {
+  if (key(one) === key(other)) return true;
+  const editions = tcgplayerOptionKeysFor(one, tcgplayerYugiohPrintingSynonyms);
+  return tcgplayerOptionKeysFor(other, tcgplayerYugiohPrintingSynonyms).some((edition) => editions.includes(edition));
 }
 
 /** Values that carry no distinction when the Catalog Item has no dimension for them. */
@@ -267,6 +281,8 @@ export function resolveChannelSku(
   if (unsupported) return { kind: "excluded", reason: unsupported };
   const selection: InventorySelectedOptionEntry[] = [];
   let formEvidence: ChannelSkuFormEvidence | null = null;
+  const onlyEdition = !target.holdsOtherPrinting && provesOnlyEdition(target, listingNumber, facts.printing);
+  let printingSettledByCard = false;
   const ask = (
     question: ChannelSkuQuestion,
     dimensionId: string,
@@ -327,7 +343,7 @@ export function resolveChannelSku(
       // carrying the Product it becomes once raw is confirmed. A card that settles its own printing
       // carries none: it is matched then from the card as it is then.
       const ifRaw =
-        rawOption && !provesOnlyEdition(target, listingNumber, facts.printing)
+        rawOption && !onlyEdition
           ? resolveChannelSku(
               facts,
               target,
@@ -386,7 +402,8 @@ export function resolveChannelSku(
       }
       const fit = printingWithoutDimension(facts, target.cardVariant);
       if (fit === "excluded") return { kind: "excluded", reason: exclusionFor.printing };
-      if (fit === "ask" && !provesOnlyEdition(target, listingNumber, facts.printing)) {
+      if (fit === "ask" && onlyEdition) printingSettledByCard = true;
+      else if (fit === "ask") {
         // Nothing proves which printing this card stands for, so its listing's printing never
         // defaults to it: the seller confirms, once, that this listing is this card.
         const optionId = channelSkuPrintingConfirmationOptionId(facts.printing);
@@ -423,6 +440,7 @@ export function resolveChannelSku(
       productId: descriptor.productId,
       selectedOptions: descriptor.selection,
       formEvidence,
+      ...(printingSettledByCard ? { printingSettledByCard } : {}),
     };
   } catch {
     return needsDetails(target, selection);
@@ -503,7 +521,7 @@ export function provesOnlyEdition(
  * segment, so `LOB-EN001` and `LOB-001` agree), the prefixes must agree too: `GG05` is not `TG05`.
  * Either side missing, or carrying no digits, proves nothing.
  */
-function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
+export function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
   const listing = cardNumberParts(listingNumber);
   const item = cardNumberParts(itemNumber);
   if (listing === null || item === null) return true;

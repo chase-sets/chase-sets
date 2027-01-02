@@ -20,7 +20,6 @@ import {
   postWriteConsistencyEventAttributes,
   projectionFreshnessAuditMetricRecords,
   projectionInterestIndexLookupMetricRecord,
-  projectionInlineApplyOutcomeMetricRecord,
   projectionWakeIntentEnqueueOutcomeMetricRecord,
   publicPresenceWaitlistAnalyticsAttributes,
   recordCheckoutObservabilityEvent,
@@ -33,7 +32,6 @@ import {
   recordDiscoveryQueryEmbeddingLoad,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
-  recordProjectionInlineApplyOutcome,
   recordProjectionWakeIntentEnqueueOutcome,
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeNotificationEmitted,
@@ -1320,8 +1318,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 2,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1345,8 +1341,6 @@ describe("projection freshness observability", () => {
       },
     });
     expect(records.pending).toEqual([]);
-    expect(records.wakeRequests).toEqual([]);
-    expect(records.workSignalErrors).toEqual([]);
   });
 
   it("stops both receipt counts at 3, because a caller chooses them", () => {
@@ -1368,8 +1362,6 @@ describe("projection freshness observability", () => {
         receiptSourceCount,
         receiptEventCount,
         dependencies: [],
-        wakeRequestCount: 0,
-        workSignalError: null,
         pending: [],
       }).evaluations[0];
       return [attributes.receipt_source_count, attributes.receipt_event_count];
@@ -1397,8 +1389,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [],
-      wakeRequestCount: 2,
-      workSignalError: "present",
       pending: [
         {
           targetContextName: "checkout",
@@ -1438,23 +1428,6 @@ describe("projection freshness observability", () => {
         },
       },
     ]);
-    expect(records.wakeRequests).toEqual([
-      {
-        wakeRequestCount: 2,
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
-    expect(records.workSignalErrors).toEqual([
-      {
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
     expect(JSON.stringify(records)).not.toContain("chk_");
     expect(JSON.stringify(records)).not.toContain("account_");
     expect(JSON.stringify(records)).not.toContain("todd.skelton");
@@ -1479,8 +1452,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 0,
       receiptEventCount: 0,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1514,8 +1485,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1632,41 +1601,6 @@ describe("platform policy stale-served observability", () => {
 });
 
 describe("projection wake pipeline observability", () => {
-  it("records support-safe inline apply outcomes per attempt", () => {
-    expect(
-      projectionInlineApplyOutcomeMetricRecord({
-        outcome: "deferred",
-        reason: "predecessor-gap",
-        sourceContextName: "checkout",
-        targetContextName: "checkout",
-        projectionName: "checkout.session-projection",
-        subscriptionName: "checkout.session-projection",
-        durationMs: 4.6,
-      }),
-    ).toEqual({
-      attributes: {
-        outcome: "deferred",
-        reason: "predecessor-gap",
-        source_context: "checkout",
-        target_context: "checkout",
-        projection: "checkout.session-projection",
-        subscription: "checkout.session-projection",
-      },
-      durationMs: 5,
-    });
-    expect(() =>
-      recordProjectionInlineApplyOutcome({
-        outcome: "failed",
-        reason: "handler-failed",
-        sourceContextName: "checkout",
-        targetContextName: "checkout",
-        projectionName: "checkout.session-projection",
-        subscriptionName: "checkout.session-projection",
-        durationMs: Number.NaN,
-      }),
-    ).not.toThrow();
-  });
-
   it("records wake notification emissions without throwing", () => {
     expect(() =>
       recordProjectionWakeNotificationEmitted({

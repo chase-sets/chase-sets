@@ -585,6 +585,8 @@
       "NATIVE_CATALOG_PICTURE_REGION": "nyc3",
       "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": "b",
       "NATIVE_CATALOG_PRODUCTION": "off",
+      "NATIVE_CATALOG_SCRYDEX_KEY": "",
+      "NATIVE_CATALOG_SCRYDEX_TEAM": "",
       "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
       "NATIVE_EASYPOST_API_KEY": "a",
       "NATIVE_EASYPOST_MODE": "test",
@@ -1367,6 +1369,8 @@
         "NATIVE_CATALOG_PICTURE_REGION": null,
         "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": null,
         "NATIVE_CATALOG_PRODUCTION": null,
+        "NATIVE_CATALOG_SCRYDEX_KEY": null,
+        "NATIVE_CATALOG_SCRYDEX_TEAM": null,
         "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": null,
         "NATIVE_EASYPOST_API_KEY": null,
         "NATIVE_EASYPOST_MODE": null,
@@ -2735,58 +2739,6 @@
       }
     },
     {
-      "name": "a second lane of each but the imports",
-      "env": {
-        "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2",
-        "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT": "2",
-        "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT": "2",
-        "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "2",
-        "PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT": "2",
-        "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT": "2",
-        "PRICING_BULK_REPRICE_JOB_LANE_COUNT": "2",
-        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT": "2"
-      },
-      "begins": [
-        "job:catalog.authoring-bulk-jobs.lane-2",
-        "job:channels.outbound-operations.lane-2",
-        "job:inventory.import-batch-jobs.lane-2",
-        "job:pricing.bulk-reprice-jobs.lane-2",
-        "job:pricing.recommendation-jobs.lane-2",
-        "job:pricing.repricing-dry-run-jobs.lane-2",
-        "job:pricing.repricing-evaluation-jobs.lane-2",
-        "job:settlement.payout-reconciliation-jobs.lane-2"
-      ],
-      "ends": [],
-      "leftOut": [],
-      "given": {
-        "NATIVE_CATALOG_CLAIMS": "2",
-        "NATIVE_CATALOG_CLAIMS_PER_JOB": "2"
-      }
-    },
-    {
-      "name": "a second lane of imports",
-      "env": {
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": "2"
-      },
-      "begins": ["job:catalog.source-observation-integration-jobs.lane-2"],
-      "ends": [],
-      "leftOut": [],
-      "refused": [["job:catalog.source-observation-integration-jobs.lane-1", "catalog-imports"]]
-    },
-    {
-      "name": "a number of import lanes that is none",
-      "env": {
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": ""
-      },
-      "begins": [],
-      "ends": [],
-      "leftOut": [],
-      "given": {}
-    },
-    {
       "name": "one lane of promotions",
       "env": {
         "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "1"
@@ -2838,6 +2790,59 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
+      "given": {}
+    },
+    {
+      "name": "an account at Scrydex in staging",
+      "env": {
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_SCRYDEX_KEY": "a",
+        "NATIVE_CATALOG_SCRYDEX_TEAM": "b"
+      }
+    },
+    {
+      "name": "an account at Scrydex in production",
+      "env": {
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
+        "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_ENVIRONMENT": "production",
+        "NATIVE_CATALOG_PRODUCTION": "on",
+        "NATIVE_CATALOG_SCRYDEX_KEY": "a",
+        "NATIVE_CATALOG_SCRYDEX_TEAM": "b",
+        "NATIVE_EBAY_CLIENT_SECRET": "PRD-b",
+        "NATIVE_EBAY_ENVIRONMENT": "production",
+        "NATIVE_EVIDENCE_BINDING_JSON": "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
+        "NATIVE_EVIDENCE_ENVIRONMENT": "production",
+        "NATIVE_STRIPE_SECRET_KEY": "sk_live_a"
+      }
+    },
+    {
+      "name": "an account at Scrydex in a preview",
+      "env": {
+        "DEPLOYMENT_ENVIRONMENT": "preview",
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": ["support-evidence-operation-cleanup"],
+      "leftOut": ["support-evidence-operation-cleanup"],
       "refused": [["job:catalog.source-observation-integration-jobs.lane-1", "catalog-imports"]]
     },
     {

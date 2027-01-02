@@ -308,7 +308,7 @@ async function counts(db: PgQueryable) {
     db,
     tables
       .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
-      .join(" UNION ALL "),
+      .join(" UNION ALL ") + " ORDER BY name",
   );
 }
 // Each side mints the ids of the Channels events it appends.
@@ -858,12 +858,37 @@ it.skipIf(!config)(
         await catalog("catalog-1", "external-catalog-item-reference-unlinked");
         await both("b-unlinked");
         await referenced("catalog-1", "product:1");
-        await connected("a", { status: "paused" });
-        await channels("channels.connection-a", "connection.paused", { connectionId: "a" });
-        await both("b-connection-paused");
-        await connected("a");
-        await channels("channels.connection-a", "connection.resumed", { connectionId: "a" });
-        await both("b-connection-resumed");
+        // A pause takes nothing down. What changes meanwhile is wanted at once, so resuming adds nothing.
+        const turned = async (kind: string, status: string, tag = "b-connection-" + kind) => {
+          await connected("a", { status });
+          await channels("channels.connection-a", "connection." + kind, { connectionId: "a" });
+          await both(tag);
+        };
+        await turned("paused", "paused");
+        await turned("resumed", "active");
+        await turned("paused", "paused", "b-connection-paused-again");
+        await listed("l-a", { price_amount: "22.00" });
+        await marketplace("l-a", "price-updated");
+        await both("b-paused-repriced");
+        await held("hold-1", "item-l-a", 1);
+        await inventory("hold.placed", { itemId: "item-l-a", holdId: "hold-1" });
+        await both("b-paused-held");
+        await turned("resumed", "active", "b-connection-resumed-changed");
+        // One that sells out during a pause is taken off, and is back before the connection is.
+        await turned("paused", "paused", "b-connection-paused-sold-out");
+        await held("hold-1", "item-l-a", 4);
+        await inventory("hold.extended", { holdId: "hold-1" });
+        await both("b-paused-sold-out");
+        await held("hold-1", "item-l-a", 4, "released");
+        await inventory("hold.released", { holdId: "hold-1" });
+        await both("b-paused-back");
+        await listed("l-a");
+        await marketplace("l-a", "price-updated");
+        await both("b-paused-as-before");
+        await turned("resumed", "active", "b-connection-resumed-as-before");
+        await turned("disconnected", "disconnected");
+        await turned("connected", "pending-setup");
+        await turned("activated", "active");
         await connected("other", { provider_key: "synthetic", account_id: "account-2" });
         await settings("other");
         await listed("l-other", { account_id: "account-2" });
@@ -1760,8 +1785,20 @@ const RECEIPTS = [
   "b-unset=0,0,0,3 | run a/connection:a; blocked l-a publication-settings-missing; complete 1",
   "b-ambiguous=0,1,0,3 | run a/catalog-item:catalog-1; update l-a 2000x4; complete 1",
   "b-unlinked=0,1,0,2 | run a/catalog-item:catalog-1; complete 1",
-  "b-connection-paused=0,0,0,4 | run a/connection:a; delist l-a 2301x0 connection-not-active; complete 1",
-  "b-connection-resumed=0,0,0,4 | run a/connection:a; update l-a 2000x4; complete 1",
+  "b-connection-paused=0,0,0,3 | run a/connection:a; complete 1",
+  "b-connection-resumed=0,0,0,3 | run a/connection:a; complete 1",
+  "b-connection-paused-again=0,0,0,3 | run a/connection:a; complete 1",
+  "b-paused-repriced=1,0,0,1 | update l-a 2200x4",
+  "b-paused-held=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2200x3; complete 1",
+  "b-connection-resumed-changed=0,0,0,3 | run a/connection:a; complete 1",
+  "b-connection-paused-sold-out=0,0,0,3 | run a/connection:a; complete 1",
+  "b-paused-sold-out=0,0,1,3 | run a/inventory-item:item-l-a; delist l-a 2301x0 sold-out; complete 1",
+  "b-paused-back=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2200x4; complete 1",
+  "b-paused-as-before=1,0,0,1 | update l-a 2000x4",
+  "b-connection-resumed-as-before=0,0,0,3 | run a/connection:a; complete 1",
+  "b-connection-disconnected=0,0,0,4 | run a/connection:a; delist l-a 2301x0 connection-not-active; complete 1",
+  "b-connection-connected=0,0,0,3 | run a/connection:a; complete 1",
+  "b-connection-activated=0,0,0,4 | run a/connection:a; update l-a 2000x4; complete 1",
   "b-unregistered=1,0,0,0 | blocked l-other provider-composition-profile-unregistered+inventory-facts-unavailable",
   "c-buffered=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x3; complete 1",
   "c-fallback=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x4; complete 1",
@@ -1807,7 +1844,7 @@ const RECEIPTS = [
   "j-settles=1,0,0,0 | ",
   "k-steps=reset,completed",
   "k-incumbent=completed",
-  "k-appended=110",
+  "k-appended=123",
   "k-current=current",
   "m-marketplace=0,0 0,0 0,0 0,0",
   "m-marketplace-written=1,0,0,1 | update l-a 3200x4",

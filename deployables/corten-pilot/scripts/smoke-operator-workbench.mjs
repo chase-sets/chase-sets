@@ -48,7 +48,8 @@ async function operator(width, theme, js) {
       { name: "chase_sets_session", value: session, url: origin },
       { name: "chase_sets_color_mode", value: theme, url: origin },
     ]);
-    const result = await page.goto(path, { waitUntil: "domcontentloaded" });
+    // Without a script only `load` waits for the styles.
+    const result = await page.goto(path, { waitUntil: "load" });
     assert.equal(result.status(), status, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.evaluate(() => document.fonts.ready);
@@ -162,6 +163,7 @@ async function operator(width, theme, js) {
     /Poison event OrderPlaced/,
     /Support case SR-1042 needs review/,
     /Order ORD-A1B2C3D4 is unpaid/,
+    /was lost in a dispute before it shipped/,
     /Fraud warning on payment pay_2/,
     /A fraud signal could not be read.*evt_9/,
     /Only the newest fraud signals are listed/,

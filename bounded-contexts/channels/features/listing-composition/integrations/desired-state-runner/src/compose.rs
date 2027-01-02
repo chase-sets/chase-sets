@@ -63,7 +63,9 @@ pub struct Connection {
     pub id: String,
     pub account: String,
     pub provider: String,
-    pub active: bool,
+    /// It is active or paused. A pause holds back what is sent and takes nothing
+    /// down, so what is wanted stays up to date and goes out on resume.
+    pub connected: bool,
 }
 
 /// The connection's publication settings.
@@ -312,7 +314,7 @@ impl Facts<'_> {
                 reasons.push(reason);
             }
         };
-        when(!self.connection.active, "connection-not-active");
+        when(!self.connection.connected, "connection-not-active");
         // A pause Channels made itself, while it cannot hear of sales, does not
         // take the listing off the channel.
         let clamped =

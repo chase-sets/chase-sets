@@ -1,5 +1,9 @@
 apiVersion: 1
 
+deleteRules:
+  - orgId: 1
+    uid: projection-freshness-work-signal-errors
+
 groups:
   - orgId: 1
     name: platform-worker-wake-alerts
@@ -132,37 +136,5 @@ groups:
               refId: C
               type: classic_conditions
         for: 10m
-        labels:
-          severity: warning
-      - uid: projection-freshness-work-signal-errors
-        title: Projection freshness work-signal errors
-        condition: C
-        data:
-          - refId: A
-            datasourceUid: Prometheus
-            relativeTimeRange:
-              from: 600
-              to: 0
-            model:
-              expr: sum(rate(chase_sets_projection_freshness_work_signal_errors_total[10m]))
-              instant: true
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params: [0]
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params: [A]
-                  reducer:
-                    type: last
-                  type: query
-              refId: C
-              type: classic_conditions
-        for: 15m
         labels:
           severity: warning

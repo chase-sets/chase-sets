@@ -337,14 +337,27 @@ fn storage_failures_roll_back_or_stay_ambiguous_without_a_second_session() {
 }
 
 #[test]
-fn production_slots_and_impossible_snapshots_refuse_before_opening_a_session() {
-    // The native staging fence, deliberately not incumbent parity: the
-    // incumbent retains usage in production. Change only with that authority.
+fn production_keeps_a_check_as_staging_does_and_prepares_nothing() {
     let production = CountAccountSlot::from_configuration("production", "fixture");
+    assert!(production.keeps_usage() && !production.permits_preparation());
+    assert_ne!(production.binding(), staging().binding());
     let snapshot = supervised(vec![(AT, checked())]);
     let (result, trace) = retain(&production, &snapshot, None, None);
-    assert_eq!(result, Err(ScrydexUsageLedgerError::Refused));
-    assert_eq!(trace.opened, 0);
+    assert_eq!(result, Ok(()));
+    assert_eq!(trace.opened, 1);
+    assert_eq!(trace.calls, WRITES);
+}
+
+#[test]
+fn other_environments_and_impossible_snapshots_refuse_before_opening_a_session() {
+    // The incumbent keeps them in every environment.
+    for environment in ["preview", "runtime", "Production", "production ", ""] {
+        let slot = CountAccountSlot::from_configuration(environment, "fixture");
+        let snapshot = supervised(vec![(AT, checked())]);
+        let (result, trace) = retain(&slot, &snapshot, None, None);
+        assert_eq!(result, Err(ScrydexUsageLedgerError::Refused));
+        assert_eq!(trace.opened, 0);
+    }
 
     let slot = staging();
     let edits: [fn(&mut ProviderUsageObservation); 11] = [

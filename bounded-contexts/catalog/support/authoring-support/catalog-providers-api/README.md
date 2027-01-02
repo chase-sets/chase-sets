@@ -267,13 +267,30 @@ is asked first for what the proposals lack.
 with the character NUL is refused. The host keeps the keys, so the same key is told the same answer, and what was not
 started is asked for with another one.
 
+What the other three call is in `src/agents/syncs.rs`. Each ends in what its route does, and shares the check of Scrydex's
+account with the routes.
+
+1. `catalog.preview-scope-sync-batch` stores nothing of a batch and needs no key.
+2. `catalog.confirm-scope-sync-batch` is confirmed with the plan's own fingerprint. Where the plan has changed or is held
+   back, the refusal is JSON as text, with the plan as it is now. The same plan under another key is told the batch that is
+   under way.
+3. `catalog.run-provider-refresh` tells a provider that did not answer in the same way as one that did, with `failed` as
+   its status.
+
+A call that its route would hand over goes to the TypeScript API before its key is used. To know that of a
+confirmation, its sets are read twice. If they change in between so that only the TypeScript API can plan them, nothing is
+stored, and the call ends like one whose outcome is unknown. Where the routes are handed over whole, as below, these three
+are not offered here.
+
 ## When the TypeScript API answers
 
-The route of proposed sets, and its tool, are handed over unless the last two of these hold when the host starts.
+The route of proposed sets, and its tool, are handed over unless the last of these holds when the host starts.
 Every other route is handed over whole, and nothing is asked here, unless all of them do:
 
-1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent.
-2. `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger takes no other environment.
+1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent, or `NATIVE_SCRYDEX_CREDENTIALS` says that there are
+   none ([below](#without-a-key)).
+2. With a key, `DEPLOYMENT_ENVIRONMENT` is `staging` or `production`. The native writer of the ledger keeps
+   what Scrydex says of the account in no other environment.
 3. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
@@ -287,21 +304,16 @@ as well, or a quote is refused to the admin's own page.
 
 An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
 
-## The connections to providers
+One refresh is always handed over: that of a provider whose requests cost something.
 
-`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
-[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
-and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
-account. So the key stays with this mount, and both pages of one process
-share one check.
+## Without a key
 
-That part can also be told where there is no key for Scrydex at all. `NATIVE_SCRYDEX_CREDENTIALS` says whether the
-TypeScript API has one, and holds no key itself:
+`NATIVE_SCRYDEX_CREDENTIALS` says whether the TypeScript API has a key for Scrydex, and holds no key itself:
 
-| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The connections |
+| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The routes of this mount |
 | --- | --- | --- |
-| unset or `present` | yes, and the four points above hold | native, and Scrydex is asked |
-| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Points 3 and 4 have to hold |
+| unset or `present` | yes, and the three points above hold | native, and Scrydex is asked |
+| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Point 3 has to hold |
 | anything else | | the TypeScript API answers |
 
 1. `present` without a key leaves them to the TypeScript API: whether a key is good is only known to who asks with it.
@@ -312,8 +324,18 @@ TypeScript API has one, and holds no key itself:
 2. `missing` with a key contradicts itself, and leaves them to the TypeScript API too. One of key and team without
    the other is no key.
 3. Without `NATIVE_SCRYDEX_CREDENTIALS` a missing key is no answer, since the TypeScript API may have one.
-4. `missing` changes nothing for the routes above, which need the key. It has to be taken back when the TypeScript API
-   is given one. Until then that key is told as missing.
+4. `missing` has to be taken back when the TypeScript API is given a key. Until then that key is told as missing.
+5. Without a key no set of Scrydex can be imported, and no count can be paid for. Quotes are still made and read.
+
+## The connections to providers
+
+`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
+[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
+and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
+account. So the key stays with this mount, and both pages of one process
+share one check.
+
+That part is told natively wherever the routes of this mount are, [without a key](#without-a-key) too.
 
 An environment that names both `platform-control` and `catalog-providers` turns this route on, and naming only one of
 the two does not.
@@ -405,6 +427,10 @@ These answers differ from those of the TypeScript API:
 20. `HEAD` of a quote is answered as `GET` is. The TypeScript API holds it to the origin of the page, as a change.
 21. `chase_sets_catalog_integration_option_queries_total` does not count what a refresh that is asked for here asks a
     provider. The schedule tells how each ended.
+22. Where there is no key, a plan that would ask how the account stands keeps nothing of it. The TypeScript API keeps a
+    check that failed each time, although nobody was asked. So a quote made after it can have another fingerprint of its
+    authority there, and tell no headroom where the native one still tells what was known before the key went. Nothing
+    can be bought with either.
 
 ## Proof
 
@@ -412,5 +438,5 @@ These answers differ from those of the TypeScript API:
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-ins of `native-parity/scrydex.ts`, and compares the
 answers, what was asked and what was kept. `native-parity/agent-catalog-scopes.ts` does so for proposed sets, by the
-route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-provider-connections-parity.test.ts`
-does the same for the connections to providers.
+route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-agent-catalog-providers-parity.test.ts` does the same for
+the other three tools, and `native-provider-connections-parity.test.ts` for the connections to providers.

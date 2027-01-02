@@ -55,9 +55,9 @@ Voyage and Scrydex keys stay CI/deploy-only: they bill real usage, so lanes that
 
 Before population or rotation, the host must refresh **every active helper reader** to a revision whose inventory admits the raw name and prefix, or retire that reader. Record each reader's checkout, revision and admission status; one updated checkout is not sufficient. Existing helpers refuse the entire project when they encounter an unadmitted name. Do not populate until all readers are accounted for.
 
-After that rollout, Todd's signed-in Bitwarden session creates a cryptographically random prefixed value in the named project and derives the digest privately in memory. Protected-enter **only the digest** as the staging GitHub secret. Never put the raw value in argv, files, transcripts or GitHub. Record names and UTC time only. Rotate in the same order: readers first, raw value, verifier. Agents then own the helper check, completed immutable staging activation/runtime-secret-apply evidence, non-minting refusal probes and the drill.
+After that rollout, Todd's signed-in Bitwarden session creates a cryptographically random prefixed value in the named project and derives the digest privately in memory. Protected-enter **only the digest** as the staging GitHub secret. Never put the raw value in argv, files, transcripts or GitHub. Record names and UTC time only. Rotate in the same order: readers first, raw value, verifier. Agents then own the helper check, completed immutable staging activation/runtime-secret-apply evidence, non-minting refusal probes and the staging check below.
 
-Run the staging drill through `scripts/agent-secrets/with-secrets.ps1 -Command`. The command captures the bearer once and removes it from the environment before admission, deploy reads and Chromium launch. Node issues the short-lived, hash-only, single-use link; the browser makes a token-less, no-redirect landing probe immediately before use. Bearer, link and token stay out of argv, post-read environment, logs, traces, receipts and artifacts; cookies remain context-only. An empty verifier leaves the route unmounted (404); malformed or non-staging nonempty verifier refuses boot. Staging proof never authorizes provider login or TCGplayer traffic.
+Run the staging check of the extension, `pnpm --filter @chase-sets/app-tcgplayer-connector-extension run staging-pass --client-id <staging client>`, through `scripts/agent-secrets/with-secrets.ps1 -Command`. The command takes the bearer out of its environment before it builds the extension or starts Chromium, and sends it only to staging's sign-in address. The answer is a short-lived, single-use link, opened once in a throwaway browser profile that is deleted afterwards. Bearer, link and tokens stay out of argv, output and artifacts. The command pairs the extension with a new connection of a staging test seller, lets it do one job, takes its access away and disconnects the connection. In that browser no host but staging's marketplace resolves, so TCGplayer is never asked. An empty verifier leaves the route unmounted (404); malformed or non-staging nonempty verifier refuses boot. Staging proof never authorizes provider login or TCGplayer traffic.
 
 ## Daily Credential Health Check
 
@@ -124,8 +124,27 @@ Examples:
 - `pnpm run ops -- credential:rotate --secret SPACES_ACCESS_ID`: prompts for the access key, then `SPACES_SECRET_KEY`, checks the pair together, and writes both to `merge-gate`, `preview`, `production` and `staging` in turn.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
 - `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks the token against GitHub `/user` and writes the repository secret.
+- `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID`: prompts for the access key, then `STAGING_RUNTIME_SPACES_SECRET_KEY`, checks the pair against staging's bucket, and writes both to `staging`.
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.
+
+### Runtime Storage Keys
+
+Staging and previews each have a storage key of their own for what runs there: Catalog pictures, listing photos and evidence pictures. Each is readwrite on the one bucket of its environment.
+
+| Environment | GitHub secrets | Bucket |
+| --- | --- | --- |
+| `staging` | `STAGING_RUNTIME_SPACES_ACCESS_ID`, `STAGING_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-staging-catalog-assets` |
+| `preview` | `PREVIEW_RUNTIME_SPACES_ACCESS_ID`, `PREVIEW_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-preview-catalog-assets` |
+
+The deploy writes them into the runtime Secret as `CATALOG_ASSET_S3_ACCESS_KEY_ID` and `CATALOG_ASSET_S3_SECRET_ACCESS_KEY`, which listing photos read too. It stops before it changes the Secret when one of them is missing, and takes no other key instead. Terraform and its state keep `SPACES_ACCESS_ID` and `SPACES_SECRET_KEY`.
+
+To rotate one:
+
+1. Create a key with `doctl spaces keys create <name> --grants 'bucket=<bucket>;permission=readwrite'`. DigitalOcean shows the secret once, so pass the output on without printing it.
+2. Store the pair with `credential:rotate`.
+3. Release staging, or start new previews. Pods keep the key they started with. A preview that is already up keeps it until its branch is deployed again.
+4. Delete the old key once no running pod uses it and the smoke of that release has passed.
 
 ## Agent Token Renewal
 

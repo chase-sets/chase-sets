@@ -98,7 +98,10 @@ export type NewListingClaim = Target &
     }>[];
   }>;
 
-/** Takes one seller's oldest waiting listings. A worker that dies gives them back when the lease ends. */
+/**
+ * Takes one seller's oldest waiting listings, the one that waited longest first, since a pass may not get to all of
+ * them. A worker that dies gives them back when the lease ends.
+ */
 export async function claimNewListings(
   db: PgQueryable,
   environment: ChannelEnvironment,
@@ -118,13 +121,16 @@ export async function claimNewListings(
        JOIN channels_connection_facts connection ON connection.connection_id=queued.connection_id
          AND connection.environment=$2 AND connection.status='active'
        WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.connection_id LIMIT 1),
-     due AS (SELECT queued.connection_id,queued.listing_id FROM channels_ebay_new_listings queued JOIN next USING(connection_id)
-       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.listing_id LIMIT $3 FOR UPDATE OF queued SKIP LOCKED)
-     UPDATE channels_ebay_new_listings queued SET lease_id=$1,attempts=queued.attempts+1,
+     due AS (SELECT queued.connection_id,queued.listing_id,queued.due_at FROM channels_ebay_new_listings queued JOIN next USING(connection_id)
+       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.listing_id LIMIT $3 FOR UPDATE OF queued SKIP LOCKED),
+     taken AS (UPDATE channels_ebay_new_listings queued SET lease_id=$1,attempts=queued.attempts+1,
        due_at=now()+make_interval(secs=>$4)
      FROM due WHERE queued.connection_id=due.connection_id AND queued.listing_id=due.listing_id
      RETURNING queued.connection_id AS "connectionId",queued.account_id AS "accountId",queued.listing_id AS "listingId",
-       queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt"`,
+       queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt",
+       due.due_at AS "waitedSince")
+     SELECT "connectionId","accountId","listingId",photos,context,attempts,"publishingAt"
+     FROM taken ORDER BY "waitedSince","listingId"`,
     [lease, environment, limits.rows, limits.leaseSeconds],
   );
   const [first] = rows;

@@ -22,6 +22,7 @@ import {
   summarizeNativeMcpImportSourceKeys,
 } from "./platform-smoke-native-mcp.mjs";
 import { createReadAfterWriteReceiptFromCommitReceipt } from "./platform-smoke-freshness.mjs";
+import { readFirstRealtimeEvent } from "./platform-smoke-realtime.mjs";
 import { smokePublicWebRoutes } from "./public-web-route-smoke.mjs";
 
 const cliArgs = getPlatformSmokeCliArgs(process.argv);
@@ -65,6 +66,7 @@ const requireMarketplaceSignedIn = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIG
 const requireLegacyRedirect = readBooleanEnv("SMOKE_REQUIRE_LEGACY_REDIRECT", false);
 const requireSocialLogin = readBooleanEnv("SMOKE_REQUIRE_SOCIAL_LOGIN", false);
 const requireNativeMcp = readBooleanEnv("SMOKE_REQUIRE_NATIVE_MCP", true);
+const requireRealtime = readBooleanEnv("SMOKE_REQUIRE_REALTIME", false);
 const requireFulfillmentPostage = readBooleanEnv("SMOKE_REQUIRE_FULFILLMENT_POSTAGE", true);
 const adminTopologyMode = getSmokeEnv("SMOKE_ADMIN_TOPOLOGY") || "staging";
 if (!ADMIN_TOPOLOGY_MODES.includes(adminTopologyMode)) {
@@ -80,6 +82,10 @@ const nativeMcpAccountId = getSmokeEnv("SMOKE_NATIVE_MCP_ACCOUNT_ID") || null;
 const fetchAttempts = readPositiveIntegerEnv("SMOKE_FETCH_ATTEMPTS", 6);
 const fetchRetryDelayMs = readPositiveIntegerEnv("SMOKE_FETCH_RETRY_DELAY_MS", 5_000);
 const fetchTimeoutMs = readPositiveIntegerEnv("SMOKE_FETCH_TIMEOUT_MS", 15_000);
+// A new environment knows its administrator once the worker has read who that is. Auth refuses more than five failed
+// sign-ins in five minutes, so these five are spread over about two minutes at the usual delay of five seconds.
+const signInRetryDelaysMs = [2, 4, 6, 10].map((times) => times * fetchRetryDelayMs).slice(0, fetchAttempts - 1);
+const retryDelaysMs = Array.from({ length: fetchAttempts - 1 }, () => fetchRetryDelayMs);
 const commitReceiptHeader = "Chase-Sets-Commit-Receipt";
 const readAfterWriteHeader = "Chase-Sets-Read-After-Write";
 const readTargetContextHeader = "Chase-Sets-Read-Target-Context";
@@ -152,11 +158,12 @@ function createSmokePagePath() {
   return `/?${params.toString()}`;
 }
 
-async function fetchWithRetry(label, input, init, isSuccess, describeRejection) {
+async function fetchWithRetry(label, input, init, isSuccess, describeRejection, delaysMs = retryDelaysMs) {
+  const attempts = delaysMs.length + 1;
   let lastError;
   let lastResponse;
 
-  for (let attempt = 1; attempt <= fetchAttempts; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await smokeFetch(label, input, init);
       if (isSuccess(response)) {
@@ -179,11 +186,10 @@ async function fetchWithRetry(label, input, init, isSuccess, describeRejection) 
     const detail = lastResponse
       ? (describeRejection?.(lastResponse) ?? `${lastResponse.status} ${lastResponse.statusText}`)
       : describeFetchError(lastError);
-    if (attempt < fetchAttempts) {
-      console.warn(
-        `${label} attempt ${attempt}/${fetchAttempts} failed for ${input}: ${detail}; retrying in ${fetchRetryDelayMs}ms.`,
-      );
-      await delay(fetchRetryDelayMs);
+    if (attempt < attempts) {
+      const delayMs = delaysMs[attempt - 1];
+      console.warn(`${label} attempt ${attempt}/${attempts} failed for ${input}: ${detail}; retrying in ${delayMs}ms.`);
+      await delay(delayMs);
     } else {
       throw new Error(`${label} failed for ${input}${lastResponse ? ` with ${detail}.` : `: ${detail}`}`);
     }
@@ -213,6 +219,11 @@ async function expectEventually(label, action, isSuccess, describeFailure) {
   }
 
   throw new Error(`${label} did not match expected state: ${describeFailure(lastValue)}.`);
+}
+
+async function expectRealtimeEvents(origin) {
+  const first = () => readFirstRealtimeEvent(origin).then((event) => ({ event }), describeFetchError);
+  await expectEventually("public realtime events", first, ({ event }) => event !== undefined, String);
 }
 
 async function expectTextContains(label, input, expectedText) {
@@ -527,11 +538,14 @@ async function expectMarketplaceSurface(label, origin) {
 // selection, keeps the request safe to retry.
 async function signInAsPlatformAdmin(label, origin, email, password) {
   const signIn = async (accountId) => {
-    const response = await expectOk(`${label} password sign-in`, `${origin}/api/auth/password-sign-in`, {
+    const init = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password, accountId }),
-    });
+    };
+    const url = `${origin}/api/auth/password-sign-in`;
+    const isOk = (candidate) => candidate.ok;
+    const response = await fetchWithRetry(`${label} password sign-in`, url, init, isOk, undefined, signInRetryDelaysMs);
     return response.json();
   };
   let authBody = await signIn();
@@ -696,6 +710,11 @@ async function main() {
     await expectOk("platform API health through admin", `${adminUrl}/api/health/ready`);
   } else {
     console.warn("Skipping the admin home and API health; SMOKE_CHECK_ADMIN_SURFACE is false.");
+  }
+  if (requireRealtime) {
+    await expectRealtimeEvents(requireLanding ? landingUrl : adminUrl);
+  } else {
+    console.warn("Skipping realtime smoke; SMOKE_REQUIRE_REALTIME is not true.");
   }
   if (requireAdminGoogleWorkspaceSso) {
     await expectAdminGoogleWorkspaceSsoStart(adminUrl);

@@ -8,77 +8,40 @@ on:
         required: false
         default: main
         type: string
-      producer_run_id:
-        description: Platform Deploy run that published the promoted release handoff.
-        required: false
-        type: string
-      producer_run_attempt:
-        description: Exact attempt of the Platform Deploy producer run.
-        required: false
-        type: string
       dispatch_source:
-        description: Automatic producer dispatch or a manual proof.
+        description: Manual proof is the only mode. The input remains so existing dispatch commands stay valid.
         required: false
         default: manual
         type: choice
         options:
           - manual
-          - automatic
       census_terminal_binding:
         description: Admitted census identity and source hashes for manual pre-delete certification; empty leaves the existing route unchanged.
         required: false
         type: string
+      native_api_alone:
+        description: Run the API's native host without the Node API behind it. No release is verified, and no provider is told of a webhook.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  select-promoted-release:
-    name: Select Promoted Release
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      eligible: ${{ steps.eligibility.outputs.eligible }}
-    steps:
-      - name: Check triggering deploy promotion
-        id: eligibility
-        env:
-          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
-          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.dispatch_source }}" = "manual" ]; then
-            echo "eligible=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${{ inputs.dispatch_source }}" != "automatic" ] || \
-             ! [[ "$PRODUCER_RUN_ID" =~ ^[1-9][0-9]*$ ]] || \
-             ! [[ "$PRODUCER_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || \
-             [ "${{ vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED }}" != "true" ]; then
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "eligible=true" >> "$GITHUB_OUTPUT"
-
   verify-release:
-    name: Verify Release in Ephemeral Namespace
-    # Automatic producer dispatch stays disabled until the immutable handoff
-    # passes a manual proof and success soak. Manual proofs remain available;
-    # automatic runs require the explicit repo variable at both dispatch and
-    # consumption time.
+    # A run without the Node API verifies no release, so it has another name than those the health report reads.
+    name: ${{ inputs.native_api_alone && 'Native API Alone' || 'Verify Release in Ephemeral Namespace' }}
     # Keep the job alive when a workflow cancellation is requested so the
     # always() finalizers can remove any namespace this job created.
-    if: >
-      always() &&
-      needs.select-promoted-release.outputs.eligible == 'true'
-    needs: select-promoted-release
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 150
     environment: preview
     concurrency:
-      group: ${{ inputs.dispatch_source == 'automatic' && 'platform-ephemeral-verification-automatic' || format('platform-ephemeral-verification-manual-{0}', github.run_id) }}
-      cancel-in-progress: ${{ inputs.dispatch_source == 'automatic' }}
+      group: platform-ephemeral-verification-manual-${{ github.run_id }}
+      cancel-in-progress: false
     env:
       DEPLOYMENT_ENVIRONMENT: preview
       DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: chase-sets
@@ -98,100 +61,21 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           fetch-depth: 0
-          ref: ${{ inputs.dispatch_source == 'automatic' && github.event.repository.default_branch || inputs.release_ref || 'main' }}
-
-      - name: Wait for promoted release handoff
-        id: handoff_wait
-        if: inputs.dispatch_source == 'automatic'
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
-        run: |
-          set -euo pipefail
-          echo "failure_phase=promoted-release-handoff-pending-timeout" >> "$GITHUB_OUTPUT"
-          for attempt in $(seq 1 12); do
-            artifact_count="$(gh api --paginate --slurp \
-              "repos/${{ github.repository }}/actions/runs/${PRODUCER_RUN_ID}/artifacts?per_page=100" \
-              --jq '[.[].artifacts[] | select(.name == "promoted-release" and .expired == false)] | length')"
-            if [ "$artifact_count" -eq 1 ]; then
-              echo "failure_phase=" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [ "$artifact_count" -gt 1 ]; then
-              echo "failure_phase=promoted-release-handoff-invalid" >> "$GITHUB_OUTPUT"
-              echo "::error title=promoted-release-handoff-invalid::Producer run ${PRODUCER_RUN_ID} published duplicate promoted-release artifacts."
-              exit 1
-            fi
-            producer_status="$(gh api "repos/${{ github.repository }}/actions/runs/${PRODUCER_RUN_ID}" --jq .status)"
-            if [ "$producer_status" = "completed" ]; then
-              for terminal_attempt in $(seq 1 3); do
-                artifact_count="$(gh api --paginate --slurp \
-                  "repos/${{ github.repository }}/actions/runs/${PRODUCER_RUN_ID}/artifacts?per_page=100" \
-                  --jq '[.[].artifacts[] | select(.name == "promoted-release" and .expired == false)] | length')"
-                if [ "$artifact_count" -eq 1 ]; then
-                  echo "failure_phase=" >> "$GITHUB_OUTPUT"
-                  exit 0
-                fi
-                if [ "$artifact_count" -gt 1 ]; then
-                  echo "failure_phase=promoted-release-handoff-invalid" >> "$GITHUB_OUTPUT"
-                  echo "::error title=promoted-release-handoff-invalid::Producer run ${PRODUCER_RUN_ID} published duplicate promoted-release artifacts."
-                  exit 1
-                fi
-                if [ "$terminal_attempt" -lt 3 ]; then sleep 5; fi
-              done
-              echo "failure_phase=promoted-release-handoff-absent" >> "$GITHUB_OUTPUT"
-              echo "::error title=promoted-release-handoff-absent::Terminal Platform Deploy run ${PRODUCER_RUN_ID} did not publish exactly one promoted release handoff."
-              exit 1
-            fi
-            if [ "$attempt" -lt 12 ]; then sleep 10; fi
-          done
-          echo "::error title=promoted-release-handoff-pending-timeout::Platform Deploy run ${PRODUCER_RUN_ID} was still running after the bounded handoff wait."
-          exit 1
-
-      - name: Download promoted release handoff
-        id: handoff_download
-        if: inputs.dispatch_source == 'automatic' && steps.handoff_wait.outcome == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: promoted-release
-          path: artifacts/promoted-release
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.producer_run_id }}
-
-      - name: Validate promoted release handoff
-        id: handoff
-        if: inputs.dispatch_source == 'automatic' && steps.handoff_wait.outcome == 'success'
-        env:
-          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
-          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
-        run: |
-          set -euo pipefail
-          handoff_file="artifacts/promoted-release/promoted-release.json"
-          echo "failure_phase=promoted-release-handoff-invalid" >> "$GITHUB_OUTPUT"
-          if [ ! -f "$handoff_file" ]; then
-            echo "failure_phase=promoted-release-handoff-absent" >> "$GITHUB_OUTPUT"
-            echo "::error title=promoted-release-handoff-absent::Producer run ${PRODUCER_RUN_ID} attempt ${PRODUCER_RUN_ATTEMPT} did not publish the canonical promoted release payload."
-            exit 1
-          fi
-          node ./scripts/promoted-release.mjs validate \
-            --file "$handoff_file" \
-            --expected-producer-run-id "$PRODUCER_RUN_ID" \
-            --expected-producer-run-attempt "$PRODUCER_RUN_ATTEMPT" \
-            --expected-environment production \
-            --github-output "$GITHUB_OUTPUT"
-          echo "failure_phase=" >> "$GITHUB_OUTPUT"
+          ref: ${{ inputs.release_ref || 'main' }}
 
       - name: Resolve release commit
         id: release
         env:
-          VALIDATED_RELEASE_COMMIT: ${{ steps.handoff.outputs.release_commit }}
           CENSUS_TERMINAL_BINDING: ${{ inputs.census_terminal_binding }}
           FROZEN_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.dispatch_source }}" = "manual" ] && [ -n "$CENSUS_TERMINAL_BINDING" ]; then
+          if [ -n "$CENSUS_TERMINAL_BINDING" ] && [ "$NATIVE_API_ALONE" = "true" ]; then
+            echo "native_api_alone and census_terminal_binding can't be used in one run." >&2
+            exit 1
+          fi
+          if [ -n "$CENSUS_TERMINAL_BINDING" ]; then
             mkdir -p "$RUNNER_TEMP/census-terminal-source/scripts"
             helper="$RUNNER_TEMP/census-terminal-source/scripts/census-terminal-evidence.mjs"
             git show "${FROZEN_WORKFLOW_SHA}:scripts/census-terminal-evidence.mjs" > "$helper"
@@ -206,11 +90,7 @@ jobs:
           if (binding.workflowHash !== workflowHash || binding.workflowHead !== process.env.FROZEN_WORKFLOW_SHA) throw new Error('STOP_WORKFLOW_HASH');
           NODE
           fi
-          if [ "${{ inputs.dispatch_source }}" = "automatic" ]; then
-            release_commit="$VALIDATED_RELEASE_COMMIT"
-          else
-            release_commit="$(git rev-parse HEAD)"
-          fi
+          release_commit="$(git rev-parse HEAD)"
           if ! [[ "$release_commit" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The selected release did not resolve to an immutable commit SHA." >&2
             exit 1
@@ -247,20 +127,8 @@ jobs:
         id: image
         env:
           RELEASE_COMMIT: ${{ steps.release.outputs.release_commit }}
-          HANDOFF_IMAGE: ${{ steps.handoff.outputs.image }}
-          HANDOFF_DIGEST: ${{ steps.handoff.outputs.digest }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.dispatch_source }}" = "automatic" ]; then
-            {
-              echo "image=${HANDOFF_IMAGE}"
-              echo "image_repository=${HANDOFF_IMAGE}"
-              echo "digest=${HANDOFF_DIGEST}"
-            } >> "$GITHUB_OUTPUT"
-            echo "Resolved validated immutable release image ${HANDOFF_IMAGE}@${HANDOFF_DIGEST}."
-            exit 0
-          fi
-
           registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]')"
           if [ -z "$registry_name" ]; then
             echo "DigitalOcean Container Registry is required for ephemeral release verification." >&2
@@ -269,9 +137,8 @@ jobs:
           doctl registry login --expiry-seconds 3600
           image_repository="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}"
           image="${image_repository}:${RELEASE_COMMIT}"
-          # Manual proof resolves a known promoted tag before any namespace or
-          # cluster mutation. Automatic verification always uses the producer's
-          # exact promoted-release/v1 repository and immutable digest above.
+          # Resolve a known promoted tag to its digest before any namespace or
+          # cluster mutation.
           if ! docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
             echo "Promoted release image ${image} does not exist; the triggering run did not build or activate this commit. Verify a run that promoted an immutable image." >&2
             exit 1
@@ -307,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true --timeout=5m
-          if [ "${{ inputs.dispatch_source }}" = "manual" ] && [ -n "$CENSUS_TERMINAL_BINDING" ]; then
+          if [ -n "$CENSUS_TERMINAL_BINDING" ]; then
             mkdir -p artifacts/ephemeral-verification
             kubectl create namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -o json > artifacts/ephemeral-verification/namespace-created.json
           else
@@ -325,6 +192,7 @@ jobs:
 
       - name: Register verification provider webhooks
         id: provider_create
+        if: ${{ !inputs.native_api_alone }}
         env:
           PLATFORM_API_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
@@ -334,14 +202,15 @@ jobs:
       - name: Apply verification Kubernetes runtime secrets
         id: runtime_secrets
         env:
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
           CHANNELS_CREDENTIAL_KEYRING_JSON: ${{ secrets.CHANNELS_CREDENTIAL_KEYRING_JSON || '' }}
           CATALOG_OPERATOR_SESSION_KEYRING_JSON: ""
           EBAY_ACCOUNT_DELETION_ENDPOINT: ${{ secrets.EBAY_ACCOUNT_DELETION_ENDPOINT || '' }}
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.PREVIEW_RUNTIME_SPACES_ACCESS_ID }}
+          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.PREVIEW_RUNTIME_SPACES_SECRET_KEY }}
           PLATFORM_INTERNAL_AUTH_SECRET: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
@@ -365,19 +234,27 @@ jobs:
           SES_SOURCE_ARN: ${{ secrets.SES_SOURCE_ARN || '' }}
         run: |
           set -euo pipefail
-          export CATALOG_ASSET_S3_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID"
-          export CATALOG_ASSET_S3_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY"
           export OTEL_EXPORTER_OTLP_HEADERS=""
           export SCRYDEX_API_KEY="${SCRYDEX_API_KEY:-}"
           export SCRYDEX_TEAM_ID="${SCRYDEX_TEAM_ID:-}"
           export SES_AWS_ACCESS_KEY_ID="${SES_AWS_ACCESS_KEY_ID:-}"
           export SES_AWS_SECRET_ACCESS_KEY="${SES_AWS_SECRET_ACCESS_KEY:-}"
           export SES_SOURCE_ARN="${SES_SOURCE_ARN:-}"
+          if [ "$NATIVE_API_ALONE" = "true" ]; then
+            # No provider was told of this address. Only the money smoke signs something with these.
+            for name in STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET EASYPOST_WEBHOOK_SECRET; do
+              secret="$(openssl rand -hex 24)"
+              echo "::add-mask::$secret"
+              export "$name=$secret"
+              echo "$name=$secret" >> "$GITHUB_ENV"
+            done
+          fi
           node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
 
       - name: Deploy verification Kubernetes release
         id: deploy
         env:
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
@@ -386,6 +263,7 @@ jobs:
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
             --image-pull-secret chase-sets \
+            --native-api-alone "$NATIVE_API_ALONE" \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=preview" \
             --runtime-env "PREVIEW_IDENTIFIER=${VERIFICATION_SLUG}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
@@ -431,6 +309,7 @@ jobs:
           SMOKE_LANDING_WEB: absent
           SMOKE_ADMIN_WEB: absent
           SMOKE_WAITLIST_EMAIL: ops+verification-${{ github.run_id }}-${{ github.run_attempt }}@chasesets.com
+          SMOKE_REQUIRE_REALTIME: "true"
           SMOKE_SOURCE: ephemeral-verification
           SMOKE_UTM_CAMPAIGN: release-${{ steps.release.outputs.release_commit }}
           SMOKE_FETCH_ATTEMPTS: "24"
@@ -455,6 +334,11 @@ jobs:
           SMOKE_SELLER_DISPLAY_NAME: Stripe Verification ${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
+      - name: Prove that the API ran without Node
+        id: native_api_alone
+        if: always() && inputs.native_api_alone && steps.deploy.outcome == 'success'
+        run: node ./scripts/native-api-alone-proof.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE"
+
       - name: Delete verification provider webhooks
         id: provider_teardown
         if: always() && steps.provider_create.outcome != 'skipped'
@@ -466,7 +350,7 @@ jobs:
 
       - name: Hold for preview census
         id: census_hold
-        if: success() && inputs.dispatch_source == 'manual'
+        if: ${{ !inputs.native_api_alone }}
         timeout-minutes: 70
         run: |
           set -euo pipefail
@@ -478,7 +362,7 @@ jobs:
 
       - name: Certify census terminal before namespace deletion
         id: census_terminal
-        if: always() && inputs.dispatch_source == 'manual' && inputs.census_terminal_binding != '' && steps.namespace.outcome != 'skipped'
+        if: always() && inputs.census_terminal_binding != '' && steps.namespace.outcome != 'skipped'
         working-directory: ${{ runner.temp }}/census-terminal-source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -496,21 +380,15 @@ jobs:
         run: pnpm run platform:kubernetes-deployment -- teardown --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE" --timeout 5m
 
       - name: Write ephemeral verification evidence
-        if: always()
+        if: always() && !inputs.native_api_alone
         env:
-          TRIGGER: ${{ inputs.dispatch_source }}
+          TRIGGER: manual
           RELEASE_COMMIT: ${{ steps.release.outputs.release_commit }}
           IMAGE_REPOSITORY: ${{ steps.image.outputs.image_repository }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          PRODUCER_RUN_ID: ${{ inputs.dispatch_source == 'automatic' && inputs.producer_run_id || '' }}
-          PRODUCER_RUN_ATTEMPT: ${{ inputs.dispatch_source == 'automatic' && inputs.producer_run_attempt || '' }}
-          PERSISTENT_STAGING_RESULT: ${{ inputs.dispatch_source == 'automatic' && 'success' || 'not-applicable' }}
+          PERSISTENT_STAGING_RESULT: not-applicable
           JOB_STATUS: ${{ job.status }}
-          HANDOFF_WAIT_FAILURE_PHASE: ${{ steps.handoff_wait.outputs.failure_phase }}
-          HANDOFF_FAILURE_PHASE: ${{ steps.handoff.outputs.failure_phase }}
           TRUSTED_CHECKOUT_OUTCOME: ${{ steps.trusted_checkout.outcome }}
-          HANDOFF_WAIT_OUTCOME: ${{ steps.handoff_wait.outcome }}
-          HANDOFF_OUTCOME: ${{ steps.handoff.outcome }}
           RELEASE_OUTCOME: ${{ steps.release.outcome }}
           WORKSPACE_OUTCOME: ${{ steps.workspace.outcome }}
           DOCTL_OUTCOME: ${{ steps.doctl.outcome }}
@@ -533,8 +411,6 @@ jobs:
           const fs = require("node:fs");
           const terminalPhases = [
             ["trusted-default-branch-checkout", process.env.TRUSTED_CHECKOUT_OUTCOME],
-            [process.env.HANDOFF_WAIT_FAILURE_PHASE || "promoted-release-handoff-wait", process.env.HANDOFF_WAIT_OUTCOME],
-            [process.env.HANDOFF_FAILURE_PHASE || "promoted-release-handoff-validation", process.env.HANDOFF_OUTCOME],
             ["release-commit-checkout", process.env.RELEASE_OUTCOME],
             ["release-workspace-install", process.env.WORKSPACE_OUTCOME],
             ["doctl-setup", process.env.DOCTL_OUTCOME],
@@ -569,8 +445,8 @@ jobs:
             releaseCommit: process.env.RELEASE_COMMIT || null,
             imageRepository: process.env.IMAGE_REPOSITORY || null,
             imageDigest: process.env.IMAGE_DIGEST || null,
-            producerRunId: process.env.PRODUCER_RUN_ID || null,
-            producerRunAttempt: process.env.PRODUCER_RUN_ATTEMPT || null,
+            producerRunId: null,
+            producerRunAttempt: null,
             trigger: process.env.TRIGGER,
             namespace: process.env.CHASE_SETS_KUBERNETES_NAMESPACE,
             workflowRunId: process.env.GITHUB_RUN_ID,
@@ -587,7 +463,7 @@ jobs:
           NODE
 
       - name: Upload ephemeral verification evidence
-        if: always()
+        if: always() && !inputs.native_api_alone
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ephemeral-verification-${{ steps.release.outputs.release_commit || 'unknown' }}-${{ github.run_id }}-${{ github.run_attempt }}

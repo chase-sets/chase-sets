@@ -104,6 +104,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-control-plane-readiness"
+version = "0.1.0"
+dependencies = [
+ "catalog-scope-sync-count-quote",
+ "chase-sets-durable-job-stream",
+ "chase-sets-platform-runtime",
+ "futures-util",
+ "regex",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+]
+
+[[package]]
 name = "catalog-observation-bulk-review-status"
 version = "0.1.0"
 dependencies = [
@@ -296,17 +311,22 @@ name = "chase-sets-catalog-integration-jobs-runner"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-api",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-scrydex",
  "chase-sets-catalog-source-observation-runner",
  "chase-sets-catalog-sync-scope-planner",
  "chase-sets-projection-runner",
+ "regex",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -390,6 +410,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-scrydex"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-catalog-set-keys"
 version = "0.1.0"
 dependencies = [
@@ -417,6 +451,10 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "chase-sets-durable-job-stream"
+version = "0.1.0"
 
 [[package]]
 name = "chase-sets-easypost"
@@ -509,8 +547,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-scope-sync-batch-runner",
+ "chase-sets-catalog-sync-scope-planner",
  "chase-sets-event-store",
  "chase-sets-identity-api",
  "chase-sets-projection-runner",
@@ -521,6 +561,8 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -806,6 +848,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 
 [[package]]
+name = "futures-macro"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "futures-sink"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -824,6 +877,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-macro",
  "futures-sink",
  "futures-task",
  "pin-project-lite",

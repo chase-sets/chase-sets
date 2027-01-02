@@ -59,11 +59,13 @@ use tokio_postgres::{
 
 mod candidates;
 mod cards;
+pub mod counted;
 mod files;
 mod listed;
 mod patience;
 mod reads;
 mod reapply;
+mod scrydex;
 pub use listed::{held, listed};
 use patience::Patience;
 pub use reads::{Reads, Writes, texts};
@@ -166,6 +168,12 @@ pub fn settings() -> impl Iterator<Item = &'static str> {
         .chain([rollout::WORKER_MODE])
 }
 
+/// Whether a worker of this environment that has an account at Scrydex may ask with it: what was asked has to be
+/// kept, and the ledger takes it in staging and production alone.
+pub fn may_ask_scrydex(environment: &str) -> bool {
+    chase_sets_catalog_scrydex::account::slot(environment).is_some()
+}
+
 /// What the worker is set up with.
 #[derive(Clone)]
 pub struct Settings {
@@ -180,6 +188,7 @@ pub struct Settings {
     ygoprodeck: Providers,
     lorcast: Providers,
     lorcanajson: Providers,
+    scrydex: scrydex::Account,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -207,6 +216,7 @@ impl Settings {
             ygoprodeck: below(ygoprodeck::HOST)?,
             lorcast: below(lorcast::HOST)?,
             lorcanajson: below(lorcanajson::HOST)?,
+            scrydex: scrydex::Account::read(&variable, stand_in),
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -336,6 +346,7 @@ impl Lane for Imports {
         };
         // An operator may ask for the same job again.
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let stopped = job::stopped(&claim.job().progress);
         end_failed(claim, &stopped, &words, None).await
     }
@@ -430,6 +441,8 @@ struct Pace {
     has_tired: Cell<bool>,
     /// Whether it waited for the provider's list of sets.
     has_waited: Cell<bool>,
+    /// Whether it asked for something that is paid for.
+    has_paid: Cell<bool>,
 }
 
 impl Pace {
@@ -440,6 +453,7 @@ impl Pace {
             again: Cell::new(0),
             has_tired: Cell::new(false),
             has_waited: Cell::new(false),
+            has_paid: Cell::new(false),
         }
     }
 
@@ -558,16 +572,21 @@ impl Imports {
                 let words = "Catalog's database did not take what the provider sent.";
                 Outcome::failed(words)
             }
-            Err(Halt::Pause) if turn.pace.has_tired.get() => {
+            // A worker that did not keep what it paid for would pay again.
+            Err(Halt::Pause) if turn.pace.has_tired.get() || turn.pace.has_paid.get() => {
                 if claim.job().attempt < ATTEMPTS {
                     let back = async |held: &mut Held<'_, '_>| held.requeue().await;
                     return claim.on(back).await;
                 }
-                Outcome::failed("Too many cards changed while the set was recorded.")
+                Outcome::failed(match turn.pace.has_tired.get() {
+                    true => "Too many cards changed while the set was recorded.",
+                    false => "Scrydex was asked for the set too often.",
+                })
             }
             Err(halt) => return Err(halt),
         };
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let of = [version.provider.as_str(), &target.language, &target.id];
         outcomes.push(outcome.value(of, turn.evidence()));
         if left.len() == 1 {
@@ -601,6 +620,10 @@ impl Imports {
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
             "mtgjson" | "ygojson" | "ygoprodeck" | "lorcast" | "lorcanajson" => {
                 let (observed, rows) = self.files(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
+            "scrydex" => {
+                let (observed, rows) = self.scrydex(claim, turn, chosen).await?;
                 (observed, rows, Vec::new())
             }
             provider => {

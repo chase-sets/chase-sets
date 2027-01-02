@@ -40,8 +40,45 @@ const FOILS_AS_ORDINARY: [&str; 4] = ["SV7", "SV7a", "SV8", "SV8a"];
 const WITHOUT_REVERSE: [&str; 11] = [
     "base1", "base2", "base3", "base4", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4",
 ];
-/// Expansions whose reverse foil carries the expansion's logo.
+/// Expansions whose reverse foil TCGdex lists as a stamped version and marks nowhere.
 const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
+/// `reverseFoilLookBySet`, where `swsh1` is by itself: expansions whose reverse foils all look the same way.
+const LOOK_OF_SET: [(&str, &str); 11] = [
+    ("ex7", "set-logo"),
+    ("ex8", "set-logo"),
+    ("ex9", "set-logo"),
+    ("ex10", "set-logo"),
+    ("ex11", "set-logo"),
+    ("ex12", "set-logo"),
+    ("ex13", "set-logo"),
+    ("ex14", "set-logo"),
+    ("ex15", "set-logo"),
+    ("ex16", "set-logo"),
+    ("lc", "firework"),
+];
+/// `galleryRarities`: the rarities of a gallery's own cards, by the last number of each.
+const GALLERIES: [(&str, &[(u32, &str)]); 5] = [
+    ("swsh9tg", &trainer_gallery(12, 23)),
+    ("swsh10tg", &trainer_gallery(12, 23)),
+    ("swsh11tg", &trainer_gallery(11, 22)),
+    ("swsh12tg", &trainer_gallery(11, 22)),
+    (
+        "swsh12.5gg",
+        &[
+            (34, "Galarian Gallery Holo Rare"),
+            (66, "Galarian Gallery Ultra Rare"),
+            (70, "Galarian Gallery Secret Rare"),
+        ],
+    ),
+];
+const fn trainer_gallery(last_holo: u32, last_v: u32) -> [(u32, &'static str); 4] {
+    [
+        (last_holo, "Trainer Gallery Holo Rare"),
+        (last_v, "Trainer Gallery Holo Rare V or VMAX"),
+        (28, "Trainer Gallery Ultra Rare"),
+        (30, "Trainer Gallery Secret Rare"),
+    ]
+}
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
 /// The marks of a card in place of an ordinary one that was only filled in.
@@ -232,13 +269,28 @@ const ACE_SPEC: &str = "ACE SPEC Rare";
 
 /// TCGdex's mark for the 1st Edition.
 const FIRST_EDITION: &str = "firstEdition";
-/// Versions TCGdex names only in the detailed list, by the words it uses there.
-const DETAILED: [&str; 4] = [
-    "shadowless",
-    "shadowless-red-cheek",
+/// `detailedOnlySubtypes`: prints TCGdex names only in the detailed list, by the words it uses there.
+const SUBTYPES: [&str; 3] = ["shadowless", "shadowless-red-cheek", LAST_PRINT];
+/// `baseSetLastPrint`: the cards of Base Set with 1999-2000 in the copyright line. TCGdex has the same word for
+/// cards of Fossil, which are no print of their own.
+const LAST_PRINT: &str = "1999-2000";
+/// `detailedOnlyReverseFoils`, the same of reverse foils.
+const PATTERNS: [&str; 7] = [
     "pokeball",
     "masterball",
+    "duskball",
+    "friendball",
+    "loveball",
+    "quickball",
+    "team-rocket",
 ];
+/// `reverseFoilLooks`: what a whole set's reverse foils can look like. Beside a plain one it is a variant
+/// of its own; otherwise it is the card's reverse foil, under that variant's key.
+const LOOKS: [&str; 3] = ["energy", "firework", "set-logo"];
+/// `unnamedReverseFoil`
+const UNNAMED: &str = "parallel-set";
+/// `specialPrintPrefix`: before the name of a print that did not come in a booster pack.
+const SPECIAL: &str = "special:";
 const FIRST_EDITIONS: [&str; 3] = ["", "unlimited", "shadowless"];
 
 /// How ordinary a version of a card is, best first.
@@ -289,11 +341,15 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
     let details = card.get("variants_detailed").filter(|of| !of.is_null());
     let is_read = details.is_none_or(|of| {
         let details = of.as_array();
-        details.is_some_and(|of| of.iter().all(Value::is_object))
+        details.is_some_and(|of| !of.contains(&Value::Null))
     });
     let mut card = card.clone();
     if !is_read || !card.is_object() {
         return None;
+    }
+    // The name is ours, so one that TCGdex states says nothing.
+    for detail in details_of(&mut card).filter_map(Value::as_object_mut) {
+        detail.shift_remove("specialPrint");
     }
     if place.language.to_lowercase() == "en" {
         let number = plain(&card["localId"]).unwrap_or_default();
@@ -302,6 +358,10 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
             .filter(|(of, at, ..)| (*of, *at) == (set, number.as_str()))
         {
             card[*fact] = (*value).into();
+        }
+        if set == "base1" {
+            let last = details_of(&mut card).filter(|of| of["subtype"] == "1999-2000-copyright");
+            last.for_each(|detail| detail["subtype"] = LAST_PRINT.into());
         }
     }
     if place.language.to_lowercase() == "ja" {
@@ -312,9 +372,15 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
         }
     }
     correct_printings(&mut card, place);
+    with_reverse_look(&mut card, set);
+    if place.language.to_lowercase() == "en" {
+        with_special_prints(&mut card, set);
+    }
     let is_stated = is_truthy(&card["rarity"]) && card["rarity"] != "None";
     if PROMOS.contains(&set) {
         card["rarity"] = "Promo".into();
+    } else if let Some(rarity) = gallery_rarity(&card, place) {
+        card["rarity"] = rarity.into();
     } else if let Some(rarity) = japanese_rarity(&card, place).filter(|_| !is_stated) {
         card["rarity"] = rarity.into();
     } else if card["rarity"] == "None" {
@@ -338,7 +404,11 @@ fn correct_japanese(card: &mut Value, set: &str) {
     card["rarity"] = (*rarity).into();
     let is_holo = *finish == "holo";
     mark(card, &[("normal", !is_holo), ("holo", is_holo)]);
-    rename(card, |_| true, finish);
+    for detail in details_of(card) {
+        let mut members = super::spread(detail).unwrap_or_default();
+        members.insert("type".into(), (*finish).into());
+        *detail = members.into();
+    }
 }
 
 /// `withMirror`: a card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't
@@ -398,6 +468,21 @@ fn japanese_rarity(card: &Value, place: Place<'_>) -> Option<&'static str> {
     let mut listed = secrets.chain(others.iter().copied());
     let (rarity, _) = listed.find(|(_, numbers)| is_in(numbers, number))?;
     (place.language.to_lowercase() == "ja").then_some(rarity)
+}
+
+/// `galleryRarity`
+fn gallery_rarity(card: &Value, place: Place<'_>) -> Option<&'static str> {
+    let number = plain(&card["localId"]).unwrap_or_default();
+    let digits = number
+        .strip_prefix("TG")
+        .or_else(|| number.strip_prefix("GG"))?;
+    let is_number = digits.bytes().all(|c| c.is_ascii_digit());
+    let number: f64 = digits.parse().ok().filter(|_| is_number)?;
+    let (_, rarities) = GALLERIES.iter().find(|(set, _)| *set == place.set)?;
+    let (_, rarity) = rarities
+        .iter()
+        .find(|(last, _)| number <= f64::from(*last))?;
+    (number > 0.0 && place.language.to_lowercase() == "en").then_some(rarity)
 }
 
 /// `numbersIn`: whether a list such as "13 15 101-116" has the number.
@@ -574,6 +659,114 @@ fn is_logo_reverse(detail: &Value) -> bool {
     matches!(stamps(detail)[..], [stamp] if stamp == "set-logo")
 }
 
+/// `withReverseFoilLook`: the look of a set's reverse foils. It changes what they are called and not which there are.
+fn with_reverse_look(card: &mut Value, set: &str) {
+    let is_ordinary = |detail: &Value| {
+        detail["type"] == "reverse"
+            && !is_truthy(&detail["subtype"])
+            && (!is_truthy(&detail["size"]) || detail["size"] == "standard")
+    };
+    if set == "swsh1" {
+        let named = details_of(card).filter(|of| is_ordinary(of) && of["foil"] == "quickball");
+        named.for_each(|detail| detail["foil"] = "".into());
+        return;
+    }
+    let Some((_, look)) = LOOK_OF_SET.iter().find(|(of, _)| *of == set) else {
+        return;
+    };
+    for detail in details_of(card).filter(|detail| is_ordinary(detail)) {
+        let is_plain =
+            stamps(detail).is_empty() || (*look == "set-logo" && is_logo_reverse(detail));
+        if is_plain
+            && !is_truthy(&detail["foil"])
+            && let Some(detail) = detail.as_object_mut()
+        {
+            detail.shift_remove("stamp");
+            detail.insert("foil".into(), (*look).into());
+        }
+    }
+}
+
+/// `specialStamps`
+fn special_stamps(detail: &Value) -> Vec<&str> {
+    let stamps = stamps(detail).into_iter().filter_map(Value::as_str);
+    let stamps = stamps.map(js::trim).filter(|stamp| !stamp.is_empty());
+    stamps.filter(|stamp| !is_first_edition(stamp)).collect()
+}
+
+fn is_standard(detail: &Value) -> bool {
+    detail["size"].is_null() || detail["size"] == "standard"
+}
+
+/// `isNoSubtype`
+fn is_no_subtype(detail: &Value) -> bool {
+    let subtype = &detail["subtype"];
+    subtype.is_null() || subtype == "" || subtype == "unlimited"
+}
+
+/// `isOrdinaryPrint`
+fn is_ordinary_print(detail: &Value) -> bool {
+    is_standard(detail)
+        && special_stamps(detail).is_empty()
+        && (!is_truthy(&detail["foil"]) || detail["type"] == "reverse")
+}
+
+/// `specialPrintName`: its stamps in alphabetical order and then its foil. TCGdex's words for both are
+/// small, with dashes, and anything else is no name we know.
+fn special_print(detail: &Value) -> Option<String> {
+    let foil = match &detail["foil"] {
+        Value::Null => "",
+        foil => foil.as_str()?,
+    };
+    let mut names = special_stamps(detail);
+    names.sort_unstable();
+    let is_foil_alone = detail["type"] == "holo" && !foil.is_empty() && stamps(detail).is_empty();
+    if !is_standard(detail) || !is_no_subtype(detail) || (names.is_empty() && !is_foil_alone) {
+        return None;
+    }
+    let is_kept = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+    let is_word = |word: &&str| !word.is_empty() && word.bytes().all(is_kept);
+    if !names.iter().all(is_word) || !(foil.is_empty() || is_word(&foil)) {
+        return None;
+    }
+    let foil = (!foil.is_empty()).then(|| format!("foil:{foil}"));
+    names.extend(foil.as_deref());
+    Some(names.join("+"))
+}
+
+/// `withSpecialPrints`: a name for each print that did not come in a booster pack. A foil alone is one only
+/// beside a normal print or a plain holo: otherwise packs had that holo. Two finishes under one name are
+/// not told apart by it, so neither gets it.
+fn with_special_prints(card: &mut Value, set: &str) {
+    let details = list(card, "variants_detailed");
+    let pop = set.strip_prefix("pop").filter(|of| !of.is_empty());
+    let is_pop = pop.is_some_and(|of| of.bytes().all(|c| c.is_ascii_digit()));
+    if PROMOS.contains(&set) || is_pop || !details.iter().any(is_ordinary_print) {
+        return;
+    }
+    let is_in_packs = { details.iter() }.any(|of| {
+        is_ordinary_print(of)
+            && is_no_subtype(of)
+            && (of["type"] == "normal" || of["type"] == "holo")
+    });
+    let names: Vec<_> = { details.iter().map(special_print) }
+        .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
+        .collect();
+    for (detail, name) in details_of(card).zip(&names) {
+        let Some(name) = name.as_deref().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        if names
+            .iter()
+            .filter(|of| of.as_deref() == Some(name))
+            .count()
+            == 1
+        {
+            detail["specialPrint"] = name.into();
+        }
+    }
+}
+
 /// `tcgplayerSections`: the printings that TCGplayer's prices have a product of.
 fn sections(pricing: &Value) -> Vec<&str> {
     let sections = pricing["tcgplayer"].as_object().into_iter().flatten();
@@ -631,15 +824,46 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
     names.retain(|name| !unprinted.contains(&rules.key(name)));
     names.append(&mut detailed);
     names.sort_by(|left, right| rules.order(left, right));
+    let look = rules.reverse_look(card);
+    let reverse = rules.key("reverse");
+    let foil = rules.only_holo(card).and_then(|of| rules.special(of));
+    let holo = rules.key("holo");
     let variant = |name: String| {
         let is_primary = name == primary;
-        rules.variant(name, is_primary)
+        let variant = rules.variant(name, is_primary);
+        match look {
+            Some(look) if variant.key == reverse => Variant {
+                name: rules.name(look),
+                ..variant
+            },
+            _ => match &foil {
+                Some(foil) if variant.key == holo => Variant {
+                    name: rules.name(foil),
+                    ..variant
+                },
+                _ => variant,
+            },
+        }
     };
     names.into_iter().map(variant).collect()
 }
 
-/// `hasOnlyBallReverseFoils`: whether the card's mark for a reverse foil stands for its Poke Ball and
-/// Master Ball patterns alone, which are variants of their own.
+/// The foils of a card's reverse foils that are no special copy: `isOrdinaryReverseFoil`.
+fn reverse_foils(card: &Value) -> impl Iterator<Item = &str> {
+    let said = |detail, member| js::trim(text(detail, member).unwrap_or_default());
+    let details = list(card, "variants_detailed").iter();
+    let ordinary = details.filter(move |detail| {
+        let mut stamps = stamps(detail).into_iter().filter_map(Value::as_str);
+        said(detail, "type") == "reverse"
+            && said(detail, "subtype").is_empty()
+            && ["", "standard"].contains(&said(detail, "size"))
+            && stamps.all(|stamp| js::trim(stamp).is_empty())
+    });
+    ordinary.map(move |detail| said(detail, "foil"))
+}
+
+/// `hasOnlyBallReverseFoils`: whether the card's mark for a reverse foil stands for its ball patterns
+/// alone, which are variants of their own.
 fn has_only_balls(card: &Value, versions: &[Version<'_>]) -> bool {
     let is_reverse = |of: &&Version<'_>| {
         let kind = text(of.detail, "type").map(js::trim);
@@ -648,13 +872,16 @@ fn has_only_balls(card: &Value, versions: &[Version<'_>]) -> bool {
     let mut reverses = versions.iter().filter(is_reverse).peekable();
     let is_sold = sold(&card["pricing"]).is_some_and(|[_, _, reverse]| reverse);
     reverses.peek().is_some()
-        && reverses.all(|of| DETAILED[2..].contains(&of.source.as_str()))
+        && reverses.all(|of| PATTERNS.contains(&of.source.as_str()))
         && !is_sold
 }
 
 /// `detailedOnly`: whether nothing recorded for the whole card is about it.
 pub fn is_detailed(source: &str) -> bool {
-    DETAILED.contains(&source)
+    SUBTYPES.contains(&source)
+        || PATTERNS.contains(&source)
+        || LOOKS.contains(&source)
+        || source.starts_with(SPECIAL)
 }
 
 /// `isVariantByDetail`: whether a version on the detailed list makes its variant without a mark for it.
@@ -722,6 +949,52 @@ impl<'a> Rules<'a> {
         format!("{prefix} - {}", words.join(" "))
     }
 
+    /// `reverseFoilLook`: what names a card's reverse foil, or None for an ordinary one. A stored profile
+    /// version can be older than a name.
+    fn reverse_look(self, card: &Value) -> Option<&'static str> {
+        let has_name = |foil: &str| self.of_source(foil).is_some();
+        let is_pattern = |foil: &&str| PATTERNS.contains(foil) && has_name(foil);
+        let foils: HashSet<&str> = reverse_foils(card).filter(|of| !is_pattern(of)).collect();
+        if !has_name(UNNAMED) || foils.is_empty() || foils.contains("") {
+            return None;
+        }
+        let looks = LOOKS.into_iter();
+        let mut looks = looks.filter(|look| foils.contains(look) && has_name(look));
+        match (looks.next(), looks.next()) {
+            (Some(look), None) => Some(look),
+            _ => Some(UNNAMED),
+        }
+    }
+
+    /// `specialPrintSourceKey`: None where the profile has no name for the print.
+    fn special(self, detail: &Value) -> Option<String> {
+        let name = text(detail, "specialPrint").map(js::trim);
+        let source = SPECIAL.to_owned() + name.filter(|name| !name.is_empty())?;
+        let mut names = self.all().iter().flat_map(|rule| list(rule, "sourceKeys"));
+        names.any(|of| *of == source).then_some(source)
+    }
+
+    /// `onlyHolo`: the version whose foil a card's only holo has. It is the card's holo, under that
+    /// variant's key. Beside a plain holo it is a variant of its own. TCGplayer sells it as a product of its
+    /// own, so a product recorded for the whole card is not about it.
+    pub fn only_holo(self, card: &Value) -> Option<&Value> {
+        let said = |detail, member| js::trim(text(detail, member).unwrap_or_default());
+        let holo = self.key("holo");
+        let mut marks = card["variants"].as_object().into_iter().flatten();
+        if !marks.any(|(name, mark)| *mark == true && self.key(name) == holo) {
+            return None;
+        }
+        let mut holos = list(card, "variants_detailed").iter().filter(|detail| {
+            let mut stamps = stamps(detail).into_iter().filter_map(Value::as_str);
+            self.key(said(detail, "type")) == holo
+                && ["", "unlimited"].contains(&said(detail, "subtype"))
+                && ["", "standard"].contains(&said(detail, "size"))
+                && stamps.all(|stamp| js::trim(stamp).is_empty())
+        });
+        let only = holos.next().filter(|_| holos.next().is_none())?;
+        self.special(only).is_some().then_some(only)
+    }
+
     /// `compareVariantSourceKeys`
     fn order(self, left: &str, right: &str) -> Ordering {
         let place = |name: &str| {
@@ -756,12 +1029,18 @@ impl<'a> Rules<'a> {
 
     /// `cardVersions`
     pub fn versions(self, card: &Value) -> Vec<Version<'_>> {
+        let has_plain = reverse_foils(card).any(str::is_empty);
         let details = list(card, "variants_detailed").iter();
-        details.filter_map(|detail| self.version(detail)).collect()
+        let holo = self.only_holo(card);
+        let versions = details.filter_map(|detail| {
+            let is_holo = holo.is_some_and(|holo| std::ptr::eq(holo, detail));
+            self.version(detail, has_plain, is_holo)
+        });
+        versions.collect()
     }
 
     /// `cardVersion`
-    fn version(self, detail: &Value) -> Option<Version<'_>> {
+    fn version(self, detail: &Value, has_plain: bool, is_holo: bool) -> Option<Version<'_>> {
         let said = |member: &str| js::trim(text(detail, member).unwrap_or_default());
         let kind = Some(said("type")).filter(|kind| !kind.is_empty())?;
         let (subtype, foil) = (said("subtype"), said("foil"));
@@ -771,7 +1050,10 @@ impl<'a> Rules<'a> {
             .filter(|stamp| !stamp.is_empty())
             .collect();
         let is_plain = stamps.is_empty();
-        let (source, rank) = if matches!(stamps[..], [stamp] if is_first_edition(stamp)) {
+        let special = self.special(detail).filter(|_| !is_holo);
+        let (source, rank) = if let Some(special) = &special {
+            (special.as_str(), Rank::Ordinary)
+        } else if matches!(stamps[..], [stamp] if is_first_edition(stamp)) {
             let is_ordinary = FIRST_EDITIONS.contains(&subtype) && foil.is_empty();
             let rank = if is_ordinary {
                 Rank::Ordinary
@@ -779,14 +1061,19 @@ impl<'a> Rules<'a> {
                 Rank::Special
             };
             (FIRST_EDITION, rank)
-        } else if is_plain && DETAILED[..2].contains(&subtype) {
+        } else if is_plain
+            && SUBTYPES.contains(&subtype)
+            && (subtype != LAST_PRINT || self.of_source(subtype).is_some())
+        {
             (subtype, Rank::Ordinary)
         } else if is_plain
             && subtype.is_empty()
             && kind == "reverse"
-            && DETAILED[2..].contains(&foil)
+            && (PATTERNS.contains(&foil) || LOOKS.contains(&foil))
+            && self.of_source(foil).is_some()
         {
-            (foil, Rank::Ordinary)
+            let is_own = has_plain || PATTERNS.contains(&foil);
+            (if is_own { foil } else { kind }, Rank::Ordinary)
         } else if !is_plain || !["", "unlimited"].contains(&subtype) {
             (kind, Rank::Special)
         } else if foil.is_empty() {
@@ -842,7 +1129,8 @@ impl<'a> Rules<'a> {
         let marks = marks.as_object().into_iter().flatten();
         let marked = marks.filter(|(_, mark)| **mark == true);
         let names = marked.map(|(name, _)| name.as_str());
-        let names = names.chain([FIRST_EDITION]).chain(DETAILED);
+        let names = names.chain([FIRST_EDITION]);
+        let names = names.chain(SUBTYPES).chain(PATTERNS).chain(LOOKS);
         let mut known = HashSet::new();
         let keys = names.map(|name| self.key(name));
         keys.filter(|key| known.insert(key.clone())).collect()

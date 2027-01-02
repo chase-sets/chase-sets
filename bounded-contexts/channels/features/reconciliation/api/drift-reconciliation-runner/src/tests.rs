@@ -3,7 +3,9 @@ use crate::{
     age::{self, Snapshot},
     generation::{self, Changes, Generation, Keeper, Kind, Member, Resolution, Settlement, retain},
     history::{self, Counts, Decided, Ending, Event, Run, State},
-    material::{Change, Class, Evidence, Expected, Material, Observed, Row, dropped},
+    material::{
+        Change, Class, Evidence, Expected, InPlace, Material, Observed, Row, dropped, settled,
+    },
     policy::{KillSwitch, Policy},
 };
 use chase_sets_channels_live_export_snapshot_runner::links::external;
@@ -195,6 +197,7 @@ fn compared(draw: &mut Draw) -> String {
             total,
             applied,
             changes,
+            in_place: Vec::new(),
             previous: None,
         };
         let index = Material::new(&evidence);
@@ -381,6 +384,84 @@ fn changes_that_do_not_fit_the_differences_before_them_are_refused() {
     let ordered = [open("\u{ffee}"), open("\u{1f600}"), open("a")].to_vec();
     let ordered = names(generation::in_identity_order(ordered));
     assert_eq!(ordered, ["a", "\u{1f600}", "\u{ffee}"]);
+}
+
+/// A change found in place since keeps when it was made and takes the values it was found
+/// with, and a listing nothing was sent for is known without being a change.
+#[test]
+fn a_listing_found_in_place_counts_for_what_was_sent_and_for_no_change() {
+    let captured = ms(CAPTURED);
+    let change = |listing: &str, key: &str, proven, price, quantity| Change {
+        listing: listing.into(),
+        identity: external(key, None),
+        proven,
+        price,
+        quantity,
+    };
+    let (before, later) = (captured - 3_600_000, captured - 600_000);
+    let sent = vec![
+        change("proven", "1", Some(before), 100, 5),
+        change("unproven", "2", None, 100, 5),
+        change("moved", "3", Some(before), 100, 5),
+        change("gone", "4", None, 100, 5),
+        change("other", "5", Some(before), 100, 5),
+    ];
+    let found = |listing, key, written| InPlace {
+        shown: change(listing, key, Some(later), 200, 3),
+        written,
+    };
+    let found = [
+        found("proven", "1", Some(before - 1)),
+        found("unproven", "2", Some(before - 1)),
+        found("moved", "33", Some(before)),
+        found("gone", "4", None),
+        found("only", "6", None),
+    ];
+    let changes = settled(sent, &found);
+    assert_eq!(
+        changes,
+        [
+            change("proven", "1", Some(before), 200, 3),
+            change("unproven", "2", Some(before - 1), 200, 3),
+            change("moved", "3", Some(before), 100, 5),
+            change("gone", "4", None, 200, 3),
+            change("other", "5", Some(before), 100, 5),
+        ]
+    );
+    let in_place: Vec<Change> = found.into_iter().map(|found| found.shown).collect();
+    let row = |key: &str, quantity| Row::new(key.into(), None, quantity, Some(200));
+    let evidence = Evidence {
+        captured,
+        rows: vec![row("6", 3), row("33", 2)],
+        total: 2,
+        applied: [("only", "6"), ("moved", "33")]
+            .map(|(id, key)| (id.to_owned(), external(key, None)))
+            .to_vec(),
+        changes,
+        in_place,
+        previous: None,
+    };
+    let index = Material::new(&evidence).unwrap();
+    let class = |id, key: &str, price, quantity| {
+        let identity = external(key, None);
+        let listing = Expected {
+            id,
+            external: Some(&identity),
+            offer: None,
+            currency: "USD",
+            price,
+            quantity,
+            fingerprint: "",
+        };
+        index.compare(&listing, index.of(&listing), false)
+    };
+    assert_eq!(class("only", "6", 200, 3), Class::InSync);
+    // What was found in place still waits to be changed.
+    assert_eq!(class("only", "6", 250, 4), Class::InSync);
+    assert_eq!(class("moved", "33", 200, 2), Class::InSync);
+    // Somebody changed the quantity after it was found in place.
+    assert_eq!(class("moved", "33", 200, 3), Class::ForeignEdit);
+    assert!(!index.changed_since(&external("6", None), 0));
 }
 
 #[test]
@@ -1024,6 +1105,7 @@ fn a_sellers_answers_add_up_as_the_incumbent_adds_them() {
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const SOURCE: &str = include_str!("../../../read-model/source.ts");
 const EXPORTS: &str = include_str!("../../../../tcgplayer-csv/read-model/queries.ts");
+const PLACED: &str = include_str!("../../../../outbound-sync/api/listings-in-place.ts");
 const SALES: &str = include_str!("../../../../tcgplayer-orders/read-model/recorded-facts.ts");
 const JOBS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 
@@ -1050,6 +1132,8 @@ fn the_statements_are_the_incumbents() {
         "../../../../../../../infrastructure/event-core-postgres/aggregate-snapshot-store.ts"
     );
     let kept = kept.replace("${tableName}", "event_store_aggregate_snapshots");
+    let written = between(PLACED, "const writtenAtSql = \"", "\";");
+    let placed = PLACED.replace("${writtenAtSql}", written);
     for (source, statements) in [
         (
             RUNTIME,
@@ -1060,6 +1144,7 @@ fn the_statements_are_the_incumbents() {
         ),
         (&source, &[DUE, LINKS]),
         (EXPORTS, &[NEWEST, IMPORTED, SENT]),
+        (&placed, &[IN_PLACE]),
         (SALES, &[ORDERS, RECORDED]),
         (&kept, &[KEEP]),
     ] {
@@ -1207,12 +1292,17 @@ fn the_decisions_are_the_incumbents() {
         (
             "source.ts",
             SOURCE,
-            "e9d5c8f916da18680f8fe3e37a4f7e5979ce6b3242964d877dc2ddf59a1d1607",
+            "02c4f42c1181c30bae98fca48b4978c432d6ddcdd19e2edf3eac6e73e22a2b5e",
         ),
         (
             "claimed.ts",
             include_str!("../../../read-model/claimed.ts"),
-            "51e812eabf0af9b04b468135dd86cbd5d398f7620a4c128c621d2a35b5477f61",
+            "fb2fb964dccd5c13d645d0268b266b7c131ebf63d897b1bcc9652ae2fe8cc2a6",
+        ),
+        (
+            "readListingsInPlace",
+            after(PLACED, "export async function readListingsInPlace("),
+            "9c331df5dbff44e5ee29e9be56b702db14b3009f0a1ce0d069fb6fe1d8a3d6fd",
         ),
         (
             "classification.ts",

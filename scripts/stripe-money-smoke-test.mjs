@@ -7,6 +7,8 @@ import { provisionSyntheticAccountInvitation } from "./lib/synthetic-account-inv
 import { PAYMENTS_PROVIDER_WEBHOOK_PATH, SETTLEMENT_MONEY_MOVEMENT_WEBHOOK_PATH } from "./provider-webhook-paths.mjs";
 import { runAccountChangeProbe } from "./smoke-account-changes.mjs";
 import { runListingChangeProbe } from "./smoke-listing-changes.mjs";
+import { runMarketplaceReadProbe } from "./smoke-marketplace-reads.mjs";
+import { runAgentToolProbe } from "./smoke-agent-tools.mjs";
 import { isUnrestrictedStripeKeyPair } from "./stripe-key-mode.mjs";
 
 function stripTrailingSlash(value) {
@@ -844,6 +846,14 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     // Where another seller had to try again, this one's email may not be confirmed.
     mayList: sellerChanges.status === "ok" && !sellerChanges.firstTry,
   });
+  const marketplaceReads = await runMarketplaceReadProbe(baseUrl, {
+    env,
+    fetchImpl,
+    headers,
+    adminHeaders,
+    registered,
+  });
+  const agentTools = await runAgentToolProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -907,6 +917,8 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     sellerChanges,
     accountChanges,
     listingChanges,
+    marketplaceReads,
+    agentTools,
     checkout,
     walletFunding,
     readiness: "ok",

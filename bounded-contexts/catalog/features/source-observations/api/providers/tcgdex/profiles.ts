@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CatalogProviderIntegrationProfile } from "../profile-types";
+import { specialPrintRules } from "./special-prints";
 
 export const tcgdexPokemonTcgProviderProfile = {
   providerKey: "tcgdex",
@@ -149,6 +150,13 @@ export const tcgdexPokemonTcgProviderProfile = {
         parallelSet: false,
       },
       {
+        variantKey: "1999-2000-print",
+        sourceKeys: ["1999-2000"],
+        displayName: "1999-2000 Print",
+        sortOrder: 17,
+        parallelSet: false,
+      },
+      {
         variantKey: "1st-edition",
         sourceKeys: ["firstedition", "1stedition", "1st-edition", "first-edition"],
         displayName: "1st Edition",
@@ -163,6 +171,34 @@ export const tcgdexPokemonTcgProviderProfile = {
         sortOrder: 30,
         parallelSet: true,
         pricingKeys: ["reverse-holofoil", "reverse-holo", "reverse"],
+      },
+      {
+        variantKey: "parallel-set",
+        sourceKeys: ["parallel-set"],
+        displayName: "Parallel Set",
+        sortOrder: 30,
+        parallelSet: true,
+      },
+      {
+        variantKey: "energy-foil",
+        sourceKeys: ["energy", "energy-foil"],
+        displayName: "Parallel Set - Energy Foil",
+        sortOrder: 31,
+        parallelSet: true,
+      },
+      {
+        variantKey: "firework-foil",
+        sourceKeys: ["firework", "firework-foil"],
+        displayName: "Parallel Set - Firework Foil",
+        sortOrder: 32,
+        parallelSet: true,
+      },
+      {
+        variantKey: "set-logo",
+        sourceKeys: ["set-logo"],
+        displayName: "Parallel Set - Set Logo Stamp",
+        sortOrder: 33,
+        parallelSet: true,
       },
       {
         variantKey: "poke-ball",
@@ -180,6 +216,42 @@ export const tcgdexPokemonTcgProviderProfile = {
         parallelSet: true,
         pricingKeys: ["master-ball", "masterball"],
       },
+      {
+        variantKey: "dusk-ball",
+        sourceKeys: ["duskball", "dusk-ball"],
+        displayName: "Premium Parallel Set - Dusk Ball",
+        sortOrder: 60,
+        parallelSet: true,
+      },
+      {
+        variantKey: "friend-ball",
+        sourceKeys: ["friendball", "friend-ball"],
+        displayName: "Premium Parallel Set - Friend Ball",
+        sortOrder: 61,
+        parallelSet: true,
+      },
+      {
+        variantKey: "love-ball",
+        sourceKeys: ["loveball", "love-ball"],
+        displayName: "Premium Parallel Set - Love Ball",
+        sortOrder: 62,
+        parallelSet: true,
+      },
+      {
+        variantKey: "quick-ball",
+        sourceKeys: ["quickball", "quick-ball"],
+        displayName: "Premium Parallel Set - Quick Ball",
+        sortOrder: 63,
+        parallelSet: true,
+      },
+      {
+        variantKey: "team-rocket",
+        sourceKeys: ["team-rocket"],
+        displayName: "Premium Parallel Set - Team Rocket",
+        sortOrder: 64,
+        parallelSet: true,
+      },
+      ...specialPrintRules,
     ],
     unknownVariantLabelPrefix: "Unclassified Variant",
     duplicateReferenceRule: "drop-repeated-across-variants",

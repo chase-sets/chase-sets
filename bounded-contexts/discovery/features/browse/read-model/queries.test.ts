@@ -168,4 +168,124 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect(result?.items[0]?.title).toBe("Charizard (French printing)");
     expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("dimensionFilters");
   });
+
+  const baseSet = {
+    reference_record_id: "ref_01HZX",
+    type_key: "expansion",
+    key: "base-set",
+    slug: "base-set",
+    name: "Base Set",
+    attributes: {},
+    status: "active",
+    updated_at: "2026-07-01T00:00:00.000Z",
+  };
+  const printings = [
+    { value: "1st-edition", label: "1st Edition", items: 102 },
+    { value: "red-cheeks", label: "Shadowless - Red Cheeks", items: 1 },
+    { value: "shadowless", label: "Shadowless", items: 102 },
+    { value: "standard", label: "Standard Set", items: 86 },
+    { value: "standard-foil", label: "Standard Set Foil", items: 16 },
+    { value: "last-print", label: "1999-2000 Print", items: 102 },
+  ];
+
+  it("gives each edition of a release its own count, and a page of its items alone", async () => {
+    const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], printings]), "base-set");
+    expect(release?.edition).toBeNull();
+    expect(release?.editions.map(({ key, name, item_count }) => [key, name, item_count])).toEqual([
+      ["1st-edition", "1st Edition", 102],
+      ["shadowless", "Shadowless", 103],
+      ["unlimited", "Unlimited", 102],
+      ["1999-2000", "1999-2000 Print", 102],
+    ]);
+    expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("fieldFilters");
+
+    const db = queryDbSequence([[baseSet], printings]);
+    const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "shadowless");
+    expect(db.queries[1]?.values).toEqual([["9:expansionref_01hzx"]]);
+    expect(page?.edition?.key).toBe("shadowless");
+    expect(searchDiscoveryItems.mock.calls[1]?.[1]).toMatchObject({
+      fieldFilters: [
+        { fieldId: "fld_seed_card_variant", value: "red-cheeks" },
+        { fieldId: "fld_seed_card_variant", value: "shadowless" },
+      ],
+    });
+  });
+
+  it("names the sections of a release, and on the page of one the release it is part of", async () => {
+    const record = (reference_record_id: string, slug: string, name: string, items: number) => ({
+      reference_record_id,
+      slug,
+      name,
+      items,
+    });
+    const rows = [
+      record("ref_release", "crown-zenith", "Crown Zenith", 0),
+      record("ref_gallery", "gallery", "Crown Zenith Galarian Gallery", 70),
+      record("ref_dash", "classic", "Crown Zenith - Classic Collection", 25),
+      record("ref_colon", "vault", "Crown Zenith: Shiny Vault", 94),
+      record("ref_other", "promos", "Crown Zenithal", 2),
+    ];
+    const sections = [
+      { slug: "gallery", name: "Galarian Gallery", item_count: 70 },
+      { slug: "classic", name: "Classic Collection", item_count: 25 },
+      { slug: "vault", name: "Shiny Vault", item_count: 94 },
+      { slug: "promos", name: "Crown Zenithal", item_count: 2 },
+    ];
+    const release = { ...baseSet, reference_record_id: "ref_release" };
+    const page = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[release], [], rows]), "crown-zenith");
+    expect([page?.release, page?.sections]).toEqual([null, sections]);
+
+    loadReferenceRecordMap.mockResolvedValueOnce(
+      new Map([
+        [
+          "ref_gallery",
+          {
+            referenceId: "ref_gallery",
+            typeKey: "expansion",
+            relationships: [
+              { relationshipType: "part-of", referenceId: "ref_series" },
+              { relationshipType: "section-of", referenceId: "ref_release" },
+            ],
+          },
+        ],
+      ]),
+    );
+    const db = queryDbSequence([[{ ...baseSet, reference_record_id: "ref_gallery" }], [], rows]);
+    const gallery = await getDiscoveryBrowseSetPageBySlug(db, "gallery");
+    expect(db.queries[2]?.values).toEqual(["ref_release", ["set", "expansion"]]);
+    expect([gallery?.release, gallery?.sections]).toEqual([{ slug: "crown-zenith", name: "Crown Zenith" }, sections]);
+  });
+
+  it("keeps the prints that did not come in a booster pack apart, with or without editions", async () => {
+    const special = [
+      { value: "special-cosmos", label: "Special Print - Cosmos Foil", items: 2 },
+      { value: "special-snowflake", label: "Special Print - Snowflake Stamp", items: 1 },
+    ];
+    const own = ["special-prints", "Special Prints", 3];
+    for (const [rows, count] of [
+      [printings, 5],
+      [printings.slice(3, 5), 1],
+    ] as const) {
+      const db = queryDbSequence([[baseSet], [...rows, ...special]]);
+      const editions = (await getDiscoveryBrowseSetPageBySlug(db, "base-set"))?.editions ?? [];
+      expect(editions).toHaveLength(count);
+      expect(editions.slice(-1).map(({ key, name, item_count }) => [key, name, item_count])).toEqual([own]);
+    }
+    const db = queryDbSequence([[baseSet], special]);
+    const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "special-prints");
+    expect(page?.edition?.field_values).toEqual(["special-cosmos", "special-snowflake"]);
+  });
+
+  it("has no edition for a release with one alone, and no page for an edition it lacks", async () => {
+    const ordinary = printings.slice(3, 5);
+    const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], ordinary]), "base-set");
+    expect(release?.editions).toEqual([]);
+    for (const [rows, edition] of [
+      [ordinary, "unlimited"],
+      [printings, "4th-print"],
+    ] as const) {
+      expect(await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], rows]), "base-set", edition)).toBeNull();
+    }
+    expect(searchDiscoveryItems).toHaveBeenCalledTimes(1);
+  });
 });

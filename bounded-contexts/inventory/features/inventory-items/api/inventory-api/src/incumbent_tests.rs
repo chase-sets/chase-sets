@@ -6,10 +6,11 @@ use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
     certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention,
     for_ebay, holds, import_commits, import_creates, import_rows, import_stock, imports, items,
-    jobs, location_changes, mutations, offline_sales, receipts, recovered, recovered_changes,
-    reductions, restock, returned, stock, stock_intake,
+    jobs, location_changes, mutations, offline_sales, printings, receipts, recovered,
+    recovered_changes, reductions, restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_inventory_channel_sku_rematch_runner::links;
 use chase_sets_inventory_import_batch_jobs_runner::{
     commit::EVIDENCE,
     conflicts::Conflict,
@@ -1007,7 +1008,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "  /** The seller's one answer for all their TCGplayer",
             "",
-            0x62a2_75e9_98c6_9ead,
+            0x8f94_0626_ddda_c331,
         ),
         (
             SKU_RUNTIME,
@@ -1026,13 +1027,13 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0x38cd_2850_aa07_56ab,
+            0xd628_7a79_d3fe_7cf4,
         ),
         (
             SKU_RUNTIME,
             "    async answer(",
             "\n    /** Summary first",
-            0x5a86_e427_b1d4_42c8,
+            0xf31b_e747_d40d_67b8,
         ),
         (
             SKU_RUNTIME,
@@ -1068,7 +1069,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0xdde1_18dc_dba4_3563,
+            0x7fb4_d4db_37c4_a841,
         ),
         (
             SKU_STORE,
@@ -1098,7 +1099,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xf0b6_84fa_f966_9b66,
+            0xf547_76d5_1f07_9d1c,
         ),
         (
             SKU_KEYS,
@@ -2131,6 +2132,41 @@ fn the_files_that_wait_are_the_typescript_ones() {
         &format!("NOT {shadow}"),
     );
     assert_eq!(flat(&asked), flat(for_attention::UNRESOLVED));
+}
+
+/// So are the listings and the stock that a card's printing is held to.
+#[test]
+fn a_printing_is_held_to_what_the_typescript_asks_for() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let refusal = part(SKU_STORE, "async function printingRefusal(", "\n}\n");
+    assert!(refusal.contains("const confirmed = settledPrintingSql(\"link\", \"$4\", \"$5\");"));
+    let confirmed = part(SKU_STORE, "const settledPrintingSql =", "`;\n");
+    let (_, confirmed) = confirmed.split_once('`').unwrap();
+    let confirmed = confirmed
+        .replace("${link}", "link")
+        .replace("${selection}", "$4")
+        .replace("${dimension}", "$5");
+    let key = channel_skus::card_key("item.title", "item.card_number");
+    let statements = refusal.split('`').skip(1).step_by(2).map(|asked| {
+        let asked = asked
+            .replace("${confirmed}", &confirmed)
+            .replace("$4::jsonb", "$4::text::jsonb")
+            .replace("${cardKeySql(\"item.title\", \"item.card_number\")}", &key)
+            .replace(
+                "${candidatesSql(\"link\")}",
+                &channel_skus::candidates("link"),
+            );
+        flat(&asked)
+    });
+    let here = [links::PLACED, &**printings::OPEN, printings::STOCKED];
+    assert_eq!(statements.collect::<Vec<_>>(), here.map(flat));
+    let lock = links::printing_lock(
+        "${input.accountId}",
+        "${input.catalogEvidence.catalogItemId}",
+    );
+    assert_eq!(SKU_STORE.matches(&format!("`{lock}`")).count(), 1);
+    let most = format!("const MAX_PAGE = {};", printings::MOST);
+    assert_eq!(SKU_RUNTIME.matches(&most).count(), 1);
 }
 
 /// What a returned card is, may be and becomes, and every word an operator is told about it.

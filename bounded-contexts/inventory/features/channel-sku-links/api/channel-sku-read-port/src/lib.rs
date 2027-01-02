@@ -115,18 +115,38 @@ const SHARED: [Names; 3] = [
 ];
 
 /// The printings a Card Variant label proves (`catalogCardVariantPrintings`).
-const PROVEN: [Names; 11] = [
+const PROVEN: [Names; 21] = [
     ("standardset", NORMAL),
     ("standardsetfoil", HOLO),
     ("shadowless", UNLIMITED),
     ("shadowlessredcheeks", UNLIMITED),
+    ("19992000print", UNLIMITED),
     ("1stedition", SHARED[1].1),
     ("parallelsetreversefoil", SHARED[2].1),
-    ("premiumparallelsetpokeball", &["holofoil", "holo", "foil"]),
+    ("parallelset", SHARED[2].1),
+    ("parallelsetenergyfoil", SHARED[2].1),
+    ("parallelsetfireworkfoil", SHARED[2].1),
+    ("parallelsetsetlogostamp", SHARED[2].1),
+    (
+        "premiumparallelsetpokeball",
+        &[
+            "holofoil",
+            "holo",
+            "foil",
+            "reverseholofoil",
+            "reverseholo",
+            "reverse",
+        ],
+    ),
     (
         "premiumparallelsetmasterball",
         &["holofoil", "holo", "foil"],
     ),
+    ("premiumparallelsetduskball", SHARED[2].1),
+    ("premiumparallelsetfriendball", SHARED[2].1),
+    ("premiumparallelsetloveball", SHARED[2].1),
+    ("premiumparallelsetquickball", SHARED[2].1),
+    ("premiumparallelsetteamrocket", SHARED[2].1),
     ("nonfoil", &["normal", "standard", "nonfoil"]),
     ("foil", &["foil", "holofoil", "coldfoil"]),
     ("etchedfoil", &["foil", "holofoil", "coldfoil"]),
@@ -140,6 +160,11 @@ const NORMAL: &[&str] = &[
 ];
 const HOLO: &[&str] = &["holofoil", "holo", "foil", "unlimitedholofoil"];
 const UNLIMITED: &[&str] = &["unlimited", "unlimitededition", "unlimitedholofoil"];
+
+/// How the label of a print that did not come in a booster pack starts, and the printings it proves: its
+/// product tells the print and its SKU only the finish (`catalogSpecialPrintCardVariantPrefix`).
+const SPECIAL_PRINT: &str = "specialprint";
+const OF_SPECIAL_PRINTS: [&[&str]; 3] = [NORMAL, HOLO, SHARED[2].1];
 
 /// The Catalog keys a SKU's product can have, its own printing's first.
 fn keys(product: &str, printing: &str) -> Vec<String> {
@@ -157,6 +182,13 @@ fn keys(product: &str, printing: &str) -> Vec<String> {
 /// `catalogCardVariantProvesPrinting`.
 fn proves(variant: Option<&str>, printing: &str) -> bool {
     let (variant, printing) = (variant.map(plain), plain(printing));
+    if variant
+        .as_ref()
+        .is_some_and(|label| label.starts_with(SPECIAL_PRINT))
+    {
+        let mut names = OF_SPECIAL_PRINTS.iter();
+        return names.any(|names| names.contains(&printing.as_str()));
+    }
     PROVEN.iter().any(|(label, names)| {
         variant.as_deref() == Some(label) && names.contains(&printing.as_str())
     })

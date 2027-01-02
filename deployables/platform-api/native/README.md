@@ -246,7 +246,7 @@ that is to show what is still missing. No environment sets it.
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
    `operator-session`, `catalog-promotions` and `catalog-providers`, which read the Catalog's,
-   `policy-console`, which reads those of the ten contexts with policies,
+   `policy-console`, which reads those of the eleven contexts with policies,
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
@@ -280,7 +280,7 @@ that is to show what is still missing. No environment sets it.
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
    contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
    is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
-   `PLATFORM_API_NATIVE_EXCEPT`, as `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` does.
+   `PLATFORM_API_NATIVE_EXCEPT`. `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` lists them.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -382,8 +382,7 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
-`/mcp`.
+answers some of them. Staging and previews name it. In production the TypeScript API goes on answering all of `/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -405,6 +404,7 @@ answers some of them. Previews name it. In staging and in production the TypeScr
 | `POST /mcp`: `tools/call` of `catalog.detach-promotion-target-reference`, for operators, where `catalog-promotions` is named | [Which references an item no longer has](../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api/README.md) |
 | `POST /mcp`: `tools/call` of `catalog.create-scopes-from-proposals`, for operators, where `catalog-providers` is named | [Scope Records of proposed sets](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md) |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of [three tools of the Catalog](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#what-agents-take-from-it) that preview or confirm a batch of syncs and refresh a provider, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of `settlement.get-wallet`, `settlement.list-ledger-entries`, `settlement.list-payouts` and `settlement.get-payout` | The account's wallet and payouts |
 | `POST /mcp`: `tools/call` of `settlement.list-prepaid-attention` and `settlement.list-support-holds` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `settlement.set-aside-kept-funding-fact`, `settlement.return-kept-funding-facts` and `settlement.release-support-hold` | What became of it |
@@ -439,7 +439,8 @@ answers some of them. Previews name it. In staging and in production the TypeScr
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
    lists them. A tool is answered here only while each route that it tells of is,
    and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
-   TypeScript API here too. Every other tool is sent on before it is counted or kept.
+   TypeScript API here too. A context can also lack what a tool needs (`Runs::makes_too`). Every other tool is sent on
+   before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
    member it acts for may do it, gets 401 too, with the scopes to ask for. Anybody else who may not is told which
@@ -476,13 +477,17 @@ answers some of them. Previews name it. In staging and in production the TypeScr
    until its last request has ended. Of a provider that fails the caller is told only that it did
    (`Stopped::Provider`), and the log has none of the provider's own words. A tool that changes nothing may find that
    only the TypeScript API can answer (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call
-   is sent on with its body. After something was sent that may be stored, it has failed here instead.
+   is sent on with its body. After something was sent that may be stored, it has failed here instead. A change can find
+   the same before its key is used (`Runs::admit`), and is sent on then too. It has then counted toward the changes that
+   this host allows its grant, and the TypeScript API counts it toward its own.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
    before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
    twice, once in each server.
+11. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider
+   (`Runs::is_slow`).
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
@@ -491,7 +496,7 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
 `native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`,
-`native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-providers-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-ordering-changes-parity.test.ts`,
@@ -641,7 +646,7 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it where a setting asks for it, as in staging. See
+TypeScript bootstrap runs it where a setting asks for it. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of
@@ -650,7 +655,7 @@ bootstrap Job runs it where a setting asks for it, as in staging. See
 ends, with 1 when a step fails.
 
 Where `CHASE_SETS_NATIVE_SEED` is `true`, the TypeScript bootstrap runs it after its own seeds, under the same lock.
-Staging sets it. Then nothing should be missing, and its last line says so; anything else means that the two
+Then nothing should be missing, and its last line says so; anything else means that the two
 disagree, and the deploy step warns. What every run stores again (the provider profile versions, the content types, the
 inclusion policies and the password) does not count as missing. Whatever becomes of it, the bootstrap goes on.
 
@@ -664,13 +669,14 @@ inclusion policies and the password) does not count as missing. Whatever becomes
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
-   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
-   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
-   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
-   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
-   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
-   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
-   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+   of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
+   was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It
+   stops at a record that is out of use, that differs from what it begins with while it is a draft, or whose key
+   another record has, and names it. It makes the profiles of product measures that were never made, and writes the
+   row of each anew from its events. Each record is one append at the version that was read, where the TypeScript
+   bootstrap makes one for each event. It leaves the read models to the worker: it neither runs the projections nor
+   tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.
@@ -713,8 +719,7 @@ It differs from the script in these points:
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
 
-It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
-staging runs the script, in a mode that this refuses.
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 
 The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
 Kubernetes is slow to answer.
@@ -765,13 +770,21 @@ It is not all that `bootstrap.ts` does:
 1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
    the TypeScript bootstrap.
 2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
-   to wait for it.
+   to wait for it, and where registration is by invitation so can the first registration. A page of Auth or Identity
+   that read its events again could keep people out for that time. Three of Settlement's pages (payouts, payout readiness
+   and protection coverage) are emptied before they are read again. Without the payouts a request could be let through
+   that a recent failure stops, without the readiness every request is refused, and without the coverage a refund can
+   miss what was reserved for it. So `native-projection-groups.test.ts` refuses a raised revision of any of these and
+   says what to do instead. Any other page whose revision a release raises is late until the worker has read its events
+   again. That is so for most pages with the TypeScript bootstrap too. In production it brings forward those
+   of Auth and Identity (where the administrator's settings are given), those that Settlement and Commercial Terms build
+   from their own events, and those the Catalog's seed reads.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
-[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews. Without the value the Job runs the
-TypeScript bootstrap again. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to
-the TypeScript.
+[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews and staging. Without the value
+the Job runs the TypeScript bootstrap again, and a release with a migration that runs TypeScript takes it out for that
+time. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to the TypeScript.
 
 ## What a release asks of agents' revocations
 
@@ -806,16 +819,23 @@ Besides the routes that are left to it, this host needs first:
 ## In the development stack
 
 `CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
-contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
-TypeScript API alone. Build the host first with `cargo build` here, or name another build with
-`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
-`platform-health`: the browser tests wait until the API says that it is ready.
+contexts it names; `preview` stands for all that a preview's host answers, and `all` for all that this build
+can. Unset, the stack has the TypeScript API alone. Build the host first with `cargo build` here, or name
+another build with `PLATFORM_API_NATIVE_BINARY`. Streams of events are counted where the TypeScript API counts
+them, so the host answers those of the contexts it has too.
+
+`PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers `platform-health`: the browser tests
+wait until the API says that it is ready. With `all` it asks stand-ins for Stripe, EasyPost, the Catalog's
+providers and the social sign-ins (`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse
+everything and say in their log what they were asked. Voyage and eBay have none, and are asked with a developer's
+own keys. With both, the TypeScript API is not started at all. Without keys for Voyage and Scrydex it is told
+that there are none, and asks neither.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
-(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
-share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
-suite took and the most memory the host had.
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f contexts=all -f relays=refused`). Its
+summary tells the share of requests this host answered itself, the routes it left to the TypeScript API or
+refused, how long the suite took and the most memory the host had.
 
 ## Database access
 
@@ -865,7 +885,8 @@ One test needs a database and is ignored without being asked for:
 
 ## Streams
 
-Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`). Previews answer all of them here. In staging
+and in production they stay with the TypeScript API.
 
 1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
    ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same

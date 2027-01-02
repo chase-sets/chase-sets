@@ -16,7 +16,7 @@
         {
           "id": "guest-browse-sets",
           "task": "Find every item from one set you pick without typing a search.",
-          "pages": ["marketplace:/sets/{slug}"]
+          "pages": ["marketplace:/sets/{slug}", "marketplace:/sets/{slug}/{edition}"]
         },
         {
           "id": "guest-seller",
