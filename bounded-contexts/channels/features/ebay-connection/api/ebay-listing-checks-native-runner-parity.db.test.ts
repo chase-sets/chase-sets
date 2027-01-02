@@ -878,6 +878,8 @@ it.skipIf(!config)(
         epid?: string;
         total?: number;
         price?: string;
+        /** What it is to cost on eBay, whatever it costs here. */
+        there?: string;
         photo?: false;
         /** Another card whose stock this listing sells too. */
         of?: string;
@@ -890,7 +892,7 @@ it.skipIf(!config)(
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader } = given;
+        const { epid, total = 1, price = "15.00", there, photo, of = card, slab, grader } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
@@ -914,8 +916,8 @@ it.skipIf(!config)(
         await db.query(
           `INSERT INTO channels_listing_publication_facts
             (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,selected_options,
-              selected_option_key,graded_card,listing_status,item_title,updated_at,listing_stream_version)
-            VALUES ($1,$2,$3,$4,$5,'USD',10,$6,$7,$8,'active',$9,$10,1)`,
+              selected_option_key,graded_card,listing_status,item_title,updated_at,listing_stream_version,channel_prices)
+            VALUES ($1,$2,$3,$4,$5,'USD',10,$6,$7,$8,'active',$9,$10,1,$11)`,
           [
             listingId,
             accountId,
@@ -934,6 +936,7 @@ it.skipIf(!config)(
               : null,
             card + " 1/99",
             ago(200),
+            there ? JSON.stringify({ tcgplayer: "1.00", ebay: there }) : null,
           ],
         );
         if (epid)
@@ -1378,7 +1381,7 @@ it.skipIf(!config)(
           product: { epid: "2001" },
           sku: {},
           exact: {},
-          dearer: { epid: "2002", price: "17.50" },
+          dearer: { epid: "2002", there: "17.50" },
           fewer: { epid: "2003", total: 3 },
           twin: { epid: "2004" },
           slab: { slab: "81234567" },
@@ -2067,7 +2070,8 @@ it.skipIf(!config)(
         const priced = (side: Side, listing: string) =>
           facts(
             side,
-            "channels_listing_publication_facts SET price_amount='16.00',listing_stream_version=2 WHERE listing_id=$1",
+            `channels_listing_publication_facts SET price_amount='1.00',channel_prices='{"ebay":"16.00"}',listing_stream_version=2
+              WHERE listing_id=$1`,
             listing,
           );
         await selling("g", { sold: {}, changed: {}, drafted: {}, live: {}, card: {} });

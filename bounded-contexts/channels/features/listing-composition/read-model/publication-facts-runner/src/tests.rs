@@ -24,8 +24,8 @@ pub(crate) fn fact_on(stream: &str, kind: &str, payload: Value) -> Fact {
     }
 }
 
-/// The planned values without the recorded time and version, which every
-/// statement binds last.
+/// The planned values without the recorded time and version. Every statement binds these two
+/// after its others, a listing's prices for each channel and two settings after them.
 pub(crate) fn values(
     group: Group,
     stream: &str,
@@ -35,8 +35,15 @@ pub(crate) fn values(
     match plan(group, &fact_on(stream, kind, payload)) {
         Ok(planned) => {
             let [Statement { sql, mut values }] = <[Statement; 1]>::try_from(planned).unwrap();
+            let after = match sql {
+                LISTING_CREATED_SQL | LISTING_PRICE_SQL => 1,
+                crate::state::SETTINGS_SQL => 2,
+                _ => 0,
+            };
+            let after = values.split_off(values.len() - after);
             assert_eq!(values.pop(), Some(s("4")));
             assert_eq!(values.pop(), Some(s(AT)));
+            values.extend(after);
             (sql, values)
         }
         stop => panic!("{stop:?}"),
@@ -183,6 +190,10 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
         let lines: Vec<String> = names.split('|').map(|n| format!("      {n},\n")).collect();
         format!("\n    [\n{}      {LAST}", lines.concat())
     };
+    let priced = |names: &str| {
+        let after = "event.streamVersion,\n      channelPrices(data.channelPrices),\n";
+        block(names).replace("event.streamVersion,\n", after)
+    };
     let bindings = [
         (
             ITEM_CREATED_SQL,
@@ -202,11 +213,11 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
         ),
         (
             LISTING_CREATED_SQL,
-            block("data.listingId|data.accountId|data.inventoryItemId|data.catalogItemId|data.priceAmount|typeof data.priceCurrencyCode === \"string\" ? data.priceCurrencyCode : null|data.quantityCap|JSON.stringify(selectedOptions)|deriveChannelSelectedOptionKey(selectedOptions)|textOrNull(data.itemTitle)|textOrNull(data.itemSubtitle)|textOrNull(data.productSummary)|data.gradedCard && typeof data.gradedCard === \"object\" ? JSON.stringify(data.gradedCard) : null"),
+            priced("data.listingId|data.accountId|data.inventoryItemId|data.catalogItemId|data.priceAmount|typeof data.priceCurrencyCode === \"string\" ? data.priceCurrencyCode : null|data.quantityCap|JSON.stringify(selectedOptions)|deriveChannelSelectedOptionKey(selectedOptions)|textOrNull(data.itemTitle)|textOrNull(data.itemSubtitle)|textOrNull(data.productSummary)|data.gradedCard && typeof data.gradedCard === \"object\" ? JSON.stringify(data.gradedCard) : null"),
         ),
         (
             LISTING_PRICE_SQL,
-            block("listingId(event)|data.priceAmount|typeof data.priceCurrencyCode === \"string\" ? data.priceCurrencyCode : null"),
+            priced("listingId(event)|data.priceAmount|typeof data.priceCurrencyCode === \"string\" ? data.priceCurrencyCode : null"),
         ),
         (
             LISTING_QUANTITY_SQL,
@@ -274,6 +285,7 @@ fn the_dispatch_and_helpers_are_the_incumbent_text() {
         "  return extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);\n",
         "export const CATALOG_ITEM_STREAM_PREFIX = \"catalog.item-\";\n",
         "  return typeof value === \"string\" ? value : null;\n",
+        "  if (value === undefined || value === null) return null;\n  const { tcgplayer, ebay } = record(value);\n  const readable = (amount: unknown) =>\n    typeof amount === \"string\" && /^(?!0\\.00$)(0|[1-9][0-9]{0,9})\\.[0-9]{2}$/.test(amount);\n  return JSON.stringify({ ...(readable(tcgplayer) && { tcgplayer }), ...(readable(ebay) && { ebay }) });\n",
         "  if (!Array.isArray(value)) return [];\n  return value.flatMap((entry) => {\n    const data = record(entry);\n    return typeof data.dimensionId === \"string\" && typeof data.optionId === \"string\"\n      ? [{ dimensionId: data.dimensionId, optionId: data.optionId }]\n      : [];\n  });\n",
     ] {
         assert_eq!(FACTS.matches(pinned).count(), 1, "{pinned}");
@@ -508,6 +520,7 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
                 None,
                 None,
                 s(r#"{"grade":"10"}"#),
+                None,
             ]
         )
     );
@@ -528,8 +541,52 @@ fn a_marketplace_fact_binds_its_listing_and_seller() {
             "listing.price-updated",
             json!({"priceAmount": "5.25", "priceCurrencyCode": 7})
         ),
-        (LISTING_PRICE_SQL, vec![s("lst_1"), s("5.25"), None])
+        (LISTING_PRICE_SQL, vec![s("lst_1"), s("5.25"), None, None])
     );
+    // What a listing names for each channel, and nothing of it that is no amount.
+    for (named, kept) in [
+        (
+            json!({"reference": "ebay", "tcgplayer": "5.00", "ebay": "9999999999.99"}),
+            Some(json!({"tcgplayer": "5.00", "ebay": "9999999999.99"})),
+        ),
+        (json!({"ebay": "0.01"}), Some(json!({"ebay": "0.01"}))),
+        (
+            json!({"tcgplayer": 5, "ebay": "10.00"}),
+            Some(json!({"ebay": "10.00"})),
+        ),
+        (json!({}), Some(json!({}))),
+        (json!(["5.00"]), Some(json!({}))),
+        (json!("5.00"), Some(json!({}))),
+        (json!(false), Some(json!({}))),
+        (Value::Null, None),
+    ] {
+        for kind in ["listing.created", "listing.price-updated"] {
+            let (_, values) = on(kind, json!({"channelPrices": named}));
+            let bound = values.last().unwrap().as_deref();
+            assert_eq!(bound.map(|text| serde_json::from_str(text).unwrap()), kept);
+        }
+    }
+    for odd in [
+        "",
+        "5",
+        "5.0",
+        "5.000",
+        ".50",
+        "0.00",
+        "00.50",
+        "05.00",
+        "-5.00",
+        "5,00",
+        "5.00\n",
+        " 5.00",
+        "1e3.00",
+        "5.0\u{661}",
+        "10000000000.00",
+    ] {
+        let named = json!({"channelPrices": {"ebay": odd}});
+        let (_, values) = on("listing.price-updated", named);
+        assert_eq!(values.last(), Some(&s("{}")), "{odd:?}");
+    }
     assert_eq!(
         on("listing.quantity-cap-updated", json!({"quantityCap": 8})),
         (LISTING_QUANTITY_SQL, vec![s("lst_1"), s("8")])

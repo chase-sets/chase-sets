@@ -64,7 +64,7 @@ pub(crate) const ALLOCATION: &str = "INSERT INTO channels_inventory_allocation_f
 pub(crate) const COLLISION: &str = "SELECT connection_id,listing_id FROM channels_channel_listing_links WHERE channel_listing_id=$1";
 pub(crate) const CONNECTION: &str = "SELECT connection_id,account_id,provider_key,environment,status FROM channels_connection_facts WHERE connection_id=$1";
 pub(crate) const SETTINGS: &str = "SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
-            low_stock_withhold_units,price_increase_percent
+            low_stock_withhold_units,price_increase_percent,minimum_price_amount_minor,unmatched_condition
       FROM channels_connection_publication_settings WHERE connection_id=$1";
 pub(crate) const LISTING: &str = "SELECT listing.*,COALESCE(availability.status,'available') AS seller_availability_status
      FROM channels_listing_publication_facts AS listing
@@ -966,7 +966,7 @@ impl<'s, 'h> Session<'s, 'h> {
         };
         let quantity = self.quantity(&seller.id, settings, listing).await?;
         let categories = self.ids(CATEGORIES, get(row, "catalog_item_id")?).await?;
-        presented(row, categories, quantity).map(Some)
+        presented(row, &seller.provider, categories, quantity).map(Some)
     }
 
     /// `resolveChannelPublishableQuantity`.
@@ -1103,10 +1103,21 @@ pub async fn settings(handler: &Handler<'_>, connection: &str) -> Result<Option<
     found.first().map(settled).transpose()
 }
 
-/// The listing of a row that has all of its facts and whether its seller is available
-/// (`presentListing`).
-pub fn presented(row: &Row, categories: Vec<String>, quantity: Quantity) -> Result<Listing, Error> {
-    let amount: Option<String> = get(row, "price_amount")?;
+/// The listing of a row that has all of its facts and whether its seller is available, as
+/// `provider`'s channel is to show it (`presentListing`).
+pub fn presented(
+    row: &Row,
+    provider: &str,
+    categories: Vec<String>,
+    quantity: Quantity,
+) -> Result<Listing, Error> {
+    let named: Option<Value> = get(row, "channel_prices")?;
+    let named = named.filter(|named| !named.is_null());
+    // A listing that names prices never has Chase Sets' own on a channel: it can be the lower.
+    let amount = match &named {
+        None => get(row, "price_amount")?,
+        Some(named) => named[provider].as_str().map(str::to_owned),
+    };
     Ok(Listing {
         revision: get(row, "listing_stream_version")?,
         status: get(row, "listing_status")?,
@@ -1123,6 +1134,7 @@ pub fn presented(row: &Row, categories: Vec<String>, quantity: Quantity) -> Resu
         ],
         graded: get::<Option<Value>>(row, "graded_card")?.filter(|graded| !graded.is_null()),
         price: amount.zip(get(row, "price_currency_code")?),
+        named_for_channel: named.is_some(),
         quantity,
     })
 }
@@ -1174,6 +1186,8 @@ fn settled(row: &Row) -> Result<Settings, Error> {
             get(row, "low_stock_withhold_units")?,
         ],
         percent: get(row, "price_increase_percent")?,
+        minimum: get(row, "minimum_price_amount_minor")?,
+        unmatched: get(row, "unmatched_condition")?,
     })
 }
 

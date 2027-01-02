@@ -229,8 +229,8 @@ pub const ALLOCATION_SQL: &str = r#"INSERT INTO channels_inventory_allocation_fa
 pub const LISTING_CREATED_SQL: &str = r#"INSERT INTO channels_listing_publication_facts (
        listing_id, account_id, inventory_item_id, catalog_item_id, price_amount, price_currency_code,
        quantity_cap, selected_options, selected_option_key, listing_status, pause_reason,
-       item_title, item_subtitle, product_summary, graded_card, updated_at, listing_stream_version)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'draft',NULL,$10,$11,$12,$13::jsonb,$14,$15)
+       item_title, item_subtitle, product_summary, graded_card, updated_at, listing_stream_version, channel_prices)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'draft',NULL,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb)
      ON CONFLICT (listing_id) DO UPDATE SET
        account_id=EXCLUDED.account_id, inventory_item_id=EXCLUDED.inventory_item_id,
        catalog_item_id=EXCLUDED.catalog_item_id, price_amount=EXCLUDED.price_amount,
@@ -239,11 +239,11 @@ pub const LISTING_CREATED_SQL: &str = r#"INSERT INTO channels_listing_publicatio
        listing_status=EXCLUDED.listing_status, pause_reason=NULL, item_title=EXCLUDED.item_title,
        item_subtitle=EXCLUDED.item_subtitle, product_summary=EXCLUDED.product_summary,
        graded_card=EXCLUDED.graded_card, updated_at=EXCLUDED.updated_at,
-       listing_stream_version=EXCLUDED.listing_stream_version
+       listing_stream_version=EXCLUDED.listing_stream_version, channel_prices=EXCLUDED.channel_prices
      WHERE channels_listing_publication_facts.listing_stream_version < EXCLUDED.listing_stream_version"#;
 /// `projectListingPrice`.
 pub const LISTING_PRICE_SQL: &str = r#"UPDATE channels_listing_publication_facts
-     SET price_amount=$2, price_currency_code=$3, updated_at=$4, listing_stream_version=$5
+     SET price_amount=$2, price_currency_code=$3, updated_at=$4, listing_stream_version=$5, channel_prices=$6::jsonb
      WHERE listing_id=$1 AND listing_stream_version < $5"#;
 /// `projectListingQuantity`.
 pub const LISTING_QUANTITY_SQL: &str = r#"UPDATE channels_listing_publication_facts
@@ -344,6 +344,31 @@ fn some(text: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
+/// `channelPrices`: what the listing is to cost on each channel, of which only amounts
+/// written like "5.00" are kept. None where the fact names no prices at all.
+fn channel_prices(value: Option<&Value>) -> Option<String> {
+    let named = value.filter(|value| !value.is_null())?;
+    let kept = ["tcgplayer", "ebay"].into_iter().filter_map(|channel| {
+        let amount = named.get(channel)?.as_str()?;
+        is_amount(amount).then(|| (channel.to_owned(), json!(amount)))
+    });
+    Some(js::stringify(&Value::Object(kept.collect())))
+}
+
+/// `^(?!0\.00$)(0|[1-9][0-9]{0,9})\.[0-9]{2}$`
+fn is_amount(text: &str) -> bool {
+    let Some((whole, cents)) = text.split_once('.') else {
+        return false;
+    };
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    (1..=10).contains(&whole.len())
+        && cents.len() == 2
+        && digits(whole)
+        && digits(cents)
+        && (whole == "0" || !whole.starts_with('0'))
+        && text != "0.00"
+}
+
 /// `selections`: the entries with a string dimension and option, and no
 /// other. A null entry has no members to read, so it throws.
 fn selections(value: Option<&Value>) -> Result<Vec<[&str; 2]>, Stop> {
@@ -397,12 +422,16 @@ pub fn plan(group: Group, row: &Fact) -> Result<Vec<Statement>, Stop> {
         Group::Marketplace => marketplace(row, kind, data)?,
         Group::State => return state::plan(row, kind, data),
     };
-    // Every facts statement binds the fact's recorded time, then its stream version, last,
-    // and a Category's whether the fact says anything of marketplaces, after those.
+    // Every facts statement binds the fact's recorded time, then its stream version, last.
+    // After those a Category's binds whether the fact says anything of marketplaces, and a
+    // listing's what it is to cost on each channel.
     values.push(Some(row.recorded_at.clone()));
     values.push(Some(row.version.to_string()));
     if sql == CATEGORY_FACT_SQL {
         values.push(Some(data.contains_key("marketplaceFacts").to_string()));
+    }
+    if [LISTING_CREATED_SQL, LISTING_PRICE_SQL].contains(&sql) {
+        values.push(channel_prices(data.get("channelPrices")));
     }
     Ok(vec![Statement { sql, values }])
 }

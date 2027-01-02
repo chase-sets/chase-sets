@@ -496,6 +496,8 @@ it.skipIf(!config)(
           publish_quantity_cap: null,
           low_stock_withhold_units: null,
           price_increase_percent: null,
+          minimum_price_amount_minor: null,
+          unmatched_condition: null,
           ...over,
         });
       const stocked = (item: string, total: number, over: Record<string, unknown> = {}) =>
@@ -529,6 +531,7 @@ it.skipIf(!config)(
           catalog_item_id: "catalog-1",
           price_amount: "20.00",
           price_currency_code: "USD",
+          channel_prices: null,
           quantity_cap: 10,
           selected_options: "[]",
           selected_option_key: "",
@@ -954,6 +957,33 @@ it.skipIf(!config)(
         await allocated("partitioned", [], "item-ahead");
         await both("c-older");
         console.info("c: buffers and partitions, and an allocation the projection already has");
+        // A price the listing names for the channel is published as it is, and without
+        // one there is none, whatever the listing costs here.
+        const price = async (tag: string, listing: string, over: Record<string, unknown>) => {
+          await listed(listing, over);
+          await marketplace(listing, "price-updated");
+          await both(tag);
+        };
+        const names = (prices: JsonObject) => ({ channel_prices: JSON.stringify(prices) });
+        await settings("a", { price_increase_percent: 10 });
+        await configured("a");
+        await both("d-raised");
+        await price("d-named", "l-a", names({ tcgplayer: "30.05", ebay: "31.00" }));
+        await settings("a", {
+          price_increase_percent: 10,
+          minimum_price_amount_minor: 9_999,
+          unmatched_condition: "skip",
+        });
+        await configured("a");
+        await both("d-ruled");
+        await price("d-named-in-euro", "l-a", { ...names({ tcgplayer: "30.05" }), price_currency_code: "EUR" });
+        await price("d-named-elsewhere", "l-a", names({ ebay: "31.00" }));
+        await price("d-named-nothing", "l-a", names({}));
+        await price("d-not-named", "l-a", {});
+        await settings("a");
+        await configured("a");
+        await both("d-as-before");
+        console.info("d: a price named for the channel");
         // eBay: the seller's own listing until it is linked, then only while the last scan covers it.
         const ebay = deriveChannelListingId("e", "l-e");
         const existing = (kind: string) =>
@@ -1035,6 +1065,10 @@ it.skipIf(!config)(
         await onBoth("UPDATE channels_ebay_listing_checks SET state='complete'");
         await channels("channels.ebay-listing-check-binding-e", "ebay-listing-check.finished", { connectionId: "e" });
         await both("e-checked");
+        const sellers = { account_id: "account-3", catalog_item_id: "catalog-e" };
+        await price("e-named", "l-e", { ...sellers, ...names({ tcgplayer: "30.05", ebay: "31.00" }) });
+        await price("e-named-elsewhere", "l-e", { ...sellers, ...names({ tcgplayer: "30.05" }) });
+        await price("e-not-named", "l-e", sellers);
         await existing("ended");
         await scanned("e-ended");
         console.info("e: an eBay listing is composed once it is linked and while the last scan covers it");
@@ -1806,6 +1840,14 @@ const RECEIPTS = [
   "c-no-partition=0,0,1,3 | run a/inventory-item:item-l-a; delist l-a 2301x0 sold-out; complete 1",
   "c-shared=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x4; complete 1",
   "c-older=0,0,1,0 | ",
+  "d-raised=0,0,0,4 | run a/connection:a; update l-a 2200x4; complete 1",
+  "d-named=1,0,0,1 | update l-a 3005x4",
+  "d-ruled=0,0,0,3 | run a/connection:a; complete 1",
+  "d-named-in-euro=1,0,0,1 | delist l-a 2301x0 invalid-currency",
+  "d-named-elsewhere=1,0,0,1 | delist l-a 2301x0 missing-price",
+  "d-named-nothing=1,0,0,1 | delist l-a 2301x0 missing-price",
+  "d-not-named=1,0,0,1 | update l-a 2200x4",
+  "d-as-before=0,0,0,4 | run a/connection:a; update l-a 2000x4; complete 1",
   "e-own=0,0,0,3 | run e/connection:e; complete 1",
   "e-sold-out=0,0,0,4 | run e/connection:e; delist l-e 2200x0 sold-out; complete 1",
   "e-linked=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
@@ -1817,6 +1859,9 @@ const RECEIPTS = [
   "e-held-product=0,0,0,3 | run e/connection:e; complete 1",
   "e-checking=0,0,0,3 | run e/connection:e; complete 1",
   "e-checked=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
+  "e-named=1,0,0,1 | update l-e 3100x3",
+  "e-named-elsewhere=1,0,0,1 | delist l-e 2200x3 missing-price",
+  "e-not-named=1,0,0,1 | update l-e 2200x3",
   "e-ended=0,0,0,3 | run e/connection:e; complete 1",
   "t-unlinked=1,0,0,0 | blocked l-t provider-catalog-item-reference-unlinked",
   "t-ambiguous=1,0,0,0 | blocked l-t provider-catalog-item-reference-ambiguous",

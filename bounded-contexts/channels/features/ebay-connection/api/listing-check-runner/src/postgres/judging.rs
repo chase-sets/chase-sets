@@ -197,7 +197,7 @@ pub async fn facts(
         let quantity = publishable_units(row, connection, units, buffer)?;
         Ok(Facts {
             listing_id: get(row, "listing_id")?,
-            listing: presented(row, get(row, "category_ids")?, quantity)?,
+            listing: presented(row, EBAY, get(row, "category_ids")?, quantity)?,
             item_id: get(row, "inventory_item_id")?,
             storage: get(row, "storage_location_id")?,
             products: get(row, "products")?,

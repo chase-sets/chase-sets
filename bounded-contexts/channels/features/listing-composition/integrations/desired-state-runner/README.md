@@ -54,6 +54,10 @@ A paused connection composes as an active one, so a pause takes nothing down, an
 changes meanwhile waits for the connection to be resumed. Only one that is not set up yet
 or was disconnected gives `connection-not-active`.
 
+A listing that names a price for the connection's channel is published at that price,
+without the connection's price increase. One that names prices but none for this channel
+has no price there (`missing-price`), whatever it costs on Chase Sets.
+
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
 

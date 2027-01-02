@@ -41,7 +41,9 @@ pub const WITHOUT: &str = "SELECT count(*)::integer AS count FROM channels_listi
      JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
      LEFT JOIN channels_connection_publication_settings settings ON settings.connection_id=$2
      WHERE listing.account_id=$1 AND listing.listing_status='active' AND listing.price_currency_code='USD'
-       AND listing.price_amount::numeric*(100+coalesce(settings.price_increase_percent,0))>=$5::bigint
+       AND CASE WHEN listing.channel_prices IS NULL
+         THEN listing.price_amount::numeric*(100+coalesce(settings.price_increase_percent,0))
+         ELSE (listing.channel_prices->>'ebay')::numeric*100 END>=$5::bigint
        AND (listing.graded_card IS NOT NULL OR jsonb_array_length(listing.selected_options)>0)
        AND item.total_quantity>(SELECT COALESCE(SUM(hold.quantity),0) FROM channels_inventory_hold_facts hold
          WHERE hold.item_id=item.item_id AND hold.status='active')

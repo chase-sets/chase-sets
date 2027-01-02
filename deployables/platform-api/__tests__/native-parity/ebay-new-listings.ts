@@ -43,7 +43,7 @@ export async function newListings(bench: Bench) {
   await compare.same("those of somebody else's", 409, at(newListingsOf("shop"), "stranger"));
   await compare.same("those of nobody's", 409, at("/ebay/connections/nobody-knows/new-listings", "owner"));
 
-  const problems = "matches 4, location 2, setup 2, price 2, condition 1, sealed 2, game 3, settings 1";
+  const problems = "matches 4, location 2, setup 2, price 4, condition 1, sealed 2, game 3, settings 1";
   await shows("what there is", `null: 6 ready, 3 waiting, 2 refused, 6 without a photo; ${problems}`);
   await compare.same("the same at the other host", 200, asks(), { door: "back" });
   for (const [name, ask] of [

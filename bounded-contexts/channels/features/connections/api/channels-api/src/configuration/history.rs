@@ -24,6 +24,12 @@ const FOUND_BY: [&str; 2] = ["compose-discovered", "export-discovered"];
 pub const MOST_INCREASE: i64 = 100;
 /// `shippedMessageMaxLength`
 pub const LONGEST_MESSAGE: usize = 400;
+/// `MAX_MINIMUM_PRICE_AMOUNT_MINOR`
+const MOST_LEAST: i64 = 100_000_000;
+/// `channelUnmatchedConditionChoices`
+const UNMATCHED: [&str; 3] = ["state", "near-mint", "skip"];
+/// What an event may say of its settings that no request may.
+const RULES: [&str; 2] = ["minimumPriceAmountMinor", "unmatchedCondition"];
 const MOST_UNITS: i64 = 1_000;
 const MOST_KEYS: usize = 1_000;
 const MOST_CANDIDATES: usize = 500;
@@ -84,9 +90,19 @@ pub struct Settings {
     cap: Option<i64>,
     withheld: Option<i64>,
     increase: Option<i64>,
+    /// The lowest price that is published, in cents.
+    least: Option<i64>,
+    /// What is done with a card in a condition the channel has no name for.
+    unmatched: Option<String>,
 }
 
 impl Settings {
+    /// What a seller may ask for (`parseSettings`): none of what only an event can say.
+    pub fn asked(value: &Value) -> Option<Self> {
+        let names_rules = RULES.iter().any(|rule| value.get(rule).is_some());
+        Self::of(value).filter(|_| !names_rules)
+    }
+
     /// `assertChannelPublicationSettingsPayload`
     pub fn of(value: &Value) -> Option<Self> {
         let named = [
@@ -96,12 +112,15 @@ impl Settings {
             "categoryAllowlist",
             "excludedListingIds",
         ];
-        let numbers = [
+        let [least, unmatched] = RULES;
+        let optional = [
             "publishQuantityCap",
             "lowStockWithholdUnits",
             "priceIncreasePercent",
+            least,
+            unmatched,
         ];
-        let row = closed(value, &named, &numbers)?;
+        let row = closed(value, &named, &optional)?;
         let words = |name: &str, most: usize| {
             let words = Some(&row[name]).filter(|words| holds(words, most))?;
             words.as_str().map(str::to_owned)
@@ -118,11 +137,21 @@ impl Settings {
             cap: units(row, "publishQuantityCap", MOST_UNITS)?,
             withheld: units(row, "lowStockWithholdUnits", MOST_UNITS)?,
             increase: units(row, "priceIncreasePercent", MOST_INCREASE)?,
+            least: units(row, least, MOST_LEAST)?,
+            unmatched: match row.get(unmatched) {
+                None | Some(Value::Null) => None,
+                Some(choice) => {
+                    let choice = Some(choice).filter(|choice| one_of(choice, &UNMATCHED))?;
+                    choice.as_str().map(str::to_owned)
+                }
+            },
         })
     }
 
+    /// The last two are left out while they are off, as a release that does not know them
+    /// refuses an event that names them.
     pub fn told(&self) -> Value {
-        json!({
+        let mut told = json!({
             "titlePrefix": self.prefix,
             "titleSuffix": self.suffix,
             "descriptionFooter": self.footer,
@@ -131,7 +160,15 @@ impl Settings {
             "publishQuantityCap": self.cap,
             "lowStockWithholdUnits": self.withheld,
             "priceIncreasePercent": self.increase,
-        })
+        });
+        let [least, unmatched] = RULES;
+        if let Some(cents) = self.least {
+            told[least] = json!(cents);
+        }
+        if let Some(choice) = &self.unmatched {
+            told[unmatched] = json!(choice);
+        }
+        told
     }
 }
 

@@ -322,7 +322,7 @@ const tables: Record<Group, readonly string[]> = {
   marketplace: [
     `SELECT listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
         selected_options::text AS selected_options,selected_option_key,listing_status,pause_reason,item_title,item_subtitle,
-        product_summary,graded_card::text AS graded_card,updated_at::text AS updated_at,listing_stream_version AS version
+        product_summary,graded_card::text AS graded_card,channel_prices::text AS channel_prices,updated_at::text AS updated_at,listing_stream_version AS version
         FROM channels_listing_publication_facts ORDER BY listing_id COLLATE "C"`,
     `SELECT account_id,status,reason_category,available_again_at::text AS available_again_at,updated_at::text AS updated_at,
         availability_stream_version AS version
@@ -709,7 +709,8 @@ it.skipIf(!config)(
         // Marketplace: a graded listing through every change, listings whose
         // optional members are other types, a certification number on a
         // listing without a card, an unknown listing, a listing whose stream
-        // names the prefix later, and a seller away and back.
+        // names the prefix later, and a seller away and back. Some name a price
+        // for each channel, which a price change without any clears.
         await created("lst_1", {
           selectedOptions: [
             { dimensionId: "grade", optionId: "10" },
@@ -721,23 +722,30 @@ it.skipIf(!config)(
           gradedCard: { gradingCompany: "PSA", grade: "10", certificationNumber: null, scores: [9.5, 10] },
         });
         await listing("lst_1", "published");
-        await listing("lst_1", "price-updated", { priceAmount: "5.25", priceCurrencyCode: "CAD" });
+        const channelPrices = { reference: "tcgplayer", tcgplayer: "5.00", ebay: "5.10" };
+        await listing("lst_1", "price-updated", { priceAmount: "5.25", priceCurrencyCode: "CAD", channelPrices });
         await listing("lst_1", "price-updated", { priceAmount: 6.5, priceCurrencyCode: 7 });
         await listing("lst_1", "quantity-cap-updated", { quantityCap: "8" });
         await listing("lst_1", "certification-number-set", { certificationNumber: "123\u00e9" });
         await listing("lst_1", "paused", { reason: "vacation" });
-        await created("lst_2", { priceAmount: null, priceCurrencyCode: undefined, itemTitle: 5, gradedCard: [] });
+        await created("lst_2", {
+          priceAmount: null,
+          priceCurrencyCode: undefined,
+          itemTitle: 5,
+          gradedCard: [],
+          channelPrices: { tcgplayer: "05.00", ebay: 5.1, other: "5.00" },
+        });
         await listing("lst_2", "paused", { reason: 5 });
-        await created("lst_3", { selectedOptions: undefined, gradedCard: "PSA 10" });
+        await created("lst_3", { selectedOptions: undefined, gradedCard: "PSA 10", channelPrices });
         await listing("lst_3", "certification-number-set", { certificationNumber: "9" });
         await listing("lst_3", "auto-unlisted");
-        await created("lst_4", { gradedCard: false });
+        await created("lst_4", { gradedCard: false, channelPrices: "5.00" });
         await listing("lst_4", "withdrawn");
-        await created("lst_6");
+        await created("lst_6", { channelPrices: null });
         await listing("lst_6", "published");
         await listing("lst_6", "operator-unlisted");
         await listing("lst_none", "published");
-        await created("lst_5");
+        await created("lst_5", { channelPrices: { ebay: "9999999999.99", tcgplayer: "0.00" } });
         await append("other.marketplace.listing-lst_5", "marketplace.listing.published", {});
         await created("other.lst_5");
         await append("other.marketplace.listing-lst_5", "marketplace.listing.published", {});
@@ -771,6 +779,8 @@ it.skipIf(!config)(
             excludedListingIds: [],
             publishQuantityCap: 4,
             lowStockWithholdUnits: 1,
+            minimumPriceAmountMinor: 50,
+            unmatchedCondition: "near-mint",
           },
         });
         await configuration("con_1", "settings-replaced", {
@@ -782,6 +792,7 @@ it.skipIf(!config)(
             excludedListingIds: ["lst_1"],
             publishQuantityCap: "3",
             priceIncreasePercent: 12,
+            minimumPriceAmountMinor: "75",
           },
         });
         await configuration("con_1", "shipped-message-replaced", { shippedMessage: { enabled: true, template: "Hi" } });
@@ -892,15 +903,20 @@ it.skipIf(!config)(
           ["itm_2", "acc_2", 9],
         ]);
         expect(
-          (await rows("marketplace", native))[0]!.map((r) => [r.listing_id, r.listing_status, r.price_amount]),
+          (await rows("marketplace", native))[0]!.map((r) => [
+            r.listing_id,
+            r.listing_status,
+            r.price_amount,
+            r.channel_prices,
+          ]),
         ).toEqual([
-          ["lst_1", "paused", "6.5"],
-          ["lst_2", "paused", null],
-          ["lst_3", "auto-unlisted", "4.50"],
-          ["lst_4", "withdrawn", "4.50"],
-          ["lst_5", "draft", "4.50"],
-          ["lst_6", "auto-unlisted", "4.50"],
-          ["other.lst_5", "active", "4.50"],
+          ["lst_1", "paused", "6.5", null],
+          ["lst_2", "paused", null, "{}"],
+          ["lst_3", "auto-unlisted", "4.50", '{"ebay": "5.10", "tcgplayer": "5.00"}'],
+          ["lst_4", "withdrawn", "4.50", "{}"],
+          ["lst_5", "draft", "4.50", '{"ebay": "9999999999.99"}'],
+          ["lst_6", "auto-unlisted", "4.50", null],
+          ["other.lst_5", "active", "4.50", null],
         ]);
         const state = (await rows("channels", native)).map((table) =>
           table.map((r) => JSON.parse(String(r.row)) as Record<string, unknown>),
@@ -918,6 +934,8 @@ it.skipIf(!config)(
             publish_quantity_cap: 3,
             low_stock_withhold_units: null,
             price_increase_percent: 12,
+            minimum_price_amount_minor: 75,
+            unmatched_condition: null,
           },
         ]);
         expect(messages!.map((r) => [r.enabled, r.template])).toEqual([
