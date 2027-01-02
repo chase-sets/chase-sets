@@ -1,0 +1,180 @@
+# What collections-saved-list-picker-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event collections.saved-list.archived 2
+event collections.saved-list.cover-changed 3
+event collections.saved-list.created 12
+event collections.saved-list.details-changed 1
+event collections.saved-list.line-added 9
+event collections.saved-list.line-changed 3
+event collections.saved-list.line-removed 3
+event collections.saved-list.line-reordered 1
+event collections.saved-list.visibility-changed 1
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 21 events 0f2d78cc
+  19
+select collections_saved_list_picker af08f95a
+  {"list_id":"list_a","owner_account_id":"acc_1","title":"Binder  é","lifecycle":"active","line_count":1,"tracked_unit_count":5,"line_quantities":"{\"ln_1\": 5}","list_version":9,"created_at":"2026-11-30 23:00:00+00","changed_at":"2026-07-01 00:00:08+00"}
+  {"list_id":"list_b","owner_account_id":"acc_1","title":"42","lifecycle":"archived","line_count":1,"tracked_unit_count":1,"line_quantities":"{\"7\": 1}","list_version":4,"created_at":"2026-12-01 00:01:00+00","changed_at":"2026-12-01 00:09:00+00"}
+  {"list_id":"list_c","owner_account_id":"acc_1","title":"Again","lifecycle":"active","line_count":0,"tracked_unit_count":0,"line_quantities":"{}","list_version":4,"created_at":"2026-12-01 00:10:00+00","changed_at":"2026-12-01 00:04:00+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000001","stream_id":"collections.saved-list-list_a","stream_version":"1","global_position":"1","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000002","stream_id":"collections.saved-list-list_a","stream_version":"2","global_position":"2","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000003","stream_id":"collections.saved-list-list_a","stream_version":"3","global_position":"3","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000004","stream_id":"collections.saved-list-list_a","stream_version":"4","global_position":"4","event_type":"collections.saved-list.line-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000005","stream_id":"collections.saved-list-list_a","stream_version":"5","global_position":"5","event_type":"collections.saved-list.line-removed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000006","stream_id":"collections.saved-list-list_a","stream_version":"6","global_position":"6","event_type":"collections.saved-list.details-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000007","stream_id":"collections.saved-list-list_a","stream_version":"7","global_position":"7","event_type":"collections.saved-list.visibility-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000008","stream_id":"collections.saved-list-list_a","stream_version":"8","global_position":"8","event_type":"collections.saved-list.cover-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000009","stream_id":"collections.saved-list-list_a","stream_version":"9","global_position":"9","event_type":"collections.saved-list.line-reordered","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000010","stream_id":"collections.saved-list-list_b","stream_version":"1","global_position":"10","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000011","stream_id":"collections.saved-list-list_b","stream_version":"2","global_position":"11","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000012","stream_id":"collections.saved-list-list_b","stream_version":"3","global_position":"12","event_type":"collections.saved-list.line-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000013","stream_id":"collections.saved-list-list_b","stream_version":"4","global_position":"13","event_type":"collections.saved-list.archived","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000014","stream_id":"collections.saved-list-list_c","stream_version":"1","global_position":"14","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000015","stream_id":"collections.saved-list-list_c","stream_version":"2","global_position":"15","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000016","stream_id":"collections.saved-list-list_c","stream_version":"3","global_position":"16","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000017","stream_id":"collections.saved-list-list_c","stream_version":"4","global_position":"17","event_type":"collections.saved-list.line-removed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000018","stream_id":"collections.saved-list-missing","stream_version":"1","global_position":"18","event_type":"collections.saved-list.cover-changed","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000019","stream_id":"collections.saved-list-missing","stream_version":"2","global_position":"19","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 9567b152
+select event_projection_poison_events eb11c485
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"collections-saved-list-picker-projection:collections:v1","pos":"21","marker":"21"}
+select event_projection_group_generations bcca054c
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 23 events e0ac59d3
+  2
+select collections_saved_list_picker af08f95a
+  {"list_id":"list_a","owner_account_id":"acc_1","title":"Binder  é","lifecycle":"active","line_count":1,"tracked_unit_count":5,"line_quantities":"{\"ln_1\": 5}","list_version":12,"created_at":"2026-11-30 23:00:00+00","changed_at":"2026-12-01 00:12:00+00"}
+  = 2-3
+select event_subscription_applications 6e8f1a69
+  = 1-19
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000022","stream_id":"collections.saved-list-list_a","stream_version":"11","global_position":"22","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000023","stream_id":"collections.saved-list-list_a","stream_version":"12","global_position":"23","event_type":"collections.saved-list.line-removed","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 9567b152
+select event_projection_poison_events eb11c485
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"collections-saved-list-picker-projection:collections:v1","pos":"23","marker":"23"}
+select event_projection_group_generations bcca054c
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 23 events e0ac59d3
+  21
+select collections_saved_list_picker af08f95a
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-21
+select event_projection_blocked_streams 9567b152
+select event_projection_poison_events eb11c485
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations bcca054c
+  = 1-1
+delete event_projection_recovery_markers 3bbd5548
+  changed 1
+
+## f, after 23 events e0ac59d3
+  "completed"
+select collections_saved_list_picker af08f95a
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-21
+select event_projection_blocked_streams 9567b152
+select event_projection_poison_events eb11c485
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations bcca054c
+  = 1-1
+
+## d, after 37 events ccfd6860
+  14
+select collections_saved_list_picker af08f95a
+  {"list_id":"list_a","owner_account_id":"acc_1","title":"Binder  é","lifecycle":"active","line_count":2,"tracked_unit_count":7,"line_quantities":"{\"ln_1\": 5, \"ln_4\": 2}","list_version":13,"created_at":"2026-11-30 23:00:00+00","changed_at":"2026-12-01 00:14:00+00"}
+  = 2-3
+  {"list_id":"q2","owner_account_id":"acc_1","title":"List q2","lifecycle":"active","line_count":0,"tracked_unit_count":0,"line_quantities":"{}","list_version":1,"created_at":"2026-12-01 00:01:00+00","changed_at":"2026-12-01 00:01:00+00"}
+  {"list_id":"q3","owner_account_id":"acc_1","title":"List q3","lifecycle":"active","line_count":0,"tracked_unit_count":0,"line_quantities":"{}","list_version":1,"created_at":"2026-12-01 00:01:00+00","changed_at":"2026-12-01 00:01:00+00"}
+  {"list_id":"q4","owner_account_id":"acc_1","title":"List q4","lifecycle":"active","line_count":0,"tracked_unit_count":0,"line_quantities":"{}","list_version":1,"created_at":"2026-12-01 00:01:00+00","changed_at":"2026-12-01 00:01:00+00"}
+  {"list_id":"q5","owner_account_id":"acc_1","title":"List q5","lifecycle":"active","line_count":0,"tracked_unit_count":0,"line_quantities":"{}","list_version":1,"created_at":"2026-12-01 00:01:00+00","changed_at":"2026-12-01 00:01:00+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-21
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000024","stream_id":"collections.saved-list-q1","stream_version":"1","global_position":"24","event_type":"collections.saved-list.created","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000026","stream_id":"collections.saved-list-q2","stream_version":"1","global_position":"26","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000027","stream_id":"collections.saved-list-q2","stream_version":"2","global_position":"27","event_type":"collections.saved-list.line-added","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000028","stream_id":"collections.saved-list-q3","stream_version":"1","global_position":"28","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000029","stream_id":"collections.saved-list-q3","stream_version":"2","global_position":"29","event_type":"collections.saved-list.line-changed","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000030","stream_id":"collections.saved-list-q4","stream_version":"1","global_position":"30","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000031","stream_id":"collections.saved-list-q4","stream_version":"2","global_position":"31","event_type":"collections.saved-list.line-added","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000032","stream_id":"collections.saved-list-q5","stream_version":"1","global_position":"32","event_type":"collections.saved-list.created","status":"applied","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000033","stream_id":"collections.saved-list-q5","stream_version":"2","global_position":"33","event_type":"collections.saved-list.archived","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000034","stream_id":"collections.saved-list-q6","stream_version":"1","global_position":"34","event_type":"collections.saved-list.created","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000035","stream_id":"collections.saved-lists-q7","stream_version":"1","global_position":"35","event_type":"collections.saved-list.created","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000036","stream_id":"other.saved-list-q8","stream_version":"1","global_position":"36","event_type":"collections.saved-list.cover-changed","status":"poison","output_global_positions":null}
+  {"projection_key":"collections-saved-list-picker-projection:collections:v1","event_id":"evt_00000000000000000000000037","stream_id":"collections.saved-list-list_a","stream_version":"13","global_position":"37","event_type":"collections.saved-list.line-added","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 9567b152
+  {"stream_id":"collections.saved-list-q1","first_blocked_global_position":"24","first_blocked_stream_version":"1","last_seen_global_position":"25","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"collections.saved-list-q2","first_blocked_global_position":"27","first_blocked_stream_version":"2","last_seen_global_position":"27","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"collections.saved-list-q3","first_blocked_global_position":"29","first_blocked_stream_version":"2","last_seen_global_position":"29","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"collections.saved-list-q4","first_blocked_global_position":"31","first_blocked_stream_version":"2","last_seen_global_position":"31","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"collections.saved-list-q5","first_blocked_global_position":"33","first_blocked_stream_version":"2","last_seen_global_position":"33","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"collections.saved-list-q6","first_blocked_global_position":"34","first_blocked_stream_version":"1","last_seen_global_position":"34","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"collections.saved-lists-q7","first_blocked_global_position":"35","first_blocked_stream_version":"1","last_seen_global_position":"35","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"other.saved-list-q8","first_blocked_global_position":"36","first_blocked_stream_version":"1","last_seen_global_position":"36","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events eb11c485
+  {"event_id":"evt_00000000000000000000000024","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q1","stream_version":"1","event_type":"collections.saved-list.created","global_position":"24","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000027","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q2","stream_version":"2","event_type":"collections.saved-list.line-added","global_position":"27","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000029","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q3","stream_version":"2","event_type":"collections.saved-list.line-changed","global_position":"29","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000031","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q4","stream_version":"2","event_type":"collections.saved-list.line-added","global_position":"31","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000033","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q5","stream_version":"2","event_type":"collections.saved-list.archived","global_position":"33","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000034","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q6","stream_version":"1","event_type":"collections.saved-list.created","global_position":"34","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000035","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-lists-q7","stream_version":"1","event_type":"collections.saved-list.created","global_position":"35","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000036","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"other.saved-list-q8","stream_version":"1","event_type":"collections.saved-list.cover-changed","global_position":"36","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"collections-saved-list-picker-projection:collections:v1","pos":"37","marker":"37"}
+select event_projection_group_generations bcca054c
+  = 1-1
+
+## d-retry, after 37 events ccfd6860
+  "still-blocked"
+select collections_saved_list_picker af08f95a
+  = 1-7
+select event_subscription_applications 6e8f1a69
+  = 1-34
+select event_projection_blocked_streams 9567b152
+  = 1-8
+select event_projection_poison_events eb11c485
+  = 1-1
+  {"event_id":"evt_00000000000000000000000027","projection_name":"collections-saved-list-picker-projection","projection_kind":"subscription","target_context_name":"collections","source_context_name":"collections","projection_revision":null,"subscription_version":1,"stream_id":"collections.saved-list-q2","stream_version":"2","event_type":"collections.saved-list.line-added","global_position":"27","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations bcca054c
+  = 1-1
+delete event_projection_recovery_markers 3bbd5548
+  changed 1
+
+## e, after 37 events ccfd6860
+  threw "Projection group 'collections.collections-saved-list-picker-projection' cannot complete rebuild with blocked streams."
+select collections_saved_list_picker af08f95a
+  = 1-7
+select event_subscription_applications 6e8f1a69
+  = 1-34
+select event_projection_blocked_streams 9567b152
+  {"stream_id":"collections.saved-list-q1","first_blocked_global_position":"24","first_blocked_stream_version":"1","last_seen_global_position":"25","deferred_event_count":2,"state":"blocked"}
+  = 2-8
+select event_projection_poison_events eb11c485
+  = 1-8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations bcca054c
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 37 events ccfd6860
+  null
