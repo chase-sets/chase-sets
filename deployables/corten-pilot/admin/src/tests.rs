@@ -3108,6 +3108,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (
             Method::GET,
             path @ ("/scope-records/scp_done/journey"
+            | "/scope-records/scp_importing/journey"
             | "/scope-records/scp_newer/journey"
             | "/scope-records/scp_newer_running/journey"
             | "/scope-records/scp_empty/journey"),
