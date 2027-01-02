@@ -219,10 +219,14 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     const rows = [
       record("ref_release", "crown-zenith", "Crown Zenith", 0),
       record("ref_gallery", "gallery", "Crown Zenith Galarian Gallery", 70),
+      record("ref_dash", "classic", "Crown Zenith - Classic Collection", 25),
+      record("ref_colon", "vault", "Crown Zenith: Shiny Vault", 94),
       record("ref_other", "promos", "Crown Zenithal", 2),
     ];
     const sections = [
       { slug: "gallery", name: "Galarian Gallery", item_count: 70 },
+      { slug: "classic", name: "Classic Collection", item_count: 25 },
+      { slug: "vault", name: "Shiny Vault", item_count: 94 },
       { slug: "promos", name: "Crown Zenithal", item_count: 2 },
     ];
     const release = { ...baseSet, reference_record_id: "ref_release" };

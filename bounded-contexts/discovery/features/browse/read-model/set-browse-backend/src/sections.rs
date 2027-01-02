@@ -98,10 +98,10 @@ fn section_name<'a>(name: &'a str, release: &str) -> &'a str {
     let own = rest.and_then(|rest| {
         [": ", " - ", " "]
             .iter()
-            .find_map(|of| rest.strip_prefix(of))
+            .filter_map(|of| rest.strip_prefix(of))
+            .find(|own| own.starts_with(|c: char| !c.is_whitespace()))
     });
-    own.filter(|own| own.starts_with(|c: char| !c.is_whitespace()))
-        .unwrap_or(name)
+    own.unwrap_or(name)
 }
 
 #[cfg(test)]
@@ -114,7 +114,7 @@ mod tests {
         let statement = RELEASE_AND_SECTIONS.replace("'section-of'", "'${SECTION_OF}'");
         assert!(incumbent.contains(&statement));
         assert!(incumbent.contains(&format!("const SECTION_OF = \"{SECTION_OF}\";")));
-        assert!(incumbent.contains("/^(?: |: | - )(\\S.*)$/"));
+        assert!(incumbent.contains("/^(?:: | - | )(\\S.*)$/"));
     }
 
     #[test]
