@@ -76,6 +76,17 @@ pub async fn claim(
     item: &str,
     card: &Value,
 ) -> Result<(), Stop> {
+    claim_from(work, account, item, card, None).await
+}
+
+/// The same where the card comes from another item, which has nothing in stock any more once this is stored.
+pub async fn claim_from(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    card: &Value,
+    left: Option<&str>,
+) -> Result<(), Stop> {
     let Some([company, number]) = certificate(card)? else {
         return Ok(());
     };
@@ -86,7 +97,7 @@ pub async fn claim(
     others.extend(work.session().query(LISTED, &of[..3]).await?);
     let others = others.iter().map(|row| column(row, 0));
     let mut others = others.collect::<Result<BTreeSet<String>, _>>()?;
-    others.remove(item);
+    others.retain(|other| other != item && Some(other.as_str()) != left);
     for other in others {
         // Its own events decide, as the list may be behind them.
         let history = read_stream(work.session(), &stock::stream(&other), usize::MAX).await;

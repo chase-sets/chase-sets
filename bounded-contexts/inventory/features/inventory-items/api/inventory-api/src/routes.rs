@@ -5,13 +5,15 @@ use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
     files, holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
     location_changes, locations, new_items, offline_sales, printings, recovered, recovered_changes,
-    restock, returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
+    restock, returned, seller_skus, slab_correction::Corrections, stock_intake, switching,
+    switching_changes, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_marketplace_api::for_inventory;
 use http::Method;
 use std::sync::Arc;
 
@@ -62,10 +64,15 @@ const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
 const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const SKU_START_OVER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/start-over";
 const TURNAROUND: &str = "/api/inventory/turnaround";
+const CORRECTION: &str = "/api/inventory/items/{id}/slab-correction";
+const CORRECTED_DRAFT: &str = "/api/inventory/items/{id}/slab-correction/draft";
 
 pub(crate) const MARKETPLACE: &str = "marketplace";
 pub(crate) const PRICING: &str = "pricing";
 pub(crate) const CHECKOUT: &str = "checkout";
+pub(crate) const CHANNELS: &str = "channels";
+const TERMS: &str = "commercial-terms";
+const IDENTITY: &str = "identity";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -163,6 +170,7 @@ pub static CONTEXT: Context = Context {
             read(SKUS, STOCK, Waits::All),
             read(SKU_ITEMS, STOCK, Waits::All),
             read(TURNAROUND, STOCK, Waits::All),
+            read(CORRECTION, STOCK, Waits::All),
             change(Method::POST, LOCATIONS, STOCK_CHANGES),
             change(Method::PATCH, LOCATION, STOCK_CHANGES),
             change(Method::POST, ITEMS, STOCK_CHANGES),
@@ -191,6 +199,8 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, SWITCHING, STOCK_CHANGES),
             change(Method::POST, ACTIVATE, STOCK_CHANGES),
             change(Method::POST, SELLER_SKUS, STOCK_CHANGES),
+            change(Method::POST, CORRECTION, STOCK_CHANGES),
+            change(Method::POST, CORRECTED_DRAFT, STOCK_CHANGES),
         ],
         // A file that this host has no room for. The TypeScript API takes up to 18 MiB.
         relayed: &[Relayed {
@@ -218,10 +228,11 @@ pub static CONTEXT: Context = Context {
             "inventory-turnaround-publication-projection": "marketplace" "v1";
         },
     },
-    // Where the requests are that rest on a seller's stock, what a card is worth, and what a buyer's
-    // checkout may keep.
-    reads: &[MARKETPLACE, PRICING, CHECKOUT],
-    settings: &[],
+    // Where the requests are that rest on a seller's stock and the listings of a card, what a card is
+    // worth, what a buyer's checkout may keep, where else a card is for sale, and what its listing costs
+    // the seller.
+    reads: &[MARKETPLACE, PRICING, CHECKOUT, CHANNELS, TERMS, IDENTITY],
+    settings: &for_inventory::SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -230,6 +241,7 @@ struct Routes {
     marketplace: Pool,
     pricing: Pool,
     checkout: Pool,
+    corrections: Corrections,
 }
 
 impl Routes {
@@ -239,6 +251,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             pricing: hosted.database(PRICING),
             checkout: hosted.database(CHECKOUT),
+            corrections: Corrections::new(hosted),
         }
     }
 }
@@ -294,6 +307,7 @@ impl Routes {
             SKUS => channel_skus::review(db, account).await,
             SKU_ITEMS => channel_skus::items(db, caller, query).await,
             TURNAROUND => turnaround::report(db, account).await,
+            CORRECTION => self.corrections.view(caller, named("id")).await,
             _ => Err(unhandled()),
         }
     }
@@ -308,9 +322,18 @@ impl Routes {
         let sku = call.params.get("skuId").to_owned();
         let role = acting.as_ref().map(|acting| acting.role_key.as_str());
         let dbs = [&self.db, &self.marketplace];
-        // These go through a whole file. One that needs more than a request may have is left to the
-        // TypeScript API as long as nothing of it is stored.
-        if [IMPORTS, IMPORT_ROW, IMPORT_COMMIT, SWITCHING, ACTIVATE].contains(&rule.path) {
+        // These go through a whole file, or ask several contexts. One that needs more than a request may
+        // have is left to the TypeScript API as long as nothing of it is stored.
+        let large = [
+            IMPORTS,
+            IMPORT_ROW,
+            IMPORT_COMMIT,
+            SWITCHING,
+            ACTIVATE,
+            CORRECTION,
+            CORRECTED_DRAFT,
+        ];
+        if large.contains(&rule.path) {
             changes_only_databases();
         }
         match (&rule.method, rule.path) {
@@ -355,6 +378,8 @@ impl Routes {
             (&Method::POST, SWITCHING) => switching_changes::take(&self.db, call).await,
             (&Method::POST, ACTIVATE) => switching_changes::activate(&self.db, call).await,
             (&Method::POST, SELLER_SKUS) => seller_skus::resolve(&self.db, call).await,
+            (&Method::POST, CORRECTION) => self.corrections.correct(call, &id).await,
+            (&Method::POST, CORRECTED_DRAFT) => self.corrections.draft(call, &id).await,
             _ => Err(unhandled()),
         }
     }

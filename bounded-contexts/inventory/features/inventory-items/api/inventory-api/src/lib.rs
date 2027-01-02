@@ -49,6 +49,7 @@ mod review_looks;
 mod routes;
 mod selection;
 mod seller_skus;
+mod slab_correction;
 mod stock;
 mod stock_intake;
 mod switching;
