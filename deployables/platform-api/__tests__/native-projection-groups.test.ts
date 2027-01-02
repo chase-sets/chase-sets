@@ -61,7 +61,7 @@ it("gives the native API host the projection groups of the TypeScript API", asyn
 });
 
 // A new revision or version has a group read its events again from the start. Every other page may lag behind until the
-// worker is through. Without these nobody can sign in, and the native bootstrap Job does not wait for them.
+// worker is through. Without some of these nobody can sign in, and the native bootstrap Job does not wait for them.
 it("raises no revision of a page that signing in reads", () => {
   const groups = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8")) as {
     context: string;
@@ -76,6 +76,6 @@ it("raises no revision of a page that signing in reads", () => {
     .map(({ context, name }) => `${context}: ${name}`);
   expect(
     raised,
-    "Fill the changed page as a projection of a new name beside the old one, read it a release later, then drop the old one.",
+    "Fill the changed page as a projection of a new name, in tables of its own, beside the old one. Read it a release later, once it has caught up, and drop the old one in a release after that.",
   ).toEqual([]);
 });
