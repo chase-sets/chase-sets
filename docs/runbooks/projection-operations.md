@@ -96,8 +96,8 @@ When the step stops a release, its error and its summary name each projection th
 
 The release that repairs a slow projection may itself be unable to pass, because staging is still behind on the earlier events. For that one release, set one of two variables in the `staging` environment:
 
-1. `STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES`: the projection groups to wait for, by the names the step prints, separated by commas. Only these can then stop the release. A name staging does not have fails the step. To let one stuck group through and keep every other one, leave it out with a minus: `all,-discovery-search-item-projection`. A list without a minus is the only groups to wait for, and the two forms cannot be mixed.
-2. `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS`: a longer wait in milliseconds, when the projections move and only need more than 5 minutes. The runner ends the step after 20 minutes, so a value above 1080000 (18 minutes) fails the release instead of lengthening the wait.
+1. `STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES`: leaves one group out of the wait, by the name the step prints, with a minus: `all,-discovery-search-item-projection`. That group then cannot stop a release, and every other group still does. This is only for the release that repairs that group. It is not how a projection that is behind or stuck is recovered: for that, follow the two cases above. A list without a minus names the only groups to wait for, so that no other group can stop a release; the two forms cannot be mixed, and a name staging does not have fails the step.
+2. `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS`: a longer wait in milliseconds, when the projections move and only need more than 5 minutes. Keep it at 1080000 (18 minutes) or below. Nothing checks the value. With a longer one the step still passes when the projections are level in time, but the runner ends the step after 20 minutes, which fails the release before the wait is over.
 
 ```sh
 gh variable set STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging --body "all,-discovery-search-item-projection"
@@ -105,7 +105,7 @@ gh variable set STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging --
 gh variable delete STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging
 ```
 
-While either variable is set, every release prints the warning **Staging readers gate overridden** and lists the projections that are behind but were not waited for. Delete the variable as soon as the repairing release has passed staging: until then no other projection can stop a release. The wait before the Buy Now probes in the same job, and the route matrix evidence workflow, read the same variables for their own waits, which never stop anything.
+While a variable changes the wait, every release prints the warning **Staging readers gate overridden**, which says what is different, and lists the projections that are behind but were not waited for. A value that changes nothing, such as `all` or the default wait of 300000, prints no warning. Delete the variable as soon as the repairing release has passed staging: until then a group that is left out cannot stop any release, and with a list of names only the named groups can. Every group that is still waited for stops a release as before. The wait before the Buy Now probes in the same job, and the route matrix evidence workflow, read the same variables for their own waits, which never stop anything.
 
 A staging recovery that deploys an older commit passes through the same step. If a group's stored revision is newer than that build's, the native host refuses the group, it stays `revisionStale`, and the recovery fails at this step after it has applied the release. That is a true result: the group is not served by that build.
 

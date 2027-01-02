@@ -684,7 +684,7 @@ describe("the gate in a release", () => {
       15_000 + 5_000 + hardLimitMs({ STAGING_READERS_GATE_MODE: "stop", PROJECTION_CONVERGENCE_BUDGET_MS: budget });
     expect(longestMs(undefined)).toBe(355_000);
     const runbook = readFileSync("docs/runbooks/projection-operations.md", "utf8");
-    const [, longestBudget] = runbook.match(/a value above (\d+) \(18 minutes\) fails the release/);
+    const [, longestBudget] = runbook.match(/Keep it at (\d+) \(18 minutes\) or below/);
     expect(longestMs(longestBudget)).toBeLessThanOrEqual(gateStep["timeout-minutes"] * 60_000 - 25_000);
   });
 
