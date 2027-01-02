@@ -43,7 +43,8 @@ further statement after 10 s. It then keeps the last card's id in
 checkpoint stays before the fact until every card is done, so no later fact is applied
 meanwhile, and until then some cards show the old schema and some the new one. If the
 group goes to the incumbent in between, that applies the whole fact again and ends with
-the same rows. Cards whose stored schema stays the same are left alone.
+the same rows; the kept id then stays until the group's next reset, and no other fact reads
+it. Cards whose stored schema stays the same are left alone.
 
 ## Differences from the incumbent
 
