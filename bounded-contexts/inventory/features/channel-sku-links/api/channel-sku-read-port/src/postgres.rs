@@ -1,7 +1,8 @@
 use crate::{Listed, keys, order, proves};
 use chase_sets_inventory_channel_sku_rematch_runner::{
     editions::{Printed, proves_only_edition},
-    resolution::PRINTING_CONFIRMATION,
+    links::confirmed_printing,
+    resolution::{PRINTING_CONFIRMATION, is_same_printing},
 };
 use chase_sets_projection_runner::{
     js,
@@ -84,7 +85,12 @@ pub(crate) const REOPEN: &str = "UPDATE inventory_channel_sku_links SET
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL";
 pub(crate) const ASKED: &str = "SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
-       card.blueprint_id, card.language_code, card.card_number
+       card.blueprint_id, card.language_code, card.card_number,
+       ARRAY(SELECT DISTINCT other.facts->>'printing' FROM inventory_channel_sku_links AS other
+         WHERE other.account_id = link.account_id AND other.provider_key = link.provider_key
+           AND other.catalog_item_id = link.catalog_item_id AND other.sku_id <> link.sku_id
+           AND other.state IN ('matched', 'needs-you') AND (other.state = 'matched' OR other.raw_candidate IS NOT NULL
+      OR (other.seller_selection @> $3::text::jsonb AND other.dimension_id IS DISTINCT FROM $2))) AS settled
      FROM inventory_channel_sku_links AS link
      JOIN inventory_catalog_items AS card
        ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
@@ -253,13 +259,19 @@ async fn reopen_printings(
 }
 
 /// `reopenSettledChannelSkuPrintingQuestions`. One that is ignored, or that the seller answered
-/// anything about, stays as it is.
+/// anything about, stays as it is, and so does one whose card holds another printing of the seller's.
 async fn reopen_settled(
     handler: &Handler<'_>,
     account: &str,
     at: DateTime<Utc>,
 ) -> Result<u64, Error> {
-    let asked = rows(handler, ASKED, &[&account, &PRINTING_CONFIRMATION]).await?;
+    let confirmed = confirmed_printing();
+    let asked = rows(
+        handler,
+        ASKED,
+        &[&account, &PRINTING_CONFIRMATION, &confirmed],
+    )
+    .await?;
     let mut skus: Vec<&str> = Vec::new();
     for row in &asked {
         let card = Printed {
@@ -268,7 +280,13 @@ async fn reopen_settled(
             number: get(row, 5)?,
         };
         let (printing, listing): (Option<&str>, Option<&str>) = (get(row, 1)?, get(row, 2)?);
-        if printing.is_some_and(|printing| proves_only_edition(card, listing, printing)) {
+        let settled: Vec<Option<&str>> = get(row, 6)?;
+        let is_settled = |printing: &str| {
+            let mut others = settled.iter().flatten();
+            proves_only_edition(card, listing, printing)
+                && others.all(|other| is_same_printing(other, printing))
+        };
+        if printing.is_some_and(is_settled) {
             skus.push(get(row, 0)?);
         }
     }
