@@ -815,6 +815,7 @@ export async function startedOver(bench: Bench) {
     listing(7907, cards.proven, {
       facts: null,
       seller_selection: chose(["form", "raw"]),
+      product_id: "p",
       state: "matched",
       reason: null,
     }),
@@ -956,10 +957,10 @@ export async function heldUp(bench: Bench) {
       "a listing started over while the form is said",
       200,
       startOver(bench, 7407),
-      of(`UPDATE ${tables.statements} SET assertion = $2 WHERE account_id = $1`, [accounts.owner, "raw-except-marked"]),
+      of(statement, [accounts.owner, "raw-except-marked"]),
     ],
-    ["the form while it is said", 409, say(bench, "all-raw", 3), of(statement, [accounts.owner, "some-graded"])],
-    ["the form while a listing changes", 200, say(bench, "all-raw", 4), of(link, [accounts.owner, "7405"])],
+    ["the form while it is said", 409, say(bench, "all-raw", 4), of(statement, [accounts.owner, "some-graded"])],
+    ["the form while a listing changes", 200, say(bench, "all-raw", 5), of(link, [accounts.owner, "7405"])],
   ] as const satisfies readonly (readonly [string, number, Ask, (client: PgPoolClient) => Promise<unknown>])[])
     await blocking(
       bench,
