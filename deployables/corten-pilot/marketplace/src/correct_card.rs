@@ -83,13 +83,9 @@ struct Details<'a> {
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 enum Outcome {
     #[serde(rename_all = "camelCase")]
-    Refused {
-        reason: String,
-    },
+    Refused { reason: String },
     #[serde(rename_all = "camelCase")]
-    Corrected {
-        item_id: String,
-    },
+    Corrected { item_id: String },
 }
 
 /// The form's fields. `DRAFT` as the intent makes the draft again; the other fields are then empty.
@@ -140,8 +136,7 @@ pub(crate) async fn write(
         match caller.write::<Listing>(request).await {
             Ok((listing, _)) if !listing.unfinished => {
                 // A card without a listing before has no draft to check now.
-                let notice =
-                    if listing.listing_id.is_some() { p.correct_card_draft_made() } else { p.correct_card_done() };
+                let notice = if listing.listing_id.is_some() { p.correct_card_draft_made() } else { p.correct_card_done() };
                 return req.redirect_with_notice(&url::CorrectCard { id }, notice);
             }
             Ok(_) => {

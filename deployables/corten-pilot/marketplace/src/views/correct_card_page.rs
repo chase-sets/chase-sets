@@ -51,7 +51,9 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         (Some("ebay-managed" | "ebay-unread" | "ebay-live"), None) => {
             Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_check_ebay()))
         }
-        (Some("ebay-disconnected"), _) => Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_connect_ebay())),
+        (Some("ebay-disconnected"), _) => {
+            Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_connect_ebay()))
+        }
         (Some("ebay-ended"), _) => Some((url::EbayGone.href(), p.correct_card_check_card())),
         _ => None,
     };

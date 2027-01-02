@@ -23374,7 +23374,10 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/items/inv_slab_")?;
     let (case, step) = path.split_once("/slab-correction")?;
     if method == Method::POST && step == "/draft" {
-        return Some(Json(json!({ "listingId": (case != "unlisted").then_some("lst_new"), "unfinished": case == "photoless" })).into_response());
+        return Some(
+            Json(json!({ "listingId": (case != "unlisted").then_some("lst_new"), "unfinished": case == "photoless" }))
+                .into_response(),
+        );
     }
     if method == Method::POST {
         let sent: Value = serde_json::from_str(body).unwrap();
