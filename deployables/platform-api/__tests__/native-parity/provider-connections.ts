@@ -115,7 +115,8 @@ export const missing = withScrydex(async (bench, scrydex) => {
   await bench.restart({ ...staging, ...its, ...noKey, DEPLOYMENT_ENVIRONMENT: "production" });
   await key("no key in production", "missing");
   asks("no key", never);
-  // The Catalog's own page says the same.
+  // The Catalog's own page is told here too. It says what may be imported, so both have to be in one environment.
+  await start({ ...noKey, DEPLOYMENT_ENVIRONMENT: "production" });
   await bench.compare.same(
     "the readiness without a key",
     200,
