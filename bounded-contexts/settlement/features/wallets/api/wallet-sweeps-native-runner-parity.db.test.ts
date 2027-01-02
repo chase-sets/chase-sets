@@ -788,15 +788,20 @@ it.skipIf(!config)(
         await gone();
         console.info("c: the limit");
 
-        // A sweep stops at the first hold it cannot serve. Those before it
-        // stand, those after it wait, and it is not recorded as completed.
+        // The incumbent stops at the first hold it cannot serve, and those after it wait.
+        // The native sweep names it, leaves it due and serves the others. Neither pass is
+        // recorded as completed.
+        const passedOver = async (tag: string, job: Job) => {
+          note(tag, [await probe(job), await ts(job), await news()].join(" | "));
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
         await wallet("acc_d");
         await hold("acc_d", "d_first", "1.00", at(1));
         await holdRow("acc_unopened", "d_no_wallet", "1.00", at(2));
         await hold("acc_d", "d_last", "2.00", at(3));
         await comeDue();
-        await both("d-refused", "holds");
-        await both("d-waits", "holds");
+        await passedOver("d-refused", "holds");
+        await passedOver("d-waits", "holds");
         await onBoth("DELETE FROM settlement_wallet_spend_holds WHERE hold_id<>'d_last'");
         await comeDue();
         await both("d-mended", "holds");
@@ -1033,13 +1038,14 @@ it.skipIf(!config)(
         await gone();
         console.info("w: sales with a pending refund");
 
-        // An entry the wallet does not have stops the sweep where it stands.
+        // An entry the wallet does not have stops the incumbent's sweep where it stands, and
+        // of the native one's only itself.
         await seller("acc_g");
         await entry("acc_g", "g_first", { posted: 3.3 });
         await entry("acc_g", "g_unknown", { posted: 3.2, rowOnly: true });
         await entry("acc_g", "g_last", { posted: 3.1 });
         await comeDue();
-        await both("g-refused", "funds");
+        await passedOver("g-refused", "funds");
         await onBoth("DELETE FROM settlement_ledger_entry_pages WHERE ledger_entry_id<>'g_last'");
         await comeDue();
         await both("g-mended", "funds");
@@ -1101,7 +1107,7 @@ it.skipIf(!config)(
         console.info("h: clearance policy documents");
 
         // The wallet moves between a sweep's read and its append. The native
-        // sweep ends there and serves the hold on its next pass. The incumbent
+        // sweep leaves the hold to its next pass. The incumbent
         // decides a hold again at once, and an entry no sooner than its next pass.
         await seller("acc_i");
         await hold("acc_i", "i_expired", "9.00", at(1));
@@ -1545,9 +1551,9 @@ const RECEIPTS = [
   "b-expired=ran 8 8 6 | processed 6 | b_first expired 1.00; b_second expired 2.50; b_tied expired 7.25; b_third expired 3.00; b_lapsed expired 2.00; b_paid expired 3.25",
   "b-stale-rows=ran 8 8 0 | processed 0 | ",
   "c-five-hundred=ran 500 500 0 | processed 0 | ",
-  "d-refused=item refused | failed | d_first expired 1.00",
+  "d-refused=ran 3 2 2 d_no_wallet=record-refused | failed | d_first expired 1.00; d_last expired 2.00",
   "d-waits=not due | processed 0 | ",
-  "d-mended=ran 1 1 1 | processed 1 | d_last expired 2.00",
+  "d-mended=ran 1 1 0 | processed 1 | ",
   "u-holds=ran 2 2 2 | processed 2 | u_first expired 4.00; u_last expired 2.00; led_wallet_funding_clawback_dp_two 0.00; led_wallet_funding_dispute_fee_dp_two 15.00; acc_u at -15.00",
   "u-funds=ran 1 1 1 | processed 1 | u_sale 40.00; acc_u at 25.00; led_wallet_funding_clawback_dp_one 2.00; led_wallet_funding_clawback_dp_one_available 2.00",
   "e-three-days=ran 7 7 7 | processed 7 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_case_released 40.00; e_case_released_by_operator 40.00; e_read_review 40.00",
@@ -1558,8 +1564,8 @@ const RECEIPTS = [
   "t-stale-rows=ran 3 3 0 | processed 3 | ",
   "w-with-refunds=ran 5 5 4 | processed 5 | w_allowance 1.00; w_sale 10.04; w_allowance_refund -3.00; w_back 20.00; w_back_refund -6.00; w_one 40.00; w_next 1.00; acc_w2 at 0.00",
   "w-stale-rows=ran 5 5 0 | processed 5 | ",
-  "g-refused=item refused | failed | g_first 40.00",
-  "g-mended=ran 1 1 1 | processed 1 | g_last 40.00",
+  "g-refused=ran 3 2 2 g_unknown=record-refused | failed | g_first 40.00; g_last 40.00",
+  "g-mended=ran 1 1 0 | processed 1 | ",
   "h-launch=ran 0 0 0 | processed 0 | ",
   "h-in-force=ran 1 1 1 | processed 1 | h_in-force 40.00",
   "h-bounded=ran 1 1 1 | processed 1 | h_bounded 40.00",
@@ -1578,9 +1584,9 @@ const RECEIPTS = [
   "h-unusable=item refused | failed | ",
   "h-inverted=item refused | failed | ",
   "h-mended=ran 1 1 1 | processed 1 | h_mended 40.00",
-  "i-raced-hold=database refused | processed 1 | ",
+  "i-raced-hold=ran 1 0 0 i_expired=record-unavailable | processed 1 | ",
   "i-hold-again=ran 1 1 1 | i_expired expired 9.00",
-  "i-raced-entry=database refused | failed | ",
+  "i-raced-entry=ran 1 0 0 i_matured=record-unavailable | failed | ",
   "i-entry-again=ran 1 1 1 | processed 1 | i_matured 40.00",
   "j-claimed=ran 1 1 1 | processed 0 | j_claimed 40.00",
   "j-claim-lapsed=processed 1",
