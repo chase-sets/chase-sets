@@ -6,6 +6,7 @@ import {
   evaluateRepricingListing,
   matchRepricingRule,
   reachPortfolioAnchor,
+  ruleEvidence,
   usesDemandCurve,
   usesExportPrices,
   type RepricingListingEvaluation,
@@ -161,7 +162,7 @@ export function evaluateShadowGoals(
     return [
       {
         ...identity,
-        curveVersion: snapshot.demandCurve?.version ?? null,
+        curveVersion: ruleEvidence(match.rule.directive, snapshot).demandCurve?.version ?? null,
         targetPriceAmount,
         action,
         skipReason,
@@ -173,15 +174,17 @@ export function evaluateShadowGoals(
   });
 }
 
-/** Where the Demand Curve a listing's rules read comes from; nothing when they would use only one the seller hasn't got. */
+/** Where the Demand Curve a listing was priced with comes from; `ruleIndex` is the rule that matched it. */
 export function demandCurveSource(
   round: Pick<RepricingRoundInputs, "sellerMarketCurves" | "demandCurve">,
   { listingId, rules }: Pick<RepricingRoundListing, "listingId" | "rules">,
+  ruleIndex: number,
 ): RepricingPolicyListingTrace["marketSource"] {
   if (!readsDemandCurve(rules)) return undefined;
   if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
-  const shared = rules.some(({ directive }) => usesDemandCurve(directive) && !usesExportPrices(directive));
-  return round.demandCurve && shared ? "chase-sets-baseline" : undefined;
+  // A rule with a TCGplayer floor reads no curve but the seller's own.
+  const ownOnly = readsExportPrices(rules.slice(ruleIndex, ruleIndex + 1));
+  return round.demandCurve && !ownOnly ? "chase-sets-baseline" : undefined;
 }
 
 export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {

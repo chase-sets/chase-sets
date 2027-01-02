@@ -415,7 +415,7 @@ export function usesDemandCurve({ anchorChain, guardrails }: RepricingRuleDirect
 }
 
 /** A rule with a TCGplayer floor prices from the seller's own evidence, so without that it has no Demand Curve at all. */
-function ruleEvidence(
+export function ruleEvidence(
   directive: RepricingRuleDirective,
   snapshot: RepricingMarketInputSnapshot,
 ): RepricingMarketInputSnapshot {

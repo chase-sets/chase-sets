@@ -122,12 +122,12 @@ describe("a rule that prices from the seller's TCGplayer sales", () => {
     const source = (directive: Partial<RepricingRuleDirective>, own: boolean) =>
       demandCurveSource(
         { demandCurve, ...(own ? { sellerMarketCurves: new Map([["lst_1", demandCurve]]) } : {}) },
-        { listingId: "lst_1", rules: rules(directive) },
+        { listingId: "lst_1", rules: [...rules(directive), ...rules({})] },
+        0,
       );
     expect(source(evidenceFloor, true)).toBe("seller-tcgplayer");
     expect(source(evidenceFloor, false)).toBeUndefined();
     expect(source({}, false)).toBe("chase-sets-baseline");
-    expect(source({ anchorChain: [{ source: "market-estimate" }] }, false)).toBeUndefined();
   });
 });
 

@@ -398,6 +398,7 @@ export function createRepricingDryRunServices(
                   demandCurveSource(
                     round,
                     round.listings.find((listing) => listing.listingId === evaluation.listingId)!,
+                    evaluation.ruleIndex,
                   ),
                 ),
                 ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }),

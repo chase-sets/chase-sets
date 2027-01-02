@@ -934,15 +934,15 @@ async function executeAdmittedProductRound(
       (listingId) => !plan.heldIds.has(listingId) && outcomesByListingId.get(listingId)?.outcome !== "applied",
     ).length;
 
-    const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
+    const sourceFor = ({ listingId, ruleIndex }: RepricingListingEvaluation) => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
-      return listing && demandCurveSource(round, listing);
+      return listing && demandCurveSource(round, listing, ruleIndex);
     };
     const trace = (
       evaluation: RepricingListingEvaluation,
       outcome: RepricingPolicyListingTrace["outcome"],
       skipReason: RepricingEvaluationSkipReason | null,
-    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation.listingId));
+    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation));
     const traces = plan.entries.map(({ listing, evaluation }): RepricingPolicyListingTrace => {
       if (frozenUntil) {
         return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
@@ -1150,11 +1150,13 @@ function evaluationJobId(eventId: string): string {
 
 /** Only a policy whose rules read the Demand Curve records goal inputs, counting its own listings' Economics. */
 function goalInputsFor(
-  entries: readonly Readonly<{ listing: RepricingRoundListing }>[],
+  entries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[],
   round: RepricingRoundInputs,
 ): Readonly<{ goalInputs?: RepricingGoalInputs }> {
   if (!entries.some(({ listing }) => readsDemandCurve(listing.rules))) return {};
-  const sources = new Set(entries.map(({ listing }) => demandCurveSource(round, listing)));
+  const sources = new Set(
+    entries.map(({ listing, evaluation }) => demandCurveSource(round, listing, evaluation.ruleIndex)),
+  );
   return {
     goalInputs: {
       curveVersion:
