@@ -17,7 +17,7 @@ export type UnmatchedOrder = Readonly<{
 /**
  * Orders still waiting to ship whose cards had their chance to be matched to a recorded sale, oldest
  * first: every order first read before `readBefore`, and every one whose stock the seller settled by
- * hand, which never gets a sale.
+ * hand, which never gets a sale. One that waits for the seller to say which card sold is not ready to pack.
  */
 export async function readUnmatchedOrders(
   db: PgQueryable,
@@ -60,6 +60,9 @@ export async function readUnmatchedOrders(
      WHERE (waiting.settled OR waiting.first_read_at<=$2::timestamptz)
        AND orders.accepted_at IS NULL AND (orders.last_sequence IS NULL OR orders.last_sequence<whole.sequence)
        AND NOT (newest.provider_order_status->>'value'=ANY($3::text[]))
+       AND NOT EXISTS (SELECT 1 FROM channel_order_attention asked WHERE asked.connection_id=$1
+         AND asked.order_reference=waiting.order_reference AND asked.reason='tcgplayer-order-card-unclear'
+         AND asked.resolved_at IS NULL)
      ORDER BY waiting.first_read_at,waiting.order_reference LIMIT $4`,
     [input.connectionId, input.readBefore, input.finishedStatuses, ordersAtOnce],
   );

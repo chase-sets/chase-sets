@@ -6,6 +6,7 @@ export const channelOrderAttentionReasons = [
   "tcgplayer-order-recording-refused",
   "tcgplayer-order-cancelled",
   "tcgplayer-order-in-snapshot-interval",
+  "tcgplayer-order-card-unclear",
   "backdated-sale",
   "ebay-order-recording-refused",
   "ebay-order-cancelled",

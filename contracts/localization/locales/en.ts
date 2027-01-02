@@ -7011,6 +7011,8 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.picks.checkCounts": "Review the picked and missing quantities.",
   "fulfillment.features.channelFulfillment.picks.checkSale": "This order's sale needs your review.",
   "fulfillment.features.channelFulfillment.picks.checkSaleAction": "Open your eBay connection to review it.",
+  "fulfillment.features.channelFulfillment.picks.whichCard": "Check which card sold.",
+  "fulfillment.features.channelFulfillment.picks.whichCardAction": "Open your TCGplayer connection and choose it.",
   "fulfillment.features.channelFulfillment.picks.continue": "Continue with the next unfinished item.",
   "fulfillment.features.channelFulfillment.picks.counts": "The counts do not match the current pick list.",
   "fulfillment.features.channelFulfillment.picks.inUse": "Some of these orders are in another saved pick list.",

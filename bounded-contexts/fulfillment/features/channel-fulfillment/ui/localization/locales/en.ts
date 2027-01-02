@@ -36,6 +36,8 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.picks.cancelRequestedAction": "Answer the request on eBay.",
   "fulfillment.features.channelFulfillment.picks.checkSale": "This order's sale needs your review.",
   "fulfillment.features.channelFulfillment.picks.checkSaleAction": "Open your eBay connection to review it.",
+  "fulfillment.features.channelFulfillment.picks.whichCard": "Check which card sold.",
+  "fulfillment.features.channelFulfillment.picks.whichCardAction": "Open your TCGplayer connection and choose it.",
   "fulfillment.features.channelFulfillment.picks.onEbay": "This order can't be prepared here.",
   "fulfillment.features.channelFulfillment.picks.onEbayAction": "Finish it on eBay.",
   "fulfillment.features.channelFulfillment.postage.labeled": "Order {order} already has a label.",

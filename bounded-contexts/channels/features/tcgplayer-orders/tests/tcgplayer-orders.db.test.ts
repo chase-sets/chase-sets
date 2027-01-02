@@ -42,7 +42,11 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
+import type { ChannelSaleHolds } from "../../reconciliation/domain/contracts";
+import { readRecordedTcgplayerSaleFacts } from "../read-model/recorded-facts";
+import { listHeldChannelPickOrders } from "../../order-fulfillment-observations/read-model/pick-sales";
 import {
+  createChannelsWorkerChannelSaleHolds,
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
 } from "../../../support/runtime-support/worker-jobs";
@@ -1722,6 +1726,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
         return result;
       },
       channelSaleCanceller: canceller(),
+      channelSaleHolds: holds(),
       readAdmittedConnectorInboundEvents,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -1762,6 +1767,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       db: pools.channels,
       channelSaleRecorder: recorder(),
       channelSaleCanceller: canceller(),
+      channelSaleHolds: holds(),
       readAdmittedConnectorInboundEvents: read,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -2299,6 +2305,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
         db: pools.channels,
         channelSaleRecorder: failingFor(new Set(["BROKEN"])),
         channelSaleCanceller: canceller(),
+        channelSaleHolds: holds(),
         readAdmittedConnectorInboundEvents: read,
         backdatingAttentionAfterMs: async () => 21600000,
       });
@@ -2445,6 +2452,196 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await sales()).toHaveLength(0);
   });
 
+  describe("a card listed with its photo under the SKU that sold", () => {
+    const one = [{ ...order.lines[0]!, quantity: 1 }];
+    const pass = (saleHolds?: ChannelSaleHolds) =>
+      runtime(undefined, undefined, undefined, undefined, saleHolds).interpretConnection("connection-1");
+    const soldItems = async () =>
+      (await sales()).map((sale) => (sale.payload as unknown as { inventoryItemId: string }).inventoryItemId);
+    async function soldOne() {
+      const at = historyClock(5 * 3_600_000);
+      await enableAutomaticSales(at(0));
+      const sold = soldOrder("SOLD", at(5), { lines: one });
+      const { end } = await readHistory(at, 10, [sold]);
+      return { at, end, sold };
+    }
+
+    it("holds every card it could be, records nothing and asks once", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const { at } = await soldOne();
+      const ask = vi.fn(holds().hold);
+      for (let time = 0; time < 2; time++) {
+        await pass({ ...holds(), hold: ask });
+        expect(await sales()).toEqual([]);
+        expect(await heldStock()).toEqual({ "item-1": 1, "slab-1": 1 });
+        expect(await openOrderAttention()).toEqual([
+          { order_reference: "SOLD", reason: "tcgplayer-order-card-unclear" },
+        ]);
+      }
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect((await ordersToCheck())?.orders).toMatchObject([
+        {
+          orderNumber: "SOLD",
+          soldAt: at(5).toISOString(),
+          reasons: ["which-card"],
+          cards: [
+            {
+              productId: "202",
+              skuId: "101",
+              choices: [
+                { inventoryItemId: "slab-1", title: "Synthetic slab", grade: "PSA 10", photo: true },
+                { inventoryItemId: "item-1", grade: null, photo: false },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it.each(["slab-1", "item-1"])(
+      "records the sale on %s when the seller says so, and frees the other",
+      async (chosen) => {
+        await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+        const { at, end, sold } = await soldOne();
+        await pass();
+        expect(await chooseCard("SOLD", "item-of-nobody")).toBe("answered");
+        expect((await ordersToCheck())?.count).toBe(1);
+        expect(await chooseCard("SOLD", chosen)).toBe("answered");
+        expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+        // The first answer stands.
+        expect(await chooseCard("SOLD", chosen === "slab-1" ? "item-1" : "slab-1")).toBe("answered");
+        for (let time = 0; time < 2; time++) {
+          await pass();
+          expect(await soldItems()).toEqual([chosen]);
+          expect(await heldStock()).toEqual({});
+          expect(await openOrderAttention()).toEqual([]);
+        }
+        expect(await soldFrom()).toEqual([chosen === "slab-1" ? "listing-slab-1" : "listing-101"]);
+        await readHistory(at, end + 3601, [sold]);
+        await pass();
+        expect(await soldItems()).toEqual([chosen]);
+        // Only the ordinary card was on the SKU's own row, whose quantity the sale explains.
+        const facts = await readRecordedTcgplayerSaleFacts(pools.channels, {
+          ...orderScope,
+          from: at(0).toISOString(),
+          to: at(60).toISOString(),
+          maxLines: 10,
+        });
+        expect(facts).toEqual({
+          kind: "known",
+          quantities: chosen === "item-1" ? [{ skuId: "101", quantity: 1 }] : [],
+        });
+      },
+    );
+
+    it("finishes a choice whose recording stopped before the other card was free", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      await soldOne();
+      await pass();
+      await chooseCard("SOLD", "slab-1");
+      const stopped = new Error("synthetic stop");
+      await expect(
+        pass({
+          ...holds(),
+          release: async () => {
+            throw stopped;
+          },
+        }),
+      ).rejects.toThrow(stopped);
+      expect(await soldItems()).toEqual(["slab-1"]);
+      expect(await heldStock()).toEqual({ "item-1": 1 });
+      await pass();
+      expect(await soldItems()).toEqual(["slab-1"]);
+      expect(await heldStock()).toEqual({});
+      expect(await historyObservations()).toMatchObject([{ state: "completed" }]);
+    });
+
+    it("frees them all when TCGplayer cancels or the seller settles the stock by hand", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const { at, end, sold } = await soldOne();
+      const other = {
+        ...sold,
+        orderNumber: "HANDLED",
+        soldAt: at(6).toISOString(),
+        lines: [{ ...one[0]!, quantity: 3 }],
+      };
+      await readHistory(at, end + 3601, [sold, other]);
+      await pass();
+      // One slab can't be held twice; the ordinary copies cover both orders.
+      expect((await ordersToCheck())?.count).toBe(2);
+      expect(await answerOrder("HANDLED", "handled")).toBe("answered");
+      await pass();
+      expect(await heldStock()).toEqual({ "item-1": 1, "slab-1": 1 });
+      await readHistory(at, end + 9000, [{ ...sold, status: "cancelled", refund: 1000 }, other]);
+      for (let time = 0; time < 2; time++) {
+        await pass();
+        expect(await heldStock()).toEqual({});
+        expect(await sales()).toEqual([]);
+        expect(await openOrderAttention()).toEqual([]);
+      }
+    });
+
+    it("records at once when the photo listing is all that was for sale, and asks when the export shows more", async () => {
+      const before = historyClock(6 * 3_600_000);
+      await photoListing("slab-1", "103", before(0));
+      await photoListing("slab-2", "104", before(0));
+      await photoListing("slab-gone", "101", before(0), before(60));
+      await photoListing("slab-later", "101", new Date());
+      await seedLiveSnapshot(1, before(0), "connector-captured");
+      await pools.channels.query(
+        `INSERT INTO channel_inventory_snapshot_rows
+          (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+           pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+           captured_at,captured_at_source)
+         VALUES ('cisn_absorption_1',1,'connection-1','tcgplayer','live','product:104','Near Mint',2,0,'10.00',1000,'USD',
+           '{}',2,$1,$1,'connector-captured')`,
+        [before(0)],
+      );
+      const at = historyClock(5 * 3_600_000);
+      await enableAutomaticSales(at(0));
+      const sku = (skuId: string) => ({ lines: [{ ...one[0]!, skuId }] });
+      await readHistory(at, 10, [
+        soldOrder("ONLY", at(5), sku("103")),
+        soldOrder("EXPORTED", at(6), sku("104")),
+        soldOrder("ORDINARY", at(7), sku("101")),
+      ]);
+      await pass();
+      expect((await soldItems()).sort()).toEqual(["item-1", "slab-1"]);
+      expect(await openOrderAttention()).toEqual([
+        { order_reference: "EXPORTED", reason: "tcgplayer-order-card-unclear" },
+      ]);
+      expect(await heldStock()).toEqual({ "slab-2": 1 });
+    });
+
+    it("packs nothing until the seller says which card, and then that one", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const at = historyClock(5 * 3_600_000);
+      await prepareFulfillment();
+      await enableAutomaticSales(at(0));
+      await readHistory(at, 10, [soldOrder("SOLD", at(5), { lines: one })], null, {
+        SOLD: { type: "Standard (7-10 days)", shipTo: fulfillmentFixture().shipTo },
+      });
+      // Read hours ago, so it would be packed without a recorded sale, were it not for the question.
+      await pass();
+      for (let time = 0; time < 2; time++) await fulfillment().interpretDueConnections();
+      expect(await fulfillmentEvents()).toEqual([]);
+      expect(await listHeldChannelPickOrders(pools.channels, "account-1")).toEqual([
+        { externalOrderReference: "SOLD", reason: "which-card" },
+      ]);
+      await chooseCard("SOLD", "slab-1");
+      for (const event of await createPostgresEventStore({ pool: pools.inventory }).readStream({
+        streamId: "inventory.item-slab-1",
+      }))
+        if (event.eventType === "inventory.item.created")
+          await buildFulfillmentItemProjection(pools.channels)["inventory.item.created"]!(toTransportEvent(event));
+      await pass();
+      await fulfillment().interpretConnection("connection-1");
+      expect(await listHeldChannelPickOrders(pools.channels, "account-1")).toEqual([]);
+      expect((await fulfillmentEvents()).map((event) => event.payload)).toMatchObject([
+        { externalOrderReference: "SOLD", lines: [{ inventoryItemId: "slab-1", itemTitle: "Synthetic item" }] },
+      ]);
+    });
+  });
   describe("tells Inventory when TCGplayer cancels", () => {
     const cancelled = { ...order, pullId: "later-pull", cancelled: true };
     const pass = (cancel?: CancelExternalChannelSale, record?: RecordExternalChannelSale) =>
@@ -3196,6 +3393,44 @@ function recorder() {
 function canceller() {
   return createChannelsWorkerExternalChannelSaleCanceller(pools.inventory);
 }
+function holds() {
+  return createChannelsWorkerChannelSaleHolds(pools.inventory);
+}
+/** One graded card, for sale on TCGplayer as a listing with photos under this SKU. */
+async function photoListing(name: string, skuId: string, offeredFrom: Date, endedAt: Date | null = null) {
+  await seedItem(name, { totalQuantity: 1 });
+  await pools.channels.query(
+    `INSERT INTO channels_listing_publication_facts
+      (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+       selected_options,selected_option_key,listing_status,item_title,graded_card,updated_at,listing_stream_version)
+     VALUES ($1,'account-1',$2,'catalog-1','10.00','USD',1,'[]','key','active','Synthetic slab',
+       '{"gradingCompany":"PSA","grade":"10"}',now(),1)`,
+    [`listing-${name}`, name],
+  );
+  await pools.channels.query(
+    `INSERT INTO channel_tcgplayer_photo_listings
+      (connection_id,listing_id,offered_from,account_id,inventory_item_id,sku_id,ended_at)
+     VALUES ('connection-1',$1,$2,'account-1',$3,$4,$5)`,
+    [`listing-${name}`, offeredFrom, name, skuId, endedAt],
+  );
+}
+/** What is held for sales nobody decided yet, by item. */
+async function heldStock() {
+  const events = (await inventoryEvents()) as readonly {
+    event_type: string;
+    payload: { holdId: string; itemId: string; quantity: number };
+  }[];
+  const held = new Map<string, readonly [string, number]>();
+  for (const { event_type, payload } of events)
+    if (event_type === "inventory.hold.placed") held.set(payload.holdId, [payload.itemId, payload.quantity]);
+    else if (event_type.startsWith("inventory.hold.")) held.delete(payload.holdId);
+  return Object.fromEntries([...held.values()].sort(([a], [b]) => a.localeCompare(b)));
+}
+function chooseCard(orderNumber: string, inventoryItemId: string, skuId = "101", productId = "202") {
+  return withPgTransaction(pools.channels, (tx) =>
+    answerOrderToCheck(tx, orderScope, { orderNumber, outcome: "card", productId, skuId, inventoryItemId }, new Date()),
+  );
+}
 async function seedScheduledConnection(connectionId: string, providerKey = "tcgplayer") {
   await pools.channels.query(
     `INSERT INTO channel_connections
@@ -3209,11 +3444,13 @@ function runtime(
   threshold = 21600000,
   readStockCount?: ChannelSkuReadPort["stockCount"],
   cancel: CancelExternalChannelSale = canceller(),
+  saleHolds: ChannelSaleHolds = holds(),
 ) {
   return createTcgplayerOrderRuntime({
     db: pools.channels,
     channelSaleRecorder: record,
     channelSaleCanceller: cancel,
+    channelSaleHolds: saleHolds,
     ...(readStockCount ? { readStockCount } : {}),
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
     backdatingAttentionAfterMs: async () => threshold,

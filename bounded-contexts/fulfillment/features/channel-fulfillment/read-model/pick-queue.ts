@@ -35,6 +35,10 @@ const heldText: Record<HeldPickReason, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.picks.onEbay",
     "fulfillment.features.channelFulfillment.picks.onEbayAction",
   ],
+  "which-card": [
+    "fulfillment.features.channelFulfillment.picks.whichCard",
+    "fulfillment.features.channelFulfillment.picks.whichCardAction",
+  ],
 };
 
 function cursors(access: PickAccess) {

@@ -253,6 +253,7 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
           readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
           channelSaleRecorder: (command) => inventoryServices.channelSales.record(command, context),
           channelSaleCanceller: async () => {},
+          channelSaleHolds: { hold: async () => ({ status: "nothing-free" }), release: async () => {} },
           backdatingAttentionAfterMs: async () => 21600000,
         }).interpretConnection("connection-tcg");
       } else

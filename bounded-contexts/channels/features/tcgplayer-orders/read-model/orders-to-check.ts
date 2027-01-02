@@ -6,6 +6,7 @@ import {
   type TcgplayerOrderToCheck,
   type TcgplayerSaleLine,
 } from "../domain/contracts";
+import { chooseLineCard } from "./line-cards";
 import { orderCheckReason, sellerOrderAnswer, type SellerOrderAnswer } from "../domain/order-check";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12486
@@ -62,6 +63,13 @@ export async function readOrdersToCheck(
     scope.connectionId,
     orders.flatMap(({ lines }) => lines.slice(0, shownItems).flatMap((line) => line.skuId ?? [])),
   );
+  const cards = await readCardsToChoose(
+    db,
+    scope.connectionId,
+    rows.flatMap((row) =>
+      row.issues.some((issue) => issue.reason === "tcgplayer-order-card-unclear") ? [row.order_reference] : [],
+    ),
+  );
   return {
     count: rows[0]?.to_check ?? 0,
     orders: orders.map(({ row, lines }) => ({
@@ -80,8 +88,35 @@ export async function readOrdersToCheck(
         };
       }),
       moreItems: Math.max(0, lines.length - shownItems),
+      ...(cards.has(row.order_reference) ? { cards: cards.get(row.order_reference)! } : {}),
     })),
   };
+}
+
+type CardsToChoose = NonNullable<TcgplayerOrderToCheck["cards"]>;
+/** The cards each undecided line of these orders could be, the ones listed with photos first. */
+async function readCardsToChoose(
+  db: PgQueryable,
+  connectionId: string,
+  orderNumbers: readonly string[],
+): Promise<ReadonlyMap<string, CardsToChoose>> {
+  if (!orderNumbers.length) return new Map();
+  const { rows } = await db.query<{ order_reference: string; cards: CardsToChoose }>(
+    `SELECT order_reference,jsonb_agg(jsonb_build_object('productId',line_identity::jsonb->>0,
+         'skuId',line_identity::jsonb->>1,'choices',choices) ORDER BY line_identity) AS cards
+     FROM (
+       SELECT card.order_reference,card.line_identity,jsonb_agg(jsonb_build_object(
+           'inventoryItemId',card.inventory_item_id,'title',listing.item_title,
+           'grade',NULLIF(concat_ws(' ',listing.graded_card->>'gradingCompany',listing.graded_card->>'grade'),''),
+           'photo',card.photo) ORDER BY card.photo DESC,card.inventory_item_id) AS choices
+       FROM channel_order_line_cards card
+       LEFT JOIN channels_listing_publication_facts listing ON listing.listing_id=card.listing_id
+       WHERE card.connection_id=$1 AND card.order_reference=ANY($2::text[])
+       GROUP BY card.order_reference,card.line_identity HAVING NOT bool_or(card.state='chosen')
+     ) asked GROUP BY order_reference`,
+    [connectionId, orderNumbers],
+  );
+  return new Map(rows.map((row) => [row.order_reference, row.cards]));
 }
 
 export type SkuName = Readonly<{
@@ -160,11 +195,14 @@ export async function readSellerOrderAnswer(
   return sellerOrderAnswer(rows);
 }
 
-export type OrderCheckAnswer = Readonly<{ orderNumber: string; outcome: "handled" | "record" }>;
+export type OrderCheckAnswer =
+  | Readonly<{ orderNumber: string; outcome: "handled" | "record" }>
+  | Readonly<{ orderNumber: string; outcome: "card"; productId: string; skuId: string; inventoryItemId: string }>;
 /**
  * The seller's answer for one order, inside the caller's transaction. `handled` closes every open
  * issue of the order and leaves the stock it did not count to the seller. `record` says a sale made
- * while stock was being read is not in the count, so it is recorded like any other.
+ * while stock was being read is not in the count, so it is recorded like any other. `card` says which card one line
+ * was, and its sale is then recorded on that one.
  *
  * An order being interpreted right now may already be asking Inventory for its sale, so its answer
  * is refused as busy. The consumer row serializes the two: interpretation marks an order under the
@@ -189,6 +227,10 @@ export async function answerOrderToCheck(
     order,
   );
   if (busy.rows.length) return "busy";
+  if (answer.outcome === "card") {
+    await chooseLineCard(db, { ...scope, orderNumber: answer.orderNumber }, answer, now);
+    return "answered";
+  }
   const answered = await db.query(
     `UPDATE channel_order_attention SET answer=$4,resolved_at=$5
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND resolved_at IS NULL

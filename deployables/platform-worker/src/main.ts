@@ -19,6 +19,7 @@ import {
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import {
+  createChannelsWorkerChannelSaleHolds,
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
   createEbayCardOriginAuthority,
@@ -489,6 +490,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         ? {
             channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace),
             channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(pools.inventory, pools.marketplace),
+            channelSaleHolds: createChannelsWorkerChannelSaleHolds(pools.inventory, pools.marketplace),
           }
         : {}),
       // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,

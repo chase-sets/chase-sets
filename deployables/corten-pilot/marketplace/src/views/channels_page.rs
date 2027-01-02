@@ -694,6 +694,7 @@ fn check_words(t: ChannelsMsg, p: Pilot, reason: &str) -> &'static str {
         "cancelled" => t.ebay_sales_cancelled(),
         "late" => p.orders_to_check_late(),
         "sale-absent" => p.orders_to_check_sale_absent(),
+        "which-card" => p.orders_to_check_which_card(),
         _ => p.orders_to_check_refused(),
     }
 }
@@ -764,6 +765,35 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
         if has("unmapped") && panel.stock {
             <p><a href={url::SkuReview::default()}>{p.orders_to_check_match()}</a></p>
         }
+        for question in &order.cards {
+            <ul class={Cards}>
+                for choice in &question.choices {
+                    let title = choice.title.as_deref().unwrap_or_else(|| p.orders_to_check_unknown());
+                    <li>
+                        <p class={Strong}>
+                            if panel.stock {
+                                <a href={url::StockItem { id: &choice.inventory_item_id, place: Default::default(), check: Default::default() }}>{title}</a>
+                            } else {
+                                {title}
+                            }
+                        </p>
+                        <p class={Muted}>
+                            if let Some(grade) = &choice.grade { {grade} " · " }
+                            {if choice.photo { p.orders_to_check_with_photo() } else { p.orders_to_check_without_photo() }}
+                        </p>
+                        if panel.manage {
+                            <form method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
+                                <input type="hidden" name={f.order_number} value={&order.order_number}>
+                                <input type="hidden" name={f.product_id} value={&question.product_id}>
+                                <input type="hidden" name={f.sku_id} value={&question.sku_id}>
+                                <input type="hidden" name={f.inventory_item_id} value={&choice.inventory_item_id}>
+                                <button type="submit" class={outline()} name={f.outcome} value="card" aria-label={p.orders_to_check_this_one_named(title)}>{p.orders_to_check_this_one()}</button>
+                            </form>
+                        }
+                    </li>
+                }
+            </ul>
+        }
         if panel.manage {
             <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
                 <input type="hidden" name={f.order_number} value={&order.order_number}>
@@ -771,7 +801,7 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                     <button type="submit" class={outline()} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
                 }
                 <button type="submit" class={outline()} name={f.outcome} value="handled">
-                    {if in_check { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
+                    {if in_check { t.ebay_sales_counted() } else if has("which-card") { p.orders_to_check_neither() } else { t.ebay_sales_done() }}
                 </button>
             </form>
         }

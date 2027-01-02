@@ -76,7 +76,8 @@ export type TcgplayerAutomaticSalesStatus = TcgplayerSaleAbsorptionState &
  * its storage location is not in the connection. `unidentified`: TCGplayer did not say which item
  * sold. `refused`: the sale could not be recorded, or the order changed after it was. `in-check`:
  * sold while stock was being read. `cancelled` and `late`: the sale was recorded, then cancelled or
- * long after it was made. `sale-absent`: shipped without a recorded sale.
+ * long after it was made. `sale-absent`: shipped without a recorded sale. `which-card`: a card listed with its photo
+ * shares the SKU that sold, so only the seller knows which one it was; `cards` names them.
  */
 export type TcgplayerOrderCheckReason =
   | "unmapped"
@@ -86,7 +87,8 @@ export type TcgplayerOrderCheckReason =
   | "in-check"
   | "cancelled"
   | "late"
-  | "sale-absent";
+  | "sale-absent"
+  | "which-card";
 export type TcgplayerOrderToCheck = Readonly<{
   orderNumber: string;
   soldAt: string | null;
@@ -102,6 +104,19 @@ export type TcgplayerOrderToCheck = Readonly<{
   }>[];
   /** Items of the order beyond the ones listed. */
   moreItems: number;
+  /** Each sold line that could be one of several cards. Absent when there is none. */
+  cards?: readonly Readonly<{
+    productId: string;
+    skuId: string;
+    choices: readonly Readonly<{
+      inventoryItemId: string;
+      title: string | null;
+      /** The grading company and grade of a graded card. */
+      grade: string | null;
+      /** Whether it is the one listed with its own photo. */
+      photo: boolean;
+    }>[];
+  }>[];
 }>;
 
 export function assertTcgplayerOrderRecord(value: unknown): asserts value is TcgplayerOrderRecord {

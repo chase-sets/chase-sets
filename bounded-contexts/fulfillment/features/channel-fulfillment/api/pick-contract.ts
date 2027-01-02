@@ -60,7 +60,7 @@ export type ChannelPickPorts = Readonly<{
   /** Every order its channel still shows as not shipped, whether or not it can be prepared here. */
   channelUnshippedOrderResolver: (sellerAccountId: string) => Promise<readonly ChannelOrder[]>;
 }>;
-export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
+export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay" | "which-card";
 
 /** Within each location: by set and number, or by card name. */
 export const pickSorts = ["set", "name"] as const;

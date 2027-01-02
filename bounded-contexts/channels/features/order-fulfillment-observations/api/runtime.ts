@@ -10,8 +10,8 @@ import type {
 } from "@chase-sets/event-core/public-event-payloads";
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
-import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
+import { resolveOrderLineTarget } from "../../tcgplayer-orders/read-model/line-cards";
 import { readSellerOrderAnswer, readSkuNames } from "../../tcgplayer-orders/read-model/orders-to-check";
 import { describeUnlinkedLine } from "../domain/unlinked-line";
 import { acceptedReadyToShipSql } from "../read-model/pick-sales";
@@ -241,7 +241,7 @@ async function acceptUnmatchedOrder(
       continue;
     }
     const sold = { saleKey, quantity: line.quantity, unitPriceAmount: line.unitPriceAmount };
-    const stocked = await readStockedLine(db, accountId, connectionId, line.skuId, observation.orderedAt);
+    const stocked = await readStockedLine(db, accountId, connectionId, observation, line);
     if (stocked) {
       lines.push({ ...sold, ...stocked, inventoryItemId: null });
       continue;
@@ -288,11 +288,17 @@ async function readStockedLine(
   db: PgQueryable,
   accountId: string,
   connectionId: string,
-  skuId: string,
-  soldAt: string,
+  observation: FullObservation,
+  line: FullObservation["lines"][number],
 ) {
-  const target = await resolveTcgplayerOrderSaleTarget(db, { accountId, connectionId, skuId, soldAt });
-  if (target.kind === "unmappable") return null;
+  const target = await resolveOrderLineTarget(db, {
+    accountId,
+    connectionId,
+    orderNumber: observation.externalOrderReference,
+    line,
+    soldAt: observation.orderedAt,
+  });
+  if (target.kind !== "mapped") return null;
   const fact = await readListedItem(db, target.listingId, accountId);
   return fact?.item_title
     ? {
@@ -535,12 +541,14 @@ async function resolveLines(db: PgQueryable, accountId: string, connectionId: st
     ).orderLineIdentity;
     if (expectedIdentity !== line.providerOrderLineIdentity)
       return { kind: "waiting", reason: "sale-not-found" } as const;
-    const target = await resolveTcgplayerOrderSaleTarget(db, {
+    const target = await resolveOrderLineTarget(db, {
       accountId,
       connectionId,
-      skuId: line.skuId,
+      orderNumber: observation.externalOrderReference,
+      line,
       soldAt: observation.orderedAt,
     });
+    if (target.kind === "unclear") return { kind: "waiting", reason: "sale-not-found" } as const;
     if (target.kind === "unmappable") return { kind: "waiting", reason: "unmapped" } as const;
     const candidates = await db.query<{
       committed_sale: CommittedExternalChannelSalePayload;

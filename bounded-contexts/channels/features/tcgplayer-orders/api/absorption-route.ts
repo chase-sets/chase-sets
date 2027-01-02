@@ -65,9 +65,17 @@ export function automaticSalesRoutes(pool: PgTransactionalPool) {
 
 function parseAnswer(value: unknown): OrderCheckAnswer | null {
   try {
-    assertClosedRecord(value, ["orderNumber", "outcome"], "order answer");
+    const named = ["productId", "skuId", "inventoryItemId"] as const;
+    assertClosedRecord(value, ["orderNumber", "outcome", ...named], "order answer");
     const { orderNumber, outcome } = value;
     historyReference(orderNumber);
+    if (outcome === "card") {
+      const [productId, skuId, inventoryItemId] = named.map((name) => value[name]);
+      return typeof productId === "string" && typeof skuId === "string" && typeof inventoryItemId === "string"
+        ? { orderNumber, outcome, productId, skuId, inventoryItemId }
+        : null;
+    }
+    if (named.some((name) => name in value)) return null;
     return outcome === "handled" || outcome === "record" ? { orderNumber, outcome } : null;
   } catch {
     return null;
