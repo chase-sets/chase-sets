@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { proveCandidate } from "./digitalocean-deploy-token-proof.mjs";
+import { proveCandidate, provesRefreshedCredentials } from "./digitalocean-deploy-token-proof.mjs";
 import { authorizationCode, seedSets } from "./digitalocean-oauth-authorize.mjs";
 import {
   authorizeUrl,
@@ -22,6 +22,7 @@ import {
   PROOF_WORKFLOW,
   provesDeployCandidate,
   provesDnsSecretApply,
+  provesSeedRun,
   REPOSITORY,
   rotationGithub,
   runGh,
@@ -63,8 +64,16 @@ it("requests and requires DigitalOcean's documented companion scopes without wid
   const common = ["actions:read", "regions:read", "sizes:read"];
   const droplet = [...common, "droplet:read", "image:read", "snapshot:read"];
   const requirements = {
-    READONLY: droplet,
-    DEPLOY: [...droplet, "spaces:read", "tag:read", "vpc:read"],
+    READONLY: [...droplet, "tag:read", "vpc:read"],
+    DEPLOY: [
+      ...droplet,
+      "database:view_credentials",
+      "spaces:read",
+      "tag:create",
+      "tag:delete",
+      "tag:read",
+      "vpc:read",
+    ],
     SPACES_KEYS: [...common, "spaces:read"],
   };
   for (const [set, required] of Object.entries(requirements)) {
@@ -83,6 +92,7 @@ it("requests and requires DigitalOcean's documented companion scopes without wid
       missing: [...required].sort(),
     });
   }
+  expect(Object.keys(setConfig("READONLY").scopes)).not.toContain("database:view_credentials");
   expect(Object.keys(setConfig("REGISTRY").scopes).sort()).toEqual([
     "account:read",
     "registry:delete",
@@ -94,7 +104,7 @@ it("requests and requires DigitalOcean's documented companion scopes without wid
 it("sends credentials only in request bodies or the intended bearer header, and checks exact scope", async () => {
   const scopes = ["account:read", "database:read"];
   const response = {
-    token_type: "bearer",
+    bearer: "bearer",
     expires_in: 2592000,
     access_token: TOKEN,
     refresh_token: REFRESH,
@@ -104,7 +114,14 @@ it("sends credentials only in request bodies or the intended bearer header, and 
     .fn()
     .mockResolvedValueOnce(Response.json(response))
     .mockResolvedValueOnce(
-      Response.json({ ...response, access_token: `${TOKEN}_NEXT`, refresh_token: `${REFRESH}_NEXT`, scope: undefined }),
+      Response.json({
+        ...response,
+        bearer: undefined,
+        token_type: "Bearer",
+        access_token: `${TOKEN}_NEXT`,
+        refresh_token: `${REFRESH}_NEXT`,
+        scope: undefined,
+      }),
     )
     .mockResolvedValueOnce(Response.json({ account: { team: { uuid: TEAM } } }))
     .mockResolvedValueOnce(Response.json({ scope: scopes }));
@@ -137,6 +154,28 @@ it("sends credentials only in request bodies or the intended bearer header, and 
       },
     }).exchange(randomUUID(), CODE, "secret-verifier"),
   ).rejects.toThrow(/^DigitalOcean OAuth request did not complete$/);
+});
+
+it.each([
+  ["bearer", "token_type/bearer"],
+  ["expires_in", "expires_in"],
+  ["access_token", "access_token"],
+  ["refresh_token", "refresh_token"],
+])("names the invalid response field %s without exposing its value", async (field, message) => {
+  const oauth = createDigitalOceanOauth({
+    ...CLIENT,
+    fetchImpl: async () =>
+      Response.json({
+        bearer: "bearer",
+        expires_in: 2_592_000,
+        access_token: TOKEN,
+        refresh_token: REFRESH,
+        [field]: "private-response-sentinel",
+      }),
+  });
+  await expect(oauth.exchange(randomUUID(), CODE, "test-verifier")).rejects.toThrow(
+    new RegExp(`^DigitalOcean OAuth response: ${message} [a-z-0-9 ]+$`, "i"),
+  );
 });
 
 it("consents to A then B, refreshes B, then refuses to write any READONLY grant if A was invalidated", async () => {
@@ -281,6 +320,24 @@ it.each([false, true])("proves earlier sets after the last consent (later consen
     expect([...saved.values()]).toEqual(expect.arrayContaining([...live]));
     expect(live.size).toBe(6);
   }
+});
+
+it.each(["active", "pending"])("checks a later set's %s journal before the first consent", async (kind) => {
+  const consent = vi.fn();
+  await expect(
+    seedSets(
+      { sets: ["READONLY", "DEPLOY"], client: CLIENT },
+      {
+        github: {
+          configuredSecrets: async () => new Set(),
+          readClientFingerprint: async () => undefined,
+          readState: async (set) => ({ ...emptyState(), ...(set === "DEPLOY" ? { [kind]: {} } : {}) }),
+        },
+        consent,
+      },
+    ),
+  ).rejects.toThrow(/DEPLOY: rotation is already active or pending/);
+  expect(consent).not.toHaveBeenCalled();
 });
 
 it("journals a repaired grant before storing it without clearing quarantine", async () => {
@@ -461,45 +518,160 @@ it("runs only bounded read commands with proof credentials in child environments
     TARGET_ENVIRONMENT: "staging",
     CANDIDATE_ID: id,
     [CANDIDATE_NAME]: JSON.stringify({ id, accessToken: TOKEN }),
+    DIGITALOCEAN_ACCESS_TOKEN: "live-SENTINEL-PAT",
     RUNNER_TEMP: dir,
     AWS_ACCESS_KEY_ID: "fake",
     AWS_SECRET_ACCESS_KEY: "fake-backend",
     GH_TOKEN: "not-in-child-env",
   };
-  const execute = vi.fn(async (_command, [verb]) => (verb === "plan" ? 2 : 0));
+  const config = {
+    "current-context": "context",
+    contexts: [{ name: "context", context: { cluster: "cluster", user: "user" } }],
+    clusters: [{ name: "cluster", cluster: { server: "https://kube.example" } }],
+    users: [{ name: "user", user: { token: "private-kubeconfig-data" } }],
+  };
+  const fixture = refreshedCredentialFixture();
+  let planExit = 0;
+  let rawPassword = "private-user-pw";
+  const fetchImpl = vi.fn(async (url, options) => {
+    const base = "https://api.digitalocean.com/v2/databases/deadbeef-dead-beef-dead-beefdeadbeef";
+    expect(options.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
+    expect(options.redirect).toBe("error");
+    if (url === base)
+      return Response.json({
+        database: {
+          id: base.split("/").at(-1),
+          connection: { user: "admin", password: "private-admin", uri: "private-uri" },
+        },
+      });
+    if (url === `${base}/users?per_page=200`)
+      return Response.json({
+        users: [
+          { name: "user", password: rawPassword },
+          { name: "listener", password: "private-listener" },
+        ],
+      });
+    if (url === `${base}/pools?per_page=200`) return Response.json({ pools: [{ name: "pool", user: "user" }] });
+    throw new Error("Unexpected provider endpoint");
+  });
+  const execute = vi.fn(async (command, [verb]) => ({
+    code: verb === "plan" ? planExit : 0,
+    stdout:
+      command === "ruby"
+        ? JSON.stringify(config)
+        : verb === "show"
+          ? JSON.stringify(fixture)
+          : "private-kubeconfig-data",
+  }));
   const write = vi.fn();
   try {
-    await expect(proveCandidate({ ...env, CANDIDATE_ID: randomUUID() }, { execute, write })).rejects.toThrow(/nonce/);
+    const ports = { execute, write, fetchImpl };
+    await expect(proveCandidate({ ...env, CANDIDATE_ID: randomUUID() }, ports)).rejects.toThrow(/nonce/);
     expect(execute).not.toHaveBeenCalled();
-    await proveCandidate(env, { execute, write });
+    config.users[0].user = {};
+    await expect(proveCandidate(env, ports)).rejects.toThrow(/missing cluster, context, or auth/);
+    config.users[0].user = { token: "private-kubeconfig-data" };
+    planExit = 2;
+    await expect(proveCandidate(env, ports)).rejects.toThrow(/live-token plan failed \(plan not a no-op\)/);
+    planExit = 0;
+    rawPassword = "";
+    await expect(proveCandidate(env, ports)).rejects.toThrow(/API omitted a credential/);
+    rawPassword = "private-user-pw";
+    execute.mockClear();
+    await proveCandidate(env, ports);
     expect(execute.mock.calls.map(([command, [verb]]) => [command, verb])).toEqual([
       ["doctl", "kubernetes"],
+      ["ruby", "-rjson"],
       ["doctl", "registry"],
       ["terraform", "init"],
-      ["terraform", "state"],
+      ["terraform", "plan"],
+      ["terraform", "plan"],
+      ["terraform", "show"],
+      ["terraform", "init"],
+      ["terraform", "plan"],
       ["terraform", "plan"],
     ]);
-    expect(execute.mock.calls[3][1]).toEqual(["state", "show", "-no-color", "digitalocean_database_cluster.postgres"]);
-    expect(execute.mock.calls[4][1]).toEqual([
-      "plan",
-      "-refresh-only",
-      "-input=false",
-      "-lock=false",
-      "-detailed-exitcode",
-    ]);
+    expect(execute.mock.calls[4][1]).toEqual(["plan", "-input=false", "-lock=false", "-detailed-exitcode"]);
+    for (const [live, candidate] of [
+      [4, 5],
+      [8, 9],
+    ]) {
+      expect(execute.mock.calls[live][2].env.TF_VAR_digitalocean_token).toBe(env.DIGITALOCEAN_ACCESS_TOKEN);
+      expect(execute.mock.calls[candidate][2].env.TF_VAR_digitalocean_token).toBe(TOKEN);
+      expect(execute.mock.calls[candidate][1].slice(0, -1)).toEqual(execute.mock.calls[live][1]);
+      expect(execute.mock.calls[candidate][1].at(-1)).toMatch(/^-out=/);
+    }
+    expect(execute.mock.calls[6][1].slice(0, 2)).toEqual(["show", "-json"]);
     expect(
       execute.mock.calls.every(
         ([, args, options]) => !args.join(" ").includes(TOKEN) && !options.env.GH_TOKEN && options.timeout > 0,
       ),
     ).toBe(true);
     expect(execute.mock.calls[0][2].env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
-    expect(execute.mock.calls[4][2].env.TF_VAR_digitalocean_token).toBe(TOKEN);
-    expect(write.mock.calls.flat().join(" ")).not.toContain(TOKEN);
+    expect(write.mock.calls.flat().join(" ")).not.toMatch(/SENTINEL|private-/);
     expect(write).toHaveBeenCalledWith(
-      "Live read-only Terraform refresh plan passed (Terraform reported drift; nothing applied)",
+      "Refreshed database credentials present: clusters=1, users=1, wake listeners=1, pools=1",
     );
     expect(await readdir(dir)).toEqual([]);
   } finally {
     await rmdir(dir);
+  }
+});
+
+function refreshedCredentialFixture() {
+  const managed = (type, name, values) => ({
+    mode: "managed",
+    type: `digitalocean_database_${type}`,
+    name,
+    index: "a",
+    values,
+  });
+  const resources = [
+    managed("cluster", "postgres", {
+      id: "deadbeef-dead-beef-dead-beefdeadbeef",
+      password: "private-cluster-pw",
+      uri: "private-uri",
+    }),
+    managed("user", "contexts", { password: "private-user-pw", name: "user" }),
+    managed("user", "wake_listeners", { password: "private-listener-pw", name: "listener" }),
+    managed("connection_pool", "contexts", { password: "", user: "user", name: "pool" }),
+  ];
+  return {
+    prior_state: { values: { root_module: { resources } } },
+    planned_values: { root_module: { resources: structuredClone(resources) } },
+  };
+}
+
+it.each([
+  [0, "password"],
+  [0, "uri"],
+  [1, "password"],
+  [2, "password"],
+  [3, "user"],
+])("rejects a missing refreshed credential at resource %i field %s even if planned values show it", (i, key) => {
+  const plan = refreshedCredentialFixture();
+  delete plan.prior_state.values.root_module.resources[i].values[key];
+  expect(() => provesRefreshedCredentials(plan)).toThrow("refreshed credential check failed");
+});
+
+it("recognizes only a successful first attempt of the whole main seed proof", () => {
+  const run = {
+    path: ".github/workflows/platform-digitalocean-token-refresh.yml",
+    repository: { full_name: REPOSITORY },
+    head_repository: { full_name: REPOSITORY },
+    head_branch: "main",
+    run_attempt: 1,
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "success",
+    display_title: "DigitalOcean OAuth prove ALL",
+  };
+  expect(provesSeedRun(run)).toBe(true);
+  for (const override of [
+    { display_title: "DigitalOcean OAuth prove DEPLOY" },
+    { conclusion: "failure" },
+    { run_attempt: 2 },
+  ]) {
+    expect(provesSeedRun({ ...run, ...override })).toBe(false);
   }
 });

@@ -259,47 +259,103 @@ it("can prove a repair if an overdue swap has no other safe idle chain", async (
   expect(m.stored.state.active.chain).toBe("B");
 });
 
+it.each(["before", "after"])(
+  "alarms and keeps a repaired chain quarantined if the active grant dies %s refresh",
+  async (when) => {
+    const m = model({ start: THEN });
+    const { A, B, C } = m.stored.bundles;
+    m.stored.state.quarantine.B = randomUUID();
+    m.stored.state.repair = { chain: "B", id: B.id, witness: { chain: "C", id: C.id } };
+    const validate = async (b) => b.id !== A.id || (when === "after" && m.ports.refresh.mock.calls.length === 0);
+    await expect(m.run({}, { validate })).rejects.toThrow("Active grant failed during repair");
+    expect(m.ports.refresh).toHaveBeenCalledTimes(when === "after" ? 1 : 0);
+    expect(m.ports.writeTarget).not.toHaveBeenCalled();
+    expect(m.stored.state.active.id).toBe(A.id);
+    expect(m.stored.state.quarantine.B).toBeDefined();
+    if (when === "after") {
+      await expect(m.run({}, { validate })).rejects.toThrow("Active grant failed during repair");
+      expect(m.ports.refresh).toHaveBeenCalledOnce();
+    }
+  },
+);
+
 it("activates DEPLOY only with proof for the chosen bundle, then removes the candidate", async () => {
   const m = model({ active: false, start: THEN });
+  const models = {
+    DEPLOY: m,
+    REGISTRY: model({ active: false, start: THEN }),
+    READONLY: model({ active: false, start: THEN }),
+  };
+  let seedProofs;
   const github = {
-    readState: async () => structuredClone(m.stored.state),
+    readState: async (set) => structuredClone(models[set].stored.state),
     readClientFingerprint: async () => clientFingerprint({ clientId: "example_client", clientSecret: "test_secret" }),
-    saveState: (_, state) => m.ports.saveState(state),
-    saveBundle: (_, chain, b) => m.ports.saveBundle(chain, b),
+    saveState: (set, state) => models[set].ports.saveState(state),
+    saveBundle: (set, chain, b) => models[set].ports.saveBundle(chain, b),
     writeTarget: (target, _name, token) => m.ports.writeTarget(target, token),
     isRetiredSafe: m.ports.isRetiredSafe,
     verifyDeployProof: vi.fn(),
+    saveSeedProof: vi.fn(async (_, proofs) => {
+      seedProofs = proofs;
+    }),
+    verifySeedProof: vi.fn(async (set, _, proof) =>
+      seedProofs?.[set] === undefined ? false : JSON.stringify(seedProofs[set]) === JSON.stringify(proof),
+    ),
     cleanupDeployCandidate: vi.fn(async () => {}),
   };
-  const oauth = { validate: async () => ({ ok: true }), refresh: m.ports.refresh };
+  const oauth = {
+    validate: async () => ({ ok: true }),
+    refresh: (previous, id) =>
+      Object.values(models)
+        .find((model) => Object.values(model.stored.bundles).some((bundle) => bundle?.id === previous.id))
+        .ports.refresh(previous, id),
+  };
   const env = {
     GITHUB_REPOSITORY: "chase-sets/chase-sets",
     GITHUB_REF: "refs/heads/main",
     GITHUB_WORKFLOW_REF:
       "chase-sets/chase-sets/.github/workflows/platform-digitalocean-token-refresh.yml@refs/heads/main",
     GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_RUN_ID: "123456001",
+    GITHUB_RUN_ATTEMPT: "1",
     DIGITALOCEAN_OAUTH_CLIENT: JSON.stringify({ clientId: "example_client", clientSecret: "test_secret" }),
     DO_ROTATION_MODE: "activate",
     DO_ROTATION_SET: "DEPLOY",
     DO_ROTATION_PROOF_RUN: "123456789",
   };
   const reports = [];
-  const run = (mode = "activate") =>
+  const run = (mode = "activate", set = "DEPLOY") =>
     runRotation(
       {
         ...env,
         DO_ROTATION_MODE: mode,
+        DO_ROTATION_SET: set,
         ...Object.fromEntries(
-          CFG.chains.map((chain) => [bundleName("DEPLOY", chain), JSON.stringify(m.stored.bundles[chain])]),
+          Object.entries(models).flatMap(([name, { stored }]) =>
+            CFG.chains.map((chain) => [bundleName(name, chain), JSON.stringify(stored.bundles[chain])]),
+          ),
         ),
       },
       { github, createOauth: () => oauth, now: () => m.clock.now, write: (line) => reports.push(line) },
     );
   github.verifyDeployProof.mockResolvedValueOnce(false).mockResolvedValue(true);
   await expect(run()).resolves.toBe(1);
+  expect(github.verifyDeployProof).not.toHaveBeenCalled();
+  await expect(run("prove")).resolves.toBe(1);
+  const registryB = models.REGISTRY.stored.bundles.B;
+  models.REGISTRY.stored.bundles.B = null;
+  await expect(run("prove", "ALL")).resolves.toBe(1);
+  expect(m.stored.state.seedProof).toBeDefined();
+  expect(github.saveSeedProof).not.toHaveBeenCalled();
   await expect(run()).resolves.toBe(1);
   expect(m.ports.writeTarget).not.toHaveBeenCalled();
-  await expect(run("prove")).resolves.toBe(0);
+  models.REGISTRY.stored.bundles.B = registryB;
+  await expect(run("prove", "ALL")).resolves.toBe(0);
+  expect(github.saveSeedProof).toHaveBeenCalledWith(
+    "123456001",
+    expect.objectContaining({ READONLY: expect.any(Object), REGISTRY: expect.any(Object), DEPLOY: expect.any(Object) }),
+  );
+  await expect(run()).resolves.toBe(1);
   expect(m.ports.writeTarget).not.toHaveBeenCalled();
   await expect(run()).resolves.toBe(0);
   expect(github.verifyDeployProof).toHaveBeenLastCalledWith("123456789", m.stored.bundles.A);

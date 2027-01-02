@@ -120,6 +120,11 @@ export async function rotateSet({ config, state, bundles, activate = null, prove
     });
   };
   const isBundleValid = (b, time) => b.expiresAt - ports.now() >= time && ports.validate(b);
+  const requireActiveDuringRepair = async () => {
+    if (state.repair && !(await isBundleValid(bundles[state.active.chain], 0))) {
+      throw new Error("Active grant failed during repair");
+    }
+  };
   const seedMatches = () =>
     config.chains.every((chain) => usable(chain) && state.seedProof?.[chain] === bundles[chain].id);
 
@@ -142,6 +147,7 @@ export async function rotateSet({ config, state, bundles, activate = null, prove
   }
 
   async function finish(p, b) {
+    await requireActiveDuringRepair();
     const mustKeepIntent = p.mode === "activate" || (p.ready && ["spare", "swap"].includes(p.mode));
     if (b?.id !== p.id || !validTeamId(b.teamId) || (state.active && state.active.teamId !== b.teamId)) {
       if (mustKeepIntent) throw new Error("Journaled target bundle is missing; refusing all writes");
@@ -216,9 +222,16 @@ export async function rotateSet({ config, state, bundles, activate = null, prove
   async function refreshChain(chain, mode) {
     const previous = bundles[chain];
     const p = { chain, id: (ports.newId ?? randomUUID)(), previousId: previous.id, mode, ready: false };
+    await requireActiveDuringRepair();
     await save({ ...state, pending: p });
     // A later run only compares the bundle ID. It never repeats an uncertain refresh.
-    const fresh = await ports.refresh(previous, p.id);
+    let fresh;
+    try {
+      fresh = await ports.refresh(previous, p.id);
+    } catch (error) {
+      await requireActiveDuringRepair();
+      throw error;
+    }
     await ports.saveBundle(chain, fresh);
     bundles = { ...bundles, [chain]: fresh };
     return finish(p, fresh);

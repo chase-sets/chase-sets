@@ -1,9 +1,9 @@
 import { pathToFileURL } from "node:url";
 import { clientFingerprint, createDigitalOceanOauth, rotationData, setConfig } from "./digitalocean-oauth.mjs";
-import { CLIENT_NAME, REPOSITORY, rotationGithub } from "./digitalocean-rotation-github.mjs";
+import { CLIENT_NAME, REFRESH_WORKFLOW, REPOSITORY, rotationGithub } from "./digitalocean-rotation-github.mjs";
 import { bundleName, parseBundle, rotateSet } from "./digitalocean-token-refresh.mjs";
 
-export const WORKFLOW = "platform-digitalocean-token-refresh.yml";
+export const WORKFLOW = REFRESH_WORKFLOW;
 
 export async function runRotation(env, dependencies = {}) {
   const github = dependencies.github ?? rotationGithub();
@@ -23,6 +23,8 @@ export async function runRotation(env, dependencies = {}) {
     !["rotate", "prove", "activate"].includes(mode) ||
     (selected !== "ALL" && !Object.hasOwn(rotationData.sets, selected)) ||
     (mode !== "rotate" && env.GITHUB_EVENT_NAME !== "workflow_dispatch") ||
+    (mode === "prove" &&
+      (selected !== "ALL" || env.GITHUB_RUN_ATTEMPT !== "1" || !/^[1-9][0-9]{5,17}$/.test(env.GITHUB_RUN_ID ?? ""))) ||
     (mode === "activate" && selected === "ALL")
   ) {
     write("Invalid rotation mode or scope set.");
@@ -31,6 +33,7 @@ export async function runRotation(env, dependencies = {}) {
   const sets =
     selected === "ALL" ? Object.keys(rotationData.sets).filter((set) => rotationData.sets[set].enabled) : [selected];
   let status = 0;
+  const proofs = {};
   for (const set of sets) {
     try {
       const config = setConfig(set);
@@ -68,6 +71,11 @@ export async function runRotation(env, dependencies = {}) {
         continue;
       }
       const activate = mode === "activate" && !state.active ? config.chains[0] : null;
+      if (activate && !state.pending && !(await github.verifySeedProof(set, config.chains, state.seedProof))) {
+        write(`${set}: refusing activation without a successful whole-set proof of these bundles`);
+        status = 1;
+        continue;
+      }
       if (
         activate &&
         !state.pending &&
@@ -82,7 +90,10 @@ export async function runRotation(env, dependencies = {}) {
         { config, state, bundles, activate, prove: mode === "prove" },
         {
           now,
-          saveState: (value) => github.saveState(set, value),
+          saveState: async (value) => {
+            await github.saveState(set, value);
+            proofs[set] = value.seedProof;
+          },
           saveBundle: (chain, b) => github.saveBundle(set, chain, b),
           writeTarget: (target, value) => github.writeTarget(target, config.targetSecret, value),
           validate: async (b) => (await oauth.validate(b, Object.keys(config.scopes))).ok,
@@ -90,6 +101,7 @@ export async function runRotation(env, dependencies = {}) {
           isRetiredSafe: config.protectDnsHandoff ? github.isRetiredSafe : () => true,
         },
       );
+      if (mode === "prove") proofs[set] ??= state.seedProof;
       if (config.protectDnsHandoff && (state.active || result.action === "activated")) {
         await github.cleanupDeployCandidate();
       }
@@ -97,12 +109,17 @@ export async function runRotation(env, dependencies = {}) {
       write(
         `${set}: ${result.action}${result.overdue ? "; swap overdue" : ""}${result.degraded ? "; restore or service idle chain" : ""}`,
       );
-    } catch {
+    } catch (error) {
       // Some failures contain secret-bearing input or provider responses. The set and operation are enough to alert.
-      write(`${set}: rotation failed; check client, journal and chain health before intervening`);
+      write(
+        error?.message === "Active grant failed during repair"
+          ? `${set}: active grant failed during repair; recover the live credential before continuing`
+          : `${set}: rotation failed; check client, journal and chain health before intervening`,
+      );
       status = 1;
     }
   }
+  if (mode === "prove" && status === 0) await github.saveSeedProof(env.GITHUB_RUN_ID, proofs);
   return status;
 }
 

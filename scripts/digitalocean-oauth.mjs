@@ -82,9 +82,14 @@ export function createDigitalOceanOauth({ clientId, clientSecret, fetchImpl = fe
     });
     if (!response.ok) throw new Error(`DigitalOcean OAuth token request refused (HTTP ${response.status})`);
     const body = await json(response);
-    if (String(body?.token_type).toLowerCase() !== "bearer" || !Number.isSafeInteger(body?.expires_in)) {
-      throw new Error("DigitalOcean OAuth response did not contain a confidential-client bearer token");
-    }
+    if (String(body?.token_type ?? body?.bearer).toLowerCase() !== "bearer")
+      throw new Error("DigitalOcean OAuth response: token_type/bearer is missing or not bearer");
+    if (!Number.isSafeInteger(body.expires_in) || body.expires_in < 29 * 86_400 || body.expires_in > 31 * 86_400)
+      throw new Error("DigitalOcean OAuth response: expires_in is not an integer lifetime of 29 to 31 days");
+    if (typeof body.access_token !== "string" || !/^doo_v1_[A-Za-z0-9_-]+$/.test(body.access_token))
+      throw new Error("DigitalOcean OAuth response: access_token is missing or not a confidential-client token");
+    if (typeof body.refresh_token !== "string" || !/^dor_v1_[A-Za-z0-9_-]+$/.test(body.refresh_token))
+      throw new Error("DigitalOcean OAuth response: refresh_token is missing or not a confidential-client token");
     return parseBundle(
       JSON.stringify({
         id,

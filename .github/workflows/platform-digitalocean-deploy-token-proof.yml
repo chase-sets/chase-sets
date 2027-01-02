@@ -20,7 +20,7 @@ jobs:
       matrix:
         target: [staging, production]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     environment: ${{ matrix.target }}
     permissions:
       contents: read
@@ -46,9 +46,46 @@ jobs:
           TARGET_ENVIRONMENT: ${{ matrix.target }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
           DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          DOKS_INGRESS_TARGET: ${{ matrix.target == 'production' && vars.PRODUCTION_DOKS_INGRESS_TARGET || vars.DOKS_INGRESS_TARGET }}
+          TF_VAR_environment_project_id: ${{ vars.DIGITALOCEAN_PROJECT_ID || '' }}
+          TF_VAR_doks_ingress_target: ${{ (matrix.target == 'production' && vars.PRODUCTION_DOKS_INGRESS_TARGET) || (matrix.target == 'staging' && vars.DOKS_INGRESS_TARGET) || '' }}
+          TF_VAR_google_workspace_dkim_txt_value: ${{ matrix.target == 'staging' && vars.GOOGLE_WORKSPACE_DKIM_TXT_VALUE || '' }}
+          TF_VAR_alert_emails: ${{ vars.PLATFORM_ALERT_EMAILS || '[]' }}
+          TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
+          TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
+          TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
+          TF_VAR_notification_email_provider: ${{ vars.NOTIFICATION_EMAIL_PROVIDER || 'noop' }}
+          TF_VAR_ses_aws_region: ${{ vars.SES_AWS_REGION || '' }}
+          TF_VAR_ses_aws_access_key_id: ${{ secrets.SES_AWS_ACCESS_KEY_ID || '' }}
+          TF_VAR_ses_aws_secret_access_key: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY || '' }}
+          TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
+          TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
+          TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+          TF_VAR_production_runtime_profile: ${{ matrix.target == 'production' && (vars.PRODUCTION_RUNTIME_PROFILE || (vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED == 'true' && 'public' || vars.PRODUCTION_MARKETPLACE_SERVED == 'true' && 'proof' || 'landing')) || 'landing' }}
+          TF_VAR_production_marketplace_served: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_SERVED || 'false' }}
+          TF_VAR_production_marketplace_public_enabled: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || 'false' }}
+          TF_VAR_production_marketplace_promotion_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_PROMOTION_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_marketplace_promotion_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_PROMOTION_REFERENCE || '' }}
+          TF_VAR_production_marketplace_checkout_fee_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_CHECKOUT_FEE_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_marketplace_checkout_fee_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_MARKETPLACE_CHECKOUT_FEE_REFERENCE || '' }}
+          TF_VAR_production_payout_fee_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_PAYOUT_FEE_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_payout_fee_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_PAYOUT_FEE_REFERENCE || '' }}
+          TF_VAR_production_checkout_launch_evidence_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_CHECKOUT_LAUNCH_EVIDENCE_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_checkout_launch_evidence_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_CHECKOUT_LAUNCH_EVIDENCE_REFERENCE || '' }}
+          TF_VAR_production_stripe_money_operations_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_STRIPE_MONEY_OPERATIONS_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_stripe_money_operations_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_STRIPE_MONEY_OPERATIONS_REFERENCE || '' }}
+          TF_VAR_production_support_operations_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_SUPPORT_OPERATIONS_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_support_operations_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_SUPPORT_OPERATIONS_REFERENCE || '' }}
+          TF_VAR_production_fulfillment_postage_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_FULFILLMENT_POSTAGE_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_fulfillment_postage_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_FULFILLMENT_POSTAGE_REFERENCE || '' }}
+          TF_VAR_production_transactional_email_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_TRANSACTIONAL_EMAIL_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_transactional_email_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_TRANSACTIONAL_EMAIL_REFERENCE || '' }}
+          TF_VAR_production_launch_supply_measurements_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_LAUNCH_SUPPLY_MEASUREMENTS_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_launch_supply_measurements_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_LAUNCH_SUPPLY_MEASUREMENTS_REFERENCE || '' }}
+          TF_VAR_production_tax_readiness_approved: ${{ matrix.target == 'production' && vars.PRODUCTION_TAX_READINESS_APPROVED == 'true' && 'true' || 'false' }}
+          TF_VAR_production_tax_readiness_reference: ${{ matrix.target == 'production' && vars.PRODUCTION_TAX_READINESS_REFERENCE || '' }}
         run: node ./scripts/digitalocean-deploy-token-proof.mjs
 
       - name: Verify production drift reads

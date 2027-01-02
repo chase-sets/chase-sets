@@ -146,26 +146,31 @@ export async function seedSets({ sets, client, replaceUnactivated = false, repai
     throw new Error("OAuth client does not match the one registered in secret-rotation; refusing to seed");
   }
   const team = rotationData.teamId;
+  const preflight = await Promise.all(
+    sets.map(async (set) => {
+      const config = setConfig(set);
+      const state = await ports.github.readState(set, config.chains);
+      if (state.pending || (state.active && !repairChain))
+        throw new Error(`${set}: rotation is already active or pending`);
+      if (
+        repairChain &&
+        (!state.active ||
+          !state.quarantine[repairChain] ||
+          repairChain === state.active.chain ||
+          (state.repair && state.repair.chain !== repairChain))
+      ) {
+        throw new Error(`${set}: only a quarantined idle chain may be repaired`);
+      }
+      if (repairChain && state.active.teamId !== team) throw new Error(`${set}: journal is for a different team`);
+      const chains = repairChain ? [repairChain] : config.chains;
+      if (!repairChain && !replaceUnactivated && chains.some((chain) => names.has(bundleName(set, chain)))) {
+        throw new Error(`${set}: chain already seeded; use --replace-unactivated to reseed the whole inactive set`);
+      }
+      return { set, config, state, chains };
+    }),
+  );
   const seeded = [];
-  for (const set of sets) {
-    const config = setConfig(set);
-    const state = await ports.github.readState(set, config.chains);
-    if (state.pending || (state.active && !repairChain))
-      throw new Error(`${set}: rotation is already active or pending`);
-    if (
-      repairChain &&
-      (!state.active ||
-        !state.quarantine[repairChain] ||
-        repairChain === state.active.chain ||
-        (state.repair && state.repair.chain !== repairChain))
-    ) {
-      throw new Error(`${set}: only a quarantined idle chain may be repaired`);
-    }
-    if (repairChain && state.active.teamId !== team) throw new Error(`${set}: journal is for a different team`);
-    const chains = repairChain ? [repairChain] : config.chains;
-    if (!repairChain && !replaceUnactivated && chains.some((chain) => names.has(bundleName(set, chain)))) {
-      throw new Error(`${set}: chain already seeded; use --replace-unactivated to reseed the whole inactive set`);
-    }
+  for (const { set, config, state, chains } of preflight) {
     const expected = Object.keys(config.scopes);
     const bundles = [];
     const validate = async (chain, b) => {

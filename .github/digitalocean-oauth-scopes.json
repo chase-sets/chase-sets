@@ -26,7 +26,9 @@
         "registry:read": "Drift digest registry tags",
         "sizes:read": "Implied by database read",
         "snapshot:read": "Required companion for Droplet, block-storage and monitoring reads",
-        "uptime:read": "Drift digest and convergence plan checks and alerts"
+        "tag:read": "Keeps managed database tags visible during targeted convergence plans",
+        "uptime:read": "Drift digest and convergence plan checks and alerts",
+        "vpc:read": "Keeps the managed database VPC visible during targeted convergence plans"
       }
     },
     "REGISTRY": {
@@ -61,6 +63,7 @@
         "database:delete": "Platform removes database children and cleans up authorized forks",
         "database:read": "Platform plan, restore-point census, backup and database evidence reads",
         "database:update": "Platform users, pools, firewall, configuration and maintenance changes",
+        "database:view_credentials": "Cluster, user and pool connection credentials for Terraform, runtime Secrets and restore drills",
         "domain:create": "Environment DNS Terraform creates hosted zones and records",
         "domain:delete": "DNS record removal and certificate solver cleanup",
         "domain:read": "Environment DNS plan and certificate solver record lookup",
@@ -88,6 +91,8 @@
         "spaces_key:create_credentials": "Seed-pack Terraform provisions its scoped Spaces keys",
         "spaces_key:delete": "Seed-pack Terraform replaces its scoped keys",
         "spaces_key:read": "Seed-pack Terraform reads its scoped keys",
+        "tag:create": "Terraform applies tags to database clusters and DOKS",
+        "tag:delete": "DOKS Terraform can remove tags from managed clusters",
         "tag:read": "Required companion for load-balancer read",
         "uptime:create": "Platform Terraform creates uptime checks and alerts",
         "uptime:delete": "Platform Terraform removes retired uptime checks and alerts",

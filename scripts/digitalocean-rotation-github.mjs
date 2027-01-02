@@ -6,8 +6,10 @@ export const CLIENT_NAME = "DIGITALOCEAN_OAUTH_CLIENT";
 const GITHUB_HOST = "github.com";
 const HOSTED_REPO = `${GITHUB_HOST}/${REPOSITORY}`;
 const CLIENT_FINGERPRINT = "DIGITALOCEAN_OAUTH_CLIENT_FINGERPRINT";
+const SEED_PROOF = "DIGITALOCEAN_OAUTH_SEED_PROOF";
 export const CANDIDATE_NAME = "DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE";
 export const PROOF_WORKFLOW = "platform-digitalocean-deploy-token-proof.yml";
+export const REFRESH_WORKFLOW = "platform-digitalocean-token-refresh.yml";
 const RELEASE = "platform-production.yml";
 const HOUR = 3_600_000;
 const GH_CHILD_ENV = [
@@ -99,6 +101,20 @@ export function provesDeployCandidate(run, jobs, candidate) {
   );
 }
 
+export function provesSeedRun(run) {
+  return (
+    run.path === `.github/workflows/${REFRESH_WORKFLOW}` &&
+    run.repository?.full_name === REPOSITORY &&
+    run.head_repository?.full_name === REPOSITORY &&
+    run.head_branch === "main" &&
+    run.run_attempt === 1 &&
+    run.event === "workflow_dispatch" &&
+    run.status === "completed" &&
+    run.conclusion === "success" &&
+    run.display_title === "DigitalOcean OAuth prove ALL"
+  );
+}
+
 export function rotationGithub(gh = runGh) {
   const path = `repos/${REPOSITORY}`;
   const api = async (endpoint, ...flags) =>
@@ -124,6 +140,16 @@ export function rotationGithub(gh = runGh) {
     saveState: (set, value) => setVar(stateName(set), JSON.stringify(value)),
     readClientFingerprint: () => getVar(CLIENT_FINGERPRINT),
     saveClientFingerprint: (value) => setVar(CLIENT_FINGERPRINT, value),
+    saveSeedProof: (runId, sets) => setVar(SEED_PROOF, JSON.stringify({ runId, sets })),
+    async verifySeedProof(set, chains, seedProof) {
+      const proof = JSON.parse((await getVar(SEED_PROOF)) ?? "null");
+      return (
+        !!seedProof &&
+        /^[1-9][0-9]{5,17}$/.test(proof?.runId ?? "") &&
+        chains.every((chain) => proof.sets?.[set]?.[chain] === seedProof[chain]) &&
+        provesSeedRun(await api(`actions/runs/${proof.runId}`))
+      );
+    },
     saveBundle: (set, chain, value) => secret(ROTATION_ENVIRONMENT, bundleName(set, chain), JSON.stringify(value)),
     saveClient: (client) => secret(ROTATION_ENVIRONMENT, CLIENT_NAME, JSON.stringify(client)),
     saveDeployCandidate: ({ id, accessToken }) =>

@@ -1,4 +1,5 @@
 name: Platform DigitalOcean Token Refresh
+run-name: DigitalOcean OAuth ${{ inputs.mode || 'rotate' }} ${{ inputs.scope_set || 'ALL' }}
 
 on:
   schedule:
@@ -11,7 +12,7 @@ on:
         default: rotate
         options: [rotate, prove, activate]
       scope_set:
-        description: Sets to maintain or prove, or one set to activate
+        description: Sets to maintain, ALL for initial proof, or one set to activate
         type: choice
         default: ALL
         options: [ALL, READONLY, REGISTRY, DEPLOY, SPACES_KEYS]
