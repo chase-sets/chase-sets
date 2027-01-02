@@ -25,7 +25,8 @@ use crate::{
 fn words(p: Pilot, reason: &str) -> (&'static str, &'static str) {
     match reason {
         "result-unknown" => (p.listings_to_fix_unknown(), p.listings_to_fix_unknown_hint()),
-        "refused" => (p.listings_to_fix_refused(), p.listings_to_fix_refused_hint()),
+        "not-removed" => (p.listings_to_fix_not_removed(), p.listings_to_fix_not_removed_hint()),
+        "change-failed" => (p.listings_to_fix_failed(), p.listings_to_fix_failed_hint()),
         "price" => (p.listings_to_fix_price(), p.listings_to_fix_price_hint()),
         "price-or-quantity" => (p.listings_to_fix_quantity(), p.listings_to_fix_quantity_hint()),
         "no-market-price" => (p.listings_to_fix_market(), p.listings_to_fix_market_hint()),
@@ -53,7 +54,7 @@ fn fix(t: ChannelsMsg, p: Pilot, row: &ListingToFix) -> (String, String) {
         ("product-several" | "product-unknown", _) => {
             (url::SupportList::default().href().to_string(), p.listings_to_fix_support().to_owned())
         }
-        ("other-change-waiting" | "not-on-channel", Some(id)) => (
+        ("other-change-waiting" | "not-on-channel" | "not-removed", Some(id)) => (
             url::ChannelConnection { id, place: Default::default() }.href().to_string(),
             p.listings_to_fix_open_channel(channel).to_string(),
         ),
@@ -65,6 +66,7 @@ fn fix(t: ChannelsMsg, p: Pilot, row: &ListingToFix) -> (String, String) {
 pub fn ListingsToFixPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     let found = &screen.found;
     let place = &screen.place;
+    let unmatched = screen.unmatched.unwrap_or_default();
     let (channels, reasons) = (screen.channels(), screen.reasons());
     let filtered = place.connection().is_some() || place.reason().is_some();
     // Channels answers in the order of the reasons, so each one's rows are together.
@@ -80,7 +82,10 @@ pub fn ListingsToFixPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Screen) -> im
                 <p>{p.listings_to_fix_none()}</p>
             }
             for stopped in screen.stopped() { <Stopped t={t} p={p} stopped={stopped} /> }
-            if found.drafts > 0 || screen.unmatched > 0 {
+            if screen.unmatched.is_none() {
+                <p>{p.listings_to_fix_unmatched_unread()}</p>
+            }
+            if found.drafts > 0 || unmatched > 0 {
                 <ul class={Lines}>
                     if found.drafts > 0 {
                         <li>
@@ -88,9 +93,9 @@ pub fn ListingsToFixPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Screen) -> im
                             <a href={drafts()}>{p.listings_to_fix_drafts_open()}</a>
                         </li>
                     }
-                    if screen.unmatched > 0 {
+                    if unmatched > 0 {
                         <li>
-                            <span>{p.listings_to_fix_unmatched(screen.unmatched)}</span>
+                            <span>{p.listings_to_fix_unmatched(unmatched)}</span>
                             <a href={url::SkuReview::default()}>{p.listings_to_fix_unmatched_open()}</a>
                         </li>
                     }

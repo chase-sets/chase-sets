@@ -861,6 +861,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" | "gone_clerk" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            "stock_unread" => actor(&["channels.view", "inventory.view"]),
             // A seller with a single storage location.
             "channel_solo" => actor(&["channels.view", "channels.manage"]),
             "channel_stock" | "channel_stock_dark" => actor(&["channels.view", "inventory.view"]),
@@ -5009,7 +5010,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
-    if session == "printing_gone" && *method == Method::GET {
+    if matches!(session, "printing_gone" | "stock_unread") && *method == Method::GET {
         return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""));
     }
     let first = choose("", &[("printing:1stedition", "1st Edition")]);
@@ -37611,7 +37612,8 @@ fn listings_to_fix_api(query: &str) -> Response {
     let (tcgplayer, ebay) = (Some(("conn_active", "tcgplayer")), Some(("ebay_active", "ebay")));
     let rows = [
         (ebay, "result-unknown", "Umbreon"),
-        (tcgplayer, "refused", "Charizard"),
+        (ebay, "not-removed", "Raichu"),
+        (tcgplayer, "change-failed", "Charizard"),
         (tcgplayer, "price", "Pikachu"),
         (tcgplayer, "price-or-quantity", "Blastoise"),
         (None, "no-market-price", "Mewtwo"),
@@ -39130,6 +39132,7 @@ async fn every_stuck_listing_says_what_is_wrong_and_links_to_where_it_is_fixed()
     // Each row's one action, by its name for a screen reader.
     for (action, href) in [
         ("Open listing: Umbreon", "/account/listings/lst_umbreon"),
+        ("See eBay connection: Raichu", "/account/channels/ebay_active"),
         ("Open listing: Charizard", "/account/listings/lst_charizard"),
         ("Change the price: Pikachu", "/account/listings/lst_pikachu"),
         ("Change the listing: Blastoise", "/account/listings/lst_blastoise"),
@@ -39156,7 +39159,8 @@ async fn every_stuck_listing_says_what_is_wrong_and_links_to_where_it_is_fixed()
         "Sign in to TCGplayer 2 listings have changes waiting.",
         "608 listings with stock were never put on sale. See your drafts",
         "Last change not confirmed (1)",
-        "eBay (2)",
+        "May still be for sale on the channel (1)",
+        "eBay (3)",
         "TCGplayer (10)",
         "Mewtwo Base Set · Near Mint Every channel",
         "Needs a look",
@@ -39193,6 +39197,10 @@ async fn listings_to_fix_narrow_to_a_channel_and_a_reason() {
     assert!(status.is_server_error() && !html.contains("Nothing to fix"), "{status}");
     let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=conn_clear"), Some("channel_reader"))).await;
     assert!(text(&html).contains("Nothing to fix. When a listing gets stuck"), "{html}");
+    // Nor does it when the count of TCGplayer listings to match is missing.
+    let (_, _, html) = pilot.send(get(&format!("{TO_FIX}?connection=conn_clear"), Some("stock_unread"))).await;
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("We couldn't check whether TCGplayer listings") && !words.contains("Nothing to fix. When"), "{words}");
 
     // Sales channels and the Seller Desk lead here.
     for from in ["/account/channels", "/account/desk"] {

@@ -59,6 +59,44 @@ const pageLimit = 50;
 /** For sale here, or off sale only because orders on a channel can't be read, which keeps the channels going. */
 const wanted = `(fact.listing_status='active' OR (fact.listing_status='paused' AND fact.pause_reason='channel-inbound-dark'))`;
 
+/**
+ * Whether the listing `fact` is meant to be sold on a connection, or on any for null: its seller is there, it has stock
+ * for that channel, and the channel's settings let it through. Composition stops at a missing product reference before
+ * it looks at any of this, so its reasons alone don't tell.
+ */
+function meantFor(connectionId: string | null): string {
+  const onConnection = `AND (allocation.item_id IS NULL OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(allocation.partitions) AS part
+          WHERE part->>'channelConnectionId'=${connectionId} AND (part->>'units')::numeric>0))
+        AND NOT EXISTS (
+          SELECT 1 FROM channels_connection_publication_settings AS settings
+          WHERE settings.connection_id=${connectionId} AND (
+            settings.excluded_listing_ids ? fact.listing_id
+            OR settings.publish_quantity_cap=0
+            OR (allocation.item_id IS NULL AND free.units<=settings.low_stock_withhold_units)
+            OR settings.category_allowlist='[]'::jsonb
+            OR (jsonb_typeof(settings.category_allowlist)='array' AND EXISTS (
+              SELECT 1 FROM channels_catalog_item_category_facts AS category
+              WHERE category.catalog_item_id=fact.catalog_item_id AND category.assigned
+                AND NOT settings.category_allowlist ? category.category_id))))`;
+  return `EXISTS (
+      SELECT 1 FROM channels_inventory_item_facts AS item
+      CROSS JOIN LATERAL (
+        SELECT item.total_quantity-COALESCE(SUM(hold.quantity),0) AS units
+        FROM channels_inventory_hold_facts AS hold WHERE hold.item_id=item.item_id AND hold.status='active'
+      ) AS free
+      LEFT JOIN channels_inventory_allocation_facts AS allocation
+        ON allocation.item_id=item.item_id AND allocation.account_id=fact.account_id AND allocation.mode='partitioned'
+      WHERE item.item_id=fact.inventory_item_id AND free.units>0
+        ${connectionId ? onConnection : ""}
+    ) AND NOT EXISTS (
+      SELECT 1 FROM channels_seller_availability_facts AS away
+      WHERE away.account_id=fact.account_id AND away.status<>'available')`;
+}
+
+/** The change last wanted takes the listing off the channel. */
+const takesDown = "link.last_desired_intent='delist'";
+
 const connections = `connection AS (
     SELECT connection_id,provider_key FROM channels_connection_facts
     WHERE account_id=$1 AND status IN ('active','paused')
@@ -71,31 +109,49 @@ const toFix = `${connections}, ${unconfirmedListingsSql}, found AS (
     JOIN channels_channel_listing_links AS link ON link.connection_id=connection.connection_id
     JOIN channels_listing_publication_facts AS fact ON fact.listing_id=link.listing_id AND fact.account_id=$1
     CROSS JOIN LATERAL (
+      -- A listing that was already on the channel is taken down for the same reasons, and then has no block of its own.
+      SELECT CASE WHEN link.publish_state='blocked' THEN link.blocking_reason_codes
+        WHEN link.publish_state IN ('pending','delisted') AND ${takesDown}
+          THEN link.last_desired_payload->'delist'->'delistReasons' END AS codes
+    ) AS held
+    CROSS JOIN LATERAL (
       SELECT known.reason FROM unnest($4::text[],$5::text[]) AS known(code,reason)
-      WHERE link.blocking_reason_codes ? known.code ORDER BY array_position($3::text[],known.reason) LIMIT 1
+      WHERE held.codes ? known.code ORDER BY array_position($3::text[],known.reason) LIMIT 1
     ) AS coded
-    WHERE link.publish_state='blocked' AND ${wanted} AND NOT link.blocking_reason_codes ?| $6::text[]
+    WHERE ${wanted} AND NOT (link.publish_state='blocked' AND held.codes ?| $6::text[])
       AND (link.external_listing_id IS NOT NULL OR connection.provider_key<>'ebay')
+      AND ${meantFor("link.connection_id")}
     UNION ALL
     SELECT link.connection_id,connection.provider_key,link.listing_id,
-      CASE WHEN link.failure_reason='outcome-unknown' THEN 'result-unknown' ELSE 'refused' END,link.updated_at
+      CASE WHEN ${takesDown} THEN 'not-removed'
+        WHEN link.failure_reason='outcome-unknown' THEN 'result-unknown' ELSE 'change-failed' END,link.updated_at
     FROM connection
     JOIN channels_channel_listing_links AS link ON link.connection_id=connection.connection_id
+    JOIN channels_listing_publication_facts AS fact ON fact.listing_id=link.listing_id AND fact.account_id=$1
     WHERE link.publish_state='failed'
       AND NOT (link.failure_reason='outcome-unknown' AND connection.provider_key='tcgplayer')
+      AND (${takesDown} OR link.failure_reason='outcome-unknown' OR ${wanted})
     UNION ALL
-    SELECT unconfirmed.connection_id,connection.provider_key,unconfirmed.listing_id,'result-unknown',unconfirmed.blocked_at
+    SELECT unconfirmed.connection_id,connection.provider_key,unconfirmed.listing_id,
+      CASE WHEN ${takesDown} THEN 'not-removed' ELSE 'result-unknown' END,unconfirmed.blocked_at
     FROM connection JOIN unconfirmed ON unconfirmed.connection_id=connection.connection_id
+    LEFT JOIN channels_channel_listing_links AS link
+      ON link.connection_id=unconfirmed.connection_id AND link.listing_id=unconfirmed.listing_id
     UNION ALL
     SELECT operation.connection_id,connection.provider_key,operation.listing_id,held.reason,operation.enqueued_at
     FROM connection
     JOIN channel_outbound_operations AS operation ON operation.connection_id=connection.connection_id
       AND operation.status='pending'
     JOIN unnest($7::text[],$8::text[]) AS held(code,reason) ON held.code=operation.last_rejection_code
+    JOIN channels_listing_publication_facts AS fact ON fact.listing_id=operation.listing_id AND fact.account_id=$1
+    -- Taking a listing down matters whatever its state here, and one that is already gone needs nothing.
+    WHERE CASE WHEN operation.operation_kind='delist' THEN held.code IN ('staged-pending','staged-duplicate')
+      ELSE ${wanted} END
     UNION ALL
     SELECT NULL,NULL,fact.listing_id,'no-market-price',fact.updated_at
     FROM channels_listing_publication_facts AS fact
     WHERE fact.account_id=$1 AND fact.listing_status='paused' AND fact.pause_reason='policy-input-missing'
+      AND ${meantFor(null)}
   ), worst AS (
     SELECT DISTINCT ON (listing_id,connection_id) connection_id,provider_key,listing_id,reason,since,
       array_position($3::text[],reason) AS rank

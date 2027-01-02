@@ -124,7 +124,7 @@ describeDb("the listings a seller can fix", () => {
       drafts: 0,
       counts: [
         { connectionId: "ebay", providerKey: "ebay", reason: "result-unknown", count: 1 },
-        { connectionId: "tcg", providerKey: "tcgplayer", reason: "refused", count: 1 },
+        { connectionId: "tcg", providerKey: "tcgplayer", reason: "change-failed", count: 1 },
         { connectionId: "tcg", providerKey: "tcgplayer", reason: "price", count: 1 },
         { connectionId: "tcg", providerKey: "tcgplayer", reason: "price-or-quantity", count: 1 },
         { connectionId: "ebay", providerKey: "ebay", reason: "text", count: 1 },
@@ -132,7 +132,7 @@ describeDb("the listings a seller can fix", () => {
       ],
       items: [
         ["ebay", "ebay", "c", "result-unknown"],
-        ["tcg", "tcgplayer", "c", "refused"],
+        ["tcg", "tcgplayer", "c", "change-failed"],
         ["tcg", "tcgplayer", "b", "price"],
         ["tcg", "tcgplayer", "dark", "price-or-quantity"],
         ["ebay", "ebay", "a", "text"],
@@ -183,6 +183,59 @@ describeDb("the listings a seller can fix", () => {
     expect(await read()).toEqual({ connections: [], drafts: 1, counts: [], items: [], nextCursor: null });
     expect(await rows({ connectionId: "theirs" })).toEqual([]);
     expect((await readListingsToFix(pools.channels, { accountId: "acc_other" })).items).toHaveLength(2);
+  });
+
+  it("leaves out a card that isn't meant for the channel, also when its missing product hides why", async () => {
+    const wrong = "provider-catalog-item-reference-unlinked";
+    for (const id of ["sold", "held", "excluded", "category", "elsewhere", "low", "wrong"]) {
+      await listing(id);
+      await query("UPDATE channels_inventory_item_facts SET total_quantity=5 WHERE item_id='item_'||$1", [id]);
+      await link("tcg", id, { codes: [wrong] });
+    }
+    expect(await rows()).toHaveLength(7);
+    await query("UPDATE channels_inventory_item_facts SET total_quantity=0 WHERE item_id='item_sold'");
+    await query("INSERT INTO channels_inventory_hold_facts VALUES ('hold','item_held',5,'active',now(),1)");
+    await query("UPDATE channels_inventory_item_facts SET total_quantity=2 WHERE item_id='item_low'");
+    await query(
+      `INSERT INTO channels_inventory_allocation_facts
+       (item_id,account_id,mode,partitions,updated_at,allocation_stream_version)
+       VALUES ('item_elsewhere','acc_seller','partitioned','[{"channelConnectionId":"ebay","units":5}]'::jsonb,now(),1)`,
+    );
+    await query("INSERT INTO channels_catalog_item_category_facts VALUES ('cat_category','toys',true,now(),1)");
+    await query(
+      `UPDATE channels_connection_publication_settings SET excluded_listing_ids='["excluded"]'::jsonb,
+         category_allowlist='["cards"]'::jsonb,low_stock_withhold_units=2 WHERE connection_id='tcg'`,
+    );
+    expect(await rows()).toEqual(["tcg wrong product-unknown"]);
+    await query("INSERT INTO channels_seller_availability_facts VALUES ('acc_seller','unavailable',NULL,NULL,now(),1)");
+    expect(await rows()).toEqual([]);
+  });
+
+  it("keeps a listing that was taken off a channel for something the seller can fix", async () => {
+    const takeDown = (id: string, state: string, reasons: string[], failure: string | null = null) =>
+      query(
+        `UPDATE channels_channel_listing_links SET publish_state=$2,blocking_reason_codes='[]'::jsonb,failure_reason=$4,
+           last_desired_intent='delist',last_desired_payload=jsonb_build_object('delist',jsonb_build_object('delistReasons',$3::jsonb))
+         WHERE listing_id=$1`,
+        [id, state, JSON.stringify(reasons), failure],
+      );
+    for (const id of ["down", "going", "sold", "stuck", "lost"]) {
+      await listing(id);
+      await link("ebay", id, { external: `ebay-${id}` });
+    }
+    await takeDown("down", "delisted", ["quantity-out-of-range"]);
+    await takeDown("going", "pending", ["missing-price"]);
+    await takeDown("sold", "delisted", ["sold-out"]);
+    // A take-down that didn't go through matters most for a listing that is off sale here.
+    await query("UPDATE channels_listing_publication_facts SET listing_status='paused' WHERE listing_id IN ('stuck','lost')");
+    await takeDown("stuck", "failed", ["listing-not-active"], "provider-unavailable");
+    await takeDown("lost", "failed", ["listing-not-active"], "outcome-unknown");
+    expect(await rows()).toEqual([
+      "ebay lost not-removed",
+      "ebay stuck not-removed",
+      "ebay going price",
+      "ebay down price-or-quantity",
+    ]);
   });
 
   it("counts a listing that no market price keeps off sale once, for every channel", async () => {
@@ -265,6 +318,10 @@ describeDb("the listings a seller can fix", () => {
         listing_status,updated_at,listing_stream_version)
        SELECT 'l'||lpad(n::text,3,'0'),'acc_seller','i'||n,'c'||n,1,'[]'::jsonb,'','active',now(),1
        FROM generate_series(1,60) AS n`,
+    );
+    await query(
+      `INSERT INTO channels_inventory_item_facts
+       SELECT 'i'||n,'acc_seller','c'||n,NULL,1,now(),1 FROM generate_series(1,60) AS n`,
     );
     for (const connectionId of ["tcg", "ebay"])
       await query(

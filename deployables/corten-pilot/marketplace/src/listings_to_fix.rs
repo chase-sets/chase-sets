@@ -62,8 +62,8 @@ pub struct Screen {
     pub place: Place,
     pub found: ListingsToFix,
     /// The seller's TCGplayer listings that wait for an answer about which card they are; 0 when
-    /// that read failed or the seller may not see stock.
-    pub unmatched: u64,
+    /// the seller may not see stock, and `None` when that read failed.
+    pub unmatched: Option<u64>,
 }
 
 impl Screen {
@@ -101,7 +101,11 @@ impl Screen {
 
     /// Nothing waits for the seller, whatever the page is filtered by.
     pub fn nothing(&self) -> bool {
-        self.found.counts.is_empty() && self.found.drafts == 0 && self.unmatched == 0 && self.stopped().next().is_none()
+        self.found.counts.is_empty()
+            && self.found.items.is_empty()
+            && self.found.drafts == 0
+            && self.unmatched == Some(0)
+            && self.stopped().next().is_none()
     }
 
     /// The channels that are stopped as a whole while listings wait for them.
@@ -121,13 +125,13 @@ pub(crate) async fn page(
     let caller = config.platform.caller(&headers, config.proto, None);
     let unmatched = async {
         if !viewer.actor.can(VIEW) {
-            return 0;
+            return Some(0);
         }
         match caller.channel_sku_review().await {
-            Ok(review) => review.counts.needs_you + review.counts.awaiting_form,
+            Ok(review) => Some(review.counts.needs_you + review.counts.awaiting_form),
             Err(error) => {
                 tracing::warn!("the TCGplayer listings to match could not be counted: {error}");
-                0
+                None
             }
         }
     };

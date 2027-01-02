@@ -7,8 +7,10 @@ import type { ChannelPublicationBlockingReason } from "../../listing-composition
 export const listingToFixReasons = [
   /** Nobody knows whether the last change arrived. It is looked up, never sent again from the page. */
   "result-unknown",
-  /** The channel didn't take the last change. */
-  "refused",
+  /** It was to leave the channel, and nobody knows that it did. It could still sell there. */
+  "not-removed",
+  /** The last change never arrived: the channel refused it, or couldn't be reached. */
+  "change-failed",
   "price",
   "price-or-quantity",
   /** The seller's pricing rules have no price to work from, so the listing is off sale everywhere. */
