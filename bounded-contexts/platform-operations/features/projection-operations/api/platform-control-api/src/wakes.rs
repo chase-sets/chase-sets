@@ -40,15 +40,6 @@ const READINESS: &str = "SELECT COUNT(*)::integer AS readiness_count, \
       MAX(recorded_at) AS latest_ready_recorded_at \
     FROM platform_projection_checkpoint_readiness";
 
-const WAITERS: &str = "SELECT COUNT(*) FILTER (WHERE satisfied_at IS NULL)::integer AS pending_waiter_count, \
-      COUNT(*) FILTER (WHERE satisfied_at IS NULL AND expires_at <= now())::integer AS expired_pending_waiter_count, \
-      COUNT(*) FILTER (WHERE satisfied_at IS NOT NULL)::integer AS satisfied_waiter_count, \
-      MIN(created_at) FILTER (WHERE satisfied_at IS NULL) AS oldest_pending_waiter_at \
-    FROM platform_projection_checkpoint_waiters";
-
-const WAITER_ORIGINS: &str = "SELECT origin, COUNT(*)::integer AS waiter_count \
-    FROM platform_projection_checkpoint_waiters WHERE satisfied_at IS NULL GROUP BY origin ORDER BY origin";
-
 const RELAY_LEASE: &str = "SELECT owner_id, fencing_token, expires_at, acquired_at, renewed_at \
     FROM platform_control_leases WHERE lease_name = $1";
 
@@ -144,8 +135,6 @@ async fn store(db: &mut Session) -> Result<Value, Failed> {
     let intents = intents(db).await?;
     let breakdown = all(db, BREAKDOWN, &[]).await?;
     let readiness = one(db, READINESS).await?;
-    let waiters = one(db, WAITERS).await?;
-    let origins = all(db, WAITER_ORIGINS, &[]).await?;
     let lines = breakdown.iter().map(|row| {
         json!({
             "priorityLane": row["priority_lane"],
@@ -161,9 +150,6 @@ async fn store(db: &mut Session) -> Result<Value, Failed> {
             "maxAttemptCount": row["max_attempt_count"],
         })
     });
-    let origins = origins
-        .iter()
-        .map(|row| json!({ "origin": row["origin"], "waiterCount": row["waiter_count"] }));
     Ok(json!({
         "available": true,
         "intentSummary": {
@@ -182,12 +168,6 @@ async fn store(db: &mut Session) -> Result<Value, Failed> {
             "expiredReadinessCount": readiness["expired_readiness_count"],
             "latestReadyRecordedAt": readiness["latest_ready_recorded_at"],
             "latestReadyAgeMs": age(&readiness["latest_ready_recorded_at"], now),
-            "pendingWaiterCount": waiters["pending_waiter_count"],
-            "expiredPendingWaiterCount": waiters["expired_pending_waiter_count"],
-            "satisfiedWaiterCount": waiters["satisfied_waiter_count"],
-            "oldestPendingWaiterAt": waiters["oldest_pending_waiter_at"],
-            "oldestPendingWaiterAgeMs": age(&waiters["oldest_pending_waiter_at"], now),
-            "pendingWaiterOrigins": origins.collect::<Vec<_>>(),
         },
     }))
 }
@@ -282,7 +262,6 @@ pub fn state(age: Option<i64>) -> &'static str {
 /// `buildWakeAttentionItems`: what an operator should look at.
 fn attention(status: &Value) -> Vec<Value> {
     let intents = &status["wakeStore"]["intentSummary"];
-    let waiters = &status["wakeStore"]["checkpointSignals"]["expiredPendingWaiterCount"];
     let counted = [
         (
             &intents["failedCount"],
@@ -303,13 +282,6 @@ fn attention(status: &Value) -> Vec<Value> {
             "wake-expired-intents",
             "Expired wake intents",
             "Wake intents aged out unconsumed. Polling still drains projections; check scheduler and lanes.",
-            "accent",
-        ),
-        (
-            waiters,
-            "wake-expired-waiters",
-            "Expired checkpoint waiters",
-            "Readiness waiters timed out before their checkpoint advanced; those reads fell back to bounded polls.",
             "accent",
         ),
     ];
@@ -365,7 +337,6 @@ mod tests {
         json!({
             "wakeStore": {
                 "intentSummary": { "failedCount": failed, "staleClaimCount": 0, "expiredCount": expired },
-                "checkpointSignals": { "expiredPendingWaiterCount": 0 },
             },
             "relay": { "lease": lease },
             "rollout": { "summary": { "enabledRelayFanOutContextCount": fans_out } },

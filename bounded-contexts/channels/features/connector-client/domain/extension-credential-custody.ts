@@ -220,7 +220,7 @@ export function createExtensionCredentialCustody(
       return locked(async () => {
         const value = await current(fence);
         if (!value?.credential || value.credential.refreshPending || value.profile.state !== "paired-idle") return null;
-        // Fence older work and durably burn the one-use exchange before any network await.
+        // Fence older work, and keep that this token was sent before any network await: the old access may end with it.
         const profile = { ...value.profile, revision: nextRevision(value.profile.revision) };
         await publish(profile, { ...value.credential, boundProfileRevision: profile.revision, refreshPending: true });
         return profile;

@@ -11,6 +11,8 @@ describeParity(
     batches: async () => (await agents()).batched,
     providers: async () => (await agents()).providersRead,
     "without a key of Scrydex": async () => (await agents()).unset,
+    "where there is no key of Scrydex": async () => (await agents()).keyless,
+    "a provider read where there is no key": async () => (await agents()).keylessRead,
     "databases that fail": async () => (await agents()).failures,
     "many at once": async () => (await agents()).crowds,
     operators: async () => (await agents()).operating,

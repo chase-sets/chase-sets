@@ -917,11 +917,7 @@ export function createWorkSignalCleanupRunner(
       input.observer?.workSignalCleanupCompleted?.({ result });
 
       return {
-        processed:
-          result.expiredWakeIntents +
-          result.prunedWakeIntents +
-          result.prunedCheckpointReadiness +
-          result.prunedCheckpointWaiters,
+        processed: result.expiredWakeIntents + result.prunedWakeIntents + result.prunedCheckpointReadiness,
         lastGlobalPosition: ZERO_GLOBAL_POSITION,
         state: "caught-up",
       };
