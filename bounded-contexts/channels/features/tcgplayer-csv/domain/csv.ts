@@ -123,10 +123,10 @@ function readCustomListing(
   columns: Readonly<Record<string, string>>,
   rowNumber: number,
 ): TcgplayerCustomListing {
-  // PostgreSQL stores no text with a NUL in it.
+  // PostgreSQL stores neither a NUL nor half a character in json.
   const cell = (column: string) => {
     const text = columns[column] ?? "";
-    return text.includes("\0") || !text.isWellFormed() ? "" : text;
+    return text.includes("\0") || /\p{Cs}/u.test(text) ? "" : text;
   };
   const quantityText = cell("Total Quantity");
   const quantity = /^(?:0|[1-9]\d{0,6})$/.test(quantityText) ? Number(quantityText) : null;
