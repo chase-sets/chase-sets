@@ -143,7 +143,9 @@ item has been counted already, which took most of the time of counting a large c
 lists a field that is not a reference, and a category, once. The Search Index projection is the only writer of
 `field_filter_values` and `category_slugs`: Catalog keeps one value for each field of an item, the projection's
 copy of the item replaces a field's entry when the field is set, each entry becomes at most one element, repeated
-category ids are dropped, and a slug that is not blank belongs to one category. Categories from before slugs existed
+category ids are dropped, and a slug that is not blank belongs to one category: the unique index
+`discovery_search_catalog_categories_slug_idx` holds the categories to that, so the category counts depend on it.
+Categories from before slugs existed
 share the blank slug, so an item in two of them lists it twice; the blank slug names no category to choose, and the
 count leaves it out. `tests/projection-row-identity.db.test.ts` holds the projection to that, and the native search
 route counts the same way. A writer that repeated a field or a category in an item would make search count that item
