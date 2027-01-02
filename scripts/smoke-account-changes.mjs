@@ -1,9 +1,9 @@
-// Changes that whoever has an account may make: what they are told about, and the cards they keep on a list. The
-// staging money smoke makes each of them as the account it registered itself.
+// Changes that whoever has an account may make: what they are told about, their language and time zone, and the cards
+// they keep on a list. The staging money smoke makes each of them as the account it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
-import { asking, assert, isStagingSmoke, productForSale } from "./lib/staging-smoke.mjs";
+import { asking, assert, isStagingSmoke, productForSale, steps } from "./lib/staging-smoke.mjs";
 
 const SETTING = "product-alerts";
 const READS = 30;
@@ -11,8 +11,9 @@ const GUEST = "x-collections-anonymous-saved-list-id";
 
 /**
  * Makes the changes, repeats some as somebody does who lost the answer, and reads what they left. It runs on staging
- * alone and only for an account that this run registered. With "warn" a failure is told and the release goes on; with
- * "true" it stops the release. What is told names no account, list or card.
+ * alone and only for an account that this run registered. One that fails keeps none of the others from being tried. With
+ * "warn" the failures are told and the release goes on; with "true" they stop the release. What is told names no account,
+ * list or card.
  *
  * A list can't be deleted yet, so the one it makes stays with the account, which nobody uses after the run.
  */
@@ -23,18 +24,12 @@ export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, 
   }
 
   const { ask } = asking(baseUrl, { fetchImpl, headers });
-  try {
-    const notifications = await changeNotifications(ask);
-    const savedList = await changeSavedList(ask, Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000));
-    return { status: "ok", notifications, savedList };
-  } catch (error) {
-    if (mode === "true") {
-      throw error;
-    }
-    const reason = error instanceof Error ? error.message : "unknown";
-    console.warn(`::warning title=Staging account changes::${reason}`);
-    return { status: "failed", reason };
-  }
+  const retryMs = Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000);
+  const { step, outcome } = steps();
+  const notifications = await step(() => changeNotifications(ask));
+  const preferences = await step(() => changePreferences(ask));
+  const savedList = await step(() => changeSavedList(ask, retryMs));
+  return outcome(mode, "Staging account changes", { notifications, preferences, savedList });
 }
 
 async function changeNotifications(ask) {
@@ -57,6 +52,26 @@ async function changeNotifications(ask) {
     body: {},
   });
   await ask("marking every notification as read", "/api/notifications/center/read-all", { body: {} });
+  return { status: "ok" };
+}
+
+/** A language and a time zone that few people have, so the API's answer shows that it knows more than the usual ones. */
+async function changePreferences(ask) {
+  const path = "/api/identity/preferences";
+  const { locale, timeZone } = (await ask("the language and time zone", path)) ?? {};
+  assert(typeof locale === "string" && typeof timeZone === "string", "Expected the account to have both.");
+  const change = async (label, key, body, kept, wasDone = false) => {
+    const told = await ask(label, path, { method: "PUT", body, named: { "Idempotency-Key": key } });
+    const is = told?.preferences;
+    assert(is?.locale === kept.locale && is.timeZone === kept.timeZone, `Expected ${label} to be kept.`);
+    assert(told.replayed === wasDone, `Expected ${label} to be ${wasDone ? "known" : "new"}.`);
+  };
+  const [first, back] = [randomUUID(), randomUUID()];
+  const asked = { locale: "cy-gb", timeZone: "Pacific/Chatham" };
+  const kept = { locale: "cy-GB", timeZone: "Pacific/Chatham" };
+  await change("changing the language and time zone", first, asked, kept);
+  await change("repeating that request", first, asked, kept, true);
+  await change("putting the language and time zone back", back, { locale, timeZone }, { locale, timeZone });
   return { status: "ok" };
 }
 
@@ -88,10 +103,10 @@ async function changeSavedList(ask, retryMs) {
   await add("repeating that request", made, 1);
   await add("adding more of the card", addition(onto, 2), 3);
 
-  const guest = { [GUEST]: `anon_${randomUUID()}` };
+  const guest = `anon_${randomUUID()}`;
   const kept = await ask("keeping a card as a guest", "/api/collections/guest/saved-list-intents", {
     body: { sourcePath: "/search", sourceSurface: "search", product, productSummary: null },
-    named: guest,
+    named: { [GUEST]: guest },
     isSignedIn: false,
     status: 201,
   });
@@ -100,7 +115,7 @@ async function changeSavedList(ask, retryMs) {
   const claim = async (label, wasClaimed) => {
     const told = await ask(label, `/api/collections/account/saved-list-intents/${encodeURIComponent(intentId)}/claim`, {
       body: { destination: onto, trackedQuantity: 1, sourceSurface: "search" },
-      named: guest,
+      named: { [GUEST]: guest },
     });
     assert(told?.alreadyClaimed === wasClaimed, `Expected ${label} to ${wasClaimed ? "find it taken" : "take it"}.`);
     holds(label, told, 4);

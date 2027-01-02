@@ -13,15 +13,14 @@ export function isStagingSmoke(baseUrl, env) {
 }
 
 /**
- * How a probe asks. `send` tells the status, the error's code, the body and the headers; `ask` wants one status and tells the body.
- * What an error says names the step, the status and the code alone.
+ * How a probe asks. `send` tells the status, the error's code, the body and the headers; `ask` wants one status and tells
+ * the body. What an error says names the step, the status and the code alone.
  */
 export function asking(baseUrl, { fetchImpl, headers, signal }) {
-  const send = async (label, path, { body, named = {}, isSignedIn = true } = {}) => {
+  const send = async (label, path, { body, method = body ? "POST" : "GET", named = {}, isSignedIn = true } = {}) => {
     const sent = new Headers(isSignedIn ? headers : {});
     if (body) sent.set("Content-Type", "application/json");
     for (const [name, value] of Object.entries(named)) sent.set(name, value);
-    const method = body ? "POST" : "GET";
     // A request that hangs would hold the release, which this never may.
     const limit = AbortSignal.timeout(LONGEST_MS);
     const response = await fetchImpl(`${baseUrl}${path}`, {
@@ -42,6 +41,27 @@ export function asking(baseUrl, { fetchImpl, headers, signal }) {
     return answer.told;
   };
   return { send, ask };
+}
+
+/** Takes steps one after the other, also after one that failed, and tells all failures at once. */
+export function steps() {
+  const failures = [];
+  const step = async (run) => {
+    try {
+      return await run();
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : "unknown");
+      return undefined;
+    }
+  };
+  const outcome = (mode, title, results) => {
+    if (failures.length === 0) return { status: "ok", ...results };
+    const reason = failures.join(" ");
+    if (mode === "true") throw new Error(reason);
+    console.warn(`::warning title=${title}::${reason}`);
+    return { status: "failed", reason };
+  };
+  return { step, outcome };
 }
 
 export function assertStatus(label, { status, code }, expected) {

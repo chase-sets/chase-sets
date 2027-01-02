@@ -220,6 +220,43 @@ fn reports_only_the_classified_owned_result_from_the_status_snapshot() {
 }
 
 #[test]
+fn a_unit_linked_to_the_job_of_another_one_has_failed() {
+    let of = |unit: Value, asked: Value| {
+        let mut child = job("completed", "completed");
+        child["asked_unit"] = asked;
+        child["result_failed"] = json!(0);
+        let mut link = linked(child);
+        link["provider"] = json!("tcgplayer");
+        link["unit"] = unit;
+        link
+    };
+    let own = || of(json!("cards"), json!(" cards "));
+    let said = |links| observe(row(2, links)).unwrap().unwrap();
+    for other in [
+        own(),
+        of(json!("more"), json!(" ")),
+        of(json!("more"), Value::Null),
+    ] {
+        assert_eq!(said(vec![own(), other]).status, RunStatus::Completed);
+    }
+    for other in [
+        of(json!("more"), json!("cards")),
+        of(Value::Null, json!("cards")),
+    ] {
+        assert_eq!(said(vec![own(), other]).status, RunStatus::Partial);
+    }
+    // Nothing of the other unit's job is told of this one.
+    let mut other = of(json!("more"), json!("cards"));
+    other["job"]["job_error"] = json!("extension-unavailable");
+    let run = said(vec![other]);
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(
+        run.support_diagnostic.as_deref(),
+        Some("Scope Sync Run ended failed: tcgplayer / more (failed).")
+    );
+}
+
+#[test]
 fn malformed_or_wrong_run_snapshots_never_report_completion() {
     let mut foreign = row(1, vec![linked(job("completed", "completed"))]);
     foreign["job_id"] = json!("different-run");

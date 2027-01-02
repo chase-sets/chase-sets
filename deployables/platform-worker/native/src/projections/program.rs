@@ -80,6 +80,8 @@ pub struct Program {
     /// How often in a row it has begun anew, and how often with the next time, once that is due.
     restarts: u32,
     again: Cell<Option<u32>>,
+    /// Whether its host is at work, and not in a pause or at its end.
+    hosts: Cell<bool>,
 }
 
 /// The program once more in place of this process, which keeps its container. Nothing that is in memory
@@ -164,6 +166,7 @@ impl Program {
             passes: Passes::new(settings.deployment.name()),
             restarts,
             again: Cell::new(None),
+            hosts: Cell::new(false),
             settings,
         }
     }
@@ -251,7 +254,9 @@ impl Program {
             }
             let hosting = async {
                 let began = Instant::now();
+                self.hosts.set(true);
                 let mut done = host(hosts, asked.clone()).await;
+                self.hosts.set(false);
                 if !*asked.borrow() {
                     let (restarts, pause) = self.pause(began.elapsed());
                     telemetry::restarts(restarts, pause);
@@ -564,12 +569,17 @@ impl chase_sets_worker_front::Worker for Program {
     }
 
     fn status(&self) -> Map<String, Value> {
-        let native = |names: &[String]| -> Value {
-            let names = names.iter();
-            names
-                .map(|name| (name.clone(), json!({ "mode": "native" })))
-                .collect()
-        };
+        let heard = self.heard.borrow();
+        let group = |name: &str| json!({ "mode": "native", "confirmed": heard.is_confirmed(name) });
+        let groups = self.settings.groups.iter();
+        let groups: Value = groups.map(|name| (name.clone(), group(name))).collect();
+        let jobs = self.settings.jobs.iter();
+        let jobs: Value = jobs
+            .map(|name| (name.clone(), json!({ "mode": "native" })))
+            .collect();
+        let mut category = group("category");
+        category["running"] = self.hosts.get().into();
+        category["restarts"] = self.restarts.into();
         Map::from_iter([
             (
                 "runtimeProfile".into(),
@@ -577,25 +587,23 @@ impl chase_sets_worker_front::Worker for Program {
             ),
             ("workerKind".into(), KIND.into()),
             ("runtime".into(), "native".into()),
-            (
-                "nativeProjectionGroups".into(),
-                native(&self.settings.groups),
-            ),
-            ("nativeJobs".into(), native(&self.settings.jobs)),
+            ("discoveryCategoryHost".into(), category),
+            ("discoverySearchHost".into(), group("search")),
+            ("discoveryPickerHost".into(), json!({ "mode": "native" })),
+            ("nativeProjectionGroups".into(), groups),
+            ("nativeJobs".into(), jobs),
+            ("nativeIdleCheck".into(), json!({ "mode": "native" })),
             (
                 "nativeScheduler".into(),
                 json!({
                     "mode": "native",
                     "turns": word(self.settings.turns),
-                    "turning": self.heard.borrow().turning(),
+                    "turning": heard.turning(),
                     "jobs": true,
                     "wakes": "told",
                 }),
             ),
-            (
-                "nativeProjectionRecovery".into(),
-                self.heard.borrow().health(),
-            ),
+            ("nativeProjectionRecovery".into(), heard.health()),
         ])
     }
 

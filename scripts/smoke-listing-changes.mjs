@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
-import { asking, assert, assertStatus, isStagingSmoke, productForSale } from "./lib/staging-smoke.mjs";
+import { asking, assert, assertStatus, isStagingSmoke, productForSale, steps } from "./lib/staging-smoke.mjs";
 import { createReadAfterWriteReceiptFromCommitReceipt, decodeCommitReceipt } from "./platform-smoke-freshness.mjs";
 
 const LISTINGS = "/api/marketplace/account/listings";
@@ -53,29 +53,13 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
     new Promise((resolve) => setTimeout(resolve, Number(readEnv("SMOKE_LISTING_CHANGES_RETRY_MS", env) ?? 2_000)));
   const withLimit = (ms) => asking(baseUrl, { fetchImpl, headers, signal: AbortSignal.timeout(ms) });
   const listing = { id: `lst_${ulid()}`, itemId: null, isAskedFor: false, isMade: false };
-  const failures = [];
-  const step = async (run) => {
-    try {
-      return await run();
-    } catch (error) {
-      failures.push(error instanceof Error ? error.message : "unknown");
-      return undefined;
-    }
-  };
+  const { step, outcome } = steps();
 
   const reads = await step(() => sell(withLimit(CHANGES_MS), registered.accountId, listing, pause));
   const ending = withLimit(ENDING_MS);
   await step(() => withdraw(ending, listing, pause));
   await step(() => emptyStock(ending, listing, pause));
-  if (failures.length === 0) {
-    return { status: "ok", ...reads };
-  }
-  const reason = failures.join(" ");
-  if (mode === "true") {
-    throw new Error(reason);
-  }
-  console.warn(`::warning title=Staging listing changes::${reason}`);
-  return { status: "failed", reason };
+  return outcome(mode, "Staging listing changes", reads);
 }
 
 /** Marketplace finds an attempt by any name, Inventory by a UUID. */

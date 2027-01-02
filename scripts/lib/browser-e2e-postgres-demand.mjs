@@ -22,6 +22,7 @@ const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
 const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
 const nativeApiPoolsPath = "deployables/platform-api/native/src/native.rs";
+const nativeApiPlacesPath = "deployables/platform-api/native/src/streams.rs";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -608,13 +609,20 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         Object.assign(pendingRegistrationLocks, { source: lockPoolAt, reason: "Pending Registration lock pool" });
       }
       // The native host beside it keeps a pool of the same size for each database it opens.
-      for (const setting of nativeApiPreviewHost.nativeHost.componentEnv.filter((key) =>
-        key.startsWith("DATABASE_URL_"),
+      const control = "PLATFORM_CONTROL_DATABASE_URL";
+      for (const setting of nativeApiPreviewHost.nativeHost.componentEnv.filter(
+        (key) => key === control || key.startsWith("DATABASE_URL_"),
       )) {
         if (!env[setting]) throw new Error(`Preview native API host has no ${setting}.`);
+        const max = Number(env.DATABASE_POOL_MAX);
         hold(`${name}-native`, "runtime", nativeApiPoolsPath, "native API host pools", () =>
-          createPgPool(env[setting], { max: Number(env.DATABASE_POOL_MAX) }),
+          createPgPool(env[setting], { max }),
         );
+        // Calls of agents' tools have a pool of their own there, of a third.
+        if (setting === control)
+          hold(`${name}-native`, "runtime", nativeApiPlacesPath, "places of agents' calls", () =>
+            createPgPool(env[setting], { max: Math.max(1, Math.floor(max / 3)) }),
+          );
       }
     } else if (kind === "worker") {
       const config = configFor(env, workerContexts);

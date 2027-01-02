@@ -11,6 +11,7 @@ describeParity(
     "calls that do not fit": async () => (await carts()).misfits,
     "lines that are added": async () => (await carts()).added,
     "lines that are changed": async () => (await carts()).changed,
+    "a client of the protocol's own library": async () => (await import("./native-parity/agent-client")).journey,
     settings: async () => (await carts()).settings,
     "databases that fail": async () => (await carts()).failures,
     "everything stored": async () => (await changes()).kept,

@@ -413,7 +413,11 @@ where
                 Why::Handler
             };
             let route = Some(owned.rule.path);
-            let left = Left { route, why };
+            let left = Left {
+                route,
+                area: None,
+                why,
+            };
             Ok(match turn {
                 Some(turn) => {
                     let forward = async move {
