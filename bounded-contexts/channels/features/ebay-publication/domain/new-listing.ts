@@ -64,7 +64,6 @@ export const newListingProblems = [
   "setup",
   "price",
   "condition",
-  "photos",
   "sealed",
   "game",
   "settings",
@@ -88,7 +87,7 @@ const maximumCertificate = 30;
 /** eBay's name for the best condition of an ungraded card. */
 const bestUngraded = "Near mint or better";
 
-const { categories, dimensions } = catalogSeedIds;
+const { categories } = catalogSeedIds;
 /** Games by the categories Catalog files their single cards under, with eBay's name for each. */
 const legacyGames: readonly (readonly [categoryIds: readonly string[], name: string])[] = [
   [[categories.singles, categories.pokemonTcg], "Pok\u00e9mon TCG"],
@@ -104,21 +103,6 @@ const sellerSettings: readonly ChannelPublicationBlockingReason[] = [
   "low-stock-withheld",
 ];
 const prices: readonly ChannelPublicationBlockingReason[] = ["missing-price", "price-out-of-range", "invalid-currency"];
-
-/** A seller's own photo of a card, and the side it shows when they said so. */
-export type OwnPhoto = Readonly<{ url: string; side: PhotoSide | null }>;
-export type PhotoSide = "front" | "back";
-
-/** The sides a damaged card still needs a photo of. Any other card may be listed with any photo of it. */
-export function missingPhotos(facts: NewListingFacts, photos: readonly OwnPhoto[]): readonly PhotoSide[] {
-  const { gradedCard, selectedOptions } = facts.listing.identity;
-  const { dimensionId, optionIds } = dimensions.condition;
-  const damaged = selectedOptions.some(
-    (option) => option.dimensionId === dimensionId && option.optionId === optionIds.damaged,
-  );
-  if (!damaged || gradedCard.kind === "present") return [];
-  return (["front", "back"] as const).filter((side) => !photos.some((photo) => photo.side === side));
-}
 
 export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFacts): NewListingJudgement {
   const problem = (reason: NewListingProblem) => ({ kind: "problem", problem: reason }) as const;

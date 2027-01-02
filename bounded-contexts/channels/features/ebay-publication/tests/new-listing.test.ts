@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { listingInput } from "../../listing-composition/tests/test-support";
 import { saveEbayDraft, publishEbayOffer, readEbaySkuOffers } from "../api/provider";
-import { judgeNewEbayListing, missingPhotos, type NewListingFacts, type NewListingScope } from "../domain/new-listing";
+import { judgeNewEbayListing, type NewListingFacts, type NewListingScope } from "../domain/new-listing";
 
 const { dimensions, categories } = catalogSeedIds;
 const { form, condition, gradingCompany, grade } = dimensions;
@@ -155,17 +155,6 @@ describe("a card eBay does not have yet", () => {
     );
     expect(nearMint.title).toBe("Dragonite 4/62 Fossil Holofoil Rare");
     for (const listing of [nearMint, ready(graded("12345678"))]) expect(listing.description).not.toContain("condition");
-  });
-
-  it("needs the front and the back of a damaged card, and any photo of another", () => {
-    const damaged = facts({
-      selectedOptions: [raw[0]!, choose(condition.dimensionId, condition.optionIds.damaged)],
-    });
-    const shown = (...sides: ("front" | "back" | null)[]) => sides.map((side) => ({ url: "https://a.example", side }));
-    expect(missingPhotos(damaged, shown(null, null))).toEqual(["front", "back"]);
-    expect(missingPhotos(damaged, shown("front", null))).toEqual(["back"]);
-    expect(missingPhotos(damaged, shown("back", "front"))).toEqual([]);
-    for (const other of [facts(), graded("12345678")]) expect(missingPhotos(other, shown(null))).toEqual([]);
   });
 
   it("follows the price and quantity rules the seller set for eBay", () => {

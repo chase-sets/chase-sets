@@ -225,7 +225,7 @@ async function shop() {
         ebayConnection: r.service,
         readHold: async () => ({ held: false, sources: [] }) as never,
         resolveBuffer: async () => CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
-        readPhotos: async () => new Map([["listing-b", [{ url: "https://photos.example/listing-b.webp", side: null }]]]),
+        readPhotos: async () => new Map([["listing-b", ["https://photos.example/listing-b.webp"]]]),
         transport: call,
       });
       await listings.newListings(target, { context: context(), value: { listings: "ready" } });

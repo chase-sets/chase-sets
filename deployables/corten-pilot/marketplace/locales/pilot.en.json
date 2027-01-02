@@ -900,8 +900,6 @@
     "problem_price_hint": "eBay needs a price of at least $0.99. Open a card to change its price.",
     "problem_condition": "No condition",
     "problem_condition_hint": "eBay needs a condition for a raw card, or the grader and grade for a slab. Open a card to check it.",
-    "problem_photos": "Damaged cards without a photo of each side",
-    "problem_photos_hint": "A damaged card needs your own photo of its front and one of its back. Open a card, add them, and say which side each photo shows.",
     "problem_settings": "Held back by your sync settings",
     "problem_settings_hint": "You chose to keep these off this connection.",
     "problem_sealed": "Sealed products",

@@ -11,7 +11,6 @@ import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import { createEbayNewListings } from "../api/new-listings";
-import type { OwnPhoto } from "../domain/new-listing";
 import { claimNewListings } from "../read-model/new-listings";
 
 const f = fixture("new_listings");
@@ -27,7 +26,6 @@ const slabOptions = JSON.stringify([
   { dimensionId: grade.dimensionId, optionId: grade.optionIds.mint9 },
 ]);
 const photo = (listingId: string) => `https://photos.example/${listingId}.webp`;
-const own = (listingId: string): OwnPhoto => ({ url: photo(listingId), side: null });
 
 const unlimited = {
   cooldownSeconds: 0,
@@ -234,7 +232,7 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
     );
   }
   const ebay = fakeEbay();
-  const photos = new Map(cards.map((card) => [`lst_${card}`, [own(`lst_${card}`)]]));
+  const photos = new Map(cards.map((card) => [`lst_${card}`, [photo(`lst_${card}`)]]));
   const hold = { held: false };
   const service = createEbayNewListings({
     db,
@@ -356,7 +354,7 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
         }),
       ],
     );
-    photos.set(`lst_${card}`, [own(`lst_${card}`)]);
+    photos.set(`lst_${card}`, [photo(`lst_${card}`)]);
   };
   return {
     db,
@@ -449,27 +447,6 @@ describe("listing on eBay what it does not have yet", () => {
     );
     expect(await s.view()).toMatchObject({ needs: "access", ready: { count: 0 } });
     await expect(s.list("ready")).rejects.toThrow("read-only");
-  });
-
-  it("holds a damaged card back until the seller's photos show its front and its back", async () => {
-    const s = await readyShop(["alpha", "beta"]);
-    await s.db.query("UPDATE channels_listing_publication_facts SET selected_options=$1 WHERE listing_id='lst_alpha'", [
-      JSON.stringify([
-        { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
-        { dimensionId: condition.dimensionId, optionId: condition.optionIds.damaged },
-      ]),
-    ]);
-    const held = await s.view();
-    expect(ids(held.ready)).toEqual(["lst_beta"]);
-    expect(held.problems).toEqual([
-      expect.objectContaining({ problem: "photos", items: [expect.objectContaining({ listingId: "lst_alpha" })] }),
-    ]);
-    await expect(s.list(["lst_alpha"])).rejects.toThrow("generation-conflict");
-    const sides = (["front", "back"] as const).map((side) => ({ url: `https://photos.example/${side}.webp`, side }));
-    s.photos.set("lst_alpha", sides);
-    expect(ids((await s.list(["lst_alpha"])).waiting)).toEqual(["lst_alpha"]);
-    expect(await s.process()).toBe(1);
-    expect(s.ebay.items.get("itmalpha")).toMatchObject({ product: { imageUrls: sides.map(({ url }) => url) } });
   });
 
   it("lists what the seller asked for, then keeps it up to date and counts its sales", async () => {

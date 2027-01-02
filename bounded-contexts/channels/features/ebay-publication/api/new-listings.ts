@@ -18,14 +18,12 @@ import { readSettings } from "../../listing-composition/read-model/queries";
 import type { OutboundSyncRuntimeDependencies } from "../../outbound-sync/domain/contracts";
 import {
   judgeNewEbayListing,
-  missingPhotos,
   newListingProblems,
   type ListedSlab,
   type NewListingFacts,
   type NewListingJudgement,
   type NewListingProblem,
   type NewListingScope,
-  type OwnPhoto,
 } from "../domain/new-listing";
 import {
   awaitSetup,
@@ -50,7 +48,7 @@ import { EbayPublicationRefusal, publishEbayOffer, readEbaySkuOffers, saveEbayDr
 type Target = Readonly<{ connectionId: string; accountId: string }>;
 
 /** The public photos of a seller's active listings, best first. Listings without any are left out. */
-export type SellerListingPhotos = (accountId: string) => Promise<ReadonlyMap<string, readonly OwnPhoto[]>>;
+export type SellerListingPhotos = (accountId: string) => Promise<ReadonlyMap<string, readonly string[]>>;
 
 /** What the seller has to do before anything can be listed. */
 export type NewListingNeed = "access" | "checking" | "matches" | "review" | "settings" | "setup";
@@ -182,7 +180,7 @@ export function createEbayNewListings(deps: {
     if (command && command.context.audit.forAccountId !== target.accountId)
       throw new EbaySetupError("invalid-selection");
     // Another context's data, read before this one holds a connection.
-    const photos = (await deps.readPhotos?.(target.accountId)) ?? new Map<string, readonly OwnPhoto[]>();
+    const photos = (await deps.readPhotos?.(target.accountId)) ?? new Map<string, readonly string[]>();
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
       const { needs, listing } = await readState(target, db, envelope);
       if (!listing || needs) {
@@ -207,12 +205,9 @@ export function createEbayNewListings(deps: {
       );
       const judged = facts.map((fact) => {
         const { listingId } = fact.listing;
-        const own = photos.get(listingId);
-        const judged: NewListingJudgement = own ? judgeNewEbayListing(listing, fact) : { kind: "unavailable" };
-        const judgement: NewListingJudgement =
-          judged.kind === "ready" && missingPhotos(fact, own!).length
-            ? { kind: "problem", problem: "photos" }
-            : judged;
+        const judgement: NewListingJudgement = photos.has(listingId)
+          ? judgeNewEbayListing(listing, fact)
+          : { kind: "unavailable" };
         return { listingId, item: present(fact, judgement), judgement };
       });
       const ready = judged.filter(({ judgement }) => judgement.kind === "ready");
@@ -227,7 +222,7 @@ export function createEbayNewListings(deps: {
         await requestNewListings(
           db,
           target,
-          asked.map(({ listingId }) => ({ listingId, photos: photos.get(listingId)!.map(({ url }) => url) })),
+          asked.map(({ listingId }) => ({ listingId, photos: photos.get(listingId)! })),
           { tenantId, audit },
         );
         rows = new Map((await readNewListingRows(db, target)).map((row) => [row.listingId, row]));

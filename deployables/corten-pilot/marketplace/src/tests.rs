@@ -40145,7 +40145,6 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
         ]},
         {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
         {"problem":"setup","count":1,"items":[item("lst_9", "Magmar 39/62", Value::Null, 0)]},
-        {"problem":"photos","count":1,"items":[item("lst_12", "Kabuto 50/62", Value::Null, 0)]},
         {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
     ]);
     view["withoutPhoto"] = json!(12);
@@ -40172,13 +40171,12 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
         "eBay already has a listing for this card that Chase Sets doesn’t manage.",
         "eBay didn’t answer, so nothing was listed.",
         "12 listings have no photo yet",
-        "7 more cards can’t be listed yet",
+        "6 more cards can’t be listed yet",
         "May already be on eBay: 2",
         "Certificate 12345678 was on eBay as “Dragonite &lt;b&gt;PSA 9&lt;/b&gt;” at your last check. If you ended that listing, check your eBay listings again.",
         "Certificate 12345678 was on eBay at your last check.",
         "Stored somewhere eBay doesn’t know about: 2",
         "eBay location gone or turned off: 1",
-        "Damaged cards without a photo of each side: 1",
         "Sealed products: 1",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
