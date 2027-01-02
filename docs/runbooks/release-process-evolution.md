@@ -72,24 +72,24 @@ The release still needs a successful `PR Required` check. Recovery refuses a mis
 - Keep `main` production-ready. Every push starts automatic selection without a quiet period. Only the current tip is admitted. Coalesce waiting candidates, but let an admitted commit finish while newer merges arrive. Dispatch only that exact commit while it remains on main's lineage. Platform Deploy verifies provenance and `PR Required`, checks cumulative changes since production and serializes promotion. An unverifiable lineage stops dispatch.
 - Keep direct pushes disabled for normal work. Emergency release bypass must be explicit and audited.
 
-Required GitHub native merge queue settings for `main` after the #4022 operator action:
+Required GitHub native merge queue settings for `main`:
 
 | Setting | Value |
 | --- | --- |
 | Merge method | `SQUASH` |
 | Grouping strategy | `ALLGREEN` |
 | Minimum pull requests to merge | `1` |
-| Maximum pull requests to merge | `2` |
-| Maximum pull requests to build | `2` |
+| Maximum pull requests to merge | `3` |
+| Maximum pull requests to build | `3` |
 | Minimum merge wait | `0 minutes` |
 | Required check | `PR Required` |
-| Check response timeout | `60 minutes` |
+| Check response timeout | `120 minutes` |
 
 The machine-readable source of truth is `scripts/release-health-merge-queue-policy.json`; the table above documents the same policy for operators. `.github/workflows/platform-merge-queue-posture.yml` runs `pnpm run ops -- release-health:queue-posture` daily and on demand. The read-only guard fetches ruleset `17097957` with `GET`, compares every checked-in queue parameter and required check with live state, writes a release-health artifact, and fails the workflow when drift is present. It never mutates repository ruleset state. Run the same command locally with a token in `GH_TOKEN` or `GITHUB_TOKEN`; a non-zero exit means an operator must reconcile live state in GitHub. Update the policy file and this table together whenever the release policy changes.
 
 `.github/workflows/platform-pr.yml` must run on `pull_request` and `merge_group` so `PR Required` is evaluated for both pull request heads and merge queue synthetic commits. Non-blocking coverage telemetry intentionally lives in `.github/workflows/platform-coverage.yml`, which runs daily against `main` and can be started by hand on another branch; merge groups do not wait on coverage artifacts.
 
-Operator action for #4022: GitHub merge queue sizing is repository ruleset state, not workflow code. In the GitHub UI, edit repository ruleset `17097957` (`Require merge queue for main`) and set the merge queue rule for `refs/heads/main` to **Maximum pull requests to merge = 2** and **Maximum pull requests to build = 2**. API operators may instead `GET /repos/chase-sets/chase-sets/rulesets/17097957`, preserve the existing ruleset payload, and `PUT /repos/chase-sets/chase-sets/rulesets/17097957` with the `merge_queue` rule parameters `max_entries_to_merge: 2` and `max_entries_to_build: 2`; keep `min_entries_to_merge: 1`, `grouping_strategy: "ALLGREEN"`, `merge_method: "SQUASH"`, and `check_response_timeout_minutes: 120`. The check response timeout is 120 minutes because a 60-minute timeout ejected green entries while hosted runners were backlogged (2026-11-19).
+Operator action for #4022: GitHub merge queue sizing is repository ruleset state, not workflow code. In the GitHub UI, edit repository ruleset `17097957` (`Require merge queue for main`) and set the merge queue rule for `refs/heads/main` to **Maximum pull requests to merge = 3** and **Maximum pull requests to build = 3**. API operators may instead `GET /repos/chase-sets/chase-sets/rulesets/17097957`, preserve the existing ruleset payload, and `PUT /repos/chase-sets/chase-sets/rulesets/17097957` with the `merge_queue` rule parameters `max_entries_to_merge: 3` and `max_entries_to_build: 3`; keep `min_entries_to_merge: 1`, `grouping_strategy: "ALLGREEN"`, `merge_method: "SQUASH"`, and `check_response_timeout_minutes: 120`. The check response timeout is 120 minutes because a 60-minute timeout ejected green entries while hosted runners were backlogged (2026-11-19). The queue went from two entries to three on 2026-12-31: the median wait in the queue fell from 45.9 to 24.1 minutes, measured over 40 releases on 2027-01-01.
 
 Current repository evidence from June 1, 2026:
 
