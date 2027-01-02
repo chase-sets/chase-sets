@@ -691,18 +691,27 @@ describe("the platform API's native host in its pod", () => {
       ...Object.entries(stripeSettings).map(
         ([as, setting]) => `components.platform-api.nativeHost.componentEnvAs.${as}=${setting}`,
       ),
+      `components.platform-api.nativeHost.env.${prepaid}=true`,
+    ]);
+    // The worker holds added money too. Its setting comes behind the whole list that every preview's worker has.
+    const workerEnv = preview.components["platform-worker"].env;
+    expect(workerEnv.map(({ name }) => name)).not.toContain(prepaid);
+    const entry = `components.platform-worker.env[${workerEnv.length}]`;
+    expect(args.filter((arg) => arg.startsWith("components.platform-worker.env"))).toEqual([
+      `${entry}.name=${prepaid}`,
+      `${entry}.value=true`,
     ]);
 
     const nativeHost = {
       ...nativeApiPreviewHost.nativeHost,
       alone: true,
       componentEnvAs: stripeSettings,
-      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts },
+      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts, [prepaid]: "true" },
     };
     const global = { ...preview.global, envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview" } };
     const both = workload(documents(render({ ...preview, global }))).spec.template.spec;
     const alone = workload(documents(render({ ...withApi(preview, { nativeHost }), global }))).spec.template.spec;
-    // The host is the one of every preview. It differs in two settings and in what it asks Stripe with, which is the
+    // The host is the one of every preview. It differs in three settings and in what it asks Stripe with, which is the
     // component's own: the key and the secrets by their place in the preview's Secret.
     const [component, native] = both.containers;
     const taken = Object.entries(stripeSettings).map(([as, setting]) => {
@@ -716,7 +725,7 @@ describe("the platform API's native host in its pod", () => {
     const env = native.env.map((one) =>
       one.name === "PLATFORM_API_NATIVE_CONTEXTS" ? { ...one, value: contexts } : one,
     );
-    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" });
+    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" }, { name: prepaid, value: "true" });
     const [{ env: aloneEnv, ...aloneHost }, ...rest] = alone.containers;
     expect(rest).toEqual([]);
     const byName = (one, other) => one.name.localeCompare(other.name);
