@@ -1,7 +1,7 @@
 use std::{collections::HashMap, future::Future};
 
 use serde_json::{
-    from_str, json,
+    from_str,
     value::{RawValue, to_raw_value},
 };
 
