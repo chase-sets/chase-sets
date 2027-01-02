@@ -129,6 +129,20 @@ describe("the printings TCGdex leaves out", () => {
       ["Standard Set Foil"],
       ["Parallel Set - Reverse Foil", "product:208512"],
     ]);
+    // swsh1-179, which TCGdex lists with a plain reverse foil as well.
+    const both = {
+      variants: { ...ordinaryOnly, reverse: true },
+      variants_detailed: [
+        { type: "normal" },
+        { type: "reverse" },
+        { type: "reverse", foil: "quickball", thirdParty: { tcgplayer: 208511 } },
+      ],
+      pricing: sold(208511, "normal", "reverse-holofoil"),
+    };
+    expect(read("swsh1", both)).toEqual([
+      ["Standard Set", "product:208511"],
+      ["Parallel Set - Reverse Foil", "product:208511:reverse-holofoil"],
+    ]);
   });
 
   it.each([
