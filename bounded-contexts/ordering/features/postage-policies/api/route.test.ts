@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { PackagePlan } from "@chase-sets/product-measures";
 import type { OrderingApiEnv } from "../../../api";
 import { createPostagePolicyRoutes } from "./route";
@@ -29,10 +31,34 @@ function createApp(services: Partial<PostagePolicyServices>, permissions: readon
     await next();
   });
   app.route("/", createPostagePolicyRoutes(services as PostagePolicyServices));
+  app.onError(errorHandler);
   return app;
 }
 
 describe("ordering postage policy routes", () => {
+  it.each([
+    ["createPolicy", "POST", "/"],
+    ["revisePolicy", "PUT", "/opp_test"],
+    ["activatePolicy", "POST", "/opp_test/activate"],
+    ["clonePolicy", "POST", "/opp_test/clone"],
+    ["retirePolicy", "POST", "/opp_test/retire"],
+  ] as const)("does not refuse a change that may be stored: %s", async (service, method, path) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const response = await createApp({ [service]: failing }, ["postage-policies.manage"]).request(path, {
+        method,
+        body: "{}",
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(failing).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("requires manage permission for activation", async () => {
     const activatePolicy = vi.fn();
     const app = createApp({ activatePolicy }, ["postage-policies.view"]);

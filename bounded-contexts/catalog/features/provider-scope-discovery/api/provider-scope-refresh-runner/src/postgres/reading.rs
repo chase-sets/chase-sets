@@ -1,5 +1,5 @@
 //! What a provider lists, all of it read before any is kept (`collectTargetOptions`).
-use super::{CATALOG, READING, Settings, Stop, get};
+use super::{Place, READING, Settings, Stop, get};
 use crate::{
     observation::{Observation, Target},
     options::{self, Key},
@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_projection_runner::{
     js,
-    postgres::{Error, Handler, append::now, steps::Steps},
+    postgres::{Error, Handler, append::now},
     signals,
 };
 use serde_json::Value;
@@ -94,7 +94,7 @@ pub struct Listing {
 /// Reads what every question asks for. One that cannot be answered fails them all, before
 /// any list is kept.
 pub async fn read(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     settings: &Settings,
     questions: Vec<Question>,
 ) -> Result<Vec<Listing>, Stop> {
@@ -112,15 +112,15 @@ pub async fn read(
             .access(&target.provider_key, &target.unit_key);
         let is_stored = matches!(access, Access::CacheOnly);
         let answer = match is_stored {
-            true => stored(steps, &question).await,
-            false => asked(steps, &mut lists, &question).await,
+            true => stored(place, &question).await,
+            false => asked(place, &mut lists, &question).await,
         };
         let pages = match &answer {
             Ok((observations, is_fresh)) => pages(observations.len(), is_stored, *is_fresh),
             // Whoever holds the lease now asks again.
             Err(Stop::Database(Error::Drain | Error::Lease)) => Vec::new(),
             // The run fails all the same. Operators still pick from what was stored earlier.
-            Err(_) if !is_stored => match stored(steps, &question).await {
+            Err(_) if !is_stored => match stored(place, &question).await {
                 Ok(_) => vec![STALE],
                 Err(ends @ Stop::Database(Error::Drain | Error::Lease)) => return Err(ends),
                 Err(_) => vec![FAILED],
@@ -185,7 +185,7 @@ type Answer = (Vec<Observation>, bool);
 
 /// Asks a provider for a list and stores its options, which operators pick from too.
 async fn asked(
-    steps: &mut Steps<'_>,
+    place: &mut impl Place,
     lists: &mut Lists<'_>,
     question: &Question,
 ) -> Result<Answer, Stop> {
@@ -200,8 +200,8 @@ async fn asked(
         Some((js::stringify(&Value::Array(options)), count, observations))
     });
     let (options, count, observations) = made.await?.ok_or(Error::State)?;
-    steps
-        .on(CATALOG, async |handler: &mut Handler<'_>| {
+    place
+        .on(async |handler: &mut Handler<'_>| {
             let store = handler.prepare(STORE).await?;
             handler
                 .execute(
@@ -227,10 +227,10 @@ async fn asked(
 }
 
 /// The options stored earlier, where a provider may not be asked.
-async fn stored(steps: &mut Steps<'_>, question: &Question) -> Result<Answer, Stop> {
+async fn stored(place: &mut impl Place, question: &Question) -> Result<Answer, Stop> {
     let (key, at) = (Key::of(question).hash(), now()?);
-    let row = steps
-        .on(CATALOG, async |handler: &mut Handler<'_>| {
+    let row = place
+        .on(async |handler: &mut Handler<'_>| {
             let stored = handler.prepare(STORED).await?;
             let rows = handler.query(&stored, &[&key, &at]).await?;
             let read = |row| Ok((get::<Value>(row, 0)?, get::<bool>(row, 1)?));

@@ -495,6 +495,7 @@ dependencies = [
  "chase-sets-catalog-api",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-scope-sync-batch-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
@@ -502,6 +503,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tokio-postgres",
 ]
 
@@ -541,6 +543,7 @@ dependencies = [
  "chrono",
  "http",
  "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",

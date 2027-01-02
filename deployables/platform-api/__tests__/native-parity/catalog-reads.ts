@@ -77,6 +77,7 @@ export async function callers(bench: Bench) {
     ["GET", "/source-observations/bulk-jobs/active", 200],
     ["GET", "/source-observations/bulk-jobs/nothing", 404],
     ["GET", "/source-observations/bulk-jobs/nothing/outcome", 404],
+    ["GET", "/source-observations/scopes/nothing/promotion", 200],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   const fieldRule = { fieldId: field.active, required: true };

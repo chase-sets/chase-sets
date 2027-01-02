@@ -212,8 +212,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0x5b94_3743_ac12_6cdc,
         ),
-        (SCHEDULE_ROUTES, MAKE, ROUTE, 0x57e7_ed53_6c58_7fca),
-        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0xbd99_70f4_8f53_b055),
+        (SCHEDULE_ROUTES, MAKE, ROUTE, 0x7483_c5b5_e4dc_54fb),
+        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0x57c2_df7d_9945_b59c),
         (
             SCHEDULE_CHANGES,
             "    async createSchedule(",
@@ -232,8 +232,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0x0b48_62e3_cd7a_754d,
         ),
-        (AGREEMENT_ROUTES, MAKE, ROUTE, 0xe6ae_96bf_6f9c_8e15),
-        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0xc5c9_69d6_75cc_7cf6),
+        (AGREEMENT_ROUTES, MAKE, ROUTE, 0xa879_5673_fb99_78dc),
+        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0x2068_c589_74fa_ff47),
         (
             AGREEMENT_CHANGES,
             "function statedShippingAllowance(",
@@ -330,7 +330,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  function isConcurrencyConflict(",
             "    resolvePolicy: resolver",
-            0xc514_439b_e0a1_9bf9,
+            0xc1b4_bb9b_f7c9_6ca2,
         ),
         (
             WINDOWS,

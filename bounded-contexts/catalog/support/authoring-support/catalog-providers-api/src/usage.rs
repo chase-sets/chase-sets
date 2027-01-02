@@ -53,6 +53,11 @@ impl Account {
         }
     }
 
+    /// Who is asked for it, and for the sets it pays for.
+    pub fn scrydex(&self) -> &Scrydex {
+        &self.scrydex
+    }
+
     /// Where its credits are counted.
     pub fn slot(&self) -> &CountAccountSlot {
         &self.slot
