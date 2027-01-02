@@ -399,6 +399,12 @@ function validChannelsCandidate(
         vi.fn<ChannelsServices["connectorFeed"]["readConnectorLivenessAuthorityInTransaction"]>(),
       listConnectorLivenessCandidates: vi.fn<ChannelsServices["connectorFeed"]["listConnectorLivenessCandidates"]>(),
     } satisfies Partial<ChannelsServices["connectorFeed"]>,
+    policies: {
+      createPolicyDocument: vi.fn(),
+      replacePolicyDocument: vi.fn(),
+      revisePolicyDocument: vi.fn(),
+      resolvePolicy: vi.fn(),
+    },
     projectors: [],
     db: {},
   } satisfies Record<keyof ChannelsServices, unknown>;
