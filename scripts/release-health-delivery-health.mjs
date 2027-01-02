@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
-import { classifyPrScope } from "./lib/pr-scope-policy-v1.mjs";
+import { classifyPrScope, patchProvenance } from "./lib/pr-scope-policy-v1.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -84,14 +84,17 @@ const EPHEMERAL_FAILURE_PHASES = new Set([
 const EPHEMERAL_WORKLOADS = new Set(["platform-smoke", "stripe-money-smoke"]);
 const EPHEMERAL_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 const EPHEMERAL_RECORD_MAX_BYTES = 256 * 1024;
-// A finished deploy attempt never changes. Each record's artifact keeps what the collector read of it,
-// so the next collection opens only runs that are new, rerun or were still running.
+// A finished run attempt never changes, and a pull request says when it last did. Each record's artifact
+// keeps what the collector read of them, so the next collection opens only what is new or has changed.
 const FACTS_VERSION = "delivery-health-facts/v1";
 const FACTS_FILE = "delivery-health-facts.json";
 const FACTS_WORKFLOW = "platform-delivery-health.yml";
 const FACTS_MAX_BYTES = 64 * 1024 * 1024;
 // The run list can report a run as finished slightly before its last job settles.
 const FACTS_SETTLE_MS = 600_000;
+// Releases and every other workflow spend the same hourly allowance, about 1,000 requests of it,
+// and this job sees only the counter that answers its own requests. Optional reads stop this far above zero.
+const SHARED_QUOTA_RESERVE = 1_500;
 
 export function parseDeliveryHealthArgs(argv, env = process.env) {
   const timeout = readEnv("DELIVERY_HEALTH_TIMEOUT_MS", env);
@@ -205,55 +208,54 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return fallback;
     }
   };
+  const previousFacts = running() ? await fetchPreviousFacts(client, options.repository) : null;
+  const kept = (name) => (plainObject(previousFacts?.[name]) ? previousFacts[name] : {});
   let deployHistoryRead = false;
-  const [
-    pullHistory,
-    platformPrHistory,
-    dispatchRuns,
-    deployRuns,
-    ephemeralRuns,
-    circuitIssues,
-    openCircuitIssues,
-    previousFacts,
-  ] = await Promise.all([
-    safely(
-      "pull-requests",
-      () =>
-        fetchPullRequests(
+  const [pullHistory, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
+    await Promise.all([
+      safely(
+        "pull-requests",
+        () =>
+          fetchPullRequests(
+            client,
+            options.repository,
+            window,
+            policy.collection.maxPages,
+            policy.collection.concurrency,
+            kept("pulls"),
+          ),
+        null,
+      ),
+      safely("platform-pr-runs", () =>
+        fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
+      ),
+      safely("release-dispatch-runs", () =>
+        fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
+      ),
+      safely("platform-deploy-runs", async () => {
+        const runs = await fetchPlatformDeployRuns(
           client,
-          options.repository,
+          workflows.platformDeploy,
           window,
           policy.collection.maxPages,
-          policy.collection.concurrency,
-        ),
-      null,
-    ),
-    safely("platform-pr-runs", () =>
-      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
-    ),
-    safely("release-dispatch-runs", () =>
-      fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
-    ),
-    safely("platform-deploy-runs", async () => {
-      const runs = await fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages);
-      deployHistoryRead = true;
-      return runs;
-    }),
-    safely("ephemeral-verification-runs", () =>
-      fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
-    ),
-    safely(
-      "delivery-failure-signatures",
-      () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
-      null,
-    ),
-    safely(
-      "open-delivery-circuit-titles",
-      () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
-      null,
-    ),
-    running() ? fetchPreviousFacts(client, options.repository) : null,
-  ]);
+        );
+        deployHistoryRead = true;
+        return runs;
+      }),
+      safely("ephemeral-verification-runs", () =>
+        fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
+      ),
+      safely(
+        "delivery-failure-signatures",
+        () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+      safely(
+        "open-delivery-circuit-titles",
+        () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+    ]);
   const { pulls = [], mergeTime = null } = pullHistory ?? {};
 
   const platformPrRuns = selectWorkflowRuns(platformPrHistory, window);
@@ -315,7 +317,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
 
   const actualRuns = deployRuns.filter((run) => run.event === "workflow_dispatch");
   const reusedFacts = new Map(
-    actualRuns.map((run) => [String(run.id), reusableDeployFact(run, previousFacts)]).filter(([, fact]) => fact),
+    actualRuns.map((run) => [String(run.id), reusableDeployFact(run, kept("deployRuns"))]).filter(([, fact]) => fact),
   );
   const unreadRuns = actualRuns.filter((run) => !reusedFacts.has(String(run.id)));
   const jobRuns = [...unreadRuns, ...ephemeralRuns];
@@ -363,7 +365,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
 
-  const platformPrTiming = await collectPlatformPrTiming({
+  const { kept: timingFacts, ...platformPrTiming } = await collectPlatformPrTiming({
+    previous: kept("timing"),
     history: platformPrHistory,
     window,
     recentStart: buildWindows(window.end, policy.windows).rolling24h.start,
@@ -429,12 +432,23 @@ async function collectSourceData({ options, policy, client, queryStart }) {
                 },
               ]),
           )
-        : (previousFacts?.deployRuns ?? {}),
+        : kept("deployRuns"),
+      timing: timingFacts ?? kept("timing"),
+      pulls: pullHistory
+        ? Object.fromEntries(
+            pulls
+              .filter((pull) => !pull.nestedDataTruncated && Number.isSafeInteger(pull.changedFiles))
+              .map(({ number, updatedAt, changedFiles, files, reviewCount, approvedReviewCount }) => [
+                number,
+                { updatedAt, changedFiles, files, reviewCount, approvedReviewCount },
+              ]),
+          )
+        : kept("pulls"),
     },
   };
 }
 
-// Any doubt about the previous record means no facts, and every run is read as before.
+// Any doubt about the previous record means no facts, and everything is read as before.
 async function fetchPreviousFacts(client, repository) {
   try {
     const listed = await client.json(
@@ -477,13 +491,11 @@ async function readFactsArtifact(client, repository, run) {
   });
   if (entries.size !== 1) return null;
   const facts = JSON.parse([...entries.values()][0].toString("utf8"));
-  return facts?.schemaVersion === FACTS_VERSION &&
-    facts.repository === repository &&
-    facts.deployRuns !== null &&
-    typeof facts.deployRuns === "object" &&
-    !Array.isArray(facts.deployRuns)
-    ? facts
-    : null;
+  return facts?.schemaVersion === FACTS_VERSION && facts.repository === repository ? facts : null;
+}
+
+function plainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function finishedDeployRun(run) {
@@ -502,7 +514,7 @@ function settledDeployRun(run, checkedAt) {
 // A rerun raises the attempt and restarts the run, so a kept fact matches one finished attempt only.
 function reusableDeployFact(run, facts) {
   const runId = String(run.id);
-  const fact = facts && Object.hasOwn(facts.deployRuns, runId) ? facts.deployRuns[runId] : null;
+  const fact = Object.hasOwn(facts, runId) ? facts[runId] : null;
   const objects = (values) =>
     Array.isArray(values) && values.every((value) => value !== null && typeof value === "object");
   if (
@@ -531,6 +543,18 @@ function deployJobFacts(job) {
     started_at: job.started_at,
     completed_at: job.completed_at,
     steps: (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion })),
+  };
+}
+
+// Every field the delivery-health numbers read from a changed file. Of a patch they read its provenance only.
+function pullFileFacts(file) {
+  return {
+    filename: file.filename,
+    status: file.status,
+    previous_filename: file.previous_filename,
+    additions: file.additions,
+    deletions: file.deletions,
+    patch: patchProvenance(file.patch),
   };
 }
 
@@ -1860,7 +1884,7 @@ function parseRepositoryPath(pathname) {
   };
 }
 
-async function fetchPullRequests(client, repository, window, maxPages, concurrency) {
+async function fetchPullRequests(client, repository, window, maxPages, concurrency, previous) {
   const pulls = await collectPartitionedHistory({
     end: window.end,
     maxPages,
@@ -1881,7 +1905,7 @@ async function fetchPullRequests(client, repository, window, maxPages, concurren
   ]);
   return {
     mergeTime: { start: window.start, end: window.end, timing: summarizeMergedHistory(pulls, window) },
-    pulls: await enrichPullRequestWindow(client, selected, maxPages, concurrency),
+    pulls: await enrichPullRequestWindow(client, selected, maxPages, concurrency, previous),
   };
 }
 
@@ -1980,17 +2004,32 @@ async function fetchPullRequestPartition(client, query, first, maxPages) {
   throw new Error("pull_collection_incomplete");
 }
 
-async function enrichPullRequestWindow(client, pulls, maxPages, concurrency) {
+async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, previous) {
   const missing = pulls.filter(
     (pull) =>
       !Number.isSafeInteger(pull.changedFiles) || !Array.isArray(pull.files) || !Number.isSafeInteger(pull.reviewCount),
   );
   await mapConcurrent(missing, concurrency, async (pull) => {
+    // Every push, review and merge moves a pull request's update time, so an unmoved one reads as before.
+    const known = Object.hasOwn(previous, pull.number) ? previous[pull.number] : null;
+    if (
+      known?.updatedAt === pull.updatedAt &&
+      Number.isSafeInteger(known.changedFiles) &&
+      Array.isArray(known.files) &&
+      known.files.every(plainObject) &&
+      Number.isSafeInteger(known.reviewCount) &&
+      Number.isSafeInteger(known.approvedReviewCount)
+    ) {
+      const { changedFiles, files, reviewCount, approvedReviewCount } = known;
+      Object.assign(pull, { changedFiles, files: files.map(pullFileFacts), reviewCount, approvedReviewCount });
+      Object.assign(pull, { reviewsTruncated: false, filesTruncated: false, nestedDataTruncated: false });
+      return;
+    }
     try {
       const detail = await client.json(`/pulls/${pull.number}`, { advisory: true });
       if (!Number.isSafeInteger(pull.changedFiles) && Number.isSafeInteger(detail?.changed_files))
         pull.changedFiles = detail.changed_files;
-      if (pull.files === null) pull.files = await fetchPullFiles(client, pull.number, maxPages);
+      if (pull.files === null) pull.files = (await fetchPullFiles(client, pull.number, maxPages)).map(pullFileFacts);
       if (!Number.isSafeInteger(pull.reviewCount)) {
         const reviews = await fetchPullReviews(client, pull.number, maxPages);
         pull.reviewCount = reviews.length;
@@ -2074,6 +2113,7 @@ function selectWorkflowRuns(runs, window) {
 }
 
 async function collectPlatformPrTiming({
+  previous,
   history,
   window,
   recentStart,
@@ -2101,19 +2141,35 @@ async function collectPlatformPrTiming({
     .sort((left, right) => Date.parse(startedAt(right)) - Date.parse(startedAt(left)));
   const priority = new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN]);
   const ordered = [...new Set([...priority, ...recent])];
-  // Keep separate bounds for ordinary runs and bursts. Do not consume the remaining quota
-  // needed by issue publication, or substitute list timestamps for unavailable attempts.
+  // Keep separate bounds for ordinary runs and bursts. Do not consume the quota that issue
+  // publication and other workflows need, or substitute list timestamps for unavailable attempts.
   // One missing sample withholds the 24-hour p90, so a busy day may look up more than 300 runs.
+  // The lowest remaining count of any answer stands for every counter GitHub may be keeping.
   const { rateLimitRemaining } = client.status();
-  const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 0;
-  const limit = Math.min(Math.max(300, priority.size), 900);
-  const admitted = new Set(ordered.slice(0, Math.min(limit, available)));
+  let lookups = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - SHARED_QUOTA_RESERVE) : 0;
+  const admitted = new Set(ordered.slice(0, Math.min(Math.max(300, priority.size), 900)));
   const signal = AbortSignal.timeout(60_000);
+  const kept = {};
   const runs = await mapConcurrent(ordered, concurrency, async (run) => {
     const started = startedAt(run);
     const timing = { event: run.event, startedAt: started, seconds: null };
-    if (signal.aborted || !admitted.has(run) || !validateWorkflowAttempt(run, run, repository, run.run_attempt))
-      return timing;
+    if (!admitted.has(run) || !validateWorkflowAttempt(run, run, repository, run.run_attempt)) return timing;
+    const keep = (seconds) => {
+      kept[run.id] = { attempt: run.run_attempt, conclusion: run.conclusion, startedAt: started, seconds };
+      return { ...timing, seconds };
+    };
+    // An attempt's end was read exactly once before; only unread attempts cost a request.
+    const known = Object.hasOwn(previous, run.id) ? previous[run.id] : null;
+    if (
+      known?.attempt === run.run_attempt &&
+      known.conclusion === run.conclusion &&
+      known.startedAt === started &&
+      Number.isSafeInteger(known.seconds) &&
+      known.seconds >= 0
+    )
+      return keep(known.seconds);
+    if (signal.aborted || lookups < 1) return timing;
+    lookups -= 1;
     try {
       const exact = await client.json(`/actions/runs/${run.id}/attempts/${run.run_attempt}`, {
         advisory: true,
@@ -2130,12 +2186,12 @@ async function collectPlatformPrTiming({
       // The history read takes minutes. A run that finished after the cutoff was still running
       // at the cutoff, so it is not a missing sample.
       if (Date.parse(exact.updated_at) > Date.parse(window.end)) return null;
-      return { ...timing, seconds: durationSeconds(started, exact.updated_at) };
+      return keep(durationSeconds(started, exact.updated_at));
     } catch {
       return timing;
     }
   });
-  return { historyComplete: true, runs: runs.filter(Boolean) };
+  return { historyComplete: true, runs: runs.filter(Boolean), kept };
 }
 
 async function fetchRunJobs(client, runId, maxPages, runAttempt = null) {

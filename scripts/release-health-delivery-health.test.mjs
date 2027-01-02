@@ -492,7 +492,8 @@ describe("scheduled collection", () => {
               else throw new Error("unexpected historical timing lookup");
             } else response = await fixture.fetchImpl(input, request);
             if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
-              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
+              // Two lookups fit above the share left for other workflows; none fit at it.
+              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "1500" : "1502");
             // Search has its own, much smaller quota and must not stand in for the core one.
             if (path === "/search/issues") {
               response.headers.set("x-ratelimit-remaining", "27");
@@ -2769,7 +2770,7 @@ describe("release-health artifact archives", () => {
   });
 });
 
-describe("kept deploy-run facts", () => {
+describe("facts kept from the previous record", () => {
   const checkedAt = "2026-07-18T12:00:00.000Z";
   const factsWorkflow = ".github/workflows/platform-delivery-health.yml";
   const listed = (id, conclusion, overrides = {}) => {
@@ -2851,23 +2852,40 @@ describe("kept deploy-run facts", () => {
     },
   });
   // GitHub's answers for a repository whose only history is these deploy runs.
-  const transport = ({ runs, jobs, records }, { previous, failedJobs = [] } = {}) => {
+  const transport = (
+    { runs, jobs, records, prRuns = [], pulls = [], pullFiles = {}, pullReviews = {} },
+    { previous, failedJobs = [], remaining = "4000" } = {},
+  ) => {
     const ledger = [];
-    const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+    const json = (body) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "x-ratelimit-remaining": remaining } });
     const fetchImpl = async (url) => {
       const parsed = new URL(url);
       const path = parsed.pathname.replace("/repos/" + testRepository, "");
       ledger.push(path);
       if (path === "/graphql")
         return json({
-          data: { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+          data: {
+            search: { issueCount: pulls.length, nodes: pulls, pageInfo: { hasNextPage: false, endCursor: null } },
+          },
         });
       if (path === "/search/issues") return json({ total_count: 0, items: [] });
+      const pull = /^\/pulls\/(\d+)(\/files|\/reviews)?$/.exec(path);
+      if (pull?.[2] === "/files") return json(pullFiles[pull[1]]);
+      if (pull?.[2] === "/reviews") return json(pullReviews[pull[1]]);
+      if (pull) return json({ number: Number(pull[1]), changed_files: pullFiles[pull[1]].length });
       if (path === "/actions/workflows/platform-delivery-health.yml/runs")
         return json({ total_count: previous ? 1 : 0, workflow_runs: previous ? [previous.run] : [] });
       if (path === "/actions/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
         return json({ total_count: runs.length, workflow_runs: runs });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.platformPr + "/runs")
+        return json({ total_count: prRuns.length, workflow_runs: prRuns });
       if (path.includes("/workflows/")) return json({ total_count: 0, workflow_runs: [] });
+      const attempt = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
+      if (attempt) {
+        const listedRun = prRuns.find((run) => run.id === Number(attempt[1]));
+        return json({ ...listedRun, run_attempt: Number(attempt[2]), updated_at: iso(30) });
+      }
       const [, kind, id, part] = /^\/actions\/(runs|artifacts)\/(\d+)\/(jobs|artifacts|zip)$/.exec(path) ?? [];
       if (part === "jobs") {
         if (failedJobs.includes(Number(id))) return new Response("{}", { status: 500 });
@@ -3053,16 +3071,196 @@ describe("kept deploy-run facts", () => {
     expect(second.facts).toEqual(first.facts);
   });
 
-  it("passes the previous facts on when the deploy run list cannot be read", async () => {
+  const checked = (id, overrides = {}) => ({
+    id,
+    workflow_id: 274293632,
+    event: "pull_request",
+    repository: { full_name: testRepository },
+    head_sha: "a".repeat(40),
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 1,
+    created_at: iso(60),
+    run_started_at: iso(50),
+    updated_at: iso(5),
+    ...overrides,
+  });
+  const endReads = (ledger, attempts) =>
+    ledger.filter((path) => attempts.some((attempt) => path.endsWith("/runs/" + attempt))).sort();
+  const timed = (record) => record.windows.rolling24h.prs.platformPr.combined.executionSeconds;
+
+  it("asks for a finished check run's end once, and needs no allowance for an end it kept", async () => {
+    const source = {
+      ...history(),
+      prRuns: [checked(500), checked(501, { run_attempt: 2, run_started_at: iso(45) }), checked(502)],
+    };
+    const ends = ["500/attempts/1", "500/attempts/2", "501/attempts/2", "502/attempts/1"];
+    const firstFixture = transport(source);
+    const first = await collect(firstFixture);
+    expect(endReads(firstFixture.ledger, ends)).toHaveLength(3);
+    expect(timed(first.record)).toEqual({ sampleCount: 3, p50: 1200, p90: 1200, collectionComplete: true });
+    expect(first.facts.timing).toEqual({
+      500: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 },
+      501: { attempt: 2, conclusion: "success", startedAt: iso(45), seconds: 900 },
+      502: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 },
+    });
+
+    // Nothing is left of the allowance this job may spend on lookups.
+    const secondFixture = transport(source, { previous: previousRecord(first.facts), remaining: "1500" });
+    const second = await collect(secondFixture);
+    expect(endReads(secondFixture.ledger, ends)).toEqual([]);
+    expect(timed(second.record)).toEqual(timed(first.record));
+    expect(second.facts.timing).toEqual(first.facts.timing);
+
+    const rerun = { ...source, prRuns: [checked(500, { run_attempt: 2 }), ...source.prRuns.slice(1)] };
+    const thirdFixture = transport(rerun, { previous: previousRecord(first.facts) });
+    const third = await collect(thirdFixture);
+    // The first attempt of a rerun is a separate read, for first-attempt success.
+    expect(endReads(thirdFixture.ledger, ends.slice(1))).toEqual(["/actions/runs/500/attempts/2"]);
+    expect(third.facts.timing[500]).toMatchObject({ attempt: 2, seconds: 1200 });
+
+    const { timing } = first.facts;
+    const unusable = {
+      500: { ...timing[500], startedAt: iso(51) },
+      501: { ...timing[501], conclusion: "failure" },
+      502: { ...timing[502], seconds: -1 },
+    };
+    const fourthFixture = transport(source, { previous: previousRecord({ ...first.facts, timing: unusable }) });
+    const fourth = await collect(fourthFixture);
+    expect(endReads(fourthFixture.ledger, ends)).toHaveLength(3);
+    expect(fourth.facts.timing).toEqual(timing);
+
+    // Each lookup spends one request of the allowance: two fit here, the third run stays unread.
+    const scarceFixture = transport(source, { remaining: "1502" });
+    const scarce = await collect(scarceFixture);
+    expect(endReads(scarceFixture.ledger, ends)).toHaveLength(2);
+    expect(timed(scarce.record)).toMatchObject({ sampleCount: 2, p90: null, collectionComplete: false });
+  });
+
+  it("reads a pull request's files and reviews again only after it changed", async () => {
+    const generated =
+      "@@ -1 +1 @@\n // Generated by scripts/sync-workspace-metadata.mjs. Do not edit by hand.\n" +
+      "+row\n".repeat(400);
+    const pull = {
+      number: 7,
+      state: "MERGED",
+      isDraft: false,
+      createdAt: iso(300),
+      updatedAt: iso(200),
+      mergedAt: iso(200),
+      timelineItems: { nodes: [] },
+    };
+    const changed = (filename, additions, deletions, rest = {}) => ({
+      sha: "a".repeat(40),
+      filename,
+      status: "modified",
+      additions,
+      deletions,
+      changes: additions + deletions,
+      blob_url: "https://github.com/" + testRepository + "/blob/main/" + filename,
+      ...rest,
+    });
+    const files = [
+      changed("scripts/sync-workspace-metadata.mjs", 3, 1, { patch: "@@ -1 +1 @@\n+line" }),
+      changed("deployables/platform-api/src/generated/context-registry.ts", 400, 0, { patch: generated }),
+      // Counted for its earlier name, although its patch proves it generated.
+      changed("deployables/platform-api/src/generated/moved.ts", 7, 0, {
+        status: "renamed",
+        previous_filename: "docs/moved.md",
+        patch: generated,
+      }),
+      // Without lines or a patch, a rename counts as a file and anything else as binary.
+      changed("assets/renamed.png", 0, 0, { status: "renamed", previous_filename: "assets/old.png" }),
+      changed("assets/logo.png", 0, 0, { status: "added" }),
+    ];
+    const reviews = [
+      { id: 1, state: "APPROVED" },
+      { id: 2, state: "COMMENTED" },
+    ];
+    const source = { ...history(), pulls: [pull], pullFiles: { 7: files }, pullReviews: { 7: reviews } };
+    const pullReads = (ledger) => ledger.filter((path) => path.startsWith("/pulls/")).sort();
+    const measured = (record) => {
+      const { changedFiles, nonGeneratedChurn, reviews: reviewCounts, prScope } = record.windows.rolling24h.prs;
+      return { changedFiles, nonGeneratedChurn, reviewCounts, prScope };
+    };
+
+    const firstFixture = transport(source);
+    const first = await collect(firstFixture);
+    expect(pullReads(firstFixture.ledger)).toEqual(["/pulls/7", "/pulls/7/files", "/pulls/7/reviews"]);
+    const untrimmed = buildDeliveryHealth({
+      checkedAt,
+      publicationMode: "hourly",
+      repository: testRepository,
+      policy,
+      source: {
+        pulls: [
+          {
+            number: 7,
+            state: "MERGED",
+            createdAt: pull.createdAt,
+            updatedAt: pull.updatedAt,
+            readyForReviewAt: pull.createdAt,
+            mergedAt: pull.mergedAt,
+            changedFiles: 5,
+            reviewCount: 2,
+            approvedReviewCount: 1,
+            files,
+          },
+        ],
+        platformPrRuns: [],
+        deployRuns: [],
+        ephemeralRuns: [],
+        circuits: [],
+        artifactFailures: [],
+      },
+    });
+    expect(measured(first.record)).toEqual(measured(untrimmed.record));
+    // The generated file is left out only through the header in its patch.
+    expect(measured(first.record)).toMatchObject({
+      changedFiles: { p50: 5 },
+      reviewCounts: { submitted: 2, approved: 1 },
+      prScope: { evaluated: 1, normalizedLines: { p50: 11 }, normalizedFiles: { p50: 3 } },
+    });
+    expect(first.facts.pulls[7].files[1].patch).toBe(
+      "// Generated by scripts/sync-workspace-metadata.mjs. Do not edit by hand.",
+    );
+    expect(JSON.stringify(first.facts.pulls)).not.toMatch(/blob_url|\+row/);
+
+    const secondFixture = transport(source, { previous: previousRecord(first.facts) });
+    const second = await collect(secondFixture);
+    expect(pullReads(secondFixture.ledger)).toEqual([]);
+    expect(measured(second.record)).toEqual(measured(first.record));
+    expect(second.facts.pulls).toEqual(first.facts.pulls);
+
+    const moved = { ...source, pulls: [{ ...pull, updatedAt: iso(100) }] };
+    const thirdFixture = transport(moved, { previous: previousRecord(first.facts) });
+    const third = await collect(thirdFixture);
+    expect(pullReads(thirdFixture.ledger)).toHaveLength(3);
+    expect(third.facts.pulls[7].updatedAt).toBe(iso(100));
+
+    const unusable = { ...first.facts, pulls: { 7: { ...first.facts.pulls[7], files: [null] } } };
+    const fourthFixture = transport(source, { previous: previousRecord(unusable) });
+    await collect(fourthFixture);
+    expect(pullReads(fourthFixture.ledger)).toHaveLength(3);
+  });
+
+  it("passes the previous facts on when the lists they are compared with cannot be read", async () => {
     const first = await collect(transport(history()));
-    const fixture = transport(history(), { previous: previousRecord(first.facts) });
+    const previous = {
+      ...first.facts,
+      timing: { 500: { attempt: 1, conclusion: "success", startedAt: iso(50), seconds: 1200 } },
+      pulls: { 7: { updatedAt: iso(200), changedFiles: 0, files: [], reviewCount: 0, approvedReviewCount: 0 } },
+    };
+    const fixture = transport(history(), { previous: previousRecord(previous) });
+    const { platformDeploy, platformPr } = policy.collection.workflowSources;
+    const unreadable = ["/graphql", "/workflows/" + platformDeploy + "/runs", "/workflows/" + platformPr + "/runs"];
     const fetchImpl = async (url) =>
-      String(url).includes("/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
+      unreadable.some((path) => new URL(url).pathname.endsWith(path))
         ? new Response("{}", { status: 500 })
         : fixture.fetchImpl(url);
     const second = await collect({ fetchImpl });
     expect(second.record.completeness.status).not.toBe("complete");
-    expect(second.facts.deployRuns).toEqual(first.facts.deployRuns);
+    expect(second.facts).toEqual(previous);
   });
 
   it("writes the facts beside the record, in the folder the workflow uploads under the name the next run looks for", async () => {
