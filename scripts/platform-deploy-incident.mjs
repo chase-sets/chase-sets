@@ -65,7 +65,7 @@ const ROOT_CAUSES = Object.freeze({
     affectedComponent: "staging-platform-worker",
   },
   "staging-advisory-seed-or-e2e": {
-    summary: "A staging advisory seed or end-to-end check failed.",
+    summary: "A staging advisory end-to-end check failed.",
     remediation:
       "Inspect the redacted seed or E2E evidence and repair the advisory check without weakening blocking gates.",
     phase: "staging-advisory",
