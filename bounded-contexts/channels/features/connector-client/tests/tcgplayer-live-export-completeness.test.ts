@@ -209,7 +209,7 @@ describe("tcgplayer-live-export-completeness guard mutants", () => {
     },
     {
       name: "record cap mapped to parse refusal",
-      rewrite: ['parsed.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused"', '"parse-refused"'],
+      rewrite: ['read.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused"', '"parse-refused"'],
       reply: { body: liveExportCsv(6) },
       candidate: "cap-exceeded",
       limits: { maxBytes: 1_048_576, maxRecords: 5 },
