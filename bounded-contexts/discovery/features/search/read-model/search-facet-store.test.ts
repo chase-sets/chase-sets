@@ -8,7 +8,7 @@ import { isUnfilteredSearch, storedUnfilteredCounts, UNFILTERED_COUNTING_RULE } 
 
 const STORE = "discovery_search_unfiltered_counts";
 const SUMMARIES = "'field'::text AS kind";
-const CATEGORIES = "COUNT(DISTINCT item.catalog_item_id)";
+const CATEGORIES = "SELECT category_slug AS slug, COUNT(*)::integer AS count";
 const LOCK = "pg_try_advisory_xact_lock";
 const KEY = "the key and the loader of a filtered search are not used";
 const neverLoaded = () => Promise.reject(new Error("the cache's own loader must not run"));
@@ -363,8 +363,8 @@ describe("the searches that take the stored counts", () => {
       "The statements that count an unfiltered search changed, so stored counts no longer mean what a new count " +
         "means. Give UNFILTERED_COUNTING_RULE a new name in the same change, then take the digest shown here.",
     ).toEqual({
-      rule: "2027-01-01",
-      counting: "8e629e4f314662379001dae9f8754a9dafd8a8b373f6a1a4da776fbca574d4d2",
+      rule: "2027-01-02",
+      counting: "f4ab5807a7b57b2c22c1ed4e685219f596c89691739db5766ed7f23b6a26b5c8",
     });
   });
 });
