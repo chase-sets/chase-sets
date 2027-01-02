@@ -137,6 +137,22 @@ describe("credential health classifier (AC2)", () => {
     expect(report.groups[0]).toMatchObject({ level, reasons });
   });
 
+  it("fails on day 14 for the automatic DigitalOcean targets, using the oldest copy", () => {
+    const name = "DIGITALOCEAN_ACCESS_TOKEN";
+    const automatic = entry(name, {
+      scope: ["production", "staging"],
+      valueGroups: [["production", "staging"]],
+      rotation: "automatic",
+      maxAgeDays: 14,
+      providerExpiryDays: 30,
+    });
+    const report = classify(
+      inventoryOf([automatic]),
+      metadataOf({ production: [[name, daysAgo(12)]], staging: [[name, daysAgo(14)]] }),
+    );
+    expect(report.groups[0]).toMatchObject({ level: "failure", reasons: ["digitalocean-swap-overdue"] });
+  });
+
   it("fails on age past maxAgeDays and warns within 30 days of it for assisted and external-owner entries", () => {
     const inventory = inventoryOf([entry("COOKIE", { rotation: "external-owner", owner: 8447 }), entry("OLD_KEY")]);
     const report = classify(
@@ -204,6 +220,18 @@ describe("credential health classifier (AC2)", () => {
       ["REQUIRED_KEY", "warning", ["missing-from-scope"]],
       ["UNSET_SIGNING_KEY", "success", []],
     ]);
+  });
+
+  it.each([
+    [null, "success", []],
+    [0.5, "success", []],
+    [1, "failure", ["expired-on-demand-credential-still-set"]],
+  ])("requires cleanup, not renewal, for an on-demand credential at age %s", (age, level, reasons) => {
+    const name = "ENVIRONMENT_SECRETS_TOKEN";
+    const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
+    const inventory = inventoryOf([raw.secrets.find((secret) => secret.name === name)]);
+    const report = classify(inventory, metadataOf({ production: age === null ? [] : [[name, daysAgo(age)]] }));
+    expect(report.groups[0]).toMatchObject({ name, level, reasons });
   });
 
   it("retains the Bitwarden-only staging persona missing-from-scope warning", () => {
@@ -1118,7 +1146,8 @@ describe("platform credential health workflow (AC4)", () => {
     ["a dropped environment row", (mutant) => mutant.jobs.liveness.strategy.matrix.scope.pop()],
     [
       "a secret exposed to every row",
-      (mutant) => (mutant.jobs.liveness.steps[1].env.PROJECTS_TOKEN = "${{ secrets.PROJECTS_TOKEN }}"),
+      (mutant) =>
+        (mutant.jobs.liveness.steps[1].env.DIGITALOCEAN_READONLY_TOKEN = "${{ secrets.DIGITALOCEAN_READONLY_TOKEN }}"),
     ],
     [
       "an agent-only secret bound in the workflow",

@@ -37,8 +37,13 @@ function runCompletionShell(directory, overrides = {}) {
     process.platform === "win32"
       ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
       : "bash";
-  // Intercept only the executable boundary; use the actual workflow Bash block.
-  const stub = `pnpm() {
+  // Intercept only the executable boundaries; use the actual workflow Bash block.
+  const stub = `gh() {
+    [[ "$*" == 'api --hostname github.com repos/chase-sets/chase-sets/environments/production/secrets/public-key' ]] || return 44
+    printf '%s' 'synthetic public key'
+    return "\${SYNTHETIC_GH_EXIT:-0}"
+  }
+  pnpm() {
     [[ ! -v STRIPE_WEBHOOK_DELIVERY_CAPTURE ]] || return 42
     printf '%s\\0' "$@"
     if [[ "\${@:(-2):1}" == --delivery-file ]]; then
@@ -132,13 +137,41 @@ describe("production Stripe webhook endpoint creation workflow", () => {
 
   it("keeps credentials step-scoped and pipes the signing secret only to the production GitHub secret", () => {
     expect(createWorkflow).toContain("STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}");
-    expect(createWorkflow).toContain("GH_TOKEN: ${{ secrets.ENVIRONMENT_SECRETS_TOKEN }}");
+    expect(createStep.env.GH_TOKEN).toBe(
+      "${{ (inputs.operation == 'create-canonical' || inputs.phase == 'prepare') && secrets.ENVIRONMENT_SECRETS_TOKEN || '' }}",
+    );
     expect(createWorkflow).not.toContain("GH_TOKEN: ${{ github.token }}");
     expect(createWorkflow).toContain('pnpm run ops stripe:webhook-endpoint -- "${args[@]}"');
     expect(createWorkflow).toContain("- create-canonical");
     expect(createWorkflow).toContain("- replace-version");
     expect(createWorkflow).toContain(' --phase "$PHASE"');
     expect(createWorkflow).toContain("STRIPE_WEBHOOK_SECRET_PREVIOUS: ${{ secrets.STRIPE_WEBHOOK_SECRET_PREVIOUS }}");
+  });
+
+  it.each([
+    ["create-canonical", "complete"],
+    ["replace-version", "prepare"],
+  ])("requires an on-demand GitHub token before running %s in %s", (operation, phase) => {
+    const inputs = { OPERATION: operation, PHASE: phase };
+    const rejected = runCompletionShell(tmpdir(), inputs);
+    expect(rejected.status, rejected.error?.message ?? rejected.stderr).toBe(1);
+    expect(rejected.stderr).toContain("Missing or unusable production ENVIRONMENT_SECRETS_TOKEN");
+    expect(rejected.stderr).toContain("one-day fine-grained GitHub token");
+    expect(rejected.stdout).toBe("");
+    const denied = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic", SYNTHETIC_GH_EXIT: "1" });
+    expect(denied.status, denied.error?.message ?? denied.stderr).toBe(1);
+    expect(denied.stderr).toBe(rejected.stderr);
+    expect(denied.stdout).toBe("");
+    const allowed = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic" });
+    expect(allowed.status, allowed.error?.message ?? allowed.stderr).toBe(0);
+    expect(allowed.stdout).toContain(operation);
+    expect(allowed.stdout).not.toContain("synthetic public key");
+  });
+
+  it("permits replacement completion without the GitHub token", () => {
+    const completion = runCompletionShell(tmpdir(), { SYNTHETIC_GH_EXIT: "1" });
+    expect(completion.status, completion.error?.message ?? completion.stderr).toBe(0);
+    expect(completion.stdout).toContain("complete");
   });
 
   it("uses only a step-scoped capture, bounds bytes, and removes the runner file on failure", () => {
@@ -160,7 +193,7 @@ describe("production Stripe webhook endpoint creation workflow", () => {
         expect(rejected.stderr).toContain("1 to 49152 bytes");
         expect(rejected.stdout).toBe("");
       }
-      const prepare = runCompletionShell(directory, { ...optedIn, PHASE: "prepare" });
+      const prepare = runCompletionShell(directory, { ...optedIn, PHASE: "prepare", GH_TOKEN: "synthetic" });
       expect(prepare.status, prepare.error?.message ?? prepare.stderr).toBe(1);
       expect(prepare.stderr).toContain("only allowed for replace-version completion");
       const failed = runCompletionShell(directory, {

@@ -24,8 +24,8 @@ permissions:
   checks: read
 
 concurrency:
-  # Serialize database recreation with registry cleanup and the release
-  # workflow that builds and deploys the image after this reset.
+  # Serialize database recreation with the release workflow that builds and
+  # deploys the image after this reset.
   group: platform-registry-mutation
   cancel-in-progress: false
 

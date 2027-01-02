@@ -93,7 +93,7 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
             budget::LOCK,
             &format!("const budgetLock = \"{}\";", budget::LOCKED),
             budget::USED,
-            "const deferred = censusDeferral(usage, intent, limits, kept);",
+            "const deferrals = censusDeferrals(usage, intent, limits, kept); const refusing = mayWait ? ",
         ],
     );
     found(
@@ -102,7 +102,8 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
             "export const maximumLegacyPages = 30;",
             "return { checks, longChecks: checks * 4, calls: checks * 10 - kept * callsPerCheck };",
             "appCallsPerDay: 2000, callsPerCheck: maximumLegacyPages + 3, windowSeconds: 24 * 60 * 60, };",
-            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; const day = dayOf(limits, kept); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return \"seller-daily\"; if (intent === \"scan\" && ",
+            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) deferrals.push(\"app-daily\"); const day = dayOf(limits, kept); if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) deferrals.push(\"seller-daily\"); if (intent === \"scan\" && ",
+            "return censusDeferrals(usage, intent, limits, kept)[0] ?? null;",
         ],
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
@@ -154,8 +155,10 @@ fn a_check_is_asked_for_with_the_incumbents_statements() {
             &reserve,
             "[limits.windowSeconds, callsToExpire]",
             "[bindingId, limits.windowSeconds, kept, day.calls, day.longChecks, day.checks]",
-            "const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay; return { reason, at: await nextCensusAt(db, bindingId, reason, limits, kept, callsToExpire) };",
-            "const waits = mayWait && deferred === \"seller-cooldown\"; if (deferred && !waits) {",
+            "const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay; let last: Date | null = null; for (const deferred of deferrals) { const at = await nextCensusAt(db, bindingId, deferred, limits, kept, callsToExpire); if (!at) return undefined; if (!last || at > last) last = at; } return last?.toISOString();",
+            "const deferrals = censusDeferrals(usage, intent, limits, kept); const [reason] = deferrals; return reason ? { reason, at: await censusStartsAt(db, bindingId, deferrals, limits, kept, usage) } : null;",
+            "const refusing = mayWait ? deferrals.filter((deferral) => deferral !== \"seller-cooldown\") : deferrals; const [deferred] = refusing; const waits = !deferred && deferrals.length > 0; if (deferred) {",
+            "deferredAt: await censusStartsAt(db, bindingId, refusing, limits, kept, usage),",
             "managementAvailable: censusDeferral(usage, \"manage\", limits) === null,",
             "waitSeconds: waits ? Math.ceil(limits.cooldownSeconds - usage.sinceScanSeconds!) : 0 };",
         ],
@@ -169,7 +172,7 @@ fn a_sellers_last_checks_of_the_day_finish_what_was_begun() {
         &[
             "cooldownSeconds: 120, sellerChecksPerDay: 24, appCallsPerDay: 2000,",
             "return intent === \"manage\" ? 0 : intent === \"adopt\" ? 1 : 2;",
-            "if (intent === \"scan\" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds) return \"seller-cooldown\"; return null;",
+            "if (intent === \"scan\" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds) deferrals.push(\"seller-cooldown\"); return deferrals;",
         ],
     );
     let of = |app_calls, checks, calls, since_scan| Used {
@@ -184,7 +187,8 @@ fn a_sellers_last_checks_of_the_day_finish_what_was_begun() {
         let said = all
             .iter()
             .zip(leaves)
-            .map(|(intent, leaves)| deferred(&used, *intent, leaves).map_or("", Limit::as_str));
+            .map(|(intent, leaves)| deferred(&used, *intent, leaves))
+            .map(|limits| limits.first().map_or("", |limit| limit.as_str()));
         said.collect::<Vec<_>>().join(" ")
     };
     assert_eq!(said(of(1967, 0, 0, None)), "   ");
@@ -205,6 +209,14 @@ fn a_sellers_last_checks_of_the_day_finish_what_was_begun() {
         "seller-daily seller-daily seller-daily "
     );
     assert_eq!(said(of(0, 24, 240, None)), ["seller-daily"; 4].join(" "));
+    // All that refuse one count for when it can begin, in the order in which one of them is named.
+    let all = of(1968, 23, 240, Some(1.0));
+    let (app, seller, cooldown) = (Limit::App, Limit::Seller, Limit::Cooldown);
+    assert_eq!(deferred(&all, Intent::Scan, 2), [app, seller, cooldown]);
+    assert_eq!(deferred(&all, Intent::Adopt, 1), [app, seller]);
+    assert_eq!(deferred(&all, Intent::Manage, 0), [app]);
+    let few = of(1968, 1, 33, Some(1.0));
+    assert_eq!(deferred(&few, Intent::Scan, 2), [app, cooldown]);
 }
 
 #[test]

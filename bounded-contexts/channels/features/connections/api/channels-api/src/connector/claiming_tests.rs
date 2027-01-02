@@ -182,7 +182,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "  orders: OrdersToRead = { raisesWait: false",
             whole,
-            0xe0ec_7270_f624_aaf1,
+            0x905f_7e59_624e_ba74,
         ),
         (
             EXPORTS,

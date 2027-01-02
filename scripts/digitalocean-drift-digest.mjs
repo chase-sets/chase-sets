@@ -657,7 +657,7 @@ function registryTagFindings(tag) {
       resourceName: tag.name,
       owner: "ops",
       terraformRoot: tag.terraformRoot,
-      action: "Registry cleanup may delete this tag if it is not explicitly protected by a release tag or digest.",
+      action: "Registry cleanup deletes this image once it belongs to none of the releases it keeps.",
       evidence: { updatedAt: tag.updatedAt, digest: tag.digest },
     },
   ];

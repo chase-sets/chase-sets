@@ -249,6 +249,19 @@ export async function sets(bench: Bench) {
   const { compare, at } = bench;
   type Page = Readonly<{ reference_record_id: string; game: string | null; item_count: number; items: Lines }>;
   const game = "Pok\u00e9mon TCG";
+  type Summary = Readonly<{ slug: string; game: Readonly<{ name: string }> | null; item_count: number }>;
+  const every = await compare.same("every set", 200, at("/sets", "nobody"));
+  expected(
+    bench,
+    "every set",
+    every,
+    `scarlet-violet,${game},3;many-set,,${many}`,
+    (told: { sets: readonly Summary[] }) =>
+      ["scarlet-violet", "many-set"]
+        .map((slug) => told.sets.find((set) => set.slug === slug))
+        .map((set) => [set?.slug, set?.game?.name, set?.item_count].join())
+        .join(";"),
+  );
   for (const [slug, found, named, count] of [
     ["scarlet-violet", "ref-sv1", game, 3],
     ["ref-sv1", "ref-sv1", game, 3],
