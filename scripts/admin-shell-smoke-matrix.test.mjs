@@ -213,6 +213,8 @@ describe("admin shell smoke matrix", () => {
     expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(apart);
     expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
     expect(platformSmoke).toContain("await expectRealtimeEvents(");
+    const previews = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
+    expect(previews).toContain('SMOKE_REQUIRE_REALTIME: "true"');
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);

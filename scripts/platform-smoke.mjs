@@ -66,6 +66,7 @@ const requireMarketplaceSignedIn = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIG
 const requireLegacyRedirect = readBooleanEnv("SMOKE_REQUIRE_LEGACY_REDIRECT", false);
 const requireSocialLogin = readBooleanEnv("SMOKE_REQUIRE_SOCIAL_LOGIN", false);
 const requireNativeMcp = readBooleanEnv("SMOKE_REQUIRE_NATIVE_MCP", true);
+const requireRealtime = readBooleanEnv("SMOKE_REQUIRE_REALTIME", false);
 const requireFulfillmentPostage = readBooleanEnv("SMOKE_REQUIRE_FULFILLMENT_POSTAGE", true);
 const adminTopologyMode = getSmokeEnv("SMOKE_ADMIN_TOPOLOGY") || "staging";
 if (!ADMIN_TOPOLOGY_MODES.includes(adminTopologyMode)) {
@@ -703,8 +704,10 @@ async function main() {
   } else {
     console.warn("Skipping the admin home and API health; SMOKE_CHECK_ADMIN_SURFACE is false.");
   }
-  if (requireLanding || checkAdminSurface) {
+  if (requireRealtime) {
     await expectRealtimeEvents(requireLanding ? landingUrl : adminUrl);
+  } else {
+    console.warn("Skipping realtime smoke; SMOKE_REQUIRE_REALTIME is not true.");
   }
   if (requireAdminGoogleWorkspaceSso) {
     await expectAdminGoogleWorkspaceSsoStart(adminUrl);
