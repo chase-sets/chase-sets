@@ -256,6 +256,10 @@ connection's Channel Outbound Hold source to `seller-pause`
 clears only through this seller command — Health does not write it and does
 not clear it.
 
+Pausing takes no listing down. Nothing is claimed while the connection is paused,
+and a listing that sold out meanwhile is sent once it is resumed. To take listings
+off the channel, withdraw them.
+
 ### Operator Kill Switch For Outbound Work
 
 The kill switch is the `channels.outbound-kill-switch` platform policy
