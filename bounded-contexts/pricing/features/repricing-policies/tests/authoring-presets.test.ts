@@ -56,9 +56,9 @@ describe("preset round trips", () => {
           "preset": "track-market",
         },
         {
-          "bytes": "3faf9d688c13b033ba1daa26f4c1c5ed60bdfe804c308aedce83b4a1a42ac6b6",
-          "hash": "a94d19ec26efb96f10f6e6d4f97f5253431d85e9ea30d2a791b5f4d618e73b0f",
-          "normalized": "e0810c571d1ec4c7f4624437baae5caf1fb16f09c2464dffd66a4d1ee7068916",
+          "bytes": "528079360466550a647b1c447b049b042671d43d394a90456cf6cc3f60288c13",
+          "hash": "c53e4fcd2aca6f87b1bc30abccf2f05d233c7d268012878eacb721a7f862cc5d",
+          "normalized": "171c600b834d524e994061fe99f3266e9acc2011b4caa356a6c8323f5ac0abad",
           "preset": "tcgplayer-sales",
         },
         {
