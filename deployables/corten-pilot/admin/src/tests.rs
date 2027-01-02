@@ -697,11 +697,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
 fn picks(rest: &str, query: &str) -> Option<Response> {
     let status = query.strip_prefix("limit=500")?;
     let status = if status.is_empty() { None } else { Some(status.strip_prefix("&status=")?) };
-    let mut active_field = catalog_field("fld_active");
+    let mut active_field = catalog_field("fld_seed");
     active_field["status"] = json!("active");
     let (items, others) = match rest {
         "/dimensions" => (json!([dimension("dim_seed", "active")]), if status == Some("draft") { 0 } else { 600 }),
-        "/fields" => (json!([catalog_field("fld_seed"), active_field]), if status.is_none() { 600 } else { 0 }),
+        "/fields" => (json!([catalog_field("fld_draft"), active_field]), if status.is_none() { 600 } else { 0 }),
         "/categories" => (json!([catalog_category("ctg_seed")]), 0),
         "/components" => (json!([catalog_component("cmp_seed")]), 0),
         "/blueprints" => (catalog_blueprints()["items"].clone(), 0),
@@ -4716,8 +4716,8 @@ async fn components_are_created_and_their_rules_added_and_removed() {
             assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
             assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
             // The active records come before the drafts.
-            let active = html.find(r#"<option value="fld_active""#);
-            assert!(active.is_some() == (kind == "field-rules") && active < html.find(offered), "{at}: {html}");
+            let draft = html.find(r#"<option value="fld_draft""#);
+            assert!(kind != "field-rules" || html.find(offered) < draft, "{at}: {html}");
         }
     }
 
