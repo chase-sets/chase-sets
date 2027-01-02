@@ -160,7 +160,7 @@ pub enum CountLedgerWriteError<E> {
 /// Store exactly the sealed issuance payload, with the same row shape as the
 /// incumbent. No credit or approval is appended here.
 pub async fn write_count_quote<E>(
-    mut tx: impl CountLedgerWriteTransaction<E>,
+    mut tx: impl CountLedgerTransaction<E>,
     slot: &CountAccountSlot,
     quote: NewCountQuote<'_>,
 ) -> Result<(), CountLedgerWriteError<E>> {
@@ -349,7 +349,7 @@ pub(crate) async fn load<E>(
 }
 
 async fn append<E>(
-    tx: &mut impl CountLedgerWriteTransaction<E>,
+    tx: &mut impl CountLedgerTransaction<E>,
     slot: &CountAccountSlot,
     kind: &'static str,
     quote_id: &str,

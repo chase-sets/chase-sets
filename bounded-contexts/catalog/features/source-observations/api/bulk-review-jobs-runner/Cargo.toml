@@ -34,6 +34,9 @@ tokio-postgres = { version = "0.7", optional = true }
 unicode-normalization = "=0.1.25"
 url = "2"
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [[example]]
 name = "catalog_bulk_review_jobs_runner_parity"
 required-features = ["native-postgres"]

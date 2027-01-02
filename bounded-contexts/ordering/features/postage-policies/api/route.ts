@@ -1,4 +1,5 @@
 import { t } from "../ui/localization/translator";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import type { OrderingApiEnv } from "../../../api";
 import { mapPostagePolicyDomainError, type OrderingPostagePolicyPayload } from "../domain/domain";
@@ -216,6 +217,7 @@ export function createPostagePolicyRoutes(services: PostagePolicyServices) {
       );
       return c.json({ id: result.policyId, version: result.version }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: mapPostagePolicyDomainError(error) } }, 400);
     }
   });
@@ -250,6 +252,7 @@ export function createPostagePolicyRoutes(services: PostagePolicyServices) {
       );
       return c.json({ id: result.policyId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: mapPostagePolicyDomainError(error) } }, 400);
     }
   });
@@ -284,6 +287,7 @@ export function createPostagePolicyRoutes(services: PostagePolicyServices) {
       );
       return c.json({ id: result.policyId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: mapPostagePolicyDomainError(error) } }, 400);
     }
   });
@@ -323,6 +327,7 @@ export function createPostagePolicyRoutes(services: PostagePolicyServices) {
       );
       return c.json({ id: result.policyId, version: result.version }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: mapPostagePolicyDomainError(error) } }, 400);
     }
   });
@@ -357,6 +362,7 @@ export function createPostagePolicyRoutes(services: PostagePolicyServices) {
       );
       return c.json({ id: result.policyId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: mapPostagePolicyDomainError(error) } }, 400);
     }
   });

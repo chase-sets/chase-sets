@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { payoutReviewHoldStreamId } from "../domain/payout-review-hold";
 import type { OperatorAccountsPort } from "./operator-accounts";
 import { createPayoutReviewHoldRuntime } from "./payout-review-hold-runtime";
@@ -84,6 +86,35 @@ describe("payout review hold runtime", () => {
   });
 
   const command = { accountId, reason: "Operator review" };
+
+  it.each([
+    ["place", "release"],
+    ["release", "place"],
+  ] as const)("leaves a later decision alone when nobody knows if a %s was stored", async (first, later) => {
+    const store = createInMemoryEventStore();
+    const direct = createPayoutReviewHoldRuntime({ eventStore: store.eventStore, operatorAccounts });
+    const asked = { ...command, source: "operator" as const };
+    await direct[later](asked, otherOperatorContext);
+    const runtime = createPayoutReviewHoldRuntime({
+      eventStore: {
+        ...store.eventStore,
+        appendToStream: async (input) => {
+          await store.eventStore.appendToStream(input);
+          // Another operator decides before the first one learns anything.
+          await direct[later](asked, otherOperatorContext);
+          throw await lostCommitAnswer();
+        },
+      },
+      operatorAccounts,
+    });
+
+    const outcome = await runtime[first](asked, operatorContext).catch((error: unknown) => error);
+
+    expect(isCommitOutcomeUnknown(outcome)).toBe(true);
+    expect(store.readAllEvents()).toHaveLength(3);
+    expect((await direct.get(accountId)).active).toBe(later === "place");
+  });
+
   const alert = {
     ...command,
     source: "risk-alert" as const,

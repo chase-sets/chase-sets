@@ -1,4 +1,5 @@
 use super::{
+    asked::TAKE,
     keeping::{PROPOSALS, PROPOSE, RECORDS, STORE as KEEP},
     reading::{FRESH, LIVE, STALE, STORE, STORED, pages},
     *,
@@ -7,6 +8,7 @@ use crate::cadence::CADENCES;
 
 const JOBS: &str = include_str!("../../../../../../support/runtime-support/worker-jobs.ts");
 const CADENCE: &str = include_str!("../../../provider-refresh-cadence.ts");
+const RUNTIME: &str = include_str!("../../../runtime.ts");
 const SCHEDULE: &str = include_str!("../../../refresh-schedule-store.ts");
 const PROPOSAL: &str = include_str!("../../../scope-record-proposal-store.ts");
 const MATCHER: &str = include_str!("../../../scope-observation-matcher.ts");
@@ -104,6 +106,16 @@ fn turns_are_taken_and_recorded_with_the_incumbents_statements() {
                  updated_at = now()",
             due,
         ],
+    );
+    // An operator's run takes a turn whatever its state. The interval is the one just stored.
+    share(
+        &TAKE.replace("interval_ms / 1000.0", "$3 / 1000.0"),
+        RUNTIME,
+        &["UPDATE catalog_provider_refresh_schedule
+             SET next_run_at = $2::timestamptz + make_interval(secs => $3 / 1000.0),
+                 last_run_started_at = $2::timestamptz,
+                 updated_at = now()
+             WHERE provider_key = $1"],
     );
     share(
         RECONCILE,

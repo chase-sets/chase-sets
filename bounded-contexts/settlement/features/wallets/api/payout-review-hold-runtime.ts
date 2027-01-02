@@ -2,6 +2,7 @@ import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   decidePayoutReviewHold,
   evolvePayoutReviewHold,
@@ -83,11 +84,8 @@ export function createPayoutReviewHoldRuntime(
         });
         break;
       } catch (error) {
-        if (
-          !(error && typeof error === "object" && (error as { code?: unknown }).code === "concurrency_conflict") ||
-          attempt === 3
-        )
-          throw error;
+        // A change that may be stored is not sent again: it could undo what another operator decided since.
+        if (!isStoreConflict(error) || attempt === 3) throw error;
       }
     }
     if (!result) throw new Error("Payout review hold command did not complete.");

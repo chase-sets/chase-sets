@@ -4,16 +4,16 @@ use super::{Settings, start::at};
 use crate::spend::Import;
 use catalog_scope_sync_count_quote::{
     AllocationRow, COUNT_LEDGER_LOCK_SQL, COUNT_LEDGER_PERIOD_CREDITS_SQL, CountAccountSlot,
-    CountPeriodCredits, CountPeriodCreditsKey, CurrentCount, ImportCreditReads, LATEST_DEBIT_SQL,
-    LatestDebit, LatestObservation, OPTION_CACHE_SQL, OptionCacheQuery, OptionCacheRow,
-    PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery, RetainedDebitQuery, ScrydexCountKind,
-    ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL, USAGE_TOTALS_SQL,
-    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageHistoryQuery,
-    UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, hold_credits,
-    read_import_credits, recent_allocations,
+    CountLedgerAllocationRow, CountPeriodCredits, CountPeriodCreditsKey, CurrentCount,
+    ImportCreditReads, LATEST_DEBIT_SQL, LatestDebit, LatestObservation, OPTION_CACHE_SQL,
+    OptionCacheQuery, OptionCacheRow, PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery,
+    ScrydexCountKind, ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL,
+    USAGE_TOTALS_SQL, UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow,
+    UsageHistoryQuery, UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock,
+    hold_credits, read_import_credits, recent_allocations,
 };
 use catalog_source_observation_run_status::import_credits::NOT_CONFIRMED;
-use chase_sets_catalog_integration_jobs_runner::postgres::Reads;
+use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
     scrydex::{Count, Counts, Kind, PROVIDER, counts},
@@ -24,11 +24,14 @@ use std::{
     sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio_postgres::{Row, types::Type};
+use tokio_postgres::{
+    Row,
+    types::{ToSql, Type},
+};
 
 /// Catalog's one revision of the account, `countAccountRevision`.
 const REVISION: &str = "runtime";
-const ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
+pub(super) const ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
 
 /// The shared statements, with their times and documents as text.
 struct Statements {
@@ -69,7 +72,7 @@ static SQL: LazyLock<Statements> = LazyLock::new(|| {
         ),
         totals: millis(USAGE_TOTALS_SQL, "$2"),
         allocations: format!(
-            "SELECT quote_id, payload::text, converted, {}, {} FROM ({}) AS allocation",
+            "SELECT quote_id, payload::text, converted, {}, {}, event_id FROM ({}) AS allocation",
             iso("recorded_at"),
             iso("ended_at"),
             millis(PREPARATION_ALLOCATIONS_SQL, "$3"),
@@ -153,7 +156,7 @@ pub(super) fn environment(variable: impl Fn(&str) -> Option<String>) -> String {
         .unwrap_or_else(|| "runtime".into())
 }
 
-fn slot(environment: &str) -> CountAccountSlot {
+pub(super) fn slot(environment: &str) -> CountAccountSlot {
     CountAccountSlot::from_configuration(environment, REVISION)
 }
 
@@ -167,19 +170,28 @@ pub(super) async fn counted(
     let mut found = Counts::new();
     for count in counts(plan, profiles) {
         let query = query(environment, &count).ok_or(Error::State)?;
-        let slot = slot(environment);
-        let wanted = CurrentCount::of(&slot, &query).ok_or(Error::State)?;
-        let started = millis();
-        let cache = match wanted.cache() {
-            Some(query) => cached(db, &query).await?.map(|row| (row, millis())),
-            None => None,
-        };
-        let debit = latest(db, &wanted.debit()).await?;
-        if let Some(source) = wanted.answer(cache, &debit, started) {
+        if let Some(source) = current(db, environment, &query).await? {
             found.insert(count.unit, source);
         }
     }
     Ok(found)
+}
+
+/// The newest count of a set, where it is still current.
+pub(super) async fn current(
+    db: &impl Reads,
+    environment: &str,
+    query: &Value,
+) -> Result<Option<Value>, Error> {
+    let slot = slot(environment);
+    let wanted = CurrentCount::of(&slot, query).ok_or(Error::State)?;
+    let started = millis();
+    let cache = match wanted.cache() {
+        Some(query) => cached(db, &query).await?.map(|row| (row, millis())),
+        None => None,
+    };
+    let debit = latest(db, wanted.debit().bindings()).await?;
+    Ok(wanted.answer(cache, &debit, started))
 }
 
 /// Whether a batch of these plans may be stored: no quote that was admitted whole still holds credits,
@@ -222,7 +234,7 @@ pub(super) async fn may_reserve(
 }
 
 /// `scrydexCountQuery`
-fn query(environment: &str, count: &Count) -> Option<Value> {
+pub(super) fn query(environment: &str, count: &Count) -> Option<Value> {
     let (kind, domain, what) = match count.kind {
         Kind::OnePieceCards => (ScrydexCountKind::OnePieceCards, "one-piece", "cards"),
         Kind::LorcanaCards => (ScrydexCountKind::LorcanaCards, "lorcana", "cards"),
@@ -271,14 +283,14 @@ pub(crate) const ASKED_ALREADY: &str = "This run already asked Scrydex for the s
 /// Why `run` may not ask for an import of `unit`, as the scope is planned now, if so: `storeBatchImport`.
 /// This transaction has the ledger, and the scope with its batch, so they stand as they were read.
 pub(super) async fn refusal(
-    handler: &Handler<'_>,
+    db: &impl Reads,
     settings: &Settings,
     purse: &Purse<'_>,
     run: &str,
     unit: &Value,
 ) -> Result<Option<String>, Error> {
     let key = unit["unitKey"].as_str().unwrap_or_default();
-    if !handler.rows(ASKED, &[&run, &key]).await?.is_empty() {
+    if !db.read(ASKED, &texts([&run, &key])).await?.is_empty() {
         return Ok(Some(ASKED_ALREADY.into()));
     }
     // Other batches are kept off only what the operator confirmed here.
@@ -289,10 +301,12 @@ pub(super) async fn refusal(
         return Ok(Some(NOT_CONFIRMED.into()));
     }
     let slot = slot(&settings.environment);
-    let credits = read_import_credits(&mut Books(handler), &slot, millis()).await;
+    let credits = read_import_credits(&mut Books(db), &slot, millis()).await;
     let credits = credits.map_err(|_| Error::Database)?;
     let since = credits.map(|credits| credits.since_ms);
-    let rows = handler.rows(IMPORTS, &[&purse.batch, &since]).await?;
+    let binds: [(&(dyn ToSql + Sync), Type); 2] =
+        [(&purse.batch, Type::TEXT), (&since, Type::INT8)];
+    let rows = db.read(IMPORTS, &binds).await?;
     let row = rows.first().ok_or(Error::State)?;
     let [own, open, own_unknown, open_unknown] =
         [at(row, 0)?, at(row, 1)?, at(row, 2)?, at(row, 3)?];
@@ -316,19 +330,19 @@ pub(super) async fn refusal(
     Ok(import.refusal())
 }
 
-fn millis() -> i64 {
+pub(super) fn millis() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0))
 }
 
 /// Catalog's ledger of counts and usage.
-struct Books<'a, 'b>(&'a Handler<'b>);
+struct Books<'a, D>(&'a D);
 
-fn raw(row: &Row, column: usize) -> Result<Box<RawValue>, Error> {
+pub(super) fn raw(row: &Row, column: usize) -> Result<Box<RawValue>, Error> {
     RawValue::from_string(at(row, column)?).map_err(|_| Error::State)
 }
 
-fn number(row: &Row, column: usize) -> Result<u64, Error> {
+pub(super) fn number(row: &Row, column: usize) -> Result<u64, Error> {
     at::<String>(row, column)?.parse().map_err(|_| Error::State)
 }
 
@@ -361,11 +375,7 @@ async fn cached(
     rows.first().map(read).transpose()
 }
 
-async fn latest(
-    db: &impl Reads,
-    query: &RetainedDebitQuery<'_>,
-) -> Result<LatestObservation, Error> {
-    let [slot, key] = query.bindings();
+pub async fn latest(db: &impl Reads, [slot, key]: [&str; 2]) -> Result<LatestObservation, Error> {
     let rows = db
         .read(&SQL.debit, &[(&slot, Type::TEXT), (&key, Type::TEXT)])
         .await?;
@@ -382,43 +392,116 @@ async fn latest(
     })
 }
 
-async fn allocations(
+pub async fn allocations(
     db: &impl Reads,
     query: &PreparationAllocationsQuery<'_>,
 ) -> Result<Vec<AllocationRow>, Error> {
-    let (slot, quote, since) = query.bindings();
-    let binds: [(&(dyn tokio_postgres::types::ToSql + Sync), Type); 3] = [
+    let held = held(db, query.bindings()).await?;
+    Ok(held.into_iter().map(|one| one.allocation).collect())
+}
+
+/// What quotes hold of the credits, each under the id it was stored with.
+pub async fn held(
+    db: &impl Reads,
+    (slot, quote, since): (&str, Option<&str>, Option<i64>),
+) -> Result<Vec<CountLedgerAllocationRow>, Error> {
+    let binds: [(&(dyn ToSql + Sync), Type); 3] = [
         (&slot, Type::TEXT),
         (&quote, Type::TEXT),
         (&since, Type::INT8),
     ];
     let rows = db.read(&SQL.allocations, &binds).await?;
     let read = |row: &Row| {
-        Ok(AllocationRow {
-            quote_id: at(row, 0)?,
-            payload: raw(row, 1)?,
-            converted: number(row, 2)?,
-            recorded_at: at(row, 3)?,
-            ended_at: at(row, 4)?,
+        Ok(CountLedgerAllocationRow {
+            execution_id: at(row, 5)?,
+            allocation: AllocationRow {
+                quote_id: at(row, 0)?,
+                payload: raw(row, 1)?,
+                converted: number(row, 2)?,
+                recorded_at: at(row, 3)?,
+                ended_at: at(row, 4)?,
+            },
         })
     };
     rows.iter().map(read).collect()
 }
 
-impl UsageAuthorityReads<Error> for Books<'_, '_> {
+/// What was made of the checks of the account so far.
+pub async fn usage(db: &impl Reads, slot: &str) -> Result<Option<UsageAuthorityRow>, Error> {
+    let rows = db.read(&SQL.usage, &[(&slot, Type::TEXT)]).await?;
+    let read = |row: &Row| {
+        Ok(UsageAuthorityRow {
+            payload: raw(row, 0)?,
+            folded_through: at(row, 1)?,
+        })
+    };
+    rows.first().map(read).transpose()
+}
+
+/// The checks that nothing was made of yet.
+pub async fn usage_after(
+    db: &impl Reads,
+    slot: &str,
+    after: &str,
+) -> Result<Vec<UsageHistoryRow>, Error> {
+    let after: i64 = after.parse().map_err(|_| Error::State)?;
+    let binds: [(&(dyn ToSql + Sync), Type); 2] = [(&slot, Type::TEXT), (&after, Type::INT8)];
+    let rows = db.read(&SQL.history, &binds).await?;
+    let read = |row: &Row| {
+        Ok(UsageHistoryRow {
+            history_position: at(row, 0)?,
+            payload: raw(row, 1)?,
+            recorded_at: at(row, 2)?,
+        })
+    };
+    rows.iter().map(read).collect()
+}
+
+pub async fn totals(
+    db: &impl Reads,
+    query: &UsageTotalsQuery<'_>,
+) -> Result<Option<UsageTotals>, Error> {
+    let (slot, since) = query.bindings();
+    let binds: [(&(dyn ToSql + Sync), Type); 2] = [(&slot, Type::TEXT), (&since, Type::INT8)];
+    let rows = db.read(&SQL.totals, &binds).await?;
+    let read = |row: &Row| {
+        Ok(UsageTotals {
+            debits: number(row, 0)?,
+            reserved: number(row, 1)?,
+        })
+    };
+    rows.first().map(read).transpose()
+}
+
+/// What was spent in the billing period beside what the account's last check knew.
+pub async fn period(
+    db: &impl Reads,
+    key: &CountPeriodCreditsKey<'_>,
+) -> Result<Option<CountPeriodCredits>, Error> {
+    let (run, since, slot, starts) = key.bindings();
+    let binds: [(&(dyn ToSql + Sync), Type); 4] = [
+        (&run, Type::TEXT),
+        (&since, Type::INT8),
+        (&slot, Type::TEXT),
+        (&starts, Type::TEXT),
+    ];
+    let rows = db.read(&SQL.period, &binds).await?;
+    let read = |row: &Row| {
+        Ok(CountPeriodCredits {
+            credits: number(row, 0)?,
+            uncertain: number(row, 1)?,
+        })
+    };
+    rows.first().map(read).transpose()
+}
+
+impl<D: Reads> UsageAuthorityReads<Error> for Books<'_, D> {
     async fn usage_authority_row(
         &mut self,
         query: UsageAuthorityQuery<'_>,
     ) -> Result<Option<UsageAuthorityRow>, Error> {
         let [slot] = query.bindings();
-        let rows = self.0.rows(&SQL.usage, &[&slot]).await?;
-        let read = |row: &Row| {
-            Ok(UsageAuthorityRow {
-                payload: raw(row, 0)?,
-                folded_through: at(row, 1)?,
-            })
-        };
-        rows.first().map(read).transpose()
+        usage(self.0, slot).await
     }
 
     async fn usage_history_after(
@@ -426,33 +509,16 @@ impl UsageAuthorityReads<Error> for Books<'_, '_> {
         query: UsageHistoryQuery<'_>,
     ) -> Result<Vec<UsageHistoryRow>, Error> {
         let [slot, after] = query.bindings();
-        let after: i64 = after.parse().map_err(|_| Error::State)?;
-        let rows = self.0.rows(&SQL.history, &[&slot, &after]).await?;
-        let read = |row: &Row| {
-            Ok(UsageHistoryRow {
-                history_position: at(row, 0)?,
-                payload: raw(row, 1)?,
-                recorded_at: at(row, 2)?,
-            })
-        };
-        rows.iter().map(read).collect()
+        usage_after(self.0, slot, after).await
     }
 }
 
-impl ImportCreditReads<Error> for Books<'_, '_> {
+impl<D: Reads> ImportCreditReads<Error> for Books<'_, D> {
     async fn import_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
     ) -> Result<Option<UsageTotals>, Error> {
-        let (slot, since) = query.bindings();
-        let rows = self.0.rows(&SQL.totals, &[&slot, &since]).await?;
-        let read = |row: &Row| {
-            Ok(UsageTotals {
-                debits: number(row, 0)?,
-                reserved: number(row, 1)?,
-            })
-        };
-        rows.first().map(read).transpose()
+        totals(self.0, &query).await
     }
 
     async fn import_allocations(
@@ -466,15 +532,6 @@ impl ImportCreditReads<Error> for Books<'_, '_> {
         &mut self,
         key: CountPeriodCreditsKey<'_>,
     ) -> Result<Option<CountPeriodCredits>, Error> {
-        let (run, since, slot, starts) = key.bindings();
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&run, &since, &slot, &starts];
-        let rows = self.0.rows(&SQL.period, &binds).await?;
-        let read = |row: &Row| {
-            Ok(CountPeriodCredits {
-                credits: number(row, 0)?,
-                uncertain: number(row, 1)?,
-            })
-        };
-        rows.first().map(read).transpose()
+        period(self.0, &key).await
     }
 }

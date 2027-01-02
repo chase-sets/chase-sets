@@ -188,6 +188,24 @@ fn a_lane_claims_the_units_of_several_kinds_of_jobs() {
 }
 
 #[test]
+fn a_lane_keeps_to_the_limits_its_worker_was_told() {
+    let plan = || {
+        let jobs = Jobs {
+            units: Some(UNITS),
+            ..jobs()
+        };
+        Plan::new(&SCHEDULE, SLICE, jobs, "worker-1").unwrap()
+    };
+    let both = |workflow, job| Limits { workflow, job };
+    assert_eq!(plan().within(None).unwrap().limits_of(&UNITS), both(1, 1));
+    let told = plan().within(Some(both(3, 2))).unwrap();
+    assert_eq!(told.limits_of(&UNITS), both(3, 2));
+    for none in [both(0, 2), both(2, 0)] {
+        assert_eq!(plan().within(Some(none)).err(), Some(Error::Identity));
+    }
+}
+
+#[test]
 fn a_lane_ends_only_jobs_whose_units_it_claims() {
     let refused = |units, reconciled| {
         let jobs = Jobs {

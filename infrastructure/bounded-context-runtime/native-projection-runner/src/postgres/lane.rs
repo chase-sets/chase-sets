@@ -136,6 +136,13 @@ pub struct Units {
     pub job_limit: i32,
 }
 
+/// `Units::workflow_limit` and `Units::job_limit`, as a worker was told them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub workflow: i32,
+    pub job: i32,
+}
+
 /// A job as its row holds it, its times as `toISOString` writes them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -464,6 +471,17 @@ pub trait Lane {
     /// `Error::Unsettled` at once.
     const TERMINALS: Option<&'static str>;
 
+    /// How many units may be claimed at a time, by every lane together, in the workflow
+    /// and in one job. For a lane that is told so by its worker; None keeps what its
+    /// `Jobs` say.
+    fn limits(&self) -> Option<Limits> {
+        None
+    }
+    /// Kinds of jobs of whose units none is claimed now, asked before each claim. One
+    /// this lane has claimed or parked goes on.
+    fn held_back(&self) -> impl Future<Output = &'static [&'static str]> {
+        async { &[] as &[&str] }
+    }
     /// Runs before each claim of a pass, for work of the lane that is no job of its
     /// tables. What it did counts with the pass, but for its amounts, and its error
     /// ends the pass.
@@ -541,6 +559,8 @@ struct Plan {
     target: &'static str,
     terminals: Option<&'static str>,
     jobs: Jobs,
+    /// Instead of those of `jobs`.
+    limits: Option<Limits>,
     sql: DurableJobLaneStatements,
     unit_sql: Option<DurableJobWorkUnitStatements>,
     owner: String,
@@ -566,10 +586,26 @@ struct Taken {
 }
 
 impl Plan {
-    fn of<L: Lane>(owner: &str) -> Result<Self, Error> {
+    fn of<L: Lane>(lane: &L, owner: &str) -> Result<Self, Error> {
         let plan = Self::new(&L::SCHEDULE, L::SLICE, L::JOBS, owner)?;
         let terminals = L::TERMINALS;
-        Ok(Self { terminals, ..plan })
+        Self { terminals, ..plan }.within(lane.limits())
+    }
+
+    /// With the limits its worker was told, if any. None could claim with one below 1.
+    fn within(self, limits: Option<Limits>) -> Result<Self, Error> {
+        match limits {
+            Some(of) if of.workflow < 1 || of.job < 1 => Err(Error::Identity),
+            limits => Ok(Self { limits, ..self }),
+        }
+    }
+
+    /// The limits for a claim of these units.
+    fn limits_of(&self, units: &Units) -> Limits {
+        self.limits.unwrap_or(Limits {
+            workflow: units.workflow_limit,
+            job: units.job_limit,
+        })
     }
 
     /// `Error::Identity` for a lane that is not well formed.
@@ -602,6 +638,7 @@ impl Plan {
         Ok(Self {
             target: schedule.target,
             terminals: None,
+            limits: None,
             sql: sql.map_err(|_| Error::Identity)?,
             unit_sql: unit_sql.transpose().map_err(|_| Error::Identity)?,
             owner: format!("{owner}:{}", schedule.name),
@@ -688,17 +725,22 @@ impl Plan {
 
     /// The next claim: what this lane parked, then a unit, then a whole job, or the
     /// last two the other way round (`Jobs::whole_first`).
-    async fn claim(&self, lane: &impl Lane, handler: &mut Handler<'_>) -> Result<Taken, Error> {
+    async fn claim(
+        &self,
+        lane: &impl Lane,
+        handler: &mut Handler<'_>,
+        held_back: &[&str],
+    ) -> Result<Taken, Error> {
         let mut taken = Taken::default();
         if let Some(claim) = self.resume(handler).await? {
             taken.claim = Some(claim);
         } else if self.jobs.whole_first {
             self.claim_whole(lane, handler, &mut taken).await?;
             if taken.claim.is_none() {
-                taken.claim = self.claim_unit(handler).await?;
+                taken.claim = self.claim_unit(handler, held_back).await?;
             }
         } else {
-            taken.claim = self.claim_unit(handler).await?;
+            taken.claim = self.claim_unit(handler, held_back).await?;
             if taken.claim.is_none() {
                 self.claim_whole(lane, handler, &mut taken).await?;
             }
@@ -706,21 +748,31 @@ impl Plan {
         Ok(taken)
     }
 
-    async fn claim_unit(&self, handler: &mut Handler<'_>) -> Result<Option<Claimed>, Error> {
+    async fn claim_unit(
+        &self,
+        handler: &mut Handler<'_>,
+        held_back: &[&str],
+    ) -> Result<Option<Claimed>, Error> {
         let Some(sql) = &self.unit_sql else {
             return Ok(None);
         };
         for units in self.jobs.unit_claims() {
-            let Some((job, unit, token)) = self.next(handler, units.kinds).await? else {
+            let kinds = units.kinds.iter().copied();
+            let kinds: Vec<&str> = kinds.filter(|kind| !held_back.contains(kind)).collect();
+            if kinds.is_empty() {
+                continue;
+            }
+            let Some((job, unit, token)) = self.next(handler, &kinds).await? else {
                 continue;
             };
+            let limits = self.limits_of(units);
             let claimed = [
                 Text(&self.owner),
                 Text(&token),
                 Text(CLAIM_MS),
-                Int(units.workflow_limit),
-                Int(units.job_limit),
-                Kinds(units.kinds),
+                Int(limits.workflow),
+                Int(limits.job),
+                Kinds(&kinds),
                 Maybe(Some(&job)),
                 Maybe(Some(&unit)),
             ];
@@ -786,8 +838,13 @@ impl Plan {
     }
 
     /// `claim`, or the jobs that `reconcile` may end when there is none to take.
-    async fn take(&self, lane: &impl Lane, handler: &mut Handler<'_>) -> Result<Taken, Error> {
-        let mut taken = self.claim(lane, handler).await?;
+    async fn take(
+        &self,
+        lane: &impl Lane,
+        handler: &mut Handler<'_>,
+        held_back: &[&str],
+    ) -> Result<Taken, Error> {
+        let mut taken = self.claim(lane, handler, held_back).await?;
         if taken.claim.is_none() && !self.jobs.reconciled.is_empty() {
             let sql = &self.units()?.ended_parents;
             let listed = [Kinds(self.jobs.reconciled), Kinds(self.jobs.kinds)];
@@ -1526,7 +1583,7 @@ pub async fn run_lane_fenced<L: Lane>(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
-    let plan = Plan::of::<L>(owner)?;
+    let plan = Plan::of(lane, owner)?;
     if stopping() {
         return hand_back(lane, &plan, target).await;
     }
@@ -1558,7 +1615,8 @@ async fn pass<L: Lane>(lane: &L, plan: &Plan, steps: &mut Steps<'_>) -> Result<D
         if stopping() {
             break;
         }
-        let take = async |handler: &mut Handler<'_>| plan.take(lane, handler).await;
+        let held_back = lane.held_back().await;
+        let take = async |handler: &mut Handler<'_>| plan.take(lane, handler, held_back).await;
         let taken = steps
             .run_settling(plan.target, plan.terminals, true, take)
             .await?;
