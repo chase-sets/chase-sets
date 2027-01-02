@@ -1,6 +1,7 @@
-//! A set's page, to anyone: `/sets/{slug}`, the set and its cataloged items. An old slug moves to
-//! the set's own for good, with the address's query; a set the API does not have is a 404 and a
-//! failed read a 502, as marketplace's are.
+//! A set's page, to anyone: `/sets/{slug}`, the set and its cataloged items, and
+//! `/sets/{slug}/{edition}`, one of its editions alone. An old slug moves to the set's own for good,
+//! with the address's query; a set or an edition the API does not have is a 404 and a failed read a
+//! 502, as marketplace's are.
 use corten::{
     http::{HeaderMap, StatusCode, Uri},
     prelude::*,
@@ -21,17 +22,49 @@ pub(crate) async fn page(
     State(config): State<Shared>,
     headers: HeaderMap,
     uri: Uri,
-    Params(route): Params<crate::app::url::sets::Set<'_>>,
+    Params(route): Params<url::sets::Set<'_>>,
 ) -> HtmlResult {
-    let slug = route.slug;
+    show(req, session, config, headers, uri, &route.slug, None).await
+}
+
+/// One edition of the set.
+pub(crate) async fn edition(
+    req: Req,
+    session: Option<corten::Caller<Session>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    uri: Uri,
+    Params(route): Params<url::sets::SetEdition<'_>>,
+) -> HtmlResult {
+    show(req, session, config, headers, uri, &route.slug, Some(&route.edition)).await
+}
+
+/// The address of a set's page, or of one of its editions'.
+fn address(slug: &str, edition: Option<&str>) -> String {
+    match edition {
+        Some(edition) => url::SetEdition { slug, edition }.href(),
+        None => url::Set { slug }.href(),
+    }
+}
+
+async fn show(
+    req: Req,
+    session: Option<corten::Caller<Session>>,
+    config: Shared,
+    headers: HeaderMap,
+    uri: Uri,
+    slug: &str,
+    edition: Option<&str>,
+) -> HtmlResult {
     let caller = config.platform.caller(&headers, config.proto, None);
-    let set = match caller.set(&slug).await {
-        Ok(Some(set)) => set,
-        Ok(None) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+    let set = match caller.set(slug, edition).await {
+        // An API that does not know editions yet answers with the whole set.
+        Ok(Some(set)) if set.edition.as_ref().map(|edition| edition.key.as_str()) == edition => set,
+        Ok(_) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
         Err(error) => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     };
     if !set.slug.is_empty() && set.slug != slug {
-        let to = url::Set { slug: &set.slug }.href();
+        let to = address(&set.slug, edition);
         let to = match uri.query() {
             Some(query) if !query.is_empty() => format!("{to}?{query}"),
             _ => to,
@@ -40,11 +73,12 @@ pub(crate) async fn page(
         return req.moved(&to);
     }
     let t: SearchMsg = req.t();
-    let canonical = format!("{}{}", marketplace_origin(), url::Set { slug: &set.slug }.href());
-    let title = t.set_card_list_meta_title(&set.name).to_string();
+    let canonical = format!("{}{}", marketplace_origin(), address(&set.slug, edition));
+    let name = views::set_name(t, &set);
+    let title = t.set_card_list_meta_title(&name).to_string();
     let description = t
         .set_browse_card_list_description(crate::text::search_msg::SetBrowseCardListDescription {
-            name: &set.name,
+            name: &name,
             count: set.item_count,
         })
         .to_string();
@@ -67,14 +101,16 @@ pub(crate) async fn page(
     })
 }
 
-/// Marketplace, Browse and the set, as a schema.org BreadcrumbList (`buildBreadcrumbListJsonLd`).
+/// Marketplace, Browse, the set and its edition when the page is of one, as a schema.org BreadcrumbList (`buildBreadcrumbListJsonLd`).
 fn breadcrumb(t: SearchMsg, set: &SetPage, canonical: &str) -> Value {
     let origin = marketplace_origin();
-    let trail = [
-        (t.set_marketplace(), format!("{origin}/")),
-        (t.set_browse(), format!("{origin}/search")),
-        (set.name.as_str(), canonical.to_owned()),
-    ];
+    let mut trail = vec![(t.set_marketplace(), format!("{origin}/")), (t.set_browse(), format!("{origin}/search"))];
+    if let Some(edition) = &set.edition {
+        trail.push((set.name.as_str(), format!("{origin}{}", address(&set.slug, None))));
+        trail.push((edition.name.as_str(), canonical.to_owned()));
+    } else {
+        trail.push((set.name.as_str(), canonical.to_owned()));
+    }
     let items: Vec<Value> = trail
         .iter()
         .enumerate()
