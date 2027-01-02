@@ -6,16 +6,18 @@
 // A crate's tests read its own files and every file its Rust sources include (include_str!,
 // include_bytes!, include! and #[path]). They also compile the library code of every crate in its
 // Cargo path-dependency closure, with what that code includes; a dependency's tests, examples,
-// benches and Markdown do not reach them. A crate in a workspace takes its dependencies' versions
-// from the workspace's manifest, so that manifest is one of its inputs. Paths built with concat! from
-// a macro argument become a wildcard, so the selection stays conservative. When the changed files are
-// unknown, every crate is selected; when only the workflow that runs the tests changed, one small
-// crate exercises it.
-import { spawn } from "node:child_process";
+// benches and Markdown do not reach them. Cargo reads only one lock file for a crate, its own or its
+// workspace's, so a changed lock file selects the crates that use it and whose locked packages moved.
+// A change to a workspace's manifest selects its members, unless it only lists others. Paths built with
+// concat! from a macro argument become a wildcard, so the selection stays conservative. When the
+// changed files are unknown, every crate is selected; when only the workflow that runs the tests
+// changed, one small crate exercises it.
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseCargoToml, TomlError } from "../check-structure/cargo-toml.mjs";
 
 const rootDir = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -32,21 +34,28 @@ function toPosix(file) {
   return file.split(path.sep).join("/");
 }
 
+// The manifests of the crates to test, and those of workspaces that describe no crate themselves.
 function findManifests(root) {
   const found = [];
+  const workspaces = [];
+  const add = (file) => {
+    const isCrate = /^\[package\]/m.test(readFileSync(path.join(root, ...file.split("/")), "utf8"));
+    (isCrate ? found : workspaces).push(file);
+  };
   const walk = (relative) => {
     for (const entry of readdirSync(path.join(root, ...relative.split("/")), { withFileTypes: true })) {
       if (entry.name.startsWith(".") || skippedDirectories.has(entry.name)) continue;
       const child = relative + "/" + entry.name;
       if (entry.isDirectory()) walk(child);
-      else if (entry.isFile() && entry.name === "Cargo.toml") found.push(child);
+      else if (entry.isFile() && entry.name === "Cargo.toml") add(child);
     }
   };
+  if (existsSync(path.join(root, "Cargo.toml"))) add("Cargo.toml");
   for (const crateRoot of crateRoots) walk(crateRoot);
   for (const host of hostCrates) {
     if (existsSync(path.join(root, ...host.split("/"), "Cargo.toml"))) found.push(host + "/Cargo.toml");
   }
-  return found.sort();
+  return { crates: found.sort(), workspaces };
 }
 
 function cargoMetadata(cargo, manifestPath) {
@@ -243,15 +252,24 @@ function sorted(values) {
 // path-dependency closure's directories and library includes.
 export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concurrency = 8 } = {}) {
   const repository = realpathSync(root);
-  const tested = findManifests(repository).map((manifest) => path.posix.dirname(manifest));
+  const manifests = findManifests(repository);
+  const tested = manifests.crates.map((manifest) => path.posix.dirname(manifest));
   const crateDirectories = new Set(tested);
   const crates = new Map();
-  const readCrate = async (dir) => {
-    const canonical = realpathSync(path.join(repository, ...dir.split("/"), "Cargo.toml"));
+  // cargo answers for a whole workspace at once, so each one is asked only once.
+  const described = new Map();
+  const canonicalOf = (manifest) => realpathSync(path.join(repository, ...manifest.split("/")));
+  const describe = async (canonical) => {
     const metadata = await cargoMetadata(cargo, canonical);
-    const owner = metadata.packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
-    if (owner.length !== 1) throw new Error("cargo metadata did not describe exactly " + dir + ".");
-    const pkg = owner[0];
+    const workspace = path.join(realpathSync(metadata.workspace_root), "Cargo.toml");
+    for (const pkg of metadata.packages) described.set(realpathSync(pkg.manifest_path), { pkg, workspace });
+  };
+  for (const manifest of manifests.workspaces) await describe(canonicalOf(manifest));
+  const readCrate = async (dir) => {
+    const canonical = canonicalOf(dir + "/Cargo.toml");
+    if (!described.has(canonical)) await describe(canonical);
+    if (!described.has(canonical)) throw new Error("cargo metadata did not describe " + dir + ".");
+    const { pkg, workspace } = described.get(canonical);
     for (const target of pkg.targets) {
       const source = relativeInside(repository, realpathSync(target.src_path), dir + "'s target " + target.name);
       if (!source.startsWith(dir + "/")) {
@@ -275,13 +293,13 @@ export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concu
         if (!testOnly && !resolved.startsWith(dir + "/")) libraryInputs.add(resolved);
       }
     }
-    const workspace = path.join(realpathSync(metadata.workspace_root), "Cargo.toml");
+    const workspaceManifest = relativeInside(repository, workspace, dir + "'s workspace");
+    const locked = { name: pkg.name, file: workspaceManifest.replace(/toml$/, "lock") };
     if (workspace !== canonical) {
-      const manifest = relativeInside(repository, workspace, dir + "'s workspace");
-      inputs.add(manifest);
-      libraryInputs.add(manifest);
+      // A crate outside the workspace reads the workspace's manifest only for what this crate inherits from it.
+      if (/\bworkspace\s*=\s*true\b/.test(readFileSync(canonical, "utf8"))) libraryInputs.add(workspaceManifest);
     }
-    crates.set(dir, { dependencies, inputs, libraryInputs });
+    crates.set(dir, { dependencies, inputs, libraryInputs, locked, workspaceManifest });
   };
   // A path dependency may be a crate that is tested elsewhere. It is read too, but never selected.
   let unread = tested;
@@ -307,6 +325,8 @@ export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concu
       inputs: sorted(crates.get(dir).inputs),
       dependencies: sorted(closure),
       dependencyInputs: sorted(libraryInputs),
+      locked: crates.get(dir).locked,
+      workspaceManifest: crates.get(dir).workspaceManifest,
     };
   });
 }
@@ -320,8 +340,67 @@ function owningCrate(crateDirectories, file) {
   return owner;
 }
 
-// The crates (sorted) whose tests a change can affect; every crate when the list is unknown.
-export function selectNativeCrates(crateInputs, changedFiles) {
+function readLock(text) {
+  const byName = new Map();
+  for (const each of parseCargoToml(text).root.package ?? []) {
+    byName.set(each.name, [...(byName.get(each.name) ?? []), each]);
+  }
+  return byName;
+}
+
+// Every package a crate reaches in a lock file and what each uses, without the short forms cargo writes.
+function lockedClosure(byName, name) {
+  const identity = (each) => [each.name, each.version, each.source, each.checksum].join(" ");
+  const reached = new Map();
+  const pending = [...(byName.get(name) ?? [])];
+  while (pending.length > 0) {
+    const from = pending.pop();
+    if (reached.has(identity(from))) continue;
+    // "name", "name version" or "name version (source)", as short as it is unique.
+    const uses = (from.dependencies ?? []).flatMap((written) => {
+      const [wanted, version, source] = written.split(" ");
+      return (byName.get(wanted) ?? []).filter(
+        (each) =>
+          (version === undefined || each.version === version) &&
+          (source === undefined || `(${each.source})` === source),
+      );
+    });
+    reached.set(identity(from), sorted(uses.map(identity)));
+    pending.push(...uses);
+  }
+  return JSON.stringify(sorted([...reached].map((entry) => JSON.stringify(entry))));
+}
+
+// Whether a changed lock file or workspace manifest reaches a crate. When either text cannot be read, it does.
+function sharedFileChanges(changedFiles, { before, after } = {}) {
+  const pairs = new Map();
+  const pairOf = (file, parse) => {
+    const texts = [before?.(file), after?.(file)];
+    if (texts.includes(undefined)) return undefined;
+    try {
+      return texts.map(parse);
+    } catch (error) {
+      if (error instanceof TomlError) return undefined;
+      throw error;
+    }
+  };
+  const reaches = (file, parse, view) => {
+    if (!changedFiles.includes(file)) return false;
+    if (!pairs.has(file)) pairs.set(file, pairOf(file, parse));
+    const pair = pairs.get(file);
+    return pair === undefined || view(pair[0]) !== view(pair[1]);
+  };
+  const withoutMembers = ({ root }) => {
+    return JSON.stringify({ ...root, workspace: { ...root.workspace, members: [] } });
+  };
+  return ({ crate, locked, workspaceManifest }) =>
+    reaches(locked.file, readLock, (lock) => lockedClosure(lock, locked.name)) ||
+    (workspaceManifest !== crate + "/Cargo.toml" && reaches(workspaceManifest, parseCargoToml, withoutMembers));
+}
+
+// The crates (sorted) whose tests a change can affect; every crate when the list is unknown. `before` and `after`
+// read a file as it was and as it is, and answer undefined when they cannot.
+export function selectNativeCrates(crateInputs, changedFiles, texts) {
   const all = crateInputs.map((entry) => entry.crate);
   if (
     !Array.isArray(changedFiles) ||
@@ -332,12 +411,15 @@ export function selectNativeCrates(crateInputs, changedFiles) {
     return all;
   }
   const directories = new Set(crateInputs.flatMap((entry) => [entry.crate, ...entry.dependencies]));
+  const reachedByShared = sharedFileChanges(changedFiles, texts);
   const owners = changedFiles.map((file) => {
-    const crate = owningCrate(directories, file);
+    const crate = path.posix.basename(file) === "Cargo.lock" ? undefined : owningCrate(directories, file);
     return { file, crate, testOnly: crate !== undefined && testOnlyCrateFile(file.slice(crate.length + 1)) };
   });
   const selected = crateInputs
-    .filter(({ crate, inputs, dependencies, dependencyInputs }) => {
+    .filter((entry) => {
+      const { crate, inputs, dependencies, dependencyInputs } = entry;
+      if (reachedByShared(entry)) return true;
       const own = inputs.map(patternMatcher);
       const library = dependencyInputs.map(patternMatcher);
       return owners.some(
@@ -419,7 +501,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   if (mode === "select") {
     const crateInputs = await nativeCrateInputs();
-    console.log(JSON.stringify(selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON))));
+    const base = process.env.CHANGED_FILES_BASE;
+    const before = (file) => {
+      const shown = base && spawnSync("git", ["show", base + ":" + file], { cwd: rootDir, encoding: "utf8" });
+      return shown && shown.status === 0 ? shown.stdout : undefined;
+    };
+    const after = (file) => {
+      const at = path.join(rootDir, ...file.split("/"));
+      return existsSync(at) ? readFileSync(at, "utf8") : undefined;
+    };
+    const selected = selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON), { before, after });
+    console.log(JSON.stringify(selected));
   } else if (mode === "part") {
     const crates = nativeCratesOfPart(JSON.parse(process.env.NATIVE_CRATES_JSON), process.env.NATIVE_CRATE_PART);
     for (const crate of crates) console.log(crate);
