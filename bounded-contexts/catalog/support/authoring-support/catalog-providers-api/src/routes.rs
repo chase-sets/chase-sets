@@ -28,12 +28,13 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
-const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
-const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+pub const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
+pub const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
-const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
+pub const REFRESH: &str =
+    "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 /// What is told of counts, which nobody in between keeps.
@@ -140,14 +141,20 @@ struct Routes {
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
-        let able = Able::of(|name| hosted.setting(name).map(str::to_owned));
-        let asking = able.and_then(|able| able.asking(hosted)).map(Arc::new);
-        connections::share(hosted, asking.clone());
         Self {
-            asking,
+            asking: asking(hosted),
             scopes: scopes::Desk::of(hosted),
         }
     }
+}
+
+/// One for the routes, for agents and for the connections to the providers, who share the check of
+/// Scrydex's account. None where the TypeScript API answers.
+pub fn asking(hosted: &Hosted) -> Option<Arc<Asking>> {
+    connections::share(hosted, || {
+        let able = Able::of(|name| hosted.setting(name).map(str::to_owned))?;
+        able.asking(hosted).map(Arc::new)
+    })
 }
 
 /// A setting without what stands around it. None for one that says nothing.

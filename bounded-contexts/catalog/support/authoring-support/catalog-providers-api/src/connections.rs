@@ -14,9 +14,13 @@ use std::sync::{Arc, OnceLock};
 /// Who says how the providers stand.
 type Shared = OnceLock<Option<Arc<Asking>>>;
 
-pub(crate) fn share(hosted: &Hosted, asking: Option<Arc<Asking>>) {
-    // A host builds each of its mounts once.
-    _ = hosted.shared(Shared::default).set(asking);
+/// The first of this crate's parts that a host builds says it for all.
+pub(crate) fn share(
+    hosted: &Hosted,
+    asking: impl FnOnce() -> Option<Arc<Asking>>,
+) -> Option<Arc<Asking>> {
+    let shared = hosted.shared(Shared::default);
+    shared.get_or_init(asking).clone()
 }
 
 /// What this host says of the providers. It says nothing unless it has this crate's own routes too.

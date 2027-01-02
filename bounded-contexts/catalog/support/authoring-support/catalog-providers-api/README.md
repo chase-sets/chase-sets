@@ -267,6 +267,21 @@ is asked first for what the proposals lack.
 with the character NUL is refused. The host keeps the keys, so the same key is told the same answer, and what was not
 started is asked for with another one.
 
+What the other three call is in `src/agents/syncs.rs`. Each ends in what its route does, and shares the check of Scrydex's
+account with the routes.
+
+1. `catalog.preview-scope-sync-batch` stores nothing of a batch and needs no key.
+2. `catalog.confirm-scope-sync-batch` is confirmed with the plan's own fingerprint. Where the plan has changed or is held
+   back, the refusal is JSON as text, with the plan as it is now. The same plan under another key is told the batch that is
+   under way.
+3. `catalog.run-provider-refresh` tells a provider that did not answer in the same way as one that did, with `failed` as
+   its status.
+
+A call that its route would hand over goes to the TypeScript API before its key is used. To know that of a
+confirmation, its sets are read twice. If they change in between so that only the TypeScript API can plan them, nothing is
+stored, and the call ends like one whose outcome is unknown. Where the routes are handed over whole, as below, these three
+are not offered here.
+
 ## When the TypeScript API answers
 
 The route of proposed sets, and its tool, are handed over unless the last of these holds when the host starts.
@@ -423,5 +438,5 @@ These answers differ from those of the TypeScript API:
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-ins of `native-parity/scrydex.ts`, and compares the
 answers, what was asked and what was kept. `native-parity/agent-catalog-scopes.ts` does so for proposed sets, by the
-route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-provider-connections-parity.test.ts`
-does the same for the connections to providers.
+route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-agent-catalog-providers-parity.test.ts` does the same for
+the other three tools, and `native-provider-connections-parity.test.ts` for the connections to providers.

@@ -556,7 +556,10 @@ const NOT_IN_PREVIEWS: &[&str] = &[
 /// is not answered goes here with it.
 const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     // Without `catalog-providers`.
+    "catalog.confirm-scope-sync-batch",
     "catalog.create-scopes-from-proposals",
+    "catalog.preview-scope-sync-batch",
+    "catalog.run-provider-refresh",
     // Without the account at the carrier.
     "checkout.select-saved-address",
     "fulfillment.advance-shipment",
@@ -957,8 +960,7 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
 /// A preview is where a change can be tried before staging makes it.
 #[test]
 fn a_preview_makes_every_change_of_the_contexts_it_answers() {
-    let except = setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT").unwrap();
-    assert!(except.split(',').all(|route| route.starts_with("GET ")));
+    assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
     let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
     let mounts = CONTEXTS.iter().map(|context| context.mount);
     let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
@@ -1032,7 +1034,7 @@ fn production_makes_no_change_natively() {
 }
 
 /// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
-/// Previews count the calls of agents' tools there, and `no_environment_answers_with_a_stream` holds their streams back.
+/// Previews count the calls of agents' tools there, and their open streams.
 #[test]
 fn only_previews_count_natively() {
     assert!(configured(PREVIEW).streams.is_some());
@@ -1058,12 +1060,12 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
 
 /// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
 #[test]
-fn no_environment_answers_with_a_stream() {
-    for values in [STAGING, PREVIEW, PRODUCTION] {
+fn only_previews_answer_with_streams() {
+    for (values, all) in [(STAGING, 0), (PREVIEW, ROUTES.len()), (PRODUCTION, 0)] {
         let config = configured(values);
         let rules = config.ownership.answered();
         let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
-        assert_eq!(streams.count(), 0);
+        assert_eq!(streams.count(), all);
     }
 }
 
