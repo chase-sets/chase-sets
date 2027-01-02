@@ -164,15 +164,13 @@ export async function gateChanges(bench: Bench) {
   await new Promise((resolve) => setTimeout(resolve, 1_100));
   const { native } = await compare.same("the limits at last", 200, read);
   const told = native.json<Row & { history: readonly unknown[]; value: Row }>();
-  expected(bench, "the limits at last", native, () => [told.source, told.history.length, told.value], [
+  const entries = (value: Row) => Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1));
+  // What is left out has its usual value.
+  const usual = { maxListingEvidenceTotalBytes: 62_914_560, evidenceGarbageCollectionSafeDelayHours: 168 };
+  expected(bench, "the limits at last", native, () => [told.source, told.history.length, entries(told.value)], [
     "policy",
     2,
-    {
-      ...limits({ maxListingEvidenceCount: 7 }),
-      // What is left out has its usual value.
-      maxListingEvidenceTotalBytes: 62_914_560,
-      evidenceGarbageCollectionSafeDelayHours: 168,
-    },
+    entries({ ...limits({ maxListingEvidenceCount: 7 }), ...usual }),
   ]);
   await everywhere(bench, "UPDATE platform_policy_documents SET status = 'inactive' WHERE policy_key = $1", [gateKey]);
 }
