@@ -306,9 +306,9 @@ async function counts(db: PgQueryable) {
   );
   return all(
     db,
-    tables
+    `SELECT * FROM (${tables
       .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
-      .join(" UNION ALL "),
+      .join(" UNION ALL ")}) AS counted ORDER BY name`,
   );
 }
 // Each side mints the ids of the Channels events it appends.
