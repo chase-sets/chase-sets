@@ -857,11 +857,10 @@ fn by_edition(mut variants: Vec<Variant>) -> Vec<Variant> {
         "1999-2000-print",
     ];
     if variants.iter().any(|of| editions.contains(&&*of.key)) {
-        let has_plain = variants.iter().any(|of| of.name == "Standard Set");
         for variant in &mut variants {
             variant.name = match &*variant.name {
-                "Standard Set Foil" if has_plain => "Unlimited Foil".into(),
-                "Standard Set" | "Standard Set Foil" => "Unlimited".into(),
+                "Standard Set" => "Unlimited".into(),
+                "Standard Set Foil" => "Unlimited Foil".into(),
                 _ => continue,
             };
         }

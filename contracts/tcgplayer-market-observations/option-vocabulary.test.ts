@@ -96,7 +96,7 @@ describe("TCGplayer option vocabulary", () => {
     expect(proven("Standard Set")).toEqual(["Normal", "Unlimited"]);
     expect(proven("Standard Set Foil")).toEqual(["Holofoil", "Unlimited Holofoil"]);
     // Some products name the ordinary print Unlimited and some, such as Base Set's, by its finish alone.
-    expect(proven("Unlimited")).toEqual(["Normal", "Holofoil", "Unlimited", "Unlimited Holofoil"]);
+    expect(proven("Unlimited")).toEqual(["Normal", "Unlimited"]);
     expect(proven("Unlimited Foil")).toEqual(["Holofoil", "Unlimited Holofoil"]);
     expect(proven("1st Edition")).toEqual(["1st Edition", "1st Edition Holofoil"]);
     for (const label of ["Shadowless", "Shadowless - Red Cheeks", "1999-2000 Print"]) {

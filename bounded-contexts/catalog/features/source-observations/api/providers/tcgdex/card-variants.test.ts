@@ -108,7 +108,7 @@ describe("the variants of a TCGdex card", () => {
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     };
     const prints = [
-      ["Unlimited*", "tcgplayer product:42382", "cardmarket product:273699"],
+      ["Unlimited Foil*", "tcgplayer product:42382", "cardmarket product:273699"],
       ["Shadowless", "tcgplayer product:106999"],
       ["1st Edition", "tcgplayer product:106999:1st-edition"],
     ];
@@ -124,7 +124,7 @@ describe("the variants of a TCGdex card", () => {
     const variantRules = mapping.variantRules.filter((rule) => rule.variantKey !== "1999-2000-print");
     const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
     const names = tcgdexCardVariants(older, corrected).map((variant) => variant.displayName);
-    expect(names).toEqual(["Unlimited", "Shadowless", "1st Edition"]);
+    expect(names).toEqual(["Unlimited Foil", "Shadowless", "1st Edition"]);
   });
 
   describe("prints that did not come in a booster pack", () => {
@@ -328,7 +328,7 @@ describe("the variants of a TCGdex card", () => {
       ],
       pricing: { tcgplayer: { shadowless: { productId: 42425 } }, cardmarket: { idProduct: 273703 } },
     };
-    expect(read(machamp).slice(0, 2)).toEqual([["Unlimited*", "tcgplayer product:42425"], ["Shadowless"]]);
+    expect(read(machamp).slice(0, 2)).toEqual([["Unlimited Foil*", "tcgplayer product:42425"], ["Shadowless"]]);
   });
 
   it("links neither card when one product is named for two that TCGplayer does not tell apart", () => {
@@ -351,7 +351,7 @@ describe("the variants of a TCGdex card", () => {
       ],
     };
     const editions = [
-      ["Unlimited*", "tcgplayer product:45120"],
+      ["Unlimited Foil*", "tcgplayer product:45120"],
       ["1st Edition", "tcgplayer product:45120:1st-edition"],
     ];
     expect(read(clefable)).toEqual(editions);
@@ -563,7 +563,6 @@ describe("the variants of a TCGdex card", () => {
       variants: { firstEdition: true, holo: true, normal: true },
       variants_detailed: [version("holo", 1), version("normal", 2, firstEdition)],
     };
-    // Printed with and without foil, its two ordinary prints keep names of their own.
     expect(read(card).map(([label]) => label)).toEqual(["Unlimited*", "Unlimited Foil", "1st Edition"]);
     expect(tcgdexCardVariants(profile, card).map(({ key }) => key)).toEqual(["standard", "holofoil", "1st-edition"]);
   });

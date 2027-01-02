@@ -274,18 +274,16 @@ const editionVariantKeys: ReadonlySet<string> = new Set([
 export const tcgdexUnlimitedPrintLabels = ["Unlimited", "Unlimited Foil"] as const;
 
 /**
- * Names the ordinary print of a card that has another edition by its own, `Unlimited`. The foil needs no
- * mention, as in the names of the other editions, unless the card was printed without one too. The variant's
- * key stays, so an Item made before keeps to it.
+ * Names the ordinary print of a card that has another edition by its own, `Unlimited`. It still says the foil,
+ * which tells a seller's SKU of the same product apart. The variant's key stays, so an Item made before keeps to it.
  */
 function namedByEdition(variants: readonly PokemonCardVariant[]): readonly PokemonCardVariant[] {
   if (!variants.some((variant) => editionVariantKeys.has(variant.key))) return variants;
   const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
-  const hasPlain = variants.some((variant) => variant.displayName === "Standard Set");
   return variants.map((variant) => {
     if (variant.displayName === "Standard Set") return { ...variant, displayName: unlimited };
     if (variant.displayName !== "Standard Set Foil") return variant;
-    return { ...variant, displayName: hasPlain ? unlimitedFoil : unlimited };
+    return { ...variant, displayName: unlimitedFoil };
   });
 }
 

@@ -281,7 +281,7 @@ fn the_prints_of_a_card_are_told_apart() {
         "pricing": { "tcgplayer": { "holofoil": { "productId": 1 } }, "cardmarket": { "idProduct": 9 } },
     });
     let prints = [
-        "Unlimited* tcgplayer product:1 cardmarket product:9",
+        "Unlimited Foil* tcgplayer product:1 cardmarket product:9",
         "Shadowless tcgplayer product:2",
         "1999-2000 Print",
         "1st Edition tcgplayer product:2:1st-edition",
@@ -299,7 +299,7 @@ fn the_prints_of_a_card_are_told_apart() {
     let corrected = variants::corrected(&charizard, of("base1")).unwrap();
     let printed = variants::printed(&older, &corrected).into_iter();
     let names: Vec<_> = printed.map(|variant| variant.name).collect();
-    assert_eq!(names, ["Unlimited", "Shadowless", "1st Edition"]);
+    assert_eq!(names, ["Unlimited Foil", "Shadowless", "1st Edition"]);
 
     // The ordinary print is only a special copy, so none has the card's own key.
     let copied = json!({
