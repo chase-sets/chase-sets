@@ -27,6 +27,8 @@ struct State {
     scaled: BTreeMap<String, Value>,
     /// Pods that stay although nothing should run, and None where they may not be listed.
     lingering: Option<usize>,
+    /// Pods that are listed beside those, as Kubernetes says them.
+    listed: Vec<Value>,
     /// A worker that does not go.
     is_stuck: bool,
     /// So many changes are answered with 503 from now on, and not made.
@@ -103,7 +105,11 @@ impl State {
             let running = self.deployments[WORKER]["status"]["replicas"].as_u64();
             let pods = running.unwrap() as usize;
             return match self.lingering {
-                Some(more) => (200, json!({"items": vec![json!({}); pods + more]})),
+                Some(more) => {
+                    let mut items = vec![json!({}); pods + more];
+                    items.extend(self.listed.iter().cloned());
+                    (200, json!({"items": items}))
+                }
                 None => (403, secret),
             };
         }
@@ -609,6 +615,84 @@ async fn a_pod_that_may_still_run_is_told_by_leaving_it_out() {
         assert_eq!(std::fs::read_to_string(&told).unwrap(), "<>");
         assert!(said.contains("may still run"));
         fs_remove(&told).unwrap();
+    }
+}
+
+fn evicted() -> Value {
+    let ended =
+        json!({"state": {"terminated": {"exitCode": 137, "reason": "ContainerStatusUnknown"}}});
+    json!({
+        "metadata": {"name": "evicted"},
+        "spec": {"containers": [{"name": "platform-worker"}]},
+        "status": {"phase": "Failed", "reason": "Evicted", "containerStatuses": [ended]},
+    })
+}
+
+#[tokio::test]
+async fn a_finished_pod_that_is_still_listed_is_gone() {
+    let kubernetes = Kubernetes::with(2, true);
+    kubernetes.state().listed = vec![evicted()];
+    let told = file("finished");
+    let script = format!("printf '<%s>' \"$CHASE_SETS_QUIESCED_DEPLOYMENTS\" > {told:?}");
+    let (code, said) = ran(&kubernetes, &options(&script), None).await;
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&told).unwrap(),
+        format!("<{WORKER}>")
+    );
+    fs_remove(&told).unwrap();
+}
+
+#[tokio::test]
+async fn only_a_pod_that_has_surely_ended_counts_as_finished() {
+    let kubernetes = Kubernetes::with(0, true);
+    let cluster = kubernetes.cluster().await;
+    let labels = [("app".to_owned(), "platform-worker".to_owned())];
+    let changed = |change: Value| {
+        let mut pod = evicted();
+        merge(&mut pod, &change);
+        pod
+    };
+    let other = |kind: &str, statuses: Value| {
+        changed(json!({
+            "spec": {format!("{kind}s"): [{"name": "other"}]},
+            "status": {format!("{kind}Statuses"): statuses},
+        }))
+    };
+    let running = json!([{"state": {"running": {"startedAt": "2027-01-01T22:32:49Z"}}}]);
+    let ended = evicted()["status"]["containerStatuses"].clone();
+    let finished = [
+        evicted(),
+        changed(json!({"status": {"phase": "Succeeded"}})),
+        other("initContainer", ended),
+    ];
+    for pod in finished {
+        kubernetes.state().listed = vec![pod.clone()];
+        assert_eq!(cluster.pods(&labels).await.unwrap(), 0, "{pod}");
+    }
+    let may_run = [
+        changed(json!({"status": {"containerStatuses": running}})),
+        changed(json!({"status": {"phase": "Succeeded", "containerStatuses": running}})),
+        changed(json!({"status": {"containerStatuses": [{"state": {"waiting": {}}}]}})),
+        other("initContainer", running.clone()),
+        other("initContainer", Value::Null),
+        other("ephemeralContainer", running.clone()),
+        other("ephemeralContainer", json!([])),
+        changed(json!({"status": {"containerStatuses": [{}]}})),
+        changed(json!({"status": {"containerStatuses": null}})),
+        changed(json!({"status": {"containerStatuses": []}})),
+        changed(json!({"spec": {"containers": [{"name": "platform-worker"}, {"name": "other"}]}})),
+        changed(json!({"metadata": {"deletionTimestamp": "2027-01-02T00:26:00Z"}})),
+        changed(json!({"status": {"phase": "Running", "containerStatuses": running}})),
+        changed(json!({"status": {"phase": "Running"}})),
+        changed(json!({"status": {"phase": "Pending", "containerStatuses": null}})),
+        changed(json!({"status": {"phase": "Unknown"}})),
+        changed(json!({"status": null})),
+        Value::Null,
+    ];
+    for pod in may_run {
+        kubernetes.state().listed = vec![evicted(), pod.clone()];
+        assert_eq!(cluster.pods(&labels).await.unwrap(), 1, "{pod}");
     }
 }
 

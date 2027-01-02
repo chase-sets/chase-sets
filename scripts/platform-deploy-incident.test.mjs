@@ -678,6 +678,15 @@ describe("admission transient matcher", () => {
     expect(redacted).not.toContain("planted-admission-credential");
   });
 
+  it("matches the same successful rollback as Helm 4 words it", () => {
+    const helm4Line = syntheticRolledBackAdmissionTransientLine.replace(
+      "to atomic being",
+      "to rollback-on-failure being",
+    );
+    expect(helm4Line).toContain("rolled back due to rollback-on-failure being set: ");
+    expect(platformDeployIncident.classifyAdmissionWebhookTransient(helm4Line)).toBe(helm4Line.slice("Error: ".length));
+  });
+
   it.each([
     [
       "kubectl logs no-agent",
@@ -709,6 +718,10 @@ describe("admission transient matcher", () => {
     [
       "no-agent rollback error behind a different original upgrade error",
       `Error: UPGRADE FAILED: an error occurred while rolling back the release. original upgrade error: timed out waiting for the condition: ${admissionNoAgentCall}`,
+    ],
+    [
+      "timed out waiting, as Helm 4 words it",
+      "Error: UPGRADE FAILED: release chase-sets-platform failed, and has been rolled back due to rollback-on-failure being set: timed out waiting for the condition",
     ],
     ["admission call outside helm UPGRADE FAILED", `Error: ${admissionNoAgentCall}`],
     ["empty stderr", ""],

@@ -482,8 +482,8 @@ containers:
       httpGet:
         path: {{ $component.startupPath | quote }}
         port: {{ $portName }}
-      periodSeconds: 10
-      failureThreshold: 30
+      periodSeconds: 2
+      failureThreshold: 150
     {{- end }}
     livenessProbe:
       httpGet:

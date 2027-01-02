@@ -104,9 +104,11 @@ behind a default-closed admission and roll out in two phases:
    because a process whose heartbeat writes fail can keep renewing its leases.
    Only the deployment quiesce retires workers: the bootstrap hook scales
    `platform-worker` to zero, and the bootstrap records the quiesce only when
-   no worker pod is left, terminating pods included, within the drain budget.
-   A pod still exiting withholds the record without failing the deploy, and a
-   later deploy records it. Admission reads
+   no worker pod may still run, terminating pods included, within the drain
+   budget. A pod that is still listed but has finished, such as an evicted one,
+   does not count: its phase is `Failed` or `Succeeded` and every container is
+   reported as ended. A pod still exiting withholds the record without failing
+   the deploy, and a later deploy records it. Admission reads
    the control plane on every request and stays closed until a quiesce is
    recorded, while a worker started before it still owns an unexpired lease,
    while any worker that started or heartbeated since it predates

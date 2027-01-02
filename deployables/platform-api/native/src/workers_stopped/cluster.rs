@@ -72,6 +72,27 @@ impl fmt::Display for Refused {
     }
 }
 
+/// An evicted pod stays listed until its ReplicaSet goes, many releases later. Whatever the status does not say counts
+/// as running.
+fn has_finished(pod: &Value) -> bool {
+    let (spec, status) = (&pod["spec"], &pod["status"]);
+    let count = |kind: &str| spec[format!("{kind}s")].as_array().map_or(0, Vec::len);
+    let have_ended = |kind: &str| match &status[format!("{kind}Statuses")] {
+        Value::Null => count(kind) == 0,
+        Value::Array(all) => {
+            let ended = |container: &Value| container["state"]["terminated"].is_object();
+            all.len() == count(kind) && all.iter().all(ended)
+        }
+        _ => false,
+    };
+    matches!(status["phase"].as_str(), Some("Failed" | "Succeeded"))
+        && pod["metadata"]["deletionTimestamp"].is_null()
+        && count("container") > 0
+        && ["container", "initContainer", "ephemeralContainer"]
+            .into_iter()
+            .all(have_ended)
+}
+
 /// What became of a change that only its owner may make.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Patched {
@@ -273,6 +294,7 @@ impl Cluster {
         }
     }
 
+    /// How many pods may still run.
     pub async fn pods(&self, labels: &[(String, String)]) -> Result<usize, Refused> {
         let labels: Vec<_> = labels
             .iter()
@@ -281,11 +303,12 @@ impl Cluster {
         let labels = labels.join(",");
         let path = ["api", "v1", "namespaces", &self.namespace, "pods"];
         let answer = self.ask(Method::GET, &path, Some(&labels), None);
-        let pods = answer.await?["items"].as_array().map(Vec::len);
-        pods.ok_or_else(|| Refused {
+        let answer = answer.await?;
+        let pods = answer["items"].as_array().ok_or_else(|| Refused {
             what: "Kubernetes GET pods".into(),
             why: Why::Unreadable,
-        })
+        })?;
+        Ok(pods.iter().filter(|pod| !has_finished(pod)).count())
     }
 
     /// Keeps KEDA from starting a worker, whoever has paused it before. False where KEDA has none of that name.

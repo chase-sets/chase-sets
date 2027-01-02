@@ -718,7 +718,7 @@ release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scr
 1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
    unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
 2. It pauses KEDA for it, sets it to none and waits `CHASE_SETS_QUIESCE_TIMEOUT_SECONDS` until nothing runs.
-3. It waits for the rest of that time until no pod is listed, and tells the command in `CHASE_SETS_QUIESCED_DEPLOYMENTS` which
+3. It waits for the rest of that time until every pod that is listed has ended, and tells the command in `CHASE_SETS_QUIESCED_DEPLOYMENTS` which
    deployments have none. A pod that stays is left out there and stops nothing.
 4. It runs the command for at most `CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS`, then ends it with everything it started.
 5. It ends with the command's exit code, 124 after too long a time and 143 after a stop. First KEDA goes on, after every

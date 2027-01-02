@@ -314,9 +314,9 @@ function relevantTextLine(text, pattern) {
 // bridge, exactly as the API server reports it inside a Helm resource error.
 const admissionWebhookNoAgentCall = String.raw`(?:cannot (?:patch|create|update|delete) "[^"]+" with kind [A-Za-z]+: )?Internal error occurred: failed calling webhook "[^"\s]+": failed to call webhook: Post "[^"\s]+": No agent available`;
 // Helm's two atomic renditions; only the original upgrade error is matched, never a hook
-// failure or a rollback-only error.
+// failure or a rollback-only error. Helm 4 names the flag rollback-on-failure.
 const helmAdmissionWebhookTransientPattern = new RegExp(
-  String.raw`^UPGRADE FAILED: (?:an error occurred while rolling back the release\. original upgrade error: ${admissionWebhookNoAgentCall}(?:: |$)|release \S+ failed, and has been rolled back due to atomic being set: ${admissionWebhookNoAgentCall}$)`,
+  String.raw`^UPGRADE FAILED: (?:an error occurred while rolling back the release\. original upgrade error: ${admissionWebhookNoAgentCall}(?:: |$)|release \S+ failed, and has been rolled back due to (?:atomic|rollback-on-failure) being set: ${admissionWebhookNoAgentCall}$)`,
 );
 const ADMISSION_WEBHOOK_TRANSIENT_MAX_LENGTH = 500;
 
