@@ -56,6 +56,7 @@ import {
   verifyKubernetesDeploymentTransition,
   verifyStalePendingRecoveryTransition,
 } from "./platform-kubernetes-deployment.mjs";
+import { admissionResources } from "./agent-grant-revocation-release.mjs";
 import { managedPostgresPodCaPath } from "./platform-kubernetes-secret.mjs";
 import { isDatabaseSecretKey, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
 import {
@@ -500,10 +501,11 @@ function successfulSpawn(calls) {
   };
 }
 
-function completedSpawn(calls, completions) {
+// The read of the Agent Grant admission policy answers `floor`, by default as where revocation was never activated.
+function completedSpawn(calls, completions, floor = { code: 0 }) {
   return (command, args, options) => {
     calls.push({ command, args, options });
-    const completion = completions.shift() ?? { code: 0 };
+    const completion = args[1] === "validatingadmissionpolicy" ? floor : (completions.shift() ?? { code: 0 });
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
@@ -6088,6 +6090,92 @@ describe("platform Kubernetes deployment", () => {
     expect(calls.filter((call) => call.args[0] === "get" && call.args[1]?.startsWith("rollout/"))).toHaveLength(2);
   });
 
+  describe("Agent Grant admission policy", () => {
+    const other = `sha256:${"b".repeat(64)}`;
+    const policy = (imageDigests, frozen = false) => ({
+      code: 0,
+      stdout: JSON.stringify(
+        admissionResources({ namespace: "production", minimumCommit: rollbackTag, imageDigests, frozen })[0],
+      ),
+    });
+    const withDigests = (stored) => {
+      const resource = JSON.parse(policy([rollbackDigest]).stdout);
+      resource.metadata.annotations["chase-sets.com/revocation-image-digests"] = stored;
+      return { code: 0, stdout: JSON.stringify(resource) };
+    };
+    const before = [
+      { revision: 3, status: "superseded", description: "Upgrade complete" },
+      { revision: 4, status: "failed", description: "Upgrade failed" },
+    ];
+    const after = [...before, { revision: 5, status: "deployed", description: "Rollback to 3" }];
+    const rollBack = async (floor) => {
+      const calls = [];
+      const result = await rollbackPlatformOnKubernetes({
+        release: "proof",
+        namespace: "production",
+        timeout: "30s",
+        revision: "3",
+        releaseExists: true,
+        spawn: completedSpawn(
+          calls,
+          [
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0, stdout: JSON.stringify(rollbackValues) },
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0 },
+            { code: 0 },
+            { code: 0, stdout: helmHistory(after) },
+            { code: 0, stdout: JSON.stringify(rollbackValues) },
+            { code: 0, stdout: rollbackWorkloadList() },
+            { code: 0, stdout: helmHistory(after) },
+          ],
+          floor,
+        ),
+      });
+      return { result, calls };
+    };
+    const changes = (calls) =>
+      calls.filter(({ args }) => ["rollback", "upgrade", "apply", "delete", "patch", "scale"].includes(args[0]));
+
+    it.each([
+      ["does not exist", { code: 0, stdout: "" }],
+      ["lists the image", policy([other, rollbackDigest])],
+    ])("allows a rollback when it %s", async (_, floor) => {
+      const { result, calls } = await rollBack(floor);
+      expect(result.result).toBe("success");
+      expect(calls.filter(({ args }) => args[1] === "validatingadmissionpolicy")).toEqual([
+        expect.objectContaining({
+          command: "kubectl",
+          args: [
+            "get",
+            "validatingadmissionpolicy",
+            "agent-grant-revocation-production",
+            "--ignore-not-found",
+            "-o",
+            "json",
+          ],
+        }),
+      ]);
+      expect(changes(calls)).toHaveLength(1);
+    });
+
+    it.each([
+      ["denies the image", policy([other]), "revocation_rollback_floor: Helm revision 3 runs an image"],
+      ["is fenced", policy([rollbackDigest], true), "revocation_rollback_floor: an unfinished Agent Grant activation"],
+      ["cannot be read", { code: 1, stderr: "secret detail" }, "revocation_status_unavailable"],
+      ["is not JSON", { code: 0, stdout: "{" }, "revocation_floor_invalid"],
+      ["lists nothing", withDigests("[]"), "revocation_floor_invalid"],
+      ["lists something else", withDigests('["latest"]'), "revocation_floor_invalid"],
+      ["has lost its list", withDigests(undefined), "revocation_floor_invalid"],
+    ])("refuses a rollback before any change when it %s", async (_, floor, reason) => {
+      const { result, calls } = await rollBack(floor);
+      expect(result).toMatchObject({ result: "failure", rollbackIdentity: { resultingRevision: null } });
+      expect(result.reason).toContain(reason);
+      expect(result.reason).not.toContain("secret detail");
+      expect(changes(calls)).toEqual([]);
+    });
+  });
+
   it("records rollback command failures as a separate failure outcome", async () => {
     const calls = [];
     const result = await rollbackPlatformOnKubernetes({
@@ -6118,7 +6206,7 @@ describe("platform Kubernetes deployment", () => {
       namespace: "production",
     });
     expect(result.reason).toContain("helm rollback proof");
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
   });
 
   it("keeps readiness failure blocking after an exact-revision rollback command succeeds", async () => {

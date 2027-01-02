@@ -6,6 +6,7 @@ import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 import { changeSeedOwnership } from "../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs";
 import { parse as parseYaml } from "yaml";
+import { assertFloorAdmitsImage, floorArgs } from "./agent-grant-revocation-release.mjs";
 import {
   buildDoksIngressValues,
   buildPlatformHelmValues,
@@ -1833,6 +1834,23 @@ export function assertManagedPostgresCaMountFloor(values, label) {
       throw new Error(`${label} does not mount the managed Postgres CA into database-bearing component '${name}'.`);
     }
   }
+}
+
+// Every Helm rollback passes here: a deploy's recovery, the staging workflows and an operator's command. A policy that
+// cannot be read refuses it, and one that does not exist allows it.
+async function assertAgentGrantFloor(options, imageDigest, label) {
+  let policy;
+  try {
+    policy = await runProcess({
+      command: options.kubectlPath ?? "kubectl",
+      args: floorArgs(requiredOption(options.namespace ?? defaultNamespace, "namespace")),
+      spawn: options.spawn,
+      captureOutput: true,
+    });
+  } catch {
+    throw new Error("revocation_status_unavailable: the Agent Grant admission policy could not be read.");
+  }
+  assertFloorAdmitsImage(policy.stdout, imageDigest, label);
 }
 
 export async function captureKubernetesRollbackTarget(options = {}) {
@@ -3902,6 +3920,7 @@ export async function rollbackPlatformOnKubernetes(options = {}) {
     const sourceIdentity = platformImageIdentityFromValues(sourceValues);
     const expected = rollbackExpectation(options.rollbackTarget, sourceRevision, sourceIdentity);
     assertPlatformImageIdentity(sourceIdentity, expected.imageIdentity, `Helm revision ${sourceRevision}`);
+    await assertAgentGrantFloor({ ...options, kubectlPath }, sourceIdentity.digest, `Helm revision ${sourceRevision}`);
     const stablePreRollbackHistory = await readHelmHistory({ ...options, helmPath });
     assertHelmHistoryUnchanged(initialHistory, stablePreRollbackHistory, "pre-rollback validation");
 

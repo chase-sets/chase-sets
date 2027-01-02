@@ -606,6 +606,16 @@ pnpm run platform:kubernetes-deployment -- rollback \
 jq -e '.result == "success"' artifacts/recovery/production-rollback.json >/dev/null
 ```
 
+Before it runs Helm, the helper reads the Agent Grant admission policy, which exists once revocation was activated. The cluster denies every API and worker pod whose image the policy does not list, and production stops its worker before it starts the restored one, so a rollback to such an image would leave production without a worker. The read needs no running pod and changes nothing. These reasons in `production-rollback.json` mean that nothing was changed:
+
+- `revocation_rollback_floor`: the target's image is not listed. Choose a newer successful revision or fix forward. If the reason names an unfinished activation instead, run `check-rollback` as in step 3 of [Interrupted Helm Client](#interrupted-helm-client), which removes the fence when revocation is dormant. When it is active, only the next release's `prepare` lifts the fence.
+- `revocation_status_unavailable`: the policy could not be read. Restore access to the cluster's API and repeat the command.
+- `revocation_floor_invalid`: the policy has no usable list of images. Save it as in that step and take it to the incident owner. The next release's `prepare` needs the same list.
+
+Never delete the policy or call `helm rollback` directly to get past a refusal. Without a policy the helper goes on, because that is how an environment looks where revocation was never activated. If it was activated in this environment (see [Agent Grant Revocation Activation](#agent-grant-revocation-activation-10235)) and the policy is gone, the helper cannot notice that: run `check-rollback` from the same step first.
+
+The staging recovery and the staging rollback drill use the same helper, so they refuse in the same way. The drill also checks both of its revisions before it changes anything.
+
 The helper executes `helm rollback chase-sets-platform <revision> --namespace chase-sets-platform --wait --timeout 15m`, rejects failed or missing source revisions, and verifies the resulting history, Helm tag/digest, and every application workload image before returning success. Preserve both histories and the workload image evidence:
 
 ```bash
