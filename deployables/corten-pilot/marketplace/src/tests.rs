@@ -5687,7 +5687,7 @@ async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_f
     let one = "intent=answer&sku=7004001&option=printing%3A1stedition&revision=3";
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_mixed", one, true)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("You already confirmed another printing for this card"), "{page}");
+    assert!(page.contains("This card already has a listing for another printing"), "{page}");
     for body in [one, "intent=printings&skus=7004001%3A3+7004003%3A3"] {
         for patched in [true, false] {
             let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_lost", body, patched)).await;

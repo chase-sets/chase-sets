@@ -880,7 +880,7 @@
     "refused": "We couldn't save that answer. Try again.",
     "unknown": "We couldn't confirm whether that was saved. This is how things are now. Anything still listed here can be answered again.",
     "unread": "Your answer may have been saved, but we can't show your listings right now. Open TCGplayer listings again before you answer more.",
-    "another_printing": "You already confirmed another printing for this card, and a card can hold only one. Choose Don't link this to leave this listing on TCGplayer as it is.",
+    "another_printing": "This card already has a listing for another printing, and a card can hold only one. Choose Don't link this to leave this listing on TCGplayer as it is.",
     "printings_hint": "Listings on this page that ask about their printing: {count}. If each one is the card and printing shown, confirm them together.",
     "printings_confirm": "These are the cards shown",
     "printings_confirmed": "Confirmed: {count}.",
