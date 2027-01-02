@@ -1,14 +1,14 @@
 # Inventory API
 
 Twenty-four reads of what a seller has in stock, where it came from and where it may be sold, three changes
-that put something in stock, two of where stock is kept, four of how much there is or is free, one of
-where it may be sold, three of what a checkout keeps, two of what becomes of what came back, four of what a
-channel's listings are, two of a seller's own record, three of a file to import and two of what a graded card
-is, under `/api/inventory`, for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). Two more routes are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost comes to for each
-of many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names
-`inventory`. Both read and write the same tables, so requests may be split between them, and either answers
-a change the other made.
+that put something in stock, two of where stock is kept, four of how much there is or is free, one of where it
+may be sold, three of what a checkout keeps, two of what becomes of what came back, four of what a channel's
+listings are, two of a seller's own record, three of a file to import and two of what a graded card is, under
+`/api/inventory`, for the [native platform API](../../../../../../deployables/platform-api/native/README.md).
+Two more routes are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost
+comes to for each of many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS`
+names `inventory`. Both read and write the same tables, so requests may be split between them, and either
+answers a change the other made.
 
 | Route | Handler |
 | --- | --- |
