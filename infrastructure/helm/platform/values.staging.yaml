@@ -188,7 +188,6 @@ components:
     replicas: 2
     envOverrides:
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true"
-      PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     resources:
@@ -237,7 +236,7 @@ components:
           cpu: "1"
           memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,authenticity,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,authenticity,catalog,catalog-promotions,channel-connector,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
         PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/catalog/source-observations/catalog-sync-scope/runs,POST /api/catalog/source-observations/integration-jobs,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,POST /api/settlement/payouts,POST /api/settlement/payouts/preview,GET /api/auth/admin/pilot/social/google/start,GET /api/auth/admin/social/google/start,GET /api/auth/social/{provider}/callback,GET /api/auth/social/{provider}/start,GET /api/auth/registration-consent,GET /api/catalog/bulk-authoring-jobs/{jobId}/events,GET /api/catalog/source-observations/bulk-jobs/{jobId}/events,GET /api/catalog/source-observations/integration-jobs/{jobId}/events,GET /api/inventory/import-batches/jobs/{jobId}/events,GET /api/marketplace/account/bulk-reprice/jobs/{jobId}/events,GET /api/marketplace/account/recommendation-jobs/{jobId}/events,GET /api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events,GET /api/marketplace/google-shopping/sync-jobs/{jobId}/events,GET /api/platform/projections/operations/{operationId}/events,GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events,auth:writes"
         DATABASE_POOL_MAX: "2"
       componentEnv:
@@ -576,8 +575,6 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PROJECTION_INLINE_APPLY_ENABLED"
-        value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
@@ -712,13 +709,9 @@ components:
         secretKey: "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"
       - name: "CATALOG_ASSET_STORAGE_KIND"
         value: "s3"
-      - name: "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT"
-        value: "1"
       - name: "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
-        value: "1"
-      - name: "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT"
         value: "1"
       - name: "CATALOG_INTEGRATION_ACTIVATION_MODE"
         value: "open"
@@ -852,8 +845,6 @@ components:
       - name: "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
         secret: true
         secretKey: "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
-      - name: "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT"
-        value: "1"
       - name: "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS"
@@ -885,8 +876,6 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PRICING_RECOMMENDATION_JOB_LANE_COUNT"
-        value: "1"
       - name: "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
@@ -912,8 +901,6 @@ components:
       - name: "SES_SOURCE_ARN"
         secret: true
         secretKey: "SES_SOURCE_ARN"
-      - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT"
-        value: "1"
       - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
@@ -923,8 +910,6 @@ components:
       - name: "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
-        value: "1"
-      - name: "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT"
         value: "1"
       - name: "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"

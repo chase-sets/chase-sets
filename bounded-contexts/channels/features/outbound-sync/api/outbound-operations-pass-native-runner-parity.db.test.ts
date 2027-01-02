@@ -241,7 +241,7 @@ function services({ channels: target, stock }: Side, host: Host = {}) {
 async function incumbent(side: Side, host: Host = {}) {
   const [runner, ...others] = channels.workerJobFactories.createChannelsOutboundRunners({
     services: { channels: services(side, host) },
-    config: { channelsOutboundOperationLaneCount: 1, workerId: worker },
+    config: { workerId: worker },
   });
   expect(others).toEqual([]);
   expect(runner).toMatchObject({ kind: "job", name: job });

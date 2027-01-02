@@ -57,6 +57,8 @@ describe("outbound-bootstrap-and-manifest", () => {
       "channel_tracking_writeback_one_inflight_order_uidx",
       "channel_outbound_lanes_blocked_idx",
       "channel_outbound_operations_unconfirmed_idx",
+      "in_place_snapshot_id",
+      "channel_outbound_operations_in_place_idx",
     ]) {
       expect(outboundSyncSchemaSql).toContain(expected);
       expect(migrationSql).toContain(expected);
@@ -75,6 +77,8 @@ describe("outbound-bootstrap-and-manifest", () => {
       "20261217_channels_tracking_writeback_operations",
       "20261223_channels_outbound_blocked_lanes",
       "20261231_channels_outbound_sent_payload",
+      "20270102_channels_outbound_in_place",
+      "20270102_channels_outbound_in_place_index",
     ]);
     expect(outboundSyncSchemaMigrations[0]?.statements.join("\n")).not.toContain(
       "channel_outbound_reservation_settlements",

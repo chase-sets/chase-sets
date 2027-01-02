@@ -490,7 +490,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       disconnectEffect: ebayConnection.disconnectEffect,
     });
     const policyCache = createPolicyCache();
-    const policies = createPolicyRuntime({ eventStore, db: pool, cache: policyCache });
+    const policies = createPolicyRuntime({
+      eventStore,
+      db: pool,
+      cache: policyCache,
+      commitSourceContextName: "channels",
+    });
     // A caller holding a Channels transaction resolves through it: a cache miss on the pool would wait on a size-1 pool.
     const resolveChannelPolicy = <Value>(definition: PolicyDefinition<Value>, transaction?: PgQueryable) =>
       (transaction ? createPolicyResolver({ db: transaction, cache: policyCache }) : policies).resolvePolicy(
@@ -843,6 +848,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         }),
       },
       db: pool,
+      policies,
       projectors: [
         ...connections.projectors,
         createEbaySellerSetupReconciliationProjector(pool),

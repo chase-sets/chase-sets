@@ -24,48 +24,10 @@ const UNPORTED: [(&str, Runs); 1] = [("channels.listing-recheck", |settings| {
 })];
 
 /// The durable work whose number of lanes each variable says.
-const LANES: [(&str, &str); 10] = [
-    (
-        "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
-        "channels.outbound-operations",
-    ),
-    (
-        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
-        "catalog.source-observation-bulk-jobs",
-    ),
-    (
-        "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
-        "catalog.authoring-bulk-jobs",
-    ),
-    (
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT",
-        "catalog.source-observation-integration-jobs",
-    ),
-    (
-        "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT",
-        "inventory.import-batch-jobs",
-    ),
-    (
-        "PRICING_RECOMMENDATION_JOB_LANE_COUNT",
-        "pricing.recommendation-jobs",
-    ),
-    (
-        "PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT",
-        "pricing.repricing-evaluation-jobs",
-    ),
-    (
-        "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT",
-        "pricing.repricing-dry-run-jobs",
-    ),
-    (
-        "PRICING_BULK_REPRICE_JOB_LANE_COUNT",
-        "pricing.bulk-reprice-jobs",
-    ),
-    (
-        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
-        "settlement.payout-reconciliation-jobs",
-    ),
-];
+const LANES: [(&str, &str); 1] = [(
+    "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
+    "catalog.source-observation-bulk-jobs",
+)];
 
 /// One line for each thing that is in the way, and none when nothing is.
 pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {

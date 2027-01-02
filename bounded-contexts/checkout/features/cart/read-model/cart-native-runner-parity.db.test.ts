@@ -7,18 +7,18 @@ import { expect, it } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
-  applyCommittedProjectionEventsInline,
   createSubscriptionRunner,
   localProjectionCheckpointKey,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  runInProjectionDbContext,
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { StoredEvent } from "@chase-sets/event-core";
+import { toTransportEvent, type StoredEvent } from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import {
@@ -153,10 +153,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   return { source, native, control, inc, otherControl, passwords };
 }
 
-// The worker builds Checkout's own cart subscription from its handler set,
-// which the API also applies inline after a command commits; the runner reads
-// its source from a separate schema here so the native side can hold a
-// read-only source role.
+// The worker builds Checkout's own cart subscription from its handler set. The
+// runner reads its source from a separate schema here so the native side can
+// hold a read-only source role.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   const services = checkout.createServices(createProjectionAwarePool(target), {});
   const sets = checkout.projectionHandlerSets!(services).filter((s) => s.projectionName === identity);
@@ -498,35 +497,36 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
-        // The API applies a committed fact inline and claims it in the ledger;
-        // the runner on each side then passes over it.
-        const inline = await appendFact(stream("acc_i"), "checkout.cart.line-added", {
+        // A run that stops between applying a fact and moving its checkpoint leaves
+        // the fact in the ledger; the next run on each side then passes over it.
+        const applied = await appendFact(stream("acc_i"), "checkout.cart.line-added", {
           buyerAccountId: "acc_i",
           lineId: "line_1",
           catalogItemId: "cat_1",
           productId: "prd_1",
-          itemTitle: "Inline",
+          itemTitle: "Applied",
           itemSubtitle: null,
           productSummary: null,
           quantity: 1,
         });
         for (const db of [native, inc])
-          note(
-            "i-inline",
-            JSON.stringify(
-              await applyCommittedProjectionEventsInline({
-                committedEvents: [inline],
-                commitSources: [{ sourceContextName: "checkout", eventIds: [String(inline.eventId)] }],
-                projectionGroups: [incumbent(db, source).group],
-                budgetMs: 5000,
-              }),
-            ),
-          );
+          await withPgTransaction(db, async (client) => {
+            const event = toTransportEvent(applied);
+            await runInProjectionDbContext(client, async () =>
+              incumbent(db, source).runner.handlers![event.type]!(event, { db: client }),
+            );
+            await client.query(
+              `INSERT INTO event_subscription_applications
+                 (projection_key,event_id,stream_id,stream_version,global_position,event_type,status,started_at,updated_at)
+               VALUES ($1,$2,$3,$4,$5,$6,'applied',now(),now())`,
+              [key, event.id, event.streamId, event.streamVersion, event.globalPosition, event.type],
+            );
+          });
         note("i-native", await probe());
         await ts();
         await parity();
         expect((await cart(native)).lines.map((l) => l.buyer_account_id)).toContain("acc_i");
-        console.info("i: an inline application is passed over by both runners");
+        console.info("i: a fact the ledger holds as applied is passed over by both runners");
 
         // A lost recovery marker makes the native step truncate and replay to
         // the incumbent's rows, then settle revision 1, as the incumbent's own
@@ -678,8 +678,6 @@ it.skipIf(!config)(
         "a=applied 13 11",
         "b-incumbent=1",
         "b-native=applied 15 1",
-        'i-inline={"applied":1,"deferred":0,"failed":0}',
-        'i-inline={"applied":1,"deferred":0,"failed":0}',
         "i-native=applied 16 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",

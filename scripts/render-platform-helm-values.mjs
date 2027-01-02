@@ -730,6 +730,8 @@ export const nativeApiContexts = {
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -775,7 +777,7 @@ export const nativeApiContexts = {
   // The policies of every context that has some, as operators read and set them.
   "policy-console": [
     ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
-    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering", "channels"],
   ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
@@ -816,8 +818,6 @@ export const nativeApiPreviewContexts = {
   // What tells an open page that something it shows has changed.
   realtime: [],
   ...nativeApiContexts,
-  // The pairing and the work of a seller's browser extension.
-  "channel-connector": ["channels", "auth", "inventory"],
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
@@ -1181,7 +1181,6 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     ...stagingWakeNotifications,
-    PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),

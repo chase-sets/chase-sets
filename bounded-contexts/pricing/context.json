@@ -109,7 +109,7 @@
       "id": "pricing.repricing-dry-run-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "pricingRepricingDryRunJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createPricingJobRunners",
       "group": "jobs",
@@ -124,7 +124,7 @@
       "id": "pricing.recommendation-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "pricingRecommendationJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createPricingJobRunners",
       "group": "jobs",
@@ -139,7 +139,7 @@
       "id": "pricing.repricing-evaluation-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "pricingRepricingEvaluationJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createPricingJobRunners",
       "group": "jobs",
@@ -154,7 +154,7 @@
       "id": "pricing.bulk-reprice-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "pricingBulkRepriceJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createBulkRepriceIngestionJobRunners",
       "group": "jobs",

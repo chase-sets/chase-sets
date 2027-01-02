@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { correctTcgdexCard } from "./card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./card-variants";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
@@ -94,7 +95,7 @@ describe("the variants of a TCGdex card", () => {
     expect(read(card).map(([name]) => name)).toEqual(["Standard Set*", ...reverseFoil, ...pokeBall]);
   });
 
-  it("tells Base Set's Unlimited, Shadowless and 1st Edition prints apart", () => {
+  it("tells Base Set's four prints apart", () => {
     // TCGdex base1-4.
     const charizard = {
       variants: { firstEdition: true, holo: true, normal: false, reverse: false },
@@ -106,11 +107,24 @@ describe("the variants of a TCGdex card", () => {
       ],
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     };
-    expect(read(charizard)).toEqual([
+    const prints = [
       ["Standard Set Foil*", "tcgplayer product:42382", "cardmarket product:273699"],
       ["Shadowless", "tcgplayer product:106999"],
       ["1st Edition", "tcgplayer product:106999:1st-edition"],
-    ]);
+    ];
+    const corrected = correctTcgdexCard(charizard, "base1", "en");
+    expect(read(corrected)).toEqual([...prints.slice(0, 2), ["1999-2000 Print"], prints[2]]);
+
+    // The same copyright line is no print of its own in Fossil, nor known of another language.
+    expect(read(correctTcgdexCard(charizard, "base3", "en"))).toEqual(prints);
+    expect(read(correctTcgdexCard(charizard, "base1", "de"))).toEqual(prints);
+
+    // A stored profile version without the name goes on as before.
+    const mapping = profile.normalizedObservationMapping;
+    const variantRules = mapping.variantRules.filter((rule) => rule.variantKey !== "1999-2000-print");
+    const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
+    const names = tcgdexCardVariants(older, corrected).map((variant) => variant.displayName);
+    expect(names).toEqual(["Standard Set Foil", "Shadowless", "1st Edition"]);
   });
 
   it("gives the red-cheeked Pikachu its own Item and leaves other special versions out", () => {

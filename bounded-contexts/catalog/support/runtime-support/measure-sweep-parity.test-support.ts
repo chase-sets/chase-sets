@@ -132,7 +132,7 @@ export async function measureSweeps(
   const run = (copy: Copy, natively = copy === native) => (natively ? pass().receipt() : incumbent(copy));
   /**
    * Passes over one copy until nothing is left, by the runtimes in turn if asked, and the items they checked and published.
-   * A slow machine may need more of them, since a pass begins no item after its five seconds.
+   * A slow machine may need more of them, since a pass begins no item after its time.
    */
   const finished = async (copy: Copy, natively: (n: number) => boolean = () => copy === native) => {
     const sums = [0, 0];
@@ -329,7 +329,7 @@ export async function measureSweeps(
   await same("g-settled");
   // h: slow appends end the pass between two items of a page, with its place saved.
   await onBoth(
-    `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.25); RETURN NEW; END $$`,
+    `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.5); RETURN NEW; END $$`,
   );
   await onBoth(
     `CREATE TRIGGER slow BEFORE INSERT ON event_store_events FOR EACH ROW WHEN (starts_with(NEW.stream_id,'${PREFIX}')) EXECUTE FUNCTION slow()`,

@@ -188,7 +188,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0x900d_d542_425c_e776,
+            0x9a46_be89_4dca_427f,
         ),
         (
             part(

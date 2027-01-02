@@ -10,6 +10,7 @@ pub mod links;
 pub mod policy;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod shown;
 pub mod snapshot;
 #[cfg(test)]
 mod tests;

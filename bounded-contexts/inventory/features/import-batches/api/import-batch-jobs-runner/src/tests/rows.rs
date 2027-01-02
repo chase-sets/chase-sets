@@ -529,12 +529,12 @@ fn what_a_row_asks_for_is_refused_in_the_incumbents_order() {
     assert_eq!(
         errors,
         [
-            "acquisitionCostAmount must be a zero-or-greater decimal amount.",
+            "acquisitionCostAmount must be a zero-or-greater amount with at most two decimals.",
             "acquisitionCostAmount and acquisitionCostCurrencyCode must be supplied together.",
             "acquisitionOccurredAt must be a valid timezone-bearing RFC3339 instant.",
-            "listingPriceAmount must be a positive decimal amount.",
+            "listingPriceAmount must be a positive amount with at most two decimals.",
             "listingQuantityCap must be a positive whole number.",
-            "sourcePriceAmount must be a zero-or-greater decimal amount.",
+            "sourcePriceAmount must be a zero-or-greater amount with at most two decimals.",
             "listingPriceCurrencyCode is required when listingPriceAmount is set.",
         ]
     );
@@ -614,10 +614,33 @@ fn a_marketplaces_row_drafts_a_listing_only_with_a_price_and_stock_to_sell() {
     let left = (None, None, amount("2.50"), String::new());
     assert_eq!(read("2.5", "USD", -3), left);
     assert_eq!(read("free", "USD", -3), stock);
-    let unpriced =
-        "We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.";
-    for price in ["0", "free", "1.234", "10000000000"] {
+    let unpriced = "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00.";
+    for price in [
+        "0",
+        "0.0000",
+        "free",
+        "1.234",
+        "0.3501",
+        "0.0049",
+        "10.505",
+        "2.5001",
+        "5.",
+        ".5000",
+        "10000000000",
+        "10000000000.0000",
+    ] {
         assert_eq!(read(price, "USD", 3).3, unpriced, "{price}");
+    }
+    // Zeros behind the cents say nothing more.
+    for (price, read_as) in [
+        ("0.3500", "0.35"),
+        ("2.5000000", "2.50"),
+        ("12.500", "12.50"),
+        ("0.0100", "0.01"),
+        ("9999999999.990000", "9999999999.99"),
+    ] {
+        let listed = (amount(read_as), Some(3), amount(read_as), String::new());
+        assert_eq!(read(price, "USD", 3), listed, "{price}");
     }
     let currency = |text| read("2.5", text, 3).3;
     assert_eq!(
