@@ -165,13 +165,19 @@ mod tests {
         ];
         assert_eq!(told, expected);
 
-        let special = [row("Special Print - Cosmos Foil", 2), row("Special Print - Snowflake Stamp", 1)];
+        let special = [
+            row("Special Print - Cosmos Foil", 2),
+            row("Special Print - Snowflake Stamp", 1),
+        ];
         for (mut rows, before) in [(plain.to_vec(), 0), (all, 4)] {
             rows.extend(special.clone());
             let told = of(&rows);
             assert_eq!(told.len(), before + 1);
             let last = &told[before];
-            assert_eq!((last.key, last.item_count, last.field_values.len()), ("special-prints", 3, 2));
+            assert_eq!(
+                (last.key, last.item_count, last.field_values.len()),
+                ("special-prints", 3, 2)
+            );
         }
     }
 }
