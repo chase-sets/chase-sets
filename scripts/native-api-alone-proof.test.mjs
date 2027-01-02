@@ -93,8 +93,9 @@ describe("the proof that a preview's API runs without Node", () => {
     expect(readProcesses(asked.stdout)).toMatchObject({ runsHost: false, others: expect.arrayContaining([own]) });
 
     // A program is known by its file and not by its name.
-    const itself = question.replace("/usr/local/bin/chase-sets-platform-api", () => '"$0"');
-    const known = spawnSync("sh", ["-c", itself, process.execPath], { encoding: "utf8" });
+    const itself = question.replace("/usr/local/bin/chase-sets-platform-api", () => '"$PROGRAM"');
+    const env = { ...process.env, PROGRAM: process.execPath };
+    const known = spawnSync("sh", ["-c", itself], { encoding: "utf8", env });
     expect(readProcesses(known.stdout).runsHost).toBe(true);
   });
 });
