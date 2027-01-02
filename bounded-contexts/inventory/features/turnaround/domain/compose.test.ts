@@ -114,6 +114,72 @@ describe("compose turnaround", () => {
     expect(currentReceiptEntries(chain).map(({ current }) => current.entryId)).toEqual(["c2"]);
   });
 
+  it("follows a card that was corrected twice, from the lot it was bought in", () => {
+    const later = { occurredAt: null, occurrenceSource: null } as const;
+    const lot = [
+      entry({ entryId: "r1", quantity: 2, totalCents: "1000" }),
+      // One of the two became another item, then that one did, and its cost was changed after each.
+      entry({
+        ...later,
+        entryId: "r2",
+        receiptId: "r1",
+        correctsEntryId: "r1",
+        itemId: "inv_2",
+        totalCents: "500",
+        recordedAt: "2026-01-05T00:00:00Z",
+      }),
+      entry({
+        ...later,
+        entryId: "c2",
+        receiptId: "r2",
+        correctsEntryId: "r2",
+        itemId: "inv_2",
+        totalCents: "600",
+        recordedAt: "2026-01-06T00:00:00Z",
+      }),
+      entry({
+        ...later,
+        entryId: "r3",
+        receiptId: "r2",
+        correctsEntryId: "c2",
+        itemId: "inv_3",
+        totalCents: "600",
+        recordedAt: "2026-01-07T00:00:00Z",
+      }),
+      entry({
+        ...later,
+        entryId: "c3",
+        receiptId: "r3",
+        correctsEntryId: "r3",
+        itemId: "inv_3",
+        totalCents: "700",
+        recordedAt: "2026-01-08T00:00:00Z",
+      }),
+      // Another receipt's entry never counts here.
+      entry({
+        ...later,
+        entryId: "x",
+        receiptId: "other",
+        correctsEntryId: "c3",
+        totalCents: "1",
+        recordedAt: "2026-01-09T00:00:00Z",
+      }),
+    ];
+    for (const entries of [lot, [...lot].reverse()]) {
+      const [found, ...more] = currentReceiptEntries(entries);
+      expect(more).toEqual([]);
+      expect(found).toMatchObject({
+        original: { entryId: "r1" },
+        current: { entryId: "c3", quantity: 2, totalCents: "1200" },
+      });
+      expect([...found!.itemIds].sort()).toEqual(["inv_1", "inv_2", "inv_3"]);
+    }
+    const unknown = lot.map((fact) =>
+      fact.entryId === "c3" ? { ...fact, costStatus: "unknown" as const, totalCents: null } : fact,
+    );
+    expect(currentReceiptEntries(unknown)[0]!.current).toMatchObject({ costStatus: "unknown", totalCents: null });
+  });
+
   it("ignores another seller's facts even when the loader returns them (red control)", () => {
     const leaked: TurnaroundFacts = {
       sales: [...facts.sales, saleFact({ eventId: "evt_sale_b", accountId: "acc_b", grossCents: "99900" })],

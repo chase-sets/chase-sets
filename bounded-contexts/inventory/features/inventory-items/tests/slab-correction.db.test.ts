@@ -470,11 +470,14 @@ describeDb("correcting a graded card", () => {
 
   it("carries a cost the seller changes while the card moves", async () => {
     const old = await add();
-    const receiptId = (
-      await pools.inventory.query<{ event_id: string }>("SELECT event_id FROM event_store_events WHERE stream_id=$1", [
-        "inventory.item-" + old,
-      ])
-    ).rows[0]!.event_id;
+    const firstEvent = async (streamId: string) =>
+      (
+        await pools.inventory.query<{ event_id: string }>(
+          "SELECT event_id FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version",
+          [streamId],
+        )
+      ).rows[0]!.event_id;
+    const receiptId = await firstEvent("inventory.item-" + old);
     const store = createPostgresEventStore({ pool: pools.inventory });
     const client = await pools.inventory.connect();
     let moving: ReturnType<typeof correct>;
@@ -514,7 +517,17 @@ describeDb("correcting a graded card", () => {
       client.release();
     }
     const corrected = itemOf(await moving);
-    expect((await history(corrected))[0]!.payload).toMatchObject({ acquisitionCostAmount: "55.00" });
+    // It names the purchase it continues, for the turnaround figures, and so does the next correction.
+    expect((await history(corrected))[0]!.payload).toMatchObject({
+      acquisitionCostAmount: "55.00",
+      correctedFromReceipt: { receiptId, entryId: await firstEvent("inventory.receipt-cost-" + old) },
+    });
+    await project();
+    const next = itemOf(await correct(corrected, choice("9.5")));
+    const itsReceipt = await firstEvent("inventory.item-" + corrected);
+    expect((await history(next))[0]!.payload).toMatchObject({
+      correctedFromReceipt: { receiptId: itsReceipt, entryId: itsReceipt },
+    });
   });
 
   it("finishes every earlier item's eBay listing, and never gives one to an item that was corrected again", async () => {

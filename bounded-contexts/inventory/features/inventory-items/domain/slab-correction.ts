@@ -31,7 +31,17 @@ export type SlabCorrectionRefusal = (typeof slabCorrectionRefusals)[number];
 
 type StockEvent = Readonly<{ eventId: string; eventType: string; payload: Readonly<Record<string, unknown>> }>;
 
-/** What the one card left cost and when it was bought. Stock leaves oldest first, so it is the one that came in last. */
+/** How the one card left came in. Stock leaves oldest first, so it is the one that came in last. */
+export const lastReceived = (events: readonly StockEvent[]) =>
+  events
+    .filter(
+      ({ eventType, payload }) =>
+        eventType === "inventory.item.created" ||
+        (eventType === "inventory.item.adjusted" && Number(payload.quantityDelta) > 0),
+    )
+    .at(-1);
+
+/** What that card cost and when it was bought. */
 export function carriedReceipt(
   events: readonly StockEvent[],
   costs: ReadonlyMap<string, InventoryReceiptFact>,
@@ -41,13 +51,7 @@ export function carriedReceipt(
   acquisitionCostCurrencyCode: string | null;
   acquisitionOccurrence: AcquisitionOccurrence;
 }> {
-  const received = events
-    .filter(
-      ({ eventType, payload }) =>
-        eventType === "inventory.item.created" ||
-        (eventType === "inventory.item.adjusted" && Number(payload.quantityDelta) > 0),
-    )
-    .at(-1);
+  const received = lastReceived(events);
   const payload = received?.payload ?? {};
   const acquisitionOccurrence = (payload.acquisitionOccurrence as AcquisitionOccurrence | undefined) ?? {
     kind: "unknown",

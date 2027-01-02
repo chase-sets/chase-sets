@@ -6,7 +6,7 @@ import { createId, type AccountId, type CatalogItemId, type InventoryItemId } fr
 import { assert, normalizeOptionalText } from "../../../support/runtime-support/common";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
 import { decideInventoryItem, initialInventoryItemState, type InventoryItemEvent } from "../domain/domain";
-import { carriedReceipt, type SlabCorrectionRefusal } from "../domain/slab-correction";
+import { carriedReceipt, lastReceived, type SlabCorrectionRefusal } from "../domain/slab-correction";
 import type { InventoryCatalogItemServices } from "../integrations/catalog/runtime";
 import { slabChoices, type SlabChoice } from "../integrations/catalog/slab-choices";
 import { findCertifiedSlabs, namesOneCard } from "../read-model/certified-slabs";
@@ -244,6 +244,7 @@ export function createSlabCorrectionServices(
       events,
       new Map([...current.values()].map((cost) => [cost.receiptId, cost.receipt])),
     );
+    const cost = [...current.values()].find(({ receiptId }) => receiptId === lastReceived(events)?.eventId);
     const { gradingCompany, grade, certificationNumber } = slab.gradedCard;
     const [left] = decideInventoryItem(state, {
       type: "AdjustInventoryItemQuantity",
@@ -266,7 +267,7 @@ export function createSlabCorrectionServices(
       ...carried,
       commandOccurredAt: new Date().toISOString(),
     });
-    const stored = (event: InventoryItemEvent, link: Readonly<Record<string, string>>) => [
+    const stored = (event: InventoryItemEvent, link: Readonly<Record<string, unknown>>) => [
       { eventType: event.type, payload: { ...event.data, ...link } },
     ];
     await deps.eventStore.appendToStreams!([
@@ -279,7 +280,10 @@ export function createSlabCorrectionServices(
       {
         streamId: streamOf(itemId),
         expectedVersion: "no_stream",
-        events: stored(created!, { correctedFromItemId: item.itemId }),
+        events: stored(created!, {
+          correctedFromItemId: item.itemId,
+          ...(cost ? { correctedFromReceipt: { receiptId: cost.receiptId, entryId: cost.entryId } } : {}),
+        }),
         context,
       },
       // No event: a cost changed since it was read stops the move, which then carries the new one.

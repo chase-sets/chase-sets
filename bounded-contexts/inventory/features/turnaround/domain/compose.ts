@@ -45,10 +45,14 @@ function later(left: TurnaroundReceiptEntryFact, right: TurnaroundReceiptEntryFa
 /**
  * The current cost entry of each receipt: follow corrections from the stock event's own entry.
  * Corrections are never edited or deleted, so the history rebuilds to the same answer.
+ *
+ * A corrected card's own receipt is one of them, and later corrections name that receipt. `itemIds` are
+ * all items the purchase has been. When the lot had more cards than the one that was corrected, the
+ * others keep their part of its cost.
  */
 export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
   entries: readonly T[],
-): readonly Readonly<{ original: T; current: T }>[] {
+): readonly Readonly<{ original: T; current: T; itemIds: ReadonlySet<string> }>[] {
   const corrections = new Map<string, T[]>();
   for (const entry of entries) {
     if (entry.correctsEntryId === null) continue;
@@ -60,19 +64,52 @@ export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
     .filter((entry) => entry.correctsEntryId === null && entry.entryId === entry.receiptId)
     .sort((left, right) => left.entryId.localeCompare(right.entryId));
   return originals.map((original) => {
+    const reached = new Map<string, T>([[original.entryId, original]]);
+    const following = (entry: T) =>
+      (corrections.get(entry.entryId) ?? []).filter(
+        (next) => reached.has(next.receiptId) && !reached.has(next.entryId),
+      );
+    // Visits entries added on the way, too.
+    for (const entry of reached.values()) for (const next of following(entry)) reached.set(next.entryId, next);
+
     let current = original;
-    const seen = new Set<string>([current.entryId]);
+    const others: (readonly [all: T, one: T])[] = [];
     for (;;) {
       const next = (corrections.get(current.entryId) ?? [])
-        .filter((entry) => entry.receiptId === original.receiptId && !seen.has(entry.entryId))
+        .filter((entry) => reached.has(entry.entryId))
         .sort(later)
         .at(-1);
       if (!next) break;
-      seen.add(next.entryId);
+      if (next.quantity < current.quantity) others.push([current, next]);
       current = next;
     }
-    return { original, current };
+    return {
+      original,
+      current: withOthers(current, others),
+      itemIds: new Set([...reached.values()].map((entry) => entry.itemId)),
+    };
   });
+}
+
+/** The cost of the whole lot, when only one of its cards was corrected. Unknown unless every part is a paid amount. */
+function withOthers<T extends TurnaroundReceiptEntryFact>(
+  current: T,
+  others: readonly (readonly [all: T, one: T])[],
+): T {
+  if (!others.length) return current;
+  const parts = [current, ...others.flat()];
+  const quantity = others.reduce((sum, [all, one]) => sum + all.quantity - one.quantity, current.quantity);
+  if (
+    parts.some(
+      (part) => part.costStatus !== "actual" || part.totalCents === null || part.currencyCode !== current.currencyCode,
+    )
+  )
+    return { ...current, quantity, costStatus: "unknown", totalCents: null };
+  const total = others.reduce(
+    (sum, [all, one]) => sum + BigInt(all.totalCents!) - BigInt(one.totalCents!),
+    BigInt(current.totalCents!),
+  );
+  return { ...current, quantity, totalCents: total.toString() };
 }
 
 export function composeTurnaround(accountId: string, facts: TurnaroundFacts): TurnaroundSummary {
@@ -109,7 +146,7 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     });
   }
 
-  const lots: TurnaroundLot[] = currentReceiptEntries(ownEntries).map(({ original, current }) => ({
+  const lots: TurnaroundLot[] = currentReceiptEntries(ownEntries).map(({ original, current, itemIds }) => ({
     lotId: original.receiptId,
     sellerAccountId: accountId,
     currencyCode: current.currencyCode,
@@ -121,7 +158,10 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     publicationAt:
       original.occurredAt === null
         ? null
-        : firstPublicationAtOrAfter(statesByItem.get(original.itemId) ?? [], original.occurredAt),
+        : firstPublicationAtOrAfter(
+            [...itemIds].flatMap((itemId) => statesByItem.get(itemId) ?? []),
+            original.occurredAt,
+          ),
   }));
 
   const currencies = [

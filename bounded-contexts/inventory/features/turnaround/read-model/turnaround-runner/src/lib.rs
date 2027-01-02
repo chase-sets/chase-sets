@@ -244,6 +244,11 @@ pub fn money_to_cents(value: &str) -> Option<u64> {
 
 /// `turnaroundReceiptEntryFact` for a stock event.
 fn receipt_entry(row: &Fact, data: &Map<String, Value>) -> Result<Option<Statement>, Refusal> {
+    // A corrected card was bought once, and the item it was before has that
+    // receipt. Only a missing key is `undefined`.
+    if data.contains_key("correctedFromItemId") {
+        return Ok(None);
+    }
     let receipt = match data.get("receipt") {
         None => return Ok(None),
         // `receipt.quantity` on null throws a TypeError.
