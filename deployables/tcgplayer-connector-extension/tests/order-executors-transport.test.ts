@@ -8,7 +8,7 @@ import { platformOrigin } from "../__tests__/harness/origins";
 // refused a request one of them sends. Here they run together: the network is a stand-in and nothing leaves.
 type Executor = ReturnType<typeof connectorExecutors>[number];
 type Unit = Parameters<Executor["dispatchOnce"]>[0];
-type Send = NonNullable<Parameters<Executor["dispatchOnce"]>[5]>;
+type Send = NonNullable<Parameters<Executor["dispatchOnce"]>[4]>;
 
 const orders = "https://order-management-api.tcgplayer.com";
 const order = "SYNTHETIC-ORDER-1";
@@ -84,14 +84,7 @@ async function run(work: Unit) {
     clock: { now: () => Date.now() },
     messageAccess: async () => "granted",
   } as unknown as Parameters<typeof connectorExecutors>[0]).find(({ accepts }) => accepts[0]?.[0] === kind)!;
-  const result = await executor.dispatchOnce(
-    work,
-    AbortSignal.timeout(5_000),
-    undefined,
-    undefined,
-    undefined,
-    execution,
-  );
+  const result = await executor.dispatchOnce(work, AbortSignal.timeout(5_000), undefined, undefined, execution);
   return { sent, outcome: result.outcomes[0]?.outcome };
 }
 

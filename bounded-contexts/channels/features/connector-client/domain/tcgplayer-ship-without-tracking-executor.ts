@@ -152,7 +152,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
       }
       return { ready: true };
     },
-    async dispatchOnce(unit, signal, _pull, _staged, _live, execution) {
+    async dispatchOnce(unit, signal, _staged, _live, execution) {
       const attempt = member(unit);
       if (!execution) refuse();
       const payload = attempt.payload;

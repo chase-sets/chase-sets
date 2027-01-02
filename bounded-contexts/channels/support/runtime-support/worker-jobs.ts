@@ -246,10 +246,6 @@ export function createChannelsOutboundRunners({
         (recovered) => ({ kind: "recovered" as const, recovered }),
         (error: unknown) => ({ kind: "failed" as const, error }),
       );
-      const scheduling = await candidate.outboundSync.scheduleDueOrderPulls({ registry }).then(
-        (scheduled) => ({ kind: "scheduled" as const, scheduled }),
-        (error: unknown) => ({ kind: "failed" as const, error }),
-      );
       const liveExports = await candidate.outboundSync.scheduleDueLiveExports({ registry }).then(
         (scheduled) => ({ kind: "scheduled" as const, scheduled }),
         (error: unknown) => ({ kind: "failed" as const, error }),
@@ -261,10 +257,9 @@ export function createChannelsOutboundRunners({
       // A recovery or scheduler failure never stalls this pass's listing work, then fails the pass so the
       // worker's existing failure observer, runner status and backoff report it.
       if (recovery.kind === "failed") throw recovery.error;
-      if (scheduling.kind === "failed") throw scheduling.error;
       if (liveExports.kind === "failed") throw liveExports.error;
       return {
-        processed: recovery.recovered + scheduling.scheduled + liveExports.scheduled + processed,
+        processed: recovery.recovered + liveExports.scheduled + processed,
         lastGlobalPosition: "0" as never,
       };
     },

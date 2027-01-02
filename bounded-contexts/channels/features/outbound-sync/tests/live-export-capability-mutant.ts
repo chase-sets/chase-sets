@@ -9,7 +9,6 @@ import * as contracts from "../domain/contracts";
 import * as heldRaise from "../domain/held-raise";
 import * as validation from "../domain/validation";
 import * as digest from "../api/payload-digest";
-import * as orderPull from "../api/order-pull";
 import * as heldRaises from "../api/held-raises";
 import * as raiseHold from "../../tcgplayer-orders/read-model/raise-hold";
 import * as liveExport from "../api/live-export";
@@ -29,7 +28,6 @@ export function capabilityIgnoredStore(): typeof import("../api/store").createOu
     "../domain/held-raise": heldRaise,
     "../domain/validation": validation,
     "./payload-digest": digest,
-    "./order-pull": orderPull,
     "./held-raises": heldRaises,
     "../../tcgplayer-orders/read-model/raise-hold": raiseHold,
     "./live-export": liveExport,

@@ -8,7 +8,6 @@ import type {
   ChannelPublicationRejectionCode,
   ChannelPublicationSuccess,
 } from "../../publication-port/domain/contracts";
-import type { ClaimedOrderPullOutcome, OrderPullPayload, orderPullOperationKind } from "./order-pull";
 import type { ClaimedLiveExportOutcome, LiveExportPayload, liveExportOperationKind } from "./live-export-codec";
 import type { ConnectorPolicy } from "../../connector-feed/domain/policy";
 import type {
@@ -133,21 +132,6 @@ export type ClaimedOutboundOperation = Readonly<{
 }>;
 
 /** The connection-subject member a capable connector receives; it carries no listing identity. */
-export type ClaimedOrderPullOperation = Readonly<{
-  operationId: string;
-  attemptId: string;
-  claimGeneration: number;
-  connectionId: string;
-  providerIdentity: ChannelProviderIdentity;
-  subject: Readonly<{ kind: "connection"; connectionId: string }>;
-  operationKind: typeof orderPullOperationKind;
-  pullId: string;
-  scheduleGeneration: number;
-  payload: OrderPullPayload;
-  payloadDigest: string;
-  enqueuedAt: string;
-}>;
-
 export type ClaimedLiveExportOperation = Readonly<{
   operationId: string;
   attemptId: string;
@@ -184,11 +168,7 @@ export type ClaimedWriteBackOperation = Omit<ClaimedTrackingWriteBackOperation, 
     | Readonly<{ operationKind: typeof shipWithoutTrackingOperationKind; payload: ShipWithoutTrackingPayload }>
   );
 
-export type ClaimedSubjectOperation =
-  | ClaimedOutboundOperation
-  | ClaimedOrderPullOperation
-  | ClaimedLiveExportOperation
-  | ClaimedWriteBackOperation;
+export type ClaimedSubjectOperation = ClaimedOutboundOperation | ClaimedLiveExportOperation | ClaimedWriteBackOperation;
 
 export type LiveExportOperationRecord = Readonly<{
   operationId: string;
@@ -207,29 +187,6 @@ export type LiveExportOperationRecord = Readonly<{
   claimedUntil: string | null;
   outcome: ClaimedLiveExportOutcome["outcome"] | null;
   enqueuedAt: string;
-}>;
-
-export type OrderPullOperationRecord = Readonly<{
-  operationId: string;
-  subject: Readonly<{ kind: "connection"; connectionId: string }>;
-  operationKind: typeof orderPullOperationKind;
-  pullId: string;
-  scheduleGeneration: number;
-  payload: OrderPullPayload;
-  payloadDigest: string;
-  status: OutboundOperationStatus;
-  revision: number;
-  attemptId: string | null;
-  claimGeneration: number;
-  claimantKind: "connector" | null;
-  claimOwnerId: string | null;
-  reservationId: string | null;
-  claimedUntil: string | null;
-  attemptCount: number;
-  outcome: Exclude<ClaimedOrderPullOutcome["outcome"], { kind: "abandoned" }> | null;
-  enqueuedAt: string;
-  firstClaimedAt: string | null;
-  terminalAt: string | null;
 }>;
 
 export type ClaimedOperationClaimant = Readonly<{
@@ -261,7 +218,6 @@ export type ReserveClaimedOutboundOperationsInput = Readonly<{
 
 /** Every feed member requires its corresponding declared capability. */
 export const connectorClaimCapabilities = [
-  "tcgplayer-order-pull",
   "tcgplayer-live-export",
   "tcgplayer-tracking-writeback",
   "tcgplayer-ship-without-tracking",
@@ -336,12 +292,8 @@ export type ClaimedOperationOutcome = Readonly<{
       }>;
 }>;
 
-/** One report member: a listing outcome, or a closed connection-subject order-pull outcome. */
-export type ClaimedSubjectOutcome =
-  | ClaimedOperationOutcome
-  | ClaimedOrderPullOutcome
-  | ClaimedLiveExportOutcome
-  | ClaimedWriteBackOutcome;
+/** One report member: a listing outcome, or a closed connection-subject outcome. */
+export type ClaimedSubjectOutcome = ClaimedOperationOutcome | ClaimedLiveExportOutcome | ClaimedWriteBackOutcome;
 
 /**
  * The reservation-side view of a downstream run while its operation members
@@ -484,11 +436,9 @@ export interface OutboundSyncServices {
   reserveConnectorClaimedOperations(
     input: ReserveConnectorClaimedOperationsInput,
   ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
-  scheduleDueOrderPulls(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   scheduleDueLiveExports(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   /** Continues TCGplayer listings whose last change was never confirmed, once Live was read again. */
   resumeUnconfirmedListings(): Promise<number>;
-  readOrderPullOperations(input: Readonly<{ connectionId: string }>): Promise<readonly OrderPullOperationRecord[]>;
   /** Settles in `transaction` when given, such as the connector authority's, so its fence covers the settlement. */
   reportClaimedOperationOutcomes(
     input: Readonly<{
@@ -550,8 +500,7 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
     at: string,
   ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;
-  /** The connection-subject order-pull producer; omitted means no pull is ever scheduled. */
-  orderPull?: OrderPullProducerDependencies;
+  /** The connection-subject Live export producer; omitted means none is ever scheduled. */
   liveExport?: Readonly<{ resolveConnectorPolicy: () => Promise<ConnectorPolicy> }>;
   /** Reads through `db`, the caller's open Channels transaction; never a second checkout from the same pool. */
   readAdditionalOutboundHold: (
@@ -569,15 +518,6 @@ export type AdditionalOutboundHold = Readonly<{
   sources: readonly (typeof additionalOutboundHoldSources)[number][];
 }>;
 
-export type OrderPullProducerDependencies = Readonly<{
-  /** Governed bound and selector authority; absent or malformed authority denies scheduling. */
-  resolveAuthority: () => Promise<unknown>;
-  /** The effective connector transport policy: the cadence floor and the claim lease. Reads through an open transaction. */
-  resolveConnectorPolicy: (
-    transaction?: PgQueryable,
-  ) => Promise<Readonly<{ pollWindowSeconds: number; leaseMs: number }>>;
-}>;
-
 export class OutboundSyncError extends Error {
   public constructor(
     public readonly code:
@@ -589,7 +529,6 @@ export class OutboundSyncError extends Error {
       | "reservation-expired"
       | "reservation-membership-mismatch"
       | "run-settlement-unavailable"
-      | "order-pull-schedule-unavailable"
       | "live-export-schedule-unavailable",
     message: string = code,
   ) {

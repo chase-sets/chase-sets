@@ -14,14 +14,10 @@ import * as validation from "../../outbound-sync/domain/validation";
 import * as protocol from "../domain/operation-protocol";
 import * as journal from "../integrations/connector-indexeddb";
 import * as retention from "../domain/raw-export-record";
-import * as handoff from "../domain/order-pull-handoff";
-import * as execution from "../domain/order-pull-execution";
 import * as liveExportExecution from "../domain/live-export-execution";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
-import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
-import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { evaluate, mutatedCoordinator } from "./coordinator-mutation-support";
 
@@ -101,14 +97,10 @@ describe("connector-coordinator discriminating controls", () => {
         const evaluated = evaluate(bypass ? source.replace(guard, "") : source, {
           "../../outbound-sync/domain/validation": validation,
           "./raw-export-record": retention,
-          "./order-pull-handoff": handoff,
-          "./order-pull-execution": execution,
           "./live-export-execution": liveExportExecution,
           "./staged-import-dispatch": stagedImport,
           "./staged-import-fit": stagedImportFit,
           "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
-          "../../outbound-sync/domain/order-pull-codec": pullCodec,
-          "../../outbound-sync/domain/ready-to-ship-canary": canary,
           "../integrations/connector-indexeddb": {
             ...journal,
             createOperationJournal: () => ({ ...f.journal, change }),

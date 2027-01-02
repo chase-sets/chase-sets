@@ -358,8 +358,6 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     /** For a host that ends pairings but never serves an extension. */
     connectorPairingRevocation?: ConnectorPairingRevocation;
     connectionConsumers?: ConnectionConsumerTopology;
-    /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
-    resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     /** Inventory's channel SKU links and stock counts; absent, connectors are never asked to read SKUs. */
     channelSkuReads?: ChannelSkuReadPort;
     /** Marketplace's public photos of a seller's active listings; absent, nothing new can be listed on eBay. */
@@ -620,11 +618,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           });
         },
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),
-        orderPull: {
-          resolveAuthority: ports.resolveTcgplayerOrderPullAuthority ?? (async () => null),
-          resolveConnectorPolicy: async (transaction) =>
-            decodeConnectorPolicy((await resolveChannelPolicy(connectorTransportPolicy, transaction)).value),
-        },
         liveExport: {
           resolveConnectorPolicy: async () =>
             decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),

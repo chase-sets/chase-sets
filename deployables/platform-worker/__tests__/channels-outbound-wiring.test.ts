@@ -64,7 +64,7 @@ describe("Channels outbound worker wiring", () => {
         outboundSync: { recoverExpiredClaimedOperations: async () => 0 },
       },
     };
-    const missingOrderPullProducer = {
+    const missingLiveExportProducer = {
       channels: {
         ...candidate,
         outboundSync: {
@@ -77,7 +77,7 @@ describe("Channels outbound worker wiring", () => {
     expect(createChannelsOutboundRunners({ services: outboundOnly, config: config })).toEqual([]);
     expect(createChannelsOutboundRunners({ services: connectionsOnly, config: config })).toEqual([]);
     expect(createChannelsOutboundRunners({ services: missingUsedMethod, config: config })).toEqual([]);
-    expect(createChannelsOutboundRunners({ services: missingOrderPullProducer, config: config })).toEqual([]);
+    expect(createChannelsOutboundRunners({ services: missingLiveExportProducer, config: config })).toEqual([]);
   });
 
   it.each(["connectionHealth", "manualSync"] as const)(
@@ -96,12 +96,10 @@ describe("Channels outbound worker wiring", () => {
     const processNextInlineOperation = vi.fn(
       async (_input: Readonly<{ registry: unknown; claimOwnerId: string }>) => 3,
     );
-    const scheduleDueOrderPulls = vi.fn(async (_input: Readonly<{ registry: unknown }>) => 1);
     const scheduleDueLiveExports = vi.fn<ChannelsServices["outboundSync"]["scheduleDueLiveExports"]>(async () => 4);
     const candidate = validChannelsCandidate({
       recoverExpiredClaimedOperations,
       processNextInlineOperation,
-      scheduleDueOrderPulls,
       scheduleDueLiveExports,
     });
     const runners = createChannelsOutboundRunners({
@@ -111,23 +109,22 @@ describe("Channels outbound worker wiring", () => {
 
     expect(runners.map((runner) => runner.name)).toEqual(["job:channels.outbound-operations.lane-1"]);
     await expect(Promise.all(runners.map((runner) => runner.runOnce()))).resolves.toEqual([
-      { processed: 10, lastGlobalPosition: "0" },
+      { processed: 9, lastGlobalPosition: "0" },
     ]);
     expect(recoverExpiredClaimedOperations).toHaveBeenCalledTimes(1);
-    // The background tick, never the claim endpoint, calls the bounded order-pull due runner.
-    expect(scheduleDueOrderPulls).toHaveBeenCalledTimes(1);
+    // The background tick, never the claim endpoint, calls the bounded Live export scheduler.
     expect(scheduleDueLiveExports).toHaveBeenCalledTimes(1);
     expect(processNextInlineOperation.mock.calls.map(([input]) => input.claimOwnerId)).toEqual([
       "worker-1:job:channels.outbound-operations.lane-1",
     ]);
   });
 
-  it.each(["recoverExpiredClaimedOperations", "scheduleDueOrderPulls", "scheduleDueLiveExports"] as const)(
+  it.each(["recoverExpiredClaimedOperations", "scheduleDueLiveExports"] as const)(
     "reports %s failure through the real worker failure path without stalling listing work",
     async (step) => {
       const failure = new OutboundSyncError(
-        "order-pull-schedule-unavailable",
-        "The order-pull authority could not be resolved.",
+        "live-export-schedule-unavailable",
+        "The connector transport policy could not be resolved.",
       );
       const processNextInlineOperation = vi.fn(async () => 1);
       const failingStep = vi.fn(async (): Promise<number> => {
@@ -191,7 +188,7 @@ describe("Channels outbound worker wiring", () => {
         expect.objectContaining({
           runnerName: runner!.name,
           state: "error",
-          lastError: "The order-pull authority could not be resolved.",
+          lastError: "The connector transport policy could not be resolved.",
         }),
       );
       // The same pass still processed listing work before the failure was reported.
@@ -252,10 +249,7 @@ function validChannelsCandidate(
   outboundSync: Partial<
     Pick<
       ChannelsServices["outboundSync"],
-      | "recoverExpiredClaimedOperations"
-      | "processNextInlineOperation"
-      | "scheduleDueOrderPulls"
-      | "scheduleDueLiveExports"
+      "recoverExpiredClaimedOperations" | "processNextInlineOperation" | "scheduleDueLiveExports"
     >
   > = {},
 ) {
@@ -348,7 +342,6 @@ function validChannelsCandidate(
     outboundSync: {
       recoverExpiredClaimedOperations: async () => 0,
       processNextInlineOperation: async () => 0,
-      scheduleDueOrderPulls: async () => 0,
       scheduleDueLiveExports: async () => 0,
       resumeUnconfirmedListings: async () => 0,
       ...outboundSync,

@@ -34,9 +34,6 @@ import {
   type OutboundOperationSummary,
   type OutboundSyncRuntimeDependencies,
 } from "../domain/contracts";
-import { isClaimedOrderPullOutcome } from "../domain/order-pull";
-import { canaryReservationPrefix } from "../domain/ready-to-ship-canary";
-import { expireReadyToShipCanaries, settleReadyToShipCanary } from "./ready-to-ship-canary";
 import { isClaimedLiveExportOutcome } from "../domain/live-export-codec";
 import {
   isClaimedTrackingWriteBackOutcome,
@@ -60,15 +57,7 @@ import {
 import { assertClaimedOperationClaimant, canonicalJson } from "../domain/validation";
 import { readInPlaceEvidence, recordInPlaceEvidence } from "./listings-in-place";
 import { assertClaimedSubjectOutcome } from "../domain/subject-outcome-validation";
-import {
-  assertOrderPullReportFence,
-  createOrderPullScanCursor,
-  lockReservedOrderPulls,
-  readOrderPullOperations,
-  recoverExpiredOrderPulls,
-  scheduleDueOrderPulls,
-  settleOrderPullMember,
-} from "./order-pull";
+import { createDueScanCursor } from "./due-schedule";
 import {
   clearOutboundLane,
   createOutboundOperationStore,
@@ -111,8 +100,7 @@ export function createOutboundSyncRuntime(
 ) {
   const store = createOutboundOperationStore(dependencies, options);
   const now = () => (dependencies.clock?.now() ?? new Date()).toISOString();
-  const orderPullScan = createOrderPullScanCursor();
-  const liveExportScan = createOrderPullScanCursor();
+  const liveExportScan = createDueScanCursor();
 
   return {
     ...store,
@@ -120,13 +108,7 @@ export function createOutboundSyncRuntime(
     scheduleDueLiveExports: (input: Readonly<{ registry: ChannelProviderRegistry }>) =>
       scheduleDueLiveExports(dependencies, input, now, liveExportScan),
 
-    scheduleDueOrderPulls: (input: Readonly<{ registry: ChannelProviderRegistry }>) =>
-      scheduleDueOrderPulls(dependencies, input, now, orderPullScan),
-
     resumeUnconfirmedListings: () => resumeUnconfirmedListings(dependencies, store.enqueueReconciliationRepair, now),
-
-    readOrderPullOperations: (input: Readonly<{ connectionId: string }>) =>
-      readOrderPullOperations(dependencies.db, input),
 
     processNextInlineOperation: async (input: {
       registry: ChannelProviderRegistry;
@@ -174,9 +156,9 @@ export function createOutboundSyncRuntime(
       for (const outcome of input.outcomes) assertClaimedSubjectOutcome(outcome);
       assertRunSettlement(input.runSettlement);
       const listingOutcomes = input.outcomes.filter(isListingOutcome);
-      // A downstream run binds listing members only; a pull report never carries a run settlement.
+      // A downstream run binds listing members only.
       if (input.runSettlement && listingOutcomes.length !== input.outcomes.length) {
-        throw new OutboundSyncError("invalid-input", "Order-pull outcomes never bind a run settlement.");
+        throw new OutboundSyncError("invalid-input", "Only listing outcomes bind a run settlement.");
       }
       const settle = async (db: PgQueryable): Promise<void> => {
         const receipt = await db.query<{
@@ -192,26 +174,6 @@ export function createOutboundSyncRuntime(
           assertSettlementReceiptMatches(receipt.rows[0], input.claimant, input.outcomes, input.runSettlement);
           return;
         }
-        if (input.reservationId.startsWith(canaryReservationPrefix)) {
-          if (input.runSettlement) membershipMismatch();
-          const at = await settleReadyToShipCanary(db, input, now);
-          if (!at) {
-            const concurrent = await db.query<{
-              claimant: unknown;
-              outcomes: unknown;
-              run_settlement: unknown;
-            }>(
-              `SELECT claimant,outcomes,run_settlement FROM channel_outbound_reservation_settlements
-                WHERE reservation_id=$1 FOR UPDATE`,
-              [input.reservationId],
-            );
-            if (!concurrent.rows[0]) membershipMismatch();
-            assertSettlementReceiptMatches(concurrent.rows[0], input.claimant, input.outcomes, undefined);
-            return;
-          }
-          await writeSettlementReceipt(db, input.reservationId, input.claimant, input.outcomes, undefined, at);
-          return;
-        }
         const members = await db.query<OperationRow & { staged_hold_count: number; raise_waits: boolean }>(
           `SELECT ${outboundOperationSqlColumns}, staged_hold_count,
              COALESCE(sent_claim_generation = claim_generation, false) AS raise_waits
@@ -221,15 +183,9 @@ export function createOutboundSyncRuntime(
            FOR UPDATE`,
           [input.reservationId],
         );
-        const pullMembers = await lockReservedOrderPulls(db, input.reservationId);
         const liveMembers = await lockReservedLiveExports(db, input.reservationId);
         const trackingMembers = await lockReservedTrackingWriteBacks(db, input.reservationId);
-        if (
-          members.rows.length === 0 &&
-          pullMembers.length === 0 &&
-          liveMembers.length === 0 &&
-          trackingMembers.length === 0
-        ) {
+        if (members.rows.length === 0 && liveMembers.length === 0 && trackingMembers.length === 0) {
           const concurrentlySettled = await db.query<{
             claimant: unknown;
             outcomes: unknown;
@@ -250,16 +206,10 @@ export function createOutboundSyncRuntime(
           }
           membershipMismatch();
         }
-        if (
-          members.rows.length + pullMembers.length + liveMembers.length + trackingMembers.length !==
-          input.outcomes.length
-        )
+        if (members.rows.length + liveMembers.length + trackingMembers.length !== input.outcomes.length)
           membershipMismatch();
-        if (input.runSettlement && (pullMembers.length > 0 || liveMembers.length > 0)) membershipMismatch();
+        if (input.runSettlement && liveMembers.length > 0) membershipMismatch();
         const reports = new Map(listingOutcomes.map((outcome) => [outcome.operationId, outcome]));
-        const pullReports = new Map(
-          input.outcomes.filter(isClaimedOrderPullOutcome).map((outcome) => [outcome.operationId, outcome]),
-        );
         const liveReports = new Map(
           input.outcomes.filter(isClaimedLiveExportOutcome).map((outcome) => [outcome.operationId, outcome]),
         );
@@ -270,8 +220,7 @@ export function createOutboundSyncRuntime(
             )
             .map((outcome) => [outcome.operationId, outcome]),
         );
-        if (reports.size + pullReports.size + liveReports.size + trackingReports.size !== input.outcomes.length)
-          membershipMismatch();
+        if (reports.size + liveReports.size + trackingReports.size !== input.outcomes.length) membershipMismatch();
         const port = dependencies.claimedReservationRunSettlement;
         if (input.runSettlement && !port) {
           throw new OutboundSyncError(
@@ -295,7 +244,6 @@ export function createOutboundSyncRuntime(
         const currentInstant = now();
         const expired = [
           ...members.rows.map((row) => timestamp(row.claimed_until)!),
-          ...pullMembers.map((member) => member.claimedUntil!),
           ...liveMembers.map((member) => member.claimedUntil!),
           ...trackingMembers.map((member) => member.claimedUntil!),
         ].every((claimedUntil) => Date.parse(claimedUntil) <= Date.parse(currentInstant));
@@ -342,15 +290,6 @@ export function createOutboundSyncRuntime(
           if (!input.runSettlement && expired) {
             throw new OutboundSyncError("reservation-expired");
           }
-        }
-        for (const member of pullMembers) {
-          const report = pullReports.get(member.operationId);
-          if (!report) membershipMismatch();
-          assertOrderPullReportFence(member, report, input.claimant);
-          if (expired) throw new OutboundSyncError("reservation-expired");
-        }
-        for (const member of pullMembers) {
-          await settleOrderPullMember(db, dependencies, member, pullReports.get(member.operationId)!, currentInstant);
         }
         for (const member of liveMembers) {
           const report = liveReports.get(member.operationId);
@@ -400,10 +339,7 @@ export function createOutboundSyncRuntime(
 
     recoverExpiredClaimedOperations: async (): Promise<number> => {
       const currentInstant = now();
-      // Connection-subject pulls expire independently of listing lanes and bound runs.
-      const recoveredPulls = await withPgTransaction(dependencies.db, (db) =>
-        recoverExpiredOrderPulls(db, currentInstant),
-      );
+      // Connection-subject work expires independently of listing lanes and bound runs.
       const recoveredExports = await withPgTransaction(dependencies.db, (db) =>
         recoverExpiredLiveExports(db, currentInstant),
       );
@@ -428,7 +364,6 @@ export function createOutboundSyncRuntime(
         return rows.length;
       });
       const endedWork = await endWorkOfDisconnectedConnections(dependencies, currentInstant);
-      const expiredCanaries = await expireReadyToShipCanaries(dependencies.db, currentInstant);
       const inline = dependencies.recordOutcome
         ? await recoverExpiredInlineAttempts(dependencies, currentInstant)
         : { recovered: 0, failures: [] };
@@ -439,15 +374,7 @@ export function createOutboundSyncRuntime(
         ? await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant)
         : await releaseExpiredReservations(dependencies, currentInstant);
       if (inline.failures.length > 0) throw inline.failures[0];
-      return (
-        recoveredPulls +
-        recoveredExports +
-        expiredTracking +
-        endedWork +
-        expiredCanaries +
-        inline.recovered +
-        recoveredReservations
-      );
+      return recoveredExports + expiredTracking + endedWork + inline.recovered + recoveredReservations;
     },
 
     clearOutboundOperationLane: async (input: {
@@ -1704,7 +1631,6 @@ function qualifiedOperationColumns(): string {
 
 function isListingOutcome(outcome: ClaimedSubjectOutcome): outcome is ClaimedOperationOutcome {
   return (
-    !isClaimedOrderPullOutcome(outcome) &&
     !isClaimedLiveExportOutcome(outcome) &&
     !isClaimedTrackingWriteBackOutcome(outcome) &&
     !isClaimedShipWithoutTrackingOutcome(outcome)

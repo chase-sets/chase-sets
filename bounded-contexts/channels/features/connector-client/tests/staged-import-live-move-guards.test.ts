@@ -97,7 +97,7 @@ async function moveFixture(
         (error: Error) => error.message,
       );
   };
-  f.dispatch.mockImplementation(async (unit, _signal, _pull, staged) => {
+  f.dispatch.mockImplementation(async (unit, _signal, staged) => {
     if (!staged?.rememberMove || !staged.admitMove) throw new Error("missing-move-ports");
     await staged.send("synthetic-hop-0", hop());
     await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));

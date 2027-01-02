@@ -21,7 +21,7 @@ async function refusal(sends: number, beforeReturn?: () => void) {
   f.ports.executors = [
     {
       ...f.executor,
-      dispatchOnce: async (unit, _signal, _pull, stagedImport) => {
+      dispatchOnce: async (unit, _signal, stagedImport) => {
         for (let index = 0; index < sends; index++) {
           // The second hop is the planned mutation; the run binds before it.
           if (index === 1)

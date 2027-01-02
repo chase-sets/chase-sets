@@ -14,10 +14,8 @@ const ended = (table: string) =>
 export const outboundWorkWaitingSql = `SELECT 1 WHERE ${[
   // Claims whose time ran out.
   lapsed("channel_outbound_operations"),
-  lapsed("channel_order_pull_operations"),
   lapsed("channel_live_export_operations"),
   lapsed("channel_tracking_writeback_operations"),
-  "SELECT 1 FROM channel_ready_to_ship_canaries WHERE state IN ('armed', 'claimed') AND expires_at <= now()",
   // Work of connections that ended.
   ended("channel_outbound_operations"),
   ended("channel_tracking_writeback_operations"),

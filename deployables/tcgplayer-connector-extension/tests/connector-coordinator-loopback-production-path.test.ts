@@ -178,7 +178,10 @@ describe("connector-coordinator-loopback-production-path", () => {
     server.claims.push(syntheticUnsupportedClaim());
     await f.fixture.alarm("connector-work");
     expect(server.portalCalls).toHaveLength(0);
-    expect(server.report().outcomes[0]?.outcome).toEqual({ kind: "abandoned", reason: "claimant-cancelled" });
+    expect(server.report().outcomes.map(({ outcome }) => outcome)).toEqual([
+      { kind: "abandoned", reason: "claimant-cancelled" },
+      { kind: "not-attempted", reason: "not-ready" },
+    ]);
     expect(await f.product.background.status()).toMatchObject({
       state: "paused",
       pauseReason: "unsupported-operation",

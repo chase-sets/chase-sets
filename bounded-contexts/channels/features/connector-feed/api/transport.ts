@@ -29,7 +29,6 @@ import {
 import { readConnectorPairingContext } from "../read-model/pairing-context";
 import { admitConnectorInbound, createConnectorInboundReader } from "../read-model/inbound";
 import type { ConnectorFeedServices } from "./runtime";
-import { isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import {
   assertSellerMarketEvidenceSubmission,
   isSellerMarketEvidenceSubmission,
@@ -766,12 +765,6 @@ export function createConnectorTransport(
       await deps.authority.withAuthority(
         { ...input, operation: "ingest" },
         async (authority, db) => {
-          // No canary can be claimed any more, so a sale posted under one is refused.
-          if (
-            value.canaryReservationId ||
-            (value.inboundKind === "order" && value.payload.records.some((record) => isCanarySalePullId(record.pullId)))
-          )
-            throw new ConnectorPairingError("authorization-refused");
           // The live-export consumer opens an admitted export's SKU links, so a failure there is retried.
           await admitConnectorInbound(db, input.connectionId, value, now().toISOString());
         },

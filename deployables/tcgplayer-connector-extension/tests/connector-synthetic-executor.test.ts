@@ -9,22 +9,16 @@ type OperationAttempt = OperationUnit["members"][number];
 afterEach(() => vi.unstubAllGlobals());
 
 it.each(["operation", "reservation"] as const)(
-  "synthetic %s executor refuses order-pull before transport",
+  "synthetic %s executor refuses a live export before transport",
   async (unit) => {
     const request = vi.fn();
     vi.stubGlobal("fetch", request);
     const at = "2026-10-09T00:00:00.000Z";
-    const selector = {
-      identity: "synthetic-selector",
-      version: 1,
-      pageSize: 10,
-      traversal: "snapshot-cursor",
-    } as const;
     const attempt: OperationAttempt = {
       schemaVersion: 1,
       connectionId: "connection_synthetic",
       revision: 1,
-      operationId: "synthetic-order-pull",
+      operationId: "synthetic-live-export",
       attemptId: "synthetic-attempt",
       claimGeneration: 1,
       reservationId: "synthetic-reservation",
@@ -32,40 +26,17 @@ it.each(["operation", "reservation"] as const)(
       payloadDigest: "0".repeat(64),
       state: "prepared",
       preparedAt: at,
-      operationKind: "tcgplayer-order-pull",
+      operationKind: "tcgplayer-live-export",
       scheduleGeneration: 1,
       payload: {
-        kind: "order-pull",
-        version: 2,
+        kind: "live-export",
+        version: 1,
         connectionId: "connection_synthetic",
-        pullId: `copl_${"0".repeat(40)}`,
-        policyRevision: 1,
-        lawVersion: "ready-to-ship-intake/v2",
-        selector,
-        bounds: {
-          nIntakeReadMax: 8,
-          nListReadMax: 2,
-          fMax: 5,
-          plan: { listReads: 2, intakeReads: 8, followUpReads: 0 },
-          providerCalls: 10,
-          providerCadenceMs: 10_000,
-          maxObservationPosts: 32,
-          budgetMs: 600_000,
-        },
-        followUpReferences: [],
-        checkpoint: {
-          burstId: `copl_${"0".repeat(40)}`,
-          policyRevision: 1,
-          selector,
-          traversal: null,
-          gapCount: 0,
-          drained: false,
-          followUpTail: false,
-        },
-        checkpointDigest: "0".repeat(64),
-        work: { chunkId: null, references: [], postedReferences: [], acceptedReferences: [] },
-        predecessor: null,
-        providerNotBefore: at,
+        exportId: `cxpl_${"0".repeat(40)}`,
+        scheduleGeneration: 1,
+        parserProfile: { id: "tcgplayer-live-export/v1", headerSha256: "0".repeat(64) },
+        limits: { maxBytes: 1_048_576, maxRecords: 1_000 },
+        bounds: { budgetMs: 110_000, fetchTimeoutMs: 60_000, postTimeoutMs: 10_000, reportTimeoutMs: 10_000 },
       },
     };
     const executor = syntheticExecutor(unit);

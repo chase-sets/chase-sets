@@ -35,7 +35,7 @@ describe("channels-services-guard-negative", () => {
       }),
     ).toBe(false);
   });
-  it.each(["scheduleDueOrderPulls", "scheduleDueLiveExports", "resumeUnconfirmedListings"] as const)(
+  it.each(["scheduleDueLiveExports", "resumeUnconfirmedListings"] as const)(
     "rejects missing %s worker step",
     (method) => {
       const candidate = validCandidate();
@@ -178,7 +178,6 @@ function validCandidate() {
     outboundSync: {
       recoverExpiredClaimedOperations: async () => 0,
       processNextInlineOperation: async () => 0,
-      scheduleDueOrderPulls: async () => 0,
       scheduleDueLiveExports: async () => 0,
       resumeUnconfirmedListings: async () => 0,
     },

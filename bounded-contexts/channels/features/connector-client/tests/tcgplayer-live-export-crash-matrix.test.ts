@@ -1,15 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
-import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
-import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import * as validation from "../../outbound-sync/domain/validation";
 import * as liveExportExecution from "../domain/live-export-execution";
 import { OperationProtocolError } from "../domain/operation-codec";
 import type { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import * as protocol from "../domain/operation-protocol";
-import * as execution from "../domain/order-pull-execution";
-import * as handoff from "../domain/order-pull-handoff";
 import * as retention from "../domain/raw-export-record";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedImportFit from "../domain/staged-import-fit";
@@ -269,14 +265,10 @@ describe("tcgplayer-live-export-crash-matrix lease-expiry rebind", () => {
       const mutant = evaluate(source.replace(carry, ""), {
         "../../outbound-sync/domain/validation": validation,
         "./raw-export-record": retention,
-        "./order-pull-handoff": handoff,
-        "./order-pull-execution": execution,
         "./live-export-execution": liveExportExecution,
         "./staged-import-dispatch": stagedImport,
         "./staged-import-fit": stagedImportFit,
         "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
-        "../../outbound-sync/domain/order-pull-codec": pullCodec,
-        "../../outbound-sync/domain/ready-to-ship-canary": canary,
         "../integrations/connector-indexeddb": journal,
         "./operation-protocol": protocol,
       }).createConnectorOperationCoordinator as typeof createConnectorOperationCoordinator;

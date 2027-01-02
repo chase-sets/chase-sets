@@ -6,7 +6,6 @@ import type {
 } from "../../connection-health/domain/contracts";
 import type { ManualAttentionContribution } from "../../manual-sync/read-model/attention-query";
 import type { liveExportUnknownReasons } from "../../outbound-sync/domain/live-export-codec";
-import type { OrderPullUnknownReason } from "../../outbound-sync/domain/order-pull-codec";
 import type { ChannelOrderAttentionPage } from "./order-contribution";
 
 export const channelAttentionResolutions = [
@@ -33,13 +32,12 @@ export type ChannelAttentionFact = Readonly<{
   openedAt: string;
   resolvedAt: string | null;
 }>;
-export const connectorAttentionKinds = ["live-export", "order-pull", "staged-import-batch"] as const;
+export const connectorAttentionKinds = ["live-export", "staged-import-batch"] as const;
 export type ConnectorAttentionKind = (typeof connectorAttentionKinds)[number];
 /** The newest terminal work of one kind whose outcome is unknown; Chase Sets never retries it. */
 export type ConnectorUnknownOutcome = Readonly<
   { idSuffix: string; at: string } & (
     | { kind: "live-export"; reason: (typeof liveExportUnknownReasons)[number] }
-    | { kind: "order-pull"; reason: OrderPullUnknownReason }
     | { kind: "staged-import-batch"; reason: "application-unknown" }
   )
 >;

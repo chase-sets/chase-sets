@@ -3,7 +3,7 @@ import type { ChannelProviderIdentity, ChannelProviderRegistry } from "../../pub
 import { decodeConnectorPolicy, type ConnectorPolicy } from "../../connector-feed/domain/policy";
 import {
   assertAdditionalOutboundHold,
-  readsAdmittedUnderHold,
+  liveExportAdmittedUnderHold,
   resolveConnectionExecutionAdmission,
 } from "../domain/admission";
 import {
@@ -24,7 +24,7 @@ import {
   type LiveExportPayload,
 } from "../domain/live-export-codec";
 import { assertLiveExportPayload, deriveLiveExportId, deriveLiveExportOperationId } from "./live-export-payload";
-import { advanceScheduledBoundary, orderPullScheduleDue, type OrderPullScanCursor } from "./order-pull";
+import { advanceScheduledBoundary, isScheduleDue, type DueScanCursor } from "./due-schedule";
 import { payloadDigest } from "./payload-digest";
 import { liveExportWantedSql } from "../read-model/unconfirmed-listings";
 
@@ -62,7 +62,7 @@ export async function scheduleDueLiveExports(
   dependencies: OutboundSyncRuntimeDependencies,
   input: Readonly<{ registry: ChannelProviderRegistry }>,
   now: () => string,
-  scan: OrderPullScanCursor,
+  scan: DueScanCursor,
 ): Promise<number> {
   if (!dependencies.liveExport) return 0;
   let policy: ConnectorPolicy;
@@ -146,7 +146,7 @@ async function scheduleConnection(
     db,
   );
   assertAdditionalOutboundHold(hold);
-  if (!readsAdmittedUnderHold(hold).liveExport) return false;
+  if (!liveExportAdmittedUnderHold(hold)) return false;
   const paired = await db.query(
     `SELECT pairing_id FROM channel_connector_pairings
     WHERE connection_id = $1 AND state = 'paired' FOR SHARE`,
@@ -162,7 +162,7 @@ async function scheduleConnection(
   const intervalMs = input.policy.liveExportIntervalSeconds * 1000;
   const early =
     current !== undefined &&
-    !orderPullScheduleDue(
+    !isScheduleDue(
       { nextDueAt: timestamp(current.next_due_at)!, lastScheduledAt: timestamp(current.last_scheduled_at)! },
       input.at,
       intervalMs,

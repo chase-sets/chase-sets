@@ -208,9 +208,9 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
       f.ports.executors = [
         {
           ...f.executor,
-          dispatchOnce: async (unit, signal, pull, stagedImport, live) => {
+          dispatchOnce: async (unit, signal, stagedImport, live) => {
             if (unit.reservation.reservationId !== "reservation-1")
-              return dispatchAll(unit, signal, pull, stagedImport, live);
+              return dispatchAll(unit, signal, stagedImport, live);
             await stagedImport!.send("synthetic-hop-0", hop());
             return validationRejectedResult(unit, f.settlement);
           },

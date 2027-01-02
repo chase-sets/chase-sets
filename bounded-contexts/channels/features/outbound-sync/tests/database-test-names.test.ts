@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const producerDbTest = "features/outbound-sync/tests/order-pull-producer.db.test.ts";
+const producerDbTest = "features/outbound-sync/tests/live-export-producer.db.test.ts";
 // Built indirectly so this file does not match its own markers.
 const databaseUrlMarker = ["TEST", "DATABASE", "URL"].join("_");
 const transportHarnessMarker = ["transport", "test", "support"].join("-");
@@ -32,7 +32,7 @@ function packageTestFiles(): Map<string, string> {
   return files;
 }
 
-describe("order-pull-producer-schema-and-profiles", () => {
+describe("database-test-names", () => {
   it("names every test that reaches the DB harness .db.test.ts", () => {
     const files = packageTestFiles();
     expect(files.get(producerDbTest)).toContain("describeDb(");
@@ -40,7 +40,7 @@ describe("order-pull-producer-schema-and-profiles", () => {
   });
 
   it("finds a test that reaches the DB harness under another name", () => {
-    const misnamed = "features/outbound-sync/tests/order-pull-undiscovered.test.ts";
+    const misnamed = "features/outbound-sync/tests/undiscovered.test.ts";
     for (const source of [
       `const url = process.env.${databaseUrlMarker};`,
       `import { describeDb } from "../../connector-feed/tests/${transportHarnessMarker}";`,

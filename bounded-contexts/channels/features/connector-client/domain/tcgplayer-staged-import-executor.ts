@@ -829,7 +829,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         stagedImport: { plan, batchDigest: run.batchDigest, composedRows: run.composedRows.length },
       } as const;
     },
-    async dispatchOnce(unit: OperationUnit, _signal: AbortSignal, _pull?: unknown, staged?: StagedImportSend) {
+    async dispatchOnce(unit: OperationUnit, _signal: AbortSignal, staged?: StagedImportSend) {
       const entry = prepared.get(unit.reservation.reservationId);
       prepared.delete(unit.reservation.reservationId);
       if (!entry || !staged) return refuse();
@@ -988,7 +988,6 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
      */
     async reconcileAmbiguous(
       unit: OperationUnit,
-      _pull?: unknown,
       _liveExport?: unknown,
       staged?: StagedImportReconciliationRead,
     ): Promise<ExecutorResult | null> {

@@ -21,9 +21,7 @@ describeDb("connector-attention-contribution", () => {
   }>;
   const tables = {
     export: { table: "channel_live_export_operations", kind: "tcgplayer-live-export", id: "cxp", work: "cxpl" },
-    pull: { table: "channel_order_pull_operations", kind: "tcgplayer-order-pull", id: "cop", work: "copl" },
   } as const;
-  const workColumn = { export: "export_id", pull: "pull_id" } as const;
 
   async function connection(connectionId: string, owner = accountId) {
     await h.db.query(
@@ -38,7 +36,7 @@ describeDb("connector-attention-contribution", () => {
     const operationId = `${id}_${digest(`${kind}:${connectionId}:${row.generation}`).slice(0, 40)}`;
     const inFlight = row.status === "in-flight";
     await h.db.query(
-      `INSERT INTO ${table} (operation_id,connection_id,operation_kind,${workColumn[kind]},schedule_generation,payload,
+      `INSERT INTO ${table} (operation_id,connection_id,operation_kind,export_id,schedule_generation,payload,
         payload_digest,status,revision,attempt_id,claim_generation,claimant_kind,claim_owner_id,reservation_id,claimed_until,
         attempt_count,outcome,enqueued_at,first_claimed_at,terminal_at)
       VALUES ($1,$2,$3,$4,$5,'{}',$6,$7,1,$8,$9,$10,$11,$12,$13,$18,$14::jsonb,$15,$16,$17)`,
@@ -65,11 +63,8 @@ describeDb("connector-attention-contribution", () => {
     );
     return operationId;
   }
-  const complete = { export: { kind: "live-export-complete" }, pull: { kind: "order-pull-complete" } } as const;
-  const unknown = (kind: keyof typeof tables, reason: string) => ({
-    kind: kind === "export" ? "live-export-unknown" : "order-pull-unknown",
-    reason,
-  });
+  const complete = { export: { kind: "live-export-complete" } } as const;
+  const unknown = (reason: string) => ({ kind: "live-export-unknown", reason });
   const terminal = (
     kind: keyof typeof tables,
     generation: number,
@@ -115,30 +110,27 @@ describeDb("connector-attention-contribution", () => {
     (await h.services.connectionAttention.listOpenAttention({ accountId, connectionId }))[0]!;
   const connectorOf = async (connectionId: string) => (await read(connectionId)).connector;
 
-  it("AC1 sign-in-needed follows the newest terminal live-export or order-pull outcome", async () => {
+  it("AC1 sign-in-needed follows the newest terminal live-export outcome", async () => {
     const id = await connection("connector-sign-in");
     await operation("export", id, terminal("export", 1, 1));
-    const lost = await operation("export", id, terminal("export", 2, 2, unknown("export", "session-lost")));
+    const lost = await operation("export", id, terminal("export", 2, 2, unknown("session-lost")));
     expect(await connectorOf(id)).toMatchObject({
       signInNeeded: true,
       unknownOutcomes: [{ kind: "live-export", idSuffix: lost.slice(-4), reason: "session-lost", at: at(2) }],
     });
-    // A newer terminal operation of the other kind with any other outcome clears it: the steady state.
-    await operation("pull", id, terminal("pull", 1, 3));
-    expect(await connectorOf(id)).toMatchObject({
-      signInNeeded: false,
-      unknownOutcomes: [{ kind: "live-export", reason: "session-lost" }],
-    });
+    // A newer terminal export clears it: the steady state.
+    await operation("export", id, terminal("export", 3, 3));
+    expect(await connectorOf(id)).toMatchObject({ signInNeeded: false, unknownOutcomes: [] });
   });
 
   it("AC1 an older session-lost under a newer success does not set sign-in-needed", async () => {
     const id = await connection("connector-sign-in-older");
-    await operation("pull", id, terminal("pull", 1, 1, unknown("pull", "session-lost")));
-    await operation("export", id, terminal("export", 1, 2));
+    await operation("export", id, terminal("export", 1, 1, unknown("session-lost")));
+    await operation("export", id, terminal("export", 2, 2));
     expect((await connectorOf(id))?.signInNeeded).toBe(false);
     const other = await connection("connector-sign-in-other-unknown");
-    await operation("export", other, terminal("export", 1, 1, unknown("export", "session-lost")));
-    await operation("export", other, terminal("export", 2, 2, unknown("export", "budget-exceeded")));
+    await operation("export", other, terminal("export", 1, 1, unknown("session-lost")));
+    await operation("export", other, terminal("export", 2, 2, unknown("budget-exceeded")));
     expect(await connectorOf(other)).toMatchObject({
       signInNeeded: false,
       unknownOutcomes: [{ kind: "live-export", reason: "budget-exceeded", at: at(2) }],
@@ -147,21 +139,15 @@ describeDb("connector-attention-contribution", () => {
 
   it("AC2 unknown rows follow each kind's newest terminal row, with suffix and reason", async () => {
     const id = await connection("connector-unknown-rows");
-    const exportId = await operation("export", id, terminal("export", 1, 1, unknown("export", "download-unproven")));
-    const pullId = await operation("pull", id, terminal("pull", 1, 2, unknown("pull", "completeness-unproven")));
+    const exportId = await operation("export", id, terminal("export", 1, 1, unknown("download-unproven")));
     const runId = await batch(id, 1, "application-unknown", "connector", at(0), at(3));
     expect((await connectorOf(id))?.unknownOutcomes).toEqual([
       { kind: "live-export", idSuffix: exportId.slice(-4), reason: "download-unproven", at: at(1) },
-      { kind: "order-pull", idSuffix: pullId.slice(-4), reason: "completeness-unproven", at: at(2) },
       { kind: "staged-import-batch", idSuffix: runId.slice(-4), reason: "application-unknown", at: at(3) },
     ]);
     // Only a newer terminal operation of the same kind clears its row.
     await operation("export", id, terminal("export", 2, 4));
-    expect((await connectorOf(id))?.unknownOutcomes.map((row) => row.kind)).toEqual([
-      "order-pull",
-      "staged-import-batch",
-    ]);
-    await operation("pull", id, terminal("pull", 2, 5));
+    expect((await connectorOf(id))?.unknownOutcomes.map((row) => row.kind)).toEqual(["staged-import-batch"]);
     await batch(id, 2, "composed", "connector", at(6));
     expect((await connectorOf(id))?.unknownOutcomes).toEqual([]);
   });
@@ -190,16 +176,13 @@ describeDb("connector-attention-contribution", () => {
     const id = await connection("connector-activity");
     await operation("export", id, terminal("export", 1, 1));
     await operation("export", id, terminal("export", 2, 2));
-    await operation("export", id, terminal("export", 3, 3, unknown("export", "parse-refused")));
+    await operation("export", id, terminal("export", 3, 3, unknown("parse-refused")));
     await operation("export", id, { generation: 4, status: "in-flight", firstClaimedAt: at(4) });
-    await operation("pull", id, terminal("pull", 1, 5));
-    await operation("pull", id, { generation: 2, status: "pending" });
     await batch(id, 1, "applied", "connector", at(6), at(7));
     await batch(id, 2, "applied", "manual", at(8), at(9));
     await batch(id, 3, "claimed", "connector", at(10), at(11));
     expect((await connectorOf(id))?.activity).toEqual({
       "live-export": { lastSucceededAt: at(2), queued: 0, inFlightSince: at(4) },
-      "order-pull": { lastSucceededAt: at(5), queued: 1, inFlightSince: null },
       "staged-import-batch": { lastSucceededAt: at(7), queued: 0, inFlightSince: at(10) },
     });
     const queuedBatch = await connection("connector-activity-queued-batch");
@@ -230,7 +213,6 @@ describeDb("connector-attention-contribution", () => {
     for (let n = 1; n <= cap + 1; n++) {
       const id = `connector-cap-${String(n).padStart(3, "0")}`;
       await operation("export", id, { generation: 1, status: "pending" });
-      await operation("pull", id, { generation: 1, status: "pending" });
     }
     await expect(operation("export", "connector-cap-001", { generation: 2, status: "pending" })).rejects.toThrow(
       /channel_live_export_operations_one_live_uidx/,
@@ -246,30 +228,23 @@ describeDb("connector-attention-contribution", () => {
 
     expect(page).toHaveLength(cap);
     expect(queries).toBe(6);
-    const queued = page.reduce(
-      (sum, row) =>
-        sum +
-        (row.connector?.activity["live-export"].queued ?? 0) +
-        (row.connector?.activity["order-pull"].queued ?? 0),
-      0,
-    );
+    const queued = page.reduce((sum, row) => sum + (row.connector?.activity["live-export"].queued ?? 0), 0);
     const authoritative = await h.db.query<{ total: number }>(
-      `SELECT (SELECT count(*) FROM channel_live_export_operations WHERE status='pending' AND connection_id=ANY($1::text[]))::int
-        + (SELECT count(*) FROM channel_order_pull_operations WHERE status='pending' AND connection_id=ANY($1::text[]))::int AS total`,
+      `SELECT count(*)::int AS total FROM channel_live_export_operations
+       WHERE status='pending' AND connection_id=ANY($1::text[])`,
       [page.map((row) => row.connectionId)],
     );
-    expect(queued).toBe(2 * cap);
+    expect(queued).toBe(cap);
     expect(queued).toBe(authoritative.rows[0]!.total);
-    expect(queued).toBeGreaterThan(cap + 1);
     const source = createChannelActionAttentionSourceFromReadModel(h.db);
     expect(await source.load({ accountId: owner, now: at(30) })).toHaveLength(cap);
   });
 
   it("AC5 the attention route returns the contribution only for the actor's own connection", async () => {
     const own = await connection("connector-route-own");
-    await operation("export", own, terminal("export", 1, 1, unknown("export", "session-lost")));
+    await operation("export", own, terminal("export", 1, 1, unknown("session-lost")));
     const foreign = await connection("connector-route-foreign", "acc_connector_foreign");
-    const foreignId = await operation("export", foreign, terminal("export", 1, 1, unknown("export", "session-lost")));
+    const foreignId = await operation("export", foreign, terminal("export", 1, 1, unknown("session-lost")));
     const app = new Hono<ChannelsApiEnv>();
     app.use("*", async (c, next) => {
       c.set("actor", { accountId, permissions: ["channels.view"] });

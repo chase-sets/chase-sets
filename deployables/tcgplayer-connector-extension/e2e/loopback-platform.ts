@@ -16,14 +16,16 @@ export type SyntheticClaimResponse = "reservation" | "invalid-credential" | "emp
 
 const connectorPath = "/channel-connector/oauth/connections/connection_synthetic";
 
-/** True when a report body carries outcomes and every one is `abandoned`. */
+/** True when a report body hands every operation back unstarted: a listing `abandoned`, tracking `not-attempted`. */
 function reportsAbandoned(raw: string) {
   try {
     const { outcomes } = JSON.parse(raw) as { outcomes?: unknown };
     return (
       Array.isArray(outcomes) &&
       outcomes.length > 0 &&
-      outcomes.every((row: { outcome?: { kind?: unknown } } | null) => row?.outcome?.kind === "abandoned")
+      outcomes.every((row: { outcome?: { kind?: unknown } } | null) =>
+        ["abandoned", "not-attempted"].includes(String(row?.outcome?.kind)),
+      )
     );
   } catch {
     return false;

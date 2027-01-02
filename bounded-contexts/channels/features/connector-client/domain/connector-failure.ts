@@ -39,7 +39,7 @@ type ConnectorSuccess =
   | "read-public"
   /** TCGplayer answered a signed-in read and Chase Sets took the answer. */
   | "read"
-  /** Chase Sets accepted a finished export or order pull, which only read from TCGplayer. */
+  /** Chase Sets accepted a finished export, which only read from TCGplayer. */
   | "finished-read"
   /** Chase Sets accepted the result of a finished change. */
   | "finished";
@@ -104,15 +104,6 @@ export function parseKeptFailure(value: unknown): KeptConnectorFailure | null {
   }
 }
 
-/** Finished work that only read from TCGplayer, so it proves nothing about an earlier change. */
-const finishedReads: readonly string[] = [
-  "live-export-complete",
-  "order-pull-complete",
-  "order-pull-gaps",
-  "order-pull-pending",
-  "continuation-required",
-];
-
 /** What an accepted report says about its work, or null when it neither finished nor failed. */
 export function reportEvent(
   outcomes: ExecutorResult["outcomes"],
@@ -128,7 +119,7 @@ export function reportEvent(
           : outcome.reason === "detail-unavailable"
             ? "read-failed"
             : "work-not-started";
-    else if (outcome.kind === "live-export-unknown" || outcome.kind === "order-pull-unknown")
+    else if (outcome.kind === "live-export-unknown")
       failure ??=
         outcome.reason === "session-lost"
           ? "sign-in"
@@ -136,7 +127,8 @@ export function reportEvent(
             ? "result-not-confirmed"
             : "read-failed";
     // Work handed back or held says nothing by itself. A hold has its own words.
-    else if (finishedReads.includes(outcome.kind)) finished ??= "finished-read";
+    // An export only read from TCGplayer, so it proves nothing about an earlier change.
+    else if (outcome.kind === "live-export-complete") finished ??= "finished-read";
     else if (outcome.kind !== "abandoned" || outcome.reason === "staged-satisfied") finished = "finished";
   }
   return failure ?? finished;

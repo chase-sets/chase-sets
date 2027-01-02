@@ -292,7 +292,7 @@ describe("journaling reconciliation evidence on the bracket's send handle", () =
   it("accepts it once, only after the bind and only for the bound batch", async () => {
     const f = await floorFixture([1000, 1000, 1000], ["read", "mutation", "read"]);
     const attempts: string[] = [];
-    f.dispatch.mockImplementation(async (unit, _signal, _pull, staged) => {
+    f.dispatch.mockImplementation(async (unit, _signal, staged) => {
       if (!staged) throw new Error("missing-guarded-port");
       await staged.send("synthetic-hop-0", hop());
       await attempt(attempts, async () => staged.remember(await evidence()));
@@ -314,7 +314,7 @@ describe("journaling reconciliation evidence on the bracket's send handle", () =
   it("refuses it after any write, so evidence never postdates the first mutation", async () => {
     const f = await floorFixture([1000, 1000, 1000], ["read", "mutation", "read"]);
     const attempts: string[] = [];
-    f.dispatch.mockImplementation(async (unit, _signal, _pull, staged) => {
+    f.dispatch.mockImplementation(async (unit, _signal, staged) => {
       if (!staged) throw new Error("missing-guarded-port");
       await staged.send("synthetic-hop-0", hop());
       await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));

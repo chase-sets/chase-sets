@@ -167,7 +167,7 @@ export async function floorFixture(
     };
     return { ready: true, stagedImport: { plan, batchDigest: "d".repeat(64), composedRows: 1 } };
   };
-  const dispatch = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit, _signal, _pull, stagedImport) => {
+  const dispatch = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit, _signal, stagedImport) => {
     if (!stagedImport) throw new Error("missing-guarded-port");
     for (let i = 0; i < durations.length; i++) {
       // The server binds the run before the first write.

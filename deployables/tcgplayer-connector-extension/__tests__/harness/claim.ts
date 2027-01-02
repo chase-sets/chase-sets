@@ -50,61 +50,31 @@ export function syntheticClaim(now = Date.now()): Claim {
 }
 
 /**
- * A labelled synthetic reservation that no shipped executor selects: an order pull without a canary grant.
- * The shipped connector abandons it and pauses. Sorted keys make JSON.stringify the producer's canonical JSON.
+ * A labelled synthetic reservation that no shipped executor selects: one listing and one order's tracking together.
+ * The shipped connector hands both back and pauses. Sorted keys make JSON.stringify the producer's canonical JSON.
  */
 export function syntheticUnsupportedClaim(now = Date.now()): Claim {
-  const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-  const pullId = `copl_${createHash("sha1").update("synthetic-12625-unsupported-pull").digest("hex")}`;
-  const selector = {
-    identity: "synthetic-selector",
-    pageSize: 10,
-    traversal: "snapshot-cursor",
+  const listing = syntheticClaim(now);
+  const payload = {
+    attemptKey: "synthetic-attempt-key",
+    carrier: "USPS",
+    connectionId: "connection_synthetic",
+    externalOrderReference: "SYNTHETIC-ORDER-1",
+    kind: "tracking-writeback",
+    labelReference: "synthetic-label",
+    packageId: "synthetic-package",
+    providerKey: "tcgplayer",
+    publicUrl: null,
+    recordId: "synthetic-record",
+    shippedMessage: null,
+    trackingIdentifier: "9400111899223856928491",
     version: 1,
   } as const;
-  const checkpoint = {
-    burstId: pullId,
-    drained: false,
-    followUpTail: false,
-    gapCount: 0,
-    policyRevision: 1,
-    selector,
-    traversal: null,
-  } as const;
-  const at = new Date(now).toISOString();
-  const payload = {
-    bounds: {
-      budgetMs: 600000,
-      fMax: 5,
-      maxObservationPosts: 32,
-      nIntakeReadMax: 8,
-      nListReadMax: 2,
-      plan: { followUpReads: 0, intakeReads: 8, listReads: 2 },
-      providerCadenceMs: 10000,
-      providerCalls: 11,
-    },
-    checkpoint,
-    checkpointDigest: sha256(checkpoint),
-    connectionId: "connection_synthetic",
-    followUpReferences: [],
-    kind: "order-pull",
-    lawVersion: "ready-to-ship-intake/v2",
-    policyRevision: 1,
-    predecessor: null,
-    providerNotBefore: at,
-    pullId,
-    selector,
-    version: 2,
-    work: { acceptedReferences: [], chunkId: null, postedReferences: [], references: [] },
-  } as const;
   return {
+    ...listing,
     reservationId: "synthetic-unsupported-reservation",
-    connectionId: "connection_synthetic",
-    providerIdentity: { providerKey: "tcgplayer", environment: "sandbox" },
-    claimant: { claimantKind: "connector", claimantId: "synthetic-pairing" },
-    reservedAt: at,
-    leaseExpiresAt: new Date(now + 1800000).toISOString(),
     operations: [
+      ...listing.operations,
       {
         operationId: "synthetic-unsupported-operation",
         attemptId: "synthetic-unsupported-attempt",
@@ -112,12 +82,13 @@ export function syntheticUnsupportedClaim(now = Date.now()): Claim {
         connectionId: "connection_synthetic",
         providerIdentity: { providerKey: "tcgplayer", environment: "sandbox" },
         subject: { kind: "connection", connectionId: "connection_synthetic" },
-        operationKind: "tcgplayer-order-pull",
-        pullId,
-        scheduleGeneration: 1,
+        operationKind: "tcgplayer-tracking-writeback",
+        packageId: payload.packageId,
+        recordId: payload.recordId,
+        externalOrderReference: payload.externalOrderReference,
         payload,
-        payloadDigest: sha256(payload),
-        enqueuedAt: at,
+        payloadDigest: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+        enqueuedAt: listing.reservedAt,
       },
     ],
   };

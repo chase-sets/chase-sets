@@ -3,7 +3,7 @@ import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-post
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import {
   assertAdditionalOutboundHold,
-  readsAdmittedUnderHold,
+  liveExportAdmittedUnderHold,
   resolveConnectionExecutionAdmission,
 } from "../domain/admission";
 import {
@@ -29,7 +29,6 @@ import { heldRaiseReason, raiseRecheckReason } from "../domain/held-raise";
 import { readRaiseHold, type RaiseHold } from "../../tcgplayer-orders/read-model/raise-hold";
 import { markHeldRaises, sortHeldRaises, type LoweredPayload } from "./held-raises";
 import { payloadDigest } from "./payload-digest";
-import { reserveOrderPull } from "./order-pull";
 import { reserveLiveExport } from "./live-export";
 import { reserveTrackingWriteBack } from "./tracking-writeback";
 
@@ -508,12 +507,11 @@ async function reserveClaimedOutboundOperations(
     db,
   );
   assertAdditionalOutboundHold(additionalHold);
-  // A held connection still claims the reads that let it recover; everything else below is a write.
+  // A held connection still claims the read that lets it recover; everything else below is a write.
   const { held } = additionalHold;
-  const reads = readsAdmittedUnderHold(additionalHold);
-  const claimsLiveExport = reads.liveExport && Boolean(capabilities?.includes("tcgplayer-live-export"));
-  const claimsOrderPull = reads.orderPull && Boolean(capabilities?.includes("tcgplayer-order-pull"));
-  if (held && !claimsLiveExport && !claimsOrderPull) return null;
+  const claimsLiveExport =
+    liveExportAdmittedUnderHold(additionalHold) && Boolean(capabilities?.includes("tcgplayer-live-export"));
+  if (held && !claimsLiveExport) return null;
   const reservationId = `cor_${randomUUID()}`;
   const reservedAt = now();
   const expiresAtMs = Date.parse(reservedAt) + input.leaseMs;
@@ -639,14 +637,6 @@ async function reserveClaimedOutboundOperations(
     ({ lowered } = sorted);
     selected = { rows: sorted.sent.slice(0, input.maxOperations) };
     if (sorted.held.length + sorted.unseen.length === 0) break;
-  }
-  if (claimsOrderPull) {
-    const pull = await reserveOrderPull(db, dependencies, {
-      ...reservation,
-      attemptId: `coa_${randomUUID()}`,
-      oldestListingAt: selected.rows[0] ? timestamp(selected.rows[0].enqueued_at)! : undefined,
-    });
-    if (pull) return { ...reservation, operations: [pull] };
   }
   if (selected.rows.length === 0) return null;
   const operations: ClaimedSubjectOperation[] = [];
