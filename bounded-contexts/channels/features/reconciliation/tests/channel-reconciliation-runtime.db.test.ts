@@ -885,6 +885,69 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, foreignEdit: 0 } });
   });
 
+  it("compares listings that were already in place, and asks about what changes there later", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await persistInPlace("SYN-first", fixture.rows, new Date(Date.now() - 3_600_000));
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, sourceUnavailable: 0 } });
+
+    // Another tool changes a price on TCGplayer.
+    const edited = fixture.rows.map((row, index) =>
+      index === 0 ? { ...row, priceAmountMinor: 1200, priceAmountText: "12.00" } : row,
+    );
+    await fixture.capture(edited);
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { inSync: 2, foreignEdit: 1, repairsEnqueued: 0 },
+    });
+
+    // Chase Sets sends a price of its own, so the listing is left to that run again.
+    await persistExtensionRun("SYN-extension-later", 2, edited.slice(0, 1), null);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, sourceUnavailable: 1 } });
+    // Nobody could confirm it, until a later export showed the listing as wanted.
+    await pools.channels.query(
+      "UPDATE channel_sync_runs SET upload_attempted_at=now()-interval '50 minutes',move_attempted_at=now()-interval '50 minutes'",
+    );
+    await persistInPlace("SYN-second", fixture.rows.slice(0, 1), new Date(Date.now() - 1_800_000));
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { inSync: 3, foreignEdit: 0, sourceUnavailable: 0 },
+    });
+  });
+
+  it("counts a drop after a listing was found in place as a possible missed sale", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await fixture.captureDrop();
+    const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
+    await persistInPlace("SYN-first", before, new Date(fixture.from));
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
+  });
+
+  it("asks about a card that is sold out here and was in stock again only on TCGplayer", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await pools.channels.query(
+      `UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted'
+       WHERE channel_listing_id='channel-repairable'`,
+    );
+    const empty = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 0 } : row));
+    await persistInPlace("SYN-first", empty, new Date(Date.now() - 3_600_000));
+    await fixture.capture(empty);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, structural: 0 } });
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { inSync: 2, structural: 1, repairsEnqueued: 0 },
+    });
+    await expect(fixture.services.reconciliation.readListingDifferences(fixture.connection)).resolves.toMatchObject({
+      total: 0,
+      otherCount: 1,
+    });
+  });
+
   it("does not report a quantity Chase Sets lowered through the extension as a missed sale", async () => {
     const fixture = await installedPairRuntime();
     const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
@@ -6048,6 +6111,38 @@ async function persistExtensionRun(
         row.conditionText,
         row.totalQuantity,
         row.priceAmountMinor,
+      ],
+    );
+  }
+}
+
+/** Changes that needed no upload, because the Live export taken at `at` already showed them. */
+async function persistInPlace(name: string, rows: readonly ChannelInventorySnapshotRow[], at: Date) {
+  for (const [ordinal, row] of rows.entries()) {
+    const listing = ["repairable", "foreign", "structural"][ordinal]!;
+    const price = { amountMinor: row.priceAmountMinor, currency: "USD" };
+    await pools.channels.query(
+      `INSERT INTO channel_outbound_operations
+       (operation_id,connection_id,channel_listing_id,listing_id,operation_kind,listing_revision,source_desired_state_sequence,
+        payload,payload_digest,status,revision,next_attempt_at,link_write_state,source_event_id,source_stream_id,
+        source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at,terminal_at,
+        in_place_snapshot_id,in_place_external_listing_id,in_place_at)
+       VALUES ($1,'connection-1',$2,$3,$4,1,1,$5::jsonb,$6,'succeeded',2,$7::timestamptz,'applied',$1,$1,1,1,$6,
+         $7::timestamptz,$7::timestamptz,$7::timestamptz,$8,$9,$7::timestamptz)`,
+      [
+        `${name}-${ordinal}`,
+        `channel-${listing}`,
+        `listing-${listing}`,
+        row.totalQuantity === 0 ? "delist" : "update",
+        JSON.stringify(
+          row.totalQuantity === 0
+            ? { kind: "delist", delist: { lastPublishedPrice: price, lastPublishedQuantity: 0 } }
+            : { kind: "draft", draft: { price, quantity: row.totalQuantity } },
+        ),
+        fingerprint("1"),
+        at.toISOString(),
+        `${name}-export`,
+        tcgplayerExternalListingId(row.externalKey, row.conditionText),
       ],
     );
   }

@@ -64,6 +64,9 @@ describeDb("outbound-sync schema upgrades", () => {
         shown_quantity: null,
         shown_price_amount_minor: null,
         shown_at: null,
+        in_place_snapshot_id: null,
+        in_place_external_listing_id: null,
+        in_place_at: null,
       })),
     });
     const upgradedLedger = await outboundLedger();
@@ -73,7 +76,7 @@ describeDb("outbound-sync schema upgrades", () => {
     );
     const upgradedShape = await outboundShape();
     const upgradedIndexes = await outboundIndexes();
-    expect(upgradedIndexes).toHaveLength(10);
+    expect(upgradedIndexes).toHaveLength(11);
     expect(upgradedIndexes.map((row) => row.name)).toContain("channel_outbound_operations_unconfirmed_idx");
     expect(upgradedIndexes.every((row) => row.indisvalid && row.indisready)).toBe(true);
     await assertOutboundGuards();

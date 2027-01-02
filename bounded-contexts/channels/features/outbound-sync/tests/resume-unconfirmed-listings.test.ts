@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { showsChange } from "../api/resume-listings";
+import { showsChange } from "../domain/shows-change";
 import { needsSeller, unconfirmedHold } from "../domain/staged-hold";
 import type { OutboundOperationRecord } from "../domain/contracts";
 
