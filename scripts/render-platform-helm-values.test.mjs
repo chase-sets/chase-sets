@@ -644,7 +644,6 @@ describe("render platform Helm values", () => {
     expect(poolMax).toBe(10);
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("2");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("1");
-    expect(envValue("CHANNELS_OUTBOUND_OPERATION_LANE_COUNT")).toBe("1");
     // #4762 widens projection concurrency for the DOKS staging overlay only;
     // the base/preview worker keeps the conservative single projection slot.
     expect(envValue("WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS")).toBe("1");
@@ -1782,7 +1781,7 @@ spec:
     ).toEqual({
       "platform-api": 132,
       "platform-bootstrap": 63,
-      "platform-worker": 133,
+      "platform-worker": 127,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(

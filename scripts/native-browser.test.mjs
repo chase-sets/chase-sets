@@ -97,7 +97,10 @@ describe("browser suites with the API's native host in front", () => {
       ["relays", "counted"],
     ])
       expect(text.split(`inputs.${input}`).length, input).toBe(text.split(`inputs.${input} || '${otherwise}'`).length);
-    expect(jobs.host.if).toBe("needs.due.outputs.due == 'true'");
+    expect(jobs.host.if).toBe("needs.due.outputs.due == 'true' && (inputs.suite || 'all') != 'worker'");
+    expect(jobs.worker.if).toContain(`contains(fromJSON('["all","worker"]'), inputs.suite || 'all')`);
+    expect(on.workflow_dispatch.inputs.suite.options).toEqual(["all", ...suites, "worker"]);
     expect(jobs.report.if).toContain("github.event_name == 'schedule'");
+    expect(jobs.report.needs).toEqual(["due", "host", "browser", "worker"]);
   });
 });

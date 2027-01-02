@@ -184,9 +184,10 @@ Staging and production run three job runners in each platform-worker instance, s
 a long job such as an import does not stop a job of another workflow. Previews
 keep one. Source Observation bulk review, which promotes cards, has two lanes
 there, a workflow cap of two and a parent cap of two. Every other migrated
-workflow has one lane and one active claim per parent
-job. To run one workflow's jobs side by side, raise its `*_LANE_COUNT`, then
-`*_WORKFLOW_MAX_ACTIVE_CLAIMS`, then `*_MAX_ACTIVE_CLAIMS_PER_JOB` in that
+workflow has one fixed lane and one active claim per parent
+job. To promote more cards side by side, raise
+`SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT`, then its
+`*_WORKFLOW_MAX_ACTIVE_CLAIMS`, then its `*_MAX_ACTIVE_CLAIMS_PER_JOB` in that
 order. Keep
 `WORKER_JOB_MAX_CONCURRENT_RUNNERS`, worker instance count, and database pool
 capacity above the requested active lanes. Roll back by lowering the lane count

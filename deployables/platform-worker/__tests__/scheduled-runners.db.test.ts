@@ -770,13 +770,9 @@ describeDatabase("registered platform-worker scheduled runners", () => {
       services: runtime.services,
       config: {
         workerId: "channels-composition-db-test",
-        channelsOutboundOperationLaneCount: 2,
       },
     });
-    expect(runners.map((runner) => runner.name)).toEqual([
-      "job:channels.outbound-operations.lane-1",
-      "job:channels.outbound-operations.lane-2",
-    ]);
+    expect(runners.map((runner) => runner.name)).toEqual(["job:channels.outbound-operations.lane-1"]);
     for (const runner of runners) {
       await expect(runner.runOnce()).resolves.toEqual({ processed: 0, lastGlobalPosition: "0" });
     }
