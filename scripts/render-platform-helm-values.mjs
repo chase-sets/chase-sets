@@ -1025,8 +1025,8 @@ const nativeApiDatabase = (context) =>
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
 // Whether accounts can add money, which Payments and Settlement read, and where staging keeps photos and evidence files.
-// The TypeScript API gets these from the same lists of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
-// names a setting its component lacks.
+// The TypeScript API gets these from the same lists of runtime-values.json, so the host can't be told less. Previews
+// have none of them, and the chart refuses a host that names a setting its component lacks.
 const nativeApiListedSettings = (...lists) => {
   const runtimeValues = readPlatformRuntimeValues(repoRoot);
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));

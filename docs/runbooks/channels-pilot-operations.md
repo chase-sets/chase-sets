@@ -890,7 +890,8 @@ both: until the worker restarts, a request waits.
 The worker and the API keep listing photos in their environment's Catalog bucket, under `marketplace/listings/`.
 Production's do so without a setting. Staging's are told to by `stagingListingPhotoEnv` in the same
 `runtime-values.json`: staging's own bucket, with the Catalog keys both have anyway. The evidence files of returns and
-support cases are in the same bucket as private objects, which only the API hands out. The sample listings in staging
+support cases are in the same bucket as private objects, which only the API hands out. Nothing deletes
+the files of support cases in staging, because its worker has no `SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON`. The sample listings in staging
 show broken images, because their photos were never stored in the bucket.
 
 To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
