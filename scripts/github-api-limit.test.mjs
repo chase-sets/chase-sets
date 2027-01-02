@@ -3,8 +3,9 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { dispatchAutomaticRelease } from "./dispatch-automatic-release.mjs";
 import { API_LIMIT_WAIT_MS, apiLimit } from "./github-api-limit.mjs";
 import { OPERATOR_RELEASE_WORKFLOWS } from "./wait-for-operator-release.mjs";
 
@@ -145,6 +146,34 @@ describe("the automatic dispatch", () => {
     expect(result).toMatchObject({ status: 1, requests: [request] });
     expect(result.stderr).toContain(`GitHub answered HTTP ${status}`);
     expect(result.stderr).not.toContain("synthetic");
+  });
+
+  describe("after a refusal by the limit", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      ["clear", 2, undefined],
+      ["unknown", 1, /not dispatched again: GitHub did not say whether an operator run waits/],
+      ["still-waiting", 1, /not dispatched again: an operator run waits/],
+    ])("with an operator check that says %s, sends %i in all", async (outcome, sent, refusal) => {
+      vi.stubEnv("RELEASE_COMMIT", commit);
+      vi.stubEnv("GITHUB_REPOSITORY", "example/shop");
+      const answers = [usedUp(20), new Response(null, { status: 204 })];
+      const fetch = vi.fn(async () => answers.shift());
+      vi.stubGlobal("fetch", fetch);
+      const waitForOperator = vi.fn(async () => ({ outcome }));
+      const error = await dispatchAutomaticRelease({ limit: clocked().limit, waitForOperator }).catch(
+        (caught) => caught,
+      );
+      if (refusal) expect(error.message).toMatch(refusal);
+      else expect(error).toBeUndefined();
+      expect(fetch.mock.calls.map(([, { method }]) => method)).toEqual(Array(sent).fill("POST"));
+      expect(waitForOperator).toHaveBeenCalledOnce();
+      expect(waitForOperator.mock.calls[0][0]).toMatchObject({ repository: "example/shop" });
+    });
   });
 
   it("needs a commit", async () => {
