@@ -328,7 +328,10 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
           for (const table of itemPageBaseTables) {
             await withPgTransaction(setup, async (db) => {
               await db.query(`SET LOCAL ROLE ${role}`);
+              // The refused read fails its transaction, which then could not commit.
+              await db.query("SAVEPOINT refused");
               await expect(db.query(`SELECT * FROM public.${table} LIMIT 0`)).rejects.toMatchObject({ code: "42501" });
+              await db.query("ROLLBACK TO SAVEPOINT refused");
             });
           }
           const sentinel = await startSentinel();

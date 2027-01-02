@@ -183,8 +183,8 @@ impl Able {
         let environment = environment.unwrap_or_else(|| "runtime".into());
         let slot = ledger::slot(&environment);
         let scrydex = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
-            // What Scrydex tells of the account is kept natively in staging only.
-            (None | Some("present"), Some((key, team))) if slot.permits_preparation() => {
+            // What Scrydex tells of the account is kept natively in staging and production only.
+            (None | Some("present"), Some((key, team))) if slot.keeps_usage() => {
                 Some(Scrydex::new(&key, &team, set(STAND_IN).as_deref())?)
             }
             (Some("missing"), None) => None,
