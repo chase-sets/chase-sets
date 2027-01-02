@@ -118,7 +118,7 @@ The Payments role needs SELECT on `payments_payment_pages` and `payments_payment
 and UPDATE on `payments_payment_creation_reservations`, and the same on the event store as the
 Ordering role. The control role needs what every scheduled job needs.
 
-`payments.reconciliation` stays in TypeScript meanwhile, and each of the two finds what the other
+`payments.reconciliation` may run in either runtime meanwhile, and each of the two finds what the other
 recorded. Before the cutover, look for overdue orders whose payment Stripe
 collected for another amount or currency: a person has to settle those. Confirm also that the
 worker's pods reach Stripe directly, since the host uses no proxy.
