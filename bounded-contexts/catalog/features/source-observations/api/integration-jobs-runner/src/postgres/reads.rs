@@ -56,8 +56,6 @@ impl Writes for Handler<'_> {
 }
 
 /// Binds that are all texts.
-pub fn texts<'a, const N: usize>(
-    binds: [&'a (dyn ToSql + Sync); N],
-) -> [(&'a (dyn ToSql + Sync), Type); N] {
+pub fn texts<const N: usize>(binds: [&(dyn ToSql + Sync); N]) -> [(&(dyn ToSql + Sync), Type); N] {
     binds.map(|bind| (bind, Type::TEXT))
 }

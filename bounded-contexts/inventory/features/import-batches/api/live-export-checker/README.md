@@ -68,8 +68,9 @@ The parity spec of the job that calls it grants exactly these, on Inventory:
 
 ## Differences from the incumbent
 
-- The rows are read twice, once for the hash that covers them all and once when they are
-  stored, so a large export is never held whole in the form it is stored in.
+- The caller hands out a row at a time, and each is read whenever it is needed: once for
+  the hash that covers them all, and again when it is stored and given its work unit. So a
+  large export is never held whole, neither as rows nor in the form it is stored in.
 - A staged input that is there under the export's id with anything else in it is refused
   with one reason. The incumbent has another one for an input of a source it does not
   know.

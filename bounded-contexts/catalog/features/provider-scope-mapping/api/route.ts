@@ -1,6 +1,7 @@
 import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import { requireCatalogIntegrationControlPlanePermission } from "../../source-observations/api/admin-control-plane-rbac";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../domain/domain";
 import { buildProviderScopeMappingCandidate, type ProviderScopeMappingConfidenceTier } from "../domain/mapping";
@@ -117,6 +118,10 @@ export async function proposeProviderScopeMapping(
   const coordinates = isRecord(body.coordinates) ? body.coordinates : {};
   const disposition = body.disposition === "no-equivalent" ? "no-equivalent" : null;
   const dispositionReason = typeof body.dispositionReason === "string" ? body.dispositionReason.trim() : null;
+  const { autoAccept = false } = body;
+  if (typeof autoAccept !== "boolean" && autoAccept !== null) {
+    throw new CatalogDomainError("autoAccept must be true or false.");
+  }
   if (!scopeRecordId || !providerKey || !unitKey) throw new Error("provider_scope_mapping_missing_fields");
   const actor = context.audit.performedByUserId;
   const candidate = buildProviderScopeMappingCandidate({
@@ -135,31 +140,28 @@ export async function proposeProviderScopeMapping(
     disposition,
     dispositionReason,
   });
-  const proposeResult = await services.commandHandler({
-    streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${candidate.mappingId}`,
-    command: { type: "ProposeProviderScopeMapping", candidate, actor },
-    context,
-  });
-  if (!body.autoAccept) {
-    return {
-      mappingId: candidate.mappingId,
-      reviewStatus: proposeResult.state.reviewStatus,
-      version: proposeResult.version,
-    };
-  }
-  const acceptResult = await services.commandHandler({
+  const result = await services.commandHandler({
     streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${candidate.mappingId}`,
     command: {
-      type: "AcceptProviderScopeMapping",
+      type: "CorrectProviderScopeMapping",
+      candidate,
       actor,
+      accept: autoAccept === true,
       reason: typeof body.reason === "string" ? body.reason : null,
     },
     context,
   });
+  const replaced =
+    result.version > result.newEvents.length &&
+    result.newEvents.some((event) => event.type === "catalog.provider-scope-mapping.proposed");
   return {
     mappingId: candidate.mappingId,
-    reviewStatus: acceptResult.state.reviewStatus,
-    version: acceptResult.version,
+    reviewStatus: result.state.reviewStatus,
+    version: result.version,
+    changed: result.newEvents.length > 0,
+    replaced,
+    /** Items of the set that hold a product id of this provider. A replaced mapping leaves them as they are. */
+    itemsWithProductId: replaced ? await services.countItemsWithProductId(scopeRecordId, candidate.providerKey) : 0,
   };
 }
 

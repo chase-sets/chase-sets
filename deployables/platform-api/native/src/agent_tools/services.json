@@ -6557,7 +6557,7 @@
         {
           "name": "catalog.propose-scope-mapping",
           "title": "Propose Scope Mapping",
-          "description": "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
+          "description": "Propose a Provider Scope Mapping. With autoAccept it also replaces a mapping that was already decided; the answer says whether anything changed (changed, replaced) and how many Items of the scope hold a product id from the provider (itemsWithProductId). Syncing does not change those ids. If the old mapping named the wrong set, unlink the wrong ids before syncing again. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
           "availability": "available",
           "serviceId": "catalog",
           "risk": "sensitive",
