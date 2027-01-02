@@ -213,7 +213,8 @@ async fn show(
         Ok(review) => review,
         Err(error) => return read_failed(req, Some(viewer), error, after_write),
     };
-    let mut place = Place { show: asked.show.clone().filter(|_| asked.opens("held") || asked.opens("linked")), ..Place::default() };
+    let mut place =
+        Place { show: asked.show.clone().filter(|_| asked.opens("held") || asked.opens("linked")), ..Place::default() };
     let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
         Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
             Ok(page) => {
