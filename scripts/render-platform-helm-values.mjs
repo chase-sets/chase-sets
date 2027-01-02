@@ -945,7 +945,6 @@ const nativeApiContextSettings = {
     "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET",
     "PLATFORM_INTERNAL_AUTH_SECRET",
   ],
-  catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
   // What may run. The host tells one that it is not given as one that nobody set.
   "catalog-promotions": [
     "CATALOG_INTEGRATION_ACTIVATION_MODE",
@@ -1005,7 +1004,6 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
     "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
@@ -1162,10 +1160,11 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // The 1536Mi limit (production stays at 1 GiB) leaves room for the deploy's
-  // representative-commerce-state seed, which runs through tsx inside this
-  // container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
-  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // The 1536Mi limit (production stays at 1 GiB) leaves room for the
+  // representative-commerce-state seed, which an operator starts by hand and
+  // which runs through tsx inside this container beside the live API: at 1 GiB
+  // it was OOM-killed (exit 137) while loading modules in Platform Deploy
+  // 48823804794 and 48833647408.
   // The memory request equals that limit so the node cannot run short under
   // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
   // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's

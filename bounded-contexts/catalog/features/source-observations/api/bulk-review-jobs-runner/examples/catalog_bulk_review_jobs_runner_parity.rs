@@ -151,7 +151,6 @@ async fn probe(data: Value) -> Option<String> {
     let owner = data.get("owner")?.as_str()?;
     let setting = |name: &str| Some(data.get("settings")?.get(name)?.as_str()?.to_owned());
     let settings = Settings {
-        windows: data.get("windows").and_then(Value::as_bool) == Some(true),
         promotions: Rollout::read(Work::Promotion, setting).ok()?,
         reapplies: Rollout::read(Work::Reapply, setting).ok()?,
         pictures: match data.get("pictures") {
@@ -177,25 +176,12 @@ async fn probe(data: Value) -> Option<String> {
             }
         },
     };
-    // As a host does, which is refused where a window may be armed.
-    let hosted = data.get("hosted").and_then(Value::as_bool) == Some(true);
-    if hosted && !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings.clone()) {
+    // As a host does.
+    if !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings) {
         return Some("settings refused".into());
     }
-    let first = async || {
-        if hosted {
-            run_bulk_reviews(interval, target, control, owner).await
-        } else {
-            run_served::<1>(interval, target, control, owner, settings.clone()).await
-        }
-    };
-    let second = async || {
-        if hosted {
-            run_second_bulk_reviews(interval, target, control, owner).await
-        } else {
-            run_served::<2>(interval, target, control, owner, settings.clone()).await
-        }
-    };
+    let first = async || run_bulk_reviews(interval, target, control, owner).await;
+    let second = async || run_second_bulk_reviews(interval, target, control, owner).await;
     Some(match data.get("lane").map(Value::as_u64) {
         None | Some(Some(1)) => said(first().await),
         Some(Some(2)) => said(second().await),

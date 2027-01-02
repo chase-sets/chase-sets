@@ -172,7 +172,7 @@ impl Place for Request {
 mod tests {
     use super::*;
     use crate::CONTEXT;
-    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{Count, STOPS, WINDOWS};
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{Count, STOPS};
 
     #[test]
     fn only_providers_that_are_free_are_asked_here() {
@@ -202,7 +202,7 @@ mod tests {
     /// A stop that the host is not given would not stop anything.
     #[test]
     fn the_host_is_given_every_setting_that_stops_a_provider() {
-        for name in STOPS.iter().chain([&WINDOWS, &"DEPLOYMENT_ENVIRONMENT"]) {
+        for name in STOPS.iter().chain([&"DEPLOYMENT_ENVIRONMENT"]) {
             let is_given = CONTEXT.settings.iter().any(|setting| setting.name == *name);
             assert!(is_given, "{name}");
         }

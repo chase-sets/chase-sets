@@ -130,6 +130,7 @@ export async function refused(bench: Bench) {
       ["with a row numbered in part", { body: { parsedRows: [row(2.5)] } }, unread],
       ["with a row numbered in a text", { body: { parsedRows: [row("2")] } }, unread],
       ["with a row beyond counting", { body: { parsedRows: [row(3e9)] } }, unread],
+      ["with the first row beyond counting", { body: { parsedRows: [row(2_147_483_648)] } }, unread],
       ["with two rows of one number", { body: { parsedRows: [row(2), row(2)] } }, unread],
       ["with a value that is a number", { body: { parsedRows: [row(2, { a: 1 })] } }, unread],
       ["with values that are a list", { body: { parsedRows: [row(2, ["a"])] } }, unread],
@@ -280,6 +281,7 @@ export async function taken(bench: Bench) {
       "in rows",
       { body: { parsedRows: [row(9), row(2.0, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] } },
     ],
+    ["in the last row that counts", { body: { parsedRows: [row(2_147_483_647)] } }],
     ["in rows beside a text", { body: { csvText: "a,b\n1", parsedRows: [row(1)] } }],
     [
       "in a form",
@@ -426,12 +428,11 @@ export async function heldUp(bench: Bench) {
   const { compare } = bench;
   const attempt = next();
   const ask = upload(bench, { body: plain, attempt });
-  // Only the native host says that another was first, and that the file can be sent again.
   await blocking(
     bench,
     locked,
     async () => {
-      const { text } = await compare.alone("an upload held for long", "native", ask, "front", 409);
+      const { text } = (await compare.same("an upload held for long", 409, ask)).native;
       compare.note("an upload held for long", text.includes('"code":"conflict"') ? null : `says ${text}`);
     },
     "inventory",
@@ -480,7 +481,7 @@ export async function failures(bench: Bench) {
       "typescript",
       ask,
       "front",
-      isStored ? 202 : 400,
+      isStored ? 202 : 500,
     );
     if (!isStored) await compare.alone(`an upload that is refused ${word}`, "native", ask, "front", 500);
     await holding(native, async (caught) => {

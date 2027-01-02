@@ -17,6 +17,7 @@ export {
   createInventoryStockAuthorityForPool,
 } from "./support/runtime-support/services";
 export type { InventoryServices } from "./support/runtime-support/services";
+export type { SlabCorrectionPorts } from "./features/inventory-items/api/slab-correction";
 export type { InventoryCheckoutReservationAuthority } from "./features/holds/api/checkout-reservation-authority";
 export { CHECKOUT_RESERVATIONS_PER_REQUEST } from "./features/holds/api/checkout-reservation-batch";
 export type { CancelExternalChannelSale } from "./features/channel-sales/api/contracts";

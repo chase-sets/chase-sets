@@ -11,11 +11,13 @@ use chase_sets_event_store::Pool;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-pub const MOVED: &str = "SELECT event_id, event_type, payload->>'itemId' AS item_id, payload->>'accountId' AS account_id,
+pub const MOVED: &str = "WITH item AS (SELECT unnest($1::text[]) AS id
+       UNION SELECT payload->>'itemId' FROM event_store_events WHERE event_id = ANY($2::text[]))
+     SELECT event_id, event_type, payload->>'itemId' AS item_id, payload->>'accountId' AS account_id,
             COALESCE(payload->>'quantityDelta', payload->>'totalQuantity')::int AS quantity,
             payload->>'receiptId' AS receipt_id, payload->'receipt' AS receipt
        FROM event_store_events
-      WHERE stream_id = ANY($1::text[])
+      WHERE stream_id = ANY(ARRAY(SELECT prefix || item.id FROM item CROSS JOIN unnest($3::text[]) AS prefix))
         AND event_type IN ('inventory.item.created', 'inventory.item.adjusted', 'inventory.receipt.cost-corrected')
       ORDER BY stream_id, stream_version";
 
@@ -32,29 +34,25 @@ pub struct Paid {
 /// What each reduction of stock cost, by its event.
 pub type Costs = HashMap<String, Paid>;
 
-/// `readSoldStockCosts`
+/// The streams of an item: its stock, and what its receipts cost.
+const PREFIXES: [&str; 2] = ["inventory.item-", "inventory.receipt-cost-"];
+
+/// `readSoldStockCosts`. A reduction counts for the item it is of, which is a later one than the sale names
+/// where the card's details were corrected before the sale was read.
 pub async fn read(db: &Pool, account: &str, sales: &[Sold]) -> Result<Costs, Failed> {
     let lines = sales.iter().flat_map(|sale| sale.lines.iter().flatten());
-    let mut asked: HashSet<(&str, &str)> = HashSet::new();
-    let mut items: Vec<&str> = Vec::new();
-    for line in lines {
-        asked.insert((&line.item, &line.event));
-        items.push(&line.item);
-    }
+    let (mut items, events): (Vec<&str>, Vec<&str>) = lines
+        .map(|line| (line.item.as_str(), line.event.as_str()))
+        .unzip();
     items.sort_unstable();
     items.dedup();
     if items.is_empty() {
         return Ok(Costs::new());
     }
-    let streams = items.iter().flat_map(|item| {
-        ["inventory.item-", "inventory.receipt-cost-"].map(|prefix| format!("{prefix}{item}"))
-    });
-    let streams: Vec<String> = streams.collect();
-    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
-    let moved = rows::all(db, MOVED, &[Bind::Texts(&streams)]).await?;
-    costs(&moved, account, |item, event| {
-        asked.contains(&(item, event))
-    })
+    let binds = [items.as_slice(), &events, &PREFIXES].map(Bind::Texts);
+    let moved = rows::all(db, MOVED, &binds).await?;
+    let asked: HashSet<&str> = events.into_iter().collect();
+    costs(&moved, account, |event| asked.contains(event))
 }
 
 /// A part of a receipt, and what each unit of it cost.
@@ -126,7 +124,7 @@ impl Stock {
 pub fn costs(
     moved: &[Row],
     account: &str,
-    is_asked: impl Fn(&str, &str) -> bool,
+    is_asked: impl Fn(&str) -> bool,
 ) -> Result<Costs, Failed> {
     let mut owned = HashSet::new();
     let mut corrected = HashMap::new();
@@ -161,7 +159,7 @@ pub fn costs(
             continue;
         }
         let paid = stock.take(-quantity);
-        if is_asked(item, event) {
+        if is_asked(event) {
             costs.insert(event.to_owned(), paid);
         }
     }

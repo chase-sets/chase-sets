@@ -1865,7 +1865,7 @@
     {
       "group": "cart-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [500],
       "status": {
         "projectionName": "checkout-catalog-item-projection",
         "handlerKind": "projection",
@@ -1896,7 +1896,7 @@
     {
       "group": "list-catalog",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [500],
       "status": {
         "projectionName": "collections-catalog-product-projection",
         "handlerKind": "projection",
@@ -1927,7 +1927,7 @@
     {
       "group": "listing-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [500],
       "status": {
         "projectionName": "marketplace-catalog-item-projection",
         "handlerKind": "projection",
@@ -5191,7 +5191,7 @@
     {
       "group": "inv-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [500],
       "status": {
         "projectionName": "inventory-catalog-item-projection",
         "handlerKind": "projection",
