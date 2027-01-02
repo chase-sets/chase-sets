@@ -146,6 +146,7 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-CUSTOMER-FEEDBACK-DASHBOARD | `/api/customer-feedback` | 200 |
 | SMOKE-READ-IDENTITY-PREFERENCES | `/api/identity/preferences` | 200 |
 | SMOKE-READ-AUTH-PASSKEYS | `/api/auth/passkeys` | 200 |
+| SMOKE-READ-AUTHENTICITY-CASES-REFUSED | `/api/authenticity/cases` | 403 |
 | SMOKE-READ-INVENTORY-RECOVERED-ITEMS | `/api/inventory/recovered-items?limit=1` | 200 |
 | SMOKE-READ-PLATFORM-CONTROL-ATTENTION | `/api/platform/operations-attention` | 200 |
 | SMOKE-READ-POLICY-CONSOLE-POLICIES | `/api/platform/policy-console` | 200 |
