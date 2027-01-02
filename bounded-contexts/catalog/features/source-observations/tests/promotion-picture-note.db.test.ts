@@ -200,6 +200,30 @@ describeDb("the picture note of a card promoted on its own", () => {
     expect(await description()).toBe("Signed by the artist.");
   });
 
+  it("stays with a kept picture, and goes once the print's own picture is there", async () => {
+    const unnamed = {
+      imageBaseUrl: "https://assets.tcgdex.net/en/me/mep/027",
+      sourceImageUrls: ["https://assets.tcgdex.net/en/me/mep/027/high.webp"],
+      sourcePayload: { id: "mep-027", localId: "027" },
+    };
+    await serve("#884422");
+    await recordCard("first", words.ofNow, unnamed);
+    await promoteCard();
+    // The record names no address itself, so a missing file leaves the picture the Item has.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 404 })),
+    );
+    for (const illustrator of ["second", "third"]) {
+      await recordCard(illustrator, null, unnamed);
+      await promoteCard();
+      expect(await description()).toBe(words.ofNow);
+    }
+    await serve("#224488");
+    await promoteCard();
+    expect(await description()).toBe("");
+  });
+
   it("finishes a first promotion with the sentence it was bound with", async () => {
     await serve("#884422");
     await recordCard("first", words.ofBefore);

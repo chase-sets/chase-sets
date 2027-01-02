@@ -2,6 +2,7 @@ import type { StoredEvent } from "@chase-sets/event-core/storage";
 import type { LocalizedTextMap } from "../../../../support/runtime-support/common";
 import type { CatalogItemCommand } from "../../../catalog-items/domain/domain";
 import type { SourceObservationState } from "../../domain/domain";
+import { otherPrintNote } from "../providers/tcgdex/other-print-note";
 import { pictureNoteOf } from "./picture-note";
 import {
   catalogProviderPromotionPlanFingerprint,
@@ -24,12 +25,14 @@ export function planWithNote(plan: Plan, note: string | null): Plan {
 
 /**
  * The plans that differ only in the picture note this record's promotion may have written: today's, the one in the
- * record's own words as earlier releases wrote it, none, and for a refresh the one that leaves the description.
+ * record's own words as earlier releases wrote it, and none. A refresh that kept the Item's picture also kept its
+ * note, whatever this record says, or left the description.
  */
 export function plansWithAnyNote(plan: Plan, normalized: Normalized): readonly Plan[] {
   if (normalized.kind !== "pokemon-card") return [plan];
-  const notes = new Set([pictureNoteOf(normalized), normalized.imageDisclaimer ?? "", ""]);
-  return [...notes, ...(plan.mode === "refresh" ? [null] : [])].map((note) => planWithNote(plan, note));
+  const notes = new Set<string | null>([pictureNoteOf(normalized), normalized.imageDisclaimer ?? "", ""]);
+  if (plan.mode === "refresh") notes.add(otherPrintNote).add(null);
+  return [...notes].map((note) => planWithNote(plan, note));
 }
 
 /** A plan that creates an Item, with the note the Item was created with if this record's promotion may have written it. */
