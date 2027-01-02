@@ -1,5 +1,5 @@
 //! A game's page: a search of it, its kinds of products, its newest sets, what is for sale, and all
-//! of its sets by series with a field that narrows them by name or code. A part with nothing to show
+//! of its sets by series or year with a field that narrows them by name or code. A part with nothing to show
 //! is left out.
 use corten::prelude::*;
 use platform::{
@@ -13,12 +13,13 @@ use platform::{
 };
 
 use super::{
+    listing_page::grouped,
     search_page::{GameSearch, ItemCards, ShelfHeading},
     set_tiles::SetTiles,
 };
 use crate::{
     app::url,
-    games::{Find, GameScreen, WORTH_A_SHELF, for_sale},
+    games::{Find, GameScreen, MANY, WORTH_A_SHELF, for_sale},
     items::Market,
     search::{NEWEST, Terms},
     text::{Pilot, SearchMsg, pilot},
@@ -30,9 +31,6 @@ struct AllSetsId;
 
 #[derive(Id)]
 struct FindSetId;
-
-/// Sets a page has before it offers to narrow them.
-const MANY: usize = 12;
 
 /// The page.
 #[component(css)]
@@ -55,14 +53,14 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
                         for kind in &screen.kinds {
                             <li>
                                 <a class={Chip {}} href={url::Category { slug: &kind.slug, terms: screen.terms() }}>
-                                    {p.game_kind_count(pilot::GameKindCount { kind: &kind.name, count: kind.count }).to_string()}
+                                    {p.game_kind_count(pilot::GameKindCount { kind: &kind.name, count: grouped(kind.count) }).to_string()}
                                 </a>
                             </li>
                         }
                         <li>
                             <a class={Chip {}} href={&everything}>
                                 if let Some(count) = screen.item_count {
-                                    {p.game_everything_count(count).to_string()}
+                                    {p.game_everything_count(grouped(count)).to_string()}
                                 } else {
                                     {p.game_everything()}
                                 }
@@ -83,7 +81,7 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
                         id="game-for-sale"
                         title={p.game_for_sale()}
                         href={&offered.href()}
-                        action={&p.game_see_for_sale(screen.for_sale_count).to_string()}
+                        action={&p.game_see_for_sale(grouped(screen.for_sale_count)).to_string()}
                     />
                     <ItemCards t={t} items={&screen.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
                 </section>
