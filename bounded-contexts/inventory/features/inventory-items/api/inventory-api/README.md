@@ -142,7 +142,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    is refused in words. The same call may be sent again where the key is an attempt's.
 8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
    to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
-   while their list is native too. A file with a row numbered above 2,147,483,647 is refused.
+   while their list is native too.
 
 ## Who may do what
 

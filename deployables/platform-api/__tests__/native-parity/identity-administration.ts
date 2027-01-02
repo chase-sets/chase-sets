@@ -8,7 +8,7 @@ import { accounts, id, insert, refusal, type CallerName } from "./callers";
 import { trap } from "./collections-failures";
 import type { Ask, AskOf, Door } from "./compare";
 import { sides, type Side } from "./databases";
-import { inserted } from "./identity-attempts";
+import { committing, inserted } from "./identity-attempts";
 import { authorityOf, authoritySetting, instance, release } from "./identity-authority";
 import { account, platformAgent } from "./identity-fixtures";
 import { ago, day } from "./times";
@@ -159,11 +159,18 @@ export async function given(bench: Bench) {
     });
 
   await damaged(bench);
-  // Its attempt is stored all the same, and says that it was refused.
-  const undo = [];
-  for (const side of sides) undo.push(await trap(bench.databases.on(side, "identity"), true, inserted(revoked)));
-  await told(bench, "taking it from a database that fails", 503, change(bench, "revoke", asked(3)), unavailable);
-  for (const drop of undo) await drop();
+  // Its attempt is stored all the same, and says that it was refused. Once the commit is sent, nobody can say that.
+  for (const [name, fails, write, events] of [
+    ["from a database that fails", true, inserted(revoked), 1],
+    ["from a database that refuses the commit", true, committing(revoked), 1],
+    ["over a connection that ends", "the connection", inserted(revoked), 1],
+    ["over a connection that ends at the commit", "the connection", committing(revoked), 0],
+  ] as const) {
+    const undo = [];
+    for (const side of sides) undo.push(await trap(bench.databases.on(side, "identity"), fails, write));
+    await told(bench, `taking it ${name}`, 503, change(bench, "revoke", asked(3)), { ...unavailable, events });
+    for (const drop of undo) await drop();
+  }
   await align(bench);
   await dies(bench, deaths(revoked)[1], change(bench, "revoke", asked(3)), 503);
   await told(bench, "taking it again after the host died", 200, change(bench, "revoke", asked(3)), { events: 1 });

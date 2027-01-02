@@ -130,6 +130,7 @@ export async function refused(bench: Bench) {
       ["with a row numbered in part", { body: { parsedRows: [row(2.5)] } }, unread],
       ["with a row numbered in a text", { body: { parsedRows: [row("2")] } }, unread],
       ["with a row beyond counting", { body: { parsedRows: [row(3e9)] } }, unread],
+      ["with the first row beyond counting", { body: { parsedRows: [row(2_147_483_648)] } }, unread],
       ["with two rows of one number", { body: { parsedRows: [row(2), row(2)] } }, unread],
       ["with a value that is a number", { body: { parsedRows: [row(2, { a: 1 })] } }, unread],
       ["with values that are a list", { body: { parsedRows: [row(2, ["a"])] } }, unread],
@@ -280,6 +281,7 @@ export async function taken(bench: Bench) {
       "in rows",
       { body: { parsedRows: [row(9), row(2.0, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] } },
     ],
+    ["in the last row that counts", { body: { parsedRows: [row(2_147_483_647)] } }],
     ["in rows beside a text", { body: { csvText: "a,b\n1", parsedRows: [row(1)] } }],
     [
       "in a form",
