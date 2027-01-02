@@ -183,7 +183,10 @@ function createReader(root) {
     const named = [...read(file).slice(start, at).matchAll(SHA_ARGUMENT)];
     const values = named.map(({ 0: argument, index }) => valueOf(file, argument, start + index));
     const placesIn = (source, some) => {
-      const texts = some.map((value) => value?.text).filter(Boolean).slice(-8);
+      const texts = some
+        .map((value) => value?.text)
+        .filter(Boolean)
+        .slice(-8);
       const places = texts.flatMap((from, index) => [...texts.slice(index + 1), ""].map((to) => ({ from, to })));
       return [...places, { from: "", to: "" }].flatMap((place) =>
         [false, true].flatMap((unbroken) =>
