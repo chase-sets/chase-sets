@@ -57,7 +57,7 @@ const grants = {
   catalog: [
     ...appending,
     "SELECT, INSERT, UPDATE ON catalog_product_measure_profiles",
-    "SELECT (catalog_item_id) ON catalog_items",
+    "SELECT (blueprint_id, catalog_item_id) ON catalog_items",
     `SELECT, INSERT, UPDATE ON catalog_item_display_identity_recompute_work, catalog_product_content_types,
       catalog_product_content_inclusion_policies`,
     "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
