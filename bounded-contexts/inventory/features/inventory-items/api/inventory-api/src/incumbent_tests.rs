@@ -2261,11 +2261,11 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
 /// The same without those it keeps, each of which has to be one of them.
 fn expected(methods: &[&str]) -> Vec<String> {
     let mut offered = offered(methods);
-    let is_asked = |left: &&str| {
+    for left in LEFT {
         let (method, _) = left.split_once(' ').unwrap();
-        methods.contains(&method.to_lowercase().as_str())
-    };
-    for left in LEFT.iter().filter(is_asked) {
+        if !methods.contains(&method.to_lowercase().as_str()) {
+            continue;
+        }
         let at = offered.iter().position(|route| route == left);
         offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
     }

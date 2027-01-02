@@ -1804,6 +1804,24 @@ it.skipIf(!config)(
         );
         await again("x-raced-sold");
         await parity();
+        // Inventory's own view has the correction as one of the item's quantity. An order sold before it waits for the
+        // seller, and one sold after it does not.
+        await chained("108", "item-x12", "item-x13");
+        await chained("109", "item-x14", "item-x15");
+        for (const id of ["item-x12", "item-x14"]) await noted(id, "Card details corrected", "correction");
+        await admit("x", order("x-before", [line("108")]), order("x-after", [line("109")], { soldAt: ago(0.5) }));
+        await again("x-asked");
+        const ofAsked = async () =>
+          [await said("x"), await issues("x")].map((told) =>
+            told
+              .split("; ")
+              .filter((read) => /^x-(before|after)/u.test(read))
+              .join("; "),
+          );
+        note("x-asked-reads", ...(await ofAsked()));
+        await answer("x", "x-before", "record");
+        await again("x-answered");
+        note("x-answered-reads", ...(await ofAsked()));
         // Twenty corrections are followed and no more.
         const longest = Array.from({ length: 22 }, (_, n) => "item-y" + n);
         await chained("106", ...longest.slice(1));
@@ -2145,6 +2163,10 @@ const RECEIPTS: readonly string[] = [
   "x-cancelled=ran 1 1 3 | processed 3 | item-x2 given back, item-x5 given back",
   "x-raced=ran 1 0 0, x-raced=record-unavailable | failed: Expected stream version does not match current version. | item-x10 -1",
   "x-raced-sold=ran 1 1 1 | processed 1 | item-x11 -1, x-raced sold 1 of 1 105",
+  "x-asked=ran 1 1 2 | processed 2 | item-x15 -1, x-after sold 1 of 1 109",
+  "x-asked-reads=x-after completed: 109 sale; x-before completed: order sale tcgplayer-order-in-snapshot-interval | x-before tcgplayer-order-in-snapshot-interval open",
+  "x-answered=ran 1 1 1 | processed 1 | item-x13 -1, x-before sold 1 of 1 108",
+  "x-answered-reads=x-after completed: 109 sale; x-before completed: 108 sale | x-before tcgplayer-order-in-snapshot-interval resolved record",
   "x-long=ran 1 1 1 | processed 1 | item-y1 -1, item-y2 -1, item-y3 -1, item-y4 -1, item-y5 -1, item-y6 -1, item-y7 -1, item-y8 -1, item-y9 -1, item-y10 -1, item-y11 -1, item-y12 -1, item-y13 -1, item-y14 -1, item-y15 -1, item-y16 -1, item-y17 -1, item-y18 -1, item-y19 -1, item-y20 -1, item-y21 -1, x-long sold 1 of 1 106",
   "x-longer=ran 1 0 0, x-longer=record-refused | failed: This card was corrected too often to follow. | item-y0 -1",
   "x-longer-reads=x-long completed: 106 sale; x-longer processing began 1",

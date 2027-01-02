@@ -354,7 +354,8 @@ impl Cancellation {
         format!("inventory.external-channel-sale-cancellation-v1-{digest}")
     }
 
-    /// The event that took the sale out of stock, or None when nothing was taken. An error is a history that is no sale of the account.
+    /// The event that took the sale out of stock, or None when nothing was taken. An error is a
+    /// history that is no sale of the account.
     fn taken(&self, history: &[Fact]) -> Result<Option<String>, ()> {
         let Some(event) = history.first() else {
             return Ok(None);

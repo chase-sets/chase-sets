@@ -72,7 +72,8 @@ a conflict like any other change.
 `cancel` takes the account and the sale's key. It writes one
 `inventory.external-channel-sale.cancelled` event to a stream of its own, because the
 sale's stream holds one event for every reader of it. The event names the sale, the
-listing, the stock change with its position, and the item that change is of. The stock itself is not changed.
+listing, the stock change with its position, and the item that change is of. The stock
+itself is not changed.
 
 Nothing is written, and the call succeeds, when Inventory never recorded the sale, when
 the sale took nothing out of stock, when its stock change names no listing, or when the
