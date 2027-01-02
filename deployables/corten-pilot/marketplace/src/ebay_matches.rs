@@ -67,6 +67,12 @@ impl Matches {
         self.state == "failed" && self.legacy.is_some()
     }
 
+    /// The seller can answer for unknown listings one by one.
+    pub fn answers_each(&self) -> bool {
+        let legacy = self.legacy.iter().flat_map(|legacy| &legacy.rows).map(|row| &row.dismiss_key);
+        self.rows.iter().map(|row| &row.dismiss_key).chain(legacy).any(Option::is_some)
+    }
+
     /// The seller can confirm something on this list. A kept one may be out of date.
     pub fn confirmable(&self) -> bool {
         self.state.is_empty() || (self.kept() && !self.proof.is_empty())
@@ -108,6 +114,9 @@ pub struct LegacyListing {
     /// Why the listing stays on eBay; none when it can move.
     pub blocker: Option<String>,
     pub adopt_key: Option<String>,
+    /// The choice that says this unknown listing isn't in Chase Sets. Absent from a Channels that
+    /// only takes one answer for all of them.
+    pub dismiss_key: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -146,6 +155,8 @@ pub struct Listing {
     #[serde(default)]
     pub blocker: Option<String>,
     pub leave_key: Option<String>,
+    /// As on a `LegacyListing`.
+    pub dismiss_key: Option<String>,
     pub choices: Vec<Choice>,
 }
 

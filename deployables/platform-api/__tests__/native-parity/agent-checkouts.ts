@@ -461,7 +461,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const n = 831;
   await store(bench, n, [begun(n), with_(bought.waiting)]);
-  await compare.same("one for a page", 200, ask(n, { ...headers, origin: "https://shop.example" }), relay);
+  await compare.same("one for a page", 200, ask(n, { ...headers, origin: "https://shop.example" }));
   await compare.same("one for a page of ours", 200, ask(n, { ...headers, "sec-fetch-site": "same-origin" }));
   const odd = { ...headers, "x-forwarded-host": "caller@shop.example" };
   await compare.same("one at a host that is none", 200, ask(n, odd), relay);

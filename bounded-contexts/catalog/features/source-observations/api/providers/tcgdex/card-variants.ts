@@ -241,7 +241,7 @@ export function tcgdexCardVariants(
 
   const primaryKey = marked.find((key) => normalizeVariantKey(profile, key) === "standard") ?? marked[0] ?? null;
   if (primaryKey === null) {
-    return [
+    return namedByEdition([
       {
         key: "standard",
         displayName: "Standard Set",
@@ -250,14 +250,48 @@ export function tcgdexCardVariants(
         parallelSet: false,
       },
       ...detailed.map((key) => variant(key, false)),
-    ];
+    ]);
   }
   const variantKeyOf = (sourceKey: string) => normalizeVariantKey(profile, sourceKey);
   const notPrinted = new Set(specialCopyFinishes(card, variantKeyOf));
   if (hasOnlyBallReverseFoils(card, versions)) notPrinted.add(variantKeyOf("reverse"));
-  return [...marked.filter((key) => !notPrinted.has(variantKeyOf(key))), ...detailed]
-    .sort(compareVariantSourceKeys(profile))
-    .map((key) => variant(key, key === primaryKey));
+  return namedByEdition(
+    [...marked.filter((key) => !notPrinted.has(variantKeyOf(key))), ...detailed]
+      .sort(compareVariantSourceKeys(profile))
+      .map((key) => variant(key, key === primaryKey)),
+  );
+}
+
+/** The variants that are an edition, which collectors tell the ordinary print of the same card apart from. */
+const editionVariantKeys: ReadonlySet<string> = new Set([
+  "1st-edition",
+  "shadowless",
+  "shadowless-red-cheeks",
+  "1999-2000-print",
+]);
+
+/** What the ordinary print of such a card is called, without and with foil. */
+export const tcgdexUnlimitedPrintLabels = ["Unlimited", "Unlimited Foil"] as const;
+
+/** What an Item of that print is called that was made before, or null for any other variant. */
+export function formerPokemonCardVariantLabel(label: string | null | undefined): string | null {
+  const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
+  if (label === unlimited) return "Standard Set";
+  return label === unlimitedFoil ? "Standard Set Foil" : null;
+}
+
+/**
+ * Names the ordinary print of a card that has another edition by its own, `Unlimited`. It still says the foil,
+ * which tells a seller's SKU of the same product apart. The variant's key stays, so an Item made before keeps to it.
+ */
+function namedByEdition(variants: readonly PokemonCardVariant[]): readonly PokemonCardVariant[] {
+  if (!variants.some((variant) => editionVariantKeys.has(variant.key))) return variants;
+  const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
+  return variants.map((variant) => {
+    if (variant.displayName === "Standard Set") return { ...variant, displayName: unlimited };
+    if (variant.displayName !== "Standard Set Foil") return variant;
+    return { ...variant, displayName: unlimitedFoil };
+  });
 }
 
 /** The TCGplayer printing each variant is sold as when it shares another variant's product. */

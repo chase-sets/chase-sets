@@ -492,16 +492,47 @@ function podListArgs(namespace) {
   ];
 }
 
-function readFloor(namespace, run) {
-  const raw = run("kubectl", [
+/** Reads the admission policy. It answers nothing where revocation was never activated. */
+export function floorArgs(namespace) {
+  return [
     "get",
     "validatingadmissionpolicy",
     `agent-grant-revocation-${namespace}`,
     "--ignore-not-found",
     "-o",
     "json",
-  ]);
+  ];
+}
+
+function readFloor(namespace, run) {
+  const raw = run("kubectl", floorArgs(namespace));
   return raw.trim() ? JSON.parse(raw) : null;
+}
+
+/**
+ * Refuses a Helm rollback whose pods the admission policy would deny. Helm replaces the worker by stopping it first,
+ * so such a rollback would leave the release without one. `policy` is what `kubectl` printed for `floorArgs`. Unlike
+ * `check-rollback` this needs no running pod, and it changes nothing.
+ */
+export function assertFloorAdmitsImage(policy, imageDigest, label) {
+  if (!policy.trim()) return;
+  let digests;
+  let frozen;
+  try {
+    const { metadata, spec } = JSON.parse(policy);
+    digests = JSON.parse(metadata.annotations["chase-sets.com/revocation-image-digests"]);
+    frozen = spec.validations.some(({ expression }) => expression === "false");
+  } catch {
+    // Handled with the other policies that say nothing usable.
+  }
+  if (!Array.isArray(digests) || !digests.length || !digests.every((digest) => digestPattern.test(digest)))
+    throw new Error("revocation_floor_invalid: the Agent Grant admission policy names no usable list of images.");
+  if (frozen)
+    throw new Error(
+      "revocation_rollback_floor: an unfinished Agent Grant activation has fenced every runtime pod. Run check-rollback, which removes the fence if revocation is dormant.",
+    );
+  if (!digests.includes(imageDigest))
+    throw new Error(`revocation_rollback_floor: ${label} runs an image that the Agent Grant admission policy denies.`);
 }
 
 function assertCompatible(commit, minimumCommit, run) {

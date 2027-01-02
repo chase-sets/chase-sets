@@ -10,6 +10,7 @@ import { buildHelmUpgradeArgs } from "./platform-kubernetes-deployment.mjs";
 
 const repoRoot = process.cwd();
 const actorKey = "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON";
+const signingKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 const managedPostgresCaSha256 = "a".repeat(64);
 
 describe("staging eBay receipt actor configuration threading", () => {
@@ -22,6 +23,9 @@ describe("staging eBay receipt actor configuration threading", () => {
     const base = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmValues({ repoRoot, deploymentEnvironment: "staging" });
     const stagingOverlay = buildPlatformHelmStagingValues({ repoRoot });
+    const { stagingListingPhotoEnv } = JSON.parse(
+      readFileSync("infrastructure/helm/platform/runtime-values.json", "utf8"),
+    );
     const baseApiEnv = base.components["platform-api"].env;
     const stagingApiEnv = staging.components["platform-api"].env;
     expect(stagingApiEnv).toEqual([
@@ -32,6 +36,7 @@ describe("staging eBay receipt actor configuration threading", () => {
       })),
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
+      ...stagingListingPhotoEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: actorKey, secret: true, secretKey: actorKey },
       {
@@ -40,6 +45,7 @@ describe("staging eBay receipt actor configuration threading", () => {
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
         optional: true,
       },
+      { name: signingKeys, secret: true, secretKey: signingKeys, optional: true },
     ]);
     expect(stagingOverlay.components["platform-api"].env).toEqual(stagingApiEnv);
     expect(staging.components["platform-worker"].env.some((entry) => entry.name === actorKey)).toBe(false);

@@ -9,12 +9,13 @@ use crate::{
     native::{HandedOver, Matched, Native, SLOW},
     observe::Handovers,
     ownership::{Left, Ownership, Why},
+    pages,
 };
 use chase_sets_api_mounts::Answer;
 use chase_sets_platform_control_api::health;
 use corten::http::{
-    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
-    header, uri,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, IntoResponse, Method, Request, Response,
+    StatusCode, Uri, header, uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -150,7 +151,11 @@ impl Relay {
     /// for the TypeScript API comes through here, where it is counted, and refused if the host is to answer alone.
     async fn pass(&self, request: Request, left: Left) -> Response {
         if !self.0.handovers.count(request.method(), left) {
-            return not_native();
+            return if left.is_unknown() {
+                not_found()
+            } else {
+                not_native()
+            };
         }
         let is_read = [Method::GET, Method::HEAD].contains(request.method());
         let answer = self.forward(request).await;
@@ -297,6 +302,12 @@ fn not_native() -> Response {
     ))
 }
 
+/// Nobody has this address. The TypeScript API's words for it, which are its framework's.
+fn not_found() -> Response {
+    let kind = [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")];
+    (StatusCode::NOT_FOUND, kind, "404 Not Found").into_response()
+}
+
 fn unkept(mut response: Response) -> Response {
     response
         .headers_mut()
@@ -389,7 +400,13 @@ where
         {
             *request.uri_mut() = asked;
         }
-        request.extensions_mut().insert(Matched { native, owned });
+        let page = pages::taken(owned.rule.path, request.headers_mut());
+        let matched = Matched {
+            native,
+            owned,
+            page,
+        };
+        request.extensions_mut().insert(matched);
         let answering = self.inner.call(request);
         Box::pin(async move {
             let mut response = answering.await?;

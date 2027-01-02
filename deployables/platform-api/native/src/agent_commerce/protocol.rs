@@ -29,10 +29,10 @@ fn refused(code: i32, message: String) -> Result<(), Refused> {
     Err(Refused(code, message, None))
 }
 
-/// `isModernUcpMcpRequest`
-pub fn is_modern(method: &str, params: &Value) -> bool {
+/// `isModernUcpMcpRequest`. A method that is no text is None.
+pub fn is_modern(method: Option<&str>, params: &Value) -> bool {
     let meta = params["_meta"].as_object();
-    method != "initialize" && meta.is_some_and(|meta| meta.contains_key(META_VERSION))
+    method != Some("initialize") && meta.is_some_and(|meta| meta.contains_key(META_VERSION))
 }
 
 /// The version a client begins with: `negotiateMcpProtocolVersion`.
@@ -43,7 +43,7 @@ pub fn begun(params: &Value) -> &'static str {
 }
 
 /// `resolveMcpRequestProtocol` and then `validateMcpRoutingHeaders`
-pub fn check(headers: &HeaderMap, method: &str, params: &Value) -> Result<(), Refused> {
+pub fn check(headers: &HeaderMap, method: Option<&str>, params: &Value) -> Result<(), Refused> {
     let header = |name: &str| some(&text_of(headers, name)?).map(str::to_owned);
     let given = header(VERSION);
     let unsupported = |version: &str| format!("Unsupported MCP protocol version '{version}'.");
@@ -80,15 +80,15 @@ pub fn check(headers: &HeaderMap, method: &str, params: &Value) -> Result<(), Re
     }
     match header(METHOD) {
         None => return refused(INVALID_HEADER, needs(METHOD)),
-        Some(routed) if routed != method => {
+        Some(routed) if method != Some(routed.as_str()) => {
             let message = format!("{METHOD} must match the JSON-RPC method.");
             return refused(INVALID_HEADER, message);
         }
         Some(_) => {}
     }
-    if !NAMED.contains(&method) {
+    let Some(method) = method.filter(|method| NAMED.contains(method)) else {
         return Ok(());
-    }
+    };
     let Some(named) = header(NAME) else {
         return refused(INVALID_HEADER, format!("{NAME} is required for {method}."));
     };
@@ -124,7 +124,7 @@ mod tests {
             let name: HeaderName = name.parse().unwrap();
             (name, HeaderValue::from_str(value).unwrap())
         });
-        let told = check(&headers.collect(), method, params);
+        let told = check(&headers.collect(), Some(method), params);
         told.err().map(|Refused(code, ..)| code)
     }
 

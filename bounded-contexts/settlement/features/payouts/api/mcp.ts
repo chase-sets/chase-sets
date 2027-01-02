@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { sellerPayout } from "../domain/seller-failure";
+import { PayoutDestinationUnavailableError } from "./payout-request-lifecycle";
 import type { PayoutServices } from "./runtime";
 
 export type SettlementPayoutMcpHandlers = Readonly<{
@@ -96,6 +97,13 @@ function payoutReceipt(
   };
 }
 
+/** The MCP dispatcher sends the message alone, and answers a repeated idempotency key with the stored refusal. */
+function payoutRefusalForAgent(error: unknown): unknown {
+  return error instanceof PayoutDestinationUnavailableError
+    ? new Error(`${error.message} Use a new idempotencyKey: this one repeats this answer.`, { cause: error })
+    : error;
+}
+
 export function createSettlementPayoutMcpHandlers(services: PayoutServices): SettlementPayoutMcpHandlers {
   const listPayouts: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = ensureMcpActorAccount(actor, readRequiredString(args, "accountId"));
@@ -142,17 +150,21 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
     rejectDryRun(args);
     const scopedActor = ensureMcpActorAccount(actor, readRequiredString(args, "accountId"));
     requirePermission(scopedActor, "payouts.request");
-    const result = await services.requestPayout(
-      {
-        accountId: scopedActor.accountId as AccountId,
-        amount: readRequiredString(args, "amount"),
-        note: readMcpStringArgument(args, "reason"),
-        actorUserId: scopedActor.userId,
-        // A repeated call returns the payout this key already made.
-        idempotencyKey: readRequiredString(args, "idempotencyKey"),
-      },
-      createActorEventStoreContext(scopedActor),
-    );
+    const result = await services
+      .requestPayout(
+        {
+          accountId: scopedActor.accountId as AccountId,
+          amount: readRequiredString(args, "amount"),
+          note: readMcpStringArgument(args, "reason"),
+          actorUserId: scopedActor.userId,
+          // A repeated call returns the payout this key already made.
+          idempotencyKey: readRequiredString(args, "idempotencyKey"),
+        },
+        createActorEventStoreContext(scopedActor),
+      )
+      .catch((error: unknown) => {
+        throw payoutRefusalForAgent(error);
+      });
 
     return payoutReceipt(scopedActor.accountId, result, result.payout.status);
   };

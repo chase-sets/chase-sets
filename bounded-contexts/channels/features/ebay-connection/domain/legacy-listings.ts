@@ -139,16 +139,28 @@ export function dayOf({ sellerChecksPerDay: checks, callsPerCheck }: CensusLimit
 export function checksKept(intent: CensusIntent): number {
   return intent === "manage" ? 0 : intent === "adopt" ? 1 : 2;
 }
+// Every limit that refuses this check now. It can start once the last of them leaves room.
+export function censusDeferrals(
+  usage: CensusUsage,
+  intent: CensusIntent,
+  limits: CensusLimits = censusLimits,
+  kept = 0,
+): CensusDeferral[] {
+  const deferrals: CensusDeferral[] = [];
+  if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) deferrals.push("app-daily");
+  const day = dayOf(limits, kept);
+  if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks))
+    deferrals.push("seller-daily");
+  if (intent === "scan" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds)
+    deferrals.push("seller-cooldown");
+  return deferrals;
+}
+// The one a refusal names.
 export function censusDeferral(
   usage: CensusUsage,
   intent: CensusIntent,
   limits: CensusLimits = censusLimits,
   kept = 0,
 ): CensusDeferral | null {
-  if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return "app-daily";
-  const day = dayOf(limits, kept);
-  if (usage.sellerChecks + kept >= (usage.sellerCalls < day.calls ? day.longChecks : day.checks)) return "seller-daily";
-  if (intent === "scan" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds)
-    return "seller-cooldown";
-  return null;
+  return censusDeferrals(usage, intent, limits, kept)[0] ?? null;
 }

@@ -465,7 +465,8 @@ const VISIBLE_QUANTITY: &str = "LEAST(
     )
   )";
 
-fn listing_visibility() -> String {
+/// `buyerVisibleListingPredicateSql` of a `listing` and its `account`.
+pub fn listing_visibility() -> String {
     format!(
         "listing.status = 'active'
          AND account.status = 'active'
@@ -525,7 +526,29 @@ fn apply_market_activity(filter: &mut BaseFilter, activity: MarketActivity, dime
     let condition = match activity {
         MarketActivity::Listings => listings(),
         MarketActivity::Offers => offers(),
-        MarketActivity::Any => format!("({} OR {})", listings(), offers()),
+        MarketActivity::Any if filter.selected_price => format!("({} OR {})", listings(), offers()),
+        // One list of the items that have a listing or an offer, as the incumbent writes it: two
+        // EXISTS joined by OR are tested on every item and priced high enough to be compiled.
+        MarketActivity::Any => format!(
+            "{item_id} IN (
+               SELECT listing.catalog_catalog_item_id
+               FROM discovery_market_listings AS listing
+               INNER JOIN discovery_market_accounts AS account
+                 ON account.account_id = listing.account_id
+               WHERE {}
+                 {}
+               UNION ALL
+               SELECT offer.catalog_catalog_item_id
+               FROM discovery_offer_demand_matches AS offer
+               INNER JOIN discovery_market_accounts AS account
+                 ON account.account_id = offer.buyer_account_id
+               WHERE {OFFER_VISIBILITY}
+                 {}
+             )",
+            listing_visibility(),
+            selected_option_match("listing", dimensions, index),
+            selected_option_match("offer", dimensions, index)
+        ),
     };
     filter.conditions.push(condition);
     // A selected-market listing check uses its aggregate, not a second

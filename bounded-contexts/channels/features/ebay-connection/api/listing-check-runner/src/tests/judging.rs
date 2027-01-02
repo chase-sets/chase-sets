@@ -197,7 +197,57 @@ fn a_long_title_keeps_whole_words_and_names_are_shown_as_text() {
     let word = named("\u{1f409}".repeat(41), "");
     assert_eq!(word.title, "\u{1f409}".repeat(40));
     let odd = named(format!("a{}", "\u{1f409}".repeat(41)), "");
-    assert_eq!(odd.title, format!("a{}\u{fffd}", "\u{1f409}".repeat(39)));
+    assert_eq!(odd.title, format!("a{}", "\u{1f409}".repeat(39)));
+}
+
+#[test]
+fn a_card_states_a_condition_that_ebay_has_no_value_for() {
+    let of = |condition: &str, name: &str, subtitle: &str| {
+        ready(|it| {
+            choose(
+                &mut it.listing,
+                &[RAW[0], ("dim_seed_condition", condition)],
+            );
+            it.listing.texts[0] = Some(name.to_owned());
+            it.listing.texts[1] = Some(subtitle.to_owned());
+        })
+    };
+    let holo = "Fossil Holofoil Rare";
+    for (option, name) in [
+        ("chc_seed_condition_mint", "Mint"),
+        ("chc_seed_condition_pristine", "Pristine"),
+    ] {
+        let card = of(option, "Dragonite 4/62", holo);
+        assert_eq!(card.condition.descriptors, pairs(&[("40001", "400010")]));
+        assert_eq!(
+            card.title,
+            format!("Dragonite 4/62 {holo} {name} condition")
+        );
+        let sentence = format!(
+            "<p>This card is in {name} condition. eBay has no {name} option for ungraded cards, so it is listed as Near mint or better.</p>"
+        );
+        let words = format!("<p>Dragonite 4/62</p><p>{holo}</p><p>Excellent</p>{sentence}");
+        assert_eq!(card.description, words);
+        let long = of(option, "Dragonite 4/62", &[holo; 4].join(" "));
+        assert!(long.title.starts_with("Dragonite 4/62 Fossil "));
+        assert!(long.title.ends_with(&format!(" {name} condition")));
+        assert!(long.title.len() <= 80, "{}", long.title);
+    }
+    // The name is cut by whole characters, and never the condition.
+    let mint = |name: String| of("chc_seed_condition_mint", &name, "").title;
+    let cut = |letters: usize| format!("{} Mint condition", "A".repeat(letters));
+    assert_eq!(mint("A".repeat(90)), cut(65));
+    assert_eq!(mint(format!("{}\u{1f409}AAA", "A".repeat(64))), cut(64));
+    // eBay shows any other, and a grade says what a slab's is.
+    let near = of("chc_seed_condition_near_mint", "Dragonite 4/62", holo);
+    assert_eq!(near.title, format!("Dragonite 4/62 {holo}"));
+    for card in [near, graded(&json!("12345678"))] {
+        assert!(
+            !card.description.contains("condition"),
+            "{}",
+            card.description
+        );
+    }
 }
 
 #[test]

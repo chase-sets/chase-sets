@@ -31,6 +31,7 @@ struct ReviewGroupId(&'static str);
 const SLABS: ReviewGroupId = ReviewGroupId("slabs");
 const NEEDS: ReviewGroupId = ReviewGroupId("needs");
 const HELD: ReviewGroupId = ReviewGroupId("held");
+const LINKED: ReviewGroupId = ReviewGroupId("linked");
 
 #[component(css)]
 pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
@@ -56,6 +57,12 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .as_ref()
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { held: Some(after), ..place.clone() }));
+    let linked_open = at(Place { show: Some("linked".to_owned()), linked: None, ..place.clone() });
+    let linked_more = screen
+        .linked
+        .as_ref()
+        .and_then(|page| page.next_cursor.clone())
+        .map(|after| at(Place { linked: Some(after), ..place.clone() }));
     // One filled button: the question about raw cards has it while it is open.
     let printings_variant = if screen.asks_form() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     html! {
@@ -92,6 +99,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             <div role="status">
                 match screen.notice {
                     Some(Notice::Saved) => { <p class={Callout::SUCCESS}>{t.sku_review_saved()}</p> }
+                    Some(Notice::StartedOver) => { <p class={Callout::SUCCESS}>{t.sku_review_started_over()}</p> }
                     Some(Notice::Changed) => { <p class={Callout::WARNING}>{t.sku_review_changed()}</p> }
                     Some(Notice::Unseen) => { <p class={Callout::WARNING}>{t.sku_review_unseen()}</p> }
                     Some(Notice::Refused) => { <p class={Callout::WARNING}>{t.sku_review_refused()}</p> }
@@ -188,6 +196,21 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     }
                 </section>
             }
+            if counts.answered > 0 {
+                <section id={LINKED} class={Queue} aria-labelledby="sku-review-linked" tabindex="-1">
+                    if let Some(linked) = &screen.linked {
+                        <h2 id="sku-review-linked" class={PartTitle {}}>{t.sku_review_linked_title()}</h2>
+                        <p class={Muted}>{t.sku_review_linked_hint()}</p>
+                        <Items t={t} screen={screen} page={linked} more={linked_more.as_ref()} target={LINKED} />
+                    } else {
+                        <p id="sku-review-linked">
+                            <a href={linked_open.at(LINKED)}>
+                                {t.sku_review_linked_show(&t.number(counts.answered).to_string())}
+                            </a>
+                        </p>
+                    }
+                </section>
+            }
             if raw_default {
                 // Changing the answer asks the question again, so it is one step away; a reader has no step.
                 if screen.can_manage {
@@ -211,6 +234,7 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
         if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
         if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
         if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
+        if let Some(linked) = &place.linked { <input type="hidden" name={f.linked} value={linked}> }
         if let Some(looked) = &place.looked { <input type="hidden" name={f.looked} value={looked}> }
     }
 }
@@ -273,8 +297,11 @@ fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render 
                 </p>
             }
         </div>
-        // Listings held on the one raw cards question sit under it; the question already says why.
-        if item.reason != "confirm-raw-listings" { <p>{reason(t, &item.reason)}</p> }
+        // The raw cards question and the linked list say it once for every listing under them.
+        if item.reason != "confirm-raw-listings" && item.reason != "linked" { <p>{reason(t, &item.reason)}</p> }
+        if let Some(answers) = item.answers.as_ref().filter(|answers| !answers.is_empty()) {
+            <p class={Muted}>{t.sku_review_answered(&answers.join(", "))}</p>
+        }
         if screen.can_manage {
             // Give repeated choices the same context as the visible listing, without guessing the printing.
             let identity = std::iter::once(listing.product_name.trim())
@@ -297,6 +324,17 @@ fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render 
                             </button>
                         </form>
                     }
+                }
+                if item.answers.is_some() {
+                    <form method="post" action={url::SkuReview::default()} data-patch>
+                        <input type="hidden" name={f.intent} value="start-over">
+                        <input type="hidden" name={f.sku} value={&item.sku_id}>
+                        <input type="hidden" name={f.revision} value={item.revision.to_string()}>
+                        <Keep place={&screen.place} />
+                        <button type="submit" class={Button {variant:ButtonVariant::Ghost,size:ButtonSize::Sm}}>
+                            {t.sku_review_start_over()}
+                        </button>
+                    </form>
                 }
                 <form method="post" action={url::SkuReview::default()} data-patch>
                     <input

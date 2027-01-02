@@ -455,7 +455,7 @@ const skuRows: readonly Row[] = [
   sku(77, { account_id: accounts.recovery, state: "matched", reason: null, product_id: product(cards.whole) }),
 ];
 /** How many of the owner's there are of each kind. */
-export const linked = { matched: 1, needsYou: 4, awaitingForm: 1, excluded: 7, matching: 5 } as const;
+export const linked = { matched: 1, needsYou: 4, awaitingForm: 1, excluded: 7, matching: 5, answered: 0 } as const;
 const productReference = (key: string, of: number, options: unknown = raw): Row => ({
   provider_key: "tcgplayer",
   external_key: key,

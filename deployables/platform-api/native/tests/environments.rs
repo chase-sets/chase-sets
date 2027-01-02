@@ -41,6 +41,10 @@ const CHANGES: &[&str] = &[
     "DELETE /api/public-presence/admin/promo-bar-messages/{messageId}",
     "DELETE /api/public/catalog/operator-session/grant",
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "OPTIONS /mcp",
+    "OPTIONS /mcp/resources",
+    "OPTIONS /mcp/services",
+    "OPTIONS /mcp/tools",
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
@@ -157,19 +161,39 @@ const CHANGES: &[&str] = &[
     "POST /api/catalog/source-observations/reapply/impact",
     "POST /api/catalog/source-observations/reapply/preview",
     "POST /api/catalog/source-observations/{id}/reject",
+    "POST /api/channels-webhooks/ebay/account-deletion",
     "POST /api/channels/connections",
     "POST /api/channels/connections/{connectionId}/attention/resolve",
     "POST /api/channels/connections/{connectionId}/automatic-sales",
     "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/accept",
     "POST /api/channels/connections/{connectionId}/drift/{channelListingId}/repush",
     "POST /api/channels/connections/{connectionId}/listing-differences",
+    "POST /api/channels/connections/{connectionId}/manual-sync/compose",
+    "POST /api/channels/connections/{connectionId}/manual-sync/ingest",
+    "POST /api/channels/connections/{connectionId}/manual-sync/resume-listings",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify",
     "POST /api/channels/connections/{connectionId}/orders-to-check",
+    "POST /api/channels/connections/{id}/activate",
     "POST /api/channels/connections/{id}/connector-pairing/code",
     "POST /api/channels/connections/{id}/connector-pairing/unpair",
+    "POST /api/channels/connections/{id}/disconnect",
     "POST /api/channels/connections/{id}/pause",
     "POST /api/channels/connections/{id}/resume",
+    "POST /api/channels/ebay/connections/{id}/listing-labels",
+    "POST /api/channels/ebay/connections/{id}/listing-matches",
+    "POST /api/channels/ebay/connections/{id}/listing-photos",
+    "POST /api/channels/ebay/connections/{id}/listing-stock",
+    "POST /api/channels/ebay/connections/{id}/new-listings",
+    "POST /api/channels/ebay/connections/{id}/orders/checked",
+    "POST /api/channels/ebay/missing-cards",
     "POST /api/channels/order-history",
     "POST /api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision",
+    "POST /api/channels/staff/ebay-account-deletion/lookup",
     "POST /api/collections/account/list-additions",
     "POST /api/collections/account/list-operations",
     "POST /api/collections/account/list-operations/anonymous",
@@ -236,6 +260,7 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
+    "POST /api/inventory/channel-skus/tcgplayer/{skuId}/start-over",
     "POST /api/inventory/checkout-reservations/{id}/extend",
     "POST /api/inventory/checkout-reservations/{id}/release",
     "POST /api/inventory/holds/{id}/release",
@@ -984,9 +1009,18 @@ fn is_given_control(values: &str) -> bool {
     values.lines().any(|line| line.trim() == named)
 }
 
+/// The public keys the business signs with, which a preview is told in so many words.
+const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
+}
+
+/// What eBay's two mounts read. A host checks it when it starts, so a made-up text will not do, and no route of theirs
+/// goes anywhere else without it.
+fn is_of_ebay(name: &str) -> bool {
+    name.starts_with("EBAY_") || name == "CHANNELS_CREDENTIAL_KEYRING_JSON"
 }
 
 /// A setting as the environment or the chart writes it for the TypeScript API and the worker, which is the same.
@@ -1040,13 +1074,18 @@ fn lacking(values: &str, absent: &str) -> Config {
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
         VERIFIER => has_drill.then(|| "0".repeat(64)),
         "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        // No environment has a key that the business signs with, and a host starts on no other text than keys.
+        SIGNING_KEYS => {
+            setting(values, name).or_else(|| is_given(values, name).then(|| "[]".into()))
+        }
         // The host leaves the search to the TypeScript API over a number that it cannot read.
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
-        let is_one = known.any(|setting| setting.name == name) && !is_control(name);
+        let is_one = known.any(|setting| setting.name == name);
+        let is_one = is_one && !is_control(name) && !is_of_ebay(name);
         let is_one = is_one && name != VERIFIER && name != absent && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
@@ -1107,6 +1146,27 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 fn the_connectors_drill_signs_in_in_staging_alone() {
     let told = [STAGING, PREVIEW, PRODUCTION].map(|values| values.contains(VERIFIER));
     assert_eq!(told, [true, false, false]);
+}
+
+/// Only staging's host is given an application at eBay, its sandbox's. Nobody signs in there through this host yet, or sets
+/// up their shipping.
+#[test]
+fn staging_alone_answers_for_ebay_and_asks_it_only_whose_key_a_notice_has() {
+    let of = |values| -> Vec<_> {
+        let all = owned(values).into_iter();
+        all.filter(|(name, _)| name.starts_with("ebay-")).collect()
+    };
+    assert!(of(PREVIEW).is_empty() && of(PRODUCTION).is_empty());
+    let paths: Vec<_> = of(STAGING)
+        .into_iter()
+        .flat_map(|(_, rules)| rules)
+        .map(|rule| rule.path)
+        .collect();
+    assert!(paths.contains(&"/api/channels-webhooks/ebay/account-deletion"));
+    assert!(paths.contains(&"/api/channels/ebay/consent"));
+    for asked in ["/start", "/callback", "/declined", "/setup"] {
+        assert!(!paths.iter().any(|path| path.ends_with(asked)), "{asked}");
+    }
 }
 
 #[test]

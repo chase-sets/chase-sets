@@ -49,7 +49,8 @@ Set `DISCOVERY_SEARCH_LEXICAL_PARITY_SHA256` and
 `DISCOVERY_SEARCH_EXECUTION_PARITY_SHA256` to the respective SHA-256 digests
 recorded after building the locked examples at the same candidate revision.
 The runner snapshots both verified executables before launching and requires
-the exact test to pass without skipping. It does not
+the exact test to pass without skipping. The file's other test needs the native reader
+and a login of its own, and is skipped here. The runner does not
 provision the database or use a general database URL. The test compares list, total and
 category-count statements, and checks complete first-page, cursor-restart,
 emitted-cursor continuation, and structured point-lookup responses. The

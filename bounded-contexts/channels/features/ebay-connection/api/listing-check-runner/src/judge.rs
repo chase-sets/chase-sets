@@ -1,5 +1,10 @@
 //! What a card eBay does not have yet would be listed as (`ebay-publication/domain/new-listing.ts`).
-use crate::{condition, matching::Scan, sku};
+use crate::{
+    condition,
+    matching::Scan,
+    sku,
+    stated::{Marketplace, stated},
+};
 use chase_sets_channels_desired_state_runner::{
     compose::{self, Composed, Connection, Listing, Reference, Settings, compose},
     link::Link,
@@ -18,6 +23,11 @@ pub const LEAST: i64 = 99;
 const TITLE: usize = 80;
 const ASPECT: usize = 65;
 const CERTIFICATE: usize = 30;
+/// eBay, with its name for the best condition of an ungraded card.
+const EBAY: Marketplace = Marketplace {
+    name: "eBay",
+    listed_as: "Near mint or better",
+};
 
 /// Games by the categories Catalog files their single cards under, with eBay's name for each.
 /// A category that Catalog gives a name of its own goes by that name instead.
@@ -270,8 +280,15 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
     let slab = said("gradingCompany").zip(said("grade"));
     let slab = slab.map(|(company, grade)| format!("{company} {grade}"));
     let (card, number) = numbered(name).map_or((name, None), |(card, no)| (card, Some(no)));
+    let stated = match graded {
+        Some(_) => None,
+        None => stated(&options, &EBAY),
+    };
+    let (ending, sentence) = stated.map_or_else(Default::default, |it| {
+        (format!(" {}", it.title), it.description)
+    });
     let mut lines = vec![name];
-    for line in [subtitle, summary] {
+    for line in [subtitle, summary, sentence.as_str()] {
         if !lines.contains(&line) {
             lines.push(line);
         }
@@ -280,10 +297,11 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
     let lines = lines.iter().map(|line| format!("<p>{}</p>", escaped(line)));
     Ok(New {
         sku: sku(item_id),
+        // A long name is cut, never the condition behind it.
         title: shorten(
             &[slab.as_deref().unwrap_or_default(), name, subtitle],
-            TITLE,
-        ),
+            TITLE - js::length(&ending),
+        ) + &ending,
         description: lines.collect(),
         game: game.to_owned(),
         card: shorten(&[card], ASPECT),
@@ -333,8 +351,8 @@ fn numbered(name: &str) -> Option<(&str, &str)> {
     (named && number.contains(|c: char| c.is_ascii_digit())).then_some((card, number))
 }
 
-/// The parts joined, without cutting a word in half unless one word alone is too long. One
-/// cut within a character ends in U+FFFD, where the incumbent sends half of it.
+/// The parts joined, without cutting a word in half unless one word alone is too long. That
+/// one is cut before a character that would not fit whole.
 fn shorten(parts: &[&str], most: usize) -> String {
     let words = parts.iter().flat_map(|part| part.split(js::is_whitespace));
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
@@ -346,7 +364,11 @@ fn shorten(parts: &[&str], most: usize) -> String {
     let space = units[..=most]
         .iter()
         .rposition(|unit| *unit == u16::from(b' '));
-    String::from_utf16_lossy(&units[..space.unwrap_or(most)])
+    let mut kept = &units[..space.unwrap_or(most)];
+    if let [whole @ .., 0xD800..=0xDBFF] = kept {
+        kept = whole;
+    }
+    String::from_utf16_lossy(kept)
 }
 
 fn escaped(text: &str) -> String {

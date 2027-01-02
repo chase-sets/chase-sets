@@ -63,6 +63,11 @@ describeDb("a hand-made Item of a Japanese 1st Edition card", () => {
     expect(await targets()).toEqual(["cat_ordinary", "cat_first"]);
   });
 
+  it("takes an ordinary Item that is called Unlimited already", async () => {
+    await author("cat_ordinary", { variant: "Unlimited" });
+    expect(await targets()).toEqual(["cat_ordinary", null]);
+  });
+
   it.each([
     ["variant is written another way", { variant: "First Edition" }],
     ["variant is missing", {}],

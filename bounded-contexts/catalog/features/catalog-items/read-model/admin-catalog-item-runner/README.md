@@ -33,7 +33,9 @@ and quarantine. Each fact does what
 
 An import stores up to ten facts of one item in a row. Such a run refreshes the pages
 once, for its last fact (`Projection::leaves`), because each refresh folds the item's
-whole history again. Every fact still queues its recompute and records its patch. A
+whole history again. Every fact still queues its recompute. Only the last one records a
+patch: each would tell the same topic of the same item, and a screen counts items. A
+replay that splits a run elsewhere records the patches its first run left. A
 creation, an `aliases-resolved` and the fact before a `metadata-revised` refresh too:
 the first two read the item's rows, and a revision can change the language, whose
 identity is a row of its own. If a value named a reference record that a later fact of
@@ -66,7 +68,7 @@ at once instead.
 What needs no other answer is sent together and waited for once: an item's templates,
 aliases, names and the first level of the records it names, then each further level of
 those, then its three writes with the fact's patch behind them. A fact that leaves its
-refresh to the next sends its queue entry with its patch. PostgreSQL runs them in the
+refresh to the next sends its queue entry alone. PostgreSQL runs them in the
 order in which they are sent, which is the incumbent's for the writes, and the first that
 fails decides what becomes of the fact.
 

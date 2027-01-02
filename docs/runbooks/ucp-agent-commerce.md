@@ -185,9 +185,11 @@ Configure the business signing key to publish it in `/.well-known/ucp`:
 
 After restart, verify `/.well-known/ucp` includes `keys` with public JWKs only. The runtime publishes the key set and signs no UCP response with it.
 
-Rotate by adding the current public key to `UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS`, installing the new private JWK and key id, deploying, then removing old public keys.
+Rotate by adding the current public key to `UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS`, installing the new private JWK and key id, deploying, then removing old public keys. A previous key is an EC key with an id (`kid`) in printable ASCII. It may name `alg`, which has to be the one of its curve, and `use`, which has to be `sig`. Staging's release refuses one with any other member.
 
-The native API host never gets the private key. Where it answers `/.well-known` (`agent-documents` in `PLATFORM_API_NATIVE_CONTEXTS`, which no environment names yet), `UCP_BUSINESS_SIGNING_PUBLIC_JWKS` holds the public JWKs to publish as a JSON array, the current key first. Change it in the same deployment as the settings above, so that `keys` is the same whichever host answers. The host does not start when the array holds a private key.
+The native API host never gets the private key. It answers `/.well-known` in previews and staging (`agent-documents` in `PLATFORM_API_NATIVE_CONTEXTS`) and reads the public JWKs to publish from `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, a JSON array with the current key first, or `[]` without a key. Nobody sets that one. The step that applies staging's runtime Secret works it out from the settings above (`scripts/lib/ucp-public-signing-keys.mjs`), so `keys` is the same whichever host answers. If the settings can't give public keys and nothing else, the step fails and leaves the Secret as it was: its message names the setting to correct. An older release that is deployed again writes the Secret without this value; until the next release the native host then leaves `/.well-known/ucp` to the TypeScript API. Previews sign with no key. Production's profile still comes from the TypeScript API.
+
+To hand `/.well-known` back to the TypeScript API in staging, take `agent-documents` out of `nativeApiContexts` in `scripts/render-platform-helm-values.mjs` and render the values again. `GET /.well-known/ucp` among `nativeApiStagingExcept` hands back the profile alone.
 
 ## Forward Readiness Posture
 

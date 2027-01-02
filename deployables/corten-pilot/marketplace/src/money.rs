@@ -319,8 +319,8 @@ pub(crate) async fn write(
                     req.redirect(&url::DeskPayout { id: &id, place })
                 }
                 // The payout may exist. The same attempt sent again is the same payout, and a 5xx keeps
-                // the form's key for the resend.
-                Err(error) if error.status().is_none_or(|status| status.is_server_error()) => {
+                // the form's key for the resend. A 5xx that says nothing was started is a refusal below.
+                Err(error) if error.refusal().is_none() && error.status().is_none_or(|status| status.is_server_error()) => {
                     tracing::warn!("a payout request could not be confirmed: {error}");
                     let title = p.error_failed_title();
                     let view = views::failed(title, p.money_unconfirmed());
@@ -462,7 +462,7 @@ pub(crate) async fn legacy_adjustment(
 fn failed(req: &Req, error: &ApiError) -> Option<HtmlResult> {
     match error.status() {
         Some(StatusCode::UNAUTHORIZED) => Some(sign_in(req)),
-        Some(status) if status.is_client_error() => None,
+        Some(status) if status.is_client_error() || error.refusal().is_some() => None,
         _ => Some(Err(corten::Error::new(error.to_string()).with_status(StatusCode::BAD_GATEWAY))),
     }
 }

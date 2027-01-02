@@ -1436,6 +1436,78 @@ describe("committed existing offer links", () => {
     near(await secondsUntilNext(busy), 16400);
   });
 
+  it("names the later time when several limits refuse an eBay check at once", async () => {
+    const db = f.db();
+    const limits = {
+      cooldownSeconds: 120,
+      sellerChecksPerDay: 4,
+      appCallsPerDay: 1000,
+      callsPerCheck: 3,
+      windowSeconds: 86400,
+    };
+    const day = limits.windowSeconds;
+    type Reserved = readonly [bindingId: string, intent: string, secondsAgo: number, calls: number];
+    const only = async (...reservations: readonly Reserved[]) => {
+      await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+      for (const reservation of reservations)
+        await db.query(
+          `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,reserved_at,calls,used)
+           VALUES (gen_random_uuid(),$1,$2,now()-make_interval(secs=>$3),$4,$4)`,
+          [...reservation],
+        );
+    };
+    const secondsUntil = async (at: string | undefined) =>
+      (await db.query<{ seconds: number }>("SELECT extract(epoch FROM $1::timestamptz-now())::float8 AS seconds", [at]))
+        .rows[0]!.seconds;
+    const near = async (at: string | undefined, expected: number) => {
+      const seconds = await secondsUntil(at);
+      expect(seconds).toBeGreaterThan(expected - 30);
+      expect(seconds).toBeLessThanOrEqual(expected + 1);
+    };
+    const refused = async (intent: "scan" | "manage", mayWait = false) => {
+      const answer = await reserveListingCensus(db, "seller", intent, limits, mayWait, intent === "scan" ? 2 : 0);
+      if (!("deferred" in answer)) throw new Error("The check was not refused.");
+      return answer;
+    };
+    // Four checks that cost many calls: the seller's day is used up until the oldest is a day old.
+    const sellerDay = [70000, 60000, 50000, 40000].map((ago): Reserved => ["seller", "review", ago, 14]);
+
+    // The calls of all sellers free up first, the seller's own day hours later.
+    await only(["other", "scan", 86000, 950], ...sellerDay);
+    const own = await refused("manage");
+    expect(own).toMatchObject({ deferred: "app-daily", managementAvailable: false });
+    await near(own.deferredAt, day - 70000);
+
+    // The same for a move, whose time the screen shows before it is asked for. It leaves one check, so two have to go.
+    const move = await refusedCensus(db, "seller", "adopt", limits);
+    expect(move).toMatchObject({ reason: "app-daily" });
+    await near(move?.at, day - 60000);
+
+    // The other way round: the seller's own calls are too few to free those of all sellers.
+    await only(["other", "scan", 30000, 999], ...sellerDay);
+    await near((await refused("manage")).deferredAt, day - 30000);
+
+    // A limit that doesn't refuse this check has no say: the seller has used one of four.
+    await only(["other", "scan", 86000, 999], ["seller", "review", 100, 1]);
+    await near((await refused("manage")).deferredAt, day - 86000);
+
+    // The time between two scans can end last, unless the check would have waited for it.
+    await only(["other", "scan", 86390, 999], ["seller", "scan", 20, 1]);
+    await near((await refused("scan")).deferredAt, 100);
+    await near((await refused("scan", true)).deferredAt, 10);
+
+    // At the time it names, the check is accepted.
+    await only(["other", "scan", 86000, 950], ...sellerDay);
+    const { deferredAt } = await refused("manage");
+    await db.query(
+      "UPDATE channels_ebay_listing_census_reservations SET reserved_at=reserved_at-($1::timestamptz-now())-interval '1 second'",
+      [deferredAt],
+    );
+    expect(await reserveListingCensus(db, "seller", "manage", limits)).toMatchObject({
+      reservationId: expect.any(String),
+    });
+  });
+
   it("keeps the last seller check for management, with independent sellers and a serialized slot", async () => {
     const db = f.db();
     await db.query("DELETE FROM channels_ebay_listing_census_reservations");

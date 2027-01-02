@@ -17,14 +17,19 @@ const OWNED: [&str; 5] = [
 ];
 /// Who has some of the pictures that TCGdex lacks. That project has ended, so its host may stop answering.
 const POKEMON_TCG_DATA: &str = "images.pokemontcg.io";
+/// Who has pictures of single prints, where TCGdex has one for the card.
+const SCRYDEX: &str = "images.scrydex.com";
+/// `scrydexCardBack`: what it answers, as if all were well, for a file it does not have.
+pub const SCRYDEX_CARD_BACK: &str =
+    "d977d02a927053e6c5b697d30fbadcf97bbe191992ae058bc1bfe10954169633";
 /// Where each provider keeps its pictures. Nobody else is asked for one, whatever a record says.
 /// TCGplayer has none on purpose: Chase Sets asks nothing of it.
 const HOSTS: [(&str, &[&str]); 7] = [
     ("lorcanajson", &["images.lorcanajson.org"]),
     ("lorcast", &["cards.lorcast.io"]),
-    ("scrydex", &["images.scrydex.com", "cdn.scrydex.com"]),
+    ("scrydex", &[SCRYDEX, "cdn.scrydex.com"]),
     ("scryfall", &["cards.scryfall.io"]),
-    ("tcgdex", &["assets.tcgdex.net", POKEMON_TCG_DATA]),
+    ("tcgdex", &["assets.tcgdex.net", POKEMON_TCG_DATA, SCRYDEX]),
     ("ygojson", &["ms.yugipedia.com"]),
     ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];
@@ -188,9 +193,21 @@ pub fn is_of_pokemon_tcg_data(base: &str) -> bool {
     base.starts_with(&of_pokemon_tcg_data(""))
 }
 
-/// `tcgdexPictureFile`: TCGdex has a picture in several sizes, and the other has the file itself there.
+/// The address of a print's own picture there.
+pub fn of_print(file: &str) -> String {
+    format!("https://{SCRYDEX}/pokemon/{file}/large")
+}
+
+/// `isPrintPicture`
+pub fn is_of_print(base: &str) -> bool {
+    base.strip_prefix("https://")
+        .and_then(|rest| rest.strip_prefix(SCRYDEX))
+        .is_some_and(|path| path.starts_with("/pokemon/"))
+}
+
+/// `tcgdexPictureFile`: TCGdex has a picture in several sizes, and the others have the file itself there.
 pub fn file(base: &str, size: &str) -> String {
-    match is_of_pokemon_tcg_data(base) {
+    match is_of_pokemon_tcg_data(base) || is_of_print(base) {
         true => base.into(),
         false => format!("{base}/{size}"),
     }
@@ -207,14 +224,19 @@ pub fn folder_of_set(set: &str) -> Option<&'static str> {
 pub fn may_be_worked_out(of: &super::source::Revision) -> bool {
     let base = base(of.facts()).unwrap_or_default();
     let mut folders = UNNAMED.iter().map(|(_, folder)| format!("/{folder}/"));
-    is_of_pokemon_tcg_data(base) || folders.any(|folder| base.contains(&folder))
+    is_of_pokemon_tcg_data(base)
+        || is_of_print(base)
+        || folders.any(|folder| base.contains(&folder))
 }
 
 /// `isUnnamedTcgdexPicture`: whether Catalog worked the address out because the record names no
-/// picture. Then there may be none. What is not a card as TCGdex sends one says nothing.
+/// picture, or not this print's. Then there may be none. What is not a card as TCGdex sends one says
+/// nothing.
 pub fn is_worked_out(of: &super::source::Revision) -> bool {
     let sent = &of.payload;
-    may_be_worked_out(of) && sent.get("localId").is_some() && !super::is_truthy(&sent["image"])
+    let is_named =
+        || super::is_truthy(&sent["image"]) && !is_of_print(base(of.facts()).unwrap_or_default());
+    may_be_worked_out(of) && sent.get("localId").is_some() && !is_named()
 }
 
 /// `imageEvidence`: what a record says of its picture.
@@ -240,6 +262,15 @@ pub enum Way {
     Tcgdex,
     /// In another format, from a host that may be gone for good. So what it does not send is no picture.
     PokemonTcgData,
+    /// In another format too, and a file it lacks is answered with a picture of its own.
+    Scrydex,
+}
+
+impl Way {
+    /// Whether it is asked for as the pictures of TCGdex's cards are.
+    pub fn is_of_tcgdex(self) -> bool {
+        matches!(self, Self::Tcgdex | Self::PokemonTcgData | Self::Scrydex)
+    }
 }
 
 /// A picture to make before a candidate's writes go on.
@@ -382,9 +413,12 @@ pub fn order(author: &Author, item: &str, target: &Item) -> Result<Option<Order>
                 "Catalog provider '{provider}' does not use the TCGdex JSON connector."
             )));
         };
-        let way = match is_of_pokemon_tcg_data(base) {
-            true => Way::PokemonTcgData,
-            false => Way::Tcgdex,
+        let way = if is_of_pokemon_tcg_data(base) {
+            Way::PokemonTcgData
+        } else if is_of_print(base) {
+            Way::Scrydex
+        } else {
+            Way::Tcgdex
         };
         (way, "tcgdex".into(), Some(file(base, size)))
     } else {
@@ -475,18 +509,40 @@ pub fn shown(set: &Value) -> Vec<&str> {
     url.filter(|url| !url.is_empty()).into_iter().collect()
 }
 
+/// `onlyPicture`
+pub fn only(item: &Item) -> Option<&Value> {
+    match list(&item.told, "productAssetSets") {
+        [picture] if item.is_open() => Some(picture),
+        _ => None,
+    }
+}
+
+/// `namesPrintPicture`
+pub fn names_print(facts: &Value) -> bool {
+    base(facts).is_some_and(is_of_print)
+}
+
+/// `hasOtherPrintPicture`: whether the record names a picture of this very print, and the Item's was
+/// made from another file.
+pub fn is_of_another_print(facts: &Value, picture: &Value) -> bool {
+    let policy = &picture["sourcePolicy"];
+    let is_of_tcgdex =
+        text(policy, "sourceProviderKey").is_some_and(|key| super::profile::same(key, "tcgdex"));
+    base(facts).is_some_and(|base| {
+        is_of_print(base) && is_of_tcgdex && policy["sourceUrlHash"] != keys::sha256(base)
+    })
+}
+
 /// `uncutCardPicture`: the only picture of an Item, if it was made before cards were cut to
 /// their shape.
 pub fn uncut(item: &Item) -> Option<&Value> {
-    let [picture] = list(&item.told, "productAssetSets") else {
-        return None;
-    };
+    let picture = only(item)?;
     let source: String = text(picture, "sourceHash")?.chars().take(12).collect();
     let before = format!("-{source}-{TRIMMED}-");
     let sizes = list(picture, "variants");
     let is_before =
         |size: &Value| text(size, "storageKey").is_some_and(|key| key.contains(&before));
-    (item.is_open() && !sizes.is_empty() && sizes.iter().all(is_before)).then_some(picture)
+    (!sizes.is_empty() && sizes.iter().all(is_before)).then_some(picture)
 }
 
 /// `replacePicture`: the commands that put one picture in another's place.

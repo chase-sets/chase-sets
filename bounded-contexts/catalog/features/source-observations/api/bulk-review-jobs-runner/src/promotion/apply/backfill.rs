@@ -44,8 +44,12 @@ pub struct Found {
     session: Session,
     profiles: Vec<Pinned>,
     order: Option<Order>,
-    /// Whether it has a picture that cannot even be asked for.
-    is_unpictured: bool,
+    /// What is asked for instead where the print's own picture can't be had.
+    recut: Option<Order>,
+    /// The card's one picture, if the order is for the print's own in its place.
+    shared: Option<Value>,
+    /// Why it has no picture, where one could not be had or not even be asked for.
+    lost: Option<Why>,
     /// The command that shows a card's back while it has no picture.
     back: Option<Value>,
     variant: Option<Change>,
@@ -239,6 +243,8 @@ async fn look<S: Store>(
     let item = Item::read(&history)?;
     let needs_picture = can_picture && lacks_picture(&item, &history);
     let uncut = corner.and_then(|_| pictures::uncut(&item)).cloned();
+    let is_pokemon = kinds().any(|kind| kind == "pokemon-card") && past.is_told_by_tcgdex();
+    let shared = pictures::only(&item).filter(|_| is_pokemon).cloned();
     let back = back.filter(|_| lacks_back(&item, &history));
     let variant_field = match varied {
         Some(profile) => {
@@ -258,7 +264,7 @@ async fn look<S: Store>(
         && variant_field.is_none()
         && scope.is_none();
     let is_settled = correctable.is_empty() && finish_field.is_none();
-    if is_alone && (is_settled || !item.is_open()) {
+    if is_alone && shared.is_none() && (is_settled || !item.is_open()) {
         return Ok(None);
     }
     let members = members(store, &snapshot, pictures::may_be_worked_out).await?;
@@ -290,7 +296,23 @@ async fn look<S: Store>(
             corrections.push(change);
         }
     }
-    if is_alone && corrections.is_empty() {
+    // Those that name the Item's own picture are asked too, so records that disagree leave it as it is.
+    let names_another = |facts: &Value| {
+        let mut shared = shared.iter();
+        shared.any(|shared| pictures::is_of_another_print(facts, shared))
+    };
+    let printed = described.iter().map(|of| &of.current);
+    let printed: Vec<_> = printed
+        .filter(|of| pictures::names_print(of.facts()))
+        .collect();
+    let mut printed = match printed.iter().any(|of| names_another(of.facts())) {
+        true => current_authors(store, unit, &printed).await?,
+        false => Vec::new(),
+    };
+    if !printed.iter().any(|of| names_another(of.revision.facts())) {
+        printed.clear();
+    }
+    if is_alone && corrections.is_empty() && printed.is_empty() {
         return Ok(None);
     }
 
@@ -334,6 +356,7 @@ async fn look<S: Store>(
     let is_corrected = !corrections.is_empty() || scope.is_some();
     if authors.is_empty()
         || (uncut.is_none()
+            && printed.is_empty()
             && back.is_none()
             && variant.is_none()
             && !is_corrected
@@ -343,6 +366,7 @@ async fn look<S: Store>(
     }
 
     let mut deciding: Vec<&Author> = authors.iter().chain(pictured.iter().copied()).collect();
+    deciding.extend(&printed);
     if is_corrected || (variant.is_some() && is_late) {
         deciding.extend(&current);
     }
@@ -362,22 +386,33 @@ async fn look<S: Store>(
     }
     let baseline = session.evidence.item_history(id);
     verified(baseline, &plan, Expected::Followed)?;
-    let mut is_unpictured = false;
-    let order = if let Some(uncut) = uncut.filter(|uncut| is_still(target, uncut)) {
-        Some(Order::Recut {
-            item: id.into(),
-            current: uncut,
-            corner,
-        })
-    } else if lacks_picture(target, baseline) {
-        // Records that disagree leave it without one.
-        pictures::choose(&pictured, id, target).unwrap_or_else(|refusal| {
-            is_unpictured = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+    let mut lost = None;
+    // Records that disagree leave it as it is.
+    let mut chosen = |of: &[&Author]| {
+        pictures::choose(of, id, target).unwrap_or_else(|refusal| {
+            let is_failed = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+            lost = is_failed.then(Why::default);
             None
         })
-    } else {
-        None
     };
+    // An operator's choice stays, and so does a picture that changed meanwhile.
+    let shared = shared.filter(|shared| {
+        !printed.is_empty()
+            && pictures::only(target).is_some_and(|held| alike(held, shared))
+            && !operator::shows(&session.evidence, id)
+    });
+    let recut = uncut.filter(|uncut| is_still(target, uncut));
+    let mut recut = recut.map(|uncut| Order::Recut {
+        item: id.into(),
+        current: uncut,
+        corner,
+    });
+    let printed: Vec<&Author> = printed.iter().collect();
+    let order = shared.as_ref().and_then(|_| chosen(&printed));
+    let order = order.or_else(|| match recut.take() {
+        None if lacks_picture(target, baseline) => chosen(&pictured),
+        recut => recut,
+    });
     let variant = variant_field.zip(variant).map(|(field, value)| Change {
         field,
         value: value.into(),
@@ -387,7 +422,9 @@ async fn look<S: Store>(
         session,
         profiles: pins,
         order,
-        is_unpictured,
+        recut,
+        shared,
+        lost,
         back,
         variant,
         corrections,
@@ -400,6 +437,20 @@ async fn look<S: Store>(
 
 fn is_still(item: &Item, picture: &Value) -> bool {
     pictures::uncut(item).is_some_and(|held| alike(held, picture))
+}
+
+impl Found {
+    /// The picture to ask for after this one: where there is none of the print itself, the Item's own is
+    /// cut to its card's shape.
+    pub(super) fn instead(&mut self, made: Option<&Made>) -> Option<Order> {
+        if matches!(made?, Ok(Some(_))) {
+            return None;
+        }
+        self.order = Some(self.recut.take()?);
+        let why = made?.as_ref().err().map(|unmade| unmade.why);
+        self.lost = self.lost.or(why);
+        self.order.clone()
+    }
 }
 
 /// The last step: what is still lacking is written together.
@@ -425,7 +476,9 @@ async fn added<S: Store>(
         mut session,
         profiles,
         order,
-        is_unpictured,
+        recut: _,
+        shared,
+        lost,
         back,
         variant,
         mut corrections,
@@ -445,10 +498,13 @@ async fn added<S: Store>(
     let mut commands = Vec::new();
     let mut assets = Value::Null;
     let why = made.as_ref().and_then(|made| made.as_ref().err());
-    let why = why.map(|unmade| unmade.why).unwrap_or_default();
+    let why = lost.or(why.map(|unmade| unmade.why)).unwrap_or_default();
     match order.as_ref().zip(made.as_ref()) {
         Some((Order::Recut { current, .. }, Ok(Some(set)))) => {
             commands.extend(pictures::replaced(&target, current, set));
+            if lost.is_some() {
+                assets = pictures::without();
+            }
         }
         Some((Order::Recut { .. }, Ok(None) | Err(_))) => {
             assets = pictures::without();
@@ -458,13 +514,15 @@ async fn added<S: Store>(
             let planned = pictures::planned(order, made);
             let planned = planned.unwrap_or_else(|_| Some(pictures::without()));
             assets = planned.unwrap_or_default();
-            if let [set] = list(&assets, "productAssetSets") {
+            if let ([set], Some(shared)) = (list(&assets, "productAssetSets"), &shared) {
+                commands.extend(pictures::replaced(&target, shared, set));
+            } else if let [set] = list(&assets, "productAssetSets") {
                 let shown = assets.get("imageUrls").map(|_| pictures::images(set));
                 commands.extend(shown);
                 commands.push(pictures::sets(&json!([set])));
             }
         }
-        None if is_unpictured => assets = pictures::without(),
+        None if lost.is_some() => assets = pictures::without(),
         None => {}
     }
     commands.extend(back.filter(|_| lacks_back(&target, &baseline)));

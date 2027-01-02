@@ -8,7 +8,7 @@ import { ready } from "./settlement-changes";
 import { bank, letters, recorded, refusal, told, whole, words } from "./settlement-preview";
 import { settlementAtStripe, stripeOf } from "./settlement-stripe";
 import { add, everywhere, type Row } from "./settlement-webhook";
-import { keys, type Reply } from "./stripe";
+import { keys, page, type Reply } from "./stripe";
 import { ago, day } from "./times";
 import { writesIn } from "./writes";
 
@@ -42,9 +42,7 @@ export const post = ({ at }: Bench, path: string, body: unknown = {}): Ask =>
 export const made: Reply = { body: { id: reference, object: "account" } };
 export const is = (api: StripeConnectAccountsApi, change: Row = {}): Reply => ({ body: { ...whole[api], ...change } });
 /** A page of the payout accounts that Stripe has. The seller's own id is years old, so it is read before one is made. */
-export const listed = (data: readonly unknown[] = [], has_more = false): Reply => ({
-  body: { object: "list", data, has_more },
-});
+export const listed = page;
 export const none = listed();
 export const kept: Reply = { body: { object: "balance_settings" } };
 export const secret = "accs_parity_secret_words";
