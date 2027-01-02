@@ -1350,6 +1350,8 @@ describeDb("discovery projection row identity", () => {
     });
     await apply("category.revised", "category-cat_singles", { key: "cat_singles", name: text("Single cards") });
 
+    const singles = "single-cards-cat-singles";
+    const promos = "promos-cat-promos";
     const listed = await pool.query<{ id: string; fields: string[] | null; slugs: string[] }>(
       `SELECT item.catalog_item_id AS id, item.category_slugs AS slugs,
               (SELECT jsonb_agg(element->>'fieldId' ORDER BY element->>'fieldId')
@@ -1357,12 +1359,10 @@ describeDb("discovery projection row identity", () => {
        FROM discovery_search_items AS item
        ORDER BY item.catalog_item_id`,
     );
-    expect(
-      listed.rows.map(({ id, fields, slugs }) => [id, fields ?? [], slugs.map((slug) => slug.replace(/-[^-]+$/u, ""))]),
-    ).toEqual([
-      ["item_1", ["fld_rarity", "fld_set", "fld_year"], ["single-cards", "promos"]],
-      ["item_2", ["fld_rarity", "fld_year"], ["single-cards"]],
-      ["item_3", ["fld_rarity"], ["single-cards"]],
+    expect(listed.rows.map(({ id, fields, slugs }) => [id, fields ?? [], slugs])).toEqual([
+      ["item_1", ["fld_rarity", "fld_set", "fld_year"], [singles, promos]],
+      ["item_2", ["fld_rarity", "fld_year"], [singles]],
+      ["item_3", ["fld_rarity"], [singles]],
       ["item_4", [], []],
     ]);
 
@@ -1386,9 +1386,7 @@ describeDb("discovery projection row identity", () => {
       return {
         total: page.total,
         coverage,
-        categories: Object.fromEntries(
-          page.category_counts.map(({ slug, count }) => [slug.replace(/-[^-]+$/u, ""), count]),
-        ),
+        categories: Object.fromEntries(page.category_counts.map(({ slug, count }) => [slug, count])),
         fields: Object.fromEntries(
           page.facets
             .filter((group) => group.kind === "field")
@@ -1418,7 +1416,7 @@ describeDb("discovery projection row identity", () => {
     });
     expect(everything.fields).toEqual({ fld_rarity: { rare: 2, common: 1 }, fld_year: { "1999": 1, "2000": 1 } });
     expect(everything.coverage).toMatchObject({ "field fld_rarity": 3, "field fld_year": 2 });
-    expect(everything.categories).toEqual({ "single-cards": 3, promos: 1 });
+    expect(everything.categories).toEqual({ [singles]: 3, [promos]: 1 });
 
     // With a field selected its values are read by their own statement, and the other field's
     // values and the categories are counted among the selected items only.
@@ -1432,7 +1430,7 @@ describeDb("discovery projection row identity", () => {
       ),
     });
     expect(rare.fields).toEqual({ fld_rarity: { rare: 2, common: 1 }, fld_year: { "1999": 1, "2000": 1 } });
-    expect(rare.categories).toEqual({ "single-cards": 2, promos: 1 });
+    expect(rare.categories).toEqual({ [singles]: 2, [promos]: 1 });
   });
 });
 
