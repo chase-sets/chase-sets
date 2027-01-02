@@ -65,6 +65,7 @@ export const repositoryWideTests = [
   "deployables/platform-api/__tests__/host-construction-callers.test.ts",
   "deployables/platform-api/__tests__/http-route-labels.test.ts",
   "deployables/platform-api/__tests__/inline-seed-caller-inventory.test.ts",
+  "deployables/platform-api/__tests__/log-projection-tables.test.ts",
   "deployables/platform-api/__tests__/marketplace-openapi-parity.test.ts",
   "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts",
   "deployables/platform-api/__tests__/stripe-loader-callers.test.ts",
