@@ -20,7 +20,8 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   holds another printing of the seller's. At the very end it takes back the questions
   whether a SKU is raw or a slab, where the seller said that all their listings are raw,
   except of a SKU that they marked as a slab or set aside. What else they answered about
-  it stays. The caller says how far into its pass another part may begin, and notes an export again that has more.
+  it stays. The caller says how far into its pass another part may begin, and notes an
+  export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
   SKU is, or that the seller ignored it.
 
