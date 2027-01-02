@@ -1481,7 +1481,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROPOSAL_QUERIES,
             "const proposalColumns =",
             "\nexport async function listScopeRecordProposalsById(",
-            0x9420_cf1d_ca44_e489,
+            0xb441_46e9_83a8_ba01,
         ),
         (
             PROPOSAL_QUERIES,
@@ -1499,7 +1499,7 @@ fn the_typescript_is_the_one_this_follows() {
             DISCOVERY_ROUTES,
             "const acceptRefusalMessageKeys =",
             "\ntype ScopeCreationOutcomes =",
-            0xa289_6b2a_e2b7_ef4d,
+            0x641b_49ff_b77e_2c6d,
         ),
         (
             DISCOVERY_ROUTES,
@@ -1517,13 +1517,13 @@ fn the_typescript_is_the_one_this_follows() {
             ACCEPTANCE,
             "const MAX_CONCURRENCY_ATTEMPTS =",
             "",
-            0xb282_484b_2d61_52ae,
+            0x7e80_1d2f_6384_9eee,
         ),
         (
             PROPOSALS,
             "export async function getCanonicalScopeRecordProposal(",
             "\nexport function computeCanonicalScopeRecordProposalId(",
-            0xa4c4_778b_241c_f0e5,
+            0x298a_5177_3ee3_51cc,
         ),
         (
             PROPOSALS,
@@ -1559,7 +1559,7 @@ fn the_typescript_is_the_one_this_follows() {
             CREATIONS,
             "export async function createScopesFromProposals(",
             "",
-            0xf5af_62e0_1255_b23e,
+            0x3220_c24a_4892_3eab,
         ),
         (
             DISCOVERY_ROUTES,
@@ -1583,7 +1583,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROPOSAL_QUERIES,
             "export async function listScopeRecordProposalsById(",
             "\nexport type ScopeRecordProposalPageInput =",
-            0xe411_5bfc_31c9_43e6,
+            0x14bf_d709_2b15_6a3b,
         ),
         (
             MAPPING_ROWS,

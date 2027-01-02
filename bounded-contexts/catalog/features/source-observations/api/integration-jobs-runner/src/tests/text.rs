@@ -722,7 +722,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0x385c_9fff_e58e_fc41,
+            0xdaf8_a3e0_9587_7393,
         ),
         (
             TCGDEX,

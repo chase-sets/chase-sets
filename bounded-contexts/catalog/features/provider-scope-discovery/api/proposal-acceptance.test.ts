@@ -7,7 +7,11 @@ import type { ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
 import { createProviderScopeMappingRuntime } from "../../provider-scope-mapping/api/runtime";
-import { providerScopeMappingStreamId } from "../../provider-scope-mapping/domain/domain";
+import {
+  decideProviderScopeMapping,
+  initialProviderScopeMappingState,
+  providerScopeMappingStreamId,
+} from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingCandidate } from "../../provider-scope-mapping/domain/mapping";
 import { createReferenceDataRuntime } from "../../reference-data/api/runtime";
 import {
@@ -19,6 +23,7 @@ import {
   acceptCanonicalScopeRecordProposal,
   acceptedReferenceRecordIdForProposal,
   acceptedReferenceRecordKey,
+  ownMappingObservation,
   type CanonicalScopeRecordProposalAcceptRequest,
 } from "./proposal-acceptance";
 import { parseScopeCreationItems, parseScopeRecordProposalAcceptRequest } from "./route";
@@ -32,6 +37,43 @@ const TEST_CONTEXT = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: "usr_identity_system", forAccountId: "acc_identity_system" },
 } as unknown as EventStoreContext;
+
+it("repoints and accepts the same TCGdex observation even after a retry", () => {
+  const choice = {
+    previousId: "old",
+    setId: "new",
+    unitKey: "cards",
+    languageCode: "en",
+    observationHash: "current",
+    parents: ["swsh"],
+  };
+  const event = (id: string) =>
+    decideProviderScopeMapping(initialProviderScopeMappingState, {
+      type: "ProposeProviderScopeMapping",
+      actor: "system:discovery",
+      candidate: buildProviderScopeMappingCandidate({
+        scopeRecordId: "proposed-scope-gallery",
+        providerKey: "tcgdex",
+        unitKey: "cards",
+        coordinates: { setId: id, language: { languageCode: "en" } },
+        confidence: "candidate",
+        evidence: { label: "Gallery", externalId: id },
+        provenance: { source: "provider-scope-observation", sourceId: id },
+      }),
+    })[0]!;
+  const events = [event("old"), event("new")];
+  expect(ownMappingObservation(events, "Gallery").proposed).toBeNull();
+  expect(ownMappingObservation(events, "Gallery", choice).proposed).toEqual(events[1]!.data);
+  expect(ownMappingObservation([event("old")], "Gallery", choice).proposed).toMatchObject({
+    coordinates: { setId: "new", seriesId: "swsh" },
+    evidence: { externalId: "new" },
+    provenance: { sourceId: "current" },
+  });
+  expect(ownMappingObservation([event("old")], "Another name", { missing: true })).toEqual({
+    proposed: null,
+    otherNames: ["Gallery"],
+  });
+});
 const YGOPRODECK_UNIT = "ygoprodeck:yugioh:single-card:reference-data";
 const YGOJSON_UNIT = "ygojson:yugioh:set:reference-data";
 const CREATE: CanonicalScopeRecordProposalAcceptRequest = {

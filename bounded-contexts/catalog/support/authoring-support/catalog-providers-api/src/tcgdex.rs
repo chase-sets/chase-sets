@@ -6,7 +6,7 @@ use chase_sets_api_mounts::rows::{self, Bind};
 use chase_sets_catalog_api::creating::{Facts, Proposal, Said, Unsaid};
 use chase_sets_catalog_provider_scope_refresh_runner::{
     Tcgdex as Profile,
-    http::Providers,
+    http::{Providers, Unread},
     scope::{Domain, Kind, UNQUALIFIED},
     text,
 };
@@ -83,10 +83,21 @@ impl Set {
         if seen.len() > 1 {
             seen.retain(|(_, label)| **label == *proposal.text("name"));
         }
-        match seen.len() {
-            1 => seen.pop().map(|(set, _)| set),
-            _ => None,
+        if seen.len() != 1 {
+            return None;
         }
+        Some(seen.pop()?.0)
+    }
+
+    /// A later scan might have stopped between two sets. Only a 404 can justify trying this id,
+    /// and never for Japanese sets: distinct sets there often share the exact same name.
+    fn alternative(&self, proposal: &Proposal) -> Option<(String, Value)> {
+        let newer = &proposal.told["renamedSet"];
+        let id = newer["setId"].as_str()?;
+        (self.language == "en"
+            && newer["previousId"] == self.id
+            && newer["languageCode"] == self.language)
+            .then(|| (id.to_owned(), newer.clone()))
     }
 
     fn details(&self) -> Value {
@@ -133,12 +144,16 @@ async fn profile(db: &Pool) -> Option<Profile> {
 /// it.
 pub async fn ask(desk: &Desk, proposals: &[Proposal], until: Instant) -> HashMap<String, Said> {
     let sets = proposals.iter();
-    let sets: Vec<(String, Set)> = sets
-        .filter_map(|proposal| Some((proposal.id().to_owned(), Set::of(proposal)?)))
+    let sets: Vec<_> = sets
+        .filter_map(|proposal| {
+            let set = Set::of(proposal)?;
+            let alternative = set.alternative(proposal);
+            Some((proposal.id().to_owned(), set, alternative))
+        })
         .collect();
     let all = |why: Unsaid| {
         let sets = sets.iter();
-        let said = sets.map(|(id, set)| (id.clone(), Said::Nothing(why, set.details())));
+        let said = sets.map(|(id, set, _)| (id.clone(), Said::Nothing(why, set.details())));
         said.collect()
     };
     if sets.is_empty() {
@@ -157,11 +172,13 @@ pub async fn ask(desk: &Desk, proposals: &[Proposal], until: Instant) -> HashMap
     let mut asked = JoinSet::new();
     loop {
         while asked.len() < AT_ONCE && Instant::now() < until {
-            let Some((id, set)) = waiting.next() else {
+            let Some((id, set, alternative)) = waiting.next() else {
                 break;
             };
             let (providers, profile) = (desk.tcgdex.0.clone(), profile.clone());
-            asked.spawn(async move { (id, one(&providers, &profile, &set).await) });
+            asked.spawn(
+                async move { (id, one(&providers, &profile, set, alternative, until).await) },
+            );
         }
         match asked.join_next().await {
             Some(Ok((id, of))) => {
@@ -171,22 +188,54 @@ pub async fn ask(desk: &Desk, proposals: &[Proposal], until: Instant) -> HashMap
             None => break,
         }
     }
-    for (id, _) in sets {
+    for (id, _, _) in sets {
         said.entry(id).or_insert(Said::Late);
     }
     said
 }
 
-/// One that TCGdex gives no usable answer for is not asked about again.
-async fn one(providers: &Providers, profile: &Profile, set: &Set) -> Said {
+async fn one(
+    providers: &Providers,
+    profile: &Profile,
+    mut set: Set,
+    alternative: Option<(String, Value)>,
+    until: Instant,
+) -> Said {
+    let first = read(providers, profile, &set).await;
+    let Some((id, newer)) = alternative else {
+        return first;
+    };
+    match first {
+        Said::Nothing(Unsaid::NotListed, _) => {
+            if Instant::now() >= until {
+                return Said::Late;
+            }
+            set.id = id;
+            match read(providers, profile, &set).await {
+                Said::Facts(facts, _) => Said::Facts(facts, Some(newer)),
+                other => other,
+            }
+        }
+        Said::Facts(facts, _) => Said::Facts(
+            facts,
+            Some(json!({
+                "unitKey":newer["unitKey"], "languageCode":set.language, "previousId":set.id, "setId":set.id,
+            })),
+        ),
+        other => other,
+    }
+}
+
+async fn read(providers: &Providers, profile: &Profile, set: &Set) -> Said {
     let until = tokio::time::Instant::now() + ONE;
     let url = set.url(profile);
     let facts = match providers.read(&url, LONGEST, until, |_| false).await {
         Ok((_, body)) => facts(&body, &set.id).ok_or("it is not what was asked for".to_owned()),
+        Err(Unread::Refused(404, _)) => return Said::Nothing(Unsaid::NotListed, set.details()),
         Err(unread) => Err(format!("{unread:?}")),
     };
     match facts {
-        Ok(Some(facts)) => Said::Facts(facts),
+        Ok(Some(facts)) => Said::Facts(facts, None),
         Ok(None) => Said::Nothing(Unsaid::NeverPrinted, set.details()),
         Err(error) => {
             let (set, language) = (&set.id, &set.language);
@@ -260,6 +309,27 @@ mod tests {
         }
         let set = Set::of(&Proposal::read(told).unwrap())?;
         Some((set.language, set.id))
+    }
+
+    #[test]
+    fn the_stored_id_always_comes_first_and_only_english_has_a_fallback() {
+        for (stored, id, language, fallback) in [
+            ("en", "base1", "en", true),
+            ("en", "base1", "ja", false),
+            ("en", "other", "en", false),
+            ("ja", "base1", "ja", false),
+        ] {
+            let proposal = Proposal::read(json!({
+                "proposalId":"a", "productDomain":"pokemon", "scopeKind":"expansion",
+                "name":"Base", "reviewStatus":"proposed",
+                "evidence":{"1":said("tcgdex","base1",Some(stored),"Base")},
+                "renamedSet":{"previousId":id,"languageCode":language,"setId":"current"}
+            }))
+            .unwrap();
+            let first = Set::of(&proposal).unwrap();
+            assert_eq!(first.id, "base1");
+            assert_eq!(first.alternative(&proposal).is_some(), fallback);
+        }
     }
 
     #[test]

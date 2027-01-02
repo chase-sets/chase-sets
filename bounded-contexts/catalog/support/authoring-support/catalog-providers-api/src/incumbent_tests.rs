@@ -795,13 +795,13 @@ fn the_typescript_is_the_one_this_follows() {
             SET_FACTS,
             "export type ProposalSetFacts =",
             "",
-            0x5116_1b28_4d5f_9c24,
+            0xb548_11e6_820c_2efb,
         ),
         (
             TCGDEX_CLIENT,
             "const SET_FACTS_TIMEOUT_MS =",
             "\nexport async function fetchTcgdexSetObservationPayloads(",
-            0xd4ec_9d31_fa0f_a4f3,
+            0x7b6e_ae1a_7e81_9009,
         ),
         (
             TCGDEX_CLIENT,
