@@ -201,6 +201,22 @@ impl SetBrowseReadCapability for Fixture {
                     Some(wire(4_i32, &Type::INT4)),
                 ]],
             }),
+            SetBrowseReferenceRead::Sections(sections) => Ok(Read {
+                fixture: self.clone(),
+                step: "sections",
+                parameter_types: vec![Type::TEXT, Type::TEXT_ARRAY],
+                parameters: vec![
+                    sections.release_id.as_bytes().to_vec(),
+                    wire(vec!["set", "expansion"], &Type::TEXT_ARRAY),
+                ],
+                columns: describe(SECTION_COLUMNS),
+                rows: [("set-1", "The Set", 0_i32), ("part-1", "The Set: Vault", 5)]
+                    .map(|(id, name, items)| {
+                        let text = [id, id, name].map(|of| Some(of.as_bytes().to_vec()));
+                        [text.to_vec(), vec![Some(wire(items, &Type::INT4))]].concat()
+                    })
+                    .to_vec(),
+            }),
             SetBrowseReferenceRead::Ancestors(batch) => {
                 assert!(read.sql().contains("WHERE reference_record_id = ANY($1)"));
                 let (id, ty, name, relationships) = match batch.ids {
@@ -274,7 +290,7 @@ impl PreparedSearchRead for Read {
 }
 
 #[tokio::test]
-async fn composes_the_two_reference_reads_with_the_shared_native_grid() {
+async fn composes_the_reference_reads_with_the_shared_native_grid() {
     let (mut reader, calls) = Fixture::reader(Fault::None);
     let page = browse_set(&mut reader, "old-set", None)
         .await
@@ -287,9 +303,19 @@ async fn composes_the_two_reference_reads_with_the_shared_native_grid() {
     assert_eq!(page.item_count, 0);
     assert!(page.items.is_empty());
     assert_eq!(page.editions[0].item_count, 4);
+    let section = &page.sections[0];
+    assert_eq!((section.name.as_str(), section.item_count), ("Vault", 5));
     assert_eq!(
         *calls.lock().unwrap(),
-        ["lookup", "printings", "set", "game", "list", "count"]
+        [
+            "lookup",
+            "printings",
+            "set",
+            "game",
+            "sections",
+            "list",
+            "count"
+        ]
     );
 }
 

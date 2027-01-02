@@ -2006,9 +2006,15 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
-    // Staging's applies the schemas first and looks at the seeds after, which production's does once staging has shown it.
-    const { envOverrides, job } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
-    expect(job).toEqual(production.components["platform-bootstrap"].job);
+    // Staging's works without TypeScript, as a preview's does, and is kept for its lines as production's is. Without the
+    // command it would apply the schemas first and look at the seeds after.
+    const { envOverrides, ...staging } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    const { job: preview, terminationGracePeriodSeconds } =
+      buildPlatformHelmPreviewValues().components["platform-bootstrap"];
+    expect(staging).toEqual({
+      terminationGracePeriodSeconds,
+      job: { ...production.components["platform-bootstrap"].job, ...preview },
+    });
     const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
     expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");

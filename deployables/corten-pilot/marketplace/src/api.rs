@@ -3945,8 +3945,29 @@ pub struct SetPage {
     /// The edition this page is of, or None when it is of the whole set.
     #[serde(default)]
     pub edition: Option<SetEdition>,
+    /// The release this set is a section of, as a gallery is; None when it is none.
+    #[serde(default)]
+    pub release: Option<SetRelease>,
+    /// The sections of the release, whose items its own page has too.
+    #[serde(default)]
+    pub sections: Vec<SetSection>,
     #[serde(default)]
     pub items: Vec<SearchItem>,
+}
+
+/// The release a section is part of (`DiscoverySetRelease`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetRelease {
+    pub slug: String,
+    pub name: String,
+}
+
+/// A gallery or the like that was printed as part of a release (`DiscoverySetSection`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetSection {
+    pub slug: String,
+    pub name: String,
+    pub item_count: u64,
 }
 
 /// One edition of a set (`DiscoverySetEdition`), and the Field values its cards are found by.
