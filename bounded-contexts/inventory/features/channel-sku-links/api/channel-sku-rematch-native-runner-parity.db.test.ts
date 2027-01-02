@@ -1072,34 +1072,31 @@ it.skipIf(!config)(
         await onBoth(
           `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs.asked} WHERE sku_id='84201'`,
         );
-        const answering = [await native.connect(), await inc.connect()];
+        // Both sides are in one database here, so one answer holds the card for both of them.
+        const answering = await native.connect();
         try {
-          for (const client of answering) {
-            await client.query("BEGIN");
-            await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-              `inventory.channel-sku-printing:acc_tin:${tin}`,
-            ]);
-            await client.query(
-              `UPDATE inventory_channel_sku_links SET ${settledAs.matched}, reason=NULL, dimension_id=NULL, question_options='[]' WHERE sku_id='84201'`,
+          await answering.query("BEGIN");
+          await answering.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            `inventory.channel-sku-printing:acc_tin:${tin}`,
+          ]);
+          for (const schema of [schemas[0], schemas[2]])
+            await answering.query(
+              `UPDATE ${schema}.inventory_channel_sku_links
+                SET ${settledAs.matched}, reason=NULL, dimension_id=NULL, question_options='[]' WHERE sku_id='84201'`,
             );
-          }
           await plantBoth({ links: [tinSku("acc_tin", "84203", "Unlimited")] });
           await both("l-waits-for-none");
           await plantBoth({ links: [tinSku("acc_tin", "84202", "1st Edition")] });
           const runs = Promise.all([probe(), ts()]);
-          for (const [at, db] of [native, inc].entries()) {
-            await until(
-              async () =>
-                (await all(db, "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted")).length === 2 - at,
-            );
-            await answering[at]!.query("COMMIT");
-          }
+          await until(
+            async () =>
+              (await all(native, "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted")).length === 2,
+          );
+          await answering.query("COMMIT");
           note("l-waits", (await runs).join(" | "));
         } finally {
-          for (const client of answering) {
-            await client.query("ROLLBACK");
-            client.release();
-          }
+          await answering.query("ROLLBACK");
+          answering.release();
         }
         await parity();
         note("l-waits-kept", await outcomeOf(84202));

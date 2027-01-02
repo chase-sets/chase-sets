@@ -34,12 +34,12 @@ them.
 
 ## Differences from the incumbent
 
-- A pass holds the seller's form statement, then the card's printing where the list may settle
-  it, and then the Catalog Item, before it reads the stock and works out the Product. A seller who changes that statement
-  waits until the SKU is written, which takes several statements of 5 seconds each at
-  most. The incumbent reads first, and works it out again, up to three times, when it
-  finds under the same locks that something changed. Both write only what follows from
-  the values they hold.
+- A pass holds the seller's form statement, then the card's printing where the list may
+  settle it, and then the Catalog Item, before it reads the stock and works out the
+  Product. A seller who changes that statement waits until the SKU is written, which
+  takes several statements of 5 seconds each at most. The incumbent reads first, and
+  works it out again, up to three times, when it finds under the same locks that
+  something changed. Both write only what follows from the values they hold.
 - Whether the list may settle a SKU is known from the number on its listing and its printing, so
   only such a SKU takes the lock of the card's printing, and its item is not read before that. The
   incumbent reads the item first. It takes no lock for a card that turns out to be another game's or
