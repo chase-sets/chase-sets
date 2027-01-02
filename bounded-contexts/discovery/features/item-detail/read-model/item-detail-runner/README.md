@@ -44,8 +44,8 @@ Blueprint allows the option, so it does not refresh the pages as the other fan-o
   refreshes its items with its own fact.
 - Otherwise the refresh is left to a later fact where the facts stored right after this one
   in its stream are option facts that nothing can keep from being applied, and one of their
-  options is allowed by every Blueprint that allows this one. That fact refreshes all items
-  this one would, from mirrors that hold both. The source stream is read for it, so the two
+  options is allowed by every Blueprint that allows this one, in its rule of their own
+  Dimension. That fact refreshes all items this one would, from mirrors that hold both. The source stream is read for it, so the two
   may be in different pages and passes. Whoever goes on after this fact comes to the later
   one: another pass, the incumbent, or a rebuild, which starts at the first fact. A Blueprint
   that changes in between refreshes its items itself. Until the later fact is applied, the

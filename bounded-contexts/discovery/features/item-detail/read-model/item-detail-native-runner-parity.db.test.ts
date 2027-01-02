@@ -1093,6 +1093,8 @@ it.skipIf(!config)(
               });
               await repair("dimension-dim_bad", "dimension.option-added", { displayOrder: 1 });
               await repair("dimension-dim_value", "dimension.option-added", { numericValue: 1 });
+              for (const id of ["run_b", "run_c"])
+                await repair("item-" + id, "catalog-item.tags-set", { tags: ["repaired"] });
               await repair("items-x", "catalog-item.tags-set", {}, "item.unread");
               await repair("categories-x", "category.revised", {}, "category.unread");
               await leased(otherControl, "detail-rebuild", (ctx) =>
