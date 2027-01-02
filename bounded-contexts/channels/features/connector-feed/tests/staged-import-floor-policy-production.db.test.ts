@@ -401,7 +401,8 @@ describeDb("staged-import-floor-policy-production", () => {
         { externalKey: "product:321", quantity: 1, priceAmountMinor: 100 },
         { externalKey: "product:322", quantity: 0, priceAmountMinor: 175 },
       ]);
-      expect(await reportSatisfied()).toEqual(["equal", "sold-out"]);
+      // A reservation holds one kind of change.
+      expect([...(await reportSatisfied()), ...(await reportSatisfied())].sort()).toEqual(["equal", "sold-out"]);
       const inPlace = (listing: string, externalKey: string) => ({
         listing_id: listing,
         status: "succeeded",
