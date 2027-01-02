@@ -9,6 +9,10 @@ name: Native Browser
 # With all contexts the host asks stand-ins for the providers. Logs of this repository are public, so a branch that must stay private is
 # tried elsewhere.
 #
+# The suite "worker" is no browser suite: it boots the product image in Compose with the worker as its native program,
+# without Node, and runs the smoke of a pull request against it. When this workflow ends, that job needs another place
+# until every environment's worker runs without Node.
+#
 # The required jobs still have the TypeScript API alone. Once this has passed for some days they are to run this way
 # themselves, and this workflow ends. It is not meant to stand beside them for good.
 on:
@@ -26,6 +30,7 @@ on:
           - marketplace
           - admin
           - public
+          - worker
       contexts:
         description: What the host answers, by comma. "preview" stands for all that a preview's host answers, "all" for all that it can.
         required: true
@@ -79,7 +84,7 @@ jobs:
   host:
     name: Build The Native Host
     needs: due
-    if: needs.due.outputs.due == 'true'
+    if: needs.due.outputs.due == 'true' && (inputs.suite || 'all') != 'worker'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -228,11 +233,23 @@ jobs:
               echo "::endgroup::"
             done
 
+  worker:
+    name: Worker Without Node
+    needs: due
+    if: needs.due.outputs.due == 'true' && contains(fromJSON('["all","worker"]'), inputs.suite || 'all')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/platform-compose-boot-smoke.yml
+    with:
+      target_sha: ${{ github.sha }}
+      expected_base_sha: ${{ github.sha }}
+      worker: native
+
   # As every scheduled workflow: one issue while it fails, closed by the run that passes again. First attempts only, since
   # a run that is repeated can end after a newer one.
   report:
     name: Report The Scheduled Run
-    needs: [due, host, browser]
+    needs: [due, host, browser, worker]
     if: always() && github.event_name == 'schedule' && github.run_attempt == 1 && needs.due.outputs.due != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -248,5 +265,5 @@ jobs:
         with:
           github-token: ${{ github.token }}
           workflow-name: Native Browser
-          alert-status: ${{ needs.browser.result == 'success' && 'success' || 'failure' }}
-          alert-summary: The browser suites with the API's native host in front. See this run's jobs and their summaries.
+          alert-status: ${{ needs.browser.result == 'success' && needs.worker.result == 'success' && 'success' || 'failure' }}
+          alert-summary: The browser suites with the API's native host in front, and the worker without Node. See this run's jobs and their summaries.

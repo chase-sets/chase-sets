@@ -39,8 +39,6 @@ const POOLER: u16 = 25_061;
 
 /// Names the deployment. Some parts read it, and what a connection trusts depends on it.
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
-/// How many lanes of imports the worker has.
-const IMPORT_LANES: &str = "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT";
 /// How many lanes promote sets, and how many records they all may have claimed at a time: of every
 /// job together and of one.
 const PROMOTION_LANES: &str = "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT";
@@ -995,16 +993,12 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
 }
 
 /// What they set about the imports. Where the host may not ask Scrydex, a worker that has an account there
-/// keeps the lane. So it does with more lanes than one: each sees to the batches before its jobs, and only
-/// one runtime may.
+/// keeps the lane.
 fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
     let text = |name: &str| {
         let value = (worker.env)(name).map(|value| value.trim().to_owned());
         value.filter(|value| !value.is_empty())
     };
-    if worker.lanes(IMPORT_LANES) != 1.0 {
-        return None;
-    }
     let mut given = as_set(worker, catalog_imports::settings());
     let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
     let deployed = deployed.unwrap_or_else(|| "runtime".to_owned());

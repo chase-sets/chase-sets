@@ -96,16 +96,21 @@ impl Line {
     /// `validateRow`
     fn of(row_number: usize, [sku, listing, price]: [&str; 3]) -> Self {
         let said = |text: &str| Some(js::trim(text).to_owned()).filter(|text| !text.is_empty());
-        let [seller_sku, listing_id, new_price_amount] = [sku, listing, price].map(said);
+        let [seller_sku, listing_id, written] = [sku, listing, price].map(said);
+        let new_price_amount = written.as_deref().map(|price| in_cents(price).to_owned());
         let mut validation_errors = Vec::new();
         if seller_sku.is_none() && listing_id.is_none() {
             validation_errors.push(NAMELESS.to_owned());
         }
-        match &new_price_amount {
+        match new_price_amount.as_deref().zip(written) {
             None => validation_errors.push(PRICELESS.to_owned()),
-            Some(price) if money::cents(price).is_none_or(|cents| cents <= 0) => {
+            Some((price, written)) if is_finer_than_cents(price) => {
+                validation_errors
+                    .push(format!("New price '{written}' has more than two decimals."));
+            }
+            Some((price, written)) if money::cents(price).is_none_or(|cents| cents <= 0) => {
                 validation_errors.push(format!(
-                    "New price '{price}' is not a valid positive money amount at or below 9999999999.99."
+                    "New price '{written}' is not a valid positive money amount at or below 9999999999.99."
                 ));
             }
             Some(_) => {}
@@ -119,6 +124,31 @@ impl Line {
             validation_errors,
         }
     }
+}
+
+/// Whether a text is digits alone, and at least one.
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|of| of.is_ascii_digit())
+}
+
+/// A price without the zeros behind its second decimal, which say nothing.
+fn in_cents(price: &str) -> &str {
+    let Some((_, decimals)) = price.rsplit_once('.') else {
+        return price;
+    };
+    match decimals.split_at_checked(2) {
+        Some((cents, zeros)) if is_digits(cents) && zeros.bytes().all(|of| of == b'0') => {
+            &price[..price.len() - zeros.len()]
+        }
+        _ => price,
+    }
+}
+
+/// Whether an amount has a third decimal.
+fn is_finer_than_cents(price: &str) -> bool {
+    price.split_once('.').is_some_and(|(whole, decimals)| {
+        is_digits(whole) && is_digits(decimals) && decimals.len() > 2
+    })
 }
 
 /// `parseRecords`. A quote anywhere begins or ends a part in which commas and lines are text.
@@ -478,6 +508,45 @@ mod tests {
             "\u{661}",
         ] {
             assert!(!is_one(price), "{price}");
+        }
+    }
+
+    #[test]
+    fn a_price_is_kept_without_zeros_behind_its_cents() {
+        let of = |price: &str| Line::of(1, ["A", "", price]);
+        for (price, kept) in [
+            (" 0.3500 ", "0.35"),
+            ("1050.0000", "1050.00"),
+            ("12.500", "12.50"),
+            ("4.5000000", "4.50"),
+            ("9999999999.9900", "9999999999.99"),
+            ("5.0", "5.0"),
+        ] {
+            assert_eq!(of(price), line(1, [Some("A"), None, Some(kept)], &[]));
+        }
+        for price in ["10.505", "0.3501", "1.234000", "0.0049", "10000000000.001"] {
+            let finer = format!("New price '{price}' has more than two decimals.");
+            assert_eq!(
+                of(price),
+                line(1, [Some("A"), None, Some(price)], &[&finer])
+            );
+        }
+        for (price, kept) in [
+            ("0.0000", "0.00"),
+            ("10000000000.0000", "10000000000.00"),
+            ("1,050.0000", "1,050.00"),
+            ("$1.2300", "$1.23"),
+            ("1.2.3400", "1.2.34"),
+            (".5000", ".50"),
+            (".505", ".505"),
+            ("-1.0000", "-1.00"),
+            ("5.", "5."),
+            ("1.\u{661}\u{661}00", "1.\u{661}\u{661}00"),
+        ] {
+            let bad = format!(
+                "New price '{price}' is not a valid positive money amount at or below 9999999999.99."
+            );
+            assert_eq!(of(price), line(1, [Some("A"), None, Some(kept)], &[&bad]));
         }
     }
 

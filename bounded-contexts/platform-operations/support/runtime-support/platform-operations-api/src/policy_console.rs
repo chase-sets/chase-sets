@@ -1,8 +1,8 @@
 //! What the policy console tells of every policy that is registered with it, whichever context owns it, and how it
 //! sets one: `features/policy-console/api/policy-console-route.ts` with `platform-policy/queries.ts`. A value is told
 //! as it is stored, so none of the policies' own rules is needed for that. To set one takes them, and each context
-//! hands over its own. The console has a name of its own in the host, because it works on the databases of ten
-//! contexts.
+//! hands over its own. The console has a name of its own in the host, because it works on the databases of
+//! eleven contexts.
 
 use crate::{NAME as PLATFORM_OPERATIONS, routes::PROJECTIONS};
 use chase_sets_api_mounts::{
@@ -85,6 +85,7 @@ pub const OWNERS: &[&str] = &[
     "public-presence",
     "discovery",
     "ordering",
+    "channels",
 ];
 
 pub static MOUNT: Mount = Mount {

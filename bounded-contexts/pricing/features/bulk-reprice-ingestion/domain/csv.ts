@@ -69,7 +69,10 @@ function validateRow(
 ): BulkRepriceInputRow {
   const sellerSku = sellerSkuRaw.trim() || null;
   const listingId = listingIdRaw.trim() || null;
-  const newPriceAmount = newPriceRaw.trim() || null;
+  const writtenPrice = newPriceRaw.trim() || null;
+  // TCGplayer writes prices with four decimals (`0.3500`). Zeros after the cents say nothing, so the row
+  // is kept without them; any other digit there is refused, never rounded.
+  const newPriceAmount = writtenPrice && writtenPrice.replace(/(?<=\.\d{2})0+$/, "");
   const validationErrors: string[] = [];
 
   if (!sellerSku && !listingId) {
@@ -79,9 +82,11 @@ function validateRow(
     validationErrors.push("Row is missing a new price.");
   } else {
     const cents = MONEY_PATTERN.test(newPriceAmount) ? tryMoneyToCents(newPriceAmount) : null;
-    if (cents === null || cents <= 0n) {
+    if (/^\d+\.\d{3,}$/.test(newPriceAmount)) {
+      validationErrors.push(`New price '${writtenPrice}' has more than two decimals.`);
+    } else if (cents === null || cents <= 0n) {
       validationErrors.push(
-        `New price '${newPriceAmount}' is not a valid positive money amount at or below ${MONEY_AMOUNT_MAX}.`,
+        `New price '${writtenPrice}' is not a valid positive money amount at or below ${MONEY_AMOUNT_MAX}.`,
       );
     }
   }
