@@ -2,16 +2,7 @@ import type { Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { sides } from "./databases";
 import { applied } from "./freshness";
-import {
-  buyerPolicies,
-  match,
-  matches,
-  payment,
-  policy,
-  seen,
-  submitted,
-  submittedOne,
-} from "./marketplace-offer-reads";
+import { buyerPolicies, match, matches, payment, policy, submitted, submittedOne } from "./marketplace-offer-reads";
 import {
   activated,
   buyerPolicy,
@@ -144,7 +135,6 @@ export async function unreadOffers(bench: Bench) {
   for (const [name, path, caller] of [
     ["the list", submitted, "stranger"],
     ["the offer", submittedOne(graded), "stranger"],
-    ["the open offer", seen(graded), "owner"],
     ["the matches", matches, "owner"],
     ["the match", match(graded), "owner"],
   ] as const)
