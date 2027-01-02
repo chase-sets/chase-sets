@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import {
@@ -93,10 +94,6 @@ function rejectionAnswer(code: RiskAlertActionRejectionCode) {
   }
 }
 
-function isConcurrencyConflict(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
-}
-
 export function createRiskAlertRoutes(services: RiskAlertServices) {
   const app = new Hono<AuthenticatedApiEnv>();
 
@@ -172,7 +169,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
         const { code, status } = rejectionAnswer(error.code);
         return c.json({ error: { code, reason: error.code, message: rejectionMessage(error.code) } }, status);
       }
-      if (isConcurrencyConflict(error)) {
+      if (isStoreConflict(error)) {
         return c.json(
           { error: { code: "conflict", message: t("experience.api.risk.alert.action.rejected.conflict") } },
           409,

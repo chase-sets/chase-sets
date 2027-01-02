@@ -2,6 +2,7 @@ import { ROLE_PERMISSIONS, resolveRolePermissions } from "@chase-sets/auth-conte
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { FulfillmentApiEnv } from "../../../api";
 import { assertNever, FulfillmentDomainError } from "../domain/common";
@@ -286,6 +287,10 @@ describe("return intake API authorization", () => {
     const changed = await refusing(Object.assign(new Error("Expected version 1."), { code: "concurrency_conflict" }));
     expect(changed.status).toBe(409);
     await expect(changed.json()).resolves.toMatchObject({ error: { code: "stale_intake" } });
+
+    const unknown = await refusing(await lostCommitAnswer());
+    expect(unknown.status).toBe(500);
+    await expect(unknown.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
 
     const failed = await refusing(new Error("connection terminated"));
     expect(failed.status).toBe(500);

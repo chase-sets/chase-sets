@@ -271,7 +271,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function cancellationRefusedResponse(",
             "\n}\n",
-            0x3141_3661_0548_78b9,
+            0x9541_e344_d60a_bd46,
         ),
         (
             ROUTES,
@@ -397,7 +397,7 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_RUNTIME,
             "function inForce(",
             "\nexport function createPostagePolicyRuntime(",
-            0xca8e_f4fc_0fe9_c508,
+            0x097d_8698_04ad_7bfc,
         ),
         (
             POSTAGE_QUERIES,
@@ -409,7 +409,7 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_RUNTIME,
             "export function createPostagePolicyRuntime(",
             "\n    listPolicies: (params)",
-            0x9a44_8976_853c_114c,
+            0x8c0c_7131_7ba4_7e6a,
         ),
         (
             POSTAGE,

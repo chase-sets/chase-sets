@@ -4,7 +4,6 @@ import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { AggregateEvolver } from "@chase-sets/event-core/domain";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import {
   createProjectionHandlerSet,
   type ProjectionHandlerSet,
@@ -12,6 +11,7 @@ import {
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   buildCreatePolicyDocumentCommand,
@@ -351,7 +351,7 @@ export function createCommercialTermsPolicyRuntime(
   });
   const resolver = createPolicyResolver({ db: deps.db, cache, now: deps.now });
 
-  function isConcurrencyConflict(error: unknown): error is EventStoreError {
+  function isConcurrencyConflict(error: unknown) {
     return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
   }
 
@@ -420,7 +420,9 @@ export function createCommercialTermsPolicyRuntime(
         recordCommittedEvents(results.flatMap((result) => result.storedEvents));
         return document.version + documentEvents.length;
       } catch (error) {
-        if (!isConcurrencyConflict(error) || attempt === 4) {
+        // A revision that may be stored is not sent again: it would be stored twice. A new document is found above.
+        const revisionUnknown = params.command.type === "RevisePolicyDocument" && isCommitOutcomeUnknown(error);
+        if (!isConcurrencyConflict(error) || revisionUnknown || attempt === 4) {
           throw error;
         }
       }
