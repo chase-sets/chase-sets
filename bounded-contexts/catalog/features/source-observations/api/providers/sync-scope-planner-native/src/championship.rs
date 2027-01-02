@@ -119,6 +119,9 @@ mod tests {
             whole_refused("WC99").unwrap(),
             "World Championship Decks 1999 (wc99) is imported one deck at a time, because each deck is a set of its own. Choose one of wc99-js, wc99-kb, wc99-mlp, wc99-ml."
         );
-        assert_eq!((whole_refused("wc99-ml"), whole_refused("tsp")), (None, None));
+        assert_eq!(
+            (whole_refused("wc99-ml"), whole_refused("tsp")),
+            (None, None)
+        );
     }
 }

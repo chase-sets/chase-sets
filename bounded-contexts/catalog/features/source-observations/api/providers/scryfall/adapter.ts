@@ -205,8 +205,7 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
       );
 
       if (setCode) {
-        const refusal = wholeChampionshipRefusal(setCode);
-        if (refusal) throw new Error(refusal);
+        assertNoWholeChampionship(setCode);
         return {
           unitKey: scope.unitKey,
           planKey: `scryfall:${scope.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY ? "image" : "card"}:set:${setCode.toLowerCase()}`,
@@ -427,10 +426,9 @@ async function listScryfallOptions(
     const setCode = stringValue(input.parentValues?.setCode ?? input.parentValues?.parentValue);
     const asked = stringValue(input.parentValues?.query ?? input.parentValues?.q);
     if (!asked && setCode) {
-      const refusal = wholeChampionshipRefusal(setCode);
-      if (refusal) throw new Error(refusal);
+      assertNoWholeChampionship(setCode);
       if (championshipDeck(setCode)) {
-        return { items: (await fetchScryfallSetCards(setCode, options)).map((card) => cardOptionItem(card)) };
+        return { items: (await fetchScryfallSetCards(setCode, options)).map(cardOptionItem) };
       }
     }
     const query = asked ?? (setCode ? `set:${setCode}` : null);
@@ -439,7 +437,7 @@ async function listScryfallOptions(
     }
     const response = await fetchScryfallSearch(query, options);
     return {
-      items: (response.data ?? []).flatMap((card) => championshipCard(card) ?? []).map((card) => cardOptionItem(card)),
+      items: (response.data ?? []).flatMap((card) => championshipCard(card) ?? []).map(cardOptionItem),
       nextCursor: response.next_page,
     };
   }
@@ -675,6 +673,11 @@ function championshipCard(card: ScryfallCard): ScryfallCard | null {
   if (championshipDecksOf(card.set).length === 0) return card;
   const deck = championshipDeckOfCard(card.set, card.collector_number);
   return deck ? { ...card, set: deck.code, set_id: deck.code, set_name: deck.name } : null;
+}
+
+function assertNoWholeChampionship(setCode: string): void {
+  const refusal = wholeChampionshipRefusal(setCode);
+  if (refusal) throw new Error(refusal);
 }
 
 function requireDeckCard(card: ScryfallCard): ScryfallCard {

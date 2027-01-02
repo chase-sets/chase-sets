@@ -17,6 +17,7 @@ const MTGJSON: &str = include_str!("../../../mtgjson/adapter.ts");
 const LORCANAJSON: &str = include_str!("../../../lorcanajson/adapter.ts");
 const LORCAST: &str = include_str!("../../../lorcast/adapter.ts");
 const SCRYFALL: &str = include_str!("../../../scryfall/adapter.ts");
+const CHAMPIONSHIPS: &str = include_str!("../../../scryfall/championship-decks.ts");
 const YGOPRODECK: &str = include_str!("../../../ygoprodeck/adapter.ts");
 const YGOJSON: &str = include_str!("../../../ygojson/adapter.ts");
 
@@ -184,7 +185,19 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x3d93_ff30_6fca_e27f,
         ),
-        (SCRYFALL, PLAN, PLAN_END, 0x0c99_ffb5_b909_00a3),
+        (SCRYFALL, PLAN, PLAN_END, 0xd612_4838_c7b6_4ef9),
+        (
+            CHAMPIONSHIPS,
+            "const decksOfYears = new Map(",
+            "\n/** Why one",
+            0x603b_a520_4518_80d3,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function wholeChampionshipRefusal(",
+            "\n}\n",
+            0x5650_19c3_0db8_fb53,
+        ),
         (YGOPRODECK, PLAN, PLAN_END, 0xc537_50bb_25bb_415f),
         (
             YGOPRODECK,
