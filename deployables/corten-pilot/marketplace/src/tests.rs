@@ -11591,7 +11591,7 @@ async fn each_edition_of_a_set_has_a_page_of_its_own() {
         "{html}"
     );
     assert!(
-        html.contains(r#"href="/search?reference.expansion=ref_base_set&amp;field.fld_variant=std">Browse all 2 cards"#),
+        html.contains(r#"href="/search?field.fld_variant=std&amp;reference.expansion=ref_base_set">Browse all 2 cards"#),
         "{html}"
     );
 
