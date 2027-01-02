@@ -12,7 +12,7 @@ use crate::{
     api::{Search, SetPage},
     app::{Shared, marketplace_origin, url},
     auth::Session,
-    text::SearchMsg,
+    text::{Pilot, SearchMsg},
     views,
 };
 
@@ -72,9 +72,9 @@ async fn show(
         let to: Uri = to.parse().map_err(corten::Error::new)?;
         return req.moved(&to);
     }
-    let t: SearchMsg = req.t();
+    let (t, p): (SearchMsg, Pilot) = (req.t(), req.t());
     let canonical = format!("{}{}", marketplace_origin(), address(&set.slug, edition));
-    let name = views::set_name(t, &set);
+    let name = views::set_name(p, &set);
     let title = t.set_card_list_meta_title(&name).to_string();
     let description = t
         .set_browse_card_list_description(crate::text::search_msg::SetBrowseCardListDescription {
@@ -96,7 +96,7 @@ async fn show(
     let viewer = session.and_then(Session::viewer);
     req.page(html! {
         <views::Layout req={&req} viewer={viewer} title={&title} head={head}>
-            <views::SetPage t={t} set={&set} />
+            <views::SetPage t={t} p={p} set={&set} />
         </views::Layout>
     })
 }

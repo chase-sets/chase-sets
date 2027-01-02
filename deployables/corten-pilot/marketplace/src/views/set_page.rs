@@ -18,12 +18,12 @@ use crate::{
     api::SetPage as Set,
     app::url,
     search::{Filter, Kind, Terms},
-    text::{SearchMsg, search_msg},
+    text::{Pilot, SearchMsg, pilot},
 };
 
 /// The page.
 #[component(css)]
-pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
+pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let facts = facts(t, set);
     let more = set.item_count > set.items.len() as u64;
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
@@ -35,18 +35,18 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 if let Some(game) = set.game.as_deref().filter(|g| !g.trim().is_empty()) {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                 }
-                <h1 class={PageTitle {}}>{&name(t, set)}</h1>
+                <h1 class={PageTitle {}}>{&name(p, set)}</h1>
                 <p class={Facts}>{&facts}</p>
             </header>
             if !set.editions.is_empty() {
-                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={t.set_editions()}>
-                    <a href={url::Set { slug: &set.slug }} aria-current={current(None)}>{t.set_all_editions()}</a>
+                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_editions()}>
+                    <a href={url::Set { slug: &set.slug }} aria-current={current(None)}>{p.set_all_editions()}</a>
                     for edition in &set.editions {
                         <a
                             href={url::SetEdition { slug: &set.slug, edition: &edition.key }}
                             aria-current={current(Some(&edition.key))}
                         >
-                            {t.set_edition_count(search_msg::SetEditionCount { edition: &edition.name, count: edition.item_count }).to_string()}
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &edition.name, count: edition.item_count }).to_string()}
                         </a>
                     }
                 </nav>
@@ -69,9 +69,9 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
 }
 
 /// The set's name, with its edition's after it on the page of one.
-pub fn name(t: SearchMsg, set: &Set) -> String {
+pub fn name(p: Pilot, set: &Set) -> String {
     match &set.edition {
-        Some(edition) => t.set_edition_name(search_msg::SetEditionName { set: &set.name, edition: &edition.name }).to_string(),
+        Some(edition) => p.set_edition_name(pilot::SetEditionName { set: &set.name, edition: &edition.name }).to_string(),
         None => set.name.clone(),
     }
 }
