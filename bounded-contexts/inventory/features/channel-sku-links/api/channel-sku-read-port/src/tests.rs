@@ -167,7 +167,7 @@ fn the_statements_are_the_incumbents() {
     let tries = format!("export const channelSkuTriesBeforeHeld = {TRIES};");
     assert!(include_str!("../../../domain/seller-copy.ts").contains(&tries));
     for sql in [
-        MARK, FENCES, LOCK, OPEN, AHEAD, HELD, ADDED, REOPEN, DECIDED,
+        MARK, FENCES, LOCK, OPEN, AHEAD, HELD, ADDED, REOPEN, ASKED, SETTLED, DECIDED,
     ] {
         assert!(store.contains(&plain(sql)), "{sql}");
     }
@@ -199,7 +199,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "noteListedSkus",
             between(RUNTIME, "async noteListedSkus(", "/** Due matching work"),
-            "cf8c2f111e63064dc3f85b333ca3d141a39e37b772d8cc157d17488435d8ade3",
+            "d730bb3211c7b40b52cf754c5ea296105d56f5b26a2b7379932a12b9dd4a647c",
         ),
         (
             "openChannelSkuLinks",
@@ -219,6 +219,15 @@ fn the_decisions_are_the_incumbents() {
                 "\n}\n",
             ),
             "eb3e07b51740fbedac5474645bb0bf41793bf449b2464ed5498512fb2ac90fab",
+        ),
+        (
+            "reopenSettledChannelSkuPrintingQuestions",
+            between(
+                STORE,
+                "export async function reopenSettledChannelSkuPrintingQuestions(",
+                "\n}\n",
+            ),
+            "cb45bba2de6c03d0b81fd4d60aad0b19069e477127e674b0f762738890654054",
         ),
         (
             "readDecidedChannelSkuProducts",

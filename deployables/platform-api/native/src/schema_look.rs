@@ -99,16 +99,20 @@ pub(crate) fn schema_in(file: &str) -> Result<Schema, String> {
     Schema::read(&text).map_err(|error| format!("{error}."))
 }
 
+/// A database of the file, by the name the settings have for it.
+pub(crate) fn known_as(database: &str) -> &str {
+    match database {
+        CONTROL_IN_FILE => PLATFORM_CONTROL,
+        context => context,
+    }
+}
+
 /// The address of a database by the name the file has for it.
 pub(crate) fn address_of(
     setting: &impl Fn(&str) -> Option<String>,
     database: &str,
 ) -> Option<String> {
-    let name = match database {
-        CONTROL_IN_FILE => PLATFORM_CONTROL,
-        context => context,
-    };
-    database_address(setting, name)
+    database_address(setting, known_as(database))
 }
 
 /// Whether every database could be read and had nothing to complain of. `arguments` are those after [`COMMAND`].

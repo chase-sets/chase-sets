@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { resolveRecentAuthenticationStatus } from "@chase-sets/auth-context";
 import { hasPermission } from "@chase-sets/platform-runtime/auth";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { isPublicPolicyEffectiveAt } from "@chase-sets/public-docs/policy-corpus";
 import { EventStreamTooLongError } from "@chase-sets/event-core/complete-stream";
 import {
@@ -73,7 +74,7 @@ export function consentActivationRoutes(
       return c.json({ error: { code: error.code } }, 409);
     }
     if (error instanceof EventStreamTooLongError) return c.json({ error: { code: "history_too_long" } }, 409);
-    if ("code" in error && error.code === "concurrency_conflict") {
+    if (isStoreConflict(error)) {
       return c.json({ error: { code: "activation_concurrency_conflict" } }, 409);
     }
     return c.json({ error: { code: "activation_unavailable" } }, 503);

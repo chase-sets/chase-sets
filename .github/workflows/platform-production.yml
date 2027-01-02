@@ -1569,7 +1569,7 @@ jobs:
           set -euo pipefail
           helm get metadata ingress-nginx --namespace ingress-nginx || echo "ingress-nginx release metadata unavailable before upgrade"
           helm get values ingress-nginx --namespace ingress-nginx --output yaml || echo "ingress-nginx release values unavailable before upgrade"
-          node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
 
       # #9268: the staging preview wildcard certificate's DNS-01 solver reads
       # cert-manager/digitalocean-dns-token. Re-apply it from the current
@@ -2862,7 +2862,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          node ./scripts/doks-cluster-addons.mjs --environment production
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
             keda_manifest="${RUNNER_TEMP}/keda-install.yaml"

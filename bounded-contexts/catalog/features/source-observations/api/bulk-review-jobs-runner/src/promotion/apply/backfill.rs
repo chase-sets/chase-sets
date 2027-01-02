@@ -13,7 +13,7 @@ use super::{
         list,
         mapping::Mapping,
         operator,
-        pictures::{self, Made, Order},
+        pictures::{self, Made, Order, Why},
         plan::{self, Mode, card_back, localized},
         profile::{Pinned, known, same},
         reference::{Hierarchy, is_unresolvable},
@@ -31,8 +31,6 @@ mod finish;
 pub(super) mod rarity;
 
 const COMPLETE: &str = "Catalog Merge Candidate application is already complete.";
-const UNPICTURED: &str =
-    "Catalog Merge Candidate application is already complete; its picture could not be prepared.";
 /// `correctableFactKeys`: the facts a record may state better than when it was approved.
 const CORRECTABLE: [&str; 4] = [NAME, "rarity", "productForm", "releaseYear"];
 /// Corrected only while the Item goes by a name nobody can read or that TCGdex had before: see `Naming`.
@@ -132,6 +130,11 @@ struct Past<'a> {
 
 fn complete(candidate: &str) -> Told {
     skipped(candidate, COMPLETE)
+}
+
+fn unpictured(why: Why) -> String {
+    let complete = COMPLETE.trim_end_matches('.');
+    format!("{complete}; its picture could not be prepared: {why}.")
 }
 
 /// `isCandidateAssetReplayRefusal`: what leaves an Item as it is without failing the unit.
@@ -441,6 +444,8 @@ async fn added<S: Store>(
     let baseline = session.evidence.item_history(&session.target).to_vec();
     let mut commands = Vec::new();
     let mut assets = Value::Null;
+    let why = made.as_ref().and_then(|made| made.as_ref().err());
+    let why = why.map(|unmade| unmade.why).unwrap_or_default();
     match order.as_ref().zip(made.as_ref()) {
         Some((Order::Recut { current, .. }, Ok(Some(set)))) => {
             commands.extend(pictures::replaced(&target, current, set));
@@ -512,7 +517,7 @@ async fn added<S: Store>(
         if assets["diagnosticCode"].is_null() {
             return Ok(complete(unit.candidate));
         }
-        let mut told = skipped(unit.candidate, UNPICTURED);
+        let mut told = skipped(unit.candidate, &unpictured(why));
         told.value["diagnosticCode"] = pictures::DIAGNOSTIC.into();
         return Ok(told);
     }

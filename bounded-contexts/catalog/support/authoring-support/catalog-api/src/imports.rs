@@ -125,9 +125,10 @@ async fn open(db: &Pool, kinds: &[&str], caller: &Caller) -> Result<(Vec<Value>,
     Ok((items, rows.len() > MOST))
 }
 
-/// The jobs by which the caller has observations promoted once more, those that wait or go on.
-pub async fn reapplying(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
-    let (mut jobs, _) = open(db, &["reapply"], caller).await?;
+/// The caller's jobs that wait or go on: those that import, or those that have observations promoted
+/// once more.
+pub async fn under_way(db: &Pool, kind: &str, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let (mut jobs, _) = open(db, &[kind], caller).await?;
     jobs.retain(|job| job["operatorStatus"] == "queued" || job["operatorStatus"] == "running");
     Ok(jobs)
 }

@@ -7,7 +7,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { initialMarketplaceListingState, type MarketplaceListingPhoto } from "../domain/domain";
-import { storeThatLosesAnswers } from "../tests/lost-commit-test-support";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createMarketplaceDraftPhotoPort } from "./draft-photos";
 import { createMarketplaceListingRuntime } from "./runtime";
 
