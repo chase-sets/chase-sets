@@ -112,7 +112,7 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x026a_a365_3363_a4a2,
         ),
-        (ADAPTERS, "", "", 0xbac3_0eeb_144b_c416),
+        (ADAPTERS, "", "", 0xb4b3_28ba_d195_e83c),
         (PROFILES, "", "", 0x8375_13c1_67e1_0dc0),
         (
             QUERIES,

@@ -254,6 +254,10 @@ impl Change<'_> {
             added,
         };
         let version = facts.len() as i64;
+        // It goes on sale again by itself, unless its seller had paused it. Publishing asks then.
+        if is_sold && listing.reason_before_sold() != Some(stock::SELLER) {
+            self.only_here(item).await?;
+        }
         if listing.status == Status::Active || is_sold {
             return self.commit(attempt, &command, Some(version)).await;
         }

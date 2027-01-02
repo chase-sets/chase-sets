@@ -247,7 +247,9 @@ that is to show what is still missing. No environment sets it.
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
-   those of Channels, Inventory and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   those of Channels, Inventory and Marketplace. `authenticity` needs none of its own: no role grants the permissions of its
+   cases, so the host refuses whoever asks and reads nothing of Authenticity's (`src/authenticity_cases.rs`). It would leave
+   a caller who had one to the TypeScript API. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A

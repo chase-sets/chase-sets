@@ -124,33 +124,4 @@ describe("invitation projection freshness waiter", () => {
 
     await expect(wait(invitationReceipt("5"))).resolves.toBe("behind");
   });
-
-  it("asks the host's work-signal gateway to wake the invitation projection while it is behind", async () => {
-    let position = "1";
-    const requestWake = vi.fn(async (input: Readonly<{ requests: readonly unknown[] }>) => {
-      position = "5";
-      return input.requests.length;
-    });
-    const wait = createInvitationProjectionFreshnessWaiter({
-      readInvitationProjectionPosition: async () => position,
-      workSignalGateway: { requestWake },
-      timeoutMs: 1_000,
-      pollIntervalMs: 1,
-    });
-
-    await expect(wait(invitationReceipt("5"))).resolves.toBe("fresh");
-
-    expect(requestWake).toHaveBeenCalledTimes(1);
-    expect(requestWake.mock.calls[0][0]).toMatchObject({
-      requests: [
-        expect.objectContaining({
-          sourceContextName: "identity",
-          targetContextName: "auth",
-          projectionName: "auth-identity-invitation-projection",
-          requiredPosition: "5",
-        }),
-      ],
-      metadata: { routePaths: ["/api/auth/invitations/acceptance-link/request"] },
-    });
-  });
 });

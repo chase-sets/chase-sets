@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { MarketplaceApiEnv } from "../../../api";
 import { ListingEvidencePolicyError } from "../domain/policy";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
-import { lostCommitAnswer } from "../../listings/tests/lost-commit-test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { ListingEvidencePolicyRuntime } from "./runtime";
 import { createListingEvidencePolicyRoutes } from "./route";
 

@@ -566,6 +566,8 @@ const isNative = { sourceKey: "native-csv", quantityMode: "add" };
 const aFile: Row = { ...isNative, csvText: csv };
 const row = (rowNumber: number, values: Row = { sellerSku: "A-1", totalQuantity: "1" }) => ({ rowNumber, values });
 const notRead = "Import source snapshot is invalid; reselect the source or reconcile this attempt.";
+/** More columns than a row may have. */
+const wide = Array.from({ length: 2_001 }, (_, n) => `c${n}`);
 const noRow = "Import CSV must include at least one row.";
 const live = "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity\n5001,Pikachu,Near Mint,3,0";
 const ofLive = { sourceKey: "tcgplayer-csv", quantityMode: "replace" };
@@ -604,6 +606,10 @@ export async function sentIn(bench: Bench) {
       "in rows",
       { ...isNative, parsedRows: [row(9), row(2, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] },
     ],
+    [
+      "in rows, one with too many columns",
+      { ...isNative, parsedRows: [row(2, Object.fromEntries(wide.map((it) => [it, ""])))] },
+    ],
     ["in rows beside a text", { ...isNative, csvText: "a,b\n1", parsedRows: [row(1)] }],
     ["for a place", { ...aFile, defaultStorageLocationId: ` ${id("loc", locations.side)} ` }],
     ["for a place nobody has", { ...aFile, defaultStorageLocationId: id("loc", 999) }],
@@ -634,6 +640,11 @@ export async function sentIn(bench: Bench) {
       "Import CSV contains invalid text encoding.",
     ],
     ["with a torn text", { ...isNative, csvText: "a,b\n1,\u0000x" }, "Import CSV contains invalid text encoding."],
+    [
+      "with too many columns",
+      { ...isNative, csvText: `${wide.join()}\n1` },
+      "Import CSV has too many or too long headers.",
+    ],
     [
       "with a column without a name",
       { ...isNative, csvText: "a,,b\n1,2,3" },
@@ -727,7 +738,7 @@ export async function sentIn(bench: Bench) {
   );
   await renamed("bare");
   is(bench, "the work of files that are not taken", (await jobs()) - before, 0);
-  await kept(bench, "new files", 90, 0);
+  await kept(bench, "new files", 92, 0);
 }
 
 export async function committed(bench: Bench) {
@@ -1109,17 +1120,10 @@ export async function crowds(bench: Bench) {
   is(bench, "what is told of one file", new Set(uploads.filter((it) => words(it) === null).map(told)).size, 1);
   is(bench, "the files of one name", await count(bench, "inventory_import_batches"), before + 1);
   // What no list of cards has is refused here before it is kept.
-  const columns = Array.from({ length: 2_001 }, (_, n) => `c${n}`).join();
-  for (const [name, given] of [
-    ["a file with too many columns", { ...isNative, csvText: `${columns}\n${columns}` }],
-    [
-      "a row with too many columns",
-      { ...isNative, parsedRows: [row(2, Object.fromEntries(columns.split(",").map((it) => [it, ""])))] },
-    ],
-    ["a row beyond what is kept", { ...isNative, parsedRows: [row(3e9)] }],
-  ] as const)
-    expected(bench, name, await alone(bench, name, asks(bench, create, given)), notRead);
-  is(bench, "the files of none of them", await count(bench, "inventory_import_batches"), before + 1);
+  const beyond = asks(bench, create, { ...isNative, parsedRows: [row(3e9)] });
+  const many = "a row beyond what is kept";
+  expected(bench, many, await alone(bench, many, beyond), notRead);
+  is(bench, "the files of none", await count(bench, "inventory_import_batches"), before + 1);
 
   before = await count(bench);
   const ends = await crowd("one card that many give up", () => asks(bench, decide, about(decide, 13)));

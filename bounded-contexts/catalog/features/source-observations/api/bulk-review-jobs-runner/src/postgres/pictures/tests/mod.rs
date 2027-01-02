@@ -717,6 +717,32 @@ async fn a_kept_source_is_cut_again_only_if_it_is_the_one_it_was() {
     );
 }
 
+/// The orders are for two lanes, which share what the host was set up with.
+#[tokio::test]
+async fn two_lanes_make_one_picture_at_a_time() {
+    let line = made("null");
+    let script = Script::new(
+        "turns",
+        &format!(
+            "cat > /dev/null\nmkdir \"$0.turn\" || exit 1\nsleep 0.3\nrmdir \"$0.turn\"\necho '{line}'\nprintf 123456\n"
+        ),
+    );
+    // Both pictures are here before either is made, so only the makers wait for each other.
+    let together = Barrier::new(2);
+    let here = Here::new(move |line| match line.starts_with("GET") {
+        true => {
+            together.wait();
+            answer("200 OK", "image/png", b"picture")
+        }
+        false => answer("200 OK", "", b""),
+    });
+    let studio = studio(&here.base, &script);
+    let order = fetch(Way::Bounded, "scryfall", CARD);
+    let (one, other) = tokio::join!(studio.make(&order), studio.make(&order));
+    assert!(one.unwrap().is_some());
+    assert!(other.unwrap().is_some());
+}
+
 #[tokio::test]
 async fn a_maker_that_breaks_or_hangs_costs_only_its_picture() {
     let here = Here::new(|_| answer("200 OK", "image/png", b"picture"));
@@ -740,4 +766,6 @@ async fn a_maker_that_breaks_or_hangs_costs_only_its_picture() {
     let made = studio.make(&order).await;
     assert_eq!(made, Err("deadline-exceeded".into()));
     assert!(began.elapsed() < Duration::from_secs(5));
+    // The next one has its turn all the same.
+    assert_eq!(studio.turn.available_permits(), 1);
 }

@@ -125,6 +125,22 @@ where
     }
 }
 
+/// `recordPlatformPolicyStaleServed`: a request was limited by rules this old, because they could not be read again.
+pub fn stale_limits(age: Duration) {
+    static AGE: LazyLock<Histogram<f64>> = LazyLock::new(|| {
+        let name = "chase_sets_platform_policy_stale_served_age_ms";
+        global::meter(SCOPE)
+            .f64_histogram(name)
+            .with_unit("ms")
+            .build()
+    });
+    let policy = [
+        KeyValue::new("policy_key", "platform-operations.rate-limits"),
+        KeyValue::new("context", "platform-operations"),
+    ];
+    AGE.record((age.as_secs_f64() * 1_000.0).round(), &policy);
+}
+
 /// The requests this process leaves to the TypeScript API, by the route they ask for and why. With the requests it
 /// answers they are all that reached it, but for its own health.
 pub struct Handovers {

@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { describe, expect, it } from "vitest";
 import type { EbayLegacyItem, EbayLegacyListing } from "../../ebay-connection/domain/legacy-listings";
 import type { EbayOffer, Stock } from "../../ebay-connection/domain/listing-matches";
@@ -90,6 +91,15 @@ describe("which listings can get a custom label", () => {
   it("finds a graded card by its certificate", () => {
     const graded = listing({}, { product: null, certificate: "12345678", graded: "complete" });
     expect(judge([graded], [stock, slab]).choices).toMatchObject([{ itemId: "itm_slab", label: "itmslab" }]);
+  });
+
+  it("labels a slab eBay files under Other only when the title names its company", () => {
+    const ags = { ...slab, unnamedGrader: catalogSeedIds.dimensions.gradingCompany.optionIds.ags };
+    const titled = (title: string) =>
+      judge([listing({ title }, { product: null, certificate: "12345678", graded: "complete" })], [ags]);
+    expect(titled("Dragonite AGS 9").choices).toMatchObject([{ itemId: "itm_slab" }]);
+    for (const title of ["Dragonite FCG 9", "Dragonite 9"])
+      expect(titled(title)).toMatchObject({ choices: [], skipped: [{ reason: "stock" }] });
   });
 
   it("leaves every other listing alone and says why", () => {

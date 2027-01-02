@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { under } from "./environment";
 import type { Bench } from "./bench";
 import { id, type CallerName } from "./callers";
@@ -71,11 +70,9 @@ export async function refused(bench: Bench) {
     ["a language that is none", "none", { locale: "not a language" }],
     ["a language that is too long", "none", { locale: "e".repeat(129) }],
     ["a time zone that is none", "none", { timeZone: "Nowhere/Land" }],
-    ["one that is right beside one that is not", "none", { locale: "tlh", density: "x" }],
+    ["one that is right beside one that is not", "none", { locale: "sgn-NO", density: "x" }],
   ] as const) {
-    // What this host cannot tell from a language it does not know, the other one refuses.
-    const relayed = name.endsWith("that is none") || name === "no language";
-    await told(bench, `pages wanted with ${name}`, 400, put(bench, key, body), 0, { relayed });
+    await told(bench, `pages wanted with ${name}`, 400, put(bench, key, body), 0);
   }
   for (const [name, caller] of Object.entries(bench.fixture.callers)) {
     const status = caller.may === null ? 401 : 400;
@@ -117,34 +114,32 @@ export async function changed(bench: Bench) {
       2,
     );
 
-  // Every language and time zone this host writes itself is written the same way by the other.
-  const code = "../../../../bounded-contexts/identity/features/accounts/api/identity-api/src/preference_changes.rs";
-  const source = readFileSync(new URL(code, import.meta.url), "utf8");
-  const listed = (name: string) =>
-    [
-      ...source
-        .split(`pub const ${name}: `)[1]!
-        .split("];")[0]!
-        .matchAll(/"([^"]+)"/gu),
-    ].map(([, one]) => one!);
-  const [languages, zones] = [listed("LANGUAGES"), listed("ZONES")];
-  compare.note("languages and time zones", languages.length === 34 && zones.length === 43 ? null : "are others");
-  for (const [n, timeZone] of zones.entries()) {
-    const locale = languages[n % languages.length]!;
-    const native = await told(bench, `${locale} in ${timeZone}`, 200, put(bench, `zone-${n}`, { locale, timeZone }), 2);
-    const now = native.json<Told>().preferences;
-    compare.note(`${locale} in ${timeZone}`, now.locale === locale && now.timeZone === timeZone ? null : "is another");
-  }
-  for (const [n, body, is] of [
-    [1, { locale: "EN-us" }, ["locale", "en-US"]],
-    [2, { timeZone: "america/chicago" }, ["timeZone", "America/Chicago"]],
-    [3, { locale: "tlh", density: "comfortable" }, ["locale", "tlh"]],
+  // Each is stored in one form, and told in it.
+  for (const [n, locale, timeZone, form, zone] of [
+    [1, "EN-us", "america/chicago", "en-US", "America/Chicago"],
+    [2, "tlh", "Europe/Kyiv", "tlh", "Europe/Kiev"],
+    [3, "iw", "Asia/Kolkata", "he", "Asia/Calcutta"],
+    [4, " zh-hant-tw ", " GMT ", "zh-Hant-TW", "UTC"],
+    [5, "tw", "+0530", "tw", "+05:30"],
+    [6, "ru-SU", "\u221203", "ru-RU", "-03:00"],
+    [7, "sl-rozaj-biske-1994", "US/Pacific-New", "sl-1994-biske-rozaj", "America/Los_Angeles"],
+    [8, "pt-BR", "Pacific/Auckland", "pt-BR", "Pacific/Auckland"],
   ] as const) {
-    const ask = put(bench, `other-${n}`, body);
-    const native = await told(bench, `one this host does not know, ${n}`, 200, ask, 2, { relayed: true });
-    const found = native.json<Told>().preferences[is[0]];
-    compare.note(`one this host does not know, ${n}`, found === is[1] ? null : `is ${found}`);
-    await told(bench, `one this host does not know, ${n}, again`, 200, ask, 0, { relayed: true });
+    const ask = put(bench, `form-${n}`, { locale, timeZone });
+    const native = await told(bench, `${locale} in ${timeZone}`, 200, ask, 2);
+    const now = native.json<Told>().preferences;
+    compare.note(`${locale} in ${timeZone}`, now.locale === form && now.timeZone === zone ? null : "is another");
+    await told(bench, `${locale} in ${timeZone}, again`, 200, ask, 0);
+  }
+  for (const [n, locale, form] of [
+    [1, "en-u-ca-islamicc", "en-u-ca-islamic-civil"],
+    [2, "sgn-NO", "nsl"],
+  ] as const) {
+    const ask = put(bench, `other-${n}`, { locale, density: "comfortable" });
+    const native = await told(bench, `one this host leaves, ${n}`, 200, ask, 2, { relayed: true });
+    const found = native.json<Told>().preferences.locale;
+    compare.note(`one this host leaves, ${n}`, found === form ? null : `is ${found}`);
+    await told(bench, `one this host leaves, ${n}, again`, 200, ask, 0, { relayed: true });
   }
 
   const light = { colorMode: "light" };

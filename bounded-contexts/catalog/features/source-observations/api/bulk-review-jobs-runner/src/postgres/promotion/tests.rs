@@ -11,6 +11,17 @@ fn waits_for_other_sets_as_long_as_the_incumbent() {
     assert_eq!(WAIT, Duration::from_millis(30_000));
 }
 
+/// The incumbent's loops have these names (`createDurableJobLoop`), and with them their leases.
+#[test]
+fn each_lane_has_the_name_of_the_incumbent_s_of_its_number() {
+    let names = [
+        <BulkReviews as Lane>::SCHEDULE.name,
+        <BulkReviews<2> as Lane>::SCHEDULE.name,
+    ];
+    let of = |lane| format!("job:catalog.source-observation-bulk-jobs.lane-{lane}");
+    assert_eq!(names, [of(1), of(2)]);
+}
+
 #[test]
 fn has_room_for_a_picture_within_the_time_of_a_pass() {
     let schedule = <BulkReviews as Lane>::SCHEDULE;
