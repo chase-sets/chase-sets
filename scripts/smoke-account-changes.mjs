@@ -3,11 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
+import { asking, assert, isStagingSmoke, productForSale } from "./lib/staging-smoke.mjs";
 
-const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
 const SETTING = "product-alerts";
 const READS = 30;
-const LONGEST_MS = 30_000;
+const GUEST = "x-collections-anonymous-saved-list-id";
 
 /**
  * Makes the changes, repeats some as somebody does who lost the answer, and reads what they left. It runs on staging
@@ -18,14 +18,11 @@ const LONGEST_MS = 30_000;
  */
 export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, registered }) {
   const mode = readEnv("SMOKE_ACCOUNT_CHANGES", env);
-  const isStaging =
-    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
-    URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
-  if ((mode !== "true" && mode !== "warn") || !isStaging || !registered) {
+  if ((mode !== "true" && mode !== "warn") || !isStagingSmoke(baseUrl, env) || !registered) {
     return "skipped";
   }
 
-  const ask = asking(baseUrl, { fetchImpl, headers });
+  const { ask } = asking(baseUrl, { fetchImpl, headers });
   try {
     const notifications = await changeNotifications(ask);
     const savedList = await changeSavedList(ask, Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000));
@@ -37,35 +34,6 @@ export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, 
     const reason = error instanceof Error ? error.message : "unknown";
     console.warn(`::warning title=Staging account changes::${reason}`);
     return { status: "failed", reason };
-  }
-}
-
-/** One request as the account, or as the guest that `guest` names. The answer has to have this status. */
-function asking(baseUrl, { fetchImpl, headers }) {
-  return async (label, path, { body, guest, isSignedIn = true, status = 200 } = {}) => {
-    const sent = new Headers(isSignedIn ? headers : {});
-    if (body) sent.set("Content-Type", "application/json");
-    if (guest) sent.set("x-collections-anonymous-saved-list-id", guest);
-    const method = body ? "POST" : "GET";
-    const response = await fetchImpl(`${baseUrl}${path}`, {
-      method,
-      headers: sent,
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      // A request that hangs would hold the release, which this never may.
-      signal: AbortSignal.timeout(LONGEST_MS),
-    }).catch(() => {
-      throw new Error(`Expected ${label} to be answered.`);
-    });
-    const told = await response.json().catch(() => null);
-    const code = typeof told?.error?.code === "string" ? told.error.code : "none";
-    assert(response.status === status, `Expected ${label} to return ${status}, got ${response.status} ${code}.`);
-    return told;
-  };
-}
-
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
   }
 }
 
@@ -120,10 +88,10 @@ async function changeSavedList(ask, retryMs) {
   await add("repeating that request", made, 1);
   await add("adding more of the card", addition(onto, 2), 3);
 
-  const guest = `anon_${randomUUID()}`;
+  const guest = { [GUEST]: `anon_${randomUUID()}` };
   const kept = await ask("keeping a card as a guest", "/api/collections/guest/saved-list-intents", {
     body: { sourcePath: "/search", sourceSurface: "search", product, productSummary: null },
-    guest,
+    named: guest,
     isSignedIn: false,
     status: 201,
   });
@@ -132,7 +100,7 @@ async function changeSavedList(ask, retryMs) {
   const claim = async (label, wasClaimed) => {
     const told = await ask(label, `/api/collections/account/saved-list-intents/${encodeURIComponent(intentId)}/claim`, {
       body: { destination: onto, trackedQuantity: 1, sourceSurface: "search" },
-      guest,
+      named: guest,
     });
     assert(told?.alreadyClaimed === wasClaimed, `Expected ${label} to ${wasClaimed ? "find it taken" : "take it"}.`);
     holds(label, told, 4);
@@ -149,23 +117,4 @@ async function changeSavedList(ask, retryMs) {
     assert(attempt < READS, `Expected the recent lists to show the list as it was left after ${READS} reads.`);
     await new Promise((resolve) => setTimeout(resolve, retryMs));
   }
-}
-
-/** A Product that somebody sells, as its listing names it. */
-async function productForSale(ask) {
-  const { items } = (await ask("the search for a card", "/api/marketplace/items?search=charizard")) ?? {};
-  assert(Array.isArray(items), "Expected the search for a card to answer with a list.");
-  for (const { slug } of items.slice(0, 10)) {
-    const item = await ask("a card's page", `/api/marketplace/items/${encodeURIComponent(slug)}`);
-    const listings = Array.isArray(item?.market_listings) ? item.market_listings : [];
-    const listing = listings.find((one) => one?.product_id && Array.isArray(one.selected_options));
-    if (listing) {
-      return {
-        catalogItemId: listing.catalog_catalog_item_id,
-        productId: listing.product_id,
-        selectedOptions: listing.selected_options.map(({ dimensionId, optionId }) => ({ dimensionId, optionId })),
-      };
-    }
-  }
-  throw new Error("Found no card with a listing to put on a list. That points to the test data first.");
 }

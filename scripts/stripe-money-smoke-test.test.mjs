@@ -1527,6 +1527,24 @@ describe("seller change probe", () => {
     expect(warnings).toEqual([`::warning title=Staging smoke seller not suspended::${reason}`]);
   });
 
+  it("lists a card only as a seller whose own changes passed at the first try", async () => {
+    const disable = "/api/marketplace/account/listing-availability/disable";
+    const env = { SMOKE_LISTING_CHANGES: "warn" };
+    const isAsked = ({ calls }) => calls.some(({ url }) => url.endsWith(disable));
+    // The API of these tests knows no listings, so the first change is asked for and fails.
+    const ran = await run(env);
+    expect(isAsked(ran)).toBe(true);
+    expect(ran.listingChanges.status).toBe("failed");
+    expect(ran.sellerSuspension).toEqual({ status: "ok" });
+
+    let times = 0;
+    const once = (path, method) => (path === limit && method === "POST" && times++ === 0 ? [502, "bad_gateway"] : null);
+    const again = await run(env, once);
+    expect(again.sellerChanges).toMatchObject({ status: "ok", firstTry: { status: "failed" } });
+    expect(again.listingChanges.status).toBe("skipped");
+    expect(isAsked(again)).toBe(false);
+  });
+
   it("registers with a new random password each run and tells it nowhere", async () => {
     const passwords = [];
     for (const refuse of [() => null, (path) => (path === suspend ? [500, "internal_error"] : null)]) {
