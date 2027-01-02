@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 const lookupSql = "437cf3c4f21ac3208698bb3542f2e7b5c30558b3b38dec8a47df6192635b7026";
+const printingsSql = "35bd97f52fcf373b91ed63b7a716ee83b10ec1d19471d746d8bc70c1c35965d9";
 const referencesSql = "f87f1c69c73734bebe010da2fce9cc66b5b845914114f52d84f656a1c7ecaee9";
 const listSql = "0aa2726f31e09644c33fb7dbe53362edb4fb17dac08f9744bfa31bd1f182204e";
 const countSql = "0d6e2515e5a60d611e4409829bf2a1f7b08e2af7dbb8a5d4e52a5f0249d27ca4";
@@ -85,6 +86,7 @@ export function setBrowseParityReadSteps(expected: Expectation): readonly ReadSt
   const steps: ReadStep[] = [{ kind: "lookup", digest: lookupSql, params: [expected.slug, ["set", "expansion"]] }];
   if (expected.match) {
     const { batches, typeKey, referenceId, visibleItemIds } = expected.match;
+    steps.push({ kind: "printings", digest: printingsSql, params: [[`${typeKey.length}:${typeKey}${referenceId}`]] });
     for (const ids of batches) {
       steps.push({ kind: "references", digest: referencesSql, params: [ids] });
     }

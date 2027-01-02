@@ -167,6 +167,24 @@ const itemRows: readonly Row[] = [
   }),
   inIndex(searched.hidden, "Pikachu to come", { status: "draft", blueprint_id: card }),
 ];
+/** Cards of a release printed in several editions, by Catalog's words for their printing. */
+export const editionItems: readonly Row[] = [
+  ["1st Edition", "first"],
+  ["1st Edition", "first"],
+  ["Shadowless", "shadowless"],
+  [" Shadowless - Red Cheeks ", "red-cheeks"],
+  ["Standard Set", "standard"],
+  ["Standard Set", "standard"],
+  ["Standard Set Foil", "standard-foil"],
+  ["Parallel Set - Reverse Foil", "reverse"],
+  ["1st Edition", "first", "draft"],
+].map(([valueLabel, value, status = "active"], n) =>
+  inIndex(421 + n, `Card ${n} of an edition`, {
+    status,
+    field_filter_values: [rarity("common"), { ...printing(valueLabel), value }],
+    reference_filter_values: [ofSet("ref-counted")],
+  }),
+);
 
 const dimensions = [
   ["dim_form", "Form"],

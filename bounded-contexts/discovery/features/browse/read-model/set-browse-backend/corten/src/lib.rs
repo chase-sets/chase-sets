@@ -54,7 +54,8 @@ where
             let reads = Arc::clone(&reads);
             async move {
                 let slug = decode_slug(uri.path().rsplit('/').next().unwrap_or_default());
-                match browse_set(&mut reads(), &slug).await {
+                let edition = edition(uri.query().unwrap_or_default());
+                match browse_set(&mut reads(), &slug, edition.as_deref()).await {
                     Ok(Some(page)) => Json(SetDocument(page)).into(),
                     Ok(None) => error(StatusCode::NOT_FOUND, "not_found", "Set not found."),
                     Err(_) => error(
@@ -66,6 +67,13 @@ where
             }
         }))
     })
+}
+
+/// The edition a page is asked of, which is none when it is left empty.
+fn edition(query: &str) -> Option<String> {
+    let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+    let (_, edition) = pairs.find(|(name, _)| *name == "edition")?;
+    (!edition.is_empty()).then(|| decode_slug(edition).into_owned())
 }
 
 // Decode complete escape runs once, keeping an invalid UTF-8 run intact.
