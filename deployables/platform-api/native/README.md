@@ -767,7 +767,8 @@ It is not all that `bootstrap.ts` does:
 1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
    the TypeScript bootstrap.
 2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
-   to wait for it.
+   to wait for it. A page of Auth or Identity that read its events again would keep everybody out for that time, so
+   `native-projection-groups.test.ts` refuses a raised revision of one and says what to do instead.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
