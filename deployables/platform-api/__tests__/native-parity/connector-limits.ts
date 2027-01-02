@@ -460,7 +460,10 @@ export async function troubled(bench: Bench) {
     await allows(false);
     try {
       hosts.cut();
-      await all(`while the database of ${name} takes no connection`);
+      // New tokens are stored in Auth before Channels is asked, in both. So without Channels' database a refresh is no
+      // success either, and the access it replaced is over.
+      const chosen = name === "auth" ? asks : asks.filter(([what]) => what !== "a refresh");
+      await all(`while the database of ${name} takes no connection`, chosen);
     } finally {
       await allows(true);
     }
