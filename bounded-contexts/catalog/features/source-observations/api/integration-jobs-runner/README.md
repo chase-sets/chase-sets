@@ -21,8 +21,8 @@ keeps the lane to itself, logs why, and its host starts with all its other group
 - where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
   `nativePictures` decides, as for the bulk review lane
 - where the worker has an account at Scrydex (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) and runs elsewhere
-  than in staging or production (`catalog-imports`), because the checks of that account are kept from those two alone; see
-  [Scrydex](#scrydex)
+  than in staging or production (`catalog-imports`), because the checks of that account are kept from
+  those two alone; see [Scrydex](#scrydex)
 
 ## One pass
 
