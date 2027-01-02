@@ -24,6 +24,7 @@ mod reading;
 mod tests;
 
 pub use asked::{Order, Ran, run_now};
+pub use reading::{Listed, store};
 
 const CATALOG: &str = "catalog";
 

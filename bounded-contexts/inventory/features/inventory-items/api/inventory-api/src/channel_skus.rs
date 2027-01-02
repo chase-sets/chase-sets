@@ -53,27 +53,47 @@ fn words(value: &str) -> String {
     )
 }
 
-/// `cardKeySql` of a Catalog Item, which has an index.
-fn card_key() -> String {
-    let words = words("card.title");
-    let digits = "substring(split_part(card.card_number, '/', 1) from '([0-9]+)[^0-9]*$')";
+/// `cardKeySql`, which has an index for a Catalog Item.
+pub(crate) fn card_key(name: &str, number: &str) -> String {
+    let words = words(name);
+    let digits = format!("substring(split_part({number}, '/', 1) from '([0-9]+)[^0-9]*$')");
     format!(
         "(CASE WHEN {digits} IS NULL THEN NULLIF(regexp_replace({words}, ' sealed product$', ''), '') \
          ELSE NULLIF(split_part({words}, ' ', 1), '') || '|' || regexp_replace({digits}, '^0+([0-9])', '\\1') END)"
     )
 }
 
+/// `productKeyPattern`
+const PRODUCT: &str = "'^product:[1-9][0-9]{0,15}$'";
+
+/// `candidatesSql`: the cards a listing looks like, where Catalog does not name its SKU.
+pub(crate) fn candidates(link: &str) -> String {
+    let named = words(&format!(
+        "regexp_replace({link}.listing->>'setName', '^.*(: | - )', '')"
+    ));
+    let set = format!("NULLIF({named}, '')");
+    let subtitle = words("coalesce(card.subtitle, '')");
+    let key = card_key("card.title", "card.card_number");
+    format!(
+        "FROM inventory_catalog_items AS card \
+            JOIN inventory_catalog_external_catalog_item_references AS product \
+                ON product.catalog_item_id = card.catalog_item_id AND product.provider_key = 'tcgplayer' \
+                AND product.external_key ~ {PRODUCT} \
+            WHERE {key} = {link}.card_key AND card.status = 'active' \
+                AND substr(product.external_key, 9) <> ALL({link}.refused_product_ids) \
+                AND (cardinality({link}.refused_product_ids) < 8 \
+                    OR coalesce(position(' ' || {set} || ' ' in ' ' || {subtitle} || ' ') > 0, false)) \
+                AND NOT EXISTS (SELECT 1 FROM inventory_catalog_external_product_references AS own \
+                    WHERE own.provider_key = 'tcgplayer' AND own.external_key = 'sku:' || {link}.sku_id)"
+    )
+}
+
 /// `readableSql`: whether there is a TCGplayer product to read a listing's SKU from. Catalog names
 /// it, or a card the listing resembles does.
 static READABLE: LazyLock<String> = LazyLock::new(|| {
-    let named =
-        words("regexp_replace(inventory_channel_sku_links.listing->>'setName', '^.*(: | - )', '')");
-    let set = format!("NULLIF({named}, '')");
-    let subtitle = words("coalesce(card.subtitle, '')");
-    let product = "'^product:[1-9][0-9]{0,15}$'";
-    let key = card_key();
+    let candidates = candidates("inventory_channel_sku_links");
     format!(
-        "((SELECT count(*) = 1 AND bool_and(named_product.external_key ~ {product}) \
+        "((SELECT count(*) = 1 AND bool_and(named_product.external_key ~ {PRODUCT}) \
             FROM inventory_catalog_external_product_references AS named_sku \
             JOIN inventory_catalog_external_catalog_item_references AS named_product \
                 ON named_product.provider_key = 'tcgplayer' \
@@ -81,17 +101,7 @@ static READABLE: LazyLock<String> = LazyLock::new(|| {
                 AND named_product.external_key LIKE 'product:%' \
             WHERE named_sku.provider_key = 'tcgplayer' \
                 AND named_sku.external_key = 'sku:' || inventory_channel_sku_links.sku_id) \
-        OR EXISTS (SELECT 1 FROM inventory_catalog_items AS card \
-            JOIN inventory_catalog_external_catalog_item_references AS product \
-                ON product.catalog_item_id = card.catalog_item_id AND product.provider_key = 'tcgplayer' \
-                AND product.external_key ~ {product} \
-            WHERE {key} = inventory_channel_sku_links.card_key AND card.status = 'active' \
-                AND substr(product.external_key, 9) <> ALL(inventory_channel_sku_links.refused_product_ids) \
-                AND (cardinality(inventory_channel_sku_links.refused_product_ids) < 8 \
-                    OR coalesce(position(' ' || {set} || ' ' in ' ' || {subtitle} || ' ') > 0, false)) \
-                AND NOT EXISTS (SELECT 1 FROM inventory_catalog_external_product_references AS own \
-                    WHERE own.provider_key = 'tcgplayer' \
-                    AND own.external_key = 'sku:' || inventory_channel_sku_links.sku_id)))"
+        OR EXISTS (SELECT 1 {candidates}))"
     )
 });
 
@@ -148,7 +158,7 @@ fn listed(group: Group) -> String {
 }
 
 /// `SKU_ID`
-fn is_sku(text: &str) -> bool {
+pub(crate) fn is_sku(text: &str) -> bool {
     (1..=16).contains(&text.len())
         && !text.starts_with('0')
         && text.bytes().all(|byte| byte.is_ascii_digit())
