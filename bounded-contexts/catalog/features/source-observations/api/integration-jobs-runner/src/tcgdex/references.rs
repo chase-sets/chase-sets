@@ -34,7 +34,9 @@ pub fn by_variant(
             providers.push(provider);
         }
     }
-    let versions = Rules::of(profile).versions(card);
+    let names_of = Rules::of(profile);
+    let versions = names_of.versions(card);
+    let special_holo = names_of.only_holo(card).map(|_| names_of.key("holo"));
     let mut taken = HashSet::new();
     let mut found: Vec<Vec<Reference>> = Vec::new();
     for variant in printed {
@@ -49,8 +51,9 @@ pub fn by_variant(
             .filter(|version| Some(version.rank) == rank && !is_oversized)
             .flat_map(|version| read(version.detail))
             .collect();
-        let is_detailed = variant.source.as_deref().is_some_and(is_detailed);
-        let of_card = match is_oversized || is_detailed {
+        let is_own_print = variant.source.as_deref().is_some_and(is_detailed)
+            || special_holo.as_ref() == Some(&variant.key);
+        let of_card = match is_oversized || is_own_print {
             true => Vec::new(),
             false => read(card),
         };

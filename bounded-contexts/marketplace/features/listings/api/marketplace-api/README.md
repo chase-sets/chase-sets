@@ -19,7 +19,6 @@ from that of Channels.
 | `GET /account/listings/fee-lock-report` | `listings.rs` |
 | `GET /account/listings/target-prices` | `targets.rs` |
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
-| `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
 | `POST /account/listings/prices/bulk` | `batch_changes.rs` |
 | `POST /account/listings/{id}/price` | `listing_changes.rs` |
@@ -61,7 +60,6 @@ from that of Channels.
 | `POST /account/offers/submitted/{id}/resume` | `offer_lifecycle.rs` |
 | `POST /account/offers/submitted/{id}/withdraw` | `offer_lifecycle.rs` |
 | `POST /account/offers/submitted/bulk` | `offer_lifecycle.rs` |
-| `GET /account/offers/public/{id}` | `offers.rs` |
 | `GET /account/offers/matches` | `offers.rs` |
 | `GET /account/offers/matches/{id}` | `offers.rs` |
 | `GET /account/offers/matches/{id}/terms-preview` | `offer_acceptance.rs` |
@@ -97,7 +95,6 @@ from that of Channels.
 | `POST /account/listing-draft-intents/{id}/claim` | `drafts.rs` |
 | `GET /mutation-attempts/{attemptId}` | `recovery.rs`, `attempts.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
-| `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
 | `PUT /listing-gate-policy/{id}` | `gate.rs` |
 | `GET /listing-evidence-policy` | `evidence_policy.rs` |
@@ -131,8 +128,7 @@ A route the TypeScript gains fails that test until it is added here or there.
    whose key is not the listing's own is left out.
 4. The reads of offers need `offers.view`, and those of matches `listings.view` too, because a match tells
    of the seller's own listing or stock. A buyer's own offers are told to that buyer alone, and matches
-   only to a seller who could fill them. `/account/offers/public/{id}` tells anyone who may read offers
-   of one that is open and whose buyer takes offers up now.
+   only to a seller who could fill them.
 5. Where an offer is sent to is told by none of these, and is not read from the database.
 6. Policies and what a buyer pays with need `offers.view` too. They tell only of the caller's own account,
    and another account's policy is not found.

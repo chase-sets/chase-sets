@@ -230,7 +230,6 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing.2":
     "Authentication context missing.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.required": "Authentication required.",
-  "marketplace.features.listings.api.listingGatePolicyRoute.document.not.found": "Policy document not found.",
   "marketplace.features.listings.api.listingGatePolicyRoute.forbidden": "Forbidden.",
   "marketplace.features.listings.api.listingGatePolicyRoute.request.failed": "Request failed.",
   "marketplace.features.listings.api.route.authentication.context.missing": "Authentication context missing.",
