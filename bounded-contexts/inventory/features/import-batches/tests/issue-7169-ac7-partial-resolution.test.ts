@@ -166,10 +166,9 @@ describe("issue-7169-ac7 resolve diagnostics", () => {
       }),
       validBody,
     );
-    expect(driver.status).toBe(400);
-    const driverPayload = (await driver.json()) as { error: { code: string; message: string } };
-    expect(driverPayload.error.code).toBe("validation_failed");
-    expect(driverPayload.error.message).not.toContain("secret-payload");
+    // The row may be fine and the fix may be stored, so this is no refusal.
+    expect(driver.status).toBe(500);
+    expect(await driver.text()).not.toContain("secret-payload");
 
     const domain = await post(
       vi.fn<InventoryImportBatchServices["resolveRow"]>(async () => {

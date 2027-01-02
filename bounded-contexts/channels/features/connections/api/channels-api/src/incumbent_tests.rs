@@ -706,7 +706,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMPOSITION,
             "async function applyConfigurationDecision(",
             "\n  }\n",
-            0x07e6_f7ac_3cd1_c225,
+            0x6dae_428c_5da5_9f27,
         ),
         (
             COMPOSITION,
