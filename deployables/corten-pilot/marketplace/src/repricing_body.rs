@@ -102,7 +102,7 @@ pub fn bind(body: &mut Value, source: Value) {
 /// What a recognized authoring intent was written with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    Preset { preset: Preset, knob: f64, age: i64 },
+    Preset { preset: Preset, knob: f64, age: i64, above_low: bool },
     Goal { goal_id: String, goal_version: f64 },
 }
 
@@ -128,7 +128,12 @@ pub fn recognize(body: &Value) -> Option<Source> {
             let preset = Preset::read(source["preset"].as_str()?)?;
             let (knob, age) = (source["knob"].as_f64()?, source["ageDays"].as_f64()?);
             body["rules"][0]["directive"]["currencyCode"].as_str().filter(|code| !code.is_empty())?;
-            (knob.is_finite() && age.fract() == 0.0).then_some(Source::Preset { preset, knob, age: age as i64 })
+            (knob.is_finite() && age.fract() == 0.0).then_some(Source::Preset {
+                preset,
+                knob,
+                age: age as i64,
+                above_low: source["notBelowLowPrice"] == true,
+            })
         }
         "goal" => {
             let parameters = source.get("parameters").filter(|p| p.is_object())?;
@@ -319,7 +324,9 @@ pub fn new_condition(kind: &str) -> Option<Value> {
 pub fn new_anchor(source: &str) -> Value {
     match source {
         "comp-percentile" => json!({ "source": source, "percentile": null }),
-        "lowest-competing-ask" | "last-sold" => json!({ "source": source }),
+        "lowest-competing-ask" | "last-sold" | "tcgplayer-market-price" | "tcgplayer-low-price" => {
+            json!({ "source": source })
+        }
         _ => json!({ "source": "market-estimate" }),
     }
 }
@@ -337,7 +344,14 @@ pub const CONDITIONS: [&str; 8] = [
 ];
 
 /// The anchors a seller may choose (`anchorControlItems`: a Pricing Goal is not one).
-pub const ANCHORS: [&str; 4] = ["market-estimate", "lowest-competing-ask", "comp-percentile", "last-sold"];
+pub const ANCHORS: [&str; 6] = [
+    "market-estimate",
+    "lowest-competing-ask",
+    "comp-percentile",
+    "last-sold",
+    "tcgplayer-market-price",
+    "tcgplayer-low-price",
+];
 
 /// The number a condition of `kind` holds, by its key.
 pub fn condition_number(kind: &str) -> Option<&'static str> {

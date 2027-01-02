@@ -6,6 +6,7 @@ import {
   evaluateRepricingListing,
   matchRepricingRule,
   reachPortfolioAnchor,
+  usesExportPrices,
   type RepricingListingEvaluation,
   type RepricingListingEvaluationInput,
   type RepricingMarketInputSnapshot,
@@ -172,7 +173,9 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
     (rule) =>
       rule.directive.anchorChain.some((anchor) => anchor.source === "curve-objective") ||
       rule.directive.guardrails?.some(
-        (guard) => guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard),
+        (guard) =>
+          guard.kind !== "tcgplayer-low-price-floor" &&
+          (guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard)),
       ),
   );
 }
@@ -268,6 +271,8 @@ function listingSnapshot(
     economics: listing.economics,
     economicsRevision: listing.economicsRevision,
     shippingBaskets: listing.shippingBaskets,
+    ...(round.exportPrices ? { exportPrices: round.exportPrices.get(listing.listingId) ?? null } : {}),
+    ...(round.keptForEbay?.has(listing.listingId) ? { keptForEbay: true } : {}),
   };
 }
 

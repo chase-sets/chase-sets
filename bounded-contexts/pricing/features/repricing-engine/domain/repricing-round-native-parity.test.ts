@@ -27,6 +27,7 @@ import {
   sweepDailyReturnHurdles,
   type HurdleSweepListing,
 } from "../../repricing-policies/domain/portfolio/preview";
+import type { RepricingRoundInputs } from "../read-model/queries";
 import { generateRound, type GeneratedRound } from "../tests/round-generator";
 import type { RepricingAnchorTrace, RepricingExhaustedAnchor, RepricingListingEvaluation } from "./evaluate";
 import { planRepricingRound, readsDemandCurve, requiresGoalEconomics } from "./round";
@@ -64,7 +65,13 @@ for (const goal of [holdValueGoal, cashTargetGoal]) {
 
 /** What the TypeScript answers for a round. */
 function incumbent({ round, capturedAt, policy }: GeneratedRound): Answer {
-  const inputs = { ...round, sellerMarketCurves: new Map(Object.entries(round.sellerMarketCurves)) };
+  const { sellerMarketCurves, exportPrices, keptForEbay, ...rest } = round;
+  const inputs: RepricingRoundInputs = {
+    ...rest,
+    sellerMarketCurves: new Map(Object.entries(sellerMarketCurves)),
+    ...(exportPrices ? { exportPrices: new Map(Object.entries(exportPrices)) } : {}),
+    ...(keptForEbay ? { keptForEbay: new Set(keptForEbay) } : {}),
+  };
   plans = [];
   try {
     const needsEconomics = inputs.listings.map((listing) => requiresGoalEconomics(inputs, listing, capturedAt, policy));
@@ -93,6 +100,7 @@ const outcomes = [
     "terminal-notify-only": true,
     "currency-input-incomplete-or-mismatched": true,
     "hopeless-forecast-hold": true,
+    "listed-on-ebay": true,
   }),
   ...every<RepricingListingEvaluation["flags"][number]>("flag", {
     "floor-binding": true,
@@ -100,6 +108,7 @@ const outcomes = [
     "max-move-binding": true,
     "band-binding": true,
     "evidence-floor-binding": true,
+    "tcgplayer-low-binding": true,
   }),
   ...every<RepricingAnchorTrace["source"]>("anchor", {
     "market-estimate": true,
@@ -107,6 +116,8 @@ const outcomes = [
     "comp-percentile": true,
     "last-sold": true,
     "curve-objective": true,
+    "tcgplayer-market-price": true,
+    "tcgplayer-low-price": true,
   }),
   ...every<RepricingAnchorTrace["stratum"]>("stratum", {
     "market-estimate": true,
@@ -114,6 +125,8 @@ const outcomes = [
     "any-ask": true,
     "last-sold": true,
     "curve-objective": true,
+    "tcgplayer-market-price": true,
+    "tcgplayer-low-price": true,
   }),
   ...pricingGoalDefinitions().map(({ id }) => `goal ${id}`),
   "goal unprofitable",
@@ -300,6 +313,7 @@ describe.skipIf(!binary)("the native repricing round planner", () => {
       "market-evidence-floor": true,
       "hopeless-forecast-hold": true,
       "shipping-threshold-snap": true,
+      "tcgplayer-low-price-floor": true,
     } satisfies Record<RepricingGuardrail["kind"], true>);
     const [registry] = askNative(binary, ["registry"]) as [
       Readonly<{ goals: readonly { id: string }[]; guardrails: unknown }>,

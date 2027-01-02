@@ -14,6 +14,7 @@ import { createGuardrailRegistry, type RepricingGuardrail } from "./guardrails/r
 import { marketEvidenceFloor } from "./guardrails/market-evidence-floor";
 import { hopelessForecastHold } from "./guardrails/hopeless-forecast-hold";
 import { shippingThresholdSnap } from "./guardrails/shipping-threshold-snap";
+import { tcgplayerLowPriceFloor } from "./guardrails/tcgplayer-low-price-floor";
 import {
   REPRICING_POLICY_ANCHOR_CHAIN_CAP,
   REPRICING_POLICY_COMP_PERCENTILE_MAX,
@@ -39,7 +40,12 @@ const pricingGoals = createPricingGoalRegistry([
 export const pricingGoalDefinitions = () => pricingGoals.definitions();
 /** Null when the authored goal version is no longer registered (retired). */
 export const resolvePricingGoal = (goalId: string, goalVersion: number) => pricingGoals.resolve(goalId, goalVersion);
-const guardrailKinds = createGuardrailRegistry([marketEvidenceFloor, hopelessForecastHold, shippingThresholdSnap]);
+const guardrailKinds = createGuardrailRegistry([
+  marketEvidenceFloor,
+  hopelessForecastHold,
+  shippingThresholdSnap,
+  tcgplayerLowPriceFloor,
+]);
 export const resolveRepricingGuardrail = (kind: string) => guardrailKinds.resolve(kind);
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -152,6 +158,9 @@ export type RepricingAnchor =
     }>
   | Readonly<{ source: "comp-percentile"; percentile: number }>
   | Readonly<{ source: "last-sold" }>
+  /** TCGplayer's own prices of the seller's exact SKU, from that seller's newest Live export and nobody else's. */
+  | Readonly<{ source: "tcgplayer-market-price" }>
+  | Readonly<{ source: "tcgplayer-low-price" }>
   | Readonly<{ source: "curve-objective"; goalId: string; goalVersion: number; parameters: Record<string, number> }>;
 
 export type RepricingOffset =

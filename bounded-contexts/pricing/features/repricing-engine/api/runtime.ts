@@ -71,6 +71,7 @@ import {
   type RepricingRoundListing,
 } from "../read-model/queries";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { SellerExportPriceReaders } from "../read-model/seller-export-prices";
 import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 
 const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
@@ -175,6 +176,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   economics: Pick<EconomicsServices, "resolve" | "resolveFromRecordedTerms">;
   sellerMarketNames?: OwnMarketNamesReader | undefined;
+  sellerExportPrices?: SellerExportPriceReaders | undefined;
 }>;
 
 export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunServices> &
@@ -406,6 +408,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       policy,
       sellerMarketPolicies: await resolveSellerMarketPolicies(),
       ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+      ...(deps.sellerExportPrices ? { sellerExportPrices: deps.sellerExportPrices } : {}),
       economics: deps.economics,
     });
     return planRepricingRound(round, capturedAt, policy);
@@ -521,13 +524,20 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   };
 
   return {
-    ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics, deps.sellerMarketNames),
+    ...createRepricingDryRunServices(
+      deps.db,
+      resolvePolicy,
+      deps.economics,
+      deps.sellerMarketNames,
+      deps.sellerExportPrices,
+    ),
     ...createOpeningPriceServices({
       db: deps.db,
       economics: deps.economics,
       resolvePolicy,
       resolveSellerMarketPolicies,
       sellerMarketNames: deps.sellerMarketNames,
+      sellerExportPrices: deps.sellerExportPrices,
     }),
     enqueueMarketPriceSignal,
     enqueueCompetingAskSignal,
@@ -637,6 +647,7 @@ async function executeAdmittedProductRound(
     policy,
     sellerMarketPolicies,
     ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+    ...(deps.sellerExportPrices ? { sellerExportPrices: deps.sellerExportPrices } : {}),
     economics: deps.economics,
   });
   // Forecasts are fixed from the curve and the provider weeks as read now; a week's count changes later.

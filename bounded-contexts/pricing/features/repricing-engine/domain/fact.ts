@@ -26,7 +26,8 @@ export type RepricingEvaluationSkipReason =
   | "resume-hysteresis"
   | "repause-cooldown"
   | "command-error"
-  | "hopeless-forecast-hold";
+  | "hopeless-forecast-hold"
+  | "listed-on-ebay";
 
 export type RepricingGoalInputs = Readonly<{
   curveVersion: number | null;

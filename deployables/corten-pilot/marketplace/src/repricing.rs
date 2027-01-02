@@ -72,17 +72,19 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Track,
+    Follow,
     Beat,
     Premium,
     Slow,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 4] = [Preset::Track, Preset::Beat, Preset::Premium, Preset::Slow];
+    pub const ALL: [Preset; 5] = [Preset::Track, Preset::Follow, Preset::Beat, Preset::Premium, Preset::Slow];
 
     pub fn key(self) -> &'static str {
         match self {
             Preset::Track => "track-market",
+            Preset::Follow => "follow-tcgplayer",
             Preset::Beat => "beat-lowest",
             Preset::Premium => "premium",
             Preset::Slow => "slow-stock",
@@ -106,6 +108,7 @@ impl Preset {
     pub fn title(self, t: RepricingMsg) -> &'static str {
         match self {
             Preset::Track => t.editor_preset_track(),
+            Preset::Follow => t.editor_preset_follow_tcgplayer(),
             Preset::Beat => t.editor_preset_beat(),
             Preset::Premium => t.editor_preset_premium(),
             Preset::Slow => t.editor_preset_slow(),
@@ -128,6 +131,8 @@ pub struct Editor {
     pub knob: i64,
     /// The listing age the preset reads, when it reads one (slow stock).
     pub age: Option<i64>,
+    /// Don't go below TCGplayer's low price, when the preset offers that.
+    pub above_low: Option<bool>,
     pub currency: String,
     pub floor: Floor,
     pub scope: RepricingScope,
@@ -152,6 +157,7 @@ impl Editor {
         let name = if changed || input.name.is_none() { preset.title(t).to_owned() } else { text(&input.name) };
         let knob = held(controls.knob, &input.knob);
         let age = controls.age_days.map(|range| held(range, &input.age));
+        let above_low = controls.offers_low_price_floor.then(|| !changed && input.above_low.as_deref() == Some("1"));
         let defaults = &facts.editor_defaults;
         let currency = match input.currency.as_deref().map(str::trim) {
             Some(code) => code.to_owned(),
@@ -177,7 +183,7 @@ impl Editor {
             }
             _ => RepricingScope::AllListings,
         };
-        Editor { name, preset, knob, age, currency, floor, scope }
+        Editor { name, preset, knob, age, above_low, currency, floor, scope }
     }
 
     /// The prompt has what a preview needs: a currency and a floor's amount (marketplace's
@@ -224,13 +230,16 @@ impl Editor {
         if let Some(age) = self.age {
             request["ageDays"] = json!(age);
         }
+        if self.above_low == Some(true) {
+            request["notBelowLowPrice"] = json!(true);
+        }
         request
     }
 
     /// The preset's controls for a body whose intent is this preset (`recognizeAuthoringIntent`),
-    /// as a revise opens them: the policy's name, scope, currency and floor. `age` is the intent's
-    /// when the preset reads one.
-    pub fn of_preset(body: &Value, preset: Preset, knob: f64, age: Option<i64>) -> Editor {
+    /// as a revise opens them: the policy's name, scope, currency and floor. `age` and `above_low` are
+    /// the intent's when the preset reads them.
+    pub fn of_preset(body: &Value, preset: Preset, knob: f64, age: Option<i64>, above_low: Option<bool>) -> Editor {
         let directive = &body["rules"][0]["directive"];
         let floor = &directive["floor"];
         let floor = match floor["mode"].as_str() {
@@ -245,6 +254,7 @@ impl Editor {
             preset,
             knob: knob.round() as i64,
             age,
+            above_low,
             currency: directive["currencyCode"].as_str().unwrap_or_default().to_owned(),
             floor,
             scope: serde_json::from_value(body["scope"].clone()).unwrap_or(RepricingScope::AllListings),
@@ -256,7 +266,7 @@ impl Editor {
     /// these. (A name is not part of a run.)
     pub fn previewed_by(&self, run: &RepricingDryRun) -> bool {
         let body = &run.body;
-        let Some(Source::Preset { preset, knob, age }) = recognize(body) else {
+        let Some(Source::Preset { preset, knob, age, above_low }) = recognize(body) else {
             return false;
         };
         let directive = &body["rules"][0]["directive"];
@@ -264,6 +274,7 @@ impl Editor {
         preset == self.preset
             && knob == self.knob as f64
             && self.age.is_none_or(|own| own == age)
+            && self.above_low.unwrap_or_default() == above_low
             && directive["currencyCode"].as_str() == Some(self.currency.as_str())
             && directive["floor"] == self.floor_json()
             && serde_json::to_value(&self.scope).is_ok_and(|scope| scope == body["scope"])
@@ -290,6 +301,7 @@ impl Editor {
             from: Some(self.preset.key().into()),
             knob: Some(self.knob.to_string()),
             age: self.age.map(|age| age.to_string()),
+            above_low: self.above_low.filter(|on| *on).map(|_| "1".into()),
             currency: Some(self.currency.clone()),
             floor: Some(floor.into()),
             amount,
@@ -318,6 +330,8 @@ pub struct Place {
     pub from: Option<String>,
     pub knob: Option<String>,
     pub age: Option<String>,
+    /// `1`: don't go below TCGplayer's low price.
+    pub above_low: Option<String>,
     pub currency: Option<String>,
     pub floor: Option<String>,
     pub amount: Option<String>,
@@ -346,6 +360,8 @@ pub struct EditorInput {
     pub from: Option<String>,
     pub knob: Option<String>,
     pub age: Option<String>,
+    /// `1`: don't go below TCGplayer's low price.
+    pub above_low: Option<String>,
     pub currency: Option<String>,
     pub floor: Option<String>,
     pub amount: Option<String>,
@@ -368,6 +384,7 @@ impl Place {
             from: self.from.clone(),
             knob: self.knob.clone(),
             age: self.age.clone(),
+            above_low: self.above_low.clone(),
             currency: self.currency.clone(),
             floor: self.floor.clone(),
             amount: self.amount.clone(),
@@ -1090,9 +1107,15 @@ mod tests {
     /// The presets Pricing offers (`presets`).
     fn catalog() -> Vec<PresetControls> {
         let range = |min, max, default_value| crate::api::PresetRange { min, max, default_value };
-        let preset = |key: &str, knob, age_days| PresetControls { preset: key.to_owned(), knob, age_days };
+        let preset = |key: &str, knob, age_days| PresetControls {
+            preset: key.to_owned(),
+            knob,
+            age_days,
+            offers_low_price_floor: key == "follow-tcgplayer",
+        };
         vec![
             preset("track-market", range(-25, 25, 0), None),
+            preset("follow-tcgplayer", range(-25, 25, 0), None),
             preset("beat-lowest", range(0, 15, 2), None),
             preset("premium", range(0, 30, 5), None),
             preset("slow-stock", range(0, 30, 10), Some(range(14, 180, 45))),
@@ -1126,6 +1149,7 @@ mod tests {
                 "from" => input.from = value,
                 "knob" => input.knob = value,
                 "age" => input.age = value,
+                "aboveLow" => input.above_low = value,
                 "currency" => input.currency = value,
                 "floor" => input.floor = value,
                 "amount" => input.amount = value,

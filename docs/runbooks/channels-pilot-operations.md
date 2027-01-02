@@ -151,6 +151,36 @@ through `apply-recommendations`; the action redirects to
 the open list. There is no separate "activate policy" toggle distinct from
 applying recommendations on this route.
 
+### Repricing From A Seller's TCGplayer Export
+
+A policy can follow TCGplayer's market price in the seller's own Live export (the preset "Follow TCGplayer's market
+price"). The export is renewed about every six hours and counts for 24 hours. Without a fresh price the card keeps its
+price, and the policy's page says why.
+
+**Before the first such policy.** Every API server and worker of the environment must run a release that knows it,
+the native repricing and preview lanes included. An older worker can't read the new starting prices and fails the
+whole round of a card, for every seller who prices that card. Check the running images, then preview the policy: a
+preview that completes shows that its lane knows them.
+
+**Before a rollback** to a release without it, in this order:
+
+1. In a read-only session on Pricing's database, list the policies that use the export:
+
+   ```sql
+   SELECT policy_id, seller_account_id, status
+   FROM pricing_repricing_policies
+   WHERE position('"tcgplayer-' IN rules::text) > 0 AND status = 'active';
+   ```
+
+2. Have their sellers pause them, or stop repricing for the account. Listings keep their prices.
+3. Wait until no preview is open: no row of `pricing_repricing_dry_run_jobs` is `queued` or `running`. Rounds need no
+   wait, because a round reads only active policies.
+4. Roll back. Leave the policies paused until every server and worker runs the newer release again.
+
+**Cards that are on eBay too** keep their price under such a policy, with the reason "this card is also on eBay".
+eBay's API licence asks for its written consent before prices there follow another site's. Don't change
+`EBAY_PRICES_MAY_FOLLOW_OTHER_SITES` without that consent on record.
+
 ### Inbound-Dark Clamp
 
 The manual sync section on `/account/channels/<connectionId>` shows whether

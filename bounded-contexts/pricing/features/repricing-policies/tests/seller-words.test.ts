@@ -25,6 +25,7 @@ const skipReasons = {
   "repause-cooldown": true,
   "command-error": true,
   "hopeless-forecast-hold": true,
+  "listed-on-ebay": true,
 } as const satisfies Record<RepricingEvaluationSkipReason, true>;
 
 const outcomes = {
@@ -39,6 +40,7 @@ const clamps = {
   ceiling: true,
   maxMove: true,
   evidenceFloor: true,
+  tcgplayerLow: true,
 } as const satisfies Record<keyof RepricingClampTrace, true>;
 
 // A new starting price also goes into `anchor` in the marketplace's `views/repricing_page.rs`,
@@ -49,6 +51,8 @@ const startingPrices = {
   "any-ask": ["stratum.lowestAnyListing", "stratum.lowestAnyListingBandFloor"],
   "last-sold": ["stratum.lastSold"],
   "curve-objective": ["anchor.goalSolved"],
+  "tcgplayer-market-price": ["stratum.tcgplayerMarketPrice"],
+  "tcgplayer-low-price": ["stratum.tcgplayerLowPrice"],
 } as const satisfies Record<RepricingAnchorTrace["stratum"], readonly string[]>;
 
 const ownFilters = ["changed", "paused-for-missing-input", "floor-binding", "spiral-breaker"];

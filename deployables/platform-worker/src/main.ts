@@ -22,6 +22,8 @@ import {
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
   createEbayCardOriginAuthority,
+  createListingsKeptForEbayReader,
+  createLiveExportPriceReader,
   isChannelsServices,
 } from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
@@ -46,6 +48,7 @@ import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
   createInventoryChannelSkuNameReader,
+  createInventoryProductSkuReader,
   createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryCutoverAuthorityForPool,
@@ -344,6 +347,15 @@ const pricingHostPorts = createPricingHostPorts({
   },
   ...(pools.inventory
     ? { sellerMarketNames: createInventoryChannelSkuNameReader(() => runtime?.services.inventory) }
+    : {}),
+  ...(pools.inventory && pools.channels
+    ? {
+        sellerExportPrices: {
+          productSkus: createInventoryProductSkuReader(() => runtime?.services.inventory),
+          skuPrices: createLiveExportPriceReader(pools.channels),
+          keptForEbay: createListingsKeptForEbayReader(pools.channels),
+        },
+      }
     : {}),
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;

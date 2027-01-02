@@ -66,6 +66,8 @@ fn anchor_name(t: RepricingMsg, source: &str) -> &'static str {
         "lowest-competing-ask" => t.editor_anchor_lowest(),
         "comp-percentile" => t.editor_anchor_percentile(),
         "last-sold" => t.editor_anchor_last_sold(),
+        "tcgplayer-market-price" => t.editor_anchor_tcgplayer_market(),
+        "tcgplayer-low-price" => t.editor_anchor_tcgplayer_low(),
         _ => t.editor_anchor_market(),
     }
 }
@@ -588,6 +590,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
     let rounding = mode(&directive["rounding"], "mode");
     let terminal = mode(&directive["terminal"], "kind");
     let value_of = |part: &Value| if mode(part, "mode") == "percent" { shown(&part["percent"]) } else { shown(&part["amount"]) };
+    let above_low = directive["guardrails"]
+        .as_array()
+        .is_some_and(|limits| limits.iter().any(|limit| limit["kind"] == "tcgplayer-low-price-floor"));
     let terminal_value = match terminal {
         "pause" => Some((t.editor_terminal_reason(), shown(&directive["terminal"]["reason"]))),
         "fallback-price" => Some((t.editor_terminal_amount(), shown(&directive["terminal"]["amount"]))),
@@ -649,6 +654,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             }
         </label>
         <FloorFields t={t} rule={rule} floor={&directive["floor"]} />
+        if above_low {
+            <p class={Hint} data-repricing-above-low="true">{t.editor_low_price_floor()}</p>
+        }
         <label class={Field}>
             <span class={Label}>{t.editor_ceiling()}</span>
             <select name={row.ceiling}>
@@ -846,6 +854,9 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             }
             if source == "last-sold" {
                 <p class={Hint} data-repricing-last-sold="true">{t.editor_anchor_last_sold_help()}</p>
+            }
+            if matches!(source, "tcgplayer-market-price" | "tcgplayer-low-price") {
+                <p class={Hint} data-repricing-export-price="true">{t.editor_anchor_tcgplayer_help()}</p>
             }
             if source == "comp-percentile" {
                 <label class={Field}>

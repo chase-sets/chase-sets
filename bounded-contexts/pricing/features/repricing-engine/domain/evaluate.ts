@@ -62,6 +62,14 @@ export type RepricingListingEconomics =
   | EconomicsForPricingGoal
   | Readonly<{ availability: "unavailable"; reason: "inventory-item-missing" }>;
 
+/** TCGplayer's prices of a listing's own SKU, in US dollars, as the seller's newest Live export gave them. */
+export type RepricingExportPrices = Readonly<{
+  marketAmount: string | null;
+  lowAmount: string | null;
+  exportedAt: string;
+  freshUntil: string;
+}>;
+
 export type RepricingMarketInputSnapshot = Readonly<{
   catalogItemId: string;
   productId: string;
@@ -81,6 +89,9 @@ export type RepricingMarketInputSnapshot = Readonly<{
   economics: RepricingListingEconomics | null;
   economicsRevision?: string | null;
   shippingBaskets?: ShippingBaskets | null;
+  exportPrices?: RepricingExportPrices | null;
+  /** The listing is, or may be, on eBay too, and its price may not follow another site's. */
+  keptForEbay?: boolean;
 }>;
 
 export type RepricingListingEvaluationInput = Readonly<{
@@ -103,6 +114,7 @@ export type RepricingClampTrace = Readonly<{
   ceiling: boolean;
   maxMove: boolean;
   evidenceFloor?: boolean;
+  tcgplayerLow?: boolean;
 }>;
 
 /** A curve-objective anchor's goal, read back at the evaluation's final price. */
@@ -117,13 +129,22 @@ export type RepricingGoalTrace = Readonly<{
 }>;
 
 export type RepricingAnchorTrace = Readonly<{
-  source: "market-estimate" | "lowest-competing-ask" | "comp-percentile" | "last-sold" | "curve-objective";
+  source: RepricingAnchor["source"];
   amount: string;
-  stratum: "market-estimate" | "hard-ask" | "any-ask" | "last-sold" | "curve-objective";
+  stratum:
+    | "market-estimate"
+    | "hard-ask"
+    | "any-ask"
+    | "last-sold"
+    | "curve-objective"
+    | "tcgplayer-market-price"
+    | "tcgplayer-low-price";
   contributingListingCount: number;
   goal?: RepricingGoalTrace;
   /** The sales a last-sold anchor took the middle price of, newest first. */
   sales?: readonly Readonly<{ amount: string; soldAt: string }>[];
+  /** When the seller's Live export that gave a TCGplayer price was taken. */
+  exportedAt?: string;
 }>;
 
 export type RepricingExhaustedAnchor = Readonly<{
@@ -148,6 +169,7 @@ export type RepricingListingEvaluation = Readonly<{
     | "max-move-binding"
     | "band-binding"
     | "evidence-floor-binding"
+    | "tcgplayer-low-binding"
   )[];
   action: "update-price" | "hold" | "pause" | "notify-only" | "no-reprice";
   skipReason:
@@ -158,6 +180,7 @@ export type RepricingListingEvaluation = Readonly<{
     | "terminal-notify-only"
     | "currency-input-incomplete-or-mismatched"
     | "hopeless-forecast-hold"
+    | "listed-on-ebay"
     | null;
   /** The round's Portfolio Plan this listing belongs to, whether the plan priced or held it. */
   portfolioPlanId?: string;
@@ -199,6 +222,21 @@ function evaluateMatchedListing(
     return noReprice(listing, 0, listing.rules[0]?.directive);
   }
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
+  if (snapshot.keptForEbay && usesExportPrices(rule.directive)) {
+    return {
+      listingId: compatibleListing.listingId,
+      currentPriceAmount: compatibleListing.currentPriceAmount,
+      targetPriceAmount: null,
+      ruleIndex,
+      anchor: null,
+      exhaustedAnchors: [],
+      clamps: { floor: false, ceiling: false, maxMove: false },
+      tolerance: rule.directive.tolerance,
+      flags: [],
+      action: "hold",
+      skipReason: "listed-on-ebay",
+    };
+  }
 
   const resolved = resolveAnchor(
     rule.directive,
@@ -309,6 +347,7 @@ export function reachPortfolioAnchor(
   if (!match) return null;
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
   const { anchorChain } = rule.directive;
+  if (snapshot.keptForEbay && usesExportPrices(rule.directive)) return null;
   const anchorIndex = anchorChain.findIndex(isPortfolioAnchor);
   if (anchorIndex < 0) return null;
   const earlier = resolveAnchor(
@@ -356,6 +395,14 @@ export function reachPortfolioAnchor(
       },
     },
   };
+}
+
+/** Whether a rule prices from, or is held up by, the TCGplayer prices in the seller's own Live export. */
+export function usesExportPrices({ anchorChain, guardrails }: RepricingRuleDirective): boolean {
+  return (
+    anchorChain.some(({ source }) => source === "tcgplayer-market-price" || source === "tcgplayer-low-price") ||
+    (guardrails?.some((guard) => guard.kind === "tcgplayer-low-price-floor") ?? false)
+  );
 }
 
 /** A curve-objective anchor whose goal is selectable and resolves a Portfolio Plan. */
@@ -595,6 +642,24 @@ function resolveAnchor(
         exhaustedAnchors.push({ source: candidate.source, ...lastSold });
         break;
       }
+      case "tcgplayer-market-price":
+      case "tcgplayer-low-price": {
+        const price = exportPrice(snapshot, candidate.source, targetCurrencyCode);
+        if (price.state === "present") {
+          return {
+            anchor: {
+              source: candidate.source,
+              amount: price.amount,
+              stratum: candidate.source,
+              contributingListingCount: 0,
+              exportedAt: price.exportedAt,
+            },
+            exhaustedAnchors,
+          };
+        }
+        exhaustedAnchors.push({ source: candidate.source, state: price.state });
+        break;
+      }
       case "curve-objective": {
         const goal = resolvePricingGoal(candidate.goalId, candidate.goalVersion);
         if (
@@ -654,6 +719,25 @@ function resolveAnchor(
   }
 
   return { anchor: null, exhaustedAnchors };
+}
+
+/** One of the two TCGplayer prices of the listing's own SKU; absent when the export has no row or no amount for it. */
+function exportPrice(
+  snapshot: RepricingMarketInputSnapshot,
+  source: "tcgplayer-market-price" | "tcgplayer-low-price",
+  targetCurrencyCode: string,
+):
+  | Readonly<{ state: "present"; amount: string; exportedAt: string }>
+  | Readonly<{ state: Exclude<RepricingInputState, "present"> }> {
+  const prices = snapshot.exportPrices;
+  const amount = (source === "tcgplayer-market-price" ? prices?.marketAmount : prices?.lowAmount) ?? null;
+  if (!prices || amount === null) return { state: "absent" };
+  const state = evidenceState(
+    { currencyCode: "USD", freshUntil: prices.freshUntil },
+    targetCurrencyCode,
+    snapshot.capturedAt,
+  );
+  return state === "present" ? { state, amount, exportedAt: prices.exportedAt } : { state };
 }
 
 /** Currency before freshness, ISO codes compared case-insensitively; missing or unparseable freshness is stale. */
@@ -770,11 +854,26 @@ function evaluateTarget(
     ),
   );
   const ceiling = resolveCeiling(anchorCents, directive);
-  const clamps: { floor: boolean; ceiling: boolean; maxMove: boolean; evidenceFloor?: boolean } = {
+  const clamps: {
+    floor: boolean;
+    ceiling: boolean;
+    maxMove: boolean;
+    evidenceFloor?: boolean;
+    tcgplayerLow?: boolean;
+  } = {
     floor: false,
     ceiling: false,
     maxMove: false,
   };
+  const preMaxMove = applyGuardrails("pre-max-move", directive, guardrailEvidence, target);
+  if (preMaxMove.outcome === "hold") {
+    return hold(preMaxMove.reason);
+  }
+  target = preMaxMove.targetCents;
+  // TCGplayer's low price is the only clamp registered before the movement limit.
+  if (preMaxMove.clamped) {
+    clamps.tcgplayerLow = true;
+  }
 
   // The movement guard constrains the proposal first; a post-max-move
   // guardrail may then raise it. Seller-authored floor/ceiling clamps are
@@ -795,7 +894,7 @@ function evaluateTarget(
     return hold(postMaxMove.reason);
   }
   target = postMaxMove.targetCents;
-  // The Market-Evidence Floor is the only registered clamp kind.
+  // The Market-Evidence Floor is the only clamp registered in these two slots.
   if (preOffset.clamped || postMaxMove.clamped) {
     clamps.evidenceFloor = true;
   }
@@ -836,6 +935,7 @@ function evaluateTarget(
     ...(clamps.ceiling ? (["ceiling-binding"] as const) : []),
     ...(clamps.maxMove ? (["max-move-binding"] as const) : []),
     ...(clamps.evidenceFloor ? (["evidence-floor-binding"] as const) : []),
+    ...(clamps.tcgplayerLow ? (["tcgplayer-low-binding"] as const) : []),
   ];
 
   return {
@@ -902,6 +1002,7 @@ function captureGuardrailEvidence(
   const estimateCents = estimate === null ? null : tryMoneyToCents(estimate.amount);
   // Present evidence is never null: evidenceState reports a null input as absent.
   const curveState = evidenceState(snapshot.demandCurve, currencyCode, snapshot.capturedAt);
+  const low = exportPrice(snapshot, "tcgplayer-low-price", currencyCode);
   const curve: GuardrailCurveSummary =
     curveState !== "present"
       ? { state: curveState }
@@ -935,6 +1036,9 @@ function captureGuardrailEvidence(
       })),
     hardAskOutlierPriceRatio: snapshot.hardAskOutlierPriceRatio,
     curve,
+    ...(directive.guardrails?.some((guard) => guard.kind === "tcgplayer-low-price-floor")
+      ? { tcgplayerLowCents: low.state === "present" ? moneyToCents(low.amount) : null }
+      : {}),
     ...(directive.guardrails?.some(usesShippingThreshold)
       ? {
           shipping: {

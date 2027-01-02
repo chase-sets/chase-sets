@@ -14,13 +14,14 @@ import {
   type ShippingBaskets,
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
-import type { RepricingListingEconomics } from "../domain/evaluate";
+import type { RepricingExportPrices, RepricingListingEconomics } from "../domain/evaluate";
 import type { RepricingRecentSale } from "../domain/last-sold";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
-import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
+import { readsDemandCurve, readsExportPrices, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
 import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
+import { readListingsKeptForEbay, readSellerExportPrices, type SellerExportPriceReaders } from "./seller-export-prices";
 import { readSellerMarketNames, type OwnMarketNamesReader } from "./seller-market-names";
 
 /** A curve read that throws fails the round; an absent curve never does. */
@@ -54,6 +55,8 @@ export type RepricingRoundCapture = Readonly<{
   sellerMarketPolicies?: SellerMarketCurvePolicies;
   /** The seller's own names for a product no shared sale names; without it such a product has no private curve. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** TCGplayer's prices in the seller's own Live export; without them such an anchor is absent. */
+  sellerExportPrices?: SellerExportPriceReaders;
 }>;
 
 export type RepricingRoundListing = Readonly<{
@@ -106,6 +109,10 @@ export type RepricingRoundInputs = Readonly<{
   }>;
   sellerMarketCurves?: ReadonlyMap<string, DemandCurveWithPoints>;
   sellerMarketSources?: ReadonlyMap<string, SellerMarketSource>;
+  /** By listing; read only when a listing's rules use them. */
+  exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
+  /** Listings on eBay whose rules use the export: their price may not follow another site's. */
+  keptForEbay?: ReadonlySet<string>;
 }>;
 
 type ListingRow = Readonly<{
@@ -465,6 +472,16 @@ export async function loadRepricingRoundInputsPage(
       round.sellerMarketSources.set(privateCurve.row.listing_id, privateCurve.built.source);
     }
   }
+  if (input.sellerExportPrices) {
+    const wanted = [...rounds.values()].flatMap(({ listings }) =>
+      listings.filter((listing) => readsExportPrices(listing.rules)),
+    );
+    if (wanted.length > 0) {
+      const prices = await readSellerExportPrices(input.sellerExportPrices, wanted);
+      const keptForEbay = await readListingsKeptForEbay(input.sellerExportPrices, wanted);
+      for (const round of rounds.values()) Object.assign(round, { exportPrices: prices, keptForEbay });
+    }
+  }
   if (input.ownAuthority) {
     const sealed = rounds.get(repricingProductKey(input.ownAuthority))!;
     const estimate = estimates.rows[0];
@@ -493,6 +510,8 @@ type PageRound = {
   marketSources?: NonNullable<RepricingRoundInputs["marketSources"]>;
   sellerMarketCurves?: Map<string, DemandCurveWithPoints>;
   sellerMarketSources?: Map<string, SellerMarketSource>;
+  exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
+  keptForEbay?: ReadonlySet<string>;
 };
 
 /**

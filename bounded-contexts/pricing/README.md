@@ -253,7 +253,7 @@ The Repricing Attention Source (`pricing-repricing`) feeds the Seller Desk atten
 
 ### Repricing Authoring
 
-The Desk editor compiles four Repricing Presets into the same policy body used by the structured
+The Desk editor compiles five Repricing Presets into the same policy body used by the structured
 single-rule and advanced ordered-rule editors. Opening a preset preserves every compiled field.
 First activation requires a completed preview of the current body; editing invalidates that preview.
 Revision can be saved directly. Both writes retain the Desk's command-receipt fresh-read behavior.
@@ -270,7 +270,7 @@ floor the seller enters. Every editor starts from these rather than its own copy
 
 `POST /account/repricing-policies/presets/compile` requires `pricing.manage` and answers the policy
 body a preset's controls compile to (`compilePresetBody`), with its authoring intent bound. It takes
-`preset`, `knob`, `ageDays` (slow stock only), `name`, `currencyCode`, `floor` and `scope`, and
+`preset`, `knob`, `ageDays` (slow stock only), `notBelowLowPrice` (Follow TCGplayer's market price only), `name`, `currencyCode`, `floor` and `scope`, and
 answers `validation_failed` for an unknown preset, a knob or age outside its range, or a floor or
 scope of no known kind. Amounts, the currency and the scope's members are checked when the body is
 previewed or saved, so a half-written policy still compiles. It reads and writes nothing.

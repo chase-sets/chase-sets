@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { moneyToCents } from "@chase-sets/primitives/money";
-import { evaluateRepricingListing } from "../../features/repricing-engine/domain/evaluate";
+import { evaluateRepricingListing, type RepricingListingEvaluation } from "../../features/repricing-engine/domain/evaluate";
 import {
   freshUntil,
   goalDirective,
@@ -38,6 +38,8 @@ type GuardrailScenario = Readonly<{
   miss: GuardrailContext;
   /** A listing whose directive carries the kind and meets its hit evidence; overrides edit that directive. */
   evaluation: (overrides: Partial<RepricingRuleDirective>) => Parameters<typeof evaluateRepricingListing>;
+  /** What an evaluation says when the kind raised its price. */
+  flag?: RepricingListingEvaluation["flags"][number];
 }>;
 
 const context = (overrides: Partial<GuardrailContext>): GuardrailContext => ({
@@ -101,7 +103,28 @@ const scenarios = {
       }),
     ],
   },
+  "tcgplayer-low-price-floor": {
+    parameters: {},
+    hit: context({ tcgplayerLowCents: 900n }),
+    miss: context({ tcgplayerLowCents: null }),
+    evaluation: (overrides) => [
+      goalListing(
+        goalDirective({
+          anchorChain: [{ source: "market-estimate" }],
+          offset: { mode: "percent", percent: -50 },
+          guardrails: [{ kind: "tcgplayer-low-price-floor" }],
+          ...overrides,
+        }),
+      ),
+      goalSnapshot({
+        demandCurve: null,
+        exportPrices: { marketAmount: null, lowAmount: "9.00", exportedAt: freshUntil, freshUntil },
+      }),
+    ],
+    flag: "tcgplayer-low-binding",
+  },
   "market-evidence-floor": {
+    flag: "evidence-floor-binding",
     parameters: { percentOfEstimate: 80 },
     hit: context({
       parameters: { percentOfEstimate: 80 },
@@ -221,7 +244,7 @@ const guardrailProperties: readonly ConformanceProperty<GuardrailDefinition>[] =
       else if (outcome.outcome === "comparison") {
         expect(evaluation.shippingThresholdSnap).toEqual(outcome.trace);
         expect(evaluation.targetPriceAmount).toBe(outcome.trace.candidatePriceAmount);
-      } else expect(evaluation.flags).toContain("evidence-floor-binding");
+      } else expect(evaluation.flags).toContain(scenarioOf(definition).flag);
     },
   },
   {

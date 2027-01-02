@@ -57,7 +57,14 @@ export async function seedConnection(db: PgQueryable, id: string, providerKey = 
   );
 }
 
-export type SyntheticListing = Readonly<{ productId: string; quantity: string; price: string; condition: string }>;
+export type SyntheticListing = Readonly<{
+  productId: string;
+  quantity: string;
+  price: string;
+  condition: string;
+  market?: string;
+  low?: string;
+}>;
 const oneListing: readonly SyntheticListing[] = [
   { productId: "123", quantity: "2", price: "1.00", condition: "Near Mint" },
 ];
@@ -74,6 +81,8 @@ export function liveExport(
       "Add to Quantity": "0",
       "TCG Marketplace Price": listing.price,
       Condition: listing.condition,
+      "TCG Market Price": listing.market ?? "",
+      "TCG Low Price": listing.low ?? "",
     };
     return tcgplayerLiveExportHeader.map((column) => values[column] ?? "").join(",");
   });

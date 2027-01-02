@@ -238,6 +238,7 @@ impl Words {
                 }
                 "hopeless-forecast-hold" => Some(self.p.health_limit_hopeless().to_owned()),
                 "shipping-threshold-snap" => Some(self.p.health_limit_shipping().to_owned()),
+                "tcgplayer-low-price-floor" => Some(self.t.editor_low_price_floor().to_owned()),
                 other => Some(self.unlisted(other)),
             })
             .collect();

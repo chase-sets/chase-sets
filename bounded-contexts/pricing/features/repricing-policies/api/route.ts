@@ -242,7 +242,7 @@ export function createRepricingPolicyRoutes(
  */
 function presetInput(value: unknown): Parameters<typeof compilePresetBody>[0] | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { preset, knob, ageDays, name, currencyCode, floor, scope } = value as Record<string, unknown>;
+  const { preset, knob, ageDays, notBelowLowPrice, name, currencyCode, floor, scope } = value as Record<string, unknown>;
   if (typeof preset !== "string" || !Object.hasOwn(repricingPresetKnobs, preset)) return null;
   const range = repricingPresetKnobs[preset as RepricingPreset];
   if (typeof knob !== "number" || !Number.isFinite(knob) || knob < range.min || knob > range.max) return null;
@@ -253,6 +253,8 @@ function presetInput(value: unknown): Parameters<typeof compilePresetBody>[0] | 
       (ageDays as number) < repricingPresetAgeDays.min ||
       (ageDays as number) > repricingPresetAgeDays.max)
   )
+    return null;
+  if (notBelowLowPrice !== undefined && (preset !== "follow-tcgplayer" || typeof notBelowLowPrice !== "boolean"))
     return null;
   if (typeof name !== "string" || typeof currencyCode !== "string") return null;
   const floorMode = (floor as { mode?: unknown } | null)?.mode;
@@ -272,6 +274,7 @@ function presetInput(value: unknown): Parameters<typeof compilePresetBody>[0] | 
     preset: preset as RepricingPreset,
     knob,
     ...(ageDays === undefined ? {} : { ageDays: ageDays as number }),
+    ...(notBelowLowPrice === true ? { notBelowLowPrice: true as const } : {}),
     name,
     currencyCode,
     floor: floor as RepricingFloor,

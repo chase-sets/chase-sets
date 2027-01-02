@@ -794,6 +794,11 @@
       "purpose": "Name a seller's own matched TCGplayer SKUs, so their market evidence prices cards that no shared sale names."
     },
     {
+      "portName": "sellerExportPrices",
+      "providedBy": "composition root",
+      "purpose": "Read TCGplayer's prices of a seller's own matched SKUs from that seller's newest Live export, so only their policies can price from them."
+    },
+    {
       "portName": "catalogCategoryAncestry",
       "providedBy": "catalog",
       "purpose": "Read the categories above the ones a repricing policy can use, so two with one name can be told apart."

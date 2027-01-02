@@ -340,8 +340,8 @@ to it (`takenFrom`). It shares the candidate assignment predicate with Repricing
 ## Repricing Anchor Chain
 
 A **Repricing Anchor Chain** is the ordered list of Repricing Anchors a Repricing Rule's directive tries in
-sequence -- market-estimate, lowest-competing-ask, comp-percentile, last-sold, or curve-objective -- so a rule degrades
-gracefully when its first-choice signal is unavailable, ending in a seller-chosen terminal behavior (hold,
+sequence -- market-estimate, lowest-competing-ask, comp-percentile, last-sold, curve-objective, tcgplayer-market-price or
+tcgplayer-low-price -- so a rule degrades gracefully when its first-choice signal is unavailable, ending in a seller-chosen terminal behavior (hold,
 pause, fallback-price, price-at-floor, or notify-only) if every anchor in the chain is exhausted. Each exhausted
 anchor records its input state; a curve-objective member may also record why it could not solve
 (`economics-unavailable`, `goal-retired`, or `curve-feature-missing:<feature>`), and a last-sold member that it had
@@ -351,13 +351,21 @@ anchor records its input state; a curve-objective member may also record why it 
 
 A **Last-Sold Anchor** is the middle price of the three newest sales of the exact product in the listing's currency, each to a different buyer and all within the engine's last-sold window, so one unusual sale cannot set a price. Sales and purchases by the listing's own seller, excluded trades and sales without a recorded currency never count. With fewer than three it is absent and the chain goes on, unless a sale was left out for its currency, which fails closed. Its trace holds the three amounts and dates, and no account or order.
 
+## Seller Export Anchor
+
+A **Seller Export Anchor** (`tcgplayer-market-price` or `tcgplayer-low-price`) is TCGplayer's own price for the listing's exact matched SKU, as the seller's newest complete Live export gave it. It is used for that seller's raw listings in US dollars only, for 24 hours after the export was taken. It is absent when the export has no row or no amount for the card, or when a product's matched SKUs have different prices, and stale after those 24 hours. Its trace holds when the export was taken. No other seller's price, estimate or curve is made from it.
+
+## TCGplayer Low-Price Floor
+
+A **TCGplayer Low-Price Floor** is a pre-max-move guardrail without parameters, which a seller switches on: a target below TCGplayer's low price in their own fresh export is raised to that price, before the largest change per round and the seller's floor and ceiling apply. Without a fresh low price it is inert. The low price may be the seller's own listing, so a card that is already the cheapest goes no lower.
+
 ## Curve-Objective Anchor
 
 A **Curve-Objective Anchor** selects a versioned Pricing Goal and its numeric parameters in a Repricing Anchor Chain. Authoring validates the goal and records filled defaults. Evaluation solves the goal on the product's Demand Curve served at the capture instant, with Economics resolved only when the goal requires it: no curve, a retired goal, or a goal that cannot solve leaves it absent, and an expired curve leaves it stale; a missing or different curve or Economics currency fails closed. Its trace names the goal, goal version and curve version, with the forecast read back at the final price.
 
 ## Repricing Guardrail
 
-A **Repricing Guardrail** is an ordered, seller-authored constraint on a Repricing Rule's target. A **Guardrail Kind** registers a version, parameter validation, a pre-offset or post-max-move slot, and a pure hold, clamp, or inert result. Existing fixed floor, ceiling, tolerance, rounding, max move and terminal fields remain fixed, not registered kinds.
+A **Repricing Guardrail** is an ordered, seller-authored constraint on a Repricing Rule's target. A **Guardrail Kind** registers a version, parameter validation, a pre-offset, pre-max-move or post-max-move slot, and a pure hold, clamp, or inert result. Existing fixed floor, ceiling, tolerance, rounding, max move and terminal fields remain fixed, not registered kinds.
 
 ## Market-Evidence Floor
 

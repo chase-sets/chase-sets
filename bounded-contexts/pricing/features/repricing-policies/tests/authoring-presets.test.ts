@@ -9,7 +9,7 @@ import {
 } from "../domain/authoring-intent";
 
 describe("preset round trips", () => {
-  it("pins all four semantic preset body bytes, normalized bytes and dry-run hashes", () => {
+  it("pins all semantic preset body bytes, normalized bytes and dry-run hashes", () => {
     const fingerprints = repricingPresetOrder.map((preset) => {
       const body = compilePresetBody({
         preset,
@@ -40,6 +40,12 @@ describe("preset round trips", () => {
           "hash": "bdcdf399f36e44aa382f9be01bac9c23f1175833e8b86998453b44321c024e51",
           "normalized": "14804056c038289412cae67155ea33f1d5a894a81e3205419ad00f8f8ab2cb3c",
           "preset": "track-market",
+        },
+        {
+          "bytes": "6c386d2ee8c9421933b06f9e4605cf09ca66e8814ed2fc3f44e882842819a464",
+          "hash": "f380583ae6b4ea35ca306be5a852b8f4cbced0b2934e7b210706a4267e7cf356",
+          "normalized": "98885e4c3aa1d4300c2f4fa3fd2cb075dbe6f69df1ab83dce31cad8e0b08a211",
+          "preset": "follow-tcgplayer",
         },
         {
           "bytes": "e41308a09715d1fc86367a42deff896ad23402abfd4f7f81840064ccb0bd6b16",
@@ -86,6 +92,12 @@ describe("preset round trips", () => {
         tolerance: 2,
         maxMove: 20,
       },
+      "follow-tcgplayer": {
+        sources: ["tcgplayer-market-price", "tcgplayer-low-price"],
+        offset: 0,
+        tolerance: 2,
+        maxMove: 20,
+      },
       "beat-lowest": { sources: ["lowest-competing-ask", "market-estimate"], offset: -2, tolerance: 1, maxMove: 20 },
       premium: { sources: ["comp-percentile", "market-estimate"], offset: 5, tolerance: 3, maxMove: 15 },
       "slow-stock": {
@@ -123,6 +135,28 @@ describe("preset round trips", () => {
     } else expect(body.rules).toEqual([{ conditions: [], directive: body.rules[0]!.directive }]);
     // Once a seller edits what the preset compiled, the rules are theirs and no longer the preset.
     expect(recognizeAuthoringIntent({ ...body, maxChangesPerDay: 17 })).toBeNull();
+  });
+  it("stops at TCGplayer's low price only when the seller says so, and opens with the switch as it was", () => {
+    const controls = {
+      preset: "follow-tcgplayer" as const,
+      name: "Follow",
+      currencyCode: "USD",
+      floor: { mode: "absolute" as const, amount: "0.25" },
+      knob: -5,
+      scope: { kind: "all-listings" as const },
+    };
+    const off = compilePresetBody(controls);
+    const on = validateRepricingDryRunBody(compilePresetBody({ ...controls, notBelowLowPrice: true }), "acc_synthetic");
+    expect(off.rules[0]!.directive).not.toHaveProperty("guardrails");
+    expect(off.authoringIntent.source).not.toHaveProperty("notBelowLowPrice");
+    expect(on.rules[0]!.directive.guardrails).toEqual([{ kind: "tcgplayer-low-price-floor" }]);
+    expect(recognizeAuthoringIntent(on)?.source).toMatchObject({ preset: "follow-tcgplayer", notBelowLowPrice: true });
+    // Rules without the switch are no longer the preset with it.
+    expect(recognizeAuthoringIntent({ ...on, rules: off.rules })).toBeNull();
+    // No other preset takes the switch.
+    expect(compilePresetBody({ ...controls, preset: "track-market", notBelowLowPrice: true }).rules).toEqual(
+      compilePresetBody({ ...controls, preset: "track-market" }).rules,
+    );
   });
   it("preserves currency, explicit floors, and the selected scope without supplying amounts", () => {
     const body = compilePresetBody({

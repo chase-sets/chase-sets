@@ -8749,8 +8749,11 @@ impl RepricingDryRun {
 #[serde(rename_all = "camelCase")]
 pub struct RepricingTraceAnchor {
     pub source: String,
-    /// `hard-ask`, `any-ask`, `market-estimate`, `last-sold` or `curve-objective`.
+    /// `hard-ask`, `any-ask`, `market-estimate`, `last-sold`, `curve-objective`, `tcgplayer-market-price` or
+    /// `tcgplayer-low-price`.
     pub stratum: String,
+    /// When the seller's export that gave a TCGplayer price was taken.
+    pub exported_at: Option<String>,
     /// The sales a last sold price is the middle of, newest first. Nothing before Pricing recorded them.
     #[serde(default)]
     pub sales: Vec<RepricingTraceSale>,
@@ -8766,6 +8769,8 @@ pub struct RepricingTraceSale {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RepricingExhaustedAnchor {
     pub source: String,
+    /// `stale`, `absent` or a currency's state.
+    pub state: Option<String>,
 }
 
 /// Which price limits a listing's evaluation met (`RepricingClampTrace`).
@@ -8776,6 +8781,7 @@ pub struct RepricingClamps {
     pub ceiling: bool,
     pub max_move: bool,
     pub evidence_floor: bool,
+    pub tcgplayer_low: bool,
 }
 
 /// One listing's result in a dry run (`RepricingPolicyListingTrace`).
@@ -8852,6 +8858,8 @@ pub struct PresetControls {
     pub preset: String,
     pub knob: PresetRange,
     pub age_days: Option<PresetRange>,
+    /// The preset has the switch "Don't go below TCGplayer's low price".
+    pub offers_low_price_floor: bool,
 }
 
 /// How far a control goes and where it starts.
@@ -9036,11 +9044,19 @@ pub struct RepricingDirective {
     pub anchor_chain: Vec<RepricingAnchor>,
     pub offset: RepricingOffset,
     pub floor: RepricingFloor,
+    #[serde(default)]
+    pub guardrails: Vec<RepricingGuardrail>,
     pub ceiling: Option<RepricingCeiling>,
     pub tolerance: RepricingTolerance,
     pub rounding: RepricingRounding,
     pub max_move_percent: Option<f64>,
     pub terminal: RepricingTerminal,
+}
+
+/// Another limit a rule keeps (`RepricingGuardrail`), by its kind.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RepricingGuardrail {
+    pub kind: String,
 }
 
 /// Where a rule's price starts (`RepricingAnchor`), tried in the chain's order.
@@ -9057,6 +9073,8 @@ pub enum RepricingAnchor {
         percentile: f64,
     },
     LastSold,
+    TcgplayerMarketPrice,
+    TcgplayerLowPrice,
     #[serde(rename_all = "camelCase")]
     CurveObjective {
         goal_id: String,

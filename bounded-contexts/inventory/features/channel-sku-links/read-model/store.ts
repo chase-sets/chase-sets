@@ -1706,6 +1706,25 @@ export async function readMatchedChannelSkuNames(
   }));
 }
 
+/** The seller's own matched TCGplayer SKUs of each product. A product has more than one when several were matched to it. */
+export async function readMatchedProductSkus(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    products: readonly Readonly<{ catalogItemId: string; productId: string }>[];
+  }>,
+) {
+  if (input.products.length === 0) return [];
+  const result = await db.query<{ catalogItemId: string; productId: string; skuId: string }>(
+    `SELECT link.catalog_item_id AS "catalogItemId", link.product_id AS "productId", link.sku_id AS "skuId"
+     FROM (SELECT DISTINCT * FROM unnest($2::text[], $3::text[]) AS keys(catalog_item_id, product_id)) AS wanted
+     JOIN inventory_channel_sku_links AS link USING (catalog_item_id, product_id)
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matched' AND NOT link.ignored`,
+    [input.accountId, input.products.map((row) => row.catalogItemId), input.products.map((row) => row.productId)],
+  );
+  return result.rows;
+}
+
 /**
  * The Product each matched SKU is, with the printing and language TCGplayer gives it. An ignored SKU
  * is still named, because ignoring it only stops managing its listing: a sold card must be picked.

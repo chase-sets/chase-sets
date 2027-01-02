@@ -10,6 +10,7 @@ export function createPricingHostPorts({
   getChannelConnections,
   getSellerMarketEvidenceSubjects,
   sellerMarketNames,
+  sellerExportPrices,
 }: Readonly<{
   hasPricingPool: boolean;
   commercialTermsResolver: PricingHostPorts["commercialTermsResolver"] | undefined;
@@ -18,6 +19,8 @@ export function createPricingHostPorts({
   getSellerMarketEvidenceSubjects?: () => ResolveSellerMarketEvidenceSubject | undefined;
   /** Inventory's lookup of what TCGplayer calls a seller's own products. */
   sellerMarketNames?: PricingHostPorts["sellerMarketNames"];
+  /** Inventory's matched SKUs and what Channels' newest Live export of the same seller says about them. */
+  sellerExportPrices?: PricingHostPorts["sellerExportPrices"];
 }>):
   | Pick<
       PricingHostPorts,
@@ -25,6 +28,7 @@ export function createPricingHostPorts({
       | "channelConnectionIdentityReader"
       | "sellerMarketEvidenceSubjects"
       | "sellerMarketNames"
+      | "sellerExportPrices"
     >
   | undefined {
   if (!hasPricingPool) return undefined;
@@ -48,5 +52,6 @@ export function createPricingHostPorts({
         }
       : {}),
     ...(sellerMarketNames ? { sellerMarketNames } : {}),
+    ...(sellerExportPrices ? { sellerExportPrices } : {}),
   };
 }

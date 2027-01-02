@@ -1378,6 +1378,18 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     expect(terminal.preparationDeadline).toBe(freshness < nextDay ? freshness : nextDay);
   });
 
+  it.each([
+    ["starts from it", { anchorChain: [{ source: "tcgplayer-market-price" }, { source: "market-estimate" }] }],
+    ["stops at its low price", { guardrails: [{ kind: "tcgplayer-low-price-floor" }] }],
+  ] as const)("authorizes no exact decision for a policy that uses the seller's export: %s", async (_case, change) => {
+    const [rule] = dryRunBody.rules;
+    const f = await fixture(dryRunBody.scope, 1, [{ ...rule!, directive: { ...rule!.directive, ...change } }]);
+    const request = await f.request("export-policy");
+    await expect(f.authority.prepare(request.binding, request.listing, context)).rejects.toThrow(
+      "follows the seller's TCGplayer export",
+    );
+  });
+
   it("classifies competitors from the last committed category while the Catalog write is pending", async () => {
     const f = await fixture();
     const competitor = "acc_competitor_synthetic";

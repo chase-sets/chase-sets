@@ -12,13 +12,19 @@ import {
   resolvedGoalEconomics,
   unavailableGoalEconomics,
 } from "../../repricing-policies/tests/fixtures/goal-economics";
+import type { RepricingExportPrices } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingRoundInputs, RepricingRoundListing } from "../read-model/queries";
 
-/** A round as JSON carries it, with each seller's own curve by listing id. */
+/** A round as JSON carries it, with what each listing alone reads by listing id. */
 export type GeneratedRound = Readonly<{
-  round: Omit<RepricingRoundInputs, "sellerMarketCurves"> &
-    Readonly<{ sellerMarketCurves: Readonly<Record<string, DemandCurveWithPoints>> }>;
+  round: Omit<RepricingRoundInputs, "sellerMarketCurves" | "exportPrices" | "keptForEbay"> &
+    Readonly<{
+      sellerMarketCurves: Readonly<Record<string, DemandCurveWithPoints>>;
+      /** Absent as in a round none of whose rules uses them. */
+      exportPrices?: Readonly<Record<string, RepricingExportPrices>>;
+      keptForEbay?: readonly string[];
+    }>;
   capturedAt: string;
   policy: RepricingEnginePolicyValue;
 }>;
@@ -241,6 +247,8 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
                 },
           () => ({ source: "comp-percentile", percentile: clamp(decimal(between(1, 99)), 1, 99) }),
           () => ({ source: "last-sold" }),
+          () => ({ source: "tcgplayer-market-price" }),
+          () => ({ source: "tcgplayer-low-price" }),
         ])();
 
   const shippingGuardrail = (): RepricingGuardrail => {
@@ -267,6 +275,7 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
         ...(defect === "estimate-percent" ? {} : { percentOfEstimate: clamp(decimal(between(50, 100)), 50, 100) }),
       } as RepricingGuardrail,
       { kind: "hopeless-forecast-hold" },
+      { kind: "tcgplayer-low-price-floor" },
       shippingGuardrail(),
       ...(defect === "guardrail-kind" ? [{ kind: "retired-guardrail" } as unknown as RepricingGuardrail] : []),
     ]).slice(0, int(0, 4));
@@ -384,6 +393,14 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
     listingId: defect === "repeated-listing" ? `lst_${index >> 1}` : `${pick(idPrefixes)}${int(0, 99)}_${index}`,
   }));
 
+  const exportPrices = (): RepricingExportPrices => ({
+    marketAmount: chance(0.9) ? money(core * between(0.7, 1.4)) : null,
+    lowAmount: chance(0.9) ? money(core * between(0.6, 1.2)) : null,
+    exportedAt: new Date(now - between(0, 1) * DAY).toISOString(),
+    freshUntil: fresh(),
+  });
+  const exported = chance(0.9);
+
   const estimated = chance(0.85);
   return {
     round: {
@@ -410,6 +427,14 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
       sellerMarketCurves: Object.fromEntries(
         listings.filter(() => chance(0.12)).map(({ listingId }) => [listingId, curve()] as const),
       ),
+      ...(exported
+        ? {
+            exportPrices: Object.fromEntries(
+              listings.filter(() => chance(0.85)).map(({ listingId }) => [listingId, exportPrices()] as const),
+            ),
+            keptForEbay: listings.filter(() => chance(0.08)).map(({ listingId }) => listingId),
+          }
+        : {}),
     },
     capturedAt: stamp(now),
     policy: {

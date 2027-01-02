@@ -64,6 +64,8 @@ import {
 import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
   createEbayCardOriginAuthority,
+  createListingsKeptForEbayReader,
+  createLiveExportPriceReader,
   isChannelsServices,
   connectorAuditMiddleware,
   createSlabCorrectionChannelPort,
@@ -95,6 +97,7 @@ import {
 import {
   createInventoryChannelSkuLabelReader,
   createInventoryChannelSkuNameReader,
+  createInventoryProductSkuReader,
   createInventoryChannelSkuReadPort,
   createInventoryListedSlabPort,
   createInventoryExternalChannelSaleRecorderForPool,
@@ -527,6 +530,15 @@ export function createPlatformApiHost(
     ...(inventoryPool
       ? { sellerMarketNames: createInventoryChannelSkuNameReader(() => runtime?.services.inventory) }
       : {}),
+    ...(inventoryPool && channelsPool
+      ? {
+          sellerExportPrices: {
+            productSkus: createInventoryProductSkuReader(() => runtime?.services.inventory),
+            skuPrices: createLiveExportPriceReader(channelsPool),
+            keptForEbay: createListingsKeptForEbayReader(channelsPool),
+          },
+        }
+      : {}),
   });
 
   // Only the seller's own TCGplayer link proves which Product a SKU of theirs is.
@@ -802,6 +814,9 @@ export function createPlatformApiHost(
               ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
               : {}),
             ...(pricingHostPorts.sellerMarketNames ? { sellerMarketNames: pricingHostPorts.sellerMarketNames } : {}),
+            ...(pricingHostPorts.sellerExportPrices
+              ? { sellerExportPrices: pricingHostPorts.sellerExportPrices }
+              : {}),
           }
         : {}),
     },

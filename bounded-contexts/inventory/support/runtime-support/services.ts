@@ -163,6 +163,12 @@ export function createInventoryChannelSkuNameReader(getInventoryServices: () => 
     channelSkuLinksOf(getInventoryServices()).readMatchedNames(input);
 }
 
+/** The seller's own matched TCGplayer SKUs of each product, bound lazily to the mounted Inventory services. */
+export function createInventoryProductSkuReader(getInventoryServices: () => unknown) {
+  return async (input: Parameters<InventoryChannelSkuLinkServices["readMatchedProductSkus"]>[0]) =>
+    channelSkuLinksOf(getInventoryServices()).readMatchedProductSkus(input);
+}
+
 /** What each of the seller's matched TCGplayer SKUs is, bound lazily to the mounted Inventory services. */
 export function createInventoryChannelSkuLabelReader(getInventoryServices: () => unknown) {
   return async (input: Parameters<InventoryChannelSkuLinkServices["readLabels"]>[0]) =>
