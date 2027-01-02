@@ -85,6 +85,7 @@ pub const OWNERS: &[&str] = &[
     "public-presence",
     "discovery",
     "ordering",
+    "channels",
 ];
 
 pub static MOUNT: Mount = Mount {

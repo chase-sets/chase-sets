@@ -79,7 +79,7 @@ pub struct Dial {
 }
 
 /// `tcgplayerManualClaimLeasePolicy`
-const LEASE: Dial = Dial {
+pub const LEASE: Dial = Dial {
     key: "channels.tcgplayer-manual-claim-lease",
     name: "leaseMs",
     launch: 1_800_000,
