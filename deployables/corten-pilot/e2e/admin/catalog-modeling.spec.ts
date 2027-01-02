@@ -442,6 +442,9 @@ test.describe.serial("catalog admin modeling", () => {
 
     // Until its projection has the save, the page says it is saved and opens by itself.
     const opensAfterSave = { timeout: 45_000 };
+    // A control that is not there fails here, not at the end of the test's time: then the dimensions
+    // are still archived, and the lists after this one still run.
+    page.setDefaultTimeout(30_000);
     const suffix = Date.now().toString(36);
     const [company, grade] = [`dim_e2e_company_${suffix}`, `dim_e2e_grade_${suffix}`];
     const companyName = `E2E Company ${suffix}`;
