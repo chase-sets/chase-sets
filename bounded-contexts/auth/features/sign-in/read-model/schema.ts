@@ -2,7 +2,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 
 /**
  * How often a person or address tried something Auth limits, shared by every API process.
- * Unlogged: losing the counts in a database crash only starts the windows again.
+ * No event rebuilds the counts: losing them only starts the windows again.
  */
 export const attemptCountSchemaStatements = [
   `CREATE UNLOGGED TABLE IF NOT EXISTS auth_attempt_counts (

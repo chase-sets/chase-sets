@@ -2,7 +2,10 @@
 //! depends on it, and then take the hash the failure names.
 
 use crate::{
-    apply::{INVALID_INDEXES_SQL, LEDGER, LEDGER_SQL, LOCK_HOLDERS_SQL},
+    apply::{
+        INVALID_INDEXES_SQL, LEDGER, LEDGER_SQL, LOCK_HOLDERS_SQL, LOG_TABLES_SQL,
+        UNLOGGED_TABLES_SQL,
+    },
     lock::NAMESPACE,
 };
 
@@ -32,13 +35,13 @@ fn the_typescript_is_the_one_this_follows() {
             &schema,
             "export async function waitForDatabase(",
             "export function composeModuleSchemaSql",
-            0x7708_9adc_e01e_2fd3,
+            0xe5c7_a5e7_d93a_aec1,
         ),
         (
             &schema,
             "export async function applyContextSchema(",
             "\nfunction schemaBootstrapLockTimeoutSetting(",
-            0xcdd4_0d2e_814f_d064,
+            0x3d30_5843_f458_4397,
         ),
         (
             &schema,
@@ -56,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
             &schema,
             "async function applySchemaMigration(",
             "function concurrentlyRefusingMigrationClient(",
-            0x775f_e51a_158d_5fb0,
+            0x55b5_a456_c94d_a520,
         ),
         (
             &control,
@@ -93,7 +96,13 @@ fn both_runtimes_ask_the_same_and_take_the_same_lock() {
         .replace('\r', "")
         .replace("${SCHEMA_MIGRATIONS_TABLE}", LEDGER)
         .replace(r"\\", r"\");
-    for sql in [INVALID_INDEXES_SQL, LEDGER_SQL, LOCK_HOLDERS_SQL] {
+    for sql in [
+        INVALID_INDEXES_SQL,
+        LEDGER_SQL,
+        LOCK_HOLDERS_SQL,
+        LOG_TABLES_SQL,
+        UNLOGGED_TABLES_SQL,
+    ] {
         assert!(schema.contains(&format!("`{sql}`")), "{sql}");
     }
     let name = |name: &str, value: &str| schema.contains(&format!("{name} = \"{value}\";"));

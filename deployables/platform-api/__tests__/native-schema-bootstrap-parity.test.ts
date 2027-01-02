@@ -2,8 +2,12 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase, withSchemaBootstrapLock } from "@chase-sets/bounded-context-runtime";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  bootstrapContextDatabase,
+  withSchemaBootstrapLock,
+  type SchemaBootstrapOptions,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
@@ -207,6 +211,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     side: Side,
     asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action(),
     retryMs = 5_000,
+    logTables: SchemaBootstrapOptions["logTables"] = "all",
   ) {
     const work = async () => {
       for (const { contextName, module } of apiContextRegistry) {
@@ -215,6 +220,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
           await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool, {
             advisoryLockMode: "held-by-caller",
             lockTimeoutRetryBudgetMs: retryMs,
+            logTables,
           });
       }
     };
@@ -237,6 +243,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     options: Readonly<{
       tableLockMs?: number;
       retryMs?: number;
+      logTablesMs?: { begin: number; end: number } | "count";
       looks?: boolean;
       file?: string;
       heard?: (output: string, kill: () => void) => void;
@@ -268,6 +275,10 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         urls: Object.fromEntries(side.names.map((name) => [name, throughTls(side.database(name))])),
         tableLockMs: options.tableLockMs ?? 5_000,
         retryMs: options.retryMs ?? 5_000,
+        logTablesMs:
+          options.logTablesMs === "count"
+            ? null
+            : [options.logTablesMs?.begin ?? 180_000, options.logTablesMs?.end ?? 540_000],
         looks: options.looks ?? false,
       }),
     );
@@ -347,6 +358,11 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     await typescript(incumbent);
     await same(incumbent, first);
     expect(await digests(first)).toEqual(wanted(names));
+    for (const name of names)
+      expect(
+        (await first.pools[name]!.query("SELECT relname FROM pg_class WHERE relpersistence = 'u'")).rows,
+        `${name} has tables that a crash empties`,
+      ).toEqual([]);
   });
 
   it("changes nothing when either runs after the other", async () => {
@@ -494,13 +510,90 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     const [left, right] = [await empty(), await empty()];
     await typescript(left);
     await typescript(right);
+    // Each bootstrap ends by logging what these made unlogged, and PostgreSQL refuses to unlog a table that a logged one
+    // refers to. Each is in the ledger by then, so no bootstrap applies it afterwards. Their other statements, mostly
+    // foreign keys, are not applied again here either.
+    const unlogs = ({ statements }: { statements: readonly { sql: string }[] }) =>
+      statements.some(({ sql }) => /^ALTER TABLE .* SET UNLOGGED;?$/.test(sql));
+    expect(schema.contexts.flatMap(({ migrations }) => migrations.filter(unlogs)).length).toBeGreaterThan(0);
     for (const { name, migrations } of schema.contexts) {
-      const plain = migrations.filter(({ whenEmpty }) => !whenEmpty).map(({ id }) => id);
+      const plain = migrations.filter((one) => !one.whenEmpty && !unlogs(one)).map(({ id }) => id);
       for (const side of [left, right]) await forget(side, name, plain);
       succeeded(await native({ ...left, names: [CONTROL_DATABASE, name] }));
       await typescript({ ...right, pools: { [name]: right.pools[name]! } });
     }
     await same(right, left);
+  });
+
+  it("logs the tables that the other left unlogged when its time was up", async () => {
+    const [left, right] = [await empty([CONTROL_DATABASE, "auth"]), await empty([CONTROL_DATABASE, "auth"])];
+    const markers = "event_projection_recovery_markers";
+    const unlogged = async (side: Side) =>
+      (
+        await side.pools.auth!.query<{ relname: string }>(
+          "SELECT relname FROM pg_class WHERE relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
+        )
+      ).rows.map(({ relname }) => relname);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    /** What each says of it. */
+    const line = async (side: Side, logTablesMs: { begin: number; end: number } | "count") => {
+      if (side === left) {
+        const ran = await native(left, { logTablesMs });
+        succeeded(ran);
+        return ran.output.split("\n").filter((said) => said.startsWith("[unlogged-tables]"));
+      }
+      warned.mockClear();
+      const now = Date.now();
+      await typescript(
+        right,
+        undefined,
+        undefined,
+        logTablesMs === "count" ? logTablesMs : { beginUntil: now + logTablesMs.begin, endAt: now + logTablesMs.end },
+      );
+      return warned.mock.calls.flat();
+    };
+    const answer = (body: string) =>
+      `CREATE OR REPLACE FUNCTION public.slowly(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN ${body} RETURN $1; END $$`;
+    try {
+      for (const side of [left, right]) {
+        await typescript(side);
+        const db = side.pools.auth!;
+        await db.query(answer(""));
+        await db.query("CREATE UNLOGGED TABLE slow_pages (id text)");
+        await db.query("CREATE INDEX slow_pages_idx ON slow_pages (public.slowly(id))");
+        await db.query("INSERT INTO slow_pages SELECT 'page ' || n FROM generate_series(1, 5000) AS n");
+        await db.query("ANALYZE slow_pages");
+        for (const table of [markers, "identity_session_lookup"]) await db.query(`ALTER TABLE ${table} SET UNLOGGED`);
+
+        for (const leaves of ["count", { begin: 0, end: 60_000 }] as const) {
+          expect(await line(side, leaves)).toEqual([
+            `[unlogged-tables] auth: 3 left, which a database crash empties. ${leaves === "count" ? "Not logged here" : "Left to the next release"}: ${markers}, identity_session_lookup, slow_pages.`,
+          ]);
+          expect(await unlogged(side)).toEqual([markers, "identity_session_lookup", "slow_pages"]);
+        }
+
+        // The others are logged before it, so it is only left. Then it has the whole time, and is given up.
+        await db.query(answer("PERFORM pg_sleep(600);"));
+        expect(await line(side, { begin: 60_000, end: 8_000 })).toEqual([
+          `[unlogged-tables] auth: 2 left, which a database crash empties. Left to the next release: ${markers}, slow_pages.`,
+        ]);
+        const givenUp = [
+          `[unlogged-tables] auth: 2 left, which a database crash empties. Too slow to log in a release, and no later one tries again: slow_pages. Left to the next release: ${markers}.`,
+        ];
+        expect(await line(side, { begin: 60_000, end: 8_000 })).toEqual(givenUp);
+        await db.query(answer(""));
+        expect(await line(side, { begin: 60_000, end: 60_000 })).toEqual(givenUp);
+        await db.query("COMMENT ON TABLE slow_pages IS NULL");
+      }
+
+      await typescript(left);
+      succeeded(await native(right));
+      for (const side of [left, right]) expect(await unlogged(side)).toEqual([]);
+      for (const side of [left, right]) succeeded(await native(side));
+      await same(left, right);
+    } finally {
+      warned.mockRestore();
+    }
   });
 
   it.each(steps)("leaves $id to TypeScript in a database that is not empty", async ({ name, id }) => {

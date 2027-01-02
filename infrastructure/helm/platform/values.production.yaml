@@ -194,6 +194,7 @@ components:
     podLabels: {}
   platform-bootstrap:
     envOverrides:
+      CHASE_SETS_LOG_PROJECTION_TABLES: "false"
       CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
     job:
       ttlSecondsAfterFinished: 3600

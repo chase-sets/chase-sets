@@ -1909,6 +1909,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_LOG_PROJECTION_TABLES",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_MARKETPLACE_INDEXING",
           "value": "false"
         },

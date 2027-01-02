@@ -312,7 +312,9 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
           entry.name === "BOOTSTRAP_DATABASE_URL_SETTLEMENT" && entry.secretKey === "BOOTSTRAP_DATABASE_URL_SETTLEMENT",
       ) &&
       workerStartupSource.includes("createSettlementBootstrapPool(config)") &&
-      workerStartupSource.includes("bootstrapContextDatabase(settlementModule, settlementBootstrapPool)") &&
+      workerStartupSource.includes(
+        "bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTables: null })",
+      ) &&
       workerStartupSource.includes("closeContextPools({ settlementBootstrapPool })"),
     // The native category host holds three direct sessions (Catalog, Discovery,
     // control) only while admitted, and one admission spans the fleet. A starting

@@ -585,7 +585,8 @@ try {
     const settlementBootstrapPool = createSettlementBootstrapPool(config);
     try {
       await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
-        bootstrapContextDatabase(settlementModule, settlementBootstrapPool),
+        // The API reads these tables meanwhile. A release's own bootstrap logs them.
+        bootstrapContextDatabase(settlementModule, settlementBootstrapPool, { logTables: null }),
       );
     } finally {
       await closeContextPools({ settlementBootstrapPool });

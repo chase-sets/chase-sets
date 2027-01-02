@@ -1792,7 +1792,7 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 132,
-      "platform-bootstrap": 63,
+      "platform-bootstrap": 64,
       "platform-worker": 127,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
@@ -2013,20 +2013,32 @@ spec:
       ].sort(),
     );
     expect(production.components["platform-bootstrap"]).toEqual({
-      envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
+      envOverrides: { CHASE_SETS_LOG_PROJECTION_TABLES: "false", CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
     // Staging's works without TypeScript, as a preview's does, and is kept for its lines as production's is. Without the
     // command it would apply the schemas first and look at the seeds after.
     const { envOverrides, ...staging } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
-    const { job: preview, terminationGracePeriodSeconds } =
-      buildPlatformHelmPreviewValues().components["platform-bootstrap"];
+    const {
+      envOverrides: previewSettings,
+      job: preview,
+      terminationGracePeriodSeconds,
+    } = buildPlatformHelmPreviewValues().components["platform-bootstrap"];
     expect(staging).toEqual({
       terminationGracePeriodSeconds,
       job: { ...production.components["platform-bootstrap"].job, ...preview },
     });
-    const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
+    const settings = [
+      "CHASE_SETS_LOG_PROJECTION_TABLES",
+      "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+      "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+      "CHASE_SETS_NATIVE_SEED",
+    ];
     expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
+    expect(previewSettings).toEqual({ CHASE_SETS_LOG_PROJECTION_TABLES: "true" });
+    // The chart gives a component only the overrides of settings that it declares.
+    const declared = buildPlatformHelmValues().components["platform-bootstrap"].env.map(({ name }) => name);
+    expect(declared).toEqual(expect.arrayContaining(settings));
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {

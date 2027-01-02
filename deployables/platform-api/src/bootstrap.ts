@@ -22,6 +22,7 @@ import { createPlatformApiHost } from "./app";
 import { createPlatformBootstrapStoragePorts } from "./bootstrap-storage";
 import { loadBootstrapConfig, type PlatformApiBootstrapConfig } from "./config";
 import { closePlatformApiPools, createSeedCommandPools, selectSeedCommandDatabaseConfig } from "./database-pools";
+import { logTablesInRelease } from "./log-projection-tables";
 import { applySchemaNatively, lookAtSchemaNatively, skipNativeSchemaLook } from "./native-schema-look";
 import { seedNatively, skipNativeSeed } from "./native-seed";
 import { ensurePreviewPostgresDatabases } from "./preview-postgres";
@@ -38,6 +39,7 @@ const DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS = 300_000;
 const DEPLOYMENT_SEED_SUBSTEP_TIMEOUT_MS = 600_000;
 
 export async function bootstrap(args: readonly string[] = []) {
+  const logTables = logTablesInRelease(process.env.CHASE_SETS_LOG_PROJECTION_TABLES, Date.now());
   if (args.length > 0 && (args.length !== 1 || args[0] !== "--disposable-representative-catalog-replay")) {
     throw new Error("Unsupported platform bootstrap selector.");
   }
@@ -105,6 +107,7 @@ export async function bootstrap(args: readonly string[] = []) {
             schemaBootstrap: {
               lockAcquisitionTimeoutMs: DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS,
               lockTimeoutRetryBudgetMs: DEPLOYMENT_SCHEMA_BOOTSTRAP_LOCK_WAIT_TIMEOUT_MS,
+              logTables,
             },
           }),
         );

@@ -2928,14 +2928,21 @@ export async function deployPlatformToKubernetes(options = {}) {
 const nativeSchemaLookMark = "[native-schema-look] ";
 const nativeSeedMark = "[native-seed] ";
 const nativeBootstrapMark = "[bootstrap] ";
-const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark, nativeBootstrapMark];
+const unloggedTablesMark = "[unlogged-tables] ";
+const nativeSchemaMarks = [
+  nativeSchemaLookMark,
+  "[native-schema-apply] ",
+  nativeSeedMark,
+  nativeBootstrapMark,
+  unloggedTablesMark,
+];
 const nativeSchemaLookMaxLines = 100;
 const nativeSchemaLookMaxLineLength = 500;
 
 /**
  * Says what the native schema bootstrap found beside the TypeScript one, and what it applied before it where a setting
  * asks for that (native-schema-look.ts in platform-api), and what the native seed still missed after it
- * (native-seed.ts). Where the Job runs without TypeScript, there is nothing to compare, and it says what it did.
+ * (native-seed.ts). It also warns of tables that either bootstrap left unlogged. Where the Job runs without TypeScript, there is nothing to compare, and it says what it did.
  * The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
  * Nothing that goes wrong here is a reason to fail a release that is already serving.
  */
@@ -2954,7 +2961,21 @@ export async function tellNativeSchemaLook(options = {}) {
     .split(/\r?\n/)
     .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
-  for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
+  for (const [at, line] of lines.entries())
+    if (at < nativeSchemaLookMaxLines || line.startsWith(unloggedTablesMark)) say(line);
+  // One for all databases: GitHub shows about ten of a step, and those after this one matter too.
+  const unlogged = lines.filter((line) => line.startsWith(unloggedTablesMark));
+  if (unlogged.length > 0) {
+    const said = unlogged.map((line) => line.slice(unloggedTablesMark.length));
+    const left = said.map((line) => line.replace(/^(.*?): (\d+) left, .*$/u, "$1 $2"));
+    const tooSlow = said.flatMap((line) => {
+      const [, name, tables] = /^(.*?): .*Too slow to log .*?: ([^.]*)/u.exec(line) ?? [];
+      return tables ? [`${name}: ${tables}`] : [];
+    });
+    const all = `A database crash empties tables of these databases: ${left.join(", ")}.`;
+    const slow = ` No release tries these again, because they were too slow: ${tooSlow.join("; ")}.`;
+    warn(`${all}${tooSlow.length > 0 ? slow : ""} The log names them.`, "Unlogged tables");
+  }
   const whole = lines.filter((line) => line.startsWith(nativeBootstrapMark)).at(-1);
   if (whole) {
     if (!/^\[bootstrap\] done after \d+ ms\.$/u.test(whole))

@@ -1143,13 +1143,14 @@ components:
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
   platform-bootstrap:
     terminationGracePeriodSeconds: 90
+    envOverrides:
+      CHASE_SETS_LOG_PROJECTION_TABLES: "true"
+      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
+      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+      CHASE_SETS_NATIVE_SEED: "true"
     job:
       ttlSecondsAfterFinished: 3600
       hook:
         deletePolicy:
           - "before-hook-creation"
       nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json"
-    envOverrides:
-      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
-      CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
-      CHASE_SETS_NATIVE_SEED: "true"

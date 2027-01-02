@@ -6,7 +6,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, SCHEMA_MIGRATIONS_TABLE, type SchemaBootstrapOptions } from "./schema";
 import {
   closeMultiContextTestPools,
@@ -29,6 +29,8 @@ const ledgerInsertSql = `INSERT INTO ${SCHEMA_MIGRATIONS_TABLE} (migration_id, d
 const stepWriteSql = "INSERT INTO data_step_writes (source) VALUES ($1)";
 const statementWriteSql = "INSERT INTO data_step_writes (source) VALUES ('statement')";
 const invalidIndexReadMarker = "NOT index_row.indisvalid";
+/** A successful bootstrap asks for these after its last migration. */
+const unloggedReadMarker = "relation.relpersistence = 'u'";
 const indexMigration: BcSchemaMigration = {
   migrationId,
   description,
@@ -498,9 +500,11 @@ describeDb("applies a migration data step atomically", () => {
     const observed = observeForwardedSql(pool);
     const failure = await bootstrap([migration], observed.pool).catch((error: unknown) => error);
 
-    // A successful bootstrap also ends with the invalid index report.
+    // A successful bootstrap also ends with a look for unlogged tables and the invalid index report.
     expect(observed.forwarded).toEqual(
-      baseline.forwarded.filter((entry) => !entry.sql.includes(invalidIndexReadMarker)),
+      baseline.forwarded.filter(
+        ({ sql }) => !sql.includes(unloggedReadMarker) && !sql.includes(invalidIndexReadMarker),
+      ),
     );
     expect(stepCalls).toBe(0);
     expect(failure).toMatchObject({
@@ -610,8 +614,9 @@ describeDb("applies a migration data step atomically", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await bootstrap([indexMigration], pool);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid index data_step_writes_source_idx"));
+      // Another warning may name the tables of earlier cases that are still unlogged.
+      const told = warn.mock.calls.filter(([line]) => String(line).includes("invalid index"));
+      expect(told).toEqual([[expect.stringContaining("invalid index data_step_writes_source_idx")]]);
     } finally {
       warn.mockRestore();
     }
@@ -759,6 +764,241 @@ describeDb("applies a migration data step atomically", () => {
   }
 });
 
+describeDb("logs projection tables", () => {
+  let pool: PgTransactionalPool;
+  let pools: Readonly<Record<typeof contextName, PgTransactionalPool>>;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, [contextName], "schema_logged_tables");
+    await ensureMultiContextTestDatabases(databaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    pool = pools[contextName];
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrap();
+  });
+  afterAll(() => closeMultiContextTestPools(pools));
+
+  const bootstrap = (options: SchemaBootstrapOptions = {}) =>
+    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, {
+      ...shortLockWaits,
+      logTables: "all",
+      ...options,
+    });
+  const unlogged = async () =>
+    (
+      await pool.query<{ relname: string }>(
+        "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
+      )
+    ).rows.map(({ relname }) => relname);
+  const markers = "event_projection_recovery_markers";
+  /** A database from before tables were logged: these and the markers are unlogged. */
+  const before = async (sql: string) => {
+    await pool.query(sql);
+    await pool.query(`ALTER TABLE ${markers} SET UNLOGGED`);
+    await pool.query(`INSERT INTO ${markers} VALUES ('subscription', 'cards:v1', 7, now())`);
+  };
+  /** Somebody reads the table for as long as `during` takes, or until it asks for the end. */
+  const reading = async (table: string, during: (end: () => Promise<unknown>) => Promise<void>) => {
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(`SELECT FROM ${table}`);
+      await during(() => reader.query("COMMIT"));
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  };
+  const isAskedFor = (table: string) =>
+    vi.waitFor(
+      async () =>
+        expect(
+          (await pool.query("SELECT FROM pg_locks WHERE relation = $1::regclass AND NOT granted", [table])).rows,
+        ).toHaveLength(1),
+      { timeout: 10_000, interval: 10 },
+    );
+  let warned: ReturnType<typeof vi.spyOn>;
+  let logged: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    logged = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    // It tries a table again by itself, and leaves the bootstrap's own tries alone.
+    expect(logged.mock.calls.flat().join()).not.toContain("retryable failure");
+    vi.restoreAllMocks();
+  });
+  const expectLeft = (tables: readonly string[], givenUp: readonly string[] = [], why = "Left to the next release") =>
+    expect(warned.mock.calls).toEqual([
+      [
+        [
+          `[unlogged-tables] runtime: ${tables.length + givenUp.length} left, which a database crash empties.`,
+          ...(givenUp.length > 0
+            ? [`Too slow to log in a release, and no later one tries again: ${givenUp.join(", ")}.`]
+            : []),
+          `${why}: ${tables.join(", ")}.`,
+        ].join(" "),
+      ],
+    ]);
+  /** An index that is built again with its table, for as long as `body` takes. */
+  const building = (body: string) =>
+    pool.query(
+      `CREATE OR REPLACE FUNCTION slowly(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN ${body} RETURN $1; END $$`,
+    );
+  const within = (ms: number) => ({ logTables: { beginUntil: Date.now() + 60_000, endAt: Date.now() + ms } });
+
+  it("leaves no table of a new database unlogged", async () => {
+    expect(await unlogged()).toEqual([]);
+  });
+
+  it("leaves a table that is being read, and the recovery markers, to the next bootstrap", async () => {
+    await before(`CREATE UNLOGGED TABLE c_sets (id text PRIMARY KEY);
+      CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY, set_id text REFERENCES c_sets (id), other_id text REFERENCES b_cards (id));
+      CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY REFERENCES b_cards (id));
+      INSERT INTO c_sets VALUES ('base');
+      INSERT INTO b_cards VALUES ('one', 'base', 'one');
+      INSERT INTO a_pages VALUES ('one')`);
+
+    await reading("a_pages", async () => {
+      await bootstrap();
+      expect(await unlogged()).toEqual(["a_pages", markers]);
+      expectLeft(["a_pages", markers]);
+    });
+
+    warned.mockClear();
+    await bootstrap();
+    expect(await unlogged()).toEqual([]);
+    expect(warned).not.toHaveBeenCalled();
+    const { rows } = await pool.query(
+      `SELECT a_pages.id, set_id, last_global_position::int AS marker FROM a_pages JOIN b_cards USING (id), ${markers}`,
+    );
+    expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
+  });
+
+  it("begins no database's tables once its time is up, and only tells of them where it is not asked to", async () => {
+    await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
+    await bootstrap({ logTables: null });
+    expect(warned).not.toHaveBeenCalled();
+    for (const logTables of [undefined, "count", { beginUntil: Date.now(), endAt: Date.now() + 60_000 }] as const) {
+      warned.mockClear();
+      await bootstrap({ logTables });
+      expectLeft(["a_pages", markers], [], typeof logTables === "object" ? undefined : "Not logged here");
+    }
+    expect(await unlogged()).toEqual(["a_pages", markers]);
+    await bootstrap(within(60_000));
+    expect(await unlogged()).toEqual([]);
+  });
+
+  it("leaves the table that its time ends in, and gives one up that had the whole time", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one'); CREATE UNLOGGED TABLE b_cards (id text); ANALYZE a_slow`);
+    await building("PERFORM pg_sleep(600);");
+
+    await bootstrap(within(3_000));
+    expect(await unlogged()).toEqual(["a_slow", markers]);
+    expectLeft(["a_slow", markers]);
+
+    for (const again of ["PERFORM pg_sleep(600);", ""]) {
+      await building(again);
+      warned.mockClear();
+      await bootstrap(within(3_000));
+      expectLeft([markers], ["a_slow"]);
+    }
+    expect(await unlogged()).toEqual(["a_slow", markers]);
+
+    await pool.query("COMMENT ON TABLE a_slow IS NULL");
+    await bootstrap(within(60_000));
+    expect(await unlogged()).toEqual([]);
+    expect((await pool.query("SELECT id FROM a_slow")).rows).toEqual([{ id: "one" }]);
+  });
+
+  it("gives no table up that somebody canceled, or whose comment somebody is in the way of", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one')`);
+    await building("PERFORM pg_sleep(600);");
+    const isInWork = () =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await pool.query<{ pid: number }>(
+            "SELECT pid FROM pg_locks WHERE relation = 'a_slow'::regclass AND mode = 'AccessExclusiveLock' AND granted",
+          );
+          expect(rows).toHaveLength(1);
+          return rows[0]!.pid;
+        },
+        { timeout: 10_000, interval: 10 },
+      );
+
+    const canceled = bootstrap(within(60_000));
+    await pool.query("SELECT pg_cancel_backend($1)", [await isInWork()]);
+    await canceled;
+    expectLeft(["a_slow", markers]);
+
+    warned.mockClear();
+    const other = await pool.connect();
+    try {
+      const late = bootstrap({ ...within(3_000), lockTimeoutMs: 200 });
+      await isInWork();
+      await other.query("BEGIN");
+      // It has the lock as soon as the bootstrap gives the table up.
+      await other.query("LOCK TABLE a_slow IN SHARE UPDATE EXCLUSIVE MODE");
+      await late;
+      expectLeft(["a_slow", markers]);
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+    await building("");
+    await bootstrap();
+    expect(await unlogged()).toEqual([]);
+  });
+
+  it("leaves a table that the disk has no room for", async () => {
+    await building("");
+    await before(`CREATE UNLOGGED TABLE a_slow (id text); CREATE INDEX a_slow_idx ON a_slow (slowly(id));
+      INSERT INTO a_slow VALUES ('one')`);
+    await building("RAISE EXCEPTION USING ERRCODE = 'disk_full';");
+    await bootstrap();
+    expectLeft(["a_slow", markers]);
+    await building("");
+    await bootstrap();
+    expect(await unlogged()).toEqual([]);
+  });
+
+  it("lets readers through between two tries for a table's lock", async () => {
+    await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
+    const other = await pool.connect();
+    try {
+      await reading("a_pages", async (end) => {
+        const running = bootstrap({ lockTimeoutMs: 200 });
+        await isAskedFor("a_pages");
+        // Behind the waiting lock, and answered although the first reader is still there.
+        await other.query("SELECT FROM a_pages");
+        expect(await unlogged()).toContain("a_pages");
+        await end();
+        await running;
+      });
+      expect(await unlogged()).toEqual([]);
+    } finally {
+      other.release();
+    }
+  });
+
+  it("names tables that refer to each other and keeps the recovery markers unlogged", async () => {
+    await before(`CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY);
+      CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY REFERENCES a_pages (id));
+      ALTER TABLE a_pages ADD FOREIGN KEY (id) REFERENCES b_cards (id);
+      CREATE UNLOGGED TABLE c_sets (id text PRIMARY KEY)`);
+
+    await bootstrap();
+    expect(await unlogged()).toEqual(["a_pages", "b_cards", markers]);
+    expectLeft(["a_pages", "b_cards", markers]);
+  });
+});
+
 function dataStepMigration(dataStep: NonNullable<BcSchemaMigration["dataStep"]>): BcSchemaMigration {
   return { migrationId, description, statements: [statementWriteSql], dataStep };
 }
@@ -792,8 +1032,9 @@ function observeForwardedSql(
   };
 }
 
-/** The migration's own SQL, without the invalid index report that ends a successful bootstrap. */
-function migrationSql(forwarded: readonly ForwardedSql[]): readonly string[] {
+/** The migration's own SQL, without the look for unlogged tables and the invalid index report that end a successful bootstrap. */
+function migrationSql(all: readonly ForwardedSql[]): readonly string[] {
+  const forwarded = all.filter((entry) => !entry.sql.includes(unloggedReadMarker));
   const start = forwarded.findIndex((entry) => entry.values?.includes(migrationId));
   const reset = forwarded.findIndex((entry) => entry.sql === "RESET lock_timeout");
   const end = forwarded[reset - 1]?.sql.includes(invalidIndexReadMarker) ? reset - 1 : reset;

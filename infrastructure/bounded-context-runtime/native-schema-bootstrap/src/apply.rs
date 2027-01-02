@@ -1,12 +1,13 @@
 //! One database: what each bootstrap applies, then the migrations its ledger lacks.
 
 use crate::{
-    Failure, Found, Lacking, Limits, Note,
+    Failure, Found, Lacking, Limits, LogTables, Note,
     schema::{Database, Migration, Statement},
     session::{MADE_TWICE, Session, SqlError, Unopened, literal},
 };
 use std::{collections::HashSet, time::Duration};
 use tokio::time::{Instant, sleep};
+use tokio_postgres::SimpleQueryRow;
 
 pub(crate) const LEDGER: &str = "bounded_context_schema_migrations";
 pub(crate) const LEDGER_SQL: &str = "CREATE TABLE IF NOT EXISTS bounded_context_schema_migrations (
@@ -35,6 +36,93 @@ WHERE NOT index_row.indisvalid
   AND index_class.relkind = 'i'
   AND index_class.relnamespace = current_schema()::regnamespace
 ORDER BY index_class.relname";
+/// Logs the tables that migrations and boot SQL leave unlogged, as `schema.ts` does and explains.
+pub(crate) const LOG_TABLES_SQL: &str = r"DO $$
+DECLARE
+  next_table oid;
+  is_first boolean := true;
+  passed_over oid[] := '{}';
+  misses integer := 0;
+  patience_ms integer := least(
+    nullif((SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'), 0),
+    2000
+  );
+BEGIN
+  LOOP
+    SELECT relation.oid INTO next_table
+    FROM pg_class AS relation
+    WHERE relation.relnamespace = current_schema()::regnamespace
+      AND relation.relkind = 'r'
+      AND relation.relpersistence = 'u'
+      AND relation.oid <> ALL (passed_over)
+      AND obj_description(relation.oid, 'pg_class') IS DISTINCT FROM 'A schema bootstrap could not log this table in time.'
+      AND NOT EXISTS (
+        SELECT FROM pg_constraint AS reference
+        JOIN pg_class AS referred ON referred.oid = reference.confrelid
+        WHERE reference.contype = 'f'
+          AND reference.conrelid = relation.oid
+          AND reference.confrelid <> relation.oid
+          AND referred.relpersistence = 'u'
+      )
+      AND (
+        relation.relname <> 'event_projection_recovery_markers'
+        OR NOT EXISTS (
+          SELECT FROM pg_class AS other
+          WHERE other.relnamespace = relation.relnamespace
+            AND other.relkind = 'r'
+            AND other.relpersistence = 'u'
+            AND other.oid <> relation.oid
+        )
+      )
+    ORDER BY (
+      SELECT sum(part.relpages)
+      FROM pg_class AS part
+      WHERE part.oid IN (relation.oid, relation.reltoastrelid)
+        OR part.oid IN (SELECT index_row.indexrelid FROM pg_index AS index_row WHERE index_row.indrelid = relation.oid)
+    ), relation.relname
+    LIMIT 1;
+    EXIT WHEN next_table IS NULL;
+    PERFORM set_config('lock_timeout', patience_ms::text, true);
+    BEGIN
+      IF misses > 0 THEN
+        PERFORM pg_sleep(patience_ms * 2 / 1000.0);
+      END IF;
+      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table::regclass);
+      is_first := false;
+      misses := 0;
+    EXCEPTION
+      WHEN lock_not_available OR deadlock_detected THEN
+        misses := misses + 1;
+        IF misses = 5 THEN
+          passed_over := passed_over || next_table;
+          is_first := false;
+          misses := 0;
+        END IF;
+      WHEN query_canceled OR disk_full THEN
+        IF is_first AND misses = 0 AND SQLERRM = 'canceling statement due to statement timeout' THEN
+          BEGIN
+            EXECUTE format(
+              'COMMENT ON TABLE %s IS %L',
+              next_table::regclass,
+              'A schema bootstrap could not log this table in time.'
+            );
+          EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            NULL;
+          END;
+        END IF;
+        EXIT;
+    END;
+    COMMIT;
+  END LOOP;
+END $$;";
+pub(crate) const UNLOGGED_TABLES_SQL: &str = "SELECT relation.relname AS name,
+  obj_description(relation.oid, 'pg_class') IS NOT DISTINCT FROM 'A schema bootstrap could not log this table in time.'
+    AS is_given_up
+FROM pg_class AS relation
+WHERE relation.relnamespace = current_schema()::regnamespace
+  AND relation.relkind = 'r'
+  AND relation.relpersistence = 'u'
+ORDER BY relation.relname";
 /// The oldest sessions that hold a table lock. Another role's session hides its age and statement. A statement
 /// ends at its first quoted value, because the log can be public.
 pub(crate) const LOCK_HOLDERS_SQL: &str = r#"SELECT activity.pid, activity.usename AS role, activity.state,
@@ -165,12 +253,14 @@ pub(crate) async fn database(
     database: &Database,
     url: &str,
     limits: &Limits,
+    bootstrap_started: Instant,
     note: &impl Fn(Note),
 ) -> Result<(), Failure> {
     let started = Instant::now();
     let mut applied = Vec::new();
     tried(database, url, limits, note, async |run| {
-        run.apply(limits, &mut applied, note).await
+        run.apply(limits, bootstrap_started, &mut applied, note)
+            .await
     })
     .await?;
     note(Note::Done {
@@ -304,6 +394,7 @@ impl Run<'_> {
     async fn apply(
         &self,
         limits: &Limits,
+        bootstrap_started: Instant,
         applied: &mut Vec<String>,
         note: &impl Fn(Note),
     ) -> Result<(), Failure> {
@@ -336,12 +427,58 @@ impl Run<'_> {
                 applied.push(migration.id.clone());
             }
         }
+        let left = self.log_tables(limits.log_tables, bootstrap_started).await;
+        let (given_up, left) = left.map_err(&failed)?;
+        if !given_up.is_empty() || !left.is_empty() {
+            note(Note::Unlogged {
+                database: database.name.clone(),
+                given_up,
+                left,
+                is_asked_to_log: limits.log_tables.is_some(),
+            });
+        }
         for (name, is_building) in self.invalid_indexes().await.map_err(&failed)? {
             if !is_building {
                 note(Note::InvalidIndex(name));
             }
         }
         self.finish().await.map_err(&failed)
+    }
+
+    /// The tables that stay unlogged: those that no bootstrap tries again, and the others.
+    async fn log_tables(
+        &self,
+        times: Option<LogTables>,
+        started: Instant,
+    ) -> Result<(Vec<String>, Vec<String>), SqlError> {
+        let before = self.unlogged_tables().await?;
+        let is_none = before.0.is_empty() && before.1.is_empty();
+        let Some(times) = times.filter(|times| !is_none && started.elapsed() < times.begin_within)
+        else {
+            return Ok(before);
+        };
+        let time = times.end_after.saturating_sub(started.elapsed());
+        let time = time.as_millis().max(1);
+        let limit = format!("SET statement_timeout TO '{time}ms'");
+        self.session.execute(&limit).await?;
+        match self.session.execute(LOG_TABLES_SQL).await {
+            // The time can also be up between two tables.
+            Err(error) if error.code.as_deref() != Some("57014") => return Err(error),
+            _ => {}
+        }
+        self.session.execute("RESET statement_timeout").await?;
+        self.unlogged_tables().await
+    }
+
+    async fn unlogged_tables(&self) -> Result<(Vec<String>, Vec<String>), SqlError> {
+        let rows = self.session.rows(UNLOGGED_TABLES_SQL).await?;
+        let (given_up, left): (Vec<_>, Vec<_>) =
+            rows.iter().partition(|row| row.get(1) == Some("t"));
+        let names = |rows: Vec<&SimpleQueryRow>| {
+            let names = rows.iter().filter_map(|row| row.get(0));
+            names.map(str::to_owned).collect()
+        };
+        Ok((names(given_up), names(left)))
     }
 
     /// What the database is, and its ledger. From here on no other native bootstrap is at work in it.

@@ -198,6 +198,31 @@ describe.skipIf(!config)("all that a release does in the databases, without Type
     ]);
   });
 
+  it("names the tables that are still unlogged, and logs them where its environment asks for it", async () => {
+    const unlogged = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          contexts.map(async (name) => {
+            const { rows } = await on(name).query("SELECT FROM pg_class WHERE relkind = 'r' AND relpersistence = 'u'");
+            return [name, rows.length] as const;
+          }),
+        ),
+      );
+    const before = await unlogged();
+    const some = Object.values(before).filter((tables) => tables > 0);
+    expect(some).not.toEqual([]);
+    for (const [asked, told] of [
+      [undefined, some.length],
+      ["false", some.length],
+      ["true", 0],
+    ] as const) {
+      const ran = await bootstrap(asked ? { CHASE_SETS_LOG_PROJECTION_TABLES: asked } : {});
+      isFine(ran);
+      expect(ran.lines.filter((line) => line.startsWith("[unlogged-tables] "))).toHaveLength(told);
+      expect(await unlogged()).toEqual(told > 0 ? before : Object.fromEntries(contexts.map((name) => [name, 0])));
+    }
+  });
+
   it("finds nothing left to do once more, and leaves nothing to TypeScript", async () => {
     const before = [await ledgers(), await events()];
     const again = await bootstrap();

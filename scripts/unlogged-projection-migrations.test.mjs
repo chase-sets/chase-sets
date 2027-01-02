@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -280,6 +282,57 @@ function isSupportedAlterStatement(statement) {
     /^ALTER TABLE [a-z][a-z0-9_]* VALIDATE CONSTRAINT [a-z][a-z0-9_]*;$/.test(statement)
   );
 }
+
+// A crash or a failover empties an unlogged table, and filling the large ones again takes hours. A bootstrap logs what
+// is unlogged, but it may have no time left for a new one, and fails where a logged table refers to one that is made
+// unlogged. So no schema or migration makes further ones. Those from before stay, because their migrations are recorded.
+const unloggedBefore = { statements: 238, digest: "c68f7d94a3812557" };
+
+function unloggedStatements() {
+  const files = execFileSync(
+    "git",
+    [
+      "grep",
+      "--untracked",
+      "-liE",
+      "unlogged",
+      "--",
+      "*.ts",
+      "*.mjs",
+      "*.sql",
+      "*.rs",
+      ":!scripts/*",
+      ":!*.test.ts",
+      ":!*test-support*",
+      ":!*tests.rs",
+      ":!*/tests/*",
+      ":!*/__tests__/*",
+    ],
+    { encoding: "utf8" },
+  );
+  // No word boundary in front: a generated schema has an escaped line break there.
+  const statement =
+    /(?:create\s+unlogged\s+table\s+(?:if\s+not\s+exists\s+)?|alter\s+table\s+(?:if\s+exists\s+)?)[^\s;]+(?:\s+set\s+unlogged)?/giu;
+  return files
+    .trim()
+    .split("\n")
+    .flatMap((file) => [...readFileSync(file, "utf8").matchAll(statement)].map(([text]) => `${file}: ${text}`))
+    .filter((line) => /unlogged/iu.test(line.slice(line.indexOf(": "))))
+    .map((line) => line.replaceAll(/\s+/gu, " "))
+    .sort();
+}
+
+describe("new unlogged tables", () => {
+  it("are made by no schema or migration", () => {
+    const found = unloggedStatements();
+    const digest = createHash("sha256").update(found.join("\n")).digest("hex").slice(0, 16);
+
+    expect(
+      { statements: found.length, digest },
+      "Create new tables with CREATE TABLE. Take these values only after an old statement was removed or moved.",
+    ).toEqual(unloggedBefore);
+  });
+});
 
 describe("unlogged projection migration ledgers", () => {
   it.each(contexts)("registers the %s migration with bounded locking", (contextName) => {

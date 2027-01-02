@@ -13,6 +13,7 @@ pub use schema::{Database, Migration, Schema, Statement, Unreadable};
 pub use session::SqlError;
 
 use std::{convert::Infallible, fmt, time::Duration};
+use tokio::time::Instant;
 
 /// How long is waited for whom.
 #[derive(Clone, Copy, Debug)]
@@ -25,16 +26,36 @@ pub struct Limits {
     pub table_lock: Duration,
     /// For one database, over all tries, when others are in the way.
     pub retry_for: Duration,
+    /// For logging the tables that are still unlogged. None only tells which they are.
+    pub log_tables: Option<LogTables>,
+}
+
+/// From the start of the bootstrap.
+#[derive(Clone, Copy, Debug)]
+pub struct LogTables {
+    /// No further database's tables are begun after this.
+    pub begin_within: Duration,
+    /// The work on them ends here, also in the middle of a table.
+    pub end_after: Duration,
+}
+
+impl LogTables {
+    /// As long as the TypeScript bootstrap takes in a deployment.
+    pub const IN_A_RELEASE: Self = Self {
+        begin_within: Duration::from_secs(180),
+        end_after: Duration::from_secs(540),
+    };
 }
 
 impl Default for Limits {
-    /// Those of the TypeScript bootstrap in a deployment.
+    /// Those of the TypeScript bootstrap in a deployment that did not ask for its tables to be logged.
     fn default() -> Self {
         Self {
             lock_wait: Duration::from_secs(300),
             lock_answer: Duration::from_secs(15),
             table_lock: Duration::from_secs(5),
             retry_for: Duration::from_secs(300),
+            log_tables: None,
         }
     }
 }
@@ -56,6 +77,15 @@ pub enum Note {
     LockHolder(String),
     /// An index that no query uses.
     InvalidIndex(String),
+    /// Tables that a crash still empties.
+    Unlogged {
+        database: String,
+        /// Too slow to log in a release. No bootstrap tries them again.
+        given_up: Vec<String>,
+        left: Vec<String>,
+        /// The next bootstrap goes on with those left. Where it is not, they stay as they are.
+        is_asked_to_log: bool,
+    },
     /// The database has its schema. `migrations` are those it did not have before.
     Done {
         database: String,
@@ -92,6 +122,40 @@ impl fmt::Display for Note {
                 f,
                 "Schema bootstrap found invalid index {name}. Queries do not use it. Rebuild it with REINDEX INDEX CONCURRENTLY, or drop it if its name ends in _ccnew or _ccold."
             ),
+            Self::Unlogged {
+                database,
+                given_up,
+                left,
+                is_asked_to_log,
+            } => {
+                // The deployment finds the line by its beginning, and schema.ts says the same.
+                write!(
+                    f,
+                    "[unlogged-tables] {database}: {} left, which a database crash empties.",
+                    given_up.len() + left.len()
+                )?;
+                if !given_up.is_empty() {
+                    write!(
+                        f,
+                        " Too slow to log in a release, and no later one tries again: {}.",
+                        given_up.join(", ")
+                    )?;
+                }
+                if !left.is_empty() {
+                    let first = &left[..left.len().min(5)];
+                    let why = if *is_asked_to_log {
+                        "Left to the next release"
+                    } else {
+                        "Not logged here"
+                    };
+                    write!(f, " {why}: {}", first.join(", "))?;
+                    if left.len() > first.len() {
+                        write!(f, " and {} more", left.len() - first.len())?;
+                    }
+                    f.write_str(".")?;
+                }
+                Ok(())
+            }
             Self::Done {
                 database,
                 migrations,
@@ -298,6 +362,7 @@ pub async fn bootstrap_then<E>(
     note: impl Fn(Note),
     next: impl Future<Output = Result<(), E>>,
 ) -> Result<Result<(), E>, Failure> {
+    let started = Instant::now();
     // Before anything is changed, so a missing address does not leave half of them done.
     let mut targets = Vec::new();
     for database in std::iter::once(&schema.control).chain(&schema.contexts) {
@@ -317,7 +382,7 @@ pub async fn bootstrap_then<E>(
             return Err(Failure::NeedsTypeScript(lacking));
         }
         for (database, url) in &targets {
-            apply::database(database, url, limits, &note).await?;
+            apply::database(database, url, limits, started, &note).await?;
         }
         Ok(next.await)
     };

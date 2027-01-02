@@ -28,6 +28,8 @@ const LIMITS: Limits = Limits {
     lock_answer: Duration::from_secs(15),
     table_lock: Duration::from_secs(5),
     retry_for: Duration::from_secs(120),
+    // TypeScript logs them or tells which are left, right after this.
+    log_tables: None,
 };
 
 /// Whether every database has the whole schema now. `arguments` are those after [`COMMAND`].
@@ -65,7 +67,9 @@ pub async fn run(
                 .borrow_mut()
                 .push(format!("{database} ({})", names(migrations)));
         }
-        say(note.to_string());
+        if !matches!(note, Note::Unlogged { .. }) {
+            say(note.to_string());
+        }
     };
     let url_of = |name: &str| address_of(&setting, name);
     let work = bootstrap(&schema, &lock, url_of, &LIMITS, note);

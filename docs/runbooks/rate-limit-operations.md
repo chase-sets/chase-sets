@@ -1,6 +1,6 @@
 # Rate Limit Operations
 
-Every `auth.*` surface is counted in the Auth database, in the unlogged table `auth_attempt_counts`, so its limit holds across API instances and restarts. Each key is the surface and a SHA-256 digest of the person or address. Treat the table as pseudonymous, not anonymous: an address or phone number can be found by trying them all. A database crash empties it, which starts the windows again. A new window also deletes up to 20 that ended, so the table needs no sweep.
+Every `auth.*` surface is counted in the Auth database, in the table `auth_attempt_counts`, so its limit holds across API instances and restarts. Each key is the surface and a SHA-256 digest of the person or address. Treat the table as pseudonymous, not anonymous: an address or phone number can be found by trying them all. A database crash keeps the counts, and the database's backups hold them too. A new window also deletes up to 20 that ended, so the table needs no sweep.
 
 The password limits count an attempt before the password is checked, and take it back unless the password was wrong. So five sign-ins being checked at the same moment from one address fill `auth.sign-in.ip-failures` until they are answered, and a sixth is refused even if its password is right.
 

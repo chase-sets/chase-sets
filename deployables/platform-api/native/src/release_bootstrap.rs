@@ -11,7 +11,7 @@ use crate::{
     schema_look::{address_of, known_as, schema_in},
     seed,
 };
-use chase_sets_schema_bootstrap::{Limits, Note, bootstrap_then};
+use chase_sets_schema_bootstrap::{Limits, LogTables, Note, bootstrap_then};
 use std::{collections::BTreeMap, time::Instant};
 use url::Url;
 
@@ -24,6 +24,16 @@ const DIRECT: &str = "BOOTSTRAP_";
 /// Where DigitalOcean's managed databases answer directly, and where their transaction pools do.
 const DIRECT_PORT: u16 = 25_060;
 const POOL_PORT: u16 = 25_061;
+/// Whether this release logs the tables that are still unlogged. The TypeScript bootstrap asks the same setting.
+const LOG_TABLES: &str = "CHASE_SETS_LOG_PROJECTION_TABLES";
+
+fn limits(setting: impl Fn(&str) -> Option<String>) -> Limits {
+    Limits {
+        log_tables: (setting(LOG_TABLES).as_deref() == Some("true"))
+            .then_some(LogTables::IN_A_RELEASE),
+        ..Limits::default()
+    }
+}
 
 /// `selectSeedCommandDatabaseConfig`: the schema's lock belongs to a session, which a transaction pool does not keep. Puts
 /// each database's direct address under its usual name.
@@ -108,8 +118,11 @@ async fn all(
         Ok(())
     };
     let url_of = |name: &str| address_of(&setting, name);
-    let note = |note: Note| say(format!("{MARK} {note}"));
-    bootstrap_then(&schema, &lock, url_of, &Limits::default(), note, next)
+    let note = |note: Note| match note {
+        Note::Unlogged { .. } => say(note.to_string()),
+        _ => say(format!("{MARK} {note}")),
+    };
+    bootstrap_then(&schema, &lock, url_of, &limits(setting), note, next)
         .await
         .map_err(|failure| failure.to_string().trim_end_matches('.').to_owned())?
         .map_err(str::to_owned)
@@ -132,6 +145,31 @@ mod tests {
             .collect()
     }
     const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
+    #[test]
+    fn staging_and_previews_log_their_tables_and_production_only_counts_them() {
+        const STAGING: &str =
+            include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
+        const PREVIEW: &str =
+            include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
+        const PRODUCTION: &str =
+            include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
+        /// What the bootstrap Job is given, or the whole file says it of something else.
+        fn given(values: &str) -> Option<String> {
+            let (_, component) = values.split_once("\n  platform-bootstrap:\n")?;
+            let mut lines = component
+                .lines()
+                .take_while(|line| line.starts_with("    "));
+            let value = lines.find_map(|line| line.trim().strip_prefix(LOG_TABLES))?;
+            Some(value.trim_matches([':', ' ', '"']).to_owned())
+        }
+        let logs = |value: Option<String>| limits(|_| value.clone()).log_tables.is_some();
+        assert!(logs(given(STAGING)));
+        assert!(logs(given(PREVIEW)));
+        assert_eq!(given(PRODUCTION).as_deref(), Some("false"));
+        assert!(!logs(given(PRODUCTION)));
+        assert!(!logs(None));
+    }
 
     #[test]
     fn the_direct_address_goes_before_the_usual_one() {
