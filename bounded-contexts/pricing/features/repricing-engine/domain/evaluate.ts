@@ -215,15 +215,16 @@ export function evaluateRepricingListing(
 
 function evaluateMatchedListing(
   listing: RepricingListingEvaluationInput,
-  snapshot: RepricingMarketInputSnapshot,
+  captured: RepricingMarketInputSnapshot,
   shadowAnchorIndex: number | undefined,
   portfolio: RepricingPortfolioAssignment | undefined,
 ): RepricingListingEvaluation {
-  const match = matchRepricingRule(listing, snapshot);
+  const match = matchRepricingRule(listing, captured);
   if (!match) {
     return noReprice(listing, 0, listing.rules[0]?.directive);
   }
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
+  const snapshot = ruleEvidence(rule.directive, captured);
   if (snapshot.keptForEbay && followsTcgplayer(rule.directive, snapshot)) {
     return {
       listingId: compatibleListing.listingId,
@@ -341,14 +342,15 @@ export type RepricingPortfolioReach = Readonly<{
  */
 export function reachPortfolioAnchor(
   listing: RepricingListingEvaluationInput,
-  snapshot: RepricingMarketInputSnapshot,
+  captured: RepricingMarketInputSnapshot,
 ): RepricingPortfolioReach | null {
   // Rules without a portfolio goal never pay for a second rule match.
   if (!listing.rules.some((rule) => rule.directive.anchorChain.some(isPortfolioAnchor))) return null;
-  const match = matchRepricingRule(listing, snapshot);
+  const match = matchRepricingRule(listing, captured);
   if (!match) return null;
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
   const { anchorChain } = rule.directive;
+  const snapshot = ruleEvidence(rule.directive, captured);
   if (snapshot.keptForEbay && followsTcgplayer(rule.directive, snapshot)) return null;
   const anchorIndex = anchorChain.findIndex(isPortfolioAnchor);
   if (anchorIndex < 0) return null;
@@ -410,6 +412,14 @@ export function usesDemandCurve({ anchorChain, guardrails }: RepricingRuleDirect
     anchorChain.some((anchor) => anchor.source === "curve-objective") ||
     (guardrails?.some((guard) => guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard)) ?? false)
   );
+}
+
+/** A rule with a TCGplayer floor prices from the seller's own evidence, so without that it has no Demand Curve at all. */
+function ruleEvidence(
+  directive: RepricingRuleDirective,
+  snapshot: RepricingMarketInputSnapshot,
+): RepricingMarketInputSnapshot {
+  return snapshot.sellerCurve || !usesExportPrices(directive) ? snapshot : { ...snapshot, demandCurve: null };
 }
 
 /** Whether a rule's price for this listing would follow what TCGplayer shows, which an eBay price may not. */
@@ -743,14 +753,14 @@ function resolveAnchor(
   return { anchor: null, exhaustedAnchors };
 }
 
-/** TCGplayer's prices are in US dollars. Without a fresh market price there is nothing to take a floor from. */
+/** TCGplayer's prices are in US dollars. Without a market price of the day before the capture there is no floor. */
 function tcgplayerFloorEvidence(
   { exportPrices, floorEvidence, capturedAt }: RepricingMarketInputSnapshot,
   currencyCode: string,
 ): TcgplayerFloorEvidence | null {
   if (!exportPrices || exportPrices.marketAmount === null) return null;
   const state = evidenceState({ currencyCode: "USD", freshUntil: exportPrices.freshUntil }, currencyCode, capturedAt);
-  if (state !== "present") return null;
+  if (state !== "present" || Date.parse(exportPrices.exportedAt) > Date.parse(capturedAt)) return null;
   return {
     marketCents: Number(moneyToCents(exportPrices.marketAmount)),
     lowestSaleAmount: floorEvidence?.lowestSaleAmount ?? null,

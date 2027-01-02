@@ -173,6 +173,17 @@ export function evaluateShadowGoals(
   });
 }
 
+/** Where the Demand Curve a listing's rules read comes from; nothing when they would use only one the seller hasn't got. */
+export function demandCurveSource(
+  round: Pick<RepricingRoundInputs, "sellerMarketCurves" | "demandCurve">,
+  { listingId, rules }: Pick<RepricingRoundListing, "listingId" | "rules">,
+): RepricingPolicyListingTrace["marketSource"] {
+  if (!readsDemandCurve(rules)) return undefined;
+  if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
+  const shared = rules.some(({ directive }) => usesDemandCurve(directive) && !usesExportPrices(directive));
+  return round.demandCurve && shared ? "chase-sets-baseline" : undefined;
+}
+
 export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
   return rules.some(({ directive }) => usesDemandCurve(directive));
 }

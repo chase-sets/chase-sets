@@ -155,7 +155,7 @@ export function compilePresetBody(
           guardrails: [
             { kind: "hopeless-forecast-hold" as const },
             // The parity app's 80/85 of the market price, less ten cents.
-            { kind: "tcgplayer-evidence-floor" as const, percentOfMarket: 94.1176, centsLess: 10 },
+            { kind: "tcgplayer-evidence-floor" as const, percentOfMarket: 94.117647, centsLess: 10 },
           ],
           saleCosts: {
             percent: input.knob,

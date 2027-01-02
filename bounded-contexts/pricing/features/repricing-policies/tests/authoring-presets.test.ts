@@ -16,7 +16,7 @@ const tcgplayerSales = {
   ],
   guardrails: [
     { kind: "hopeless-forecast-hold" },
-    { kind: "tcgplayer-evidence-floor", percentOfMarket: 94.1176, centsLess: 10 },
+    { kind: "tcgplayer-evidence-floor", percentOfMarket: 94.117647, centsLess: 10 },
   ],
   saleCosts: { percent: 15, amountPerCard: "0.00" },
 };

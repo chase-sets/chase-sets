@@ -276,7 +276,7 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
       { kind: "hopeless-forecast-hold" },
       {
         kind: "tcgplayer-evidence-floor",
-        percentOfMarket: chance(0.5) ? 94.1176 : clamp(decimal(between(50, 100)), 50, 100),
+        percentOfMarket: chance(0.5) ? 94.117647 : clamp(decimal(between(50, 100)), 50, 100),
         centsLess: chance(0.5) ? 10 : int(0, 1_000),
       },
       shippingGuardrail(),

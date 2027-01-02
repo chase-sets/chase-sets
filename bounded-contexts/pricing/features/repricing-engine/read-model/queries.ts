@@ -484,7 +484,7 @@ export async function loadRepricingRoundInputsPage(
       listings.filter((listing) => readsExportPrices(listing.rules) || sellerMarketCurves?.has(listing.listingId)),
     );
     if (following.length > 0) {
-      const prices = await readSellerExportPrices(input.sellerExportPrices, priced);
+      const prices = await readSellerExportPrices(input.sellerExportPrices, priced, input.capturedAt);
       const keptForEbay = await readListingsKeptForEbay(input.sellerExportPrices, following);
       for (const round of rounds.values()) Object.assign(round, { exportPrices: prices, keptForEbay });
     }

@@ -30,8 +30,8 @@ describeDb("TCGplayer's market prices in the seller's newest Live export", () =>
     await admitExport(h.db, name, liveExport(capturedAt, cards), connection);
     expect(await liveExportRuntime(h.db).consumeConnection(connection)).toBe(1);
   };
-  const read = (skuIds: readonly string[], account = accountId) =>
-    readLiveExportPrices(h.db, { accountId: account, skuIds });
+  const read = (skuIds: readonly string[], account = accountId, asOf = new Date().toISOString()) =>
+    readLiveExportPrices(h.db, { accountId: account, skuIds, asOf });
 
   it("reads the asked SKUs of this seller, to the nearest cent, and says when the export was taken", async () => {
     const capturedAt = new Date(Date.now() - 3_600_000).toISOString();
@@ -56,6 +56,12 @@ describeDb("TCGplayer's market prices in the seller's newest Live export", () =>
     await take("newer", new Date(Date.now() - 3_600_000).toISOString(), [card("102", "2.50")]);
     expect((await read(["101", "102"])).map(({ skuId, marketAmount }) => [skuId, marketAmount])).toEqual([
       ["102", "2.50"],
+    ]);
+    // As a preview that began between the two exports reads them.
+    const between = new Date(Date.now() - 5_400_000).toISOString();
+    expect((await read(["101", "102"], accountId, between)).map(({ marketAmount }) => marketAmount)).toEqual([
+      "4.25",
+      "2.00",
     ]);
     await h.db.query("UPDATE channel_connections SET status='disconnected' WHERE connection_id=$1", [connectionId]);
     expect(await read(["102"])).toEqual([]);

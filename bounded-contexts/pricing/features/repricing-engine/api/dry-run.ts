@@ -10,7 +10,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingPreview, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { demandCurveSource, planRepricingPreview, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -395,15 +395,10 @@ export function createRepricingDryRunServices(
                   evaluation,
                   outcome,
                   evaluation.skipReason,
-                  readsDemandCurve(
-                    round.listings.find((listing) => listing.listingId === evaluation.listingId)?.rules ?? [],
-                  )
-                    ? round.sellerMarketCurves?.has(evaluation.listingId)
-                      ? "seller-tcgplayer"
-                      : round.demandCurve
-                        ? "chase-sets-baseline"
-                        : undefined
-                    : undefined,
+                  demandCurveSource(
+                    round,
+                    round.listings.find((listing) => listing.listingId === evaluation.listingId)!,
+                  ),
                 ),
                 ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }),
                 ...(draft ? { draft: true as const } : {}),

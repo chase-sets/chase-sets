@@ -8857,7 +8857,7 @@ pub struct PresetControls {
 }
 
 /// Where an amount per card starts and how far it goes.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PresetCost {
     pub default_amount: String,

@@ -43,6 +43,7 @@ import { evaluationParts } from "../domain/evaluation-parts";
 import {
   planRepricingRound,
   planRepricingShadows,
+  demandCurveSource,
   readsDemandCurve,
   traceFromEvaluation,
   withListingSnapshot,
@@ -935,9 +936,7 @@ async function executeAdmittedProductRound(
 
     const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
-      if (!listing || !readsDemandCurve(listing.rules)) return undefined;
-      if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
-      return round.demandCurve ? "chase-sets-baseline" : undefined;
+      return listing && demandCurveSource(round, listing);
     };
     const trace = (
       evaluation: RepricingListingEvaluation,
@@ -1155,11 +1154,11 @@ function goalInputsFor(
   round: RepricingRoundInputs,
 ): Readonly<{ goalInputs?: RepricingGoalInputs }> {
   if (!entries.some(({ listing }) => readsDemandCurve(listing.rules))) return {};
+  const sources = new Set(entries.map(({ listing }) => demandCurveSource(round, listing)));
   return {
     goalInputs: {
-      curveVersion: entries.some(({ listing }) => round.sellerMarketCurves?.has(listing.listingId))
-        ? null
-        : (round.demandCurve?.version ?? null),
+      curveVersion:
+        sources.has("chase-sets-baseline") && !sources.has("seller-tcgplayer") ? round.demandCurve!.version : null,
       economicsResolved: entries.filter(({ listing }) => listing.economics?.availability === "resolved").length,
       economicsUnavailable: entries.filter(({ listing }) => listing.economics?.availability === "unavailable").length,
     },

@@ -747,6 +747,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
                 value={shown(&directive["maxMovePercent"])}
             >
         </label>
+        if market_limit && !directive["maxMovePercent"].is_null() {
+            <p class={Hint}>{t.editor_max_move_market_limit()}</p>
+        }
         <label class={Field}>
             <span class={Label}>{t.editor_terminal()}</span>
             <select name={row.terminal}>

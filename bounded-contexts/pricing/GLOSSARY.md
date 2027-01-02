@@ -353,7 +353,7 @@ A **Last-Sold Anchor** is the middle price of the three newest sales of the exac
 
 ## TCGplayer Evidence Floor
 
-A **TCGplayer Evidence Floor** is a post-max-move guardrail for a price that comes from a seller's own TCGplayer evidence. It raises a target to a share of TCGplayer's market price less some cents (`percentOfMarket`, `centsLess`), but never above the lowest recent sale or the second-cheapest ask of another seller in the listing's own condition, so a card that really goes for less can follow. The market price is the one in the seller's newest complete Live export, for the exact matched SKU of a raw listing in US dollars, and counts for 24 hours. Without it the guardrail is inert. No price ever starts from that market price.
+A **TCGplayer Evidence Floor** is a post-max-move guardrail for a price that comes from a seller's own TCGplayer evidence. It raises a target to a share of TCGplayer's market price less some cents (`percentOfMarket`, `centsLess`), but never above the lowest recent sale or the second-cheapest ask of another seller in the listing's own condition, so a card that really goes for less can follow. The market price is the one in the seller's newest complete Live export, for the exact matched SKU of a raw listing in US dollars, and counts for 24 hours. Without it the guardrail is inert. It may move a price by more than the rule's largest change. A rule that has it reads only the seller's own Demand Curve, never the shared one. No price ever starts from that market price.
 
 ## Sale Costs
 

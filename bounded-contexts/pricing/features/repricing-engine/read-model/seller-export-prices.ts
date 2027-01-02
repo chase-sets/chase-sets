@@ -14,7 +14,8 @@ export type SellerExportPriceReaders = Readonly<{
   productSkus: (
     input: Readonly<{ accountId: string; products: readonly RepricingProductKey[] }>,
   ) => Promise<readonly Readonly<RepricingProductKey & { skuId: string }>[]>;
-  skuPrices: (input: Readonly<{ accountId: string; skuIds: readonly string[] }>) => Promise<
+  /** From the newest export taken by `asOf`. */
+  skuPrices: (input: Readonly<{ accountId: string; skuIds: readonly string[]; asOf: string }>) => Promise<
     readonly Readonly<{
       skuId: string;
       marketAmount: string | null;
@@ -57,6 +58,7 @@ export async function readListingsKeptForEbay(
 export async function readSellerExportPrices(
   readers: SellerExportPriceReaders,
   candidates: readonly Candidate[],
+  asOf: string,
 ): Promise<ReadonlyMap<string, RepricingExportPrices>> {
   const prices = new Map<string, RepricingExportPrices>();
   for (const [accountId, listings] of bySeller(candidates.filter(({ grading }) => grading === "raw"))) {
@@ -66,10 +68,9 @@ export async function readSellerExportPrices(
     const skus = await readers.productSkus({ accountId, products });
     if (skus.length === 0) continue;
     const bySku = new Map(
-      (await readers.skuPrices({ accountId, skuIds: [...new Set(skus.map(({ skuId }) => skuId))] })).map((row) => [
-        row.skuId,
-        row,
-      ]),
+      (await readers.skuPrices({ accountId, skuIds: [...new Set(skus.map(({ skuId }) => skuId))], asOf })).map(
+        (row) => [row.skuId, row],
+      ),
     );
     const byProduct = new Map<string, RepricingExportPrices | null>();
     for (const sku of skus) {

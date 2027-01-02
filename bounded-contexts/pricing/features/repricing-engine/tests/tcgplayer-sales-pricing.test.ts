@@ -6,7 +6,7 @@ import {
   unavailableGoalEconomics,
 } from "../../repricing-policies/tests/fixtures/goal-economics";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
-import { readsDemandCurve, readsExportPrices } from "../domain/round";
+import { demandCurveSource, readsDemandCurve, readsExportPrices } from "../domain/round";
 import {
   readListingsKeptForEbay,
   readSellerExportPrices,
@@ -16,7 +16,7 @@ import { freshUntil, goalAnchor, goalDirective, goalListing, goalSnapshot } from
 
 /** The floor as the preset for TCGplayer sales has it. */
 const evidenceFloor = {
-  guardrails: [{ kind: "tcgplayer-evidence-floor" as const, percentOfMarket: 94.1176, centsLess: 10 }],
+  guardrails: [{ kind: "tcgplayer-evidence-floor" as const, percentOfMarket: 94.117647, centsLess: 10 }],
 };
 const market = (marketAmount: string | null, until = freshUntil) => ({
   exportPrices: { marketAmount, exportedAt: "2026-10-13T06:00:00.000Z", freshUntil: until },
@@ -64,6 +64,10 @@ describe("the floor from a seller's TCGplayer evidence", () => {
   it.each([
     ["no market price", market(null)],
     ["a market price of more than a day ago", market("20.00", "2026-10-13T11:59:59.000Z")],
+    [
+      "an export taken after the prices were captured",
+      { exportPrices: { marketAmount: "20.00", exportedAt: "2026-10-13T12:00:00.001Z", freshUntil } },
+    ],
     ["no row in the export", {}],
     ["a market price worth less than the cents taken off", market("0.05")],
   ])("doesn't bound a price with %s, whatever the evidence says", (_case, snapshot) => {
@@ -90,6 +94,40 @@ describe("the floor from a seller's TCGplayer evidence", () => {
     // Its sales and asks come with the seller's own curve.
     const floored = goalDirective({ anchorChain: [{ source: "market-estimate" }], ...evidenceFloor });
     expect(readsDemandCurve(rules(floored))).toBe(true);
+  });
+});
+
+describe("a rule that prices from the seller's TCGplayer sales", () => {
+  const rules = (directive: Partial<RepricingRuleDirective>) => goalListing(goalDirective(directive)).rules;
+
+  it("doesn't fall back to other sellers' sales", () => {
+    const own = { sellerCurve: true, ...market("2.00") };
+    expect(evaluateRepricingListing(goalListing(goalDirective(evidenceFloor)), goalSnapshot(own)).action).toBe(
+      "update-price",
+    );
+    expect(
+      evaluateRepricingListing(goalListing(goalDirective(evidenceFloor)), goalSnapshot(market("2.00"))),
+    ).toMatchObject({
+      action: "hold",
+      targetPriceAmount: null,
+      skipReason: "terminal-hold",
+      exhaustedAnchors: [{ source: "curve-objective", state: "absent" }],
+    });
+    // Another rule still does.
+    expect(evaluateRepricingListing(goalListing(goalDirective()), goalSnapshot({})).action).toBe("update-price");
+  });
+
+  it("names the curve a price came from, and none when there was none", () => {
+    const demandCurve = goalSnapshot({}).demandCurve as never;
+    const source = (directive: Partial<RepricingRuleDirective>, own: boolean) =>
+      demandCurveSource(
+        { demandCurve, ...(own ? { sellerMarketCurves: new Map([["lst_1", demandCurve]]) } : {}) },
+        { listingId: "lst_1", rules: rules(directive) },
+      );
+    expect(source(evidenceFloor, true)).toBe("seller-tcgplayer");
+    expect(source(evidenceFloor, false)).toBeUndefined();
+    expect(source({}, false)).toBe("chase-sets-baseline");
+    expect(source({ anchorChain: [{ source: "market-estimate" }] }, false)).toBeUndefined();
   });
 });
 
@@ -163,6 +201,7 @@ describe("reading the export's prices", () => {
     inventoryItemId: "inv_1",
     grading: "raw" as const,
   };
+  const asOf = "2027-01-02T12:00:00.000Z";
   const row = (skuId: string, marketAmount: string | null) => ({
     skuId,
     marketAmount,
@@ -179,12 +218,16 @@ describe("reading the export's prices", () => {
   });
 
   it("uses a seller's export for that seller's raw listings only, for a day after it was taken", async () => {
-    const found = await readSellerExportPrices(readers({ acc_1: ["1"], acc_2: ["1"] }, { acc_1: [row("1", "2.00")] }), [
-      own,
-      { ...own, listingId: "lst_other_seller", sellerAccountId: "acc_2" },
-      { ...own, listingId: "lst_graded", grading: "graded" },
-      { ...own, listingId: "lst_unknown", grading: null },
-    ]);
+    const found = await readSellerExportPrices(
+      readers({ acc_1: ["1"], acc_2: ["1"] }, { acc_1: [row("1", "2.00")] }),
+      [
+        own,
+        { ...own, listingId: "lst_other_seller", sellerAccountId: "acc_2" },
+        { ...own, listingId: "lst_graded", grading: "graded" },
+        { ...own, listingId: "lst_unknown", grading: null },
+      ],
+      asOf,
+    );
     expect([...found]).toEqual([
       [
         "lst_1",
@@ -222,8 +265,8 @@ describe("reading the export's prices", () => {
   it("has no price when a product's matched SKUs disagree, in any order", async () => {
     const two = { acc_1: ["1", "2", "3"] };
     const disagree = { acc_1: [row("1", "2.00"), row("2", "3.00"), row("3", "2.00")] };
-    expect((await readSellerExportPrices(readers(two, disagree), [own])).size).toBe(0);
+    expect((await readSellerExportPrices(readers(two, disagree), [own], asOf)).size).toBe(0);
     const agree = { acc_1: [row("1", "2.00"), row("2", "2.00")] };
-    expect((await readSellerExportPrices(readers(two, agree), [own])).get("lst_1")?.marketAmount).toBe("2.00");
+    expect((await readSellerExportPrices(readers(two, agree), [own], asOf)).get("lst_1")?.marketAmount).toBe("2.00");
   });
 });

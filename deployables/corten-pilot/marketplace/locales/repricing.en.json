@@ -332,6 +332,7 @@
   "editor.rounding.increment": "Round to an increment",
   "editor.rounding.amount": "Rounding increment",
   "editor.max_move": "Largest change at once (%), or blank for no limit",
+  "editor.max_move.market_limit": "The limit from TCGplayer's market price can raise a price by more",
   "editor.terminal": "When there's no starting price",
   "editor.terminal.hold": "Keep the current price",
   "editor.terminal.pause": "Pause the listing",

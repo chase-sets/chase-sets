@@ -11,10 +11,11 @@ export type LiveExportSkuPrices = Readonly<{
 /**
  * What the newest Live export of the seller's own TCGplayer connection says TCGplayer's prices are. Only that seller
  * may see or price from them. A SKU the newest export does not list is left out rather than read from an older one.
+ * Exports taken after `asOf` don't count, so that a preview reads the same export on every page.
  */
 export async function readLiveExportPrices(
   db: PgQueryable,
-  input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+  input: Readonly<{ accountId: string; skuIds: readonly string[]; asOf: string }>,
 ): Promise<readonly LiveExportSkuPrices[]> {
   if (input.skuIds.length === 0) return [];
   const { rows } = await db.query<{
@@ -28,6 +29,7 @@ export async function readLiveExportPrices(
      CROSS JOIN LATERAL (
        SELECT snapshot.snapshot_id, snapshot.captured_at FROM channel_inventory_snapshots AS snapshot
        WHERE snapshot.connection_id = connection.connection_id AND snapshot.surface = 'live'
+         AND snapshot.captured_at <= $3::timestamptz
        ORDER BY snapshot.snapshot_generation DESC LIMIT 1
      ) AS newest
      JOIN channel_inventory_snapshot_rows AS stored ON stored.snapshot_id = newest.snapshot_id
@@ -35,7 +37,7 @@ export async function readLiveExportPrices(
      WHERE connection.account_id = $1 AND connection.provider_key = 'tcgplayer'
        AND connection.status <> 'disconnected'
      ORDER BY newest.captured_at, newest.snapshot_id, stored.external_key`,
-    [input.accountId, input.skuIds.flatMap((skuId) => [skuId, `product:${skuId}`])],
+    [input.accountId, input.skuIds.flatMap((skuId) => [skuId, `product:${skuId}`]), input.asOf],
   );
   // With two connections the newer export comes last and stays.
   return [

@@ -377,6 +377,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.rounding.increment": "Round to an increment",
   "pricing.features.repricingPolicies.ui.editor.rounding.amount": "Rounding increment",
   "pricing.features.repricingPolicies.ui.editor.maxMove": "Largest change at once (%), or blank for no limit",
+  "pricing.features.repricingPolicies.ui.editor.maxMove.marketLimit":
+    "The limit from TCGplayer's market price can raise a price by more",
   "pricing.features.repricingPolicies.ui.editor.terminal": "When there's no starting price",
   "pricing.features.repricingPolicies.ui.editor.terminal.hold": "Keep the current price",
   "pricing.features.repricingPolicies.ui.editor.terminal.pause": "Pause the listing",

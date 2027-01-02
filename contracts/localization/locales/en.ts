@@ -11541,6 +11541,7 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.markdown": "Markdown (%)",
   "pricing.features.repricingPolicies.ui.editor.marketLimit": "Not far below TCGplayer's market price",
   "pricing.features.repricingPolicies.ui.editor.maxMove": "Largest change at once (%), or blank for no limit",
+  "pricing.features.repricingPolicies.ui.editor.maxMove.marketLimit": "The limit from TCGplayer's market price can raise a price by more",
   "pricing.features.repricingPolicies.ui.editor.mode.absolute": "Amount",
   "pricing.features.repricingPolicies.ui.editor.mode.none": "None",
   "pricing.features.repricingPolicies.ui.editor.mode.percent": "Percentage",

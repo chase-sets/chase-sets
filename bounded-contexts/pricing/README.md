@@ -281,7 +281,7 @@ module.
 The preset Price from TCGplayer sales (`tcgplayer-sales`) prices each card for the most profit per day on the seller's own
 Demand Curve, then at the 65th percentile of its sales, and otherwise keeps the price. Its knob is what a sale costs in percent
 (`saleCosts`), and its `tcgplayer-evidence-floor` keeps a target near TCGplayer's market price unless the card really
-goes for less. See [the private TCGplayer evidence](./docs/tcgplayer-price-signals.md).
+goes for less. A rule with that floor never reads the shared Demand Curve. See [the private TCGplayer evidence](./docs/tcgplayer-price-signals.md).
 
 Intentional domain assertion messages reach the editor through `validation_failed` error details.
 `details[].message` is untranslated server text; a future additional locale must account for this

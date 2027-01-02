@@ -25006,9 +25006,10 @@ fn compiled_stand(controls: &Value) -> Value {
             { "source": "curve-objective", "goalId": "fixed-percentile", "goalVersion": 1, "parameters": { "percentile": 65 } },
         ]);
         directive["offset"]["percent"] = json!(0);
+        directive["tolerance"]["percent"] = json!(2);
         directive["guardrails"] = json!([
             { "kind": "hopeless-forecast-hold" },
-            { "kind": "tcgplayer-evidence-floor", "percentOfMarket": 94.1176, "centsLess": 10 },
+            { "kind": "tcgplayer-evidence-floor", "percentOfMarket": 94.117647, "centsLess": 10 },
         ]);
         directive["saleCosts"] = json!({ "percent": controls["knob"], "amountPerCard": card_cost.unwrap_or(&json!("0.00")) });
     }
@@ -26042,6 +26043,8 @@ async fn a_policy_prices_from_the_sellers_own_tcgplayer_sales() {
     let shown = words(&html);
     assert!(shown.contains("Cost of a sale 15% of the price and $0.05 a card"), "{shown}");
     assert!(shown.contains("Market limit Not below 94.1% of TCGplayer's market price less $0.10"), "{shown}");
+    let largest = "20% of the current price. The limit from TCGplayer's market price can raise a price by more";
+    assert!(shown.contains(largest), "{shown}");
     let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_tcgplayer?edit=open", Some("pricer"))).await;
     assert_eq!(card_cost(&html).as_deref(), Some("0.05"), "{html}");
 }

@@ -1424,8 +1424,12 @@ fn rule_summary(
         }
         RepricingRounding::Other => unknown(),
     };
+    let market_limit = d.guardrails.iter().find(|limit| limit.kind == "tcgplayer-evidence-floor");
     let max_move = match d.max_move_percent {
         None => t.body_max_move_none().to_owned(),
+        Some(percent) if market_limit.is_some() => {
+            format!("{}. {}", t.body_max_move_percent(&num(percent)), t.editor_max_move_market_limit())
+        }
         Some(percent) => t.body_max_move_percent(&num(percent)).to_string(),
     };
     let terminal = match &d.terminal {
@@ -1437,7 +1441,6 @@ fn rule_summary(
         RepricingTerminal::Other => unknown(),
     };
     let words = MoneyDisplay::Fallback;
-    let market_limit = d.guardrails.iter().find(|limit| limit.kind == "tcgplayer-evidence-floor");
     let mut summary = vec![
         (t.body_rule_when(), words(when)),
         (t.body_rule_anchor(), words(anchor_chain(t, p, &d.anchor_chain))),
