@@ -256,6 +256,26 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect([gallery?.release, gallery?.sections]).toEqual([{ slug: "crown-zenith", name: "Crown Zenith" }, sections]);
   });
 
+  it("keeps the prints that did not come in a booster pack apart, with or without editions", async () => {
+    const special = [
+      { value: "special-cosmos", label: "Special Print - Cosmos Foil", items: 2 },
+      { value: "special-snowflake", label: "Special Print - Snowflake Stamp", items: 1 },
+    ];
+    const own = ["special-prints", "Special Prints", 3];
+    for (const [rows, count] of [
+      [printings, 5],
+      [printings.slice(3, 5), 1],
+    ] as const) {
+      const db = queryDbSequence([[baseSet], [...rows, ...special]]);
+      const editions = (await getDiscoveryBrowseSetPageBySlug(db, "base-set"))?.editions ?? [];
+      expect(editions).toHaveLength(count);
+      expect(editions.slice(-1).map(({ key, name, item_count }) => [key, name, item_count])).toEqual([own]);
+    }
+    const db = queryDbSequence([[baseSet], special]);
+    const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "special-prints");
+    expect(page?.edition?.field_values).toEqual(["special-cosmos", "special-snowflake"]);
+  });
+
   it("has no edition for a release with one alone, and no page for an edition it lacks", async () => {
     const ordinary = printings.slice(3, 5);
     const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], ordinary]), "base-set");

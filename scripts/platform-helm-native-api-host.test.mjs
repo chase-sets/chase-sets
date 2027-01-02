@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseAllDocuments, stringify } from "yaml";
+import { buildHelmUpgradeArgs } from "./platform-kubernetes-deployment.mjs";
 import {
   buildPlatformHelmPreviewValues,
   buildPlatformHelmProductionValues,
@@ -35,6 +36,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), "native-api-host-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const image = `registry.example.invalid/app@sha256:${"a".repeat(64)}`;
+const platformImage = `registry.digitalocean.com/chase-sets/chase-sets-platform:${"b".repeat(40)}@sha256:${"a".repeat(64)}`;
 
 /** The chart with an environment's values. The pipeline fills in the image digests and the ingress. */
 function render(values) {
@@ -633,6 +635,58 @@ describe("the platform API's native host in its pod", () => {
     expect(containers[1].env.map(({ name }) => name)).toEqual(["HOST", "PORT", "PLATFORM_API_UPSTREAM"]);
     expect(containers[1].volumeMounts).toBeUndefined();
     expect(nativeApiRelay.nativeHost).not.toHaveProperty("env");
+  });
+
+  it("runs alone in a preview that asks for it, and then says itself how the API is", () => {
+    const preview = buildPlatformHelmPreviewValues();
+    const args = buildHelmUpgradeArgs({
+      image: platformImage,
+      nativeApiAlone: true,
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview", PREVIEW_IDENTIFIER: "gate-1-1" },
+    });
+    const given = args.filter((arg) => arg.startsWith("components.platform-api.nativeHost."));
+    const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
+    expect(given).toEqual([
+      "components.platform-api.nativeHost.alone=true",
+      `components.platform-api.nativeHost.env.PLATFORM_API_NATIVE_CONTEXTS=${contexts.replaceAll(",", "\\,")}`,
+    ]);
+
+    const nativeHost = {
+      ...nativeApiPreviewHost.nativeHost,
+      alone: true,
+      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts },
+    };
+    const global = { ...preview.global, envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview" } };
+    const both = workload(documents(render({ ...preview, global }))).spec.template.spec;
+    const alone = workload(documents(render({ ...withApi(preview, { nativeHost }), global }))).spec.template.spec;
+    // The host is the one of every preview. It differs in the two settings alone.
+    const [, native] = both.containers;
+    const upstream = native.env.findIndex(({ name }) => name === "PLATFORM_API_UPSTREAM");
+    const env = native.env.map((one) =>
+      one.name === "PLATFORM_API_NATIVE_CONTEXTS" ? { ...one, value: contexts } : one,
+    );
+    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" });
+    expect(alone).toEqual({ ...both, containers: [{ ...native, env }] });
+    // `platform-health` reads the databases that `platform-control` reads, so it needs no others.
+    expect(Object.keys(nativeApiPreviewContexts)).toContain("platform-control");
+    const health = `${crates["platform-control"]}/src/health.rs`;
+    expect(readFileSync(health, "utf8")).toMatch(/name: NAME,[^]*?reads: READS,\n {4}settings: &\[\],/u);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("never runs alone in %s", (environment, build) => {
+    const values = build();
+    expect(JSON.stringify(values)).not.toMatch(/"alone"|PLATFORM_API_RELAYS/u);
+    const nativeHost = { ...values.components["platform-api"].nativeHost, alone: true };
+    const refused = render(withApi(values, { nativeHost }));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("nativeHost.alone is for previews only");
+    const envOverrides = { DEPLOYMENT_ENVIRONMENT: environment };
+    expect(() => buildHelmUpgradeArgs({ image: platformImage, nativeApiAlone: true, envOverrides })).toThrow(
+      "--native-api-alone is for previews only",
+    );
   });
 
   it("changes nothing where it is off", () => {
