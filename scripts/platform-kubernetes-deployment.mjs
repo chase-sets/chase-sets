@@ -19,6 +19,7 @@ import {
   managedPostgresCaMountPath,
   managedPostgresCaSecretKey,
   managedPostgresCaVolumeName,
+  nativeApiPreviewContexts,
   platformHelmPreviewPostgresName,
   previewWildcardTlsSecretName,
   previewWildcardTlsSecretNamespace,
@@ -242,6 +243,7 @@ export function buildHelmUpgradeArgs(options = {}) {
   const imagePullSecret = managedRegistryPullSecret(options.imagePullSecret);
   const requestedEnvOverrides = normalizeEnvOverrides(options.envOverrides ?? {});
   const deploymentEnvironment = requestedEnvOverrides.DEPLOYMENT_ENVIRONMENT;
+  const nativeApiAloneSetArgs = options.nativeApiAlone ? buildNativeApiAloneHelmSetArgs(deploymentEnvironment) : [];
   const cortenPilotSetArgs = [];
   const droppedPilots = droppedAdvisoryCortenPilots({ ...options, envOverrides: requestedEnvOverrides });
   for (const { option, flag, component, repository, environments } of cortenPilotImages) {
@@ -397,6 +399,7 @@ export function buildHelmUpgradeArgs(options = {}) {
     ...(environmentValuesPath ? ["--values", environmentValuesPath] : []),
     ...doksIngressSetArgs,
     ...previewPostgresSetArgs,
+    ...nativeApiAloneSetArgs,
     ...observabilitySetArgs,
     ...rolloutSetArgs,
     ...waveExposureSetArgs,
@@ -486,6 +489,19 @@ export function platformValuesPathForEnvironment(environmentName) {
   if (environmentName === "production") return productionValuesPath;
   if (environmentName === "preview") return previewValuesPath;
   return null;
+}
+
+/** A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is. */
+function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
+  if (deploymentEnvironment !== "preview") throw new Error("--native-api-alone is for previews only.");
+  const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
+  const host = "components.platform-api.nativeHost";
+  return [
+    "--set",
+    `${host}.alone=true`,
+    "--set-string",
+    `${host}.env.PLATFORM_API_NATIVE_CONTEXTS=${escapeHelmSetStringValue(contexts)}`,
+  ];
 }
 
 function escapeHelmSetStringValue(value) {
@@ -4534,7 +4550,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--native-api-alone true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4559,6 +4575,7 @@ export function parseArgs(argv, env = process.env) {
     quiesceWorkers: readBooleanOption(rest, "--quiesce-workers", env.CHASE_SETS_SCENARIO_SEED_QUIESCE_WORKERS),
     reclaim: readBooleanOption(rest, "--reclaim", "false"),
     previewPostgres: readBooleanOption(rest, "--preview-postgres"),
+    nativeApiAlone: readBooleanOption(rest, "--native-api-alone"),
     betaWaveSize: readOption(rest, "--beta-wave-size", env.BETA_WAVE_SIZE),
     betaWaveRolloutExposure: readOption(rest, "--beta-wave-rollout-exposure", env.BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT),
     managedPostgresCaSha256: readOption(rest, "--managed-postgres-ca-sha256", env.MANAGED_POSTGRES_CA_SHA256),

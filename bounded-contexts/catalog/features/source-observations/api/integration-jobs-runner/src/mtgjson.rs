@@ -111,9 +111,10 @@ impl<'a> File<'a> {
 
     /// The payloads of one of its cards, one for each finish it is printed in, nonfoil first.
     pub fn payloads(&self, card: &RawValue) -> Result<Vec<Value>, String> {
+        let wrong = "MTGJSON card payload cannot be read.";
         let card = json::parse(card.get()).filter(|card| !card.is_null());
-        let card = card.ok_or("MTGJSON card payload cannot be read.")?;
-        let finishes = finishes(card.get("finishes")).into_iter();
+        let card = card.ok_or(wrong)?;
+        let finishes = finishes(card.get("finishes")).ok_or(wrong)?.into_iter();
         let payloads = finishes.map(|finish| {
             let finish = finish.map(|of| json!({ "key": of.key, "variant": of.variant }));
             self.payload("single-card", Some(&card), finish)
