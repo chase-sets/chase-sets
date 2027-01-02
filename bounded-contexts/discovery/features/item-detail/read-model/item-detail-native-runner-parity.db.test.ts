@@ -1035,9 +1035,9 @@ it.skipIf(!config)(
         await settle();
         expect([await showing("First g1"), await showing("First g2")]).toEqual([601, 301]);
         for (const db of [native, inc])
-          await db.query(
-            "CREATE TRIGGER count_refresh AFTER UPDATE ON discovery_item_detail_pages FOR EACH ROW EXECUTE FUNCTION count_refresh()",
-          );
+          await db.query(`CREATE OR REPLACE FUNCTION count_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+              BEGIN UPDATE refreshes SET n=n+1; RETURN NEW; END $$;
+            CREATE TRIGGER count_refresh AFTER UPDATE ON discovery_item_detail_pages FOR EACH ROW EXECUTE FUNCTION count_refresh()`);
 
         const clauses = { appliesWhen: [{ dimensionId: "dim_finish", optionIds: ["opt_foil"] }] };
         // No Blueprint allows them.

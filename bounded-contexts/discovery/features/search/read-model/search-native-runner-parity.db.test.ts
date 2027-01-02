@@ -541,7 +541,7 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker);
-      const { source, inc, native, otherControl } = fixture;
+      const { source, inc, native, control, otherControl } = fixture;
       const targets = [native, inc];
       const everywhere = async (sql: string) => {
         for (const db of targets) await db.query(sql);
@@ -770,7 +770,7 @@ it.skipIf(!config)(
 
         // The incumbent starts a fan-out, native finishes it: same rule, its cursor row.
         await append("category-series", "category.revised", { name: "Handed over" });
-        await leased(otherControl, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
         const at = (await append("category-other", "category.revised", { name: "Other two" })).globalPosition;
         expect(await probe(Number(at), 2)).toBe("matched");
         await drained(String(at));
@@ -779,7 +779,7 @@ it.skipIf(!config)(
 
         // The same with an added option that no Blueprint allows: native ends it where it stands.
         await append("dimension-grade", "dimension.option-added", { optionId: "poor", code: "poor", label: "Poor" });
-        await leased(otherControl, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
         expect(await cursors(native)).toMatchObject([{ cursor_id: "many-500", completed: false }]);
         const begun = await versions();
         const later = { ...gem, label: "Gem 2", appliesWhen: clauses };
