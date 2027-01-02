@@ -30,7 +30,7 @@ function scriptedSearchDb() {
   });
   const rowsFor = (sql: string, values: readonly unknown[]): unknown[] => {
     if (sql.startsWith("SELECT COUNT(*) AS count")) return [{ count: "2" }];
-    if (sql.includes("AS slug, COUNT(DISTINCT")) return [{ slug: "cards", count: 2 }];
+    if (sql.includes("category_slug AS slug, COUNT(")) return [{ slug: "cards", count: 2 }];
     if (!sql.startsWith("SELECT *, (")) return [];
     listCalls.push(values);
     const exact = row("cat_exact", "Charizard ex", 1);
@@ -175,7 +175,7 @@ describe("discovery item search routes", () => {
           calls.push(sql);
           const rows = sql.startsWith("SELECT COUNT(*)")
             ? [{ count: "2" }]
-            : sql.includes("AS slug, COUNT(DISTINCT")
+            : sql.includes("category_slug AS slug, COUNT(")
               ? [{ slug: "cards", count: 2 }]
               : sql.startsWith("SELECT catalog_item_id")
                 ? sql.includes("selected_market.lowest_price_amount IS NULL AND")

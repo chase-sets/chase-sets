@@ -1,8 +1,7 @@
 name: Platform Registry Cleanup
 
 on:
-  schedule:
-    - cron: "37 8 * * 1"
+  # No schedule: a run can block releases for two hours and frees almost nothing until it deletes manifests too.
   workflow_dispatch:
     inputs:
       dry_run:

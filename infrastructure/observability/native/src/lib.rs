@@ -11,9 +11,13 @@
 //! 1.0 elsewhere). Where it differs: with no endpoint set it exports nothing, where the TypeScript
 //! package sends to `localhost:4318`, so a process run locally without a collector does not try one.
 //!
+//! Lines that do not reach the collector are counted by why, under the TypeScript package's name for it.
+//!
 //! [`Spans`] and [`route`] make each request a server span named by its route (`GET /items/{id}`),
 //! never its path or query, and [`inject`] gives an API call the span's `traceparent`, so the API's
 //! spans join the page's trace.
+mod dropped;
+
 use std::{
     collections::{BTreeMap, HashMap},
     io::IsTerminal,
@@ -266,7 +270,7 @@ fn start(
         .with_resource(resource.clone())
         .build();
     let logger = SdkLoggerProvider::builder()
-        .with_batch_exporter(logs)
+        .with_log_processor(dropped::counting(logs))
         .with_resource(resource.clone())
         .build();
     let meter = SdkMeterProvider::builder()
@@ -776,11 +780,11 @@ mod tests {
 
     /// The exporters, started inside the runtime as `main` starts them, send each signal to its
     /// address under the collector's, and stopping them (as `main` does on its way out) does not
-    /// panic the runtime.
+    /// panic the runtime. The collector takes no logs here, and the metrics say that they were lost.
     #[tokio::test(flavor = "multi_thread")]
     async fn it_sends_traces_logs_and_metrics_to_the_collector() {
         use std::io::{Read, Write};
-        // A collector that answers 200 to each request and keeps its request line.
+        // A collector that keeps what it is sent and takes all but the logs.
         let collector = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = collector.local_addr().unwrap();
         let posts = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -816,14 +820,16 @@ mod tests {
                         if request.len() < end + 4 + length {
                             continue;
                         }
-                        seen.lock()
-                            .unwrap()
-                            .push(head.lines().next().unwrap_or_default().to_owned());
-                        request.drain(..end + 4 + length);
-                        if stream
-                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
-                            .is_err()
-                        {
+                        let status = if head.starts_with("POST /v1/logs ") {
+                            "503 Service Unavailable"
+                        } else {
+                            "200 OK"
+                        };
+                        let whole = request.drain(..end + 4 + length).collect::<Vec<_>>();
+                        let whole = String::from_utf8_lossy(&whole).into_owned();
+                        seen.lock().unwrap().push(whole);
+                        let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+                        if stream.write_all(answer.as_bytes()).is_err() {
                             return;
                         }
                     }
@@ -851,9 +857,16 @@ mod tests {
             assert!(
                 posts
                     .iter()
-                    .any(|line| line.starts_with(&format!("POST /v1/{signal} "))),
+                    .any(|post| post.starts_with(&format!("POST /v1/{signal} "))),
                 "{signal}: {posts:?}"
             );
         }
+        let lost = "chase_sets_observability_log_export_dropped_total";
+        assert!(
+            posts
+                .iter()
+                .any(|post| post.contains(lost) && post.contains("rejected")),
+            "{posts:?}"
+        );
     }
 }

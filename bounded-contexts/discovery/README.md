@@ -138,6 +138,20 @@ older count is still answered for ten minutes while one request's replacement is
 (`features/search/read-model/search-facet-cache.ts`). The items, the total and the page of an answer are always read
 anew.
 
+A field's values and the categories are counted one for each stored element: the count does not check whether the
+item has been counted already, which took most of the time of counting a large catalog. That is right because an item
+lists a field that is not a reference, and a category, once. The Search Index projection is the only writer of
+`field_filter_values` and `category_slugs`: Catalog keeps one value for each field of an item, the projection's
+copy of the item replaces a field's entry when the field is set, each entry becomes at most one element, repeated
+category ids are dropped, and a slug that is not blank belongs to one category: the unique index
+`discovery_search_catalog_categories_slug_idx` holds the categories to that, so the category counts depend on it.
+Categories from before slugs existed
+share the blank slug, so an item in two of them lists it twice; the blank slug names no category to choose, and the
+count leaves it out. `tests/projection-row-identity.db.test.ts` holds the projection to that, and the native search
+route counts the same way. A writer that repeated a field or a category in an item would make search count that item
+once for each repeat. An item does repeat a reference type and a dimension, so those counts still take only an item's
+first element of a group or value.
+
 A search with no words, no filter and no price order counts every active item. On a full catalog that takes longer
 than a page waits for its answer, and it holds one of the context's few database connections meanwhile. Its counts are
 therefore kept in the one-row table `discovery_search_unfiltered_counts`, and requests answer from that row
