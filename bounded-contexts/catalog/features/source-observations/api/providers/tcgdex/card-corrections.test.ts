@@ -73,8 +73,8 @@ describe("the printings TCGdex leaves out", () => {
       ["Parallel Set - Set Logo Stamp", "product:84687:reverse-holofoil"],
     ]);
     expect(read("ex13", card)).toEqual([["Standard Set"], ["Parallel Set - Set Logo Stamp"]]);
-    // Elsewhere the logo marks a version of its own.
-    expect(read("ex5", card)).toEqual([["Standard Set"]]);
+    // Elsewhere the logo marks a print of its own.
+    expect(read("ex5", card)).toEqual([["Standard Set"], ["Special Print - Set Logo Stamp"]]);
   });
 
   const foilAnd = (detail: Record<string, unknown>) => ({
