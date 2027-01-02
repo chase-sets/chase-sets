@@ -61,7 +61,10 @@ export const countedTablesSql = `SELECT name,rows FROM (
   ) counted WHERE rows>0 ORDER BY name COLLATE "C"`;
 
 /** Ids and times that are the same on every run, for the store that appends a spec's source events, a second apart. */
-export function fixedEventIdentity(from = Date.UTC(2026, 6, 1)): { now: () => IsoUtcTimestamp; createEventId: () => EventId } {
+export function fixedEventIdentity(from = Date.UTC(2026, 6, 1)): {
+  now: () => IsoUtcTimestamp;
+  createEventId: () => EventId;
+} {
   let ids = 0;
   let seconds = 0;
   return {
