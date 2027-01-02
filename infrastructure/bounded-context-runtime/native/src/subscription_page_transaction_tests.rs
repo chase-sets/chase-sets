@@ -78,6 +78,8 @@ struct Target {
     unclaim_misses: u64,
     /// How many more times the lease is found held. None: always.
     lease: Option<usize>,
+    /// How many of the ledger's operations went out at once, each time that there were any.
+    together: Vec<usize>,
 }
 impl Target {
     fn fails(&mut self, row: &Row) -> Result<(), &'static str> {
@@ -168,6 +170,17 @@ impl SubscriptionApplicationTransaction<Row> for Target {
             }
             ApplicationOperation::Reclaim { .. } => unreachable!(),
         }
+    }
+    async fn ledger_all(
+        &mut self,
+        ops: &[ApplicationOperation<'_>],
+    ) -> Result<Vec<ApplicationReply>, Self::Error> {
+        self.together.extend((!ops.is_empty()).then_some(ops.len()));
+        let mut replies = Vec::new();
+        for op in ops {
+            replies.push(self.ledger(*op).await?);
+        }
+        Ok(replies)
     }
     async fn apply(&mut self, row: &Row) -> Result<SubscriptionHandlerProgress, Self::Error> {
         self.log(format!("individual {}", row.id));
@@ -475,6 +488,44 @@ fn defers_or_claims_and_applies_in_order_and_completes_before_a_separate_cursor(
         (result.processed, db.store.writes, db.store.deferred),
         (5, vec![1, 5], vec![2])
     );
+}
+
+#[test]
+fn the_last_two_operations_of_an_event_that_runs_alone_go_out_together() {
+    // A page of one, one of a reaction's, and two events whose page failed.
+    let steps = ["clear 1", "applied 1", "commit", "checkpoint 1"];
+    for (outputs, claims) in [(None, vec![1]), (Some(vec![1]), vec![])] {
+        let mut db = Target {
+            outputs,
+            ..Target::default()
+        };
+        let result = ready(run(&mut db, 0, rows(1, &["ok"]), 1));
+        assert_eq!(result.unwrap().processed, 1);
+        assert_eq!(db.together, [claims, vec![2]].concat());
+        assert_eq!(db.log[db.log.len() - 4..], steps);
+    }
+    let mut db = Target {
+        fails: VecDeque::from([(2, "again")]),
+        ..Target::default()
+    };
+    let result = ready(run(&mut db, 0, rows(1, &["a", "b"]), 2));
+    assert_eq!(result.unwrap().processed, 2);
+    assert_eq!(db.together, [2, 2, 2]);
+
+    // When the mark is refused, nothing of the event stands.
+    let mut db = Target {
+        late_write: Some(None),
+        outputs: Some(vec![]),
+        ..Target::default()
+    };
+    db.parts = false;
+    let result = ready(run(&mut db, 0, rows(1, &["ok"]), 1));
+    assert_eq!(
+        db.log[..5],
+        ["begin", "blocked?", "claim 1", "page 1", "clear 1"]
+    );
+    assert_eq!(db.log[5], "rollback");
+    assert_eq!((result.unwrap().processed, db.store.writes), (1, vec![1]));
 }
 
 #[test]

@@ -19,6 +19,7 @@ import type {
   CatalogProviderDuplicatePreventionTagRule,
   CatalogProviderIntegrationProfile,
 } from "../provider-integration-profiles";
+import { formerPokemonCardVariantLabel } from "../providers/tcgdex/card-variants";
 import type { CatalogProviderPromotionResolvedCatalogMapping } from "./provider-promotion-command-planner";
 
 export type CatalogProviderDuplicatePreventionDb = Readonly<{
@@ -258,12 +259,19 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const candidateCatalogItemIds = await findCatalogItemIdsForDeterministicPokemonCardFields(input.db, {
-      normalized: input.normalized,
-      catalog: input.catalog,
-      rule,
-      expansionReferenceId,
-    });
+    const { normalized } = input;
+    const fields = { catalog: input.catalog, rule, expansionReferenceId };
+    const named = await findCatalogItemIdsForDeterministicPokemonCardFields(input.db, { ...fields, normalized });
+    // An ordinary Item made before its print was called Unlimited is still that print.
+    const formerLabel = formerPokemonCardVariantLabel(normalized.cardVariantLabel);
+    const formerlyNamed =
+      formerLabel === null
+        ? []
+        : await findCatalogItemIdsForDeterministicPokemonCardFields(input.db, {
+            ...fields,
+            normalized: { ...normalized, cardVariantLabel: formerLabel },
+          });
+    const candidateCatalogItemIds = uniqueCatalogItemIds([...named, ...formerlyNamed]);
     return reusableRuleEvaluation(rule, candidateCatalogItemIds, "deterministic Pokemon card field identity");
   }
 

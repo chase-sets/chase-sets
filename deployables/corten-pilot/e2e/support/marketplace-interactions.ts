@@ -222,7 +222,7 @@ export function registerMarketplaceInteractionTests() {
     );
 
     test(
-      "returning to Relevance on a sort-only search focuses the search action",
+      "removing the sort of a sort-only search focuses the search action",
       { tag: "@browser-e2e-seed" },
       async ({ page }) => {
         await open(page, "/search?sort=title_asc");
@@ -230,8 +230,11 @@ export function registerMarketplaceInteractionTests() {
         const sort = main.getByRole("combobox", { name: "Sort", exact: true });
         await expect(sort).toHaveValue("title_asc");
         const documents = watchDocument(page);
-        await sort.focus();
-        await sort.selectOption("relevance");
+        // Without words there is no relevance to go back to, so the chip is the way out.
+        await expect(sort.locator('option[value="relevance"]')).toHaveCount(0);
+        const chip = main.getByRole("link", { name: "Remove Sort: Title A-Z", exact: true });
+        await chip.focus();
+        await chip.press("Enter");
         await expect(page).toHaveURL((url) => url.pathname === "/search" && !url.search);
         await expect(sort).toHaveCount(0);
         await expect(main.getByRole("button", { name: "Marketplace search", exact: true })).toBeFocused();

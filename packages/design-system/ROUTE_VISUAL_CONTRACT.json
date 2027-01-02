@@ -151,13 +151,13 @@
           "address": "/",
           "heading": "Find trading cards worth chasing.",
           "shows": "Luna plush",
-          "action": "Browse all new arrivals"
+          "action": "See everything for sale"
         },
         "empty": {
-          "notApplicable": "Search and categories stay up without new arrivals, so Home leaves out one shelf and has no empty page."
+          "notApplicable": "Home leaves out each part that has too little to show; search and the way to every item stay up, so it has no empty page."
         },
         "error": {
-          "notApplicable": "A failed new-arrivals read leaves out one shelf; search and categories stay up as in the ready state."
+          "notApplicable": "A failed read of a part leaves that part out, and categories stand in for the games; the rest stays up as in the ready state."
         }
       }
     },

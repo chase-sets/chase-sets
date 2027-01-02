@@ -15,7 +15,12 @@ export type DiscoverySetEdition = Readonly<{
 const EDITIONS = [
   { key: "1st-edition", name: "1st Edition", printings: ["1st Edition"] },
   { key: "shadowless", name: "Shadowless", printings: ["Shadowless", "Shadowless - Red Cheeks"] },
-  { key: "unlimited", name: "Unlimited", printings: ["Standard Set", "Standard Set Foil"] },
+  // Cards not imported since they are called Unlimited have the name of their finish.
+  {
+    key: "unlimited",
+    name: "Unlimited",
+    printings: ["Unlimited", "Unlimited Foil", "Standard Set", "Standard Set Foil"],
+  },
   { key: "1999-2000", name: "1999-2000 Print", printings: ["1999-2000 Print"] },
 ] as const;
 const ONLY_EDITION = "unlimited";
@@ -36,8 +41,8 @@ const SET_PRINTINGS = `SELECT printing ->> 'value' AS value, btrim(printing ->> 
 type PrintingRow = Readonly<{ value: string; label: string; items: number }>;
 
 /**
- * The editions a release was printed in. Catalog calls an unlimited card by its finish alone, so a release
- * without another edition has none: nobody tells its cards apart by one. Its special prints come last, with or
+ * The editions a release was printed in. Catalog calls a card Unlimited only beside another edition of it, so a
+ * release without another edition has none: nobody tells its cards apart by one. Its special prints come last, with or
  * without editions before them.
  */
 export async function readSetEditions(

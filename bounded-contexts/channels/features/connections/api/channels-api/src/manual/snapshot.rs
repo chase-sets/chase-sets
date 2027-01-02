@@ -18,8 +18,8 @@ pub const PIN: &str = "INSERT INTO channel_export_schema_pins
        (connection_id,provider_key,surface,header,condition_column,pinned_from_snapshot_id,pinned_at)
        VALUES ($1,'tcgplayer','staged',$2::jsonb,$3,$4,$5)";
 pub const SNAPSHOT: &str = "INSERT INTO channel_inventory_snapshots
-     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
-     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6,$7,$8)";
+     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source,custom_listings)
+     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6,$7,$8,$9::jsonb)";
 pub const ROWS: &str = "INSERT INTO channel_inventory_snapshot_rows
      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
       pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
@@ -62,6 +62,8 @@ pub struct Taken<'a> {
     pub surface: Surface,
     pub file: &'a str,
     pub sheet: &'a Sheet,
+    /// [`Sheet::customs`] of a live file.
+    pub customs: Option<&'a str>,
     pub at: &'a str,
     pub captured: &'a str,
     /// `capturedAtSource`
@@ -134,9 +136,9 @@ impl Taken<'_> {
             session.execute(PIN, &Said::all(&said)).await?;
         }
         let (number, parsed) = (generation.to_string(), self.sheet.count.to_string());
-        session
-            .execute(SNAPSHOT, &Said::all(&self.said(id, &number, &parsed)))
-            .await?;
+        let mut said = Vec::from(self.said(id, &number, &parsed));
+        said.push(Said(self.customs));
+        session.execute(SNAPSHOT, &Said::all(&said)).await?;
         let (mut some, mut stored) = (self.sheet.rows(self.file), 0);
         while let Some(rows) = some.some() {
             stored += session
