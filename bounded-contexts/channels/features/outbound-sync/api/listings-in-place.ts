@@ -113,10 +113,10 @@ export async function readListingsInPlace(
        COALESCE(found.payload#>>'{draft,price,amountMinor}',found.payload#>>'{delist,lastPublishedPrice,amountMinor}')
          AS price_amount_minor,
        COALESCE((found.payload#>>'{draft,quantity}')::integer,0) AS quantity,
-       (SELECT max(${writtenAtSql}) FROM channel_sync_run_rows AS member
+       (SELECT max(COALESCE(${writtenAtSql},run.updated_at)) FROM channel_sync_run_rows AS member
         JOIN channel_sync_runs AS run ON run.run_id=member.run_id
         WHERE member.channel_listing_id=found.channel_listing_id AND member.member_kind<>'refused'
-          AND run.connection_id=$1) AS written_at
+          AND run.connection_id=$1 AND (run.state='applied' OR run.move_attempted_at IS NOT NULL)) AS written_at
      FROM channel_outbound_operations AS found
      WHERE found.connection_id=$1 AND found.in_place_at IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM channel_sync_run_rows AS member

@@ -940,9 +940,10 @@ describeDb("Channel Reconciliation guarded production path", () => {
   });
 
   it.each([
-    ["an upload that was proven", true],
-    ["an upload nobody could confirm", false],
-  ])("counts that drop after %s before the export, too", async (_name, proven) => {
+    ["an upload that was proven", true, false],
+    ["an upload nobody could confirm", false, false],
+    ["an unconfirmed upload, and one since that never went live,", false, true],
+  ])("counts that drop after %s before the export, too", async (_name, proven, stagedSince) => {
     const fixture = await installedPairRuntime();
     await pools.channels.query("DELETE FROM channel_sync_run_rows");
     await pools.channels.query("DELETE FROM channel_sync_runs");
@@ -955,6 +956,12 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await pools.channels.query("UPDATE channel_sync_runs SET upload_attempted_at=$1,move_attempted_at=$1", [
       uploadedAt.toISOString(),
     ]);
+    if (stagedSince) {
+      await persistExtensionRun("SYN-extension-staged", 3, before, null);
+      await pools.channels.query(
+        "UPDATE channel_sync_runs SET state='staged-applied',move_attempted_at=NULL WHERE run_id='SYN-extension-staged'",
+      );
+    }
     await persistInPlace("SYN-first", before, new Date(fixture.from));
     await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
   });
