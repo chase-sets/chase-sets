@@ -9,7 +9,6 @@ import {
   account,
   align,
   allWell,
-  crowd,
   dies,
   does,
   earned,
@@ -17,6 +16,7 @@ import {
   has,
   kept,
   leaves,
+  look,
   on,
   paying,
   pays,
@@ -108,8 +108,8 @@ export async function overtaken(bench: Bench) {
     when: isPayout,
   };
   for (const [amount, status, replies] of [
-    ["15.00", 400, [plenty]],
-    ["7.51", 400, [plenty]],
+    ["15.00", 400, [look, plenty]],
+    ["7.51", 400, [look, plenty]],
     ["7.50", 201, allWell],
   ] as const) {
     const name = `${amount} is reserved meanwhile`;
@@ -138,7 +138,7 @@ export async function overtaken(bench: Bench) {
       END $$;
       CREATE TRIGGER parity_ahead BEFORE INSERT ON event_store_streams
         FOR EACH ROW WHEN (${isPayout}) EXECUTE FUNCTION parity_ahead()`);
-  await does(bench, name, 400, pays(bench, ten, "a key"), [plenty]);
+  await does(bench, name, 400, pays(bench, ten, "a key"), [look, plenty]);
   await unstored(bench, name);
   for (const side of sides) {
     const { rows } = await on(bench, side).query<{ tries: number }>(
@@ -184,7 +184,7 @@ export async function takenOver(bench: Bench) {
     ["somebody closed it", tells(bench, [failed]), "failed"],
   ] as const) {
     await has(bench);
-    const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [plenty], status);
+    const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [look, plenty], status);
     await duringIt(bench, hold, meanwhile, ask);
     await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], status);
   }
@@ -207,7 +207,7 @@ export async function takenOver(bench: Bench) {
   ] as const) {
     const name = `a ${kind} is ${status}`;
     await has(bench);
-    const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [plenty], "requested");
+    const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [look, plenty], "requested");
     await duringIt(bench, hold, asks(kind, status), ask);
     await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], "requested");
   }
@@ -220,10 +220,10 @@ export async function takenOver(bench: Bench) {
   ] as const;
   for (const [how, change] of loses)
     for (const [name, replies, status] of [
-      ["a transfer", [plenty, slow(transferred)], "requested"],
-      ["a transfer it refuses", [plenty, slow(final)], "requested"],
-      ["a payout", [plenty, transferred, kept, slow(paying)], "in-transit"],
-      ["a payout it refuses", [plenty, transferred, kept, slow(final)], "requested"],
+      ["a transfer", [look, plenty, slow(transferred)], "requested"],
+      ["a transfer it refuses", [look, plenty, slow(final)], "requested"],
+      ["a payout", [look, plenty, transferred, kept, slow(paying)], "in-transit"],
+      ["a payout it refuses", [look, plenty, transferred, kept, slow(final)], "requested"],
     ] as const) {
       const what = `the hold is ${how} during ${name}`;
       await has(bench);
@@ -345,8 +345,8 @@ export async function interruptions(bench: Bench) {
   await has(bench);
   await align(bench);
   stripe.answers(allWell);
-  // The month and what it counts, the payout, two debits, two references and that it is on its way.
-  await leaves(bench, deaths(requested)[0][1], pays(bench, ten, "a key"), 8, 201);
+  // How the setup is, the month and what it counts, the payout, two debits, two references and that it is on its way.
+  await leaves(bench, deaths(requested)[0][1], pays(bench, ten, "a key"), 9, 201);
   await until("the end of the hold", async () => {
     const { rows } = await on(bench, "native").query(
       "SELECT FROM settlement_work_claims WHERE entity_id = $1 AND claim_expires_at > now()",
@@ -364,6 +364,7 @@ export async function races(bench: Bench) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
   const reply = (path: string): Reply => {
+    if (path.startsWith("/v2/core/accounts/")) return look;
     if (path.startsWith("/v1/balance_settings")) return kept;
     if (path.startsWith("/v1/balance")) return plenty;
     return path.startsWith("/v1/transfers") ? transferred : paying;
@@ -380,20 +381,33 @@ export async function races(bench: Bench) {
   stripe.answers([], reply);
   const one = "one key";
   const ask = pays(bench, ten, "a key");
-  const alike = await crowd(
+  // Each looks the setup up first. With this many at once some lose every turn at storing it, and give the key back
+  // while nothing is stored. So one that comes later may be the one that makes the payout.
+  const looked = async () => {
+    const { rows } = await on(bench, "native").query(
+      "SELECT FROM event_store_events WHERE event_type = 'settlement.payout-readiness.recorded' AND payload->>'accountId' = $1",
+      [account],
+    );
+    return rows.length;
+  };
+  const first = await stored(bench);
+  const together = await atOnce(
     bench,
     one,
-    [201],
+    [201, 503],
     times(() => ask),
-    () => 8,
   );
-  const ids = new Set(alike.map((answer) => answer.json<Told>().id));
+  const alike = together.filter(({ status }) => status === 201);
+  const again = await compare.alone(`${one}, again`, "native", ask, "front", 201);
+  const ids = new Set([...alike, again].map((answer) => answer.json<Told>().id));
   compare.note(one, ids.size === 1 ? null : `${ids.size} payouts`);
+  const [more, looks] = [(await stored(bench)) - first, await looked()];
+  compare.note(one, more === looks + 8 && looks > 0 ? null : `${more} events, ${looks} of them of the setup`);
   once(one, 1);
   const { left } = await sound(bench, one);
   compare.note(one, left === 49_000 ? null : `the wallet has ${left}`);
-  await compare.alone(`${one}, again`, "native", ask, "front", 201);
-  once(`${one}, again`, 1);
+  await compare.alone(`${one}, once more`, "native", ask, "front", 201);
+  once(`${one}, once more`, 1);
 
   await has(bench);
   stripe.answers([], reply);
@@ -403,7 +417,7 @@ export async function races(bench: Bench) {
   const answers = await atOnce(
     bench,
     many,
-    [201, 400],
+    [201, 400, 503],
     times(() => pays(bench, { amount: "100.00" })),
   );
   const done = answers.filter(({ status }) => status === 201).map((answer) => answer.json<Told>());
@@ -413,6 +427,10 @@ export async function races(bench: Bench) {
     ({ status, text }) => status === 400 && !/too low for this payout|Your payout wasn't requested/.test(text),
   );
   for (const { text } of others) compare.note(many, `says ${text}`);
+  const unsure = answers.filter(
+    ({ status, text }) => status === 503 && !text.includes("payout_destination_unavailable"),
+  );
+  for (const { text } of unsure) compare.note(many, `says ${text}`);
   const sent = done.filter(({ status }) => status === "in-transit").map((payout) => payout.id);
   const isSound = sent.length > 0 && sent.length <= 5 && sent.length === done.length;
   compare.note(many, isSound ? null : `${sent.length} of ${done.length} were sent`);

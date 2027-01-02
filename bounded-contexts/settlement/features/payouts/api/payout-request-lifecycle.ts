@@ -6,6 +6,7 @@ import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-refe
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, PayoutId } from "@chase-sets/primitives/typed-ids";
+import { t } from "@chase-sets/localization";
 import {
   assert,
   compareMoney,
@@ -46,7 +47,7 @@ import {
 import { buildPayoutAvailability, buildPayoutSummary } from "../read-model/payout-summary";
 import { getAccountActiveSpendHoldAmount, getAccountActiveSupportHoldAmount } from "../../wallets/read-model/queries";
 import { PAYOUT_BALANCE_RESERVED_MESSAGE } from "../../wallets/domain/domain";
-import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
+import { PayoutSetupUnavailableError, type PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import { decidePayout, evolvePayout, payoutMonthStreamId, planPayoutMonthRequest } from "../domain/domain";
 import {
   calculateCanonicalMoneyOrThrow,
@@ -96,6 +97,16 @@ function normalizePayoutIdempotencyKey(value: string | null | undefined): string
   return trimmed;
 }
 
+/** The provider couldn't say where the account's payouts go. Nothing was started, so the same request can be repeated. */
+export class PayoutDestinationUnavailableError extends SettlementDomainError {
+  readonly code = "payout_destination_unavailable";
+
+  constructor() {
+    super(t("settlement.features.payouts.api.payoutRequest.destination.unavailable"));
+    this.name = "PayoutDestinationUnavailableError";
+  }
+}
+
 /** What is recorded before the provider is asked to move a payout's money. */
 const PAYOUT_SENDING_OPERATIONS: readonly string[] = ["platform-transfer-create", "connected-account-payout-create"];
 
@@ -120,13 +131,14 @@ function payoutReadinessIsStale(updatedAt: string | null) {
 
 type PayoutReadinessSnapshot = Awaited<ReturnType<PayoutReadinessServices["getPayoutReadiness"]>>;
 
-function payoutReadinessStalenessIsOnlySetupBlocker(readiness: PayoutReadinessSnapshot) {
+function payoutSetupIsComplete(readiness: PayoutReadinessSnapshot) {
   return (
-    readiness.status === "ready" &&
-    Boolean(readiness.provider_reference) &&
-    readiness.missing_requirements.length === 0 &&
-    payoutReadinessIsStale(readiness.updated_at)
+    readiness.status === "ready" && Boolean(readiness.provider_reference) && readiness.missing_requirements.length === 0
   );
+}
+
+function payoutReadinessStalenessIsOnlySetupBlocker(readiness: PayoutReadinessSnapshot) {
+  return payoutSetupIsComplete(readiness) && payoutReadinessIsStale(readiness.updated_at);
 }
 
 const DEFAULT_PAYOUT_DESTINATION_FRICTION_POLICY: PayoutDestinationFrictionPolicy = {
@@ -309,6 +321,29 @@ export function createPayoutRequestLifecycle(
         accountId,
         providerReference: readiness.provider_reference,
       },
+      context,
+    );
+  }
+
+  /**
+   * The payout setup to decide a request on, as the provider has it now. The recorded one may not show a destination
+   * changed a moment ago; reading it here records the change, which starts the wait and tells the seller.
+   */
+  async function currentPayoutReadiness(
+    accountId: AccountId,
+    readiness: PayoutReadinessSnapshot,
+    requestedAtMs: number,
+    context: EventStoreContext,
+  ) {
+    const mustKnowDestination =
+      destinationFrictionPolicy.enabled &&
+      payoutSetupIsComplete(readiness) &&
+      !payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy, requestedAtMs);
+    if (!mustKnowDestination) {
+      return refreshPayoutReadinessWhenStalenessIsOnlyBlocker(accountId, readiness, context);
+    }
+    return deps.payoutReadiness.refreshProviderReadiness(
+      { accountId, providerReference: readiness.provider_reference },
       context,
     );
   }
@@ -516,8 +551,11 @@ export function createPayoutRequestLifecycle(
     ]);
     const amount = assertPayoutAmountWithinPolicy(params.amount, currencyCode, payoutBoundsPolicy);
     try {
-      readiness = await refreshPayoutReadinessWhenStalenessIsOnlyBlocker(params.accountId, readiness, context);
-    } catch {
+      // Before the payout is stored, so a request refused here gives its key back and can be sent again as it is.
+      readiness = await currentPayoutReadiness(params.accountId, readiness, Date.parse(requestedAt), context);
+    } catch (error) {
+      // Our own refusals name something the seller has to settle in payout setup. Anything else may pass by itself.
+      const unavailable = !(error instanceof SettlementDomainError) || error instanceof PayoutSetupUnavailableError;
       await recordOperation({
         kind: "payout-request-blocked-by-setup",
         accountId: params.accountId,
@@ -526,10 +564,12 @@ export function createPayoutRequestLifecycle(
         readinessStatus: readiness.status,
         providerReference: readiness.provider_reference,
         missingRequirementCount: readiness.missing_requirements.length,
-        staleReadiness: true,
-        safeCategory: "setup_stale",
+        staleReadiness: payoutReadinessIsStale(readiness.updated_at),
+        safeCategory: unavailable ? "destination_unavailable" : "setup_stale",
       });
-      throw new SettlementDomainError("Payout setup status must be refreshed before requesting a payout.");
+      throw unavailable
+        ? new PayoutDestinationUnavailableError()
+        : new SettlementDomainError("Payout setup status must be refreshed before requesting a payout.");
     }
     if (readiness.status !== "ready") {
       await recordOperation({
@@ -587,7 +627,12 @@ export function createPayoutRequestLifecycle(
       });
       throw new SettlementDomainError("Payout setup requirements must be resolved before requesting a payout.");
     }
-    const coolingWindowEndsAt = payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy);
+    // By the time used above: a wait that ends in between would let a request through that never asked the provider.
+    const coolingWindowEndsAt = payoutDestinationCoolingWindowEndsAt(
+      readiness,
+      destinationFrictionPolicy,
+      Date.parse(requestedAt),
+    );
     if (coolingWindowEndsAt) {
       await recordOperation({
         kind: "payout-request-blocked-by-destination-friction",
