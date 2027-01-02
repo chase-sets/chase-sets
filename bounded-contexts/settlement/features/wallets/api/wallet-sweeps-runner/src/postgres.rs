@@ -11,7 +11,6 @@ use chase_sets_projection_runner::{
         append::now,
         job::Write,
         steps::{Completion, Fault, Steps, Tally, run_steps_fenced},
-        sweeps::Failed,
     },
     time::{self, Parsed},
 };
