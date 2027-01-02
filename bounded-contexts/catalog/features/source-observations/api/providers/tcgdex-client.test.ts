@@ -927,6 +927,38 @@ describe("TCGdex client", () => {
       });
     });
 
+    describe("a card with pictures of its single prints", () => {
+      const image = "https://assets.tcgdex.net/en/sv/sv08.5/001";
+      const card = { setId: "sv08.5", localId: "001", image, variants: { normal: true, reverse: true } };
+
+      it("gives each print its own, without a note", async () => {
+        const [ordinary, reverse] = await importCard(card);
+
+        const imageUrl = "https://images.scrydex.com/pokemon/sv8pt5-1rh/large";
+        expect(ordinary?.normalized).toMatchObject({ imageBaseUrl: image, imageDisclaimer: null });
+        expect(reverse?.normalized).toMatchObject({
+          cardVariantKey: "reverse-holo",
+          imageBaseUrl: imageUrl,
+          imageUrls: [imageUrl],
+          imageDisclaimer: null,
+        });
+      });
+
+      it("keeps the card's own in another language, with its note", async () => {
+        const [, reverse] = await importCard({ ...card, languageCode: "de" });
+
+        expect(reverse?.normalized.imageBaseUrl).toBe(image);
+        expect(reverse?.normalized.imageDisclaimer).toMatch(/^TCGDex provides one image/);
+      });
+
+      it("says so where it shows the print most like it", async () => {
+        const [machamp] = await importCard({ setId: "base1", localId: "8", variants: { holo: true } });
+
+        expect(machamp?.normalized.imageBaseUrl).toBe("https://images.scrydex.com/pokemon/base1-8u/large");
+        expect(machamp?.normalized.imageDisclaimer).toMatch(/^There is no image of this print\./);
+      });
+    });
+
     it("guesses no picture for a Japanese set TCGdex has none of", async () => {
       const [observation] = await importCard({
         setId: "E1",

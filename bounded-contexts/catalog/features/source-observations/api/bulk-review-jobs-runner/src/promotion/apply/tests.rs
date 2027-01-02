@@ -653,6 +653,56 @@ fn an_applied_pokemon_card_gets_the_picture_its_record_names_later() {
 }
 
 #[test]
+fn a_cards_one_picture_gives_way_to_the_prints_own() {
+    let own = pictures::of_print("base1-4u");
+    let of = |source: &str, address: &str| {
+        let hash = crate::promotion::keys::sha256(address);
+        let mut set = picture(source);
+        set["sourcePolicy"] = json!({ "sourceProviderKey": "tcgdex", "sourceUrlHash": hash });
+        set
+    };
+    let (shared, print) = (of("a", &format!("{BASE}/high.webp")), of("b", &own));
+    let mut world = pokemon(BASE.into());
+    let told = run_as(&mut world, "job_1", &Ok(Some(shared.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let (stream, _) = item(&world);
+    let mut changed = world.streams[RECORD][0].payload.clone();
+    changed["normalized"]["imageBaseUrl"] = own.into();
+    changed["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.changed", changed);
+    let before = world.streams[&stream].len();
+
+    // One that cannot be had leaves the other.
+    for cause in [Cause::NotFound, Cause::Passing] {
+        let told = run_as(&mut world, "job_2", &unmade(Some(cause)));
+        assert_eq!(told.status, "skipped-not-eligible");
+        assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+        assert_eq!(world.streams[&stream].len(), before);
+    }
+    // And so does an operator who gave the Item another one, or took it away.
+    for addresses in [json!(["https://pictures.test/operator.webp"]), json!([])] {
+        let given = json!({ "imageUrls": addresses });
+        world.add(&stream, item::IMAGES_SET, given);
+        let told = run_as(&mut world, "job_2", &Ok(Some(print.clone())));
+        assert_eq!(told.status, "skipped-not-eligible");
+        assert_eq!(told.value.get("diagnosticCode"), None);
+        let (_, kept) = item(&world);
+        assert_eq!(kept.told["productAssetSets"], json!([shared]));
+    }
+    world.streams.get_mut(&stream).unwrap().truncate(before);
+
+    let told = run_as(&mut world, "job_3", &Ok(Some(print.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let added = world.streams[&stream][before..].iter();
+    let kinds: Vec<_> = added.map(|entry| entry.kind.as_str()).collect();
+    assert_eq!(kinds, [item::ASSETS_SET]);
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([print]));
+    let told = run_as(&mut world, "job_4", &Ok(Some(print)));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(world.streams[&stream].len(), before + 1);
+}
+
+#[test]
 fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
     let mut world = sealed();
     assert_eq!(run(&mut world).status, "promoted");

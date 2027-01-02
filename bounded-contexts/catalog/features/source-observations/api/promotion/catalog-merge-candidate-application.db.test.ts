@@ -2273,6 +2273,79 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("the picture of a Pokemon card whose record names one of its own print since", () => {
+    const shared = "https://assets.tcgdex.net/en/base/base1/4";
+    const own = "https://images.scrydex.com/pokemon/base1-4u/large";
+    const { connector } = catalogProviderIntegrationProfileVersions.find(
+      ({ providerKey }) => providerKey === "tcgdex",
+    )!.profile;
+    const charizard = (imageBaseUrl: string) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl });
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const scan = (background: string) => sharp({ create: { width: 63, height: 88, channels: 3, background } });
+    const ownPicture = async () =>
+      new Response(new Uint8Array(await scan("#0044cc").png().toBuffer()), {
+        headers: { "content-type": "image/png" },
+      });
+
+    /** The applied Item with its card's one picture, and a later record that names the print's own. */
+    async function arrangeShared() {
+      const fixture = await arrange([charizard(shared)]);
+      fixture.fetcher.mockResolvedValueOnce(
+        new Response(new Uint8Array(await scan("#f4c700").webp().toBuffer()), {
+          headers: { "content-type": "image/webp" },
+        }),
+      );
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordObservation({ ...charizard(own).observation, sourceRecordHash: "synthetic-own-print" });
+      fixture.fetcher.mockClear();
+      return fixture;
+    }
+
+    it("is replaced by it, once", async () => {
+      const fixture = await arrangeShared();
+      const before = fixture.item();
+      fixture.fetcher.mockResolvedValueOnce(await ownPicture());
+      await expect(fixture.apply("job_synthetic_print")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toEqual({ ...before, productAssetSets: fixture.item().productAssetSets });
+      expect(fixture.item().productAssetSets).toMatchObject([
+        { sourcePolicy: { sourceProviderKey: "tcgdex", sourceUrlHost: "images.scrydex.com" } },
+      ]);
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(own, expect.anything());
+
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.fetcher).toHaveBeenCalledOnce();
+    });
+
+    it("stays when the print's own cannot be had", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrangeShared();
+      const before = fixture.item();
+      for (const status of [404, 503]) {
+        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status }));
+        await expect(fixture.apply(`job_synthetic_${status}`)).resolves.toMatchObject({
+          status: "skipped-not-eligible",
+          diagnosticCode: "asset-processing-failed",
+        });
+        expect(fixture.item()).toEqual(before);
+      }
+    });
+
+    it.each([
+      ["gave the Item another", [["https://assets.example/operator.webp"]]],
+      ["took it away", [["https://assets.example/operator.webp"], []]],
+    ])("stays as an operator left it who %s", async (_what, addresses) => {
+      const fixture = await arrangeShared();
+      for (const imageUrls of addresses)
+        fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      const before = fixture.item();
+      await expect(fixture.apply("job_synthetic_operator")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+  });
+
   describe("a card picture made before Catalog cut a card's corners", () => {
     const tcgdex = catalogProviderIntegrationProfileVersions.find(({ providerKey }) => providerKey === "tcgdex")!;
     const cards = {

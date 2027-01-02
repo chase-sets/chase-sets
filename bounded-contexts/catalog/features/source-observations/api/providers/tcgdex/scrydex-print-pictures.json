@@ -1,110 +1,796 @@
 {
   "base1": {
-    "1": { "holofoil": "base1-1u", "shadowless": "base1-1s", "1999-2000-print": { "like": "base1-1u" }, "1st-edition": null },
-    "2": { "holofoil": "base1-2u", "shadowless": "base1-2s", "1999-2000-print": { "like": "base1-2u" }, "1st-edition": null },
-    "3": { "holofoil": "base1-3u", "shadowless": "base1-3s", "1999-2000-print": { "like": "base1-3u" }, "1st-edition": null },
-    "4": { "holofoil": "base1-4u", "shadowless": "base1-4s", "1999-2000-print": { "like": "base1-4u" }, "1st-edition": null },
-    "5": { "holofoil": "base1-5u", "shadowless": "base1-5s", "1999-2000-print": { "like": "base1-5u" }, "1st-edition": null },
-    "6": { "holofoil": "base1-6u", "shadowless": "base1-6s", "1999-2000-print": { "like": "base1-6u" }, "1st-edition": null },
-    "7": { "holofoil": "base1-7u", "shadowless": "base1-7s", "1999-2000-print": { "like": "base1-7u" }, "1st-edition": null },
+    "1": {
+      "holofoil": "base1-1u",
+      "shadowless": "base1-1s",
+      "1999-2000-print": { "like": "base1-1u" },
+      "1st-edition": null
+    },
+    "2": {
+      "holofoil": "base1-2u",
+      "shadowless": "base1-2s",
+      "1999-2000-print": { "like": "base1-2u" },
+      "1st-edition": null
+    },
+    "3": {
+      "holofoil": "base1-3u",
+      "shadowless": "base1-3s",
+      "1999-2000-print": { "like": "base1-3u" },
+      "1st-edition": null
+    },
+    "4": {
+      "holofoil": "base1-4u",
+      "shadowless": "base1-4s",
+      "1999-2000-print": { "like": "base1-4u" },
+      "1st-edition": null
+    },
+    "5": {
+      "holofoil": "base1-5u",
+      "shadowless": "base1-5s",
+      "1999-2000-print": { "like": "base1-5u" },
+      "1st-edition": null
+    },
+    "6": {
+      "holofoil": "base1-6u",
+      "shadowless": "base1-6s",
+      "1999-2000-print": { "like": "base1-6u" },
+      "1st-edition": null
+    },
+    "7": {
+      "holofoil": "base1-7u",
+      "shadowless": "base1-7s",
+      "1999-2000-print": { "like": "base1-7u" },
+      "1st-edition": null
+    },
     "8": { "holofoil": { "like": "base1-8u" }, "1999-2000-print": { "like": "base1-8u" }, "1st-edition": null },
-    "9": { "holofoil": "base1-9u", "shadowless": "base1-9s", "1999-2000-print": { "like": "base1-9u" }, "1st-edition": null },
-    "10": { "holofoil": "base1-10u", "shadowless": "base1-10s", "1999-2000-print": { "like": "base1-10u" }, "1st-edition": null },
-    "11": { "holofoil": "base1-11u", "shadowless": "base1-11s", "1999-2000-print": { "like": "base1-11u" }, "1st-edition": null },
-    "12": { "holofoil": "base1-12u", "shadowless": "base1-12s", "1999-2000-print": { "like": "base1-12u" }, "1st-edition": null },
-    "13": { "holofoil": "base1-13u", "shadowless": "base1-13s", "1999-2000-print": { "like": "base1-13u" }, "1st-edition": null },
-    "14": { "holofoil": "base1-14u", "shadowless": "base1-14s", "1999-2000-print": { "like": "base1-14u" }, "1st-edition": null },
-    "15": { "holofoil": "base1-15u", "shadowless": "base1-15s", "1999-2000-print": { "like": "base1-15u" }, "1st-edition": null },
-    "16": { "holofoil": "base1-16u", "shadowless": "base1-16s", "1999-2000-print": { "like": "base1-16u" }, "1st-edition": null },
-    "17": { "standard": "base1-17u", "shadowless": "base1-17s", "1999-2000-print": { "like": "base1-17u" }, "1st-edition": null },
-    "18": { "standard": "base1-18u", "shadowless": "base1-18s", "1999-2000-print": { "like": "base1-18u" }, "1st-edition": null },
-    "19": { "standard": "base1-19u", "shadowless": "base1-19s", "1999-2000-print": { "like": "base1-19u" }, "1st-edition": null },
-    "20": { "standard": "base1-20u", "shadowless": "base1-20s", "1999-2000-print": { "like": "base1-20u" }, "1st-edition": null },
-    "21": { "standard": "base1-21u", "shadowless": "base1-21s", "1999-2000-print": { "like": "base1-21u" }, "1st-edition": null },
-    "22": { "standard": "base1-22u", "shadowless": "base1-22s", "1999-2000-print": { "like": "base1-22u" }, "1st-edition": null },
-    "23": { "standard": "base1-23u", "shadowless": "base1-23s", "1999-2000-print": { "like": "base1-23u" }, "1st-edition": null },
-    "24": { "standard": "base1-24u", "shadowless": "base1-24s", "1999-2000-print": { "like": "base1-24u" }, "1st-edition": null },
-    "25": { "standard": "base1-25u", "shadowless": "base1-25s", "1999-2000-print": { "like": "base1-25u" }, "1st-edition": null },
-    "26": { "standard": "base1-26u", "shadowless": "base1-26s", "1999-2000-print": { "like": "base1-26u" }, "1st-edition": null },
-    "27": { "standard": "base1-27u", "shadowless": "base1-27s", "1999-2000-print": { "like": "base1-27u" }, "1st-edition": null },
-    "28": { "standard": "base1-28u", "shadowless": "base1-28s", "1999-2000-print": { "like": "base1-28u" }, "1st-edition": null },
-    "29": { "standard": "base1-29u", "shadowless": "base1-29s", "1999-2000-print": { "like": "base1-29u" }, "1st-edition": null },
-    "30": { "standard": "base1-30u", "shadowless": "base1-30s", "1999-2000-print": { "like": "base1-30u" }, "1st-edition": null },
-    "31": { "standard": "base1-31u", "shadowless": "base1-31s", "1999-2000-print": { "like": "base1-31u" }, "1st-edition": null },
-    "32": { "standard": "base1-32u", "shadowless": "base1-32s", "1999-2000-print": { "like": "base1-32u" }, "1st-edition": null },
-    "33": { "standard": "base1-33u", "shadowless": "base1-33s", "1999-2000-print": { "like": "base1-33u" }, "1st-edition": null },
-    "34": { "standard": "base1-34u", "shadowless": "base1-34s", "1999-2000-print": { "like": "base1-34u" }, "1st-edition": null },
-    "35": { "standard": "base1-35u", "shadowless": "base1-35s", "1999-2000-print": { "like": "base1-35u" }, "1st-edition": null },
-    "36": { "standard": "base1-36u", "shadowless": "base1-36s", "1999-2000-print": { "like": "base1-36u" }, "1st-edition": null },
-    "37": { "standard": "base1-37u", "shadowless": "base1-37s", "1999-2000-print": { "like": "base1-37u" }, "1st-edition": null },
-    "38": { "standard": "base1-38u", "shadowless": "base1-38s", "1999-2000-print": { "like": "base1-38u" }, "1st-edition": null },
-    "39": { "standard": "base1-39u", "shadowless": "base1-39s", "1999-2000-print": { "like": "base1-39u" }, "1st-edition": null },
-    "40": { "standard": "base1-40u", "shadowless": "base1-40s", "1999-2000-print": { "like": "base1-40u" }, "1st-edition": null },
-    "41": { "standard": "base1-41u", "shadowless": "base1-41s", "1999-2000-print": { "like": "base1-41u" }, "1st-edition": null },
-    "42": { "standard": "base1-42u", "shadowless": "base1-42s", "1999-2000-print": { "like": "base1-42u" }, "1st-edition": null },
-    "43": { "standard": "base1-43u", "shadowless": "base1-43s", "1999-2000-print": { "like": "base1-43u" }, "1st-edition": null },
-    "44": { "standard": "base1-44u", "shadowless": "base1-44s", "1999-2000-print": { "like": "base1-44u" }, "1st-edition": null },
-    "45": { "standard": "base1-45u", "shadowless": "base1-45s", "1999-2000-print": { "like": "base1-45u" }, "1st-edition": null },
-    "46": { "standard": "base1-46u", "shadowless": "base1-46s", "1999-2000-print": { "like": "base1-46u" }, "1st-edition": null },
-    "47": { "standard": "base1-47u", "shadowless": "base1-47s", "1999-2000-print": { "like": "base1-47u" }, "1st-edition": null },
-    "48": { "standard": "base1-48u", "shadowless": "base1-48s", "1999-2000-print": { "like": "base1-48u" }, "1st-edition": null },
-    "49": { "standard": "base1-49u", "shadowless": "base1-49s", "1999-2000-print": { "like": "base1-49u" }, "1st-edition": null },
-    "50": { "standard": "base1-50u", "shadowless": "base1-50s", "1999-2000-print": { "like": "base1-50u" }, "1st-edition": null },
-    "51": { "standard": "base1-51u", "shadowless": "base1-51s", "1999-2000-print": { "like": "base1-51u" }, "1st-edition": null },
-    "52": { "standard": "base1-52u", "shadowless": "base1-52s", "1999-2000-print": { "like": "base1-52u" }, "1st-edition": null },
-    "53": { "standard": "base1-53u", "shadowless": "base1-53s", "1999-2000-print": { "like": "base1-53u" }, "1st-edition": null },
-    "54": { "standard": "base1-54u", "shadowless": "base1-54s", "1999-2000-print": { "like": "base1-54u" }, "1st-edition": null },
-    "55": { "standard": "base1-55u", "shadowless": "base1-55s", "1999-2000-print": { "like": "base1-55u" }, "1st-edition": null },
-    "56": { "standard": "base1-56u", "shadowless": "base1-56s", "1999-2000-print": { "like": "base1-56u" }, "1st-edition": null },
-    "57": { "standard": "base1-57u", "shadowless": "base1-57s", "1999-2000-print": { "like": "base1-57u" }, "1st-edition": null },
-    "58": { "standard": "base1-58u", "shadowless": "base1-58us", "shadowless-red-cheeks": "base1-58usr", "1999-2000-print": { "like": "base1-58u" }, "1st-edition": null },
-    "59": { "standard": "base1-59u", "shadowless": "base1-59s", "1999-2000-print": { "like": "base1-59u" }, "1st-edition": null },
-    "60": { "standard": "base1-60u", "shadowless": "base1-60s", "1999-2000-print": { "like": "base1-60u" }, "1st-edition": null },
-    "61": { "standard": "base1-61u", "shadowless": "base1-61s", "1999-2000-print": { "like": "base1-61u" }, "1st-edition": null },
-    "62": { "standard": "base1-62u", "shadowless": "base1-62s", "1999-2000-print": { "like": "base1-62u" }, "1st-edition": null },
-    "63": { "standard": "base1-63u", "shadowless": "base1-63s", "1999-2000-print": { "like": "base1-63u" }, "1st-edition": null },
-    "64": { "standard": "base1-64u", "shadowless": "base1-64s", "1999-2000-print": { "like": "base1-64u" }, "1st-edition": null },
-    "65": { "standard": "base1-65u", "shadowless": "base1-65s", "1999-2000-print": { "like": "base1-65u" }, "1st-edition": null },
-    "66": { "standard": "base1-66u", "shadowless": "base1-66s", "1999-2000-print": { "like": "base1-66u" }, "1st-edition": null },
-    "67": { "standard": "base1-67u", "shadowless": "base1-67s", "1999-2000-print": { "like": "base1-67u" }, "1st-edition": null },
-    "68": { "standard": "base1-68u", "shadowless": "base1-68s", "1999-2000-print": { "like": "base1-68u" }, "1st-edition": null },
-    "69": { "standard": "base1-69u", "shadowless": "base1-69s", "1999-2000-print": { "like": "base1-69u" }, "1st-edition": null },
-    "70": { "standard": "base1-70u", "shadowless": "base1-70s", "1999-2000-print": { "like": "base1-70u" }, "1st-edition": null },
-    "71": { "standard": "base1-71u", "shadowless": "base1-71s", "1999-2000-print": { "like": "base1-71u" }, "1st-edition": null },
-    "72": { "standard": "base1-72u", "shadowless": "base1-72s", "1999-2000-print": { "like": "base1-72u" }, "1st-edition": null },
-    "73": { "standard": "base1-73u", "shadowless": "base1-73s", "1999-2000-print": { "like": "base1-73u" }, "1st-edition": null },
-    "74": { "standard": "base1-74u", "shadowless": "base1-74s", "1999-2000-print": { "like": "base1-74u" }, "1st-edition": null },
-    "75": { "standard": "base1-75u", "shadowless": "base1-75s", "1999-2000-print": { "like": "base1-75u" }, "1st-edition": null },
-    "76": { "standard": "base1-76u", "shadowless": "base1-76s", "1999-2000-print": { "like": "base1-76u" }, "1st-edition": null },
-    "77": { "standard": "base1-77u", "shadowless": "base1-77s", "1999-2000-print": { "like": "base1-77u" }, "1st-edition": null },
-    "78": { "standard": "base1-78u", "shadowless": "base1-78s", "1999-2000-print": { "like": "base1-78u" }, "1st-edition": null },
-    "79": { "standard": "base1-79u", "shadowless": "base1-79s", "1999-2000-print": { "like": "base1-79u" }, "1st-edition": null },
-    "80": { "standard": "base1-80u", "shadowless": "base1-80s", "1999-2000-print": { "like": "base1-80u" }, "1st-edition": null },
-    "81": { "standard": "base1-81u", "shadowless": "base1-81s", "1999-2000-print": { "like": "base1-81u" }, "1st-edition": null },
-    "82": { "standard": "base1-82u", "shadowless": "base1-82s", "1999-2000-print": { "like": "base1-82u" }, "1st-edition": null },
-    "83": { "standard": "base1-83u", "shadowless": "base1-83s", "1999-2000-print": { "like": "base1-83u" }, "1st-edition": null },
-    "84": { "standard": "base1-84u", "shadowless": "base1-84s", "1999-2000-print": { "like": "base1-84u" }, "1st-edition": null },
-    "85": { "standard": "base1-85u", "shadowless": "base1-85s", "1999-2000-print": { "like": "base1-85u" }, "1st-edition": null },
-    "86": { "standard": "base1-86u", "shadowless": "base1-86s", "1999-2000-print": { "like": "base1-86u" }, "1st-edition": null },
-    "87": { "standard": "base1-87u", "shadowless": "base1-87s", "1999-2000-print": { "like": "base1-87u" }, "1st-edition": null },
-    "88": { "standard": "base1-88u", "shadowless": "base1-88s", "1999-2000-print": { "like": "base1-88u" }, "1st-edition": null },
-    "89": { "standard": "base1-89u", "shadowless": "base1-89s", "1999-2000-print": { "like": "base1-89u" }, "1st-edition": null },
-    "90": { "standard": "base1-90u", "shadowless": "base1-90s", "1999-2000-print": { "like": "base1-90u" }, "1st-edition": null },
-    "91": { "standard": "base1-91u", "shadowless": "base1-91s", "1999-2000-print": { "like": "base1-91u" }, "1st-edition": null },
-    "92": { "standard": "base1-92u", "shadowless": "base1-92s", "1999-2000-print": { "like": "base1-92u" }, "1st-edition": null },
-    "93": { "standard": "base1-93u", "shadowless": "base1-93s", "1999-2000-print": { "like": "base1-93u" }, "1st-edition": null },
-    "94": { "standard": "base1-94u", "shadowless": "base1-94s", "1999-2000-print": { "like": "base1-94u" }, "1st-edition": null },
-    "95": { "standard": "base1-95u", "shadowless": "base1-95s", "1999-2000-print": { "like": "base1-95u" }, "1st-edition": null },
-    "96": { "standard": "base1-96u", "shadowless": "base1-96s", "1999-2000-print": { "like": "base1-96u" }, "1st-edition": null },
-    "97": { "standard": "base1-97u", "shadowless": "base1-97s", "1999-2000-print": { "like": "base1-97u" }, "1st-edition": null },
-    "98": { "standard": "base1-98u", "shadowless": "base1-98s", "1999-2000-print": { "like": "base1-98u" }, "1st-edition": null },
-    "99": { "standard": "base1-99u", "shadowless": "base1-99s", "1999-2000-print": { "like": "base1-99u" }, "1st-edition": null },
-    "100": { "standard": "base1-100u", "shadowless": "base1-100s", "1999-2000-print": { "like": "base1-100u" }, "1st-edition": null },
-    "101": { "standard": "base1-101u", "shadowless": "base1-101s", "1999-2000-print": { "like": "base1-101u" }, "1st-edition": null },
-    "102": { "standard": "base1-102u", "shadowless": "base1-102s", "1999-2000-print": { "like": "base1-102u" }, "1st-edition": null }
+    "9": {
+      "holofoil": "base1-9u",
+      "shadowless": "base1-9s",
+      "1999-2000-print": { "like": "base1-9u" },
+      "1st-edition": null
+    },
+    "10": {
+      "holofoil": "base1-10u",
+      "shadowless": "base1-10s",
+      "1999-2000-print": { "like": "base1-10u" },
+      "1st-edition": null
+    },
+    "11": {
+      "holofoil": "base1-11u",
+      "shadowless": "base1-11s",
+      "1999-2000-print": { "like": "base1-11u" },
+      "1st-edition": null
+    },
+    "12": {
+      "holofoil": "base1-12u",
+      "shadowless": "base1-12s",
+      "1999-2000-print": { "like": "base1-12u" },
+      "1st-edition": null
+    },
+    "13": {
+      "holofoil": "base1-13u",
+      "shadowless": "base1-13s",
+      "1999-2000-print": { "like": "base1-13u" },
+      "1st-edition": null
+    },
+    "14": {
+      "holofoil": "base1-14u",
+      "shadowless": "base1-14s",
+      "1999-2000-print": { "like": "base1-14u" },
+      "1st-edition": null
+    },
+    "15": {
+      "holofoil": "base1-15u",
+      "shadowless": "base1-15s",
+      "1999-2000-print": { "like": "base1-15u" },
+      "1st-edition": null
+    },
+    "16": {
+      "holofoil": "base1-16u",
+      "shadowless": "base1-16s",
+      "1999-2000-print": { "like": "base1-16u" },
+      "1st-edition": null
+    },
+    "17": {
+      "standard": "base1-17u",
+      "shadowless": "base1-17s",
+      "1999-2000-print": { "like": "base1-17u" },
+      "1st-edition": null
+    },
+    "18": {
+      "standard": "base1-18u",
+      "shadowless": "base1-18s",
+      "1999-2000-print": { "like": "base1-18u" },
+      "1st-edition": null
+    },
+    "19": {
+      "standard": "base1-19u",
+      "shadowless": "base1-19s",
+      "1999-2000-print": { "like": "base1-19u" },
+      "1st-edition": null
+    },
+    "20": {
+      "standard": "base1-20u",
+      "shadowless": "base1-20s",
+      "1999-2000-print": { "like": "base1-20u" },
+      "1st-edition": null
+    },
+    "21": {
+      "standard": "base1-21u",
+      "shadowless": "base1-21s",
+      "1999-2000-print": { "like": "base1-21u" },
+      "1st-edition": null
+    },
+    "22": {
+      "standard": "base1-22u",
+      "shadowless": "base1-22s",
+      "1999-2000-print": { "like": "base1-22u" },
+      "1st-edition": null
+    },
+    "23": {
+      "standard": "base1-23u",
+      "shadowless": "base1-23s",
+      "1999-2000-print": { "like": "base1-23u" },
+      "1st-edition": null
+    },
+    "24": {
+      "standard": "base1-24u",
+      "shadowless": "base1-24s",
+      "1999-2000-print": { "like": "base1-24u" },
+      "1st-edition": null
+    },
+    "25": {
+      "standard": "base1-25u",
+      "shadowless": "base1-25s",
+      "1999-2000-print": { "like": "base1-25u" },
+      "1st-edition": null
+    },
+    "26": {
+      "standard": "base1-26u",
+      "shadowless": "base1-26s",
+      "1999-2000-print": { "like": "base1-26u" },
+      "1st-edition": null
+    },
+    "27": {
+      "standard": "base1-27u",
+      "shadowless": "base1-27s",
+      "1999-2000-print": { "like": "base1-27u" },
+      "1st-edition": null
+    },
+    "28": {
+      "standard": "base1-28u",
+      "shadowless": "base1-28s",
+      "1999-2000-print": { "like": "base1-28u" },
+      "1st-edition": null
+    },
+    "29": {
+      "standard": "base1-29u",
+      "shadowless": "base1-29s",
+      "1999-2000-print": { "like": "base1-29u" },
+      "1st-edition": null
+    },
+    "30": {
+      "standard": "base1-30u",
+      "shadowless": "base1-30s",
+      "1999-2000-print": { "like": "base1-30u" },
+      "1st-edition": null
+    },
+    "31": {
+      "standard": "base1-31u",
+      "shadowless": "base1-31s",
+      "1999-2000-print": { "like": "base1-31u" },
+      "1st-edition": null
+    },
+    "32": {
+      "standard": "base1-32u",
+      "shadowless": "base1-32s",
+      "1999-2000-print": { "like": "base1-32u" },
+      "1st-edition": null
+    },
+    "33": {
+      "standard": "base1-33u",
+      "shadowless": "base1-33s",
+      "1999-2000-print": { "like": "base1-33u" },
+      "1st-edition": null
+    },
+    "34": {
+      "standard": "base1-34u",
+      "shadowless": "base1-34s",
+      "1999-2000-print": { "like": "base1-34u" },
+      "1st-edition": null
+    },
+    "35": {
+      "standard": "base1-35u",
+      "shadowless": "base1-35s",
+      "1999-2000-print": { "like": "base1-35u" },
+      "1st-edition": null
+    },
+    "36": {
+      "standard": "base1-36u",
+      "shadowless": "base1-36s",
+      "1999-2000-print": { "like": "base1-36u" },
+      "1st-edition": null
+    },
+    "37": {
+      "standard": "base1-37u",
+      "shadowless": "base1-37s",
+      "1999-2000-print": { "like": "base1-37u" },
+      "1st-edition": null
+    },
+    "38": {
+      "standard": "base1-38u",
+      "shadowless": "base1-38s",
+      "1999-2000-print": { "like": "base1-38u" },
+      "1st-edition": null
+    },
+    "39": {
+      "standard": "base1-39u",
+      "shadowless": "base1-39s",
+      "1999-2000-print": { "like": "base1-39u" },
+      "1st-edition": null
+    },
+    "40": {
+      "standard": "base1-40u",
+      "shadowless": "base1-40s",
+      "1999-2000-print": { "like": "base1-40u" },
+      "1st-edition": null
+    },
+    "41": {
+      "standard": "base1-41u",
+      "shadowless": "base1-41s",
+      "1999-2000-print": { "like": "base1-41u" },
+      "1st-edition": null
+    },
+    "42": {
+      "standard": "base1-42u",
+      "shadowless": "base1-42s",
+      "1999-2000-print": { "like": "base1-42u" },
+      "1st-edition": null
+    },
+    "43": {
+      "standard": "base1-43u",
+      "shadowless": "base1-43s",
+      "1999-2000-print": { "like": "base1-43u" },
+      "1st-edition": null
+    },
+    "44": {
+      "standard": "base1-44u",
+      "shadowless": "base1-44s",
+      "1999-2000-print": { "like": "base1-44u" },
+      "1st-edition": null
+    },
+    "45": {
+      "standard": "base1-45u",
+      "shadowless": "base1-45s",
+      "1999-2000-print": { "like": "base1-45u" },
+      "1st-edition": null
+    },
+    "46": {
+      "standard": "base1-46u",
+      "shadowless": "base1-46s",
+      "1999-2000-print": { "like": "base1-46u" },
+      "1st-edition": null
+    },
+    "47": {
+      "standard": "base1-47u",
+      "shadowless": "base1-47s",
+      "1999-2000-print": { "like": "base1-47u" },
+      "1st-edition": null
+    },
+    "48": {
+      "standard": "base1-48u",
+      "shadowless": "base1-48s",
+      "1999-2000-print": { "like": "base1-48u" },
+      "1st-edition": null
+    },
+    "49": {
+      "standard": "base1-49u",
+      "shadowless": "base1-49s",
+      "1999-2000-print": { "like": "base1-49u" },
+      "1st-edition": null
+    },
+    "50": {
+      "standard": "base1-50u",
+      "shadowless": "base1-50s",
+      "1999-2000-print": { "like": "base1-50u" },
+      "1st-edition": null
+    },
+    "51": {
+      "standard": "base1-51u",
+      "shadowless": "base1-51s",
+      "1999-2000-print": { "like": "base1-51u" },
+      "1st-edition": null
+    },
+    "52": {
+      "standard": "base1-52u",
+      "shadowless": "base1-52s",
+      "1999-2000-print": { "like": "base1-52u" },
+      "1st-edition": null
+    },
+    "53": {
+      "standard": "base1-53u",
+      "shadowless": "base1-53s",
+      "1999-2000-print": { "like": "base1-53u" },
+      "1st-edition": null
+    },
+    "54": {
+      "standard": "base1-54u",
+      "shadowless": "base1-54s",
+      "1999-2000-print": { "like": "base1-54u" },
+      "1st-edition": null
+    },
+    "55": {
+      "standard": "base1-55u",
+      "shadowless": "base1-55s",
+      "1999-2000-print": { "like": "base1-55u" },
+      "1st-edition": null
+    },
+    "56": {
+      "standard": "base1-56u",
+      "shadowless": "base1-56s",
+      "1999-2000-print": { "like": "base1-56u" },
+      "1st-edition": null
+    },
+    "57": {
+      "standard": "base1-57u",
+      "shadowless": "base1-57s",
+      "1999-2000-print": { "like": "base1-57u" },
+      "1st-edition": null
+    },
+    "58": {
+      "standard": "base1-58u",
+      "shadowless": "base1-58us",
+      "shadowless-red-cheeks": "base1-58usr",
+      "1999-2000-print": { "like": "base1-58u" },
+      "1st-edition": null
+    },
+    "59": {
+      "standard": "base1-59u",
+      "shadowless": "base1-59s",
+      "1999-2000-print": { "like": "base1-59u" },
+      "1st-edition": null
+    },
+    "60": {
+      "standard": "base1-60u",
+      "shadowless": "base1-60s",
+      "1999-2000-print": { "like": "base1-60u" },
+      "1st-edition": null
+    },
+    "61": {
+      "standard": "base1-61u",
+      "shadowless": "base1-61s",
+      "1999-2000-print": { "like": "base1-61u" },
+      "1st-edition": null
+    },
+    "62": {
+      "standard": "base1-62u",
+      "shadowless": "base1-62s",
+      "1999-2000-print": { "like": "base1-62u" },
+      "1st-edition": null
+    },
+    "63": {
+      "standard": "base1-63u",
+      "shadowless": "base1-63s",
+      "1999-2000-print": { "like": "base1-63u" },
+      "1st-edition": null
+    },
+    "64": {
+      "standard": "base1-64u",
+      "shadowless": "base1-64s",
+      "1999-2000-print": { "like": "base1-64u" },
+      "1st-edition": null
+    },
+    "65": {
+      "standard": "base1-65u",
+      "shadowless": "base1-65s",
+      "1999-2000-print": { "like": "base1-65u" },
+      "1st-edition": null
+    },
+    "66": {
+      "standard": "base1-66u",
+      "shadowless": "base1-66s",
+      "1999-2000-print": { "like": "base1-66u" },
+      "1st-edition": null
+    },
+    "67": {
+      "standard": "base1-67u",
+      "shadowless": "base1-67s",
+      "1999-2000-print": { "like": "base1-67u" },
+      "1st-edition": null
+    },
+    "68": {
+      "standard": "base1-68u",
+      "shadowless": "base1-68s",
+      "1999-2000-print": { "like": "base1-68u" },
+      "1st-edition": null
+    },
+    "69": {
+      "standard": "base1-69u",
+      "shadowless": "base1-69s",
+      "1999-2000-print": { "like": "base1-69u" },
+      "1st-edition": null
+    },
+    "70": {
+      "standard": "base1-70u",
+      "shadowless": "base1-70s",
+      "1999-2000-print": { "like": "base1-70u" },
+      "1st-edition": null
+    },
+    "71": {
+      "standard": "base1-71u",
+      "shadowless": "base1-71s",
+      "1999-2000-print": { "like": "base1-71u" },
+      "1st-edition": null
+    },
+    "72": {
+      "standard": "base1-72u",
+      "shadowless": "base1-72s",
+      "1999-2000-print": { "like": "base1-72u" },
+      "1st-edition": null
+    },
+    "73": {
+      "standard": "base1-73u",
+      "shadowless": "base1-73s",
+      "1999-2000-print": { "like": "base1-73u" },
+      "1st-edition": null
+    },
+    "74": {
+      "standard": "base1-74u",
+      "shadowless": "base1-74s",
+      "1999-2000-print": { "like": "base1-74u" },
+      "1st-edition": null
+    },
+    "75": {
+      "standard": "base1-75u",
+      "shadowless": "base1-75s",
+      "1999-2000-print": { "like": "base1-75u" },
+      "1st-edition": null
+    },
+    "76": {
+      "standard": "base1-76u",
+      "shadowless": "base1-76s",
+      "1999-2000-print": { "like": "base1-76u" },
+      "1st-edition": null
+    },
+    "77": {
+      "standard": "base1-77u",
+      "shadowless": "base1-77s",
+      "1999-2000-print": { "like": "base1-77u" },
+      "1st-edition": null
+    },
+    "78": {
+      "standard": "base1-78u",
+      "shadowless": "base1-78s",
+      "1999-2000-print": { "like": "base1-78u" },
+      "1st-edition": null
+    },
+    "79": {
+      "standard": "base1-79u",
+      "shadowless": "base1-79s",
+      "1999-2000-print": { "like": "base1-79u" },
+      "1st-edition": null
+    },
+    "80": {
+      "standard": "base1-80u",
+      "shadowless": "base1-80s",
+      "1999-2000-print": { "like": "base1-80u" },
+      "1st-edition": null
+    },
+    "81": {
+      "standard": "base1-81u",
+      "shadowless": "base1-81s",
+      "1999-2000-print": { "like": "base1-81u" },
+      "1st-edition": null
+    },
+    "82": {
+      "standard": "base1-82u",
+      "shadowless": "base1-82s",
+      "1999-2000-print": { "like": "base1-82u" },
+      "1st-edition": null
+    },
+    "83": {
+      "standard": "base1-83u",
+      "shadowless": "base1-83s",
+      "1999-2000-print": { "like": "base1-83u" },
+      "1st-edition": null
+    },
+    "84": {
+      "standard": "base1-84u",
+      "shadowless": "base1-84s",
+      "1999-2000-print": { "like": "base1-84u" },
+      "1st-edition": null
+    },
+    "85": {
+      "standard": "base1-85u",
+      "shadowless": "base1-85s",
+      "1999-2000-print": { "like": "base1-85u" },
+      "1st-edition": null
+    },
+    "86": {
+      "standard": "base1-86u",
+      "shadowless": "base1-86s",
+      "1999-2000-print": { "like": "base1-86u" },
+      "1st-edition": null
+    },
+    "87": {
+      "standard": "base1-87u",
+      "shadowless": "base1-87s",
+      "1999-2000-print": { "like": "base1-87u" },
+      "1st-edition": null
+    },
+    "88": {
+      "standard": "base1-88u",
+      "shadowless": "base1-88s",
+      "1999-2000-print": { "like": "base1-88u" },
+      "1st-edition": null
+    },
+    "89": {
+      "standard": "base1-89u",
+      "shadowless": "base1-89s",
+      "1999-2000-print": { "like": "base1-89u" },
+      "1st-edition": null
+    },
+    "90": {
+      "standard": "base1-90u",
+      "shadowless": "base1-90s",
+      "1999-2000-print": { "like": "base1-90u" },
+      "1st-edition": null
+    },
+    "91": {
+      "standard": "base1-91u",
+      "shadowless": "base1-91s",
+      "1999-2000-print": { "like": "base1-91u" },
+      "1st-edition": null
+    },
+    "92": {
+      "standard": "base1-92u",
+      "shadowless": "base1-92s",
+      "1999-2000-print": { "like": "base1-92u" },
+      "1st-edition": null
+    },
+    "93": {
+      "standard": "base1-93u",
+      "shadowless": "base1-93s",
+      "1999-2000-print": { "like": "base1-93u" },
+      "1st-edition": null
+    },
+    "94": {
+      "standard": "base1-94u",
+      "shadowless": "base1-94s",
+      "1999-2000-print": { "like": "base1-94u" },
+      "1st-edition": null
+    },
+    "95": {
+      "standard": "base1-95u",
+      "shadowless": "base1-95s",
+      "1999-2000-print": { "like": "base1-95u" },
+      "1st-edition": null
+    },
+    "96": {
+      "standard": "base1-96u",
+      "shadowless": "base1-96s",
+      "1999-2000-print": { "like": "base1-96u" },
+      "1st-edition": null
+    },
+    "97": {
+      "standard": "base1-97u",
+      "shadowless": "base1-97s",
+      "1999-2000-print": { "like": "base1-97u" },
+      "1st-edition": null
+    },
+    "98": {
+      "standard": "base1-98u",
+      "shadowless": "base1-98s",
+      "1999-2000-print": { "like": "base1-98u" },
+      "1st-edition": null
+    },
+    "99": {
+      "standard": "base1-99u",
+      "shadowless": "base1-99s",
+      "1999-2000-print": { "like": "base1-99u" },
+      "1st-edition": null
+    },
+    "100": {
+      "standard": "base1-100u",
+      "shadowless": "base1-100s",
+      "1999-2000-print": { "like": "base1-100u" },
+      "1st-edition": null
+    },
+    "101": {
+      "standard": "base1-101u",
+      "shadowless": "base1-101s",
+      "1999-2000-print": { "like": "base1-101u" },
+      "1st-edition": null
+    },
+    "102": {
+      "standard": "base1-102u",
+      "shadowless": "base1-102s",
+      "1999-2000-print": { "like": "base1-102u" },
+      "1st-edition": null
+    }
   },
   "lc": {
     "1": { "reverse-holo": "base6-1rh" }
+  },
+  "me02.5": {
+    "001": { "reverse-holo": "me2pt5-1erh", "poke-ball": "me2pt5-1pb" },
+    "002": { "reverse-holo": "me2pt5-2erh", "poke-ball": "me2pt5-2pb" },
+    "004": { "reverse-holo": "me2pt5-4erh", "poke-ball": "me2pt5-4pb" },
+    "005": { "reverse-holo": "me2pt5-5erh", "poke-ball": "me2pt5-5pb" },
+    "006": { "reverse-holo": "me2pt5-6erh", "poke-ball": "me2pt5-6pb" },
+    "007": { "reverse-holo": "me2pt5-7erh", "poke-ball": "me2pt5-7pb" },
+    "008": { "reverse-holo": "me2pt5-8erh", "friend-ball": "me2pt5-8fb" },
+    "009": { "reverse-holo": "me2pt5-9erh", "friend-ball": "me2pt5-9fb" },
+    "011": { "reverse-holo": "me2pt5-11erh", "love-ball": "me2pt5-11lb" },
+    "012": { "reverse-holo": "me2pt5-12erh", "love-ball": "me2pt5-12lb" },
+    "013": { "reverse-holo": "me2pt5-13erh", "love-ball": "me2pt5-13lb" },
+    "014": { "reverse-holo": "me2pt5-14erh", "love-ball": "me2pt5-14lb" },
+    "015": { "reverse-holo": "me2pt5-15erh", "love-ball": "me2pt5-15lb" },
+    "016": { "reverse-holo": "me2pt5-16erh", "friend-ball": "me2pt5-16fb" },
+    "017": { "reverse-holo": "me2pt5-17erh", "quick-ball": "me2pt5-17qb" },
+    "018": { "reverse-holo": "me2pt5-18erh", "team-rocket": "me2pt5-18rrh" },
+    "019": { "reverse-holo": "me2pt5-19erh", "team-rocket": "me2pt5-19rrh" },
+    "020": { "reverse-holo": "me2pt5-20erh", "friend-ball": "me2pt5-20fb" },
+    "021": { "reverse-holo": "me2pt5-21erh", "friend-ball": "me2pt5-21fb" },
+    "023": { "reverse-holo": "me2pt5-23erh", "poke-ball": "me2pt5-23pb" },
+    "024": { "reverse-holo": "me2pt5-24erh", "poke-ball": "me2pt5-24pb" },
+    "025": { "reverse-holo": "me2pt5-25erh", "quick-ball": "me2pt5-25qb" },
+    "027": { "reverse-holo": "me2pt5-27erh", "quick-ball": "me2pt5-27qb" },
+    "028": { "reverse-holo": "me2pt5-28erh", "quick-ball": "me2pt5-28qb" },
+    "029": { "reverse-holo": "me2pt5-29erh", "friend-ball": "me2pt5-29fb" },
+    "030": { "reverse-holo": "me2pt5-30erh", "friend-ball": "me2pt5-30fb" },
+    "032": { "reverse-holo": "me2pt5-32erh", "poke-ball": "me2pt5-32pb" },
+    "033": { "reverse-holo": "me2pt5-33erh", "poke-ball": "me2pt5-33pb" },
+    "034": { "reverse-holo": "me2pt5-34erh", "quick-ball": "me2pt5-34qb" },
+    "035": { "reverse-holo": "me2pt5-35erh", "quick-ball": "me2pt5-35qb" },
+    "036": { "reverse-holo": "me2pt5-36erh", "friend-ball": "me2pt5-36fb" },
+    "037": { "reverse-holo": "me2pt5-37erh", "friend-ball": "me2pt5-37fb" },
+    "039": { "reverse-holo": "me2pt5-39erh", "love-ball": "me2pt5-39lb" },
+    "040": { "reverse-holo": "me2pt5-40erh", "love-ball": "me2pt5-40lb" },
+    "041": { "reverse-holo": "me2pt5-41erh", "friend-ball": "me2pt5-41fb" },
+    "042": { "reverse-holo": "me2pt5-42erh", "friend-ball": "me2pt5-42fb" },
+    "044": { "reverse-holo": "me2pt5-44erh", "dusk-ball": "me2pt5-44db" },
+    "045": { "reverse-holo": "me2pt5-45erh", "dusk-ball": "me2pt5-45db" },
+    "046": { "reverse-holo": "me2pt5-46erh", "love-ball": "me2pt5-46lb" },
+    "049": { "reverse-holo": "me2pt5-49erh", "poke-ball": "me2pt5-49pb" },
+    "050": { "reverse-holo": "me2pt5-50erh", "poke-ball": "me2pt5-50pb" },
+    "051": { "reverse-holo": "me2pt5-51erh", "poke-ball": "me2pt5-51pb" },
+    "052": { "reverse-holo": "me2pt5-52erh", "friend-ball": "me2pt5-52fb" },
+    "053": { "reverse-holo": "me2pt5-53erh", "friend-ball": "me2pt5-53fb" },
+    "054": { "reverse-holo": "me2pt5-54erh", "friend-ball": "me2pt5-54fb" },
+    "055": { "reverse-holo": "me2pt5-55erh", "friend-ball": "me2pt5-55fb" },
+    "056": { "reverse-holo": "me2pt5-56erh", "friend-ball": "me2pt5-56fb" },
+    "059": { "reverse-holo": "me2pt5-59erh", "quick-ball": "me2pt5-59qb" },
+    "060": { "reverse-holo": "me2pt5-60erh", "quick-ball": "me2pt5-60qb" },
+    "062": { "reverse-holo": "me2pt5-62erh", "quick-ball": "me2pt5-62qb" },
+    "063": { "reverse-holo": "me2pt5-63erh", "quick-ball": "me2pt5-63qb" },
+    "064": { "reverse-holo": "me2pt5-64erh", "quick-ball": "me2pt5-64qb" },
+    "065": { "reverse-holo": "me2pt5-65erh", "quick-ball": "me2pt5-65qb" },
+    "066": { "reverse-holo": "me2pt5-66erh", "quick-ball": "me2pt5-66qb" },
+    "067": { "reverse-holo": "me2pt5-67erh", "quick-ball": "me2pt5-67qb" },
+    "069": { "reverse-holo": "me2pt5-69erh", "poke-ball": "me2pt5-69pb" },
+    "071": { "reverse-holo": "me2pt5-71erh", "poke-ball": "me2pt5-71pb" },
+    "072": { "reverse-holo": "me2pt5-72erh", "poke-ball": "me2pt5-72pb" },
+    "074": { "reverse-holo": "me2pt5-74erh", "love-ball": "me2pt5-74lb" },
+    "075": { "reverse-holo": "me2pt5-75erh", "love-ball": "me2pt5-75lb" },
+    "077": { "reverse-holo": "me2pt5-77erh", "team-rocket": "me2pt5-77rrh" },
+    "078": { "reverse-holo": "me2pt5-78erh", "team-rocket": "me2pt5-78rrh" },
+    "080": { "reverse-holo": "me2pt5-80erh", "love-ball": "me2pt5-80lb" },
+    "081": { "reverse-holo": "me2pt5-81erh", "love-ball": "me2pt5-81lb" },
+    "082": { "reverse-holo": "me2pt5-82erh", "love-ball": "me2pt5-82lb" },
+    "083": { "reverse-holo": "me2pt5-83erh", "friend-ball": "me2pt5-83fb" },
+    "085": { "reverse-holo": "me2pt5-85erh", "dusk-ball": "me2pt5-85db" },
+    "086": { "reverse-holo": "me2pt5-86erh", "dusk-ball": "me2pt5-86db" },
+    "087": { "reverse-holo": "me2pt5-87erh", "love-ball": "me2pt5-87lb" },
+    "088": { "reverse-holo": "me2pt5-88erh", "love-ball": "me2pt5-88lb" },
+    "090": { "reverse-holo": "me2pt5-90erh", "dusk-ball": "me2pt5-90db" },
+    "091": { "reverse-holo": "me2pt5-91erh", "dusk-ball": "me2pt5-91db" },
+    "092": { "reverse-holo": "me2pt5-92erh", "dusk-ball": "me2pt5-92db" },
+    "093": { "reverse-holo": "me2pt5-93erh", "love-ball": "me2pt5-93lb" },
+    "094": { "reverse-holo": "me2pt5-94erh", "love-ball": "me2pt5-94lb" },
+    "095": { "reverse-holo": "me2pt5-95erh", "poke-ball": "me2pt5-95pb" },
+    "096": { "reverse-holo": "me2pt5-96erh", "poke-ball": "me2pt5-96pb" },
+    "097": { "reverse-holo": "me2pt5-97erh", "team-rocket": "me2pt5-97rrh" },
+    "098": { "reverse-holo": "me2pt5-98erh", "dusk-ball": "me2pt5-98db" },
+    "099": { "reverse-holo": "me2pt5-99erh", "dusk-ball": "me2pt5-99db" },
+    "100": { "reverse-holo": "me2pt5-100erh", "team-rocket": "me2pt5-100rrh" },
+    "101": { "reverse-holo": "me2pt5-101erh", "team-rocket": "me2pt5-101rrh" },
+    "102": { "reverse-holo": "me2pt5-102erh", "dusk-ball": "me2pt5-102db" },
+    "103": { "reverse-holo": "me2pt5-103erh", "quick-ball": "me2pt5-103qb" },
+    "104": { "reverse-holo": "me2pt5-104erh", "quick-ball": "me2pt5-104qb" },
+    "105": { "reverse-holo": "me2pt5-105erh", "dusk-ball": "me2pt5-105db" },
+    "106": { "reverse-holo": "me2pt5-106erh", "dusk-ball": "me2pt5-106db" },
+    "108": { "reverse-holo": "me2pt5-108erh", "dusk-ball": "me2pt5-108db" },
+    "109": { "reverse-holo": "me2pt5-109erh", "poke-ball": "me2pt5-109pb" },
+    "110": { "reverse-holo": "me2pt5-110erh", "poke-ball": "me2pt5-110pb" },
+    "112": { "reverse-holo": "me2pt5-112erh", "friend-ball": "me2pt5-112fb" },
+    "115": { "reverse-holo": "me2pt5-115erh", "love-ball": "me2pt5-115lb" },
+    "117": { "reverse-holo": "me2pt5-117erh", "love-ball": "me2pt5-117lb" },
+    "118": { "reverse-holo": "me2pt5-118erh", "dusk-ball": "me2pt5-118db" },
+    "119": { "reverse-holo": "me2pt5-119erh", "dusk-ball": "me2pt5-119db" },
+    "120": { "reverse-holo": "me2pt5-120erh", "dusk-ball": "me2pt5-120db" },
+    "122": { "reverse-holo": "me2pt5-122erh", "friend-ball": "me2pt5-122fb" },
+    "123": { "reverse-holo": "me2pt5-123erh", "dusk-ball": "me2pt5-123db" },
+    "124": { "reverse-holo": "me2pt5-124erh", "dusk-ball": "me2pt5-124db" },
+    "126": { "reverse-holo": "me2pt5-126erh", "team-rocket": "me2pt5-126rrh" },
+    "127": { "reverse-holo": "me2pt5-127erh", "team-rocket": "me2pt5-127rrh" },
+    "128": { "reverse-holo": "me2pt5-128erh", "dusk-ball": "me2pt5-128db" },
+    "129": { "reverse-holo": "me2pt5-129erh", "dusk-ball": "me2pt5-129db" },
+    "130": { "reverse-holo": "me2pt5-130erh", "dusk-ball": "me2pt5-130db" },
+    "131": { "reverse-holo": "me2pt5-131erh", "dusk-ball": "me2pt5-131db" },
+    "132": { "reverse-holo": "me2pt5-132erh", "dusk-ball": "me2pt5-132db" },
+    "133": { "reverse-holo": "me2pt5-133erh", "poke-ball": "me2pt5-133pb" },
+    "134": { "reverse-holo": "me2pt5-134erh", "quick-ball": "me2pt5-134qb" },
+    "136": { "reverse-holo": "me2pt5-136erh", "poke-ball": "me2pt5-136pb" },
+    "138": { "reverse-holo": "me2pt5-138erh", "dusk-ball": "me2pt5-138db" },
+    "140": { "reverse-holo": "me2pt5-140erh", "love-ball": "me2pt5-140lb" },
+    "141": { "reverse-holo": "me2pt5-141erh", "poke-ball": "me2pt5-141pb" },
+    "143": { "reverse-holo": "me2pt5-143erh", "poke-ball": "me2pt5-143pb" },
+    "144": { "reverse-holo": "me2pt5-144erh", "dusk-ball": "me2pt5-144db" },
+    "146": { "reverse-holo": "me2pt5-146erh", "quick-ball": "me2pt5-146qb" },
+    "147": { "reverse-holo": "me2pt5-147erh", "quick-ball": "me2pt5-147qb" },
+    "148": { "reverse-holo": "me2pt5-148erh", "quick-ball": "me2pt5-148qb" },
+    "150": { "reverse-holo": "me2pt5-150erh", "love-ball": "me2pt5-150lb" },
+    "151": { "reverse-holo": "me2pt5-151erh", "love-ball": "me2pt5-151lb" },
+    "153": { "reverse-holo": "me2pt5-153erh", "friend-ball": "me2pt5-153fb" },
+    "154": { "reverse-holo": "me2pt5-154erh", "poke-ball": "me2pt5-154pb" },
+    "155": { "reverse-holo": "me2pt5-155erh", "poke-ball": "me2pt5-155pb" },
+    "156": { "reverse-holo": "me2pt5-156erh", "friend-ball": "me2pt5-156fb" },
+    "157": { "reverse-holo": "me2pt5-157erh", "friend-ball": "me2pt5-157fb" },
+    "158": { "reverse-holo": "me2pt5-158erh", "quick-ball": "me2pt5-158qb" },
+    "159": { "reverse-holo": "me2pt5-159erh", "quick-ball": "me2pt5-159qb" },
+    "161": { "reverse-holo": "me2pt5-161erh", "team-rocket": "me2pt5-161rrh" },
+    "163": { "reverse-holo": "me2pt5-163erh", "poke-ball": "me2pt5-163pb" },
+    "165": { "reverse-holo": "me2pt5-165erh", "love-ball": "me2pt5-165lb" },
+    "166": { "reverse-holo": "me2pt5-166erh", "love-ball": "me2pt5-166lb" },
+    "168": { "reverse-holo": "me2pt5-168erh", "poke-ball": "me2pt5-168pb" },
+    "169": { "reverse-holo": "me2pt5-169erh", "poke-ball": "me2pt5-169pb" },
+    "170": { "reverse-holo": "me2pt5-170erh", "poke-ball": "me2pt5-170pb" },
+    "171": { "reverse-holo": "me2pt5-171erh", "dusk-ball": "me2pt5-171db" },
+    "173": { "reverse-holo": "me2pt5-173erh", "poke-ball": "me2pt5-173pb" },
+    "174": { "reverse-holo": "me2pt5-174erh", "poke-ball": "me2pt5-174pb" },
+    "175": { "reverse-holo": "me2pt5-175erh", "poke-ball": "me2pt5-175pb" },
+    "176": { "reverse-holo": "me2pt5-176erh", "friend-ball": "me2pt5-176fb" },
+    "177": { "reverse-holo": "me2pt5-177erh", "poke-ball": "me2pt5-177pb" },
+    "178": { "reverse-holo": "me2pt5-178erh", "love-ball": "me2pt5-178lb" },
+    "180": { "reverse-holo": "me2pt5-180rh" },
+    "181": { "reverse-holo": "me2pt5-181rh" },
+    "182": { "reverse-holo": "me2pt5-182rh" },
+    "183": { "reverse-holo": "me2pt5-183rh" },
+    "184": { "reverse-holo": "me2pt5-184rh" },
+    "185": { "reverse-holo": "me2pt5-185rh" },
+    "186": { "reverse-holo": "me2pt5-186rh" },
+    "187": { "reverse-holo": "me2pt5-187rh" },
+    "188": { "reverse-holo": "me2pt5-188rh" },
+    "189": { "reverse-holo": "me2pt5-189rh" },
+    "190": { "reverse-holo": "me2pt5-190rh" },
+    "191": { "reverse-holo": "me2pt5-191rh" },
+    "192": { "reverse-holo": "me2pt5-192rh" },
+    "193": { "reverse-holo": "me2pt5-193rh" },
+    "194": { "reverse-holo": "me2pt5-194rh" },
+    "195": { "reverse-holo": "me2pt5-195rh" },
+    "196": { "reverse-holo": "me2pt5-196rh" },
+    "197": { "reverse-holo": "me2pt5-197rh" },
+    "198": { "reverse-holo": "me2pt5-198rh" },
+    "199": { "reverse-holo": "me2pt5-199rh" },
+    "200": { "reverse-holo": "me2pt5-200rh" },
+    "201": { "reverse-holo": "me2pt5-201rh" },
+    "202": { "reverse-holo": "me2pt5-202rh" },
+    "203": { "reverse-holo": "me2pt5-203rh" },
+    "204": { "reverse-holo": "me2pt5-204rh" },
+    "205": { "reverse-holo": "me2pt5-205rh" },
+    "206": { "reverse-holo": "me2pt5-206rh" },
+    "207": { "reverse-holo": "me2pt5-207rh" },
+    "208": { "reverse-holo": "me2pt5-208rh" },
+    "209": { "reverse-holo": "me2pt5-209rh" },
+    "210": { "reverse-holo": "me2pt5-210rh" },
+    "211": { "reverse-holo": "me2pt5-211rh" },
+    "212": { "reverse-holo": "me2pt5-212rh" },
+    "213": { "reverse-holo": "me2pt5-213rh" },
+    "214": { "reverse-holo": "me2pt5-214rh" },
+    "215": { "reverse-holo": "me2pt5-215rh" },
+    "216": { "reverse-holo": "me2pt5-216rh" },
+    "217": { "reverse-holo": "me2pt5-217rh" }
   },
   "sv08.5": {
     "001": { "reverse-holo": "sv8pt5-1rh", "poke-ball": "sv8pt5-1pb", "master-ball": "sv8pt5-1mb" },

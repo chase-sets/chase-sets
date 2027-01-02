@@ -563,6 +563,35 @@ async fn what_pokemon_tcg_data_does_not_send_is_no_picture() {
 }
 
 #[tokio::test]
+async fn scrydex_may_lack_a_prints_picture_and_may_only_be_busy() {
+    let script = Script::new("print", "cat > /dev/null\necho '{\"error\":\"Unread.\"}'\n");
+    let here = Here::new(|line| match line.rsplit('/').nth(1).unwrap_or_default() {
+        "webp" => answer("200 OK", "image/webp", b"picture"),
+        "png" => answer("200 OK", "image/png", b"<p>"),
+        code => answer(&format!("{code} Refused"), "", b""),
+    });
+    let studio = studio(&here.base, &script);
+    for (file, cause, why) in [
+        ("404", Cause::NotFound, Why::Absent),
+        ("403", Cause::Invalid, Why::Answered(403)),
+        ("429", Cause::Passing, Why::Unreached),
+        ("503", Cause::Passing, Why::Unreached),
+        ("webp", Cause::Invalid, Why::Answered(200)),
+        ("png", Cause::Invalid, Why::NoPicture),
+    ] {
+        let address = pictures::of_print(file);
+        let order = fetch(Way::Scrydex, "tcgdex", &address);
+        let unmade = studio.make(&order).await.unwrap_err();
+        assert_eq!((unmade.cause, unmade.why), (Some(cause), why), "{file}");
+        if file == "png" {
+            let words = format!("Scrydex picture cannot be read for {address}.");
+            assert_eq!(unmade.words, words);
+        }
+    }
+    assert!(!is_card_back(b"picture"));
+}
+
+#[tokio::test]
 async fn a_picture_has_one_limit_for_all_it_leads_to() {
     let script = Script::new("patient", "exit 1");
     let here = Here::new(|line| {

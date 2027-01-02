@@ -1325,6 +1325,40 @@ fn a_card_that_tcgdex_has_no_picture_of_has_that_of_pokemon_tcg_data() {
 }
 
 #[test]
+fn a_print_has_its_own_picture_where_there_is_one() {
+    let about = json!({ "id": "sv08.5", "name": "Prismatic Evolutions", "cards": [] }).to_string();
+    let image = "https://assets.tcgdex.net/en/sv/sv08.5/001";
+    let card = json!({
+        "id": "sv08.5-001", "localId": "001", "name": "Exeggcute", "image": image,
+        "variants": { "normal": true, "reverse": true },
+    });
+    let set = Set::read(&about).unwrap();
+    let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+    let [ordinary, reverse] = payloads.unwrap().try_into().unwrap();
+    let own = pictures::of_print("sv8pt5-1rh");
+    for (payload, base, url) in [
+        (ordinary, image, format!("{image}/high.webp")),
+        (reverse, own.as_str(), own.clone()),
+    ] {
+        assert_eq!(payload["imageBaseUrl"], base);
+        assert_eq!(payload["sourceImageUrls"], json!([url]));
+        assert!(payload["imageDisclaimer"].is_null());
+    }
+
+    // Nobody has a picture of this one, and the one most like it says so.
+    let about = json!({ "id": "base1", "name": "Base Set", "cards": [] }).to_string();
+    let card = json!({
+        "id": "base1-8", "localId": "8", "name": "Machamp", "variants": { "holo": true },
+    });
+    let set = Set::read(&about).unwrap();
+    let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+    let machamp = payloads.unwrap().remove(0);
+    assert_eq!(machamp["imageBaseUrl"], pictures::of_print("base1-8u"));
+    let said = machamp["imageDisclaimer"].as_str().unwrap();
+    assert!(said.starts_with("There is no image of this print."), "{said}");
+}
+
+#[test]
 fn names_are_in_the_order_of_the_incumbent() {
     let names = [
         "a-b",
