@@ -6,7 +6,7 @@ import {
   type liveExportUnknownReasons,
 } from "../../outbound-sync/domain/live-export-codec";
 import { tcgplayerLocalSnapshotRowCeiling } from "../../tcgplayer-csv/domain/contracts";
-import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import { parseTcgplayerFullExportWithDiagnostics } from "../../tcgplayer-csv/domain/csv";
 import {
   assertDerivedTcgplayerSnapshot,
   type DerivedTcgplayerSnapshot,
@@ -184,9 +184,9 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     } finally {
       plaintext.fill(0);
     }
-    const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: limits.maxRecords });
-    if (parsed.kind === "refused")
-      return terminal(parsed.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused");
+    const read = parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }, { maxRecords: limits.maxRecords });
+    if ("kind" in read) return terminal(read.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused");
+    const { parsed, customListings } = read;
     if (
       parsed.surface !== "live" ||
       parsed.header.length !== authority.header.length ||
@@ -194,18 +194,27 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     )
       return terminal("parse-refused");
     if (parsed.parsedRowCount > limits.maxRecords) return terminal("cap-exceeded");
-    const snapshot: DerivedTcgplayerSnapshot = {
-      parsed: { ...parsed, surface: "live" },
-      fileSha256: handoff.fileSha256,
-      capturedAt: handoff.downloadedAt,
+    const envelope = (listings: Pick<DerivedTcgplayerSnapshot["parsed"], "customListings">) => {
+      const snapshot: DerivedTcgplayerSnapshot = {
+        parsed: { ...parsed, surface: "live", ...listings },
+        fileSha256: handoff.fileSha256,
+        capturedAt: handoff.downloadedAt,
+      };
+      const body = JSON.stringify({
+        inboundKind: "export",
+        externalReference: handoff.post.externalReference,
+        payload: snapshot,
+      });
+      // Measure the whole posted envelope exactly as the ingest route's assertConnectorInbound does.
+      return { snapshot, body, fits: new TextEncoder().encode(body).byteLength <= limits.maxBytes };
     };
-    const body = JSON.stringify({
-      inboundKind: "export",
-      externalReference: handoff.post.externalReference,
-      payload: snapshot,
-    });
-    // Measure the whole posted envelope exactly as the ingest route's assertConnectorInbound does.
-    if (new TextEncoder().encode(body).byteLength > limits.maxBytes) return terminal("cap-exceeded");
+    // The listings with photos never cost the seller the ordinary rows. When the server can't take them, because one
+    // number is longer than 34 characters or the whole is too large, they count as not reported, not as ended.
+    const reported = customListings.every(({ externalId }) => externalId.length <= 34);
+    let sent = envelope(reported ? { customListings } : {});
+    if (reported && !sent.fits) sent = envelope({});
+    if (!sent.fits) return terminal("cap-exceeded");
+    const { snapshot, body } = sent;
     try {
       assertDerivedTcgplayerSnapshot(snapshot, limits);
     } catch {
