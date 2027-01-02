@@ -13,7 +13,10 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   earlier export moves ahead too, unless it was tried eight times or its retry or claim
   has not run out. Then it opens the SKUs again that were held out for their
   printing and that Catalog can place now: the product names another Item for them, or
-  the Item's Card Variant proves the printing. The caller says how far into its pass
+  the Item's Card Variant proves the printing. Last, in one more transaction, it opens those again whose
+  printing the seller was asked about and whose card settles it by now, because it was printed in one
+  edition only. One that is ignored, or that the seller answered anything about, stays as it is. The
+  caller says how far into its pass
   another part may begin, and notes an export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
   SKU is, or that the seller ignored it.
@@ -29,8 +32,8 @@ The parity spec of the job that calls it grants exactly these, on Inventory:
 
 ## Differences from the incumbent
 
-- The SKUs held out for their printing are read and opened again in one transaction. The
-  incumbent reads them outside one.
+- The SKUs held out for their printing, and those asked about it, are each read and opened again in
+  one transaction. The incumbent reads them outside one.
 - The caller names each SKU once. The incumbent takes one that is named twice with the
   same evidence; Channels never sends it that.
 

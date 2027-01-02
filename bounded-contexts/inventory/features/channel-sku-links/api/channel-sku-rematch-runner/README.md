@@ -15,6 +15,18 @@ This crate selects nothing. The worker's native host runs the job when
 answer with, so there is one copy of the rules and of the statements. `postgres/record.rs` is how the same API keeps
 what a seller's extension read of a SKU: the job does not use it, and works with what it stored.
 
+## Cards printed in one edition
+
+A Yu-Gi-Oh! card whose whole printed number is on the list of single editions settles its own
+printing (`editions.rs`): a SKU of that edition is matched without asking the seller. The item has to be
+the game's card in English, and the seller's listing has to carry the same number to the letter. A SKU
+of another edition, and a number that is not on the list, are asked about as before.
+
+`src/yugioh-single-editions.json` is a copy of
+`contracts/tcgplayer-market-observations/yugioh-single-editions.json`, because the hosts are built
+without that folder. A test compares the two. After `scripts/generate-yugioh-single-editions.mjs` has
+written a new list, copy that file over this crate's.
+
 ## Differences from the incumbent
 
 - A pass holds the seller's form statement, and then the Catalog Item, before it

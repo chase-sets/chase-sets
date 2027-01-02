@@ -9,6 +9,7 @@ import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -2340,6 +2341,80 @@ it.skipIf(!config)(
         note("z-renamed-reads", (await waiting("z")).told);
         await retired("z", "z-other");
         console.info("z: SKUs in stock");
+
+        // A SKU whose printing was asked about is matched again once its card settles it, because the
+        // card was printed in one edition and the SKU is of that one. One that the seller set aside or
+        // answered anything about stays, as does one that is settled already.
+        await connected("once");
+        const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
+        type Asked = Readonly<
+          Partial<Record<"blueprint" | "listed" | "status" | "state" | "dimension" | "language", string>> & {
+            ignored?: boolean;
+            selection?: readonly unknown[];
+          }
+        >;
+        const prints: readonly (readonly [sku: string, number: string, printing: string, over: Asked])[] = [
+          ["721", "MP18-EN131", "1st Edition", {}],
+          ["722", "DB2-EN227", "Unlimited", {}],
+          ["723", "MP18-EN132", "Unlimited", {}],
+          ["724", "CRMS-EN023", "1st Edition", {}],
+          ["725", "MP18-EN133", "1st Edition", { blueprint: pokemonCardSingle }],
+          ["726", "MRD-EN041", "Unlimited", { listed: "MRD-041" }],
+          ["727", "MP18-EN134", "1st Edition", { status: "draft" }],
+          ["728", "MP18-EN135", "1st Edition", { ignored: true }],
+          ["729", "MP18-EN136", "1st Edition", { selection: [{ dimensionId: "d", optionId: "o" }] }],
+          ["730", "MP18-EN137", "1st Edition", { state: "matched" }],
+          ["731", "MP18-EN138", "1st Edition", { dimension: "dim_printing" }],
+          ["732", "MP18-EN139", "1st Edition", { language: "ja" }],
+        ];
+        for (const [sku, number, printing, over] of prints) {
+          const {
+            blueprint = yugiohCardPrint,
+            listed = number,
+            status = "active",
+            ignored = false,
+            selection = [],
+            state = "needs-you",
+            dimension = "channel-sku:printing",
+            language = "en",
+          } = over;
+          await inStock(
+            `INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at,language_code,blueprint_id,card_number)
+              VALUES ($1,$2,$3,$4,$5,$6)`,
+            [`card-${number}`, status, ago(50), language, blueprint, number],
+          );
+          const asked = state === "needs-you";
+          await inStock(
+            `INSERT INTO inventory_channel_sku_links
+              (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,dimension_id,
+                question_options,product_id,seller_selection,ignored,attempts,next_attempt_at,updated_at)
+              VALUES ($1,'tcgplayer',$2,'once',$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12::jsonb,$13,3,$14,$14)`,
+            [
+              accountOf("once"),
+              sku,
+              "1".repeat(64),
+              JSON.stringify({ number: listed }),
+              state,
+              asked ? "choose-printing" : null,
+              JSON.stringify({ printing, productId: sku }),
+              `card-${number}`,
+              asked ? dimension : null,
+              JSON.stringify(asked ? ["printing:x"] : []),
+              asked ? null : `card-${number}::`,
+              JSON.stringify(selection),
+              ignored,
+              ago(50),
+            ],
+          );
+        }
+        await sent("once", "any", live(ago(5), { sku: "720" }));
+        await again("once");
+        note("once-reads", ...(await reads("once")));
+        await sent("once", "more", live(ago(4), { sku: "720" }));
+        await again("once-settled");
+        note("once-settled-reads", ...(await reads("once")));
+        await retired("once");
+        console.info("once: cards printed in one edition");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {

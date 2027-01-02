@@ -457,6 +457,7 @@ name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "serde",
  "serde_json",
 ]
 

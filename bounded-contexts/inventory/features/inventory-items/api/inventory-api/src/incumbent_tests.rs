@@ -1025,7 +1025,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0x49a5_b1cd_1ee3_cb0e,
+            0x38cd_2850_aa07_56ab,
         ),
         (
             SKU_RUNTIME,
@@ -1067,7 +1067,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0x8b9d_0599_8991_cd40,
+            0xdde1_18dc_dba4_3563,
         ),
         (
             SKU_STORE,
@@ -1097,7 +1097,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xab25_a9ad_ff0f_05d6,
+            0xf0b6_84fa_f966_9b66,
         ),
         (
             SKU_KEYS,
