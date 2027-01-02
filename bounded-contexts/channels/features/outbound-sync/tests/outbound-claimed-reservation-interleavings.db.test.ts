@@ -171,7 +171,8 @@ describeDb(
         { assertDelistDirective: () => undefined },
       );
       const listings = Array.from({ length: 24 }, (_, index) => `many-${index}`);
-      for (const listing of listings) await runtime.enqueueDesiredState(desiredState(listing, 1, 1, `event-${listing}`));
+      for (const listing of listings)
+        await runtime.enqueueDesiredState(desiredState(listing, 1, 1, `event-${listing}`));
       const at = (seconds: number) => new Date(Date.parse("2026-09-07T19:00:00.000Z") + seconds * 1000).toISOString();
       // Every fifth listing also has a repair waiting: before its own change, at the same moment, or after it.
       for (const [index, listing] of listings.entries()) {
@@ -186,7 +187,7 @@ describeDb(
                'operation_origin','reconciliation-repair','source_event_id','repair-' || own.source_event_id,
                'enqueued_at',own.enqueued_at + $2::integer * interval '100 milliseconds'))).*
              FROM channel_outbound_operations AS own WHERE own.listing_id=$1`,
-            [listing, (index / 5) % 3 - 1],
+            [listing, ((index / 5) % 3) - 1],
           );
       }
       await db.query(
@@ -205,7 +206,10 @@ describeDb(
         `${row.enqueued_at.toISOString()} ${row.operation_origin === "reconciliation-repair" ? 1 : 0} ${row.operation_id}`;
       const expected = listings
         .filter((listing) => !["many-3", "many-4"].includes(listing))
-        .map((listing) => waiting.filter((row) => row.listing_id === listing).sort((a, b) => (order(a) < order(b) ? -1 : 1))[0]!)
+        .map(
+          (listing) =>
+            waiting.filter((row) => row.listing_id === listing).sort((a, b) => (order(a) < order(b) ? -1 : 1))[0]!,
+        )
         .sort((a, b) =>
           a.enqueued_at.getTime() === b.enqueued_at.getTime()
             ? a.operation_id < b.operation_id
