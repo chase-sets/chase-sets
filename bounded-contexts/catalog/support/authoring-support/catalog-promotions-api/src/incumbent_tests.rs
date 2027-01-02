@@ -88,7 +88,7 @@ fn the_typescript_is_the_one_this_follows() {
             JOBS,
             "async function admitPromotion(",
             "\n}\n",
-            0x262f_1dea_06c8_e1c2,
+            0x1378_459c_8f61_b15f,
         ),
         (
             SENT,
@@ -160,7 +160,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUEUES,
             "  async function enqueueBulkReviewJobIn(",
             "\n  }\n",
-            0xa3ef_9d6f_694f_5c3c,
+            0x0737_1612_06bd_b749,
         ),
         (
             QUERIES,

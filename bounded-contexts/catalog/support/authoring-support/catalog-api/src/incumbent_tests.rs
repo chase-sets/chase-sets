@@ -255,6 +255,8 @@ const EVIDENCE_SHEET: &str = include_str!(
 const OBSERVATION_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-bulk-review-job-runtime.ts"
 );
+const SET_IMPORTS: &str =
+    include_str!("../../../../features/source-observations/api/source-observation-set-imports.ts");
 const CANDIDATE_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-merge-candidate-bulk-job-runtime.ts"
 );
@@ -2148,7 +2150,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_JOB_ROUTES,
             "  app.post(\"/bulk-reject\"",
             "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
-            0x67d3_b2b2_1a03_72ce,
+            0x0841_e400_edb2_8031,
         ),
         (
             BULK_JOB_ROUTES,
@@ -2178,7 +2180,7 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_JOBS,
             "  async function enqueueBulkReviewJobIn(",
             "  async function snapshotSelectedReapplyProfiles(",
-            0xea57_2b3d_d9ae_6cad,
+            0x7976_3eed_2148_53b0,
         ),
         (
             OBSERVATION_JOBS,
@@ -2186,6 +2188,7 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function bulkReviewParentUpdateAfterWorkUnit(",
             0x198f_5f52_e29d_17d5,
         ),
+        (SET_IMPORTS, "", "", 0x0000_0000_0000_0000),
         (
             CANDIDATE_JOBS,
             "const enumeratedStatuses:",
@@ -2196,7 +2199,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_JOBS,
             "  async function enqueueCatalogMergeCandidateBulkJob(",
             "  async function processNextCatalogMergeCandidateBulkJob(",
-            0x93e1_a303_d8b0_cc53,
+            0xc40f_0603_3caa_5efc,
         ),
         (
             CANDIDATE_JOBS,

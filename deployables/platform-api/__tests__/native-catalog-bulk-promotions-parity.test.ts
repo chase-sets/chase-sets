@@ -13,6 +13,8 @@ describeParity(
     "what is promoted, one page after another": async () => (await promoting()).chosen,
     "a promotion that somebody confirmed": async () => (await promoting()).admitted,
     "a promotion that is no longer what was confirmed": async () => (await promoting()).moved,
+    "a promotion of cards whose set is being imported": async () =>
+      (await import("./native-parity/catalog-set-imports")).ofObservations,
     "what was promoted and is named": async () => (await reapplying()).renamed,
     "what was promoted and a scope finds": async () => (await reapplying()).rescoped,
     "a way of reading that is put in force": async () => (await activating()).activated,
