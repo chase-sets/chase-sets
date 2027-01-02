@@ -149,6 +149,16 @@ export function channelSkuPrintingConfirmationOptionId(printing: string): string
   return `printing:${key(printing)}`;
 }
 
+/**
+ * Whether two SKUs of one card name the same printing. TCGplayer has more than one name for an
+ * edition (`1st Edition`, `First Edition`); every other name is compared as it is written.
+ */
+export function isSamePrinting(one: string, other: string): boolean {
+  if (key(one) === key(other)) return true;
+  const editions = tcgplayerOptionKeysFor(one, tcgplayerYugiohPrintingSynonyms);
+  return tcgplayerOptionKeysFor(other, tcgplayerYugiohPrintingSynonyms).some((edition) => editions.includes(edition));
+}
+
 /** Values that carry no distinction when the Catalog Item has no dimension for them. */
 const neutralValues: Readonly<Record<"condition" | "printing", readonly string[]>> = {
   condition: ["sealed", "unopened"],

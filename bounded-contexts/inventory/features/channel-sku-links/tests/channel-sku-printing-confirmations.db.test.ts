@@ -509,6 +509,21 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
       expect(await answer("7002", "Unlimited")).toEqual({ kind: "refused", reason: "another-printing" });
     });
 
+    it("takes TCGplayer's other names of an edition for the same printing", async () => {
+      await ask([
+        first,
+        { ...first, skuId: "7003", printing: "First Edition" },
+        { ...first, skuId: "7004", printing: "1st" },
+      ]);
+      expect((await states()).map(([, state]) => state)).toEqual(["matched", "matched", "matched"]);
+
+      // The same for an edition the seller confirms.
+      await pools.inventory.query("DELETE FROM inventory_channel_sku_links");
+      await ask([unlimited, { ...unlimited, skuId: "7005", printing: "Unlimited Edition" }]);
+      expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+      expect(await answer("7005", "Unlimited Edition")).toMatchObject({ kind: "answered", state: "matched" });
+    });
+
     it("keeps one printing when a match and the seller's answer meet", async () => {
       for (let round = 0; round < 5; round++) {
         await pools.inventory.query("DELETE FROM inventory_channel_sku_links");

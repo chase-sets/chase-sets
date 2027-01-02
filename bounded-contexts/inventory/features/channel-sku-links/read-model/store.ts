@@ -8,7 +8,7 @@ import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observation
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
 import {
   channelSkuPrintingConfirmationDimensionId,
-  channelSkuPrintingConfirmationOptionId,
+  isSamePrinting,
   provesOnlyEdition,
   sameCardNumber,
   type ChannelSkuFormAssertion,
@@ -757,11 +757,6 @@ const printingConfirmationValues = [
   channelSkuPrintingConfirmationDimensionId,
 ] as const;
 
-function isOtherPrinting(known: string | null, printing: string): boolean {
-  return (
-    known !== null && channelSkuPrintingConfirmationOptionId(known) !== channelSkuPrintingConfirmationOptionId(printing)
-  );
-}
 
 /** Why a card cannot take the printing of the SKU being confirmed. */
 export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | "other-stock";
@@ -797,7 +792,8 @@ async function printingRefusal(
        AND (NOT link.ignored OR ${confirmed})`,
     [...sku, ...printingConfirmationValues],
   );
-  const differs = (row: Readonly<{ printing: string | null }>) => isOtherPrinting(row.printing, input.printing);
+  const differs = (row: Readonly<{ printing: string | null }>) =>
+    row.printing !== null && !isSamePrinting(row.printing, input.printing);
   if (placed.rows.some((row) => differs(row) && (row.confirmed || input.alone))) return "another-printing";
   if (!input.alone) return null;
   // The SKUs still being matched that may be this card: Catalog, their own facts or the product being
@@ -1261,7 +1257,7 @@ export async function reopenSettledChannelSkuPrintingQuestions(
             { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
             row.listing_number,
             row.printing,
-          ) && !row.settled.some((printing) => isOtherPrinting(printing, row.printing)),
+          ) && !row.settled.some((printing) => printing !== null && !isSamePrinting(printing, row.printing)),
       )
       .map((row) => row.sku_id),
   );
