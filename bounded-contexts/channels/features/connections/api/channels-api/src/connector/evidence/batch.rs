@@ -17,6 +17,8 @@ const MOST: i64 = 9_007_199_254_740_991;
 pub const LARGEST_PRODUCT: i64 = 2_147_483_647;
 /// `sellerMarketEvidenceLimits.saleQuantity`
 pub const MOST_SOLD: i64 = 100_000;
+/// `salesShownSignedOut`
+pub const SHOWN_SIGNED_OUT: i64 = 5;
 
 const REQUEST: [&str; 6] = [
     "contractVersion",
@@ -363,6 +365,14 @@ impl Product {
                 || listings.returned >= read(listings) && is_all(listings))
     }
 
+    /// `salesMayBeSignedOutView`: whoever is not signed in may be shown five sales as if these were all.
+    pub fn may_be_signed_out(&self) -> bool {
+        let sales = &self.sales;
+        sales.status == "observed"
+            && sales.coverage == "complete"
+            && sales.returned == SHOWN_SIGNED_OUT
+    }
+
     /// `marketProductRead`
     pub fn is_read(&self) -> bool {
         self.sales.is_read() && self.listings.is_read()
@@ -459,6 +469,14 @@ impl Endpoint {
 
     fn is_read(&self) -> bool {
         self.status == "observed" && !["unknown", "inconsistent"].contains(&&*self.coverage)
+    }
+
+    /// `publishedCoverage`. With a row that could not be read, neither how many sold nor who sells up to a price is known.
+    pub fn told(&self) -> &str {
+        match &*self.coverage {
+            coverage if self.refused == 0 || coverage == "inconsistent" => coverage,
+            _ => "unknown",
+        }
     }
 
     /// Whether it says all it can of a card: none of its rows could not be read.
@@ -575,11 +593,14 @@ fn is_uuid(text: &str) -> bool {
         })
 }
 
-/// `/^[A-Za-z0-9 ()'&,./+-]{1,64}$/`
-fn label(value: &Value) -> Option<()> {
-    let label = value.as_str()?;
+/// `/^[A-Za-z0-9 ()'&,./+-]{1,64}$/`, and `isMarketLabel`
+pub fn is_label(text: &str) -> bool {
     let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b" ()'&,./+-".contains(&byte);
-    ((1..=64).contains(&label.len()) && label.bytes().all(is_plain)).then_some(())
+    (1..=64).contains(&text.len()) && text.bytes().all(is_plain)
+}
+
+fn label(value: &Value) -> Option<()> {
+    value.as_str().filter(|text| is_label(text)).map(drop)
 }
 
 /// The cents of `/^\d{1,7}\.\d{2}$/`.

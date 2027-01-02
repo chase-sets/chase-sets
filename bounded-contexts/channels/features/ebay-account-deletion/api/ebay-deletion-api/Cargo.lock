@@ -208,6 +208,7 @@ dependencies = [
  "chase-sets-channels-sync-run-runner",
  "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-read-port",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",

@@ -6,7 +6,10 @@ use super::{
     taken::{self, AGAIN_MINUTES, CHANGES, FOR_ALL, ROUND, ROUNDS, TRACKED, UNTRACKED},
     work,
 };
-use crate::incumbent_tests::{hash, part};
+use crate::{
+    coverage::COVERAGE,
+    incumbent_tests::{hash, part},
+};
 use chase_sets_channels_outbound_operations_runner::{
     bound::{RAISE_HELD, RECHECK},
     live_export,
@@ -31,6 +34,7 @@ const PRICES: &str =
     include_str!("../../../../../connector-feed/read-model/seller-market-evidence.ts");
 const TURNS: &str = include_str!("../../../../../connector-feed/read-model/market-turn.ts");
 const MARKET_SKUS: &str = include_str!("../../../../../connector-feed/read-model/market-skus.ts");
+const MATCHED: &str = include_str!("../../../../../connector-feed/read-model/matched-skus.ts");
 const VOCABULARY: &str = include_str!(
     "../../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
 );
@@ -94,19 +98,44 @@ fn the_typescript_is_the_one_this_follows() {
             PRICES,
             "export async function issueSellerMarketEvidenceRequest(",
             whole,
-            0xd4de_bf48_5221_5792,
+            0xb08e_faf5_f1d6_5093,
+        ),
+        (
+            CLAIMS,
+            "  async function matchedSkus(",
+            inner,
+            0x7e4f_be41_680d_5027,
+        ),
+        (
+            MATCHED,
+            "export async function readMatchedSkus(",
+            whole,
+            0x8af7_db40_a61d_26ef,
+        ),
+        (MATCHED, "export function listingsOnlyFor(", whole, 0x8ff4_6d01_d684_5078),
+        (
+            PRICES,
+            "export async function readMarketPace(",
+            whole,
+            0x3178_1323_813c_82ac,
+        ),
+        (
+            PRICES,
+            "const listingsOnlyByProduct = ",
+            ";\n",
+            0x79f1_f98b_a2dd_1706,
         ),
         (
             PRICES,
             "export async function claimSellerMarketEvidence(",
             whole,
-            0xfb12_a7e3_2d46_b8df,
+            0x9c39_91e6_c062_f3f1,
         ),
         (
             PRICES,
             "async function readDueProducts(",
             whole,
-            0xfa91_4dda_fc46_01fd,
+            0x8010_69b3_228a_6a38,
         ),
         (
             EVIDENCE,
@@ -118,7 +147,7 @@ fn the_typescript_is_the_one_this_follows() {
             PACE,
             "export const sellerMarketEvidencePosture:",
             "\n});\n",
-            0x5145_ac91_c403_8082,
+            0x08cb_1f8e_9362_8ad6,
         ),
         (
             PACE,
@@ -287,7 +316,7 @@ fn a_card_is_due_when_the_typescript_says_so() {
     for (is_first, order, limit, read) in [
         (
             true,
-            "unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id",
+            "unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id",
             "$6",
             "read_at IS NULL",
         ),
@@ -307,10 +336,19 @@ fn a_card_is_due_when_the_typescript_says_so() {
         assert!(due.contains(&asked), "{asked}");
         due = due.replace(&asked, &told);
     }
+    // As three arguments, the first of which is numbered so.
+    let matched = |first: u8| {
+        template(MATCHED, "export const matchedSkusSql = ")
+            .replace("${first}", &first.to_string())
+            .replace("${first + 1}", &(first + 1).to_string())
+            .replace("${first + 2}", &(first + 2).to_string())
+    };
     let due = due
         .replace("${dueProductSkus}", &skus)
+        .replace("${matchedSkusSql(9)}", &matched(9))
         .replace("${tcgplayerProductKeyPattern}", &keys);
     assert_eq!(evidence::due::DUE, due);
+    assert!(COVERAGE.contains(&format!("sku_matches AS ({}\n", matched(5))));
 }
 
 /// What is taken at once, and for how long.

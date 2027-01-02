@@ -100,7 +100,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../seller-market-evidence-projection.ts"),
             "export function buildPricingSellerMarketEvidenceProjectionHandlers(",
             "",
-            0xd8f0_90b2_efff_b42d,
+            0xc241_b935_59c6_f6c0,
         ),
         (
             include_str!(
@@ -241,7 +241,7 @@ fn a_capture_binds_each_member_as_postgresql_reads_it() {
     }));
     let values = |product: Value| capture(&row, &seller, &product);
     let answered = |status: &str| json!({ "status": status, "coverage": "complete" });
-    let texts = |values: [Option<String>; 13]| values.map(|v| v.unwrap_or("NULL".into()));
+    let texts = |values: [Option<String>; 15]| values.map(|v| v.unwrap_or("NULL".into()));
     assert_eq!(
         values(json!({
             "providerProductId": 101, "catalogItemId": "cat_1",
@@ -262,9 +262,18 @@ fn a_capture_binds_each_member_as_postgresql_reads_it() {
             "unavailable",
             "complete",
             AT,
+            "NULL",
+            "NULL",
         ]
         .map(str::to_owned))
     );
+    // The one printing and language its asks were asked for in.
+    let only = values(json!({
+        "sales": answered("observed"),
+        "listings": { "status": "observed", "printing": "Holofoil", "language": "English", "rows": [] },
+    }));
+    let only = only.map(texts).unwrap();
+    assert_eq!([&only[13], &only[14]], ["Holofoil", "English"]);
     // What is missing, and what is a number or a flag, is PostgreSQL's to refuse.
     let odd = values(json!({
         "providerProductId": 1.5, "catalogItemId": true,

@@ -26,6 +26,8 @@ chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-mode
 # What of an order is a sale.
 chase-sets-channels-tcgplayer-order-runner = { path = "../../../tcgplayer-orders/api/tcgplayer-order-runner" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+# What Inventory decided each SKU is.
+chase-sets-inventory-channel-sku-read-port = { path = "../../../../../inventory/features/channel-sku-links/api/channel-sku-read-port", features = ["native-postgres"] }
 # Keeps what an extension read of a SKU.
 chase-sets-inventory-channel-sku-rematch-runner = { path = "../../../../../inventory/features/channel-sku-links/api/channel-sku-rematch-runner", features = ["native-postgres"] }
 # Puts back on sale what an ended run held.

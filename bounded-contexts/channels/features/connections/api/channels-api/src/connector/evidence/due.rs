@@ -1,6 +1,7 @@
 //! Which of a seller's cards an extension is to read the prices of next: `claimSellerMarketEvidence` of
 //! `read-model/seller-market-evidence.ts`, at the pace of `domain/seller-market-evidence-pace.ts`. Cards that were never
-//! read and cards that are due again take turns, so neither waits until there are none of the others.
+//! read and cards that are due again take turns, so neither waits until there are none of the others. A card is read for
+//! the SKUs of it that are in stock on TCGplayer, whatever its listing's state, and for the ones Channels knows itself.
 
 use super::INTERVAL_MS;
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
     },
     iso,
     manual::bind::Said,
+    matched::Stock,
     millis, read_on, text, texts,
 };
 use chase_sets_api_mounts::{Failed, rows};
@@ -36,8 +38,8 @@ pub const CURRENCY: &str = "USD";
 pub const ENDED: &str = "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL";
 pub const LAST: &str =
     "SELECT issued_at,expires_at,admitted_digest,admitted_at,next_request_at,first_read
-         FROM channel_seller_market_evidence_requests
-         WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1";
+       FROM channel_seller_market_evidence_requests
+       WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1";
 /// `readDueProducts`: the cards in stock that are due, as many of each kind as one request takes.
 pub const DUE: &str = "WITH stock AS (
        SELECT catalog_item_id, max(updated_at) AS changed_at FROM channels_inventory_item_facts
@@ -45,6 +47,10 @@ pub const DUE: &str = "WITH stock AS (
      ), listed AS (
        SELECT DISTINCT catalog_item_id FROM channels_listing_publication_facts
        WHERE account_id=$2 AND listing_status='active'
+     ), matched AS (
+  SELECT catalog_item_id, array_agg(sku_id ORDER BY sku_id) AS sku_ids, sum(value_minor) AS value_minor
+  FROM unnest($9::text[],$10::bigint[],$11::numeric[]) AS sku(catalog_item_id,sku_id,value_minor)
+  GROUP BY catalog_item_id
      ), products AS (
        -- Keep the product link check in step with market-coverage.ts.
        SELECT DISTINCT stock.catalog_item_id, stock.changed_at,
@@ -60,12 +66,14 @@ pub const DUE: &str = "WITH stock AS (
        -- Which cards are due is left to the turns: filtered here, the planner expects a single card
        -- and joins a large store row by row.
        SELECT products.catalog_item_id, products.product_id, products.changed_at, card.read_at,
+         matched.sku_ids AS matched_skus, COALESCE(matched.value_minor, 0) AS value_minor,
          products.changed_at > card.read_at AS changed,
          listed.catalog_item_id IS NOT NULL AS listed,
          COALESCE(card.full_read_after <= $3, true) AS full_read,
          asked.asked_at IS NOT NULL AND (card.read_at IS NULL OR card.read_at < asked.asked_at) AS unanswered
        FROM products
        LEFT JOIN listed USING (catalog_item_id)
+       LEFT JOIN matched USING (catalog_item_id)
        LEFT JOIN asked USING (product_id, catalog_item_id)
        LEFT JOIN channel_seller_market_evidence_products card
          ON card.connection_id=$1 AND card.provider_product_id=products.product_id
@@ -73,10 +81,10 @@ pub const DUE: &str = "WITH stock AS (
      ), due AS (
        (
   SELECT true AS first, products.* FROM (
-    SELECT * FROM cards WHERE read_at IS NULL ORDER BY unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id OFFSET 0
+    SELECT * FROM cards WHERE read_at IS NULL ORDER BY unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id OFFSET 0
   ) AS products
   WHERE product_id <= 2147483647 AND length(catalog_item_id) <= 128 AND catalog_item_id ~ '^[A-Za-z0-9_:-]+$'
-    AND EXISTS (
+    AND (matched_skus IS NOT NULL OR EXISTS (
   SELECT substring(sku.external_key FROM 5)::bigint AS sku_id FROM channels_external_product_reference_facts sku
   WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
     AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
@@ -84,15 +92,15 @@ pub const DUE: &str = "WITH stock AS (
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$')
-  ORDER BY unanswered, listed DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$'))
+  ORDER BY unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
        UNION ALL
        (
   SELECT false AS first, products.* FROM (
     SELECT * FROM cards WHERE read_at <= $4 ORDER BY unanswered, changed DESC, read_at, product_id, catalog_item_id OFFSET 0
   ) AS products
   WHERE product_id <= 2147483647 AND length(catalog_item_id) <= 128 AND catalog_item_id ~ '^[A-Za-z0-9_:-]+$'
-    AND EXISTS (
+    AND (matched_skus IS NOT NULL OR EXISTS (
   SELECT substring(sku.external_key FROM 5)::bigint AS sku_id FROM channels_external_product_reference_facts sku
   WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
     AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
@@ -100,7 +108,7 @@ pub const DUE: &str = "WITH stock AS (
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$')
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$'))
   ORDER BY unanswered, changed DESC, read_at, product_id, catalog_item_id LIMIT $7)
      )
      SELECT products.first, products.catalog_item_id, products.product_id::text AS product_id, products.full_read,
@@ -112,16 +120,20 @@ pub const DUE: &str = "WITH stock AS (
   SELECT channel_tcgplayer_listing_sku(link.external_listing_id)::bigint FROM channels_listing_publication_facts listing
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
-    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$') skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
+    AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$'
+         UNION SELECT unnest(products.matched_skus)) skus ORDER BY skus.sku_id LIMIT $8) AS sku_ids
      FROM due AS products";
 pub const ISSUE: &str = "INSERT INTO channel_seller_market_evidence_requests
        (request_id,connection_id,account_id,pairing_id,grant_id,request,catalog_items,currency_code,issued_at,expires_at,
-        first_read)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11)";
+        first_read,listings_only)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11,$12::jsonb)";
 /// Whether prices come before a long import now.
 pub const HAD_TURN: &str = "SELECT NOT EXISTS (
        SELECT 1 FROM channel_seller_market_evidence_requests WHERE connection_id=$1 AND issued_at>$2
      ) AS price_turn";
+
+/// Where the work that is given says the one printing and language of each card's listings.
+pub const ONLY: &str = "listingsOnly";
 
 /// A card that is due.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,10 +186,25 @@ impl Turn {
         })
     }
 
-    /// `buildSellerMarketEvidenceRequest`
-    fn asks(&self, id: &str, at: &str) -> Value {
+    /// By product, as JavaScript also has the members of an object whose names are numbers.
+    fn in_order(&self) -> Vec<&Card> {
         let mut cards: Vec<&Card> = self.cards.iter().collect();
         cards.sort_by_key(|card| card.product);
+        cards
+    }
+
+    /// `listingsOnlyByProduct`
+    fn only(&self, stock: &Stock) -> Map<String, Value> {
+        let cards = self.in_order().into_iter().filter_map(|card| {
+            let only = stock.only(&card.item);
+            (!only.is_empty()).then(|| (card.product.to_string(), only.into()))
+        });
+        cards.collect()
+    }
+
+    /// `buildSellerMarketEvidenceRequest`
+    fn asks(&self, id: &str, at: &str) -> Value {
+        let cards = self.in_order();
         let product = |card: &&Card| {
             json!({
                 "productId": card.product,
@@ -200,7 +227,7 @@ impl Turn {
                 "salesConditions": [],
                 "salesLanguages": [],
                 "salesVariants": [],
-                "salesListingType": "All",
+                "salesListingType": "ListingWithoutPhotos",
                 "listingsVerifiedOnly": false,
                 "listingsPageSize": 50,
                 "listingsPageBudget": 2,
@@ -212,7 +239,16 @@ impl Turn {
     }
 }
 
-/// Whether the last request still keeps the next one away, and if not, whether it was for cards that were never read.
+/// `readMarketPace`: none while the last request keeps the next one away, and otherwise whether that one was for cards
+/// that were never read.
+pub async fn pace(db: &mut Session, connection: &str, at: &str) -> Result<Option<bool>, Failed> {
+    let last = read_on(db, LAST, &Said::all(&[connection.into()])).await?;
+    match last.first() {
+        Some(last) => follows(last, millis(at)?),
+        None => Ok(Some(false)),
+    }
+}
+
 fn follows(last: &Row, now: i64) -> Result<Option<bool>, Failed> {
     let at = |name: &str| match column(last, name)? {
         Value::Null => Ok(None),
@@ -234,10 +270,12 @@ async fn cards(
     db: &mut Session,
     of: Scope<'_>,
     at: &str,
+    stock: &Stock,
 ) -> Result<(Vec<Card>, Vec<Card>), Failed> {
     let now = millis(at)?;
     let (read, asked) = (iso(now - AGAIN_MS)?, iso(now - UNANSWERED_MS)?);
     let most = [FULL.0, NEWEST.0, SKUS].map(|most| most.to_string());
+    let [items, skus, values] = stock.columns();
     let params = [
         of.connection,
         of.account,
@@ -247,6 +285,9 @@ async fn cards(
         &most[0],
         &most[1],
         &most[2],
+        &items,
+        &skus,
+        &values,
     ]
     .map(Said::from);
     let (mut first, mut later) = (Vec::new(), Vec::new());
@@ -260,28 +301,33 @@ async fn cards(
 }
 
 /// Whether there is a card to read. A seller who has none is not asked to let the extension read prices.
-pub async fn waits(db: &mut Session, of: Scope<'_>, at: &str) -> Result<bool, Refusal> {
+pub async fn waits(
+    db: &mut Session,
+    of: Scope<'_>,
+    at: &str,
+    stock: &Stock,
+) -> Result<bool, Refusal> {
     if has_ended(db, of.account).await? {
         return Ok(false);
     }
-    let (first, later) = cards(db, of, at).await?;
+    let (first, later) = cards(db, of, at, stock).await?;
     Ok(!first.is_empty() || !later.is_empty())
 }
 
-/// The next request, if it is time for one.
-pub async fn next(db: &mut Session, of: Scope<'_>, at: &str) -> Result<Option<Value>, Refusal> {
+/// The next request, if it is time for one. What it asks of a card's listings is said beside it.
+pub async fn next(
+    db: &mut Session,
+    of: Scope<'_>,
+    at: &str,
+    stock: &Stock,
+) -> Result<Option<Value>, Refusal> {
     if has_ended(db, of.account).await? {
         return Ok(None);
     }
-    let last = read_on(db, LAST, &Said::all(&[of.connection.into()])).await?;
-    let was_first = match last.first() {
-        Some(last) => match follows(last, millis(at)?)? {
-            Some(was_first) => was_first,
-            None => return Ok(None),
-        },
-        None => false,
+    let Some(was_first) = pace(db, of.connection, at).await? else {
+        return Ok(None);
     };
-    let (first, later) = cards(db, of, at).await?;
+    let (first, later) = cards(db, of, at, stock).await?;
     let Some(turn) = Turn::of(first, later, was_first) else {
         return Ok(None);
     };
@@ -292,6 +338,8 @@ pub async fn next(db: &mut Session, of: Scope<'_>, at: &str) -> Result<Option<Va
     let items = turn.cards.iter();
     let items = items.map(|card| (card.product.to_string(), card.item.as_str().into()));
     let items = Value::Object(items.collect::<Map<_, _>>()).to_string();
+    let only = Value::Object(turn.only(stock));
+    let asked_only = only.to_string();
     let (told, ends) = (asked.to_string(), iso(millis(at)? + LASTS_MS)?);
     let is_first = if turn.is_first { "true" } else { "false" };
     let params = [
@@ -306,11 +354,14 @@ pub async fn next(db: &mut Session, of: Scope<'_>, at: &str) -> Result<Option<Va
         at,
         &ends,
         is_first,
+        &asked_only,
     ]
     .map(Said::from);
     db.query(ISSUE, &Said::all(&params)).await?;
     let seller = seller(db, of.connection).await?;
-    Ok(Some(json!({ "request": asked, "seller": seller })))
+    Ok(Some(
+        json!({ "request": asked, "seller": seller, ONLY: only }),
+    ))
 }
 
 /// `tcgplayerSellerAccountClosed`
@@ -364,6 +415,7 @@ mod tests {
         let read = Request::of(&asked).unwrap();
         assert_eq!(read.sales_pages, NEWEST.1);
         assert_eq!(asked["products"][0]["productId"], 7);
+        assert!(turn.only(&Stock::default()).is_empty());
     }
 
     #[test]

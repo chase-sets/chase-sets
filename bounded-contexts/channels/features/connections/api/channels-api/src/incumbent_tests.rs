@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, answers, attention, closing, configuration, connections, connector, coverage,
+    CONTEXT, answers, attention, closing, configuration, connections, connector, coverage, matched,
     differences, drift, earnings, ebay, history, holds, inbound, manual, operations, publication,
     sale_changes, sales,
 };
@@ -54,6 +54,7 @@ const COMPOSING: &str = include_str!("../../../../tcgplayer-csv/domain/compositi
 const HISTORY: &str = include_str!("../../../../tcgplayer-orders/read-model/history-summary.ts");
 const COVERAGE_ROUTES: &str = include_str!("../../../../connector-feed/api/market-coverage.ts");
 const COVERAGE: &str = include_str!("../../../../connector-feed/read-model/market-coverage.ts");
+const MATCHED: &str = include_str!("../../../../connector-feed/read-model/matched-skus.ts");
 const SKUS: &str = include_str!("../../../../connector-feed/read-model/market-skus.ts");
 const EVIDENCE: &str = include_str!("../../../../connector-feed/domain/seller-market-evidence.ts");
 const PRODUCT_KEYS: &str = include_str!(
@@ -669,9 +670,9 @@ fn the_typescript_is_the_one_this_follows() {
             COVERAGE_ROUTES,
             "export function marketCoverageRoutes(",
             "",
-            0x0025_dea9_d200_bd64,
+            0xd748_6514_5bc7_946e,
         ),
-        (COVERAGE, "const windowHours =", "", 0x3d56_96a0_3b39_d89a),
+        (COVERAGE, "const windowHours =", "", 0x6c7a_88e6_e7a2_accb),
         (
             SKUS,
             "export const marketSkusSql =",
@@ -2006,7 +2007,16 @@ fn a_statement_is_the_typescript_ones() {
             HISTORY,
             "revision: number; source: string }>(",
         ),
-        (coverage::COVERAGE, COVERAGE, "latest: Date | null }>("),
+        (
+            coverage::COVERAGE,
+            COVERAGE,
+            "    latest: Date | null;\n  }>(",
+        ),
+        (
+            matched::STOCKED,
+            MATCHED,
+            "await db.query<{ sku_id: string; value_minor: string }>(",
+        ),
         (
             publication::CONNECTIONS,
             PUBLICATION,

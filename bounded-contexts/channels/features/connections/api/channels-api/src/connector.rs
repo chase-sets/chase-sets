@@ -9,7 +9,7 @@ mod basis;
 #[cfg(test)]
 mod claiming_tests;
 mod claims;
-mod evidence;
+pub(crate) mod evidence;
 mod grants;
 mod history;
 #[cfg(test)]
