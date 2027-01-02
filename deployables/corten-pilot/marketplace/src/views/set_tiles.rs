@@ -2,6 +2,7 @@
 //! it has and how many of those are for sale; a game's its name and its number of sets.
 use corten::prelude::*;
 use platform::glyphs;
+use platform::heading::SubTitle;
 use platform::ui::icon::Icon;
 
 use crate::{
@@ -22,7 +23,7 @@ pub fn SetTiles<'a>(p: Pilot, sets: Vec<&'a SetSummary>, game: bool) -> impl Ren
                         if let Some(game) = set.game.as_ref().filter(|_| game) {
                             <span class={Note}>{&game.name}</span>
                         }
-                        <span class={Name}>{&set.name}</span>
+                        <span class={(SubTitle {}, Name)}>{&set.name}</span>
                         <span class={Note}>{&facts(p, set)}</span>
                         if set.for_sale_count > 0 {
                             <span class={ForSale}>{p.game_for_sale_count(set.for_sale_count)}</span>
@@ -51,7 +52,7 @@ pub fn GameTiles<'a>(p: Pilot, games: &'a [GameTile]) -> impl Render {
             for game in games {
                 <li>
                     <a class={(Tile, GameLink)} href={url::Game { key: &game.key, find: Find::default() }}>
-                        <span class={Name}>{&game.name}</span>
+                        <span class={(SubTitle {}, Name)}>{&game.name}</span>
                         <span class={Note}>{p.game_set_count(game.sets as u64)}</span>
                         <Icon glyph={glyphs::CHEVRON_RIGHT} />
                     </a>

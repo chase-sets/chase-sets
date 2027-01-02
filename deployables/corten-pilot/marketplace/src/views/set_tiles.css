@@ -27,8 +27,6 @@
   }
 }
 .name {
-  font: 600 1rem/1.3 var(--font-display);
-  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 .note {
