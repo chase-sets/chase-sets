@@ -27,11 +27,13 @@ The incumbent's plain Errors (a stream without the mirror's prefix, a locale
 fixed rejection message.
 
 A fact about a dimension, an option or a blueprint writes the new schema to every
-card of each blueprint it touches, one statement for each blueprint. A statement
-therefore has up to 30 s, which the incumbent gives the fact's whole transaction. The
-first fact of a page may use all of the pass's 60 s; one that shares a page ends at half
-of them, and then each fact runs alone. Cards whose stored schema stays the same are
-left alone.
+card of each blueprint it touches, 500 cards a statement. A transaction begins no
+further statement after 10 s. It then keeps the last card's id in
+`event_projection_cascade_progress`, and the next pass goes on behind it. The
+checkpoint stays before the fact until every card is done, so no later fact is applied
+meanwhile, and until then some cards show the old schema and some the new one. If the
+group goes to the incumbent in between, that applies the whole fact again and ends with
+the same rows. Cards whose stored schema stays the same are left alone.
 
 ## Differences from the incumbent
 

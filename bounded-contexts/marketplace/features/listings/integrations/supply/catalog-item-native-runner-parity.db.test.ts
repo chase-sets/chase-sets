@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
@@ -771,6 +771,73 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("g: operator rebuild");
 
+        // A rename reaches 1,200 cards, three pages of them. A lock on a card of the
+        // second page lasts until the transaction begins no further page: two pages
+        // stand, and the checkpoint stays before the rename, so a card created behind it
+        // waits. Either runtime goes on from there and ends with the same rows.
+        for (const db of [native, inc])
+          await db.query(
+            `INSERT INTO marketplace_catalog_items (catalog_item_id,title,blueprint_id,status,updated_at)
+              SELECT 'itm_m'||lpad(i::text,4,'0'),'Card '||i,'bp_many','active','2026-12-01T00:00:00.123Z' FROM generate_series(1,1200) i`,
+          );
+        await appendTo(blueprint("bp_many"), "catalog.blueprint.created", { blueprintId: "bp_many", name: "Many" });
+        await appendTo(blueprint("bp_many"), "catalog.blueprint.dimensions-set", {
+          dimensionRules: [{ dimensionId: "dim_grade", allowedOptionIds: ["opt_psa"] }],
+        });
+        note("h", await probe());
+        await ts();
+        await parity();
+        const sites = async () =>
+          (
+            await native.query(
+              "SELECT cascade_ordinal,cursor_id,completed FROM event_projection_cascade_progress WHERE projection_key=$1",
+              [key],
+            )
+          ).rows;
+        for (const next of ["incumbent", "native"]) {
+          const name = "Grade before " + next;
+          const at = await appendTo(dimension("dim_grade"), "catalog.dimension.revised", { name });
+          const behind = "itm_behind_" + next;
+          await appendTo(item(behind), "catalog.catalog-item.created", { itemId: behind, title: "Behind" });
+          await appendTo(item(behind), "catalog.catalog-item.blueprint-assigned", { blueprintId: "bp_many" });
+          const other = await native.connect();
+          try {
+            await other.query("BEGIN");
+            await other.query("SELECT FROM marketplace_catalog_items WHERE catalog_item_id='itm_m0600' FOR UPDATE");
+            const pass = probe();
+            await vi.waitFor(
+              async () =>
+                expect(
+                  (
+                    await pools.admin.query(
+                      "SELECT FROM pg_stat_activity WHERE usename='catalog_target_writer' AND wait_event_type='Lock'",
+                    )
+                  ).rows,
+                ).toHaveLength(1),
+              { timeout: 20_000, interval: 50 },
+            );
+            await new Promise((resolve) => setTimeout(resolve, 10_500));
+            await other.query("COMMIT");
+            note("h-cut-" + next, await pass);
+          } finally {
+            other.release();
+          }
+          expect((await checkpoint(native)).pos).toBe(String(at - 1));
+          const many = (await mirror(native)).items.filter((i) => i.blueprint_id === "bp_many");
+          const renamed = many.filter((i) => (i.product_schema as string).includes(name));
+          expect(renamed).toHaveLength(1000);
+          expect(renamed.at(-1)!.catalog_item_id).toBe("itm_m1000");
+          expect(await sites()).toEqual([
+            { cascade_ordinal: 0, cursor_id: expect.stringMatching(/^[0-9a-f]{16}\.1\.itm_m1000$/u), completed: false },
+          ]);
+          if (next === "native") note("h-native", await probe());
+          else note("h-incumbent", String((await ts(native, control, "catalog-incumbent")).processed));
+          await ts();
+          await parity();
+          note("h-sites-" + next, String((await sites()).length));
+        }
+        console.info("h: a refresh cut between two pages goes on in either runtime");
+
         // The incumbent's own throws (a stream without the prefix, locales
         // normalizeLocaleCode rejects, a subtitle without trim, a publication
         // whose digest or identity does not match) and PostgreSQL rejections
@@ -893,14 +960,21 @@ it.skipIf(!config)(
         "f-after=applied 55 0",
         "g-steps=reset,completed",
         "g-after=applied 55 0",
-        "d=applied 66 11",
+        "h=applied 57 2",
+        "h-cut-incumbent=applied 57 1001",
+        "h-incumbent=3",
+        "h-sites-incumbent=0",
+        "h-cut-native=applied 60 1001",
+        "h-native=applied 63 3",
+        "h-sites-native=0",
+        "d=applied 74 11",
         'd-blocked=[["catalog.blueprint-bp_jp",0],["catalog.dimension-dim_finish",0],["catalog.dimension-dim_none",1],["catalog.item-itm_s",0],["catalog.items-itm_1",0],["catalog.product-measures-itm_4",0],["catalog.product-measures-itm_5",0],["catalog.thing-itm_1",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         expect.stringMatching(/^d-retry-incumbent=\{.*"state":"still-blocked","inspectedEvents":1,"appliedEvents":0,/u),
         "c-native=page refused",
         "c-incumbent=2",
-        "c-resume=applied 68 0",
+        "c-resume=applied 76 0",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'marketplace.marketplace-catalog-item-projection' cannot complete rebuild with blocked streams.",
       ]);

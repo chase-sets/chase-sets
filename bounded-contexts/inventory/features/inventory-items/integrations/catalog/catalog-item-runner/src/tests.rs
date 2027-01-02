@@ -68,7 +68,7 @@ fn the_replay_matches_the_worker_graph_contract() {
         s["checkpointBatchSize"],
         json!(REPLAY.checkpoint_stride.get())
     );
-    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    assert!(matches!(REPLAY.cascades, Cascades::Bounded { .. }));
     for unset in [
         "projectionCascadeChunkSize",
         "projectionTransactionTimeoutMs",
@@ -83,7 +83,6 @@ fn the_replay_matches_the_worker_graph_contract() {
     );
     assert!(limits.contains("const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;"));
     assert_eq!(REPLAY.statement_seconds.get(), 30);
-    assert_eq!(REPLAY.pass_timeout.as_secs(), 60);
     assert_eq!(s["inlineApply"], json!(false));
     assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
     let handlers = s["handlers"].as_object().unwrap();
@@ -155,6 +154,14 @@ fn the_statements_and_options_are_the_incumbent_text() {
     ] {
         assert!(mirror.contains(&format!("`{sql}`")), "{sql}");
     }
+    // A page of it changes what the whole statement does, for those items.
+    let paged = BLUEPRINT_SCHEMA
+        .replace("$2::jsonb", "$3::text::jsonb")
+        .replace(
+            "WHERE blueprint_id = $1",
+            "WHERE catalog_item_id = ANY($1)\n       AND blueprint_id = $2",
+        );
+    assert_eq!(PAGE_SCHEMA, paged);
     for sql in [
         CARD_VARIANT,
         CARD_NUMBER,

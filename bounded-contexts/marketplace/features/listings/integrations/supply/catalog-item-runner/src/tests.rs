@@ -59,7 +59,7 @@ fn the_replay_matches_the_worker_graph_contract() {
         s["checkpointBatchSize"],
         json!(REPLAY.checkpoint_stride.get())
     );
-    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    assert!(matches!(REPLAY.cascades, Cascades::Bounded { .. }));
     for unset in [
         "projectionCascadeChunkSize",
         "projectionTransactionTimeoutMs",
@@ -74,7 +74,6 @@ fn the_replay_matches_the_worker_graph_contract() {
     );
     assert!(limits.contains("const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;"));
     assert_eq!(REPLAY.statement_seconds.get(), 30);
-    assert_eq!(REPLAY.pass_timeout.as_secs(), 60);
     assert_eq!(s["inlineApply"], json!(false));
     assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
     let handlers = s["handlers"].as_object().unwrap();
