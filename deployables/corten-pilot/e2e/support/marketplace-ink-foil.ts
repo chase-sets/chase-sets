@@ -144,17 +144,19 @@ export const registerMarketplaceInkFoilTests = () =>
         const main = page.getByRole("main");
         await expect(main).toHaveCount(1);
 
-        const featured = main.getByRole("region", { name: "Featured categories" });
-        await expect(featured.getByRole("listitem").getByRole("link").first()).toBeVisible();
-        const arrivals = main.getByRole("region", { name: "New arrivals" });
-        await expect(arrivals.getByRole("link", { name: /^View details for / }).first()).toBeVisible();
+        const games = main.getByRole("region", { name: "Choose a game" });
+        await expect(games.getByRole("listitem").getByRole("link").first()).toBeVisible();
+        const releases = main.getByRole("region", { name: "New releases" });
+        await expect(releases.getByRole("listitem").getByRole("link").first()).toBeVisible();
         await expectHero(page, cdp, main);
 
-        await main.locator("a.chip__chip", { hasText: "All" }).first().click();
-        await expect(page).toHaveURL((url) => url.pathname === "/search" && !url.search);
-        await expect(featured).toHaveCount(0);
-        await expect(arrivals).toHaveCount(0);
+        await main.getByRole("link", { name: "See every item in the catalog" }).click();
+        await expect(page).toHaveURL((url) => url.pathname === "/search" && url.searchParams.get("sort") === "newest");
+        await expect(games).toHaveCount(0);
+        await expect(releases).toHaveCount(0);
         await expect(main.getByRole("link", { name: /^View details for / }).first()).toBeVisible();
+        await page.goto("/search", { waitUntil: "domcontentloaded" });
+        await expect(games).toBeVisible();
         await expectHero(page, cdp, main);
 
         const query = marketplaceBrowserE2eSeedContract.browse.searchQuery;

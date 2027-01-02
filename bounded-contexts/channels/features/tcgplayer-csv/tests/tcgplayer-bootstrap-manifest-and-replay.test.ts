@@ -257,7 +257,7 @@ function inspectExportLimitCallers(entries: readonly SourceEntry[]) {
   const callers = entries
     .filter(
       (entry) =>
-        entry.source.includes("parseTcgplayerFullExport(") &&
+        /parseTcgplayerFullExport(?:WithDiagnostics)?\(/.test(entry.source) &&
         !/export\s+function\s+parseTcgplayerFullExport\s*\(/.test(entry.source),
     )
     .map((entry) => entry.relativePath.replaceAll("\\", "/"))
@@ -265,20 +265,20 @@ function inspectExportLimitCallers(entries: readonly SourceEntry[]) {
   const violations: string[] = [];
   for (const entry of entries) {
     if (
-      !entry.source.includes("parseTcgplayerFullExport(") ||
+      !/parseTcgplayerFullExport(?:WithDiagnostics)?\(/.test(entry.source) ||
       /export\s+function\s+parseTcgplayerFullExport\s*\(/.test(entry.source)
     )
       continue;
     if (!entry.source.includes("limits: TcgplayerExportIngestLimits;"))
       violations.push(`${entry.relativePath}:required-limits`);
-    if (!/parseTcgplayerFullExport\([\s\S]*?input\.limits,?\s*\)/m.test(entry.source)) {
+    if (!/parseTcgplayerFullExport(?:WithDiagnostics)?\([\s\S]*?input\.limits,?\s*\)/m.test(entry.source)) {
       violations.push(`${entry.relativePath}:unthreaded-limits`);
     }
     if (/type\s+LocalExportLimits\b/.test(entry.source)) violations.push(`${entry.relativePath}:local-limit-contract`);
-    if (/parseTcgplayerFullExport\([\s\S]*?maxRecords\s*:/m.test(entry.source)) {
+    if (/parseTcgplayerFullExport(?:WithDiagnostics)?\([\s\S]*?maxRecords\s*:/m.test(entry.source)) {
       violations.push(`${entry.relativePath}:defaulted-or-narrowed-limit`);
     }
-    if (/parseTcgplayerFullExport\([\s\S]*?undefined\s+as\s+never/m.test(entry.source)) {
+    if (/parseTcgplayerFullExport(?:WithDiagnostics)?\([\s\S]*?undefined\s+as\s+never/m.test(entry.source)) {
       violations.push(`${entry.relativePath}:missing-limit`);
     }
   }

@@ -1935,21 +1935,20 @@ jobs:
           fi
           exit "$status"
 
-      # Report only for now: the step cannot fail the job, and the runner ends it after three minutes whatever
-      # it waits for. As a stop it loses continue-on-error and gets the time its wait needs.
+      # A stop: the staging job fails, and production is not deployed, unless every projection has applied what
+      # staging held. The runner ends the step after twenty minutes, long after the script ends itself.
       - name: Check that staging's projections applied the release
         id: staging_readers_gate
         if: env.SHOULD_DEPLOY != 'false'
-        continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 20
         env:
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
           PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
           PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
           PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
-          # "report": the step says what would have stopped the release and never fails. "stop": it stops it.
-          STAGING_READERS_GATE_MODE: report
+          # "stop": the step stops the release. "report": it says what would have stopped it and never fails.
+          STAGING_READERS_GATE_MODE: stop
         run: |
           set -uo pipefail
           # A release's bootstrap can store events that make every projection rebuild what it holds, and

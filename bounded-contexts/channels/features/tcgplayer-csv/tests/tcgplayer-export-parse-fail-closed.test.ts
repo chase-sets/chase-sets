@@ -91,6 +91,10 @@ describe("tcgplayer-export-parse-fail-closed", () => {
     expect(parseTcgplayerFullExportWithDiagnostics({ csv, surface: "staged" }, { maxRecords: 10 })).toEqual({
       parsed: expect.objectContaining({ parsedRowCount: 1 }),
       customListingRowCount: 2,
+      customListings: [
+        expect.objectContaining({ externalId: "C-12345", conditionText: "Near Mint", quantity: 2, rowNumber: 3 }),
+        expect.objectContaining({ externalId: "C-67890", conditionText: "Lightly Played", quantity: 1, rowNumber: 4 }),
+      ],
     });
     expect(
       parseTcgplayerFullExport(
@@ -101,6 +105,65 @@ describe("tcgplayer-export-parse-fail-closed", () => {
         { maxRecords: 10 },
       ),
     ).toEqual({ kind: "refused", reason: "duplicate-row-identity" });
+  });
+
+  it("reads a listing with photos whole and keeps what it cannot read apart from a value", () => {
+    const header = [...tcgplayerLiveExportHeader];
+    const row = (values: Readonly<Record<string, string>>) => header.map((column) => values[column] ?? "").join(",");
+    const ordinary = row({
+      "TCGplayer Id": "12345",
+      Condition: "Near Mint",
+      "Total Quantity": "4",
+      "Add to Quantity": "0",
+      "TCG Marketplace Price": "4.26",
+    });
+    const csv = [
+      header.join(","),
+      ordinary,
+      row({
+        "TCGplayer Id": "C-700",
+        "Product Line": "Pokemon",
+        "Set Name": "Example Set",
+        "Product Name": "Example Card",
+        Title: "Example Card graded 10",
+        Number: "4/62",
+        Condition: "Near Mint",
+        "Total Quantity": "1",
+        "Add to Quantity": "0",
+        "TCG Marketplace Price": "120.00",
+        "Photo URL": "https://pictures.example/listing/700.jpg?token=private",
+      }),
+      row({
+        "TCGplayer Id": "C-701",
+        "Total Quantity": "",
+        "TCG Marketplace Price": "",
+        "Photo URL": "not an address",
+      }),
+      row({ "TCGplayer Id": "C-702", "Total Quantity": "1", "Photo URL": "http://pictures.example/702.jpg" }),
+    ].join("\n");
+    const read = parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }, { maxRecords: 10 });
+    expect(read).toMatchObject({
+      customListings: [
+        {
+          externalId: "C-700",
+          productLine: "Pokemon",
+          setName: "Example Set",
+          productName: "Example Card",
+          title: "Example Card graded 10",
+          number: "4/62",
+          conditionText: "Near Mint",
+          quantity: 1,
+          priceAmountText: "120.00",
+          priceAmountMinor: 12_000,
+          photoUrl: "https://pictures.example/listing/700.jpg",
+          rowNumber: 3,
+        },
+        { externalId: "C-701", conditionText: null, quantity: null, priceAmountMinor: null, photoUrl: null },
+        { externalId: "C-702", quantity: 1, photoUrl: null },
+      ],
+    });
+    // What every reader of the ordinary rows gets is unchanged.
+    expect(parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: 10 })).not.toHaveProperty("customListings");
   });
 
   it("refuses an export made entirely of custom listings as empty", () => {
