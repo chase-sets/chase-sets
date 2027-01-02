@@ -159,8 +159,8 @@ describeDb("Inventory turnaround facts", () => {
     ]);
   });
 
-  it("counts the purchase of a card once when its details were corrected", async () => {
-    const corrected = event(
+  const correctedCard = (more: Record<string, unknown> = {}) =>
+    event(
       "inventory.item.created",
       {
         itemId: "inv_a_corrected",
@@ -172,15 +172,59 @@ describeDb("Inventory turnaround facts", () => {
         acquisitionCostAmount: "7.00",
         acquisitionOccurrence: { kind: "occurred", occurredAt: "2026-01-03T00:00:00.000Z", source: "seller-supplied" },
         receipt: { quantity: 1, status: "actual", currencyCode: "USD", totalCents: "700", allocation: [] },
+        ...more,
       },
       "evt_receipt_a_corrected",
       "inventory.item-inv_a_corrected",
       "2026-01-06T00:00:00.000Z",
     );
+
+  it("counts the purchase of a card once when its details were corrected", async () => {
     await project(all);
     const before = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
-    await project([corrected]);
+    await project([correctedCard()]);
     expect(composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"))).toEqual(before);
+    await pool.query(`TRUNCATE ${OWNED_TABLES.join(", ")}`);
+    await project([...all, correctedCard(fromReceipt)]);
+    expect(composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"))).toEqual(before);
+  });
+
+  const fromReceipt = { correctedFromReceipt: { receiptId: "evt_receipt_a", entryId: "evt_fix_a" } };
+
+  it("follows a cost that is changed on the corrected card", async () => {
+    await project([
+      ...all,
+      correctedCard(fromReceipt),
+      event(
+        "inventory.receipt.cost-corrected",
+        {
+          itemId: "inv_a_corrected",
+          receiptId: "evt_receipt_a_corrected",
+          correctsEntryId: "evt_receipt_a_corrected",
+          reason: "invoice",
+          receipt: { quantity: 1, status: "actual", currencyCode: "USD", totalCents: "800", allocation: [] },
+        },
+        "evt_fix_a_corrected",
+        "inventory.receipt-cost-inv_a_corrected",
+        "2026-01-07T00:00:00.000Z",
+      ),
+    ]);
+    const summary = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
+    expect(summary.currencies[0]).toMatchObject({ waitingCents: "200", publishedCents: "800", lots: { total: 1 } });
+  });
+
+  it("finds when a card first went on sale that only did so after it was corrected", async () => {
+    await project([
+      ...sellerEvents("acc_a", "a", "5.00"),
+      correctedCard(fromReceipt),
+      ...publicationEvents("acc_a", "a_corrected"),
+    ]);
+    const summary = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
+    expect(summary.currencies[0]).toMatchObject({
+      publishedCents: "700",
+      inLotsUnpublishedCents: "0",
+      hops: { receiptToPublication: { medianDays: 2, observations: 1 } },
+    });
   });
 
   it("isolates sellers at the read model (red control: the other seller's facts exist)", async () => {
