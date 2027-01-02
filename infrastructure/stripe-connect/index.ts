@@ -495,9 +495,31 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   };
 }
 
+/** Five pages of 100. An account with more bank accounts and cards than that is not one a seller made by hand. */
+const MAX_EXTERNAL_ACCOUNT_PAGES = 5;
+
 /** Payouts are in US dollars, so they go to the default for that currency. */
 function isPayoutDefault(destination: StripeExternalAccount) {
   return destination.default_for_currency === true && destination.currency?.toLowerCase() === "usd";
+}
+
+/**
+ * Whether Stripe named everything that tells one bank account or card from another. The status is not asked for: Stripe
+ * moves it by itself, and Settlement leaves it out when it compares. A card's country may be null.
+ */
+function isWholeDestination(destination: StripeExternalAccount) {
+  const named = (value: string | null | undefined) => typeof value === "string" && value.trim() !== "";
+  if (!named(destination.id) || !named(destination.object)) {
+    return false;
+  }
+  if (destination.object !== "bank_account" && destination.object !== "card") {
+    return true;
+  }
+  return (
+    named(destination.currency) &&
+    named(destination.last4) &&
+    (named(destination.country) || (destination.object === "card" && destination.country === null))
+  );
 }
 
 function payoutDestinationFingerprint(account: StripeAccountResponse) {
@@ -737,18 +759,45 @@ export function createStripeConnectMoneyMovementGateway(
      * destination, so the caller records nothing and asks again.
      */
     async function listExternalAccounts(providerReference: string) {
-      const listed: StripeListResponse<StripeExternalAccount> | null = await stripeRequest<
-        StripeListResponse<StripeExternalAccount>
-      >(`/v1/accounts/${encodeURIComponent(providerReference)}/external_accounts?limit=100`, { method: "GET" });
-      const data = Array.isArray(listed?.data) ? (listed.data as readonly StripeExternalAccount[]) : null;
-      const isWhole = listed?.has_more === false || (listed?.has_more === true && data?.some(isPayoutDefault) === true);
-      if (!data || !isWhole || data.some((destination) => !destination.id?.trim())) {
-        throw new ProviderAdapterError(
-          "provider_unavailable",
-          "Stripe did not say which payout destinations the account has.",
+      const path = `/v1/accounts/${encodeURIComponent(providerReference)}/external_accounts?limit=100`;
+      const data: StripeExternalAccount[] = [];
+      let after = "";
+      for (let page = 1; page <= MAX_EXTERNAL_ACCOUNT_PAGES; page += 1) {
+        const listed: StripeListResponse<StripeExternalAccount> | null = await stripeRequest<
+          StripeListResponse<StripeExternalAccount>
+        >(`${path}${after}`, { method: "GET" });
+        if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+          break;
+        }
+        const listedDestinations = listed.data as readonly (StripeExternalAccount | null)[];
+        const whole = listedDestinations.filter(
+          (destination) => destination !== null && isWholeDestination(destination),
         );
+        if (whole.length !== listedDestinations.length) {
+          break;
+        }
+        data.push(...(whole as readonly StripeExternalAccount[]));
+        // The default for US dollars is the one compared, so nothing after it matters.
+        if (data.some(isPayoutDefault)) {
+          return { data };
+        }
+        if (!listed.has_more) {
+          // Without that default the others are ranked by whether they are a default, which Stripe must have said.
+          if (data.length > 1 && data.some((destination) => destination.default_for_currency === undefined)) {
+            break;
+          }
+          return { data };
+        }
+        const last = data.at(-1)?.id?.trim();
+        if (listedDestinations.length === 0 || !last) {
+          break;
+        }
+        after = `&starting_after=${encodeURIComponent(last)}`;
       }
-      return { data };
+      throw new ProviderAdapterError(
+        "provider_unavailable",
+        "Stripe did not say which payout destinations the account has.",
+      );
     }
 
     async function updateAccountContactEmail(
