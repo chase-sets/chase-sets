@@ -290,6 +290,9 @@ const foreignTestInputPatterns = new Map([
       /^bounded-contexts\/[^/]+\/tests\/worker-graph\.contract\.json$/,
       /^bounded-contexts\/discovery\/features\/item-detail\/read-model\/item-detail-runner\/src\/lib\.rs$/,
       /^bounded-contexts\/discovery\/features\/google-shopping-operations\/read-model\/feed-row-projection-backend\/src\/apply\.rs$/,
+      /^bounded-contexts\/(?:checkout\/features\/cart|inventory\/features\/inventory-items)\/integrations\/catalog\/catalog-item-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/collections\/features\/saved-lists\/integrations\/catalog\/catalog-product-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/marketplace\/features\/listings\/integrations\/supply\/catalog-item-runner\/src\/lib\.rs$/,
     ],
   ],
   [

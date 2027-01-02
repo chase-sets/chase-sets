@@ -618,9 +618,9 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         hold(`${name}-native`, "runtime", nativeApiPoolsPath, "native API host pools", () =>
           createPgPool(env[setting], { max }),
         );
-        // Calls of agents' tools have a pool of their own there, of a third.
+        // Open streams and calls of agents' tools have a pool of their own there, of a third.
         if (setting === control)
-          hold(`${name}-native`, "runtime", nativeApiPlacesPath, "places of agents' calls", () =>
+          hold(`${name}-native`, "runtime", nativeApiPlacesPath, "places of streams and agents' calls", () =>
             createPgPool(env[setting], { max: Math.max(1, Math.floor(max / 3)) }),
           );
       }

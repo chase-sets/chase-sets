@@ -1,5 +1,4 @@
-/* corten ui 0.7.0: steps cb18d29809077bb9 */
-/* Kept at the kit's earlier copy, without inline padding on a name: https://github.com/corten-run/corten/issues/3827 */
+/* corten ui 0.9.0: steps 8a903975ee4977c0 */
 .steps > ol {
   display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; margin: 0; padding: 0; list-style: none;
   counter-reset: kit-step; font-size: var(--control-font-size);
@@ -82,9 +81,11 @@
     inset-inline-start: calc(-50% + .875rem); inset-inline-end: calc(50% + .875rem);
     width: auto; height: 1px; background: var(--border); z-index: 0;
   }
+  /* The columns touch, so the connectors can be placed from them: the padding keeps two names that
+     fill theirs apart. */
   .steps:not(.timeline) li > :is(a, span) {
     position: relative; z-index: 1; display: inline-flex; min-inline-size: 0; flex-direction: column;
-    align-items: center; gap: .25rem; white-space: normal; text-align: center; overflow-wrap: anywhere;
+    align-items: center; gap: .25rem; padding-inline: .125rem; white-space: normal; text-align: center; overflow-wrap: anywhere;
     line-height: 1.35;
   }
   .steps:not(.timeline) li > a:focus-visible { outline-offset: -2px; }
