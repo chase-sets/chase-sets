@@ -3675,7 +3675,11 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 fn set(slug: &str, edition: Option<&str>) -> Response {
     if slug == "blisters-mixed" {
         let part = |key: &str, name: &str, count: u32| json!({ "key": key, "name": name, "item_count": count, "field_id": "fld_variant", "field_values": [key] });
-        let editions = json!([part("1st-edition", "1st Edition", 3), part("unlimited", "Unlimited", 4), part("special-prints", "Special Prints", 9)]);
+        let editions = json!([
+            part("1st-edition", "1st Edition", 3),
+            part("unlimited", "Unlimited", 4),
+            part("special-prints", "Special Prints", 9)
+        ]);
         return Json(json!({
             "editions": editions, "edition": null, "sections": [{ "slug": "gallery", "name": "Gallery", "item_count": 1 }],
             "reference_record_id": "ref_mixed", "type_key": "expansion", "key": slug, "slug": slug, "name": "Mixed", "item_count": 8,

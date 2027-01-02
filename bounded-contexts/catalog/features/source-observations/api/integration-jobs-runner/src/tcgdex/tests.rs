@@ -226,11 +226,15 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
         assert_eq!(read("dp5", &card(marks.clone(), more)).len(), 2, "{more:?}");
     }
     let stated = json!({ "type": "normal", "stamp": ["snowflake"], "specialPrint": "snowflake" });
-    assert_eq!(read_in("dp5", "de", &card(marks.clone(), &[stated])).len(), 2);
+    assert_eq!(
+        read_in("dp5", "de", &card(marks.clone(), &[stated])).len(),
+        2
+    );
 
     // TCGdex can write the finish in another way, and a misprint is no plain holo.
     let marks = json!({ "normal": true, "holofoil": true });
-    let misprint = json!({ "type": "holo", "subtype": "no-e-reader", "thirdParty": { "tcgplayer": 7 } });
+    let misprint =
+        json!({ "type": "holo", "subtype": "no-e-reader", "thirdParty": { "tcgplayer": 7 } });
     for more in [vec![cosmos.clone()], vec![misprint, cosmos.clone()]] {
         let printed = read("dp5", &card(marks.clone(), &more));
         assert_eq!(printed[1], "Cosmos Foil tcgplayer product:3", "{more:?}");
