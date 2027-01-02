@@ -2234,7 +2234,7 @@ export const helpArticles = [
       "Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2027-01-02",
     citedPolicies: ["marketplace.listing-evidence"],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -2488,7 +2488,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The top raw conditions carry a photo requirement because they are the hardest for a buyer to verify from a title alone. A listing at ",
+              "A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back. The top raw conditions are ",
           },
           {
             type: "strong",
@@ -2496,7 +2496,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " or ",
+            value: " and ",
           },
           {
             type: "strong",
@@ -2504,31 +2504,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " needs a clear condition photo of the actual card before it can go live. A listing at ",
-          },
-          {
-            type: "strong",
-            value: "Damaged",
-          },
-          {
-            type: "text",
-            value: " needs two photos, the ",
-          },
-          {
-            type: "strong",
-            value: "front",
-          },
-          {
-            type: "text",
-            value: " and the ",
-          },
-          {
-            type: "strong",
-            value: "back",
-          },
-          {
-            type: "text",
-            value: " of the card, so a buyer can see the damage on both sides. The ",
+            value: ". The ",
           },
           {
             type: "link",
@@ -4639,7 +4615,7 @@ export const helpArticles = [
       "What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2027-01-02",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -4863,7 +4839,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A listing at the top raw conditions needs a condition photo of the actual card, and a Damaged listing needs photos of its front and back.",
+                "A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back.",
             },
           ],
           [
