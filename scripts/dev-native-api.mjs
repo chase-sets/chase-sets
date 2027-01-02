@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { providerSettings } from "./dev-provider-stand-ins.mjs";
 import { verifiedSandboxDatabaseUrl } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
+import { publicSigningKeys, publicSigningKeysName } from "./lib/ucp-public-signing-keys.mjs";
 import { nativeApiPreviewContexts } from "./render-platform-helm-values.mjs";
 
 // The API's native host (deployables/platform-api/native) in front of the TypeScript API of the development stack, as
@@ -130,6 +131,8 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
         PLATFORM_API_NATIVE_CONTEXTS: host.contexts.join(","),
         // Without a key the TypeScript API searches by words alone. The host is told to, or it leaves the search.
         ...(given.VOYAGE_API_KEY?.trim() ? {} : { DISCOVERY_SEARCH_EMBEDDINGS: "off" }),
+        // None, unless somebody gave the TypeScript API a key to sign with.
+        [publicSigningKeysName]: publicSigningKeys(given),
         // Without a key nobody asks Scrydex. The host is told so, or it leaves the Catalog's provider pages.
         ...(hasScrydexKey ? {} : { NATIVE_SCRYDEX_CREDENTIALS: "missing" }),
         ...(host.isWhole ? providerSettings(`http://127.0.0.1:${providers.port}`) : {}),

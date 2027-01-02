@@ -652,6 +652,7 @@ components:
       - name: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS"
         secret: true
         secretKey: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS"
+        optional: true
   platform-worker:
     # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.
     # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.

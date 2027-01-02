@@ -262,7 +262,7 @@ describe("the platform API's native host in its pod", () => {
       // A preview has no key that the business signs with, and staging's public ones are in the Secret.
       ...(environment === "preview" ? [signingKeys] : []),
     ];
-    const secretKeyRef = { name: expect.any(String), key: signingKeys };
+    const secretKeyRef = { name: expect.any(String), key: signingKeys, optional: true };
     expect(native[signingKeys]).toEqual(environment === "preview" ? { value: "[]" } : { valueFrom: { secretKeyRef } });
     expect(Object.keys(native).filter((name) => name.startsWith("UCP_"))).toEqual([signingKeys]);
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);

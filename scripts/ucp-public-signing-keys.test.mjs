@@ -136,6 +136,11 @@ describe("the public signing keys for the API's native host", () => {
       "a key of another type": withPrivate(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })),
       "a curve that is not used": withPrivate(privateJwk(newKey("secp256k1"))),
       "the private number as the id": { ...given, UCP_BUSINESS_SIGNING_KEY_ID: secret.d },
+      "the private number as the id, written otherwise above": {
+        ...withPrivate({ ...secret, d: `${secret.d}=` }),
+        UCP_BUSINESS_SIGNING_KEY_ID: secret.d,
+      },
+      "an id that others take for an empty one": { ...given, UCP_BUSINESS_SIGNING_KEY_ID: "\u0085" },
       "previous keys that are no list": { ...given, UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "{}" },
       "previous keys that are no JSON": { ...given, UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "[" },
       "a previous key with its private number": earlier({ ...privateJwk(before), kid: "merchant-before" }),
@@ -180,6 +185,17 @@ describe("the runtime Secret", () => {
     const summary = JSON.stringify(summarizePlatformSecret({ ...staging, env }));
     expect(summary).toContain(publicSigningKeysName);
     expect(summary).not.toContain(privateJwk(key).x);
+  });
+
+  it("leaves a container that finds none to start, as after an older release has written the Secret", () => {
+    const { components } = parse(readFileSync("infrastructure/helm/platform/values.staging.yaml", "utf8"));
+    const [entry] = components["platform-api"].env.filter(({ name }) => name === publicSigningKeysName);
+    expect(entry).toEqual({
+      name: publicSigningKeysName,
+      secret: true,
+      secretKey: publicSigningKeysName,
+      optional: true,
+    });
   });
 
   it("is not written when they can't be worked out", () => {

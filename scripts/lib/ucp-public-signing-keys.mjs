@@ -29,6 +29,9 @@ function jsonIn(env, name) {
   }
 }
 
+/** An id in printable ASCII, which every reader takes for the same text and nobody for an empty one. */
+const isId = (kid) => typeof kid === "string" && /^[\x20-\x7e]+$/.test(kid) && kid.trim() !== "";
+
 function isPublicKey(key) {
   if (key === null || typeof key !== "object" || Array.isArray(key)) return false;
   const members = Object.hasOwn(publicMembers, key.kty) ? publicMembers[key.kty] : [];
@@ -37,7 +40,7 @@ function isPublicKey(key) {
   if (!curve) return false;
   const isCoordinate = (value) => typeof value === "string" && value.length === curve.length && /^[\w-]+$/.test(value);
   if (!isCoordinate(key.x) || !isCoordinate(key.y)) return false;
-  if (typeof key.kid !== "string" || !key.kid.trim() || !key.kid.isWellFormed()) return false;
+  if (!isId(key.kid)) return false;
   if (![undefined, alg].includes(key.alg) || ![undefined, "sig"].includes(key.use)) return false;
   try {
     return createPublicKey({ key, format: "jwk" }).type === "public";
@@ -61,12 +64,17 @@ export function publicSigningKeys(env) {
   const kid = env[names.kid]?.trim();
   if (!given && !kid) return "[]";
   if (!given || !kid) throw refused(`${names.privateKey} and ${names.kid} must be configured together.`);
+  if (!isId(kid)) throw refused(`${names.kid} must be printable ASCII.`);
   const alg = env[names.alg]?.trim() || "ES256";
   if (!Object.hasOwn(curves, alg)) throw refused(`${names.alg} must be ES256, ES384, or ES512.`);
 
   let half;
+  let secret;
   try {
-    half = createPublicKey(createPrivateKey({ key: given, format: "jwk" })).export({ format: "jwk" });
+    const privateKey = createPrivateKey({ key: given, format: "jwk" });
+    half = createPublicKey(privateKey).export({ format: "jwk" });
+    // Node reads the private number in more than one way of writing it.
+    secret = [given.d, privateKey.export({ format: "jwk" }).d];
   } catch {
     throw refused(`${names.privateKey} is not a private key that ${alg} signs with.`);
   }
@@ -82,7 +90,7 @@ export function publicSigningKeys(env) {
 
   // What is stored is what gets read, so that is looked at once more, and for the private number itself.
   const text = JSON.stringify([current, ...previous]);
-  if (!JSON.parse(text).every(isPublicKey) || text.includes(given.d)) {
+  if (!JSON.parse(text).every(isPublicKey) || secret.some((number) => text.includes(number))) {
     throw refused(`${publicSigningKeysName} would hold more than public keys.`);
   }
   return text;
