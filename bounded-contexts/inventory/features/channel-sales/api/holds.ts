@@ -90,7 +90,12 @@ export function createInventoryChannelSaleHolds(
           context,
         });
         const free = Math.min(availableQuantity, quantity);
-        if (free === 0) return standing(0, "nothing-free");
+        if (free === 0) {
+          // Empty because the card moved on since it was looked up: hold it where it is now.
+          if ((await currentItemId(itemId)) === itemId) return standing(0, "nothing-free");
+          if (attempt === 3) throw new InventoryDomainError("Inventory stock changed while placing the hold.");
+          continue;
+        }
         try {
           await holds.createHold(
             {

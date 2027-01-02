@@ -860,7 +860,8 @@ describeDb("external-channel-sale real event-store authority", () => {
       expect(await hold("first", "inv_two")).toEqual({ status: "active", heldQuantity: 1 });
     });
 
-    it("follows a card whose details were corrected, from the hold to the sale", async () => {
+    async function correctSlab() {
+      await seedItem("inv_regraded", 1);
       await eventStore.appendToStream({
         streamId: "inventory.item-inv_slab",
         expectedVersion: 1,
@@ -878,7 +879,36 @@ describeDb("external-channel-sale real event-store authority", () => {
         ],
         context,
       });
-      await seedItem("inv_regraded", 1);
+    }
+
+    it("holds a card whose details are corrected between looking it up and reading its stock", async () => {
+      let itemReads = 0;
+      const interleavedPool: PgTransactionalPool = {
+        connect: () => pool.connect(),
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          if (
+            sql.includes("FROM event_store_events") &&
+            sql.includes("ORDER BY stream_version ASC") &&
+            values?.[0] === "inventory.item-inv_slab" &&
+            ++itemReads === 2
+          )
+            await correctSlab();
+          return pool.query<Row>(sql, values);
+        },
+      };
+      expect(
+        await createInventoryChannelSaleHoldsForPool(interleavedPool, context).hold({
+          accountId,
+          saleKey: command("raced").saleKey,
+          itemId: "inv_slab",
+          quantity: 1,
+        }),
+      ).toEqual({ status: "active", heldQuantity: 1 });
+      expect(await hold("other", "inv_regraded")).toEqual({ status: "nothing-free", heldQuantity: 0 });
+    });
+
+    it("follows a card whose details were corrected, from the hold to the sale", async () => {
+      await correctSlab();
       for (let repeat = 0; repeat < 2; repeat += 1)
         expect(await hold("moved", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
       expect(await hold("other", "inv_regraded")).toEqual({ status: "nothing-free", heldQuantity: 0 });
