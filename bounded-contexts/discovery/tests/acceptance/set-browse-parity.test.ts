@@ -74,7 +74,9 @@ it("binds list lookahead, exact count and only the visible item IDs for market h
     ]);
   expect(plan(match.visibleItemIds)).toEqual([
     ["lookup", ["fixture-set", ["set", "expansion"]]],
+    ["printings", [["3:setref_set"]]],
     ["references", [["ref_set"]]],
+    ["sections", ["ref_set", ["set", "expansion"]]],
     ["grid-list", ["active", "set", ["ref_set"], 61]],
     ["grid-count", ["active", "set", ["ref_set"]]],
     ["grid-market", [["visible"]]],
@@ -134,6 +136,7 @@ it.skipIf(comparisonBinary === undefined)(
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [reference] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [reference] })
       .mockResolvedValueOnce({ rows })
       .mockResolvedValueOnce({ rows: [{ count: "62" }] })
@@ -144,7 +147,7 @@ it.skipIf(comparisonBinary === undefined)(
       { slug, match: { referenceId: "ref_fixture", typeKey: "set", batches: [["ref_fixture"]], visibleItemIds } },
       { method: "GET", path: `/api/marketplace/sets/${slug}` },
     );
-    expect(query).toHaveBeenCalledTimes(5);
+    expect(query).toHaveBeenCalledTimes(6);
     expect(response.status).toBe(200);
     expect(JSON.parse(response.body)).toMatchObject({
       slug,

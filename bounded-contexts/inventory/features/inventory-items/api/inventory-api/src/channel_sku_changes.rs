@@ -9,14 +9,15 @@ use crate::{
     channel_skus::{self, PRINTING},
     column,
     mutations::{LOCK, text as bind},
-    printings::{Confirmation, lock_of},
+    printings::Confirmation,
     review_looks::{self, Look, Seen},
 };
 use chase_sets_api_mounts::{Answer, Body, Call, Failed, coerce, rows};
 use chase_sets_event_store::{Param, Pool, Row, Session, Type, now};
 use chase_sets_inventory_channel_sku_rematch_runner::{
-    links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written},
-    resolution::{Form, Statement, resolve},
+    editions::names_only_edition,
+    links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written, printing_lock},
+    resolution::{Form, Resolution, Statement, resolve},
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{Facts, shared_printing},
 };
@@ -444,6 +445,8 @@ pub async fn choose(
     });
     // One that was confirmed earlier counts as well: Catalog can have moved the listing to another card since.
     let confirms = asked.seller.iter().any(|one| one.dimension == PRINTING);
+    let number = asked.number.as_deref().filter(|number| !number.is_empty());
+    let may_settle = names_only_edition(number, &asked.facts.printing);
 
     let said = Said::hold(db, account, "SHARE").await?;
     let Asked { facts, seller, .. } = &asked;
@@ -457,12 +460,13 @@ pub async fn choose(
     );
     let options = options.filter(|_| exact.is_some());
     let mapped: Option<String> = column(row, "product_item")?;
-    let card = match exact.or_else(|| mapped.clone()) {
+    let mut card = match exact.or_else(|| mapped.clone()) {
         None => None,
         Some(id) => {
-            // Two printings are never confirmed for one card at once, whichever host is asked.
-            if confirms {
-                db.execute(LOCK, &[bind(&lock_of(account, &id))]).await?;
+            // Two printings never come onto one card at once, whichever host is asked.
+            if confirms || may_settle {
+                db.execute(LOCK, &[bind(&printing_lock(account, &id))])
+                    .await?;
             }
             let rows = db.query(ITEM, &[bind(&id)]).await?;
             let card = |row| -> Result<_, Failed> {
@@ -498,11 +502,16 @@ pub async fn choose(
         }),
         may_be_slab: holds_graded || asked.is_marked || marks_slab,
     };
-    let number = asked.number.as_deref().filter(|number| !number.is_empty());
-    let resolution = resolve(facts, card.as_ref(), seller, &form, number);
-    let answer = Written::of(resolution);
-    let state = answer.state;
-    if let Some(card) = card.as_ref().filter(|_| confirms && state != "excluded") {
+    let mut resolution = resolve(facts, card.as_ref(), seller, &form, number);
+    let is_settled = matches!(
+        resolution,
+        Resolution::Matched {
+            settled_by_card: true,
+            ..
+        }
+    );
+    let is_held = is_settled || confirms && !matches!(resolution, Resolution::Excluded(_));
+    if let Some(card) = card.as_mut().filter(|_| is_held) {
         let confirmation = Confirmation {
             account,
             card: &card.item,
@@ -512,9 +521,16 @@ pub async fn choose(
             is_one_of_many,
         };
         if let Some(why) = confirmation.refusal(db).await? {
-            return Ok(Err(why));
+            if confirms {
+                return Ok(Err(why));
+            }
+            // Nobody confirmed what the card alone says, so the seller is asked.
+            card.holds_other_printing = true;
+            resolution = resolve(facts, Some(card), seller, &form, number);
         }
     }
+    let answer = Written::of(resolution);
+    let state = answer.state;
     let item = card.map(|card| card.item);
     let is_written = write(
         db,

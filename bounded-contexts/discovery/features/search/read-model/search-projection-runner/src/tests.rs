@@ -67,3 +67,35 @@ fn retains_exact_positions_and_stream_derived_ids() {
     row.payload = json!({});
     assert!(envelope::plan(&row).is_err());
 }
+
+#[test]
+fn only_sound_rules_take_over_a_refresh() {
+    let fact = |kind: &str, payload: Value| envelope::Fact {
+        id: "fact".into(),
+        stream: "catalog.blueprint-print".into(),
+        version: 2,
+        position: 7,
+        kind: kind.into(),
+        payload,
+        recorded_at: "2026-01-01T00:00:00.001Z".into(),
+        occurred_at: "2026-01-01T00:00:00.001Z".into(),
+        trace_id: None,
+    };
+    let kind = "catalog.blueprint.dimensions-set";
+    let rules = json!({"dimensionRules": [{"dimensionId": "d", "allowedOptionIds": ["o"]}]});
+    assert!(envelope::sets_rules(&fact(kind, rules.clone())));
+    for payload in [
+        json!({}),
+        json!({"dimensionRules": [null]}),
+        json!({"dimensionRules": [{"dimensionId": 7}]}),
+        json!({"dimensionRules": [{"dimensionId": "a\u{0}b"}]}),
+    ] {
+        assert!(!envelope::sets_rules(&fact(kind, payload)));
+    }
+    let mut revised = rules;
+    revised["name"] = json!("Print");
+    assert!(!envelope::sets_rules(&fact(
+        "catalog.blueprint.revised",
+        revised
+    )));
+}

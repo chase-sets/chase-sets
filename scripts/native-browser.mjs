@@ -57,6 +57,10 @@ export function answerIn(line) {
   return method && route && !isProbe(route) ? { of, method, route } : undefined;
 }
 
+/** What a stand-in for a provider says it was asked. */
+export const askedIn = (line) =>
+  /\[provider-stand-ins\] (\w+ was asked \w+ \S+)/u.exec(stripVTControlCharacters(line))?.[1];
+
 const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
 
 /**
@@ -64,7 +68,7 @@ const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
  * The host names each route it leaves once, with the reason, and each request it refuses. Where no rule of the host has
  * the route, only the TypeScript API knows its pattern.
  */
-export function handoverReport(suite, { handovers, answers, minutes, memory }) {
+export function handoverReport(suite, { handovers, answers, minutes, memory, asked = [] }) {
   const counts = new Map();
   const add = (reason, { method, route }, by, label) => {
     const key = [route, method, label].join("\u0000");
@@ -88,6 +92,11 @@ export function handoverReport(suite, { handovers, answers, minutes, memory }) {
       `left ${left.length} to the TypeScript API and refused ${refused}.`,
     `The suite took ${minutes.toFixed(1)} minutes. The host's memory was ${memory ? `${memory} MiB at most` : "not measured"}.`,
   ];
+  if (asked.length > 0) {
+    const times = Map.groupBy(asked, (one) => one);
+    lines.push("", "Providers' stand-ins refuse everything:", "");
+    for (const [one, all] of [...times].sort()) lines.push(`- ${one}: ${all.length}`);
+  }
   if (counts.size === 0) return [...lines, ""].join("\n");
   const rows = [...counts]
     .sort(([one, { count: first }], [other, { count: second }]) => second - first || (one < other ? -1 : 1))
@@ -133,6 +142,7 @@ async function main(suite) {
   });
   const handovers = [];
   const answers = [];
+  const asked = [];
   const started = performance.now();
   let memory = 0;
   const watch = setInterval(() => {
@@ -150,12 +160,14 @@ async function main(suite) {
     if (handover) handovers.push(handover);
     const answer = answerIn(line);
     if (answer) answers.push(answer);
+    const one = askedIn(line);
+    if (one) asked.push(one);
   }
   const code = await ended;
   clearInterval(watch);
   rmSync(given, { recursive: true, force: true });
   const minutes = (performance.now() - started) / 60_000;
-  const report = handoverReport(suite, { handovers, answers, minutes, memory });
+  const report = handoverReport(suite, { handovers, answers, minutes, memory, asked });
   console.log(report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
   if (!wasInFront) throw new Error("the native host was not in front of the API, so the report says nothing");

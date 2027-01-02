@@ -270,6 +270,8 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      // Its one POST runs the tools, and a tool that changes something only where its route does here.
+      "agent-tools",
       "authenticity",
       "catalog",
       "catalog-promotions",
@@ -311,7 +313,7 @@ describe("the platform API's native host in its pod", () => {
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn];
+    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
     const except = [
       "GET /api/marketplace/items",
       ...[...photos, ...manualSyncRoutes, ...imports],
@@ -328,9 +330,8 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiStreamRoutes).toEqual(routes);
   });
 
-  it("answers agents' calls, tells pages of changes, pairs a seller's extension and gives it its work in previews only", () => {
-    const { "agent-tools": tools, "channel-connector": databases, realtime, ...others } = nativeApiPreviewContexts;
-    expect(tools).toBeDefined();
+  it("tells pages of changes, pairs a seller's extension and gives it its work in previews only", () => {
+    const { "channel-connector": databases, realtime, ...others } = nativeApiPreviewContexts;
     expect(databases).toBeDefined();
     expect(realtime).toBeDefined();
     expect(others).toEqual(nativeApiContexts);

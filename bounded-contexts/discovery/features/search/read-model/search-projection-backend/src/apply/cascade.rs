@@ -29,7 +29,8 @@ pub(super) enum Shown {
     /// The record stands as the event leaves it. That is also so once the event's
     /// own first transaction has written it, so only its first may say it.
     Same,
-    /// No item shows the record at all, before or after the event's write.
+    /// No item shows the record at all, before or after the event's write, or a later
+    /// event refreshes all that do.
     Nowhere,
 }
 
@@ -39,6 +40,7 @@ impl<T: Transaction> Pass<'_, T> {
     /// the answer is that it changes.
     ///
     /// A Category shows its name, the slug that follows from it, and its status.
+    /// A Blueprint shows its name, apart from its rules, which another event sets.
     /// An option is shown only by items of a Blueprint that allows it, never with
     /// its code or its applicability. A Blueprint that allows it later refreshes
     /// its own items.
@@ -80,6 +82,10 @@ impl<T: Transaction> Pass<'_, T> {
                 ];
                 !self.query(sql::OPTION_SHOWN, &shown)?.rows.is_empty()
             }
+            Write::ReviseBlueprint(name) => !self
+                .query(sql::BLUEPRINT_SHOWN, &[json!(plan.id), json!(name)])?
+                .rows
+                .is_empty(),
             _ => false,
         };
         Ok(if same { Shown::Same } else { Shown::Changed })
@@ -110,30 +116,36 @@ impl<T: Transaction> Pass<'_, T> {
         Ok(items)
     }
 
+    /// The event's cursor, unless its items are all refreshed or need no refresh.
+    pub(super) fn site(&mut self, shown: Shown) -> Applied<T, Option<Cursor>> {
+        let cursor = self.tx.load_cursor().map_err(Error::Port)?;
+        // The record also stands as it is once this event's own first transaction
+        // has written it. Its cursor, saved with that write, tells the two apart.
+        let is_done = match shown {
+            Shown::Changed => false,
+            Shown::Same => !cursor.started,
+            Shown::Nowhere => true,
+        };
+        if is_done && !cursor.completed {
+            let done = Cursor {
+                completed: true,
+                ..cursor
+            };
+            self.tx.save_cursor(done, 0).map_err(Error::Port)?;
+            return Ok(None);
+        }
+        Ok(Some(cursor).filter(|cursor| !cursor.completed))
+    }
+
     pub(super) fn cascade(
         &mut self,
         scope: Refresh,
         id: &str,
         shown: Shown,
     ) -> Applied<T, Outcome> {
-        // The record also stands as it is once this event's own first transaction
-        // has written it. Its cursor, saved with that write, tells the two apart.
-        let mut early = None;
-        if shown != Shown::Changed {
-            let cursor = self.tx.load_cursor().map_err(Error::Port)?;
-            if cursor.completed {
-                return Ok(Outcome::Complete);
-            }
-            if shown == Shown::Nowhere || !cursor.started {
-                let done = Cursor {
-                    completed: true,
-                    ..cursor
-                };
-                self.tx.save_cursor(done, 0).map_err(Error::Port)?;
-                return Ok(Outcome::Complete);
-            }
-            early = Some(cursor);
-        }
+        let Some(cursor) = self.site(shown)? else {
+            return Ok(Outcome::Complete);
+        };
         let rows = match scope {
             Refresh::Blueprint => self.rows(sql::BY_BLUEPRINT, json!(id))?,
             Refresh::Field => {
@@ -144,13 +156,6 @@ impl<T: Transaction> Pass<'_, T> {
             Refresh::ReferenceGraph => self.referencing(id)?,
             _ => unreachable!("only fan-out refreshes visit the cursor"),
         };
-        let cursor = match early {
-            Some(cursor) => cursor,
-            None => self.tx.load_cursor().map_err(Error::Port)?,
-        };
-        if cursor.completed {
-            return Ok(Outcome::Complete);
-        }
         let (slice, completed) = page(rows, cursor.cursor_id.as_deref());
         if slice.len() > self.tx.allowance().map_err(Error::Port)? {
             // Leave the site where it was. The event stays pending, and a

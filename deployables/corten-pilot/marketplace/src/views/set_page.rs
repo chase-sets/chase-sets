@@ -1,5 +1,6 @@
 //! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
-//! code and release date), and its cataloged items as tiles, with a link to all of them in search
+//! code and release date), its sections when galleries or the like were printed with it and its
+//! editions when it was printed in several, each a page of its own, and its cataloged items as tiles, with a link to all of them in search
 //! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
 use platform::{
@@ -8,6 +9,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
+        segmented::{SegmentedLinks, SegmentedWidth},
     },
 };
 
@@ -16,14 +18,19 @@ use crate::{
     api::SetPage as Set,
     app::url,
     search::{Filter, Kind, Terms},
-    text::SearchMsg,
+    text::{Pilot, SearchMsg, pilot},
 };
 
 /// The page.
 #[component(css)]
-pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
+pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let facts = facts(t, set);
     let more = set.item_count > set.items.len() as u64;
+    let own = set.edition.as_ref().map(|edition| edition.key.as_str());
+    let current = move |edition: Option<&str>| (edition == own).then_some("page");
+    // On an edition's page these links lead to the whole of a set, so none of them is this page.
+    let here = move |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
+    let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
         <div class={Page}>
@@ -31,9 +38,34 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 if let Some(game) = set.game.as_deref().filter(|g| !g.trim().is_empty()) {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                 }
-                <h1 class={PageTitle {}}>{&set.name}</h1>
+                <h1 class={PageTitle {}}>{&name(p, set)}</h1>
                 <p class={Facts}>{&facts}</p>
             </header>
+            if !set.sections.is_empty() {
+                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_sections()}>
+                    <a href={url::Set { slug: release }} aria-current={here(release)}>
+                        {p.set_whole_set()}
+                    </a>
+                    for section in &set.sections {
+                        <a href={url::Set { slug: &section.slug }} aria-current={here(&section.slug)}>
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &section.name, count: section.item_count }).to_string()}
+                        </a>
+                    }
+                </nav>
+            }
+            if !set.editions.is_empty() {
+                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_editions()}>
+                    <a href={url::Set { slug: &set.slug }} aria-current={current(None)}>{p.set_all_editions()}</a>
+                    for edition in &set.editions {
+                        <a
+                            href={url::SetEdition { slug: &set.slug, edition: &edition.key }}
+                            aria-current={current(Some(&edition.key))}
+                        >
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &edition.name, count: edition.item_count }).to_string()}
+                        </a>
+                    }
+                </nav>
+            }
             if set.items.is_empty() {
                 <EmptyState title={t.set_no_cards_yet()}>
                     <p>{t.set_this_set_does_not_have_any_cataloged_cards_yet()}</p>
@@ -48,6 +80,14 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 }
             }
         </div>
+    }
+}
+
+/// The set's name, with its edition's after it on the page of one.
+pub fn name(p: Pilot, set: &Set) -> String {
+    match &set.edition {
+        Some(edition) => p.set_edition_name(pilot::SetEditionName { set: &set.name, edition: &edition.name }).to_string(),
+        None => set.name.clone(),
     }
 }
 
@@ -67,10 +107,18 @@ fn facts(t: SearchMsg, set: &Set) -> String {
     facts.join(" \u{b7} ")
 }
 
-/// Search for every item in the set (`browseAllHref`): `/search?reference.<type>=<set>`.
+/// Search for every item in the set (`browseAllHref`): `/search?reference.<type>=<set>`, and the
+/// printings of its edition on the page of one.
 fn browse_all(set: &Set) -> String {
-    let filter = Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() };
-    url::Search { terms: Terms { filters: vec![filter], ..Terms::default() } }.href()
+    let mut filters = vec![Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() }];
+    if let Some(edition) = &set.edition {
+        filters.extend(edition.field_values.iter().map(|value| Filter {
+            kind: Kind::Field,
+            id: edition.field_id.clone(),
+            value: value.clone(),
+        }));
+    }
+    url::Search { terms: Terms { filters, ..Terms::default() } }.href()
 }
 
 /// A date as Chase Sets writes it in English for public pages (`formatDate`'s `long` preset, in

@@ -210,7 +210,7 @@ describe("admin shell smoke matrix", () => {
     // Agents ask at one address by POST: the smoke signs in there too, lists the tools and calls one. A seller's
     // extension has a token of its own, which no smoke has. An answer of `realtime` never ends, so the smoke takes the
     // first event of one and leaves.
-    const apart = ["agent-tools", "realtime", "channel-connector"];
+    const apart = ["realtime", "agent-tools", "channel-connector"];
     expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(apart);
     expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
     expect(platformSmoke).toContain("await expectRealtimeEvents(");

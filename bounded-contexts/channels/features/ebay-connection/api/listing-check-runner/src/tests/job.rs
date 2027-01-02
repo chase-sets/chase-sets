@@ -224,6 +224,7 @@ fn new_listings_are_kept_with_the_incumbents_statements() {
         .replace("$2", "$3")
         .replace("$1", "$2")
         .replace(",claim.lease::text AS lease", "")
+        .replace(",lease FROM taken", " FROM taken")
         .replace("lease_id=claim.lease", "lease_id=$1")
         .replace("FROM due,claim", "FROM due");
     let lease = |sql: &str| sql.replace("$3::text::uuid", "$3");
