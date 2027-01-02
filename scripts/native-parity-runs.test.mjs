@@ -40,6 +40,18 @@ describe("the runs of a parity dispatch", () => {
     ]);
   });
 
+  it("runs without TypeScript only what has a record", () => {
+    const record = { [cart.replace(".test.ts", ".recorded.txt")]: "" };
+    const api = { "deployables/platform-api/__tests__/native-checkout-parity.test.ts": "" };
+    const opens = { [cart]: `${cartText} await openRecordedIncumbent({});` };
+    const plan = (files, specs = cart) =>
+      planNativeParity(repository({ ...probe, ...files }), { specs, postgres: "both", recorded: true });
+    expect(plan({ ...opens, ...record }).map(({ postgres }) => postgres)).toEqual(["16", "18"]);
+    for (const files of [opens, { [cart]: cartText, ...record }])
+      expect(() => plan(files)).toThrow(`${cart} has recorded nothing`);
+    expect(() => plan({ ...opens, ...record, ...api }, `${cart} checkout`)).toThrow("checkout has recorded nothing");
+  });
+
   it("reads what a runner's server and probe are called from its spec", () => {
     const root = repository({ [cart]: cartText, ...probe });
     expect(planNativeParity(root, { specs: cart, postgres: "16" })).toEqual([

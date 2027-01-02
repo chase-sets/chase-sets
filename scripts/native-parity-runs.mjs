@@ -113,7 +113,18 @@ function hostSpec(root, spec) {
   };
 }
 
-export function planNativeParity(root, { specs, postgres }) {
+/** Without this a run that should do without TypeScript would compare with it and pass. */
+function needsRecord(root, run, spec) {
+  const file = spec.replace(/\.test\.ts$/u, ".recorded.txt");
+  if (
+    run.kind !== "runner" ||
+    !existsSync(join(root, file)) ||
+    !readFileSync(join(root, spec), "utf8").includes("openRecordedIncumbent(")
+  )
+    throw new Error(`${spec} has recorded nothing`);
+}
+
+export function planNativeParity(root, { specs, postgres, recorded = false }) {
   const names = [...new Set(specs.split(/[\s,]+/u).filter(Boolean))];
   if (names.length === 0 || names.length > 30) throw new Error("name between 1 and 30 specs");
   if (!["16", "18", "both"].includes(postgres)) throw new Error("PostgreSQL is 16, 18 or both");
@@ -122,6 +133,7 @@ export function planNativeParity(root, { specs, postgres }) {
   const runs = names.flatMap((spec) => {
     try {
       const run = /^[a-z][a-z0-9-]*$/u.test(spec) ? hostSpec(root, spec) : runnerSpec(root, spec);
+      if (recorded) needsRecord(root, run, spec);
       return majors.map((major) => ({ ...run, postgres: major }));
     } catch (error) {
       refused.push(error.message);
@@ -133,7 +145,11 @@ export function planNativeParity(root, { specs, postgres }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const runs = planNativeParity(repoRoot, { specs: process.env.SPECS ?? "", postgres: process.env.POSTGRES ?? "" });
+  const runs = planNativeParity(repoRoot, {
+    specs: process.env.SPECS ?? "",
+    postgres: process.env.POSTGRES ?? "",
+    recorded: process.env.RECORDED === "true",
+  });
   for (const run of runs)
     console.log(`${run.name} on PostgreSQL ${run.postgres}${run.crate ? `, probe ${run.crate}` : ""}`);
   if (process.env.GITHUB_OUTPUT) {

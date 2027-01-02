@@ -90,6 +90,7 @@ fn a_host_tells_of_the_providers_with_a_key_or_where_there_is_none() {
     for settings in [
         &[&KEY[..], &[STAGING]][..],
         &[&KEY, &[STAGING, PRESENT]],
+        &[&KEY, &[("DEPLOYMENT_ENVIRONMENT", "production")]],
         &[&[MISSING]],
         // Nobody is asked, so no check has to be kept.
         &[&[MISSING, ("DEPLOYMENT_ENVIRONMENT", "production")]],
@@ -105,7 +106,9 @@ fn a_host_tells_of_the_providers_with_a_key_or_where_there_is_none() {
         // There is a key, and this host cannot say whether it is good.
         &[&[STAGING, PRESENT]],
         &[&[STAGING, KEY[0]]],
-        &[&KEY, &[("DEPLOYMENT_ENVIRONMENT", "production")]],
+        // A check is kept in neither.
+        &[&KEY],
+        &[&KEY, &[("DEPLOYMENT_ENVIRONMENT", "preview")]],
         &[&KEY, &[STAGING, MISSING]],
         &[&[("NATIVE_SCRYDEX_CREDENTIALS", "none")]],
         &[&[MISSING, ("CATALOG_INTEGRATION_WORKER_MODE", "sometimes")]],

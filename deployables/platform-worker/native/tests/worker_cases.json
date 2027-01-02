@@ -2822,6 +2822,28 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_ENVIRONMENT": "production",
+        "NATIVE_CATALOG_PRODUCTION": "on",
+        "NATIVE_CATALOG_SCRYDEX_KEY": "a",
+        "NATIVE_CATALOG_SCRYDEX_TEAM": "b",
+        "NATIVE_EBAY_CLIENT_SECRET": "PRD-b",
+        "NATIVE_EBAY_ENVIRONMENT": "production",
+        "NATIVE_EVIDENCE_BINDING_JSON": "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
+        "NATIVE_EVIDENCE_ENVIRONMENT": "production",
+        "NATIVE_STRIPE_SECRET_KEY": "sk_live_a"
+      }
+    },
+    {
+      "name": "an account at Scrydex in a preview",
+      "env": {
+        "DEPLOYMENT_ENVIRONMENT": "preview",
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": ["support-evidence-operation-cleanup"],
+      "leftOut": ["support-evidence-operation-cleanup"],
       "refused": [["job:catalog.source-observation-integration-jobs.lane-1", "catalog-imports"]]
     },
     {

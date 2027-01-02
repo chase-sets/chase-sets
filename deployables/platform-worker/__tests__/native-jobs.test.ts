@@ -995,18 +995,18 @@ describe("native scheduled jobs", () => {
 
   it("hands over the lane that imports only where the host serves all that this worker's does", () => {
     expect(nativeHostImportsCatalog({})).toBe(true);
-    // It asks Scrydex in staging alone. A key without a team is no account.
+    // It asks Scrydex in staging and production alone. A key without a team is no account.
     const account = { SCRYDEX_API_KEY: "key", SCRYDEX_TEAM_ID: "team" };
     const inPlace = (name: string, given = account) =>
       nativeHostImportsCatalog({ ...given, DEPLOYMENT_ENVIRONMENT: name });
     expect(["staging", " staging ", "production", "preview", ""].map((name) => inPlace(name))).toEqual([
       true,
       true,
-      false,
+      true,
       false,
       false,
     ]);
-    expect(inPlace("production", { ...account, SCRYDEX_TEAM_ID: " " })).toBe(true);
+    expect(inPlace("preview", { ...account, SCRYDEX_TEAM_ID: " " })).toBe(true);
   });
 
   it("hands over the lane that promotes only where the host keeps pictures as this worker does", () => {
@@ -2888,7 +2888,7 @@ describe("a job on the native host at boot", () => {
     expect(without.errors).toEqual(refusal("host", "catalog-pictures", OBSERVATIONS));
     vi.stubEnv("SCRYDEX_API_KEY", "fixture");
     vi.stubEnv("SCRYDEX_TEAM_ID", "fixture");
-    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "preview");
     const { started, env, errors } = await start({ jobs: both, catalogPictures: PICTURES });
     expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
     expect(Object.keys(env).filter((name) => /PICTURE|CATALOG_INTEGRATION|SCRYDEX/u.test(name))).toEqual([]);

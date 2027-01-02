@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { admissionResources } from "./agent-grant-revocation-release.mjs";
 import { buildPlatformHelmStagingValues, buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
 import { buildDrillRecord, selectRevisions, verifyManagedPostgresCa } from "./staging-rollback-drill.mjs";
 
@@ -31,7 +32,10 @@ function revisionValues(revision) {
   const components = Object.fromEntries(
     [...names].map((name) => [name, { ...base.components[name], ...staging.components[name] }]),
   );
-  return { global: { managedPostgresCaSha256: digests[revision] }, components };
+  return {
+    global: { managedPostgresCaSha256: digests[revision], image: { digest: `sha256:${digests[revision]}` } },
+    components,
+  };
 }
 
 function workload(name, digest, kind = "Deployment") {
@@ -79,8 +83,12 @@ const servedBy = (digest) => [
   workload("platform-bootstrap", "older", "Job"),
 ];
 
-const cluster = (items) => (command, args) =>
-  JSON.stringify(command === "helm" ? revisionValues(args[args.indexOf("--revision") + 1]) : { items });
+const cluster =
+  (items, policy = "") =>
+  (command, args) => {
+    if (args[1] === "validatingadmissionpolicy") return policy;
+    return JSON.stringify(command === "helm" ? revisionValues(args[args.indexOf("--revision") + 1]) : { items });
+  };
 
 describe("staging rollback drill revisions", () => {
   const select = (revision, entries = history) =>
@@ -106,6 +114,28 @@ describe("staging rollback drill revisions", () => {
     ],
   ])("refuses revision %s before anything changes (%#)", (revision, entries, message) => {
     expect(() => select(revision, entries)).toThrow(message);
+  });
+
+  it("refuses an image that the Agent Grant admission policy denies, in either direction", () => {
+    const admitting = (...revisions) =>
+      JSON.stringify(
+        admissionResources({
+          namespace: "chase-sets-platform",
+          minimumCommit: "a".repeat(40),
+          imageDigests: revisions.map((revision) => `sha256:${digests[revision]}`),
+          frozen: false,
+        })[0],
+      );
+    const selectUnder = (policy) => selectRevisions(env, history, cluster([], policy));
+    expect(selectUnder(admitting(6, 7))).toEqual({ original_revision: 7, target_revision: 6 });
+    expect(() => selectUnder(admitting(7))).toThrow("revocation_rollback_floor: Helm revision 6");
+    expect(() => selectUnder(admitting(6))).toThrow("revocation_rollback_floor: Helm revision 7");
+    expect(() =>
+      selectRevisions(env, history, (command, args) => {
+        if (args[1] === "validatingadmissionpolicy") throw new Error("kubectl failed");
+        return cluster([])(command, args);
+      }),
+    ).toThrow("kubectl failed");
   });
 });
 
@@ -241,7 +271,13 @@ describe.skipIf(process.platform === "win32")("staging rollback drill steps", ()
       `#!/bin/sh\nif [ "$1" = history ]; then cat "${root}/history"; else cat "${root}/values-$7"; fi\n`,
       { mode: 0o755 },
     );
-    writeFileSync(join(root, "bin/kubectl"), `#!/bin/sh\ncat "${root}/workloads"\n`, { mode: 0o755 });
+    // There is no admission policy until the file says so.
+    writeFileSync(join(root, "policy"), "");
+    writeFileSync(
+      join(root, "bin/kubectl"),
+      `#!/bin/sh\nif [ "$2" = validatingadmissionpolicy ]; then cat "${root}/policy"; else cat "${root}/workloads"; fi\n`,
+      { mode: 0o755 },
+    );
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -300,6 +336,12 @@ describe.skipIf(process.platform === "win32")("staging rollback drill steps", ()
   });
 
   it("stops before the rollback when a revision is refused", () => {
+    writeFileSync(join(root, "policy"), "{}");
+    const denied = runStep("Capture and validate Helm revisions");
+    expect(denied).toMatchObject({ status: 1, stderr: expect.stringContaining("revocation_floor_invalid") });
+    expect(existsSync(join(root, "output"))).toBe(false);
+
+    writeFileSync(join(root, "policy"), "");
     writeFileSync(join(root, "history"), JSON.stringify(history.slice(0, 2)));
     expect(runStep("Capture and validate Helm revisions").status).toBe(1);
     expect(existsSync(join(root, "output"))).toBe(false);
