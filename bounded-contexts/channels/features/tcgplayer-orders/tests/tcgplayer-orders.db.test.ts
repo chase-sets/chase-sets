@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { module as authModule } from "@chase-sets/auth";
 import { createConnectorOAuthService } from "@chase-sets/auth/server";
 import { CHANNEL_CONNECTOR_SCOPE_FAMILY, type ResolvedActor } from "@chase-sets/auth-context";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   createMultiContextTestSnapshots,
   type MultiContextTestSnapshots,
@@ -14,6 +14,7 @@ import {
   readSoldStockCosts,
   type CancelExternalChannelSale,
   type RecordExternalChannelSale,
+  type SlabCorrectionPorts,
 } from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
@@ -1410,6 +1411,32 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await openOrderAttention()).toEqual([]);
       expect(await observations()).toEqual([{ state: "completed" }]);
     }
+  });
+  it("stock counted after a sale: a seller correcting a slab's grade since is no count, so its sale takes the corrected slab off sale", async () => {
+    const { services, correct } = await seedSlab();
+    await link("303", "Near Mint", "303", "slab-1");
+    const soldAt = new Date().toISOString();
+    const corrected = await correct();
+    await drainLocalProjectionHandlerSets("inventory", pools.inventory, services.projectors);
+    await admit({ ...order, soldAt, lines: [{ ...order.lines[0]!, skuId: "303", quantity: 1 }] });
+    const interpret = () =>
+      runtime(recorder(), undefined, services.channelSales.stockCount).interpretConnection("connection-1");
+    for (let pass = 0; pass < 2; pass++) {
+      await interpret();
+      expect(await openOrderAttention()).toEqual([]);
+      expect(await observations()).toEqual([{ state: "completed" }]);
+      expect(await sales()).toMatchObject([
+        { payload: { inventoryItemId: "slab-1", appliedQuantity: 1, refusedQuantity: 0 } },
+      ]);
+    }
+    const { rows } = await pools.inventory.query(
+      "SELECT payload FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version",
+      ["inventory.item-" + corrected],
+    );
+    expect(rows).toMatchObject([
+      { payload: { totalQuantity: 1 } },
+      { payload: { quantityDelta: -1, reasonCode: "sold-external-channel" } },
+    ]);
   });
   it("stock counted after a sale: waits quietly for an item Inventory does not show yet, and finishes a sale it began", async () => {
     await admit(order);
@@ -3284,7 +3311,7 @@ async function seed() {
   await seedItem("item-1");
   await link("101", "Near Mint");
 }
-async function seedItem(itemId: string) {
+async function seedItem(itemId: string, details: object = {}) {
   await pools.channels.query(
     `INSERT INTO channels_inventory_item_facts
     (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
@@ -3310,19 +3337,93 @@ async function seedItem(itemId: string) {
           acquisitionCostAmount: null,
           acquisitionCostCurrencyCode: null,
           acquisitionOccurrence: { kind: "unknown" },
+          ...details,
         },
       },
     ],
   });
 }
+/** One graded card in stock as a 9.5, which its seller can correct to a 10. */
+async function seedSlab() {
+  const dimensions = [
+    ["form", ["graded"]],
+    ["company", ["cgc"]],
+    ["grade", ["9.5", "10"]],
+  ].map(([name, options]) => ({
+    dimensionId: name as string,
+    dimensionName: { form: "Form", company: "Grading Company", grade: "Grade" }[name as "form" | "company" | "grade"],
+    required: true,
+    appliesWhen: [],
+    allowedOptions: (options as string[]).map((code) => ({
+      optionId: code,
+      code,
+      label: { graded: "Graded", cgc: "CGC" }[code] ?? code,
+    })),
+  }));
+  await pools.inventory.query(
+    `INSERT INTO inventory_catalog_items (catalog_item_id,title,status,product_schema) VALUES ('catalog-1','Card','active',$1)`,
+    [
+      JSON.stringify({
+        canonicalDimensionOrder: dimensions.map(({ dimensionId, dimensionName }) => ({ dimensionId, dimensionName })),
+        dimensions,
+      }),
+    ],
+  );
+  await seedItem("slab-1", {
+    totalQuantity: 1,
+    productId: "catalog-1::slab",
+    selectedOptions: [
+      { dimensionId: "form", optionId: "graded" },
+      { dimensionId: "company", optionId: "cgc" },
+      { dimensionId: "grade", optionId: "9.5" },
+    ],
+    gradedCard: {
+      gradingCompany: "CGC",
+      grade: "9.5",
+      certificationNumber: null,
+      population: null,
+      conditionDescriptors: [],
+    },
+  });
+  const free = { refusal: null, ownListing: false, ebayConnectionId: null };
+  const slabCorrection: SlabCorrectionPorts = {
+    listings: {
+      readListing: async () => ({ listingId: null, unfinished: false }),
+      withdrawListings: async () => [],
+      remakeDraft: async () => ({ listingId: null, unfinished: false }),
+    },
+    channels: {
+      readChannels: async () => free,
+      prepareItem: async () => null,
+      readEarlierItems: async () => ({ behind: false }),
+      moveAddedListing: async () => ({ behind: false }),
+    },
+  };
+  const services = inventoryModule.createServices(pools.inventory, { slabCorrection });
+  const correct = async () => {
+    const result = await services.slabCorrections!.correctSlab(
+      {
+        accountId: "account-1",
+        itemId: "slab-1",
+        companyOptionId: "cgc",
+        gradeOptionId: "10",
+        certificationNumber: null,
+      },
+      context,
+    );
+    if (result?.outcome !== "corrected") throw new Error(JSON.stringify(result));
+    return result.itemId;
+  };
+  return { services, correct };
+}
 /** Links a listing by the key TCGplayer's exports give its SKU. */
-async function link(sku: string, condition: string, id = sku) {
+async function link(sku: string, condition: string, id = sku, itemId = "item-1") {
   await pools.channels.query(
     `INSERT INTO channels_listing_publication_facts
     (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
       selected_options,selected_option_key,listing_status,updated_at,listing_stream_version)
-    VALUES ($1,'account-1','item-1','catalog-1','10.00','USD',10,'[]','key','active',now(),1)`,
-    [`listing-${id}`],
+    VALUES ($1,'account-1',$2,'catalog-1','10.00','USD',10,'[]','key','active',now(),1)`,
+    [`listing-${id}`, itemId],
   );
   await pools.channels.query(
     `INSERT INTO channels_channel_listing_links
