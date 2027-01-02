@@ -119,9 +119,11 @@ export async function resumes(bench: Bench) {
  */
 export async function misnamed(bench: Bench) {
   const { compare } = bench;
+  grant();
   const resume = change(bench, connectionOf("misnamed"), "resume");
   await compare.alone("one that names another's credential", "typescript", resume, "front", 200);
   await compare.alone("one that names another's credential", "native", resume, "front", 409);
+  askedAlike(bench, "one that names another's credential", 0);
 }
 
 /** One ends with all that was kept for it, once, and what is kept for others stays. */

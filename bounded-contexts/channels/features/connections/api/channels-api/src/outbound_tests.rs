@@ -22,7 +22,7 @@ fn sources(directory: &Path, found: &mut Vec<(String, String)>) {
 }
 
 #[test]
-fn nothing_it_is_built_from_speaks_http() {
+fn only_the_client_of_ebay_speaks_http() {
     let (_, rest) = MANIFEST.split_once("[dependencies]").unwrap();
     let (own, _) = rest.split_once("[dev-dependencies]").unwrap();
     let own = own.lines().filter_map(|line| line.split_once(" = "));
@@ -132,6 +132,14 @@ fn ebay_is_asked_to_end_what_a_seller_allowed_and_nothing_else() {
     // Which environment it is, and the one request.
     assert_eq!(having("custody.ebay"), ["ebay.rs", "revoking.rs"]);
     assert_eq!(having("ebay.revoke("), ["revoking.rs"]);
+    // The crates that could ask eBay more are used for nothing that does.
+    for (name, source) in &found {
+        let all = source.matches("setup_check_runner::").count();
+        let read = source.matches("setup_check_runner::postgres::selection;");
+        assert_eq!(all, read.count(), "{name}");
+        let has_ebay = source.contains("chase_sets_channels_ebay::");
+        assert!(!has_ebay || !source.contains("kept("), "{name}");
+    }
     let (_, revoking) = found
         .iter()
         .find(|(name, _)| name == "revoking.rs")
