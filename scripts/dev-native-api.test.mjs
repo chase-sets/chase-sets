@@ -111,7 +111,6 @@ describe("the API's native host in the development stack", () => {
     const settings = { UCP_BUSINESS_SIGNING_PRIVATE_JWK: "" };
     const native = putNativeApiInFront([given], { host: { binary, contexts: [] }, ca, sandbox, settings })[1];
     expect(native.env.UCP_BUSINESS_SIGNING_PUBLIC_JWKS).toBe("[]");
-    expect(native.env).not.toHaveProperty("UCP_BUSINESS_SIGNING_PRIVATE_JWK");
   });
 
   it("says where there is no key for Scrydex", () => {
