@@ -89,7 +89,8 @@ mod tests {
     /// TypeScript API has a rule here, or is known to be missing.
     #[test]
     fn every_route_of_the_typescript_api_is_known() {
-        let routes: Vec<&str> = serde_json::from_str(include_str!("typescript-routes.json")).unwrap();
+        let routes: Vec<&str> =
+            serde_json::from_str(include_str!("typescript-routes.json")).unwrap();
         assert!(routes.len() > 1_000);
         let rules = || CONTEXTS.iter().map(|context| &context.mount);
         let ruled = rules().flat_map(|mount| mount.rules);
@@ -103,7 +104,10 @@ mod tests {
         let known: std::collections::BTreeSet<_> = known.collect();
         let unknown = routes.iter().filter(|route| !known.contains(**route));
         let unknown: Vec<_> = unknown.collect();
-        assert!(unknown.is_empty(), "{unknown:#?}");
+        assert!(
+            unknown.is_empty(),
+            "without a native rule: port them, or add them to READS or CHANGES in src/unported.rs: {unknown:#?}"
+        );
     }
 
     /// A template without the names of its parameters, which the two APIs choose for themselves.
@@ -116,6 +120,8 @@ mod tests {
         names.collect::<Vec<_>>().join("/")
     }
 
+    #[test]
+    fn a_route_without_a_rule_is_named_by_its_template_or_its_area() {
         let user = "/api/identity/internal/auth/users/usr_1/contact-proof";
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));

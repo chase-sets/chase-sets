@@ -834,7 +834,12 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
         "GET /.well-known/openid-configuration",
         "GET /wp-login.php",
     ] {
-        let answer = ask(host, request(line, &[], ""), &["cache-control", "content-type"]).await;
+        let answer = ask(
+            host,
+            request(line, &[], ""),
+            &["cache-control", "content-type"],
+        )
+        .await;
         let kind = vec!["content-type: text/plain; charset=UTF-8".to_owned()];
         assert_eq!(answer, (404, kind, "404 Not Found".to_owned()), "{line}");
     }
