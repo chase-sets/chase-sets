@@ -386,7 +386,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     for. What providers offer and the sets proposed from it have 500 rows, and 2,000 at most. A
     `limit` or `offset` that is no whole number above 0 is as if nobody had asked, and one past 63 bits
     is held within them, where the TypeScript API answers 500. A search looks for its first eight words,
-    in the name or the code of a set.
+    in the name or the code of a set. Of a set, `mappings` has those of a provider in every status, by unit
+    and then id, and `unitsWithoutMapping` the units the set needs of it that none of them names.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
     caller's. A job has its result once it ended. Its events are a
