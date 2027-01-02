@@ -242,8 +242,10 @@ describe("platform-compose-smoke", () => {
   });
 
   it("starts the worker without Node where no provider can be reached", () => {
+    const { services } = parseYaml(readFileSync("docker-compose.pr-smoke.yml", "utf8"));
     expect(parseYaml(readFileSync("docker-compose.native-worker.yml", "utf8")).services).toEqual({
       "platform-worker": {
+        image: services["platform-worker"].image,
         command: ["/usr/local/bin/chase-sets-discovery-projections", "--worker"],
         dns: ["127.0.0.1"],
         healthcheck: { disable: true },

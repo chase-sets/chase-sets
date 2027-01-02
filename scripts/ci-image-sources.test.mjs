@@ -1305,7 +1305,7 @@ describe("required-CI image guard", () => {
   it("passes the committed repository and reports scanned and total candidates", () => {
     const result = check();
     expect(result.violations).toEqual([]);
-    expect(result.summary).toMatchObject({ dockerfiles: 1, composeFiles: 2, refused: 0, canary: 1, excluded: 5 });
+    expect(result.summary).toMatchObject({ dockerfiles: 1, composeFiles: 3, refused: 0, canary: 1, excluded: 5 });
     expect(result.summary.requiredWorkflows).toBeGreaterThanOrEqual(2);
     expect(result.summary.pinned).toBeGreaterThanOrEqual(15);
     expect(result.summary.candidates).toBe(

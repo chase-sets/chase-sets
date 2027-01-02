@@ -937,7 +937,7 @@ Any other reason names what a listed group or job lacks, such as `stripe` or `bi
 
 ### The Worker Without Node
 
-`/usr/local/bin/chase-sets-discovery-projections --worker` is the whole worker in one process, with the worker's own variables. No environment runs it yet. It does not start while the check above has a line to print: it writes each line to its log and ends. Otherwise it does what the TypeScript worker does around its native host. It applies no schema and writes none of the rows that a worker needs at its start: the release's bootstrap Job does both, so that Job has to have run.
+`/usr/local/bin/chase-sets-discovery-projections --worker` is the whole worker in one process, with the worker's own variables. No environment runs it yet. The workflow Native Browser boots it each day with every group and job, in the product image, on empty databases and with no provider in reach (by hand: `gh workflow run native-browser.yml --ref <branch> -f suite=worker`). It does not start while the check above has a line to print: it writes each line to its log and ends. Otherwise it does what the TypeScript worker does around its native host. It applies no schema and writes none of the rows that a worker needs at its start: the release's bootstrap Job does both, so that Job has to have run.
 
 1. It runs the host in its own process and starts both schedules, that of the groups and that of the jobs, whatever `WORKER_NATIVE_JOB_SCHEDULE` says.
 2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).

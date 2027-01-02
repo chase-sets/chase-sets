@@ -61,9 +61,9 @@ describe("compose native Discovery host verification", () => {
     expect(assessWorkerWithoutNode(status({ hold: served }, { runtime: undefined }))).toEqual({
       failed: "the worker runs on Node",
     });
-    expect(
-      assessWorkerWithoutNode(status({}, { discoveryCategoryHost: { ...host, restarts: 1 } })).failed,
-    ).toContain("restarted 1 times");
+    expect(assessWorkerWithoutNode(status({}, { discoveryCategoryHost: { ...host, restarts: 1 } })).failed).toContain(
+      "restarted 1 times",
+    );
   });
 
   it("fails when the host never starts, naming the last state without the response body", async () => {

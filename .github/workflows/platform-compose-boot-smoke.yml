@@ -198,9 +198,11 @@ jobs:
       - name: Boot compose stack
         run: |
           set -euo pipefail
-          files=(-f docker-compose.pr-smoke.yml)
-          if [ "$COMPOSE_SMOKE_WORKER" = native ]; then files+=(-f docker-compose.native-worker.yml); fi
-          docker compose "${files[@]}" up --detach --wait --wait-timeout 300
+          if [ "$COMPOSE_SMOKE_WORKER" = native ]; then
+            docker compose -f docker-compose.pr-smoke.yml -f docker-compose.native-worker.yml up --detach --wait --wait-timeout 300
+          else
+            docker compose -f docker-compose.pr-smoke.yml up --detach --wait --wait-timeout 300
+          fi
 
       - name: Compose service status
         if: always()

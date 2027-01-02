@@ -340,7 +340,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(nativeHost).toEqual([
       {
         name: "Verify the native Discovery host",
-        run: "node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status --worker \"$COMPOSE_SMOKE_WORKER\"",
+        run: 'node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status --worker "$COMPOSE_SMOKE_WORKER"',
       },
     ]);
     expect(receiverSteps.indexOf(nativeHost[0])).toBeGreaterThan(
@@ -582,9 +582,10 @@ describe("exact-target terminal behavior and isolation", () => {
     expect(job.permissions).toEqual({ contents: "read" });
     expect(job.secrets).toBeUndefined();
     const boot = findStepByShape((step) => step.name === "Boot compose stack");
-    expect(boot.run).toContain(
-      'if [ "$COMPOSE_SMOKE_WORKER" = native ]; then files+=(-f docker-compose.native-worker.yml); fi',
-    );
+    const [native, deployed] = boot.run.split("\nelse\n");
+    expect(native).toContain('if [ "$COMPOSE_SMOKE_WORKER" = native ]; then');
+    expect(native).toContain("-f docker-compose.pr-smoke.yml -f docker-compose.native-worker.yml up");
+    expect(deployed).toContain("docker compose -f docker-compose.pr-smoke.yml up");
   });
 
   it("negative control: a known-bad image build remains an enforcing red caller and rollup result", () => {

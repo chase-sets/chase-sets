@@ -281,7 +281,9 @@ function main() {
 
   if (options.command === "render-env-all") {
     if (!options.outDir) {
-      throw new Error("Usage: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir <dir> [--worker node|native]");
+      throw new Error(
+        "Usage: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir <dir> [--worker node|native]",
+      );
     }
     mkdirSync(options.outDir, { recursive: true });
     for (const componentName of composeSmokeComponentNames({ values })) {
