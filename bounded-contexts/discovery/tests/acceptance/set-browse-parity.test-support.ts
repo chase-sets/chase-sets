@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-const lookupSql = "437cf3c4f21ac3208698bb3542f2e7b5c30558b3b38dec8a47df6192635b7026";
+const lookupSql = "8035fe279fdfd3958f013f2a414087e394741919dee6c17b6c72859b67a5362f";
 const printingsSql = "35bd97f52fcf373b91ed63b7a716ee83b10ec1d19471d746d8bc70c1c35965d9";
 const referencesSql = "f87f1c69c73734bebe010da2fce9cc66b5b845914114f52d84f656a1c7ecaee9";
 const listSql = "0aa2726f31e09644c33fb7dbe53362edb4fb17dac08f9744bfa31bd1f182204e";

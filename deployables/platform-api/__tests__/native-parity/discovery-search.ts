@@ -251,6 +251,7 @@ export async function sets(bench: Bench) {
   const game = "Pok\u00e9mon TCG";
   for (const [slug, found, named, count] of [
     ["scarlet-violet", "ref-sv1", game, 3],
+    ["ref-sv1", "ref-sv1", game, 3],
     ["old-scarlet", "ref-sv1", game, 3],
     ["older-scarlet", "ref-sv1", game, 3],
     ["other-set", "ref-other", null, 0],
@@ -268,7 +269,7 @@ export async function sets(bench: Bench) {
       [told.reference_record_id, told.game, told.item_count, told.items.length].join(),
     );
   }
-  for (const slug of ["a-series", "retired-set", "draft-set", "lost-scarlet", "Scarlet-Violet", "'--", "nothing"])
+  for (const slug of ["a-series", "ref-series", "ref-retired", "retired-set", "draft-set", "lost-scarlet", "Scarlet-Violet", "'--", "nothing"])
     await compare.same(`the set ${slug}`, 404, at(`/sets/${slug}`, "nobody"));
   await compare.same("a set that is part of null", 500, at("/sets/broken-set", "nobody"));
   await compare.same("an edition of a set with one alone", 404, at("/sets/scarlet-violet?edition=unlimited", "nobody"));

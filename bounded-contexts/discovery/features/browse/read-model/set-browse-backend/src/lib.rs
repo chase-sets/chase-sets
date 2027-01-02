@@ -25,6 +25,7 @@ const LOOKUP_SET: &str = "SELECT
      WHERE record.type_key = ANY($2::text[])
        AND (
          record.slug = $1
+         OR record.reference_record_id = $1
          OR record.reference_record_id = redirect.entity_id
          OR record.slug = redirect.target_slug
        )

@@ -27,7 +27,7 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let facts = facts(t, set);
     let more = set.item_count > set.items.len() as u64;
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
-    let current = |edition: Option<&str>| (edition == own).then_some("page");
+    let current = move |edition: Option<&str>| (edition == own).then_some("page");
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
         <div class={Page}>

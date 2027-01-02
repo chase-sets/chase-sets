@@ -3685,7 +3685,7 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         { "key": "unlimited", "name": "Unlimited", "item_count": 2, "field_id": "fld_variant", "field_values": ["std"] },
     ]);
     let own = edition.map(|key| editions.as_array().unwrap().iter().find(|of| of["key"] == key).cloned());
-    if matches!(own, Some(None)) || edition.is_some() && slug != "base-set" && slug != "base" {
+    if matches!(own, Some(None)) || edition.is_some() && !["base-set", "base", "ref_base"].contains(&slug) {
         return refusal(StatusCode::NOT_FOUND, "not_found", "Set not found.");
     }
     let set = |slug: &str, items: Vec<Value>, count: u64| {
@@ -3698,8 +3698,10 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         })
     };
     match slug {
-        "base-set" | "base" if edition == Some("unlimited") => Json(set("base-set", vec![card(2, false)], 2)).into_response(),
-        "base-set" | "base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
+        "base-set" | "base" | "ref_base" if edition == Some("unlimited") => {
+            Json(set("base-set", vec![card(2, false)], 2)).into_response()
+        }
+        "base-set" | "base" | "ref_base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
         "empty-set" => Json(set("empty-set", Vec::new(), 0)).into_response(),
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Set not found."),
@@ -7986,11 +7988,13 @@ async fn a_reference_in_the_details_opens_its_records_dialog_with_no_script() {
     );
     assert!(html.contains(r#"commandfor="reference-ref_series""#), "{html}");
     let at = html.find(r#"<dialog class="item-detail__ref-dialog" id="reference-ref_base""#).expect("the dialog");
+    assert_eq!(html.matches(r#"href="/sets/ref_base">See the cards in this set</a>"#).count(), 1, "a series is no set: {html}");
     let dialog = text(&html[at..at + html[at..].find("</dialog>").unwrap()]);
     assert_eq!(
         dialog,
         concat!(
             "Base Set Expansion Close reference detail Reference type Expansion Status active Reference key base-set ",
+            "See the cards in this set ",
             // The stand-in's JSON sorts its keys; `attributes_keep_the_apis_order` covers the order.
             r#"Attributes abbreviation BS card-count 102 language-editions [&quot;en&quot;] Relationships Part Of Base"#,
         ),
@@ -11594,6 +11598,9 @@ async fn each_edition_of_a_set_has_a_page_of_its_own() {
     let (status, headers, _) = pilot.send(get("/sets/base/unlimited?ref=nav", None)).await;
     let to = "/sets/base-set/unlimited?ref=nav";
     assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, to));
+    // An item's page knows its set by its record alone.
+    let (status, headers, _) = pilot.send(get("/sets/ref_base", None)).await;
+    assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, "/sets/base-set"));
     for path in ["/sets/base-set/4th-print", "/sets/empty-set/unlimited"] {
         assert_eq!(pilot.send(get(path, None)).await.0, StatusCode::NOT_FOUND, "{path}");
     }
