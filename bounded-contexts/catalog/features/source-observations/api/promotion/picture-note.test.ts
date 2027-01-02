@@ -55,8 +55,18 @@ describe("the note of a planned promotion", () => {
     expect(plannedPictureNote([card(shared, note)], item(earlier), [], { planned: null, isOperators: true })).toBe("");
   });
 
-  it("is left as it is without a picture, and is not kept beside an operator's", () => {
-    expect(plannedPictureNote([card(shared, note)], item(note), [], { planned: null, isOperators: false })).toBeNull();
+  it("is the one of the first picture Catalog may ask for, also when the stored one names another address", () => {
+    const stored = { ...planned, planned: pictureOf(`${own}.webp`) };
+    expect(plannedPictureNote([card("https://refused.example/4"), card(shared, note)], item(""), [], stored)).toBe(
+      note,
+    );
+  });
+
+  it("says the same in today's words when the picture stays, and is not kept beside an operator's", () => {
+    const stays = { planned: null, isOperators: false };
+    expect(plannedPictureNote([card(shared, note)], item(""), [], stays)).toBeNull();
+    for (const said of [note, earlierNote])
+      expect(plannedPictureNote([card(shared, note)], item(said), [], stays)).toBe(note);
     expect(plannedPictureNote([card(shared, note)], item(note), [], { planned: null, isOperators: true })).toBe("");
   });
 

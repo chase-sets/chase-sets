@@ -43,6 +43,7 @@ import { profileSelectorFromScope } from "./source-observation-job-serialization
 import {
   createCatalogDraftFromObservation,
   previewCatalogItemPromotionPlan,
+  recordablePlanFingerprints,
   loadCatalogItemPromotionProfile,
   refreshCatalogItemFromObservation,
   requireCatalogItemPromotionObservation,
@@ -237,9 +238,9 @@ export function createSourceObservationIntegrationEngineRuntime({
         promotionProfileKey: providerProfileVersion.profileKey,
         promotionProfileVersion: providerProfileVersion.profileVersion,
         promotionPlanFingerprints: [
-          createEvidence.promotionPlanFingerprint,
-          refreshEvidence.promotionPlanFingerprint,
-          ...(kept.status === "planned" ? [kept.plan.planFingerprint] : []),
+          ...(createEvidence.recordablePlanFingerprints ?? []),
+          ...(refreshEvidence.recordablePlanFingerprints ?? []),
+          ...recordablePlanFingerprints(kept, normalized),
         ],
       };
     },

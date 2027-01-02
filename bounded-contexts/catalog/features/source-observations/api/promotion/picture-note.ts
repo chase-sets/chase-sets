@@ -3,6 +3,7 @@ import type { LocalizedTextMap } from "../../../../support/runtime-support/commo
 import type { ProductAssetSet } from "../../../../support/runtime-support/product-assets";
 import type { CatalogItemCommand, CatalogItemState } from "../../../catalog-items/domain/domain";
 import type { SourceObservationState } from "../../domain/domain";
+import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { tcgdexPictureFile } from "../providers/tcgdex/card-corrections";
 import { otherPrintNote } from "../providers/tcgdex/other-print-note";
 import { isMadeFrom } from "../seeding/product-asset-normalization";
@@ -26,8 +27,7 @@ export function pictureNoteOf({ imageDisclaimer }: Readonly<{ imageDisclaimer?: 
 
 /**
  * The description a promotion writes for a Pokemon card: the note that its picture shows another print, if it does.
- * `null` leaves the Item's own, because somebody wrote or emptied it or this promotion chose no picture. `undefined`
- * is for every other product.
+ * `null` leaves the Item's own, because somebody wrote or emptied it. `undefined` is for every other product.
  */
 export function plannedPictureNote(
   records: readonly Normalized[],
@@ -36,9 +36,28 @@ export function plannedPictureNote(
   { planned, isOperators }: Readonly<{ planned: ProductAssetSet | null; isOperators: boolean }>,
 ): string | null | undefined {
   if (!records.some((record) => record?.kind === "pokemon-card")) return undefined;
-  if (!mayDescribe(item, history)) return null;
-  if (planned) return pictureNoteOf(recordOf(planned, records) ?? {});
-  return isOperators ? "" : null;
+  // Catalog asks for the first picture it may. A stored one with the same bytes can name another address.
+  const shown = records.filter(isPicturedCard).find(({ imageBaseUrl }) => isKnownPictureUrl("tcgdex", imageBaseUrl));
+  return refreshedPictureNote(shown ?? {}, item, history, {
+    shows: planned ? "records" : isOperators ? "operators" : "same",
+  });
+}
+
+/**
+ * The description a refresh gives an Item, by what the Item shows after it: the picture of this record, one an
+ * operator chose, the same as before, or none. `null` leaves the one it has.
+ */
+export function refreshedPictureNote(
+  record: Readonly<{ imageDisclaimer?: string | null }>,
+  item: Pick<CatalogItemState, "description"> | undefined,
+  history: readonly Pick<StoredEvent, "payload">[],
+  { shows }: Readonly<{ shows: "records" | "operators" | "same" | "none" }>,
+): string | null {
+  if (item && !mayDescribe(item, history)) return null;
+  if (shows === "records") return pictureNoteOf(record);
+  if (shows !== "same") return "";
+  // Our note stays true, in today's words.
+  return item && wordsOf(item.description).length > 0 ? otherPrintNote : null;
 }
 
 /**
