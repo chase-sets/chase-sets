@@ -986,6 +986,8 @@ it.skipIf(!config)(
           },
         ]);
         const mint = [{ dimensionId: "dim_seed_condition", optionId: "chc_seed_condition_mint" }];
+        const damaged = [{ dimensionId: "dim_seed_condition", optionId: "chc_seed_condition_damaged" }];
+        const sides = [photo("pho_1", "front"), photo("pho_2", "back")];
         const waiting: Record<string, Data> = {
           P1: { priceAmount: null, priceCurrencyCode: null },
           M1: { productMeasureSnapshot: null },
@@ -1000,6 +1002,14 @@ it.skipIf(!config)(
           T3: { priceAmount: "249.99" },
           C1: { selectedOptions: mint, evidence: [photo("pho_1", "front")] },
           C2: { selectedOptions: mint, evidence: [photo("pho_1", "condition")] },
+          // A Damaged card shows both sides, each in a picture of its own. A slot says the side where no view does.
+          D1: { selectedOptions: damaged, evidence: sides.slice(0, 1) },
+          D2: { selectedOptions: damaged, evidence: sides },
+          D3: { selectedOptions: damaged, evidence: sides.map((side) => ({ ...side, viewKind: null })) },
+          D4: {
+            selectedOptions: damaged,
+            evidence: sides.map((side) => ({ ...side, assetSet: { ...side.assetSet, sourceHash: "one" } })),
+          },
         };
         const labels = Object.keys(waiting);
         for (const label of labels) {
@@ -1022,6 +1032,10 @@ it.skipIf(!config)(
           "on",
           "evidence-incomplete",
           "on",
+          "evidence-incomplete",
+          "on",
+          "on",
+          "evidence-incomplete",
         ]);
         const said = await system();
         for (const label of labels) await moved(label, 0);
@@ -1510,30 +1524,30 @@ it.skipIf(!config)(
         "b-native=applied 28 1",
         "b-again=applied 29 1",
         "w=applied 31 2",
-        "c=applied 43 12",
-        "c-again=applied 55 12",
-        "c-ready=applied 67 12",
-        "p=applied 73 6",
-        "k=applied 78 5",
-        "k-rebuilding=applied 82 4",
-        "k-lost=applied 83 1",
-        "k-known=applied 86 3",
-        "l=applied 100 14",
-        "r=applied 102 2",
-        "r-again=applied 102 0",
+        "c=applied 47 16",
+        "c-again=applied 63 16",
+        "c-ready=applied 79 16",
+        "p=applied 85 6",
+        "k=applied 90 5",
+        "k-rebuilding=applied 94 4",
+        "k-lost=applied 95 1",
+        "k-known=applied 98 3",
+        "l=applied 112 14",
+        "r=applied 114 2",
+        "r-again=applied 114 0",
         "r-pending=page refused",
-        "r-settled=applied 103 1",
-        "r-settled-again=applied 103 0",
+        "r-settled=applied 115 1",
+        "r-settled-again=applied 115 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 103 0",
+        "f-after=applied 115 0",
         "g-steps=reset,completed",
-        "g-after=applied 103 0",
+        "g-after=applied 115 0",
         "t-stalled=page refused",
-        "t-corrected=applied 104 1",
-        "d=applied 113 9",
+        "t-corrected=applied 116 1",
+        "d=applied 125 9",
         'd-blocked=[["2Q",0],["3Q",0],["1Q",1],["4Q",0],["5Q",0],["_3",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
