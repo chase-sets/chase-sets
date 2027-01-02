@@ -537,22 +537,24 @@ export function createConnectorFeedRuntime(
     const scope = { accountId: grant.accountId, connectionId: grant.connectionId };
     return transact(scope, async (db, state) => {
       const current = await readAuthorityLocked(db, scope, state);
-      if (current.inbound !== "live" || current.grant?.grantId !== grant.grantId)
+      // A refresh whose token another one used up meanwhile must not release what was held since.
+      if (
+        current.inbound !== "live" ||
+        current.grant?.grantId !== grant.grantId ||
+        (recovery === "refresh" && current.grant.revision !== grant.revision)
+      )
         throw new ConnectorPairingError("invalid-credential");
       await retryAfterConnectorRecovery(db, scope.connectionId, now().toISOString(), recovery);
       return current;
     });
   }
   async function exchange(input: unknown, identify: Identify = ignoreIdentity) {
-    const sent = input && typeof input === "object" ? input : {};
-    const refreshing = "grant_type" in sent && sent.grant_type === "refresh_token";
-    const refreshToken = refreshing && "refresh_token" in sent ? sent.refresh_token : null;
     // Auth takes a refresh token once. Channels answers first, so that a failure here leaves the token good and the
     // extension can ask again. A pairing that ends in between has no grant left at Auth, which then refuses.
-    const held = typeof refreshToken === "string" ? await oauth().resolveToken(refreshToken, "refresh") : null;
+    const held = await oauth().refreshGrant(input);
     const admitted = held ? await admit(held, "refresh") : null;
     const exchanged = await oauth().exchange(input);
-    const authority = admitted ?? (await admit(exchanged.grant, refreshing ? "refresh" : "paired"));
+    const authority = admitted ?? (await admit(exchanged.grant, "paired"));
     identify({ connectionId: authority.connectionId, pairingId: authority.pairingId });
     return { ...exchanged.tokens, connection_id: authority.connectionId };
   }
