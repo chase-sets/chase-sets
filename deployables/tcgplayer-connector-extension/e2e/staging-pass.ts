@@ -94,6 +94,15 @@ const exportFile = [
   "",
 ].join("\n");
 
+/** Reads what an answer or request should hold. An error in an event listener would end Node before the cleanup. */
+function readable<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 async function signIn(page: Page) {
   const issued = await fetch(`${platform}/api/auth/staging-persona-sign-in`, {
     method: "POST",
@@ -284,19 +293,19 @@ async function main() {
       const path = new URL(request.url()).pathname;
       if (!connectionId || !path.startsWith(`/channel-connector/oauth/connections/${connectionId}/`)) return;
       const action = path.slice(path.lastIndexOf("/") + 1);
-      const sent = (action === "ingest" ? {} : JSON.parse(request.postData() ?? "{}")) as Sent;
+      const sent = (action === "ingest" ? undefined : readable(() => JSON.parse(request.postData() ?? "{}"))) as Sent | undefined;
       const row: Exchange = {
         action:
           action === "claim"
             ? // The same address also answers whether the connection is active and grants turns at TCGplayer's services.
-              request.headers()["x-channel-dispatch-protocol"] === "1" && !sent.providerWindow
+              request.headers()["x-channel-dispatch-protocol"] === "1" && sent && !sent.providerWindow
               ? "work"
               : "claim"
             : action === "ingest" || action === "report"
               ? action
               : "other",
       };
-      if (action === "report") row.outcomes = sent.outcomes?.map((entry) => entry.outcome?.kind ?? "none");
+      if (action === "report") row.outcomes = readable(() => sent?.outcomes?.map((entry) => entry.outcome?.kind ?? "none"));
       rows.set(request, row);
       exchanges.push(row);
     });
@@ -305,8 +314,10 @@ async function main() {
       if (!row) return;
       if (row.action === "work" && response.ok()) {
         const got = (await response.json().catch(() => undefined)) as Claimed | undefined;
-        if (got?.reservation !== undefined)
-          row.work = got.reservation?.operations.map((operation) => operation.operationKind) ?? null;
+        row.work =
+          got?.reservation === null
+            ? null
+            : readable(() => got?.reservation?.operations.map((operation) => operation.operationKind));
         row.connectionState = response.headers()["x-channel-connection-state"] ?? null;
       }
       row.status = response.status();
