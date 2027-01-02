@@ -717,8 +717,9 @@ export function createEasyPostPostageLabelProvider(
     async purchaseUspsLabel(request) {
       const { shipment, selectedRate } = await beforeBuying(async () => {
         const rated = await createRatedShipment(request, AbortSignal.timeout(15_000));
-        // A key of another mode than the one set here would buy with real money, or buy a label nobody can use.
-        if (rated.shipment.mode) requireOwnMode(rated.shipment);
+        // A key of the other mode than the one set here would buy with real money, or buy a label nobody can use.
+        // Where EasyPost names neither mode there is nothing to compare, and the label is bought.
+        if (asPostageProviderMode(rated.shipment.mode)) requireOwnMode(rated.shipment);
         return rated;
       });
 

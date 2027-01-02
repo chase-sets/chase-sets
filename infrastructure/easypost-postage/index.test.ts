@@ -762,6 +762,30 @@ describe("EasyPost postage adapter", () => {
     expect(paths).toEqual(["/v2/shipments"]);
   });
 
+  it.each([undefined, null, "", "sandbox"])("buys a label where EasyPost names its mode as %s", async (answered) => {
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZ_unnamed",
+      mode: "production",
+      fetch: (async (input: RequestInfo | URL) =>
+        Response.json({
+          id: "shp_provider_1",
+          ...(answered === undefined ? {} : { mode: answered }),
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          ...(String(input).endsWith("/buy")
+            ? {
+                mode: "production",
+                tracking_code: "9400",
+                postage_label: { id: "pl_1", label_pdf_url: "https://labels.example.test/1.pdf" },
+              }
+            : {}),
+        })) as typeof globalThis.fetch,
+    });
+    await expect(provider.purchaseUspsLabel(sampleRequest)).resolves.toMatchObject({
+      providerMode: "production",
+      providerLabelId: "pl_1",
+    });
+  });
+
   it.each([
     [402, "PAYMENT_REQUIRED", true],
     [401, "UNAUTHORIZED", true],

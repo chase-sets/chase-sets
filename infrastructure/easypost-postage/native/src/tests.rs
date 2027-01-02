@@ -530,12 +530,18 @@ async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
         assert_eq!((label, requests.len()), (none, 1));
     }
 
-    let mut live = rated();
-    live["mode"] = "production".into();
-    let (label, requests) = buys(&order(), vec![ok(&live)]).await;
-    let words = "The shipment is not in this postage account's mode.";
-    let other_mode = nothing(Error::Unreadable, Refusal::VALIDATION, words);
+    let of_mode = |mode: Value| {
+        let mut rated = rated();
+        rated["mode"] = mode;
+        ok(&rated)
+    };
+    let (label, requests) = buys(&order(), vec![of_mode("production".into())]).await;
+    let other_mode = nothing(Error::OtherMode, Refusal::VALIDATION, OTHER_MODE);
     assert_eq!((label, requests.len()), (other_mode, 1));
+    for unnamed in [Value::Null, "".into(), "sandbox".into()] {
+        let (label, requests) = buys(&order(), vec![of_mode(unnamed), ok(&bought())]).await;
+        assert_eq!((label.is_ok(), requests.len()), (true, 2));
+    }
 
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
     let unanswered = "EasyPost did not answer. Nothing was bought.";
@@ -948,7 +954,9 @@ fn the_incumbent_still_asks_this_way() {
         "if (!shipment?.postage_label) {",
         "AbortSignal.timeout(15_000)",
         "const rated = await createRatedShipment(request, AbortSignal.timeout(15_000));\n        // ",
-        "if (rated.shipment.mode) requireOwnMode(rated.shipment);\n        return rated;",
+        "if (asPostageProviderMode(rated.shipment.mode)) requireOwnMode(rated.shipment);\n        return rated;",
+        "return value === \"production\" || value === \"test\" ? value : null;",
+        &format!("message: \"{OTHER_MODE}\","),
         "const { shipment, selectedRate } = await beforeBuying(async () => {",
         "message: explained?.message ?? \"EasyPost did not answer. Nothing was bought.\",",
         "return String((error as { message?: unknown }).message);",

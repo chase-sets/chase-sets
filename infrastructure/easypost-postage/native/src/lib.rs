@@ -45,6 +45,9 @@ const LARGEST_REPLY: usize = 1 << 20;
 /// The account's latest shipments, as many as one page holds.
 const LATEST: &str = "/shipments?page_size=100";
 
+/// Why a key of the other mode buys nothing, in the incumbent's words.
+pub const OTHER_MODE: &str = "The shipment is not in this postage account's mode.";
+
 /// Far above a page of them.
 const LARGEST_PAGE: usize = 16 << 20;
 
@@ -58,6 +61,8 @@ pub enum Error {
     Unreadable,
     /// USPS does not offer the service for this package. Nothing was bought.
     NoRate,
+    /// The key is one of the other mode than the account was named with. Nothing was bought.
+    OtherMode,
 }
 
 impl Error {
@@ -68,6 +73,7 @@ impl Error {
             Self::Refused(status) => format!("carrier-refused-{status}"),
             Self::Unreadable => "carrier-unreadable".into(),
             Self::NoRate => "carrier-no-rate".into(),
+            Self::OtherMode => "carrier-other-mode".into(),
         }
     }
 }
@@ -403,13 +409,14 @@ impl EasyPost {
     /// buys nothing.
     async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {
         let (shipment, rate) = self.rates(order).await?;
-        // A key of another mode than the one it was named with would buy with real money, or a label
-        // nobody can use.
-        let says = &shipment["mode"];
-        if !(says.is_null() || says == "" || says == self.mode.as_str()) {
+        // A key of the other mode than the one it was named with would buy with real money, or a label
+        // nobody can use. Where EasyPost names neither mode there is nothing to compare.
+        let says = shipment["mode"].as_str().and_then(Mode::named);
+        if says.is_some_and(|mode| mode != self.mode) {
             return Err(Refusal {
+                error: Error::OtherMode,
                 name: Refusal::VALIDATION,
-                ..Refusal::unfit("The shipment is not in this postage account's mode.".into())
+                message: OTHER_MODE.into(),
             });
         }
         let named = matches!(text(&rate, "id"), Ok(Some(_)));
