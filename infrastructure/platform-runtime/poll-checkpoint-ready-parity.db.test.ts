@@ -33,7 +33,6 @@ const channel = "platform_projection_checkpoint_readiness";
 const fixtureCommitGate = [20_261_201, 17] as const;
 const digests = {
   upsert: "df458c65619bce95aea4fd0fe2c12ba6f1231e5a27828af3c4083359a30cfd27",
-  satisfy: "87089a399c6e4694fb11a2240dcd599eff58f7accb4aae0caa41eff35d5e46cd",
   notify: "f7599bbef8c317c1ab1a61b2bcba3c5b03855b8a536bcdf369332c567b29d92c",
 } as const;
 
@@ -64,16 +63,11 @@ async function snapshot(client: PgQueryable) {
   const ready = await client.query(`SELECT checkpoint_key, source_context_name, target_context_name, projection_name,
        ready_position::text, ready_cursor, schema_version, payload_version, correlation_id, metadata, recorded_at, expires_at
      FROM platform_projection_checkpoint_readiness ORDER BY checkpoint_key, source_context_name`);
-  const waiters = await client.query<{ waiter_id: string; satisfied: boolean; previously_satisfied: boolean }>(
-    `SELECT waiter_id, satisfied_at IS NOT NULL AS satisfied,
-         (satisfied_at IS NOT NULL AND satisfied_at = '2025-01-01T00:00:00Z'::timestamptz) AS previously_satisfied
-       FROM platform_projection_checkpoint_waiters ORDER BY waiter_id`,
-  );
-  return { ready: ready.rows, waiters: waiters.rows };
+  return { ready: ready.rows };
 }
 
 async function seed(writer: PgPoolClient, scenario: Scenario) {
-  await writer.query("TRUNCATE platform_projection_checkpoint_readiness, platform_projection_checkpoint_waiters");
+  await writer.query("TRUNCATE platform_projection_checkpoint_readiness");
   if (scenario === "older") {
     await writer.query(
       `INSERT INTO platform_projection_checkpoint_readiness
@@ -83,19 +77,6 @@ async function seed(writer: PgPoolClient, scenario: Scenario) {
       [key, source, target, projection, higher, "2026-12-01T09:59:00.000Z", "2026-12-01T12:00:00.000Z"],
     );
   }
-  await writer.query(
-    `INSERT INTO platform_projection_checkpoint_waiters
-       (waiter_id, checkpoint_key, source_context_name, target_context_name, projection_name, required_position,
-        origin, expires_at, satisfied_at)
-     VALUES
-       ('at', $1, $2, $3, $4, $5::bigint, 'api-wait', now() + interval '1 hour', NULL),
-       ('ahead', $1, $2, $3, $4, $6::bigint, 'api-wait', now() + interval '1 hour', NULL),
-       ('expired', $1, $2, $3, $4, $5::bigint, 'api-wait', now() - interval '1 hour', NULL),
-       ('other-key', 'unrelated-checkpoint', $2, $3, $4, $5::bigint, 'api-wait', now() + interval '1 hour', NULL),
-       ('other-source', $1, 'unrelated-source', $3, $4, $5::bigint, 'api-wait', now() + interval '1 hour', NULL),
-       ('already', $1, $2, $3, $4, $5::bigint, 'api-wait', now() + interval '1 hour', '2025-01-01T00:00:00Z')`,
-    [key, source, target, projection, position, higher],
-  );
 }
 
 async function runRust(
@@ -177,11 +158,6 @@ async function runRust(
       },
     });
 
-    const satisfy = await next();
-    const satisfySql = fixedSql(satisfy, "satisfy");
-    expect(satisfy.params).toEqual([key, source, position]);
-    expect((await writer.query(satisfySql, [key, source, position])).rowCount).toBe(1);
-    reply(ok);
     const notify = await next();
     const notifySql = fixedSql(notify, "notify");
     const notice = Array.isArray(notify.params) ? notify.params[1] : undefined;
@@ -209,7 +185,7 @@ async function runRust(
     expect(await next()).toEqual({ kind: "commit" });
     await beforeCommit();
     if (scenario === "rollback") {
-      // Run after pg_notify, so the real COMMIT refusal must discard the queued message as well as both writes.
+      // Run after pg_notify, so the real COMMIT refusal must discard the queued message as well as the write.
       await writer.query("INSERT INTO fixture_deferred_child VALUES (1)");
       await expect(writer.query("COMMIT")).rejects.toMatchObject({ code: "23503" });
       reply({ kind: "commit-refused" });
@@ -380,10 +356,6 @@ describe.skipIf(binary === undefined)("Rust polling checkpoint readiness against
             expect(rows).toEqual(before);
             expect(notifications).toEqual([]);
           } else {
-            expect(rows.waiters.filter((row) => row.satisfied).map((row) => row.waiter_id)).toEqual(["already", "at"]);
-            expect(rows.waiters.filter((row) => row.previously_satisfied).map((row) => row.waiter_id)).toEqual([
-              "already",
-            ]);
             const readyPosition = scenario === "older" ? higher : position;
             const older = scenario === "older";
             expect(rows.ready).toMatchObject([
@@ -440,14 +412,13 @@ describe.skipIf(binary === undefined)("Rust polling checkpoint readiness against
       );
       const afterCommit = await snapshot(listener);
       expect(afterCommit.ready).toMatchObject([{ checkpoint_key: key, ready_position: position }]);
-      expect(afterCommit.waiters.filter((row) => row.satisfied).map((row) => row.waiter_id)).toEqual(["already", "at"]);
       expect(await drain()).toMatchObject([
         { kind: "projection.checkpoint-ready", payload: { checkpointKey: key, readyPosition: position } },
       ]);
 
       // Positive control: the same clear takes effect once the writer drains.
       expect(await clear()).toBe(1);
-      expect(await snapshot(listener)).toEqual({ ready: [], waiters: afterCommit.waiters });
+      expect(await snapshot(listener)).toEqual({ ready: [] });
       expect(await drain()).toEqual([]);
     } finally {
       try {
