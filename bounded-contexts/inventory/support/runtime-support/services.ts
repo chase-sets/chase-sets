@@ -5,6 +5,7 @@ import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-c
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { BcCreateServicesOptions } from "@chase-sets/bounded-context-module";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import { createInventoryCatalogCardSetProjector } from "../../features/inventory-items/integrations/catalog/card-set-projection";
 import { createInventoryCatalogItemRuntime } from "../../features/inventory-items/integrations/catalog/runtime";
 import {
   createInventoryChannelStockAllocationRuntime,
@@ -387,6 +388,8 @@ export function createInventoryServices(
       ...restockDecisions.projectors,
       ...recoveredItems.projectors,
       ...turnaround.projectors,
+      // Last, because a projection's turn comes from its place in this list.
+      createInventoryCatalogCardSetProjector(deps.db),
     ],
     pool,
     db,

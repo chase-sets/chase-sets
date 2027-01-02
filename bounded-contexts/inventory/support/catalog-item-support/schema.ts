@@ -1,5 +1,19 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 
+/**
+ * Catalog's card sets, so a listing can be compared by its set's code. A card names its set only by the name
+ * its subtitle starts with.
+ */
+const cardSetTable = `CREATE TABLE IF NOT EXISTS inventory_catalog_card_sets (
+  reference_record_id text PRIMARY KEY,
+  name text NOT NULL,
+  set_code text NULL,
+  language_codes text[] NOT NULL DEFAULT '{}',
+  status text NOT NULL,
+  last_stream_version bigint NOT NULL,
+  updated_at timestamptz NOT NULL
+)`;
+
 export const inventoryCatalogItemSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_catalog_items (
   catalog_item_id text PRIMARY KEY,
@@ -98,6 +112,11 @@ CREATE TABLE IF NOT EXISTS inventory_catalog_gtins (
 
 CREATE INDEX IF NOT EXISTS inventory_catalog_gtins_catalog_item_idx
   ON inventory_catalog_gtins (catalog_item_id);
+
+${cardSetTable};
+
+CREATE INDEX IF NOT EXISTS inventory_catalog_card_sets_code_idx
+  ON inventory_catalog_card_sets (set_code);
 `;
 
 export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -127,6 +146,19 @@ export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] 
       "SET LOCAL lock_timeout = '5s';",
       `ALTER TABLE inventory_catalog_dimension_options
   ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
+  {
+    migrationId: "20270102_inventory_catalog_card_sets",
+    description: "Mirror Catalog's card sets with their official codes and languages.",
+    statements: [cardSetTable],
+  },
+  {
+    migrationId: "20270102_inventory_catalog_card_sets_code_idx",
+    description: "Find a card set by its official code.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_catalog_card_sets_code_idx
+  ON inventory_catalog_card_sets (set_code)`,
     ],
   },
 ];

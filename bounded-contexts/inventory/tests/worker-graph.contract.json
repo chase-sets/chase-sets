@@ -2,6 +2,37 @@
   "contextName": "inventory",
   "runners": [
     {
+      "subscriptionName": "inventory.catalog-card-set-projection",
+      "handlerKind": "projection",
+      "projectionName": "inventory-catalog-card-set-projection",
+      "sourceContextName": "catalog",
+      "targetContextName": "inventory",
+      "subscriptionVersion": 1,
+      "checkpointKey": "inventory-catalog-card-set-projection:catalog:v1",
+      "handlers": {
+        "catalog.reference-record.created": "<function>",
+        "catalog.reference-record.revised": "<function>",
+        "catalog.reference-record.published": "<function>",
+        "catalog.reference-record.deprecated": "<function>",
+        "catalog.reference-record.archived": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "catalog.reference-record.created",
+        "catalog.reference-record.revised",
+        "catalog.reference-record.published",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.archived"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 11
+    },
+    {
       "subscriptionName": "inventory.catalog-item-projection",
       "handlerKind": "projection",
       "projectionName": "inventory-catalog-item-projection",
@@ -486,6 +517,36 @@
     }
   ],
   "subscriptions": [
+    {
+      "subscriptionName": "inventory.catalog-card-set-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "catalog",
+      "projectionName": "inventory-catalog-card-set-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "catalog.reference-record.created": "<function>",
+        "catalog.reference-record.revised": "<function>",
+        "catalog.reference-record.published": "<function>",
+        "catalog.reference-record.deprecated": "<function>",
+        "catalog.reference-record.archived": "<function>"
+      },
+      "eventTypes": [
+        "catalog.reference-record.created",
+        "catalog.reference-record.revised",
+        "catalog.reference-record.published",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.archived"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 11
+    },
     {
       "subscriptionName": "inventory.catalog-item-projection",
       "handlerKind": "projection",

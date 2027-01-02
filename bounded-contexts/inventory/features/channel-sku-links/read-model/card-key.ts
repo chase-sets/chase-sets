@@ -27,3 +27,8 @@ export function cardKeySql(name: string, number: string): string {
 export function setWordsSql(setName: string): string {
   return cardWordsSql(`regexp_replace(${setName}, '^.*(: | - )', '')`);
 }
+
+/** A card number's last digits before any set total, without leading zeros: `103/108` and `103` agree. */
+export function cardDigitsSql(number: string): string {
+  return `regexp_replace(substring(split_part(${number}, '/', 1) from '([0-9]+)[^0-9]*$'), '^0+([0-9])', '\\1')`;
+}

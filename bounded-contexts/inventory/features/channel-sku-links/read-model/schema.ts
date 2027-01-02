@@ -1,5 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import { cardKeySql } from "./card-key";
+import { cardDigitsSql, cardKeySql } from "./card-key";
 
 const linkCardKey = `card_key text GENERATED ALWAYS AS ${cardKeySql("listing->>'productName'", "listing->>'number'")} STORED`;
 const linkCandidateProduct = "candidate_product_id text NULL";
@@ -185,5 +185,13 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     migrationId: "20261223_inventory_channel_sku_links_known_facts_idx",
     description: "Find reopened channel SKU links that can be matched again from the facts they already have.",
     statements: [knownFactsIndexMigration],
+  },
+  {
+    migrationId: "20270102_inventory_catalog_items_japanese_number_idx",
+    description: "Find the Japanese cards with a listing's number, to compare their sets' codes.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_catalog_items_japanese_number_idx
+  ON inventory_catalog_items (${cardDigitsSql("card_number")}) WHERE language_code = 'ja'`,
+    ],
   },
 ];

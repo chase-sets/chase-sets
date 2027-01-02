@@ -105,6 +105,7 @@
     "identity:identity-user-preferences-projection",
     "identity:identity-user-projection",
     "identity:platform-policy-document-projection",
+    "inventory:inventory-catalog-card-set-projection",
     "inventory:inventory-catalog-item-projection",
     "inventory:inventory-channel-stock-allocation-projection",
     "inventory:inventory-fulfillment-recovered-item-workflow",
