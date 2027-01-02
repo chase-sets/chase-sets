@@ -328,7 +328,6 @@ export function getContextListenerDatabaseEnvName(contextName: PlatformWorkerCon
 }
 
 export function loadConfig(): PlatformWorkerConfig {
-  loadCatalogProviderSendWindowEnabled(process.env);
   const runtimeProfile = loadRuntimeProfile();
   const deploymentEnvironment = loadDeploymentEnvironment();
   const productionLike = deploymentEnvironment === "production";
@@ -852,7 +851,6 @@ function getUserIdListEnv(name: string): readonly string[] {
   }
   return userIds.sort((left, right) => left.localeCompare(right));
 }
-import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
 
 export function loadDiscoveryCategoryHostUrls(
   env: Readonly<Record<string, string | undefined>>,

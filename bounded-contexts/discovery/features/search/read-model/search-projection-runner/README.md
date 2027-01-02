@@ -24,6 +24,8 @@ Blueprints and reference records; rows, terms, market signals, order and cursor
 are those of the item-by-item path. An item the database refuses fails its
 statement and so the event, as before. A Category event that changes neither
 the name, the slug nor the status search has stored completes without a refresh.
+So does an option's event that changes nothing search shows of it, or whose
+option no Blueprint allows.
 
 Consecutive facts of one item in a page refresh its search row once, for the last
 of them (`Projection::leaves`), because each refresh reads the whole item and its

@@ -2207,7 +2207,7 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_JOBS,
             "  async function enqueueBulkReviewJobIn(",
             "  async function snapshotSelectedReapplyProfiles(",
-            0x7976_3eed_2148_53b0,
+            0x5f3e_0d81_9c6c_e12c,
         ),
         (
             OBSERVATION_JOBS,
@@ -2231,7 +2231,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_JOBS,
             "  async function enqueueCatalogMergeCandidateBulkJob(",
             "  async function processNextCatalogMergeCandidateBulkJob(",
-            0xc40f_0603_3caa_5efc,
+            0x3947_a7b4_5df3_a4e4,
         ),
         (
             CANDIDATE_JOBS,
