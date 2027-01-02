@@ -521,26 +521,6 @@ export async function listCatalogScopesHoldingConflictedMergeCandidates(
   return new Set(result.rows.map((row) => row.scope_record_id));
 }
 
-export async function listSourceObservationsForCandidateMatching(
-  db: PgQueryable,
-  params: SourceObservationFilterScope = {},
-): Promise<readonly SourceObservationListRow[]> {
-  const filter = buildSourceObservationFilter(params, {
-    includeListFilters: true,
-    statuses: CATALOG_MERGE_CANDIDATE_MATCHING_STATUSES,
-  });
-  const where = filter.conditions.length > 0 ? `WHERE ${filter.conditions.join(" AND ")}` : "";
-  const result = await db.query<SourceObservationListRow>(
-    `SELECT ${sourceObservationListColumns}
-     FROM catalog_source_observations
-     ${where}
-     ORDER BY observed_at DESC, observation_id ASC`,
-    filter.values,
-  );
-
-  return result.rows;
-}
-
 export const CATALOG_MERGE_CANDIDATE_MATCHING_STATUSES = ["observed", "changed", "promoted"] as const;
 
 /**
