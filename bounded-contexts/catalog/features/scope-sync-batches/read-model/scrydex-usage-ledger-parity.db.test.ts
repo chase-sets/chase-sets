@@ -239,7 +239,7 @@ const cases = [
 const written = ["lock", "append", "read-authority", "read-history", "write-authority", "commit"];
 
 describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity", () => {
-  it("retains the same usage rows, rolls back a rejected append, and pins the production difference", async () => {
+  it("retains the same usage rows, rolls back a rejected append, and refuses outside staging and production", async () => {
     if (!config) throw new Error("Missing disposable Scrydex usage-ledger parity opt-in.");
     const pools = createMultiContextTestPools({ fixture: config.url });
     const pool = pools.fixture;
@@ -347,14 +347,29 @@ describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity",
         expect(await history()).toEqual(staged);
         expect(await summaries()).toEqual(stagedSummaries);
 
-        // Known non-parity: native opens no session and emits no transaction frames in production;
-        // the incumbent still retains usage there. These labels are only synthetic slots.
-        expect(await run(checked, 101, "production")).toEqual({ outcome: "refused", frames: [] });
-        expect(await history()).toEqual(staged);
-        expect(await summaries()).toEqual(stagedSummaries);
+        // Production keeps a check as staging does, in a slot of its own.
         const productionSlot = countAccountSlot("production", revision);
+        expect(await run(checked, 101, "production")).toEqual({ outcome: "retained", frames: written });
+        const kept = row(ledgerPayload(checked), productionSlot);
+        expect(await history()).toEqual([...staged, kept]);
+        const native = (await summaries()).filter((summary) => summary.account_slot === productionSlot);
+        expect(native).toHaveLength(1);
+        expect((await summaries()).filter((summary) => summary.account_slot !== productionSlot)).toEqual(
+          stagedSummaries,
+        );
+        await keeper.query("DELETE FROM catalog_scope_sync_count_usage_authority WHERE account_slot = $1", [
+          productionSlot,
+        ]);
         await createCountStore(pool, productionSlot, () => recordedAt).retainUsage(checked);
-        expect(await history()).toEqual([...staged, row(ledgerPayload(checked), productionSlot)]);
+        expect(await history()).toEqual([...staged, kept, kept]);
+        const both = (await summaries()).filter((summary) => summary.account_slot === productionSlot);
+        expect(both.map(({ payload }) => payload)).toEqual(native.map(({ payload }) => payload));
+
+        // Elsewhere native opens no session and emits no transaction frames; the incumbent keeps usage there too.
+        const before = await summaries();
+        expect(await run(checked, 102, "preview")).toEqual({ outcome: "refused", frames: [] });
+        expect(await history()).toEqual([...staged, kept, kept]);
+        expect(await summaries()).toEqual(before);
       } finally {
         try {
           if (ownsHistory)

@@ -15,7 +15,6 @@ import {
   buildPlatformHelmStagingValues,
   buildPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
-import { buildScenarioSeedJobManifest } from "./platform-kubernetes-deployment.mjs";
 import {
   loadNativeProjectionGroups,
   sharedGroupFurtherContexts,
@@ -227,29 +226,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
     "utf8",
   ).replace(/\s+/gu, " ");
-  const manifest = buildScenarioSeedJobManifest({
-    repoRoot,
-    values,
-    image: `registry.digitalocean.com/chase-sets/chase-sets-platform@sha256:${"a".repeat(64)}`,
-    managedPostgresCaSha256: "a".repeat(64),
-    envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-  });
-  const advisory = readWorkflow("platform-staging-advisory-evidence");
   const deploy = readWorkflow("platform-production");
   const representative = readWorkflow("platform-staging-representative-commerce-state");
-  const seedStep = advisory.jobs["staging-advisory-evidence"].steps.find(
-    (step) => step.name === "Seed staging Kubernetes scenario data",
-  );
-  const advisorySteps = advisory.jobs["staging-advisory-evidence"].steps;
-  const awaitStep = advisorySteps.find((step) => step.name === "Await staging scenario-seed Job termination");
-  // staging-scenario-seed-cleanup.test.mjs covers what the script does with the Job, its pods and the worker.
-  const seedCleanup = "scripts/staging-scenario-seed-cleanup.mjs";
-  const seedCleanupSource = readFileSync(resolve(repoRoot, seedCleanup), "utf8");
-  const advisoryResumesWorkerBeforeRbacRemoval =
-    seedCleanupSource.includes('"scenario-seed-release"') &&
-    seedCleanupSource.indexOf('"scenario-seed-release"') <
-      seedCleanupSource.indexOf('"rolebinding,role,serviceaccount"');
-  const seedEnv = manifest.spec.template.spec.containers[0].env;
   const groupFor = (workflow, job) => workflow.jobs[job]?.concurrency?.group ?? workflow.concurrency?.group;
   const doesNotCancel = (workflow, job) =>
     (workflow.jobs[job]?.concurrency ?? workflow.concurrency)?.["cancel-in-progress"] === false;
@@ -319,7 +297,6 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     ).size,
     contextCount: capacity.terraformDefaults.platformContextCount,
     bootstrapPoolMax: Number(bootstrap.env.find((entry) => entry.name === "DATABASE_POOL_MAX")?.value),
-    scenarioPoolMax: Number(seedEnv.find((entry) => entry.name === "DATABASE_POOL_MAX")?.value),
     seedPoolsCapped: /function createSeedCommandPools\([^)]*\)\s*\{[\s\S]*?const poolOptions = \{[^}]*max: 1 \}/.test(
       seedPoolsSource,
     ),
@@ -451,21 +428,6 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       values.components["platform-worker"].terminationGracePeriodSeconds ??
       30,
     bootstrapQuiesceTimeoutSeconds: Number(bootstrap.job?.quiesce?.timeoutSeconds),
-    scenarioQuiesceTimeoutSeconds: Number(
-      seedEnv.find((entry) => entry.name === "CHASE_SETS_QUIESCE_TIMEOUT_SECONDS")?.value,
-    ),
-    scenarioRestoresWorkers: seedEnv.some(
-      (entry) => entry.name === "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS" && entry.value === "true",
-    ),
-    scenarioQuiescesWorkers: Boolean(seedStep?.run?.includes("--quiesce-workers true")),
-    advisoryResumesWorkerBeforeRbacRemoval,
-    advisoryAwaitsSeedJobTermination:
-      Boolean(awaitStep) &&
-      advisorySteps.indexOf(awaitStep) === advisorySteps.indexOf(seedStep) + 1 &&
-      String(awaitStep.if ?? "").includes("always()") &&
-      String(awaitStep.if ?? "").includes("steps.scenario_seed.outcome != 'skipped'") &&
-      String(awaitStep.run ?? "").includes(`node ${seedCleanup} "$GITHUB_WORKSPACE"`) &&
-      advisoryResumesWorkerBeforeRbacRemoval,
     bootstrapQuiescesWorkers:
       bootstrap.job?.quiesce?.enabled === true && bootstrap.job.quiesce.targetComponents?.includes("platform-worker"),
     bootstrapBeforeRollout: bootstrap.job?.hook?.events?.includes("pre-upgrade"),
@@ -476,29 +438,19 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       bootstrapSource.includes("withSchemaBootstrapLock(") &&
       bootstrapSource.includes('await runBootstrapPhase("seed-api-host"'),
     serializedGroups: [
-      groupFor(advisory, "staging-advisory-evidence"),
       groupFor(deploy, "deploy-staging"),
       groupFor(deploy, "reconcile-managed-postgres-ca-staging"),
       groupFor(representative, "refresh-representative-commerce-state"),
     ],
     serializedJobsDoNotCancel: [
-      doesNotCancel(advisory, "staging-advisory-evidence"),
       doesNotCancel(deploy, "deploy-staging"),
       doesNotCancel(deploy, "reconcile-managed-postgres-ca-staging"),
       doesNotCancel(representative, "refresh-representative-commerce-state"),
     ].every(Boolean),
-    dispatchesWithinDeploy: deploy.jobs["deploy-staging"].steps.some(
-      (step) => step.name === "Dispatch advisory staging evidence",
-    ),
   };
 }
 
 export function enforceStagingConnectionEnvelope(input) {
-  if (!input.advisoryAwaitsSeedJobTermination || !input.advisoryResumesWorkerBeforeRbacRemoval) {
-    throw new Error(
-      "Advisory scenario seed must await its Job termination and owner-fenced release before RBAC removal.",
-    );
-  }
   if (input.directUrls !== input.contextCount || input.directUrls < 1) {
     throw new Error("Staging bootstrap direct URL inventory does not match the context/control budget.");
   }
@@ -508,23 +460,14 @@ export function enforceStagingConnectionEnvelope(input) {
     !input.bootstrapUsesDedicatedLockPool ||
     !input.bootstrapUsesFullSpanLock ||
     !input.seedPoolsCapped ||
-    !input.scenarioQuiescesWorkers ||
-    !input.scenarioRestoresWorkers ||
-    !input.dispatchesWithinDeploy ||
     !input.serializedJobsDoNotCancel ||
-    input.serializedGroups[0] !== "platform-staging-advisory-evidence" ||
-    input.serializedGroups.slice(1).some((group) => group !== stagingGroup)
+    input.serializedGroups.length !== 3 ||
+    input.serializedGroups.some((group) => group !== stagingGroup)
   ) {
-    throw new Error(
-      "Staging bootstrap, advisory owner-fenced seed yield, and rollout must retain their enforced phases.",
-    );
+    throw new Error("Staging bootstrap, operator seed, and rollout must retain their enforced phases.");
   }
-  if (
-    !Number.isInteger(input.bootstrapPoolMax) ||
-    input.bootstrapPoolMax < 1 ||
-    input.scenarioPoolMax !== input.bootstrapPoolMax
-  ) {
-    throw new Error("Staging bootstrap and advisory Jobs must share a positive per-URL direct pool cap.");
+  if (!Number.isInteger(input.bootstrapPoolMax) || input.bootstrapPoolMax < 1) {
+    throw new Error("Staging bootstrap must have a positive per-URL direct pool cap.");
   }
   if (
     !input.workerSettlementBootstrapBound ||
@@ -581,7 +524,6 @@ export function enforceStagingConnectionEnvelope(input) {
       input.workerTerminationGraceSeconds,
       input.productionWorkerTerminationGraceSeconds,
       input.bootstrapQuiesceTimeoutSeconds,
-      input.scenarioQuiesceTimeoutSeconds,
     ].every((seconds) => Number.isInteger(seconds) && seconds > 0)
   ) {
     throw new Error("Worker termination graces and quiesce timeouts must be positive whole seconds.");
@@ -639,7 +581,7 @@ export function enforceStagingConnectionEnvelope(input) {
   // One admitted holder across the fleet: a host pass (three sessions, a
   // multi-source shared group's sources plus target and control, or the contexts a
   // listed job keeps open plus control) or a starting worker's direct Settlement
-  // bootstrap pool. Workers are quiesced in bootstrap and advisory phases. A listed
+  // bootstrap pool. Workers are quiesced in the bootstrap phase. A listed
   // job that runs apart adds a second holder, and one that delivers a third.
   const hostPass = nativeHostPassSessions(
     input.nativeProjectionGroups ?? "",
@@ -669,11 +611,6 @@ export function enforceStagingConnectionEnvelope(input) {
   const drainOverlap = (quiesceTimeoutSeconds, graceSeconds, overlap) =>
     quiesceTimeoutSeconds >= graceSeconds + QUIESCE_POD_REMOVAL_MARGIN_SECONDS ? 0 : overlap;
   const drains = {
-    advisory: drainOverlap(
-      input.scenarioQuiesceTimeoutSeconds,
-      input.workerTerminationGraceSeconds,
-      input.previousRelays + dispatchers.steady + categoryHost,
-    ),
     bootstrap: drainOverlap(
       input.bootstrapQuiesceTimeoutSeconds,
       input.workerTerminationGraceSeconds,
@@ -724,7 +661,6 @@ export function enforceStagingConnectionEnvelope(input) {
       categoryHost +
       workerStarts,
     representative: baseline + seed + workerStarts,
-    advisory: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.advisory,
     bootstrap: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.bootstrap,
   };
   // Only a rollout runs two API generations; every other phase runs the steady API replicas.

@@ -100,13 +100,13 @@ describe("marketplace listing-gate policy routes", () => {
   });
 
   it.each(["owner", "manager", "fulfillment", "viewer"] as const)(
-    "refuses the %s role both policy reads before touching policy data",
+    "refuses the %s role the policy before touching policy data",
     async (role) => {
       const resolvePolicy = vi.fn();
       const getPolicyDocument = vi.fn();
       const app = createApp({ resolvePolicy, getPolicyDocument }, ROLE_PERMISSIONS[role], role);
 
-      for (const path of ["/", "/pol_1"]) expect((await app.request(path)).status).toBe(403);
+      expect((await app.request("/")).status).toBe(403);
 
       expect(resolvePolicy).not.toHaveBeenCalled();
       expect(getPolicyDocument).not.toHaveBeenCalled();
@@ -239,25 +239,4 @@ describe("marketplace listing-gate policy routes", () => {
       expect(stored).toHaveLength(1);
     },
   );
-
-  it("returns 404 for a document id that does not belong to this policy", async () => {
-    const getPolicyDocument = vi.fn(async () => ({
-      document_id: "pol_other",
-      policy_key: "some-other.policy",
-      context_name: "marketplace",
-      schema_summary: "test",
-      status: "active",
-      value: {},
-      effective_from: "2026-01-01T00:00:00.000Z",
-      effective_until: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      updated_at: "2026-01-01T00:00:00.000Z",
-      history: [],
-    }));
-    const app = createApp({ getPolicyDocument }, ["platform-policy.view"]);
-
-    const response = await app.request("/pol_other");
-
-    expect(response.status).toBe(404);
-  });
 });

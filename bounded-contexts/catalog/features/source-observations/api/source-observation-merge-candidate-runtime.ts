@@ -23,11 +23,9 @@ import {
 } from "../domain/catalog-merge-candidate";
 import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES, type SourceObservationState } from "../domain/domain";
 import {
-  listSourceObservationsForCandidateMatching,
   listSourceObservationsByIds,
   listCatalogMergeCandidateIdsForScopeRecords,
   CATALOG_MERGE_CANDIDATE_MATCHING_STATUSES,
-  type SourceObservationFilterScope,
   type SourceObservationListRow,
 } from "../read-model/queries";
 import {
@@ -48,11 +46,9 @@ import { catalogProviderProfileVersionLookupKey } from "./source-observation-run
 import type {
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationRecordInput,
-  CatalogMergeCandidateGenerationResult,
   CatalogMergeCandidateActionResult,
   CatalogMergeCandidateServices,
 } from "./source-observation-runtime-contracts";
-import { normalizeOptionalKey, normalizeCandidateGenerationScope } from "./source-observation-job-serialization";
 import {
   catalogMergeCandidateReviewActor,
   catalogMergeCandidateStreamId,
@@ -123,28 +119,6 @@ export function createSourceObservationMergeCandidateRuntime({
       evolve: evolveCatalogMergeCandidate,
       decide: decideCatalogMergeCandidate,
     });
-
-  async function generateCatalogMergeCandidates(input: {
-    syncRunId?: string | null;
-    scope?: SourceObservationFilterScope;
-    context: EventStoreContext;
-  }): Promise<CatalogMergeCandidateGenerationResult> {
-    const syncRunId = normalizeOptionalKey(input.syncRunId);
-    const scope = normalizeCandidateGenerationScope(input.scope ?? {}, syncRunId);
-    const observations = await listSourceObservationsForCandidateMatching(deps.db, scope);
-    const generated = await persistCatalogMergeCandidatesFromObservations(observations, input.context);
-
-    return {
-      syncRunId,
-      scope,
-      observationCount: observations.length,
-      matchedObservationCount: observations.length - generated.exclusions.length,
-      excludedObservationCount: generated.exclusions.length,
-      candidateCount: generated.candidates.length,
-      candidates: generated.candidates,
-      exclusions: generated.exclusions,
-    };
-  }
 
   async function persistCatalogMergeCandidatesFromObservations(
     observations: readonly SourceObservationListRow[],
@@ -703,7 +677,6 @@ export function createSourceObservationMergeCandidateRuntime({
   }
 
   const services: CatalogMergeCandidateServices = {
-    generateCatalogMergeCandidates,
     promoteCatalogMergeCandidate: async (input) => {
       const read = await loadCatalogMergeCandidateAtVersion(input.candidateId, input.expectedVersion);
       const events = decideCatalogMergeCandidate(read.state, {
