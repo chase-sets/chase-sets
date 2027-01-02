@@ -76,6 +76,7 @@ it("binds list lookahead, exact count and only the visible item IDs for market h
     ["lookup", ["fixture-set", ["set", "expansion"]]],
     ["printings", [["3:setref_set"]]],
     ["references", [["ref_set"]]],
+    ["sections", ["ref_set", ["set", "expansion"]]],
     ["grid-list", ["active", "set", ["ref_set"], 61]],
     ["grid-count", ["active", "set", ["ref_set"]]],
     ["grid-market", [["visible"]]],

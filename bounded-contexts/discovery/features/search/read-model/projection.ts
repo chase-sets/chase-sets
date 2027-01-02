@@ -1189,9 +1189,11 @@ function buildReferenceFieldFilterValues(
     return [];
   }
 
-  return collectReferenceRecords(reference).map((record, index) => {
-    const fieldId = index === 0 ? fieldValue.fieldId : `${fieldValue.fieldId}:${record.typeKey}`;
-    const label = index === 0 ? definition.name : `${definition.name} ${titleizeKey(record.typeKey)}`;
+  return collectReferenceRecords(reference).map((record) => {
+    // A gallery is a section of its release, so an item of it is of both by the same Field.
+    const isOwn = record.typeKey === reference.typeKey;
+    const fieldId = isOwn ? fieldValue.fieldId : `${fieldValue.fieldId}:${record.typeKey}`;
+    const label = isOwn ? definition.name : `${definition.name} ${titleizeKey(record.typeKey)}`;
     const sort = fieldFacetSortMetadata({
       fieldId,
       label,

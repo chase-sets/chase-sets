@@ -117,6 +117,7 @@ describe("revocation release CLI decisions", () => {
     floorDigests = [minimumDigest],
     servingDigest = imageDigest,
     apiPods = [["platform-api"]],
+    worker = ["platform-worker"],
   } = {}) {
     let floor = absent
       ? null
@@ -149,7 +150,7 @@ describe("revocation release CLI decisions", () => {
     const pods = {
       items: [
         ...apiPods.map((containers, index) => pod(`platform-api${index ? `-${index}` : ""}`, containers)),
-        pod("platform-worker", ["platform-worker"]),
+        pod("platform-worker", worker),
       ],
     };
     const run = vi.fn((file, command, input) => {
@@ -608,6 +609,23 @@ describe("revocation release CLI decisions", () => {
         "platform-api",
       ]);
       expect(f.writes[0].replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-worker"]);
+    });
+    it.each([
+      ["in its place", ["platform-worker-native"], "/usr/local/bin/chase-sets-platform-api"],
+      ["beside it", ["platform-worker", "platform-worker-native"], "env"],
+    ])("activate asks what a worker supports with the native worker %s", async (_where, worker, program) => {
+      const f = fixture({ absent: true, worker, statuses: [dormant] });
+      await main(args("activate"), f);
+      const asked = f.calls.filter((call) => call.at(-1) === "--support" && call[4] === "synthetic-platform-worker");
+      expect(asked.map((call) => call.slice(5, 9))).toEqual([["-c", worker[0], "--", program]]);
+      if (worker.length === 1) expect(asked[0].slice(9)).toEqual(["activate-agent-grant-revocation", "--support"]);
+      expect(f.writes[0].replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-worker"]);
+    });
+    it("activate fences nothing where the native worker does not say that it supports them", async () => {
+      const f = fixture({ absent: true, worker: ["platform-worker-native"], statuses: [dormant], supportStdout: "{}" });
+      await expect(main(args("activate"), f)).rejects.toThrow("revocation_census_unsupported_member");
+      expect(f.applied).toEqual([]);
+      expect(f.spawn).not.toHaveBeenCalled();
     });
     it("the native commands are those of its program, at the chart's address", () => {
       const read = (path) => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8");
@@ -1101,7 +1119,7 @@ describe("revocation-floor serving membership and admission", () => {
       expect(() => captureServingSet({ ...options, pods: changed, support: supported })).toThrow();
     },
   );
-  describe("the native API host", () => {
+  describe("the native hosts", () => {
     const withNative = (change = () => {}) => {
       const changed = pods();
       const [api] = changed.items;
@@ -1111,7 +1129,7 @@ describe("revocation-floor serving membership and admission", () => {
       change(api);
       return { ...options, pods: changed, support };
     };
-    it("is the same member as the TypeScript API beside it, and a member in its place", () => {
+    it("of the API is the same member as the TypeScript one beside it, and a member in its place", () => {
       const alone = withNative((api) => {
         api.spec.containers.shift();
         api.status.containerStatuses.shift();
@@ -1133,10 +1151,25 @@ describe("revocation-floor serving membership and admission", () => {
     ])("is refused with %s", (_what, change) => {
       expect(() => captureServingSet(withNative(change))).toThrow(/^revocation_census_(invalid|unsupported)_member$/);
     });
+    it("of the worker is a member in its place, and none beside the API", () => {
+      const before = captureServingSet({ ...options, pods: pods(), support });
+      const named = (name, at) => {
+        const changed = pods();
+        const pod = at(changed.items);
+        pod.spec.containers[0].name = name;
+        pod.status.containerStatuses[0].name = name;
+        return { ...options, pods: changed, support };
+      };
+      const ofWorker = (items) => items.find((pod) => pod.spec.containers[0].name === "platform-worker");
+      expect(captureServingSet(named("platform-worker-native", ofWorker))).toEqual(before);
+      const mixed = (api) => (api.spec.containers[1] = { ...api.spec.containers[1], name: "platform-worker-native" });
+      expect(() => captureServingSet(withNative(mixed))).toThrow("revocation_census_invalid_member");
+    });
     it("is held to the admitted images", () => {
       const input = { namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests: [imageDigest] };
       const [{ spec }] = admissionResources({ ...input, frozen: false });
-      const isServing = "c.name in ['platform-api', 'platform-worker', 'platform-api-native']";
+      const names = ["platform-api", "platform-worker", "platform-api-native", "platform-worker-native"];
+      const isServing = `c.name in [${names.map((name) => `'${name}'`).join(", ")}]`;
       expect(spec.matchConditions[0].expression).toContain(`.spec.containers.exists(c, ${isServing})`);
       expect(spec.validations[0].expression).toContain(`.spec.containers.filter(c, ${isServing}).all(c, `);
     });
@@ -1480,16 +1513,20 @@ describe("session-generation-floor-receipt", () => {
       ).toBe(true);
     });
 
-    it("asks the native host where the TypeScript API is gone", async () => {
+    it.each([
+      ["API", "platform-api-b", "platform-api-native"],
+      ["worker", "platform-worker-a", "platform-worker-native"],
+    ])("asks the native host where the TypeScript %s is gone", async (_what, name, container) => {
       const mixed = pods();
-      mixed.items[1] = member("platform-api-b", "platform-api-native");
+      const at = mixed.items.findIndex((pod) => pod.metadata.name === name);
+      mixed.items[at] = member(name, container);
       const f = cluster([mixed, mixed]);
 
       await main(args(), { run: f.run, now: () => options.now });
 
-      expect(f.calls.find((call) => call[1] === "exec" && call[4] === "platform-api-b").slice(5)).toEqual([
+      expect(f.calls.find((call) => call[1] === "exec" && call[4] === name).slice(5)).toEqual([
         "-c",
-        "platform-api-native",
+        container,
         "--",
         "/usr/local/bin/chase-sets-platform-api",
         "report-session-generation-capability",

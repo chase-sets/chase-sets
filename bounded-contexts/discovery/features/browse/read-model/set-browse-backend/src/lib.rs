@@ -1,8 +1,10 @@
 mod editions;
 mod search_grid;
+mod sections;
 
 pub use editions::{PrintingCount, SetEdition, SetPrintings};
 pub use search_grid::{SetGridError, read_set_grid};
+pub use sections::{SectionRow, SetRelease, SetSection, SetSections};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -210,6 +212,11 @@ pub trait SetBrowseReads {
         read: SetPrintings<'_>,
     ) -> impl Future<Output = Result<Vec<PrintingCount>, Self::Error>> + Send;
 
+    fn set_sections(
+        &mut self,
+        read: SetSections<'_>,
+    ) -> impl Future<Output = Result<Vec<SectionRow>, Self::Error>> + Send;
+
     fn search_grid(
         &mut self,
         read: SetGrid<'_>,
@@ -233,6 +240,10 @@ pub struct SetPage<Item> {
     pub editions: Vec<SetEdition>,
     /// The edition this page is of, or None when it is of the whole release.
     pub edition: Option<SetEdition>,
+    /// The release this set is a section of, as a gallery is, or None when it is none.
+    pub release: Option<SetRelease>,
+    /// The sections of the release, whose items its own page has too.
+    pub sections: Vec<SetSection>,
     pub items: Vec<Item>,
     pub updated_at: String,
 }
@@ -276,6 +287,10 @@ pub async fn browse_set<S: SetBrowseReads>(
             .add(rows)
             .map_err(|NullRelationship| SetBrowseError::NullRelationship)?;
     }
+    let id = &set.reference_record_id;
+    let release_id = sections::release_of(id, graph.get(id));
+    let rows = reads.set_sections(SetSections { release_id }).await;
+    let (release, sections) = sections::of(id, release_id, &rows.map_err(SetBrowseError::Read)?);
     let game = graph.nearest(&set.reference_record_id, "product-line");
     let game = game.map(|game| game.name.clone());
     let GridResult { total, items } = reads
@@ -306,6 +321,8 @@ pub async fn browse_set<S: SetBrowseReads>(
         item_count: total.unwrap_or(items.len()),
         editions,
         edition: own,
+        release,
+        sections,
         items,
         updated_at: set.updated_at,
     }))
