@@ -356,7 +356,8 @@ impl Routes {
         let role = acting.as_ref().map(|acting| acting.role_key.as_str());
         let dbs = [&self.db, &self.marketplace];
         // These go through a whole file, or ask several contexts. One that needs more than a request may
-        // have is left to the TypeScript API as long as nothing of it is stored.
+        // have is left to the TypeScript API as long as nothing of it is stored. A corrected card's photos are
+        // also copied in the bucket; the other host writes the same files under the same keys.
         let large = [
             IMPORTS,
             IMPORT_ROW,

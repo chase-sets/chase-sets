@@ -605,6 +605,9 @@ list for it.
 30. A draft of a corrected card whose account has no terms in force is 500 here. The TypeScript answers 400 with a
     sentence. In the answer of a correction both say `unfinished`.
 
+31. Where the connection ends before the COMMIT that moves a corrected card is answered, this host reads the card
+    again and goes on from what it finds. The TypeScript answers 500, and asking again goes on from there.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
