@@ -1592,7 +1592,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("the matches", 25753, 0xe92a_5420_0ad4_d32d),
             ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),
-            ("a mapping's decisions", 16328, 0x89e3_ae35_707d_f488),
+            ("a mapping's decisions", 16558, 0x2336_4c3b_1a2e_151c),
             ("product domains", 4616, 0xf04c_3be8_5d50_82ca),
             ("a product domain's names", 388, 0x490d_0221_5560_7258),
             ("the stops", 5356, 0x0bef_a77b_1076_4b74),
