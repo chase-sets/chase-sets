@@ -5,7 +5,8 @@ use crate::ownership::{matches, parameters};
 use chase_sets_api_mounts::Context;
 use corten::http::Method;
 
-/// Routes of the TypeScript API that no crate has a rule for. What is not among them is still counted, by its area.
+/// Routes of the TypeScript API that no crate has a rule for, all of them. What is asked for besides is no route of it,
+/// and is counted by its area.
 const READS: &[&str] = &[
     // The TypeScript Auth asks Identity these, over this host. They go with it.
     "/api/identity/internal/auth/registration-consent",
@@ -84,8 +85,37 @@ mod tests {
         }
     }
 
+    /// Told to answer alone, the host says of an address without a route that nobody has it. So each route of the
+    /// TypeScript API has a rule here, or is known to be missing.
     #[test]
-    fn a_route_without_a_rule_is_named_by_its_template_or_its_area() {
+    fn every_route_of_the_typescript_api_is_known() {
+        let routes: Vec<&str> = serde_json::from_str(include_str!("typescript-routes.json")).unwrap();
+        assert!(routes.len() > 1_000);
+        let rules = || CONTEXTS.iter().map(|context| &context.mount);
+        let ruled = rules().flat_map(|mount| mount.rules);
+        let ruled = ruled.map(|rule| (rule.method.as_str(), rule.path));
+        let left = rules().flat_map(|mount| mount.relayed);
+        let left = left.map(|one| (one.method.as_str(), one.path));
+        let reads = READS.iter().map(|path| ("GET", *path));
+        let changes = CHANGES.iter().map(|path| ("POST", *path));
+        let known = ruled.chain(left).chain(reads).chain(changes);
+        let known = known.map(|(method, path)| format!("{method} {}", shape(path)));
+        let known: std::collections::BTreeSet<_> = known.collect();
+        let unknown = routes.iter().filter(|route| !known.contains(**route));
+        let unknown: Vec<_> = unknown.collect();
+        assert!(unknown.is_empty(), "{unknown:#?}");
+    }
+
+    /// A template without the names of its parameters, which the two APIs choose for themselves.
+    fn shape(path: &str) -> String {
+        let names = path.split('/').map(|name| match name {
+            name if name.starts_with("{*") => "*",
+            name if name.starts_with('{') => "{}",
+            name => name,
+        });
+        names.collect::<Vec<_>>().join("/")
+    }
+
         let user = "/api/identity/internal/auth/users/usr_1/contact-proof";
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));

@@ -61,6 +61,13 @@ pub struct Left {
     pub why: Why,
 }
 
+impl Left {
+    /// Whether no API has such a route. `unported` lists those that only the TypeScript API has.
+    pub const fn is_unknown(&self) -> bool {
+        self.route.is_none()
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum OwnershipRefused {
     UnknownContext(String),

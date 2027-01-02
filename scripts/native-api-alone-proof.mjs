@@ -39,24 +39,25 @@ export function readProcesses(output) {
 }
 
 /**
- * What the host's log says it refused, as `{ method, route, reason, count }`. A route of no known area (`none`) is
- * told apart: anybody can ask a preview's address for a path that no API has.
+ * What the host's log says it did not answer, as `{ method, route, reason, count }`. An address that nobody has is
+ * told apart: anybody can ask a preview for one. The log names the first of a kind only.
  */
 export function readRefusals(log) {
   const counts = new Map();
   for (const line of log.replaceAll(/\u001b\[[\d;]*m/gu, "").split("\n")) {
-    const type = /\btype="platform-api\.native\.(relay-refused|relayed)"/u.exec(line)?.[1];
+    const type = /\btype="platform-api\.native\.(relay-refused|relayed|unknown-address)"/u.exec(line)?.[1];
     if (!type) continue;
     const told = (name) => new RegExp(`\\b${name}="([^"]*)"`, "u").exec(line)?.[1] ?? "untold";
-    const key = JSON.stringify([told("method"), told("route"), type === "relayed" ? "relayed" : told("reason")]);
+    const why = type === "relayed" ? type : told("reason");
+    const key = JSON.stringify([type === "unknown-address", told("method"), told("route"), why]);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  const all = [...counts].map(([key, count]) => {
-    const [method, route, reason] = JSON.parse(key);
-    return { method, route, reason, count };
-  });
-  const isUnknown = ({ route, reason }) => route === "none" && reason !== "relayed";
-  return { refused: all.filter((one) => !isUnknown(one)), unknown: all.filter(isUnknown) };
+  const found = { refused: [], unknown: [] };
+  for (const [key, count] of counts) {
+    const [isUnknown, method, route, reason] = JSON.parse(key);
+    found[isUnknown ? "unknown" : "refused"].push({ method, route, reason, count });
+  }
+  return found;
 }
 
 const kubectl = (args) =>
@@ -85,7 +86,7 @@ export function prove({ namespace, release }, run = kubectl) {
       const { refused, unknown } = readRefusals(run(["logs", ...inside, "--tail=-1"]));
       const told = ({ method, route, reason, count }) => `${method} ${route} (${reason}), count ${count}`;
       for (const one of refused) wrong.push(`it did not answer ${told(one)}`);
-      for (const one of unknown) lines.push(`${name}: refused a path that no API has: ${told(one)}`);
+      for (const one of unknown) lines.push(`${name}: was asked for an address that nobody has: ${told(one)}`);
       const limit = pod.spec.containers[0].resources?.limits?.memory ?? "none";
       const peak = peakBytes === null ? "not known" : `${Math.ceil(peakBytes / 2 ** 20)} MiB`;
       lines.push(`${name}: most memory ${peak}, limit ${limit}`);

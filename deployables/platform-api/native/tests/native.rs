@@ -811,8 +811,6 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
     for line in [
         "GET /api/lists/handed-back",
         "GET /api/lists/forecast",
-        "PUT /api/lists",
-        "GET /api/lists/",
         "GET /health",
         // What a handler leaves, and what there is no room for.
         "GET /api/lists/a/left",
@@ -826,6 +824,19 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
             (501, vec!["cache-control: no-store".to_owned()], refused),
             "{line}"
         );
+    }
+    // Nobody has these.
+    for line in [
+        "PUT /api/lists",
+        "GET /api/lists/",
+        "GET /api/lists/%61",
+        "GET /mcp",
+        "GET /.well-known/openid-configuration",
+        "GET /wp-login.php",
+    ] {
+        let answer = ask(host, request(line, &[], ""), &["cache-control", "content-type"]).await;
+        let kind = vec!["content-type: text/plain; charset=UTF-8".to_owned()];
+        assert_eq!(answer, (404, kind, "404 Not Found".to_owned()), "{line}");
     }
     let own = ask(host, request("GET /api/lists/a", &[], ""), &[]).await;
     assert_eq!(own.0, 200);
