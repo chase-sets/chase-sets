@@ -1,7 +1,14 @@
 import { expect, it } from "vitest";
 import { tcgplayerLiveExportHeader } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { module as channelsModule } from "../../../index";
-import { connectionId, describeDb, liveExportDatabase } from "./test-support";
+import {
+  admitExport,
+  connectionId,
+  describeDb,
+  liveExport,
+  liveExportDatabase,
+  liveExportRuntime,
+} from "./test-support";
 
 describeDb("live-export-snapshot manual golden parity", () => {
   const h = liveExportDatabase("live_export_manual_parity");
@@ -70,6 +77,7 @@ describeDb("live-export-snapshot manual golden parity", () => {
           ingested_at: new Date(at),
           captured_at: new Date(at),
           captured_at_source: capturedAtSource,
+          custom_listings: null,
         },
       ]);
       expect((await h.db.query("SELECT * FROM channel_inventory_snapshot_rows")).rows).toEqual([
@@ -148,5 +156,37 @@ describeDb("live-export-snapshot manual golden parity", () => {
     }
     expect(read.membershipCompleteness).toEqual({ kind: "complete", total: 1 });
     expect(read.rows).toHaveLength(1);
+    const kept = await h.db.query(
+      "SELECT custom_listings FROM channel_inventory_snapshots WHERE snapshot_id='cis_mixed_custom'",
+    );
+    expect(kept.rows).toEqual([
+      { custom_listings: [expect.objectContaining({ externalId: "C-123", quantity: 2, rowNumber: 3 })] },
+    ]);
+  });
+
+  it("keeps the connector's listings with photos, and null where an extension sends none", async () => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const older = liveExport(at);
+    const listing = {
+      externalId: "C-700",
+      productLine: "Pokemon",
+      setName: "Example Set",
+      productName: "Example Card",
+      title: "Example Card",
+      number: "4/62",
+      conditionText: "Near Mint",
+      quantity: 1,
+      priceAmountText: "120.00",
+      priceAmountMinor: 12_000,
+      photoUrl: "https://pictures.example/700.jpg",
+      rowNumber: 900,
+    };
+    await admitExport(h.db, "older", older);
+    await admitExport(h.db, "newer", { ...older, parsed: { ...older.parsed, customListings: [listing] } });
+    expect(await liveExportRuntime(h.db).consumeConnection(connectionId)).toBe(2);
+    const kept = await h.db.query(
+      "SELECT custom_listings FROM channel_inventory_snapshots WHERE surface='live' ORDER BY snapshot_generation",
+    );
+    expect(kept.rows).toEqual([{ custom_listings: null }, { custom_listings: [listing] }]);
   });
 });
