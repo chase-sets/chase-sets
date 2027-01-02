@@ -7753,6 +7753,43 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             item["image_fallback"] = Value::Null;
             Json(item).into_response()
         }
+        // A box with a card twice, a pack that may hold something else, and what the page leaves out: a part
+        // nothing is known to be, a draft, one version's own part and a part named twice. The card comes in the box.
+        "box" => {
+            let end = |id: &str, status: &str| {
+                json!({
+                    "catalog_item_id": format!("cat_{id}"), "slug": id, "title": format!("The {id}"), "subtitle": "Base Set",
+                    "status": status, "image_urls": [format!("/fake-cdn/{id}.png")], "product_asset_sets": [], "image_fallback": null,
+                })
+            };
+            let line = |container: Value, contained: Value, quantity: Value, policy: Value, options: Value| {
+                json!({
+                    "line_id": "pcl", "container_catalog_item_id": "cat_a", "container_product_id": null,
+                    "contained_catalog_item_id": null, "contained_product_id": null, "contained_selected_options": null,
+                    "container_selected_options": options, "container_item": container, "contained_item": contained,
+                    "quantity": quantity, "content_type_id": "pct_seed_card", "content_type_label": "Card",
+                    "inclusion_policy_id": policy["id"], "inclusion_policy_label": policy["label"],
+                    "resolution_status": "resolved", "target_lifecycle_status": "active", "updated_at": "2027-01-01",
+                })
+            };
+            let sure = json!({ "id": "pcp_seed_guaranteed", "label": "Guaranteed" });
+            let perhaps = json!({ "id": "pcp_seed_randomized", "label": "Randomized" });
+            let mut item = item();
+            item["slug"] = json!("box");
+            item["contents"] = json!([
+                line(end("box", "active"), end("promo", "active"), json!(2), sure.clone(), Value::Null),
+                line(end("box", "active"), end("pack", "active"), Value::Null, perhaps.clone(), json!([])),
+                line(end("box", "active"), end("promo", "active"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), Value::Null, json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("hidden", "draft"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("other", "active"), json!(1), sure.clone(), json!([{ "dimensionId": "d", "optionId": "o" }])),
+            ]);
+            item["included_in"] = json!([
+                line(end("case", "active"), end("box", "active"), json!(6), sure, Value::Null),
+                line(end("old-case", "archived"), end("box", "active"), json!(6), perhaps, Value::Null),
+            ]);
+            Json(item).into_response()
+        }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
         // which has a form instead.
         "standard-set" | "master-ball" | "said" | "sealed" => {
@@ -10206,6 +10243,34 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     let (status, _, html) = pilot.send(get("/items/unlisted", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("similar-items"), "{html}");
+}
+
+#[tokio::test]
+async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_in() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/items/box", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |id: &str| {
+        let at = html.find(&format!(r#"aria-labelledby="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
+        (at, &html[at..at + html[at..].find("</section>").unwrap()])
+    };
+    let book = html.find(r#"id="market-book""#).unwrap();
+    let (above, inside) = part("item-contents");
+    let (below, products) = part("item-included-in");
+    assert!(above < book && book < below, "around the market book: {html}");
+    // Each known, public part once, with how many there are and whether every copy has it.
+    assert_eq!(inside.matches("<li").count(), 2, "{inside}");
+    assert_eq!(hrefs(inside, "The promo"), ["/items/promo"], "{inside}");
+    assert_eq!(hrefs(inside, "The pack"), ["/items/pack"], "{inside}");
+    let words = text(inside);
+    assert!(words.contains("What's inside") && words.contains("There may be more in the package."), "{words}");
+    assert!(words.contains("Quantity: 2") && words.contains("Randomized") && !words.contains("Guaranteed"), "{words}");
+    assert_eq!(products.matches("<li").count(), 1, "{products}");
+    assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
+    assert!(text(products).contains("Comes in") && text(products).contains("Quantity: 6"), "{products}");
+    // Neither part when the catalog has nothing to say.
+    let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
+    assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");
 }
 
 #[tokio::test]

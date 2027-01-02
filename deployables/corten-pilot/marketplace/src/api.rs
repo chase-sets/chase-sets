@@ -3017,6 +3017,38 @@ pub struct Item {
     /// Listings of the item's products that `market_listings` leaves out.
     #[serde(default)]
     pub market_product_listings: Vec<Listing>,
+    /// What comes in the product, as far as the catalog has it.
+    #[serde(default)]
+    pub contents: Vec<ContentLine>,
+    /// The products it comes in.
+    #[serde(default)]
+    pub included_in: Vec<ContentLine>,
+}
+
+/// One thing in a product (`DiscoveryProductContentLine`). The list may be incomplete: the catalog does not
+/// record whether it is.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContentLine {
+    /// The options the line is about, or none when it is true of every version of the product.
+    #[serde(default)]
+    pub container_selected_options: Option<Vec<serde_json::Value>>,
+    /// Null while nothing in the catalog is known to be it.
+    pub container_item: Option<LinkedItem>,
+    pub contained_item: Option<LinkedItem>,
+    /// Unknown or not the same in every copy when absent.
+    pub quantity: Option<u32>,
+    pub inclusion_policy_id: Option<String>,
+    /// How sure it is to be in there, in the catalog's words.
+    pub inclusion_policy_label: Option<String>,
+}
+
+/// The item at one end of a [`ContentLine`].
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LinkedItem {
+    /// `active` or not, as an item's own.
+    pub status: String,
+    #[serde(flatten)]
+    pub item: SimilarItem,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

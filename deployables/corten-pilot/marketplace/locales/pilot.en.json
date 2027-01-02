@@ -1092,6 +1092,10 @@
     "restock_pending": "Restock decisions are still updating. Reload this page in a moment."
   },
   "item": {
+    "contents_title": "What's inside",
+    "contents_about": "These are the parts we know of. There may be more in the package.",
+    "contents_quantity": "Quantity: {count}",
+    "included_in_title": "Comes in",
     "buy_title": "Buy this product",
     "sell_title": "Sell this product",
     "any_seller": "Buy from any seller",

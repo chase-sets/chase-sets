@@ -4,6 +4,8 @@
 //! (`ItemDetailMarketBook`). Every choice is a link to the same page with the choice in its
 //! address (`items::Address`); a dimension with more than five options is a GET form. Corten's
 //! keep-place navigation keeps the reader on those controls while reading the new selection.
+use std::collections::HashSet;
+
 use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
@@ -36,7 +38,9 @@ use super::{
     search_page::identity,
 };
 use crate::{
-    api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
+    api::{
+        ContentLine, FieldValue, Item, LinkedItem, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem,
+    },
     app::url,
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
     category_names::CategoryName,
@@ -514,7 +518,9 @@ pub fn ItemDetail<'a>(
                 <Rail t={t} screen={screen} address={address} slug={slug} notice={notice} />
             </div>
             <div class={Below}>
+                <Contents t={t} p={p} lines={&item.contents} />
                 <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
+                <IncludedIn t={t} p={p} lines={&item.included_in} />
                 if !screen.similar.is_empty() {
                     <Similar t={t} items={&screen.similar} />
                 }
@@ -658,6 +664,70 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
     }
 }
 
+/// What a line says of the thing in the package: how many, and when it is not in every copy, that.
+fn inclusion(p: Pilot, line: &ContentLine) -> Vec<String> {
+    let several = line.quantity.filter(|n| *n > 1).map(|n| p.item_contents_quantity(n).to_string());
+    let sure = line.inclusion_policy_id.as_deref() == Some(GUARANTEED);
+    let policy = line.inclusion_policy_label.as_deref().filter(|label| !sure && !label.is_empty()).map(str::to_owned);
+    several.into_iter().chain(policy).collect()
+}
+
+/// Catalog's policy for a part every copy of the product has (`pcp_seed_guaranteed`).
+const GUARANTEED: &str = "pcp_seed_guaranteed";
+
+/// The lines whose other end can be looked at, each item once. A line about some versions of the product alone
+/// is left out, since nothing here says which.
+fn linked<'a>(
+    lines: &'a [ContentLine],
+    end: impl Fn(&'a ContentLine) -> Option<&'a LinkedItem>,
+) -> Vec<(&'a ContentLine, &'a SimilarItem)> {
+    let mut seen = HashSet::new();
+    lines
+        .iter()
+        .filter(|line| line.container_selected_options.as_ref().is_none_or(Vec::is_empty))
+        .filter_map(|line| Some((line, end(line)?)))
+        .filter(|(_, linked)| linked.status == "active" && seen.insert(linked.item.catalog_item_id.as_str()))
+        .map(|(line, linked)| (line, &linked.item))
+        .collect()
+}
+
+/// What comes in a sealed product. Above the market book, because it is what the price buys.
+#[component(css = ItemDetail)]
+fn Contents<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render {
+    let inside = linked(lines, |line| line.contained_item.as_ref());
+    html! {
+        if !inside.is_empty() {
+            <section class={SimilarSection} aria-labelledby="item-contents">
+                <h2 class={PartTitle {}} id="item-contents">{p.item_contents_title()}</h2>
+                <p class={Muted}>{p.item_contents_about()}</p>
+                <ul class={ItemShelf {}}>
+                    for (line, item) in &inside {
+                        <Alike t={t} item={item} notes={inclusion(p, line)} />
+                    }
+                </ul>
+            </section>
+        }
+    }
+}
+
+/// The products a card, or anything else, comes in.
+#[component(css = ItemDetail)]
+fn IncludedIn<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render {
+    let products = linked(lines, |line| line.container_item.as_ref());
+    html! {
+        if !products.is_empty() {
+            <section class={SimilarSection} aria-labelledby="item-included-in">
+                <h2 class={PartTitle {}} id="item-included-in">{p.item_included_in_title()}</h2>
+                <ul class={ItemShelf {}}>
+                    for (line, item) in &products {
+                        <Alike t={t} item={item} notes={inclusion(p, line)} />
+                    }
+                </ul>
+            </section>
+        }
+    }
+}
+
 /// Items like this one, a shelf of the tiles Browse draws. Below the market book, so each picture is
 /// `loading="lazy"`.
 #[component(css = ItemDetail)]
@@ -667,7 +737,7 @@ fn Similar<'a>(t: ItemMsg, items: &'a [SimilarItem]) -> impl Render {
             <h2 class={PartTitle {}} id="similar-items">{t.similar_title()}</h2>
             <ul class={ItemShelf {}}>
                 for item in items {
-                    <Alike t={t} item={item} />
+                    <Alike t={t} item={item} notes={Vec::new()} />
                 }
             </ul>
         </section>
@@ -675,7 +745,7 @@ fn Similar<'a>(t: ItemMsg, items: &'a [SimilarItem]) -> impl Render {
 }
 
 #[component(css = ItemDetail)]
-fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
+fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem, notes: Vec<String>) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let image = similar_image(item);
@@ -695,6 +765,9 @@ fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
                 }
                 if let Some(printing) = item.printing() {
                     <p class={TilePrinting {}}>{printing}</p>
+                }
+                for note in &notes {
+                    <p class={TileNote {}}>{note}</p>
                 }
             </div>
         </li>
