@@ -1,9 +1,13 @@
-import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
+import {
+  normalizeTcgplayerExportRow,
+  parseTcgplayerMoneyToMinorUnits,
+} from "@chase-sets/tcgplayer-market-observations/live-export";
 import {
   tcgplayerLocalSnapshotRowCeiling,
   type ChannelExportSchemaPin,
   type ChannelExportSurface,
   type ParsedTcgplayerExport,
+  type TcgplayerCustomListing,
   type TcgplayerExportParseDiagnostics,
   type TcgplayerExportIngestLimits,
   type TcgplayerExportParseResult,
@@ -70,7 +74,7 @@ export function parseTcgplayerFullExportWithDiagnostics(
   }
   const rows: TcgplayerParsedExportRow[] = [];
   const identities = new Set<string>();
-  let customListingRowCount = 0;
+  const customListings: TcgplayerCustomListing[] = [];
   for (const [index, fields] of records.entries()) {
     if (fields.length !== header.length) return { kind: "refused", reason: "row-width-mismatch" };
     const columns = Object.fromEntries(header.map((column, index) => [column, fields[index]!]));
@@ -79,7 +83,7 @@ export function parseTcgplayerFullExportWithDiagnostics(
     if (stock.kind === "custom") {
       if (identities.has(`custom:${stock.id}`)) return { kind: "refused", reason: "duplicate-row-identity" };
       identities.add(`custom:${stock.id}`);
-      customListingRowCount += 1;
+      customListings.push(readCustomListing(stock.id, columns, index + 2));
       continue;
     }
     const conditionText = columns.Condition || null;
@@ -110,7 +114,38 @@ export function parseTcgplayerFullExportWithDiagnostics(
     completeness: "unverified",
     rows,
   };
-  return { parsed, customListingRowCount };
+  return { parsed, customListingRowCount: customListings.length, customListings };
+}
+
+// A value that cannot be read is kept as not known: one odd listing must not refuse the whole export.
+function readCustomListing(
+  externalId: string,
+  columns: Readonly<Record<string, string>>,
+  rowNumber: number,
+): TcgplayerCustomListing {
+  // PostgreSQL stores neither a NUL nor half a character in json.
+  const cell = (column: string) => {
+    const text = columns[column] ?? "";
+    return text.includes("\0") || /\p{Cs}/u.test(text) ? "" : text;
+  };
+  const quantityText = cell("Total Quantity");
+  const quantity = /^(?:0|[1-9]\d{0,6})$/.test(quantityText) ? Number(quantityText) : null;
+  const priceAmountText = cell("TCG Marketplace Price");
+  const photo = URL.parse(cell("Photo URL"));
+  return {
+    externalId,
+    productLine: cell("Product Line"),
+    setName: cell("Set Name"),
+    productName: cell("Product Name"),
+    title: cell("Title"),
+    number: cell("Number"),
+    conditionText: cell("Condition") || null,
+    quantity: quantity !== null && quantity <= 1_000_000 ? quantity : null,
+    priceAmountText,
+    priceAmountMinor: parseTcgplayerMoneyToMinorUnits(priceAmountText),
+    photoUrl: photo?.protocol === "https:" ? `https://${photo.host}${photo.pathname}` : null,
+    rowNumber,
+  };
 }
 
 export function serializeCsv(header: readonly string[], rows: readonly Readonly<Record<string, string>>[]): string {

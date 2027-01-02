@@ -20,7 +20,7 @@ describe("the 1st Edition of a Japanese card", () => {
           normalized.cardVariantLabel,
         ]),
       ).toEqual([
-        [`tcgdex_ja_${record}`, id, "Standard Set"],
+        [`tcgdex_ja_${record}`, id, "Unlimited"],
         [`tcgdex_ja_${record}_1st_edition`, `${id}:1st-edition`, "1st Edition"],
       ]);
       // Both keep TCGdex's own marks.
@@ -49,8 +49,8 @@ describe("the 1st Edition of a Japanese card", () => {
 
   it("never takes the card's own key, whatever else TCGdex leaves out", () => {
     const details = [{ ...plain, stamp: ["1st Edition"] }];
-    expect(labels({ variants: normal, variants_detailed: details })).toEqual(["Standard Set*", "1st Edition"]);
-    expect(labels({ variants_detailed: details })).toEqual(["Standard Set*", "1st Edition"]);
+    expect(labels({ variants: normal, variants_detailed: details })).toEqual(["Unlimited*", "1st Edition"]);
+    expect(labels({ variants_detailed: details })).toEqual(["Unlimited*", "1st Edition"]);
   });
 
   it.each([true, false])("shares the card's products the same way whether the mark is %s", (firstEdition) => {
@@ -69,6 +69,6 @@ describe("the 1st Edition of a Japanese card", () => {
     // TCGdex BW8a-001.
     const details = [{ ...plain, stamp: ["1st-edition"] }];
     const marked = { firstEdition: true, normal: true };
-    expect(labels({ variants: marked, variants_detailed: details })).toEqual(["Standard Set*", "1st Edition"]);
+    expect(labels({ variants: marked, variants_detailed: details })).toEqual(["Unlimited*", "1st Edition"]);
   });
 });

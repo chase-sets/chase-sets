@@ -42,6 +42,8 @@ const SUGGESTIONS: &str = include_str!("../../../../search/read-model/suggestion
 const SIMILAR: &str = include_str!("../../../../search/read-model/similar-items.ts");
 const SET_ROUTES: &str = include_str!("../../../../browse/api/route.ts");
 const SET_QUERIES: &str = include_str!("../../../../browse/read-model/queries.ts");
+const SET_RUNTIME: &str = include_str!("../../../../browse/api/runtime.ts");
+const SET_DIRECTORY: &str = include_str!("../../../../browse/read-model/set-directory.ts");
 const SET_EDITIONS: &str = include_str!("../../../../browse/read-model/set-editions.ts");
 const SET_SECTIONS: &str = include_str!("../../../../browse/read-model/set-sections.ts");
 const SET_WORDS: &str = include_str!("../../../../browse/api/localization/locales/en.ts");
@@ -207,7 +209,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "const FACET_VALUE_LIMIT = ",
             "",
-            0xb234_0838_9c6e_20fb,
+            0xa057_d3d0_8192_b098,
         ),
         (
             RETRIEVAL,
@@ -247,9 +249,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             COUNTS,
-            "export type SearchFacetCache = ",
+            "export type SearchFacetCache<V = SearchFacets> = ",
             "",
-            0xf2a2_8a02_e9f1_36fc,
+            0xb413_3b37_c599_2986,
         ),
         (
             COUNT_ORDER,
@@ -344,6 +346,24 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SET_ROUTES,
+            "app.get(\"/\",",
+            "app.get(\"/:slug\"",
+            0x724f_7ca3_08e2_2655,
+        ),
+        (
+            SET_RUNTIME,
+            "export function createDiscoveryBrowseRuntime(",
+            "",
+            0x6d1c_0afc_4b84_3858,
+        ),
+        (
+            SET_DIRECTORY,
+            "export type DiscoverySetSummary",
+            "",
+            0x614c_b319_99a7_6827,
+        ),
+        (
+            SET_ROUTES,
             "app.get(\"/:slug\"",
             "\n  return app;",
             0x0f72_ab45_8e47_af56,
@@ -352,7 +372,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_QUERIES,
             "export const BROWSE_SET_ITEM_GRID_LIMIT",
             "",
-            0xe187_9c13_37fb_7239,
+            0xdf8e_9930_524f_0137,
         ),
         (
             SET_EDITIONS,

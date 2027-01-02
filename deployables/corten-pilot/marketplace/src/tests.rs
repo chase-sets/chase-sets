@@ -50,6 +50,8 @@ struct Stand {
     /// The prepaid balances refunds are asked of, by session (`prepaid_api`).
     prepaid: Arc<Mutex<HashMap<String, Prepaid>>>,
     illustrated_catalog: bool,
+    /// The list of every set fails, as before the API has it.
+    no_sets: bool,
     calls: Arc<Mutex<Vec<Call>>>,
     applied: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// The cart attempts the Checkout API kept, by id.
@@ -679,7 +681,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "answered_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -1338,6 +1340,13 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if uri.path() == "/api/realtime/public/events" || uri.path() == "/api/realtime/account/events" {
         return realtime(&uri);
+    }
+    if uri.path() == "/api/marketplace/sets" {
+        return if stand.no_sets {
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        } else {
+            Json(json!({ "sets": every_set() })).into_response()
+        };
     }
     if let Some(answer) = search(&uri, stand.illustrated_catalog) {
         return answer;
@@ -3415,6 +3424,33 @@ fn with_printings(mut sold: Value) -> Value {
     sold
 }
 
+/// Every set there is: fourteen of Pokemon in two series with a gallery and one not out yet, and one of Yu-Gi-Oh!
+/// in none.
+fn every_set() -> Value {
+    let game = |name: &str| match name {
+        "pokemon" => json!({ "id": "ref_pokemon", "key": "pokemon", "name": "Pok\u{e9}mon Trading Card Game" }),
+        _ => json!({ "id": "ref_yugioh", "key": "yugioh", "name": "Yu-Gi-Oh!" }),
+    };
+    let set = |id: &str, name: &str, of: &str, series: Option<&str>, date: Option<&str>, listed: u32| {
+        json!({
+            "reference_record_id": format!("ref_{id}"), "type_key": "expansion", "slug": id, "name": name, "code": id.to_uppercase(),
+            "game": game(of), "series": series, "release_date": date, "item_count": 102, "for_sale_count": listed, "release_id": null,
+        })
+    };
+    let mut sets = vec![
+        set("tomorrow", "Not Out Yet", "pokemon", Some("Modern"), Some("2999-01-01"), 0),
+        set("phantom", "Phantom Duel", "yugioh", None, Some("2026-12-03"), 0),
+        set("crown", "Crown Zenith", "pokemon", Some("Modern"), Some("2023-01-20"), 3),
+        set("gallery", "Galarian Gallery", "pokemon", Some("Modern"), Some("2023-01-20"), 1),
+    ];
+    sets[3]["release_id"] = json!("ref_crown");
+    for n in (1..=11).rev() {
+        sets.push(set(&format!("old-{n}"), &format!("Old {n}"), "pokemon", Some("Classic"), Some(&format!("2001-{n:02}-01")), 0));
+    }
+    sets.push(set("loose", "Loose Promos", "pokemon", None, None, 0));
+    json!(sets)
+}
+
 /// Search's reads, as the stand-in answers them: one category, `singles-x1`; 30 results, the first
 /// `limit` sent with a next page while there are more; `charizard psa 10` read as a grade (until
 /// the address is marked `interpreted`); `printings` cards that differ only in their printing;
@@ -3459,6 +3495,10 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         "one-print" => 1,
         "absent-print" => 0,
         "related-prints" => 2,
+        // Little of this game is for sale, and nobody has an offer for anything of it.
+        _ if sent.get("reference.product-line").map(String::as_str) == Some("ref_yugioh") => 2,
+        // Most of a game's items are in its singles.
+        _ if illustrated && words.is_empty() && sent.get("category").map(String::as_str) == Some("singles-x1") => 2046,
         _ => 30,
     };
     let shown = limit.min((total + 1usize).saturating_sub(from));
@@ -3511,6 +3551,18 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
             .map(|n| json!({ "id": format!("set_{n}"), "label": format!("Set {n}"), "count": n, "selected": chosen == Some(&format!("set_{n}")) }))
             .collect();
         facets.as_array_mut().unwrap().push(json!({ "id": "dim_set", "kind": "dimension", "label": "Set", "values": values }));
+    }
+    // A category of one game says so in its only value of the game's facet.
+    if let Some(game) = match sent.get("category").map(String::as_str) {
+        Some("singles-x1") => Some("ref_pokemon"),
+        Some("singles-yugioh") => Some("ref_yugioh"),
+        _ => None,
+    } {
+        let values = json!([{ "id": game, "label": "A game", "count": total, "selected": false }]);
+        facets
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "product-line", "kind": "reference", "label": "Game", "values": values }));
     }
     let counts = if illustrated {
         categories.iter().map(|c| json!({ "slug": c["slug"], "count": c["item_count"] })).collect()
@@ -4482,6 +4534,7 @@ impl Pilot {
             search_results_cache: Default::default(),
             search_categories_cache: Default::default(),
             search_category_cache: Default::default(),
+            sets_cache: Default::default(),
             // Longer than a loaded machine needs, so that only a test of the wait runs into it.
             printings_wait: std::time::Duration::from_secs(10),
         };
@@ -4995,7 +5048,8 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// `printing_reading` a listing of them that is still being matched, `printing_many` sixty more on the
 /// full page, `printing_open` has not said whether their listings are raw cards,
 /// `printing_lost`'s answers fail without saying whether they were saved, and `printing_gone`'s are
-/// saved but the review cannot be read.
+/// saved but the review cannot be read. `answered_seller` said that one listing is graded and not yet by
+/// whom, and answered for 51 linked ones.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -5053,6 +5107,36 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             }
             _ => refusal(StatusCode::CONFLICT, "channel_sku_another_printing", ""),
         });
+    }
+    if *method == Method::GET && session == "answered_seller" {
+        let answered = |mut item: Value, answers: &[&str]| {
+            item["answers"] = json!(answers);
+            item
+        };
+        if path.is_empty() {
+            let company = choose("Grading Company", &[("opt_psa", "PSA")]);
+            return Some(
+                Json(json!({"review": {
+                    "status": "needs-you",
+                    "counts": {"matched": 412, "needsYou": 1, "awaitingForm": 0, "excluded": 1, "matching": 0, "answered": 51},
+                    "form": {"assertion": "all-raw", "assertedAt": null, "revision": 4, "awaiting": 0},
+                    "needsYou": {"items": [answered(item("7005001", "Bellsprout", "choose-details", company), &["Graded"])],
+                        "nextCursor": null},
+                }}))
+                .into_response(),
+            );
+        }
+        let linked = json!({"kind": "ignore"});
+        let (items, next) = match uri.query().unwrap_or_default() {
+            "group=answered&limit=50" => {
+                (vec![answered(item("7005002", "Kuriboh", "linked", linked), &["1st Edition"])], json!("7005002"))
+            }
+            "group=answered&limit=50&cursor=7005002" => {
+                (vec![answered(item("7005003", "Feral Imp", "linked", linked), &["Raw"])], Value::Null)
+            }
+            _ => (vec![item("7003001", "Pikachu", "printing-not-in-catalog", linked)], Value::Null),
+        };
+        return Some(Json(json!({"items": items, "nextCursor": next})).into_response());
     }
     if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
         return Some(
@@ -5140,6 +5224,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             assert!(sent["optionId"].is_string(), "{sent}");
             json!({"kind": "answered", "state": "matched", "revision": 4})
         }
+        _ if path.ends_with("/start-over") => json!({"kind": "answered", "state": "matched", "revision": 4}),
         _ if path.ends_with("/ignore") => {
             assert!(sent["ignored"].is_boolean(), "{sent}");
             json!({"kind": "saved", "ignored": sent["ignored"], "revision": 4})
@@ -5806,6 +5891,56 @@ async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_f
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_gone", "intent=printings&skus=7004001%3A3", true)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(page.contains("Your answer may have been saved") && !page.contains("listed here"), "{page}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_starts_a_wrongly_answered_listing_over() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("answered_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in ["Your answer: Graded", r#"value="start-over""#, "PSA", "Show linked listings you answered (51)"] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("Kuriboh"), "the linked ones stay folded: {html}");
+    // Only a listing with an answer can be started over.
+    let (_, _, plain) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    assert!(!plain.contains(r#"value="start-over""#) && !plain.contains("Show linked listings"), "{plain}");
+
+    // The linked list says once that it is linked, shows each answer and turns its own pages.
+    let (_, _, linked) = pilot.send(get(&format!("{SKU_REVIEW}?show=linked"), Some("answered_seller"))).await;
+    for text in ["Linked listings you answered", "Your answer: 1st Edition", "linked=7005002", "check that item"] {
+        assert!(linked.contains(text), "{text}: {linked}");
+    }
+    assert!(!linked.contains("Pikachu") && !linked.contains("link this listing yet."), "{linked}");
+    let paged = format!("{SKU_REVIEW}?show=linked&linked=7005002");
+    let (_, _, second) = pilot.send(get(&paged, Some("answered_seller"))).await;
+    assert!(second.contains("Your answer: Raw") && !second.contains("Kuriboh"), "{second}");
+    // The other folded list closes this one.
+    let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("answered_seller"))).await;
+    assert!(held.contains("Pikachu") && !held.contains("Your answer: 1st Edition"), "{held}");
+
+    let body = "intent=start-over&sku=7005003&revision=3&show=linked&linked=7005002";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("We took back your answer") && page.contains("Feral Imp"), "the list stays open: {page}");
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "answered_seller", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], paged);
+    let stale = "intent=start-over&sku=7005001&revision=99";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", stale, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("This changed since you opened the page.") && !page.contains("We took back"), "{page}");
+    let sent: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    let path = |sku: &str| format!("/api/inventory/channel-skus/tcgplayer/{sku}/start-over");
+    assert_eq!(
+        sent,
+        vec![
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005001"), json!({"revision": 99})),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -7751,6 +7886,55 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             let mut item = item();
             item["slug"] = json!("unpictured");
             item["image_fallback"] = Value::Null;
+            Json(item).into_response()
+        }
+        // A box with a card in every copy and perhaps once more, a pack that may hold something else, and what the page leaves out: a part
+        // nothing is known to be, a draft and one version's own part. Some of their pictures are not as they should be.
+        "box" => {
+            let end = |id: &str, status: &str| {
+                json!({
+                    "catalog_item_id": format!("cat_{id}"), "slug": id, "title": format!("The {id}"), "subtitle": "Base Set",
+                    "status": status, "image_urls": [format!("/fake-cdn/{id}.png")], "product_asset_sets": [], "image_fallback": null,
+                })
+            };
+            let odd = |id: &str| {
+                let mut item = end(id, "active");
+                item["image_fallback"] = json!({ "shape": "box" });
+                item["product_asset_sets"] = json!([{ "variants": [{ "role": "search-card", "density": null }] }]);
+                item
+            };
+            let optional = json!({ "id": "pcp_seed_optional", "label": "Optional" });
+            let line = |container: Value, contained: Value, quantity: Value, policy: Value, options: Value| {
+                json!({
+                    "line_id": "pcl", "container_catalog_item_id": "cat_a", "container_product_id": null,
+                    "contained_catalog_item_id": null, "contained_product_id": null, "contained_selected_options": null,
+                    "container_selected_options": options, "container_item": container, "contained_item": contained,
+                    "quantity": quantity, "content_type_id": "pct_seed_card", "content_type_label": "Card",
+                    "inclusion_policy_id": policy["id"], "inclusion_policy_label": policy["label"],
+                    "resolution_status": "resolved", "target_lifecycle_status": "active", "updated_at": "2027-01-01",
+                })
+            };
+            let sure = json!({ "id": "pcp_seed_guaranteed", "label": "Guaranteed" });
+            let perhaps = json!({ "id": "pcp_seed_randomized", "label": "Randomized" });
+            let mut item = item();
+            item["slug"] = json!("box");
+            item["contents"] = json!([
+                line(end("box", "active"), end("promo", "active"), json!(2), sure.clone(), Value::Null),
+                line(end("box", "active"), odd("pack"), Value::Null, perhaps.clone(), json!([])),
+                line(end("box", "active"), end("promo", "active"), json!(1), perhaps.clone(), Value::Null),
+                line(end("box", "active"), end("coin", "active"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("dice", "active"), Value::Null, sure.clone(), Value::Null),
+                json!("not a line"),
+                line(end("box", "active"), Value::Null, json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("hidden", "draft"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("other", "active"), json!(1), sure.clone(), json!([{ "dimensionId": "d", "optionId": "o" }])),
+            ]);
+            item["included_in"] = json!([
+                line(odd("case"), end("box", "active"), json!(6), sure.clone(), Value::Null),
+                line(end("tin", "active"), end("box", "active"), json!(1), sure, Value::Null),
+                line(end("bundle", "active"), end("box", "active"), json!(2), optional, Value::Null),
+                line(end("old-case", "archived"), end("box", "active"), json!(6), perhaps, Value::Null),
+            ]);
             Json(item).into_response()
         }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
@@ -10209,6 +10393,56 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
 }
 
 #[tokio::test]
+async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_in() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    let (status, _, html) = pilot.send(get("/items/box", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |id: &str| {
+        let at = html.find(&format!(r#"aria-labelledby="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
+        (at, &html[at..at + html[at..].find("</section>").unwrap()])
+    };
+    let book = html.find(r#"id="market-book""#).unwrap();
+    let (above, inside) = part("item-contents");
+    let (below, products) = part("item-included-in");
+    assert!(above < book && book < below, "around the market book: {html}");
+    // Each known, public part once, with everything that is known of how many there are.
+    assert_eq!(inside.matches("<li").count(), 4, "{inside}");
+    assert_eq!(hrefs(inside, "The promo"), ["/items/promo"], "{inside}");
+    assert_eq!(hrefs(inside, "The pack"), ["/items/pack"], "{inside}");
+    let words = text(inside);
+    assert!(words.contains("What&#39;s inside") && words.contains("There may be more in the package."), "{words}");
+    let notes = |part: &str, name: &str| {
+        let tile = part.split("<li").find(|tile| text(tile).contains(name)).unwrap();
+        let words = text(tile);
+        words.split_once("Base Set").unwrap().1.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    // Each says its printing, asked for once for all of them.
+    let of =
+        |name: &str| notes(inside, name).strip_prefix(LONGEST).unwrap_or_else(|| panic!("{name}: {inside}")).trim().to_owned();
+    assert_eq!(of("The promo"), "Quantity: 2 Randomized: 1 when included");
+    assert_eq!(of("The pack"), "Randomized");
+    assert_eq!(of("The coin"), "Quantity: 1");
+    assert_eq!(of("The dice"), "", "nobody knows how many");
+    let asked = printing_reads(&pilot);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(products.matches("<li").count(), 3, "{products}");
+    assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
+    assert!(text(products).contains("Comes in"), "{products}");
+    assert_eq!(notes(products, "The case"), "6 in each");
+    assert_eq!(notes(products, "The tin"), "1 in each");
+    assert_eq!(notes(products, "The bundle"), "Optional: 2 when included");
+    assert!(!inside.contains("similarItem") && !products.contains("similarItem"), "no recommendation: {html}");
+    // A refused form draws the page again, its cards still told apart.
+    let (status, _, again) = pilot.send(post("/items/box/watch", "buyer", "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{again}");
+    let refused = &again[again.find(r#"aria-labelledby="item-contents""#).unwrap()..];
+    assert_eq!(text(&refused[..refused.find("</section>").unwrap()]), words, "{refused}");
+    // Neither part when the catalog has nothing to say.
+    let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
+    assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");
+}
+
+#[tokio::test]
 async fn the_sales_tab_reads_the_products_market_history_with_the_page_and_draws_its_chart() {
     let pilot = Pilot::new().await;
     let page = "/items/charizard?book=sales&range=1y&dimension.dim_form=chc_raw";
@@ -11317,7 +11551,7 @@ async fn results_with_open_offers_lead_with_selling_and_no_other_search_does() {
     assert_eq!(led(drawn), order(["Sell", "Buy", "Watch"]), "{drawn}");
     assert!(text(drawn).contains("For sale from $389.00"), "{drawn}");
 
-    for address in ["/search", "/search?marketActivity=any", "/search?marketActivity=listings", "/categories/singles-x1"] {
+    for address in ["/search?sort=newest", "/search?marketActivity=listings", "/categories/singles-x1"] {
         let (_, _, html) = pilot.send(get(address, None)).await;
         let tile = result_tile(&html, 1);
         assert_eq!(tile.matches(r#"href="/items/card-1""#).count(), 3, "{address}: {tile}");
@@ -11531,7 +11765,7 @@ async fn the_search_terms_and_the_item_address_read_back_through_the_router_as_t
 }
 
 #[tokio::test]
-async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
+async fn a_category_page_searches_in_it_and_the_landing_offers_games() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/categories/singles-x1", None)).await;
     assert_eq!(status, StatusCode::OK);
@@ -11541,7 +11775,7 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert!(html.contains(r#"aria-current="page">Singles (7)"#), "{html}");
     assert!(html.contains(r#"href="/items/card-1"#), "category result links keep their typed route: {html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "category result links keep prefetch enabled: {html}");
-    // `/search` with nothing asked is the landing: the headline, and the categories as chips.
+    // `/search` with nothing asked is the landing: the headline, and the games.
     let (status, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Find trading cards worth "), "{html}");
@@ -11558,13 +11792,8 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
         let (_, _, html) = pilot.send(get(path, None)).await;
         assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
     }
-    let chip = html
-        .split_once(r#"<a class="chip__chip" href="/categories/singles-x1">"#)
-        .and_then(|(_, rest)| rest.split_once("</a>"))
-        .map(|(contents, _)| contents)
-        .expect("the landing links to Singles");
-    assert_eq!(text(chip), "Singles");
-    assert!(chip.contains(r#"aria-hidden="true""#), "the category glyph is decorative: {chip}");
+    let (_, _, html) = pilot.send(get("/search", None)).await;
+    assert!(html.contains(r#"href="/games/pokemon""#), "{html}");
 }
 
 /// Games name their categories alike, so each place says which game's a shared name is, and a name
@@ -11577,17 +11806,16 @@ async fn a_category_whose_name_games_share_says_its_game_wherever_it_is_named() 
         let start = format!(r#"href="/categories/{slug}""#);
         html.split(start.as_str()).skip(1).map(|rest| text(&format!("<a{}", rest.split_once("</a>").unwrap().0))).collect()
     };
-    let (_, _, home) = pilot.send(get("/", None)).await;
-    // The filter, which hides the game its heading says, the chip and the featured tile.
+    // The home page offers categories while it cannot tell the games.
+    let (featuring, config) = Pilot::fixture(Stand { illustrated_catalog: true, no_sets: true, ..Stand::default() }).await;
+    let featuring = Pilot { router: app(config).router(), stand: featuring };
+    let (_, _, home) = featuring.send(get("/", None)).await;
+    // The filter, which hides the game its heading says, and the featured tile.
     assert_eq!(
         links(&home, "singles-magic"),
-        [
-            "Magic: The Gathering Singles (602)",
-            "Magic: The Gathering Singles",
-            "Magic: The Gathering Singles Raw and graded single cards. 602 items"
-        ]
+        ["Magic: The Gathering Singles (602)", "Magic: The Gathering Singles Raw and graded single cards. 602 items"]
     );
-    assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Booster Packs", "Pokemon TCG Booster Packs 1 item"]);
+    assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Pokemon TCG Booster Packs 1 item"]);
     assert_eq!(links(&home, "booster-boxes-one-piece"), ["One Piece Card Game Booster Boxes (4)"]);
     // A featured card has room to say where every category belongs.
     assert!(text(&home).contains("Pokemon TCG Booster Packs 1 item"), "{home}");
@@ -11673,46 +11901,211 @@ async fn the_filters_button_counts_filters_only() {
     }
 }
 
+/// A part of the home page or a game's: what is between its heading and the next one's section.
+fn part<'a>(html: &'a str, heading: &str) -> &'a str {
+    let at = html.find(&format!(r#"aria-labelledby="{heading}""#)).unwrap_or_else(|| panic!("{heading}: {html}"));
+    let rest = &html[at..];
+    &rest[..rest.find("</section>").unwrap()]
+}
+
+/// Where each link of `html` goes, in order.
+fn links_to(html: &str) -> Vec<&str> {
+    html.split(" href=\"").skip(1).map(|rest| rest.split_once('"').unwrap().0).collect()
+}
+
 #[tokio::test]
-async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_something_is_asked() {
-    let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/", None)).await;
+async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/games/pokemon", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    // The results' read and the new arrivals' (the three newest, in no category).
+    assert!(html.contains(">Pok\u{e9}mon Trading Card Game</h1>"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/games/pokemon" "#), "{html}");
+    // Its own search takes the place of the header's and keeps to the game.
+    let form = &html[html.find("data-catalog-mast").unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    assert!(form.contains(r#"name="reference.product-line" value="ref_pokemon""#), "{form}");
+    assert!(form.contains("placeholder=\"Search Pok\u{e9}mon Trading Card Game\""), "{form}");
+    // The newest sets that are out, whole ones only: no gallery, and none of another game.
+    let newest = part(&html, "game-newest");
+    assert_eq!(
+        links_to(newest),
+        ["/sets/crown", "/sets/old-11", "/sets/old-10", "/sets/old-9", "/sets/old-8", "/sets/old-7"],
+        "{newest}"
+    );
+    assert!(text(newest).contains("Crown Zenith 2023 \u{b7} 102 items 3 for sale"), "{newest}");
+    // What is for sale of the game, read for it alone.
+    let offered = part(&html, "game-for-sale");
+    assert!(text(offered).contains("For sale now See everything for sale (30)"), "{offered}");
+    assert!(
+        offered.contains(r#"href="/search?marketActivity=listings&amp;sort=newest&amp;reference.product-line=ref_pokemon""#),
+        "{offered}"
+    );
+    let reads = search_reads(&pilot);
+    assert!(reads.iter().all(|read| read.get("reference.product-line").map(String::as_str) == Some("ref_pokemon")), "{reads:?}");
+    // All of them by series, the newest series first and the sets of none last.
+    let all = part(&html, "game-sets");
+    let said = text(all);
+    let at = |words: &str| said.find(words).unwrap_or_else(|| panic!("{words}: {said}"));
+    assert!(at("All sets (14)") < at("Modern") && at("Modern") < at("Classic") && at("Classic") < at("Other sets"), "{said}");
+    assert!(at("Not Out Yet") < at("Crown Zenith") && !said.contains("Galarian Gallery"), "{said}");
+    // Its kinds of products, and everything.
+    let kinds = text(&html[html.find(r#"aria-label="Kinds of products""#).unwrap()..]);
+    assert!(kinds.contains("Everything (30)"), "{kinds}");
+    // A kind is counted within the game, so its link keeps to the game too.
+    let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
+    let kinds = links_to(&kinds[..kinds.find("</nav>").unwrap()]);
+    assert!(kinds.len() > 1, "{kinds:?}");
+    assert!(kinds.iter().all(|link| link.contains("reference.product-line=ref_pokemon")), "{kinds:?}");
+
+    // Narrowed by a name or a code, a gallery is found by its own, and the field keeps the words.
+    let (status, _, html) = pilot.send(get("/games/pokemon?find=GALLERY", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let all = part(&html, "game-sets");
+    assert!(
+        all.contains(r#"value="GALLERY""#)
+            && text(all).contains("Matching sets")
+            && text(all).contains("Found for &quot;GALLERY&quot;: 1."),
+        "{all}"
+    );
+    assert!(!text(all).contains("All sets ("), "a gallery is no set of the whole list: {all}");
+    assert!(all.contains(r#"href="/sets/gallery""#) && !all.contains(r#"href="/sets/crown""#), "{all}");
+    let (_, _, html) = pilot.send(get("/games/pokemon?find=nothing", None)).await;
+    let all = part(&html, "game-sets");
+    assert!(text(all).contains("No set matches") && links_to(all) == ["/games/pokemon"], "{all}");
+
+    // A game with one set and little for sale shows that set once, and no shelf.
+    let (status, _, html) = pilot.send(get("/games/yugioh", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html.matches(r#"href="/sets/phantom""#).count(), 1, "{html}");
+    assert!(!html.contains("game-for-sale") && !html.contains("Find a set") && !html.contains("Other sets"), "{html}");
+}
+
+#[tokio::test]
+async fn a_category_opens_on_its_games_sets_and_what_is_for_sale_until_something_is_asked() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/categories/singles-x1", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The newest whole sets that are out, and the way to all of them.
+    let sets = part(&html, "category-sets-heading");
+    assert!(text(sets).contains("Newest sets See all sets (14) Crown Zenith"), "{sets}");
+    assert_eq!(links_to(sets)[..2], ["/games/pokemon", "/sets/crown"], "{sets}");
+    // What is for sale in this category alone, read beside its results.
+    let offered = part(&html, "category-for-sale-heading");
+    assert_eq!(links_to(offered)[0], "/categories/singles-x1?marketActivity=listings&amp;sort=newest", "{offered}");
     let reads = search_reads(&pilot);
     assert_eq!(reads.len(), 2, "{reads:?}");
-    let arrivals = reads.iter().find(|r| r.get("limit").map(String::as_str) == Some("3")).expect("the new arrivals' read");
-    assert_eq!(arrivals.get("sort").map(String::as_str), Some("newest"), "{arrivals:?}");
-    assert!(!arrivals.contains_key("category"), "{arrivals:?}");
-    assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
-    assert!(html.contains(">Featured categories</h2>"), "{html}");
+    assert!(reads.iter().all(|read| read.get("category").map(String::as_str) == Some("singles-x1")), "{reads:?}");
+    // Both stand above the results, which are all of the category: no order but the title's, and nobody buys it whole.
+    let at = |words: &str| html.find(words).unwrap_or_else(|| panic!("{words}: {html}"));
+    assert!(at("category-sets-heading") < at("category-for-sale-heading"));
+    assert!(at("category-for-sale-heading") < at(r#"id="search-results-heading""#));
+    assert!(html.contains(r#"<option value="relevance" selected>Title A-Z</option>"#), "{html}");
+    assert!(!html.contains(">Relevance<") && !html.contains(r#"action="/search/cart""#), "{html}");
+
+    // Once something is asked, only the results answer it, and words make them more or less relevant.
+    for asked in ["q=pika", "inStock=true", "sort=newest", "sort=title_asc", "dimension.dim_grade=chc_10"] {
+        let (_, _, html) = pilot.send(get(&format!("/categories/singles-x1?{asked}"), None)).await;
+        assert!(!html.contains("category-sets-heading") && !html.contains("category-for-sale-heading"), "{asked}: {html}");
+        assert!(html.contains(r#"action="/search/cart""#), "{asked}: {html}");
+        assert_eq!(html.contains(">Relevance<"), asked == "q=pika", "{asked}: {html}");
+        assert_eq!(html.matches(">Title A-Z<").count(), 1, "{asked}: {html}");
+    }
+    // Everything by title is still everything, not the landing, which an address with no sort would be.
+    let (_, _, html) = pilot.send(get("/search?sort=newest", None)).await;
+    assert!(html.contains(r#"<option value="title_asc">Title A-Z</option>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/search?sort=title_asc", None)).await;
+    assert!(html.contains(r#"id="search-results-heading""#) && !html.contains("home-games-heading"), "{html}");
+    let (_, _, html) = pilot.send(get("/categories/singles-x1?more=24", None)).await;
+    assert!(!html.contains("category-sets-heading"), "more of the results are asked for: {html}");
+
+    // A category with the smaller part of its game's items says only what is for sale in it.
+    let (_, _, html) = pilot.send(get("/categories/singles-yugioh", None)).await;
+    assert!(!html.contains("category-sets-heading") && html.contains("category-for-sale-heading"), "{html}");
+    // So does one whose sets cannot be read.
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, no_sets: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/categories/singles-x1", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("category-sets-heading") && html.contains("category-for-sale-heading"), "{html}");
+}
+
+#[tokio::test]
+async fn a_game_nobody_has_is_not_found_and_an_unread_list_says_so() {
+    let pilot = Pilot::new().await;
+    let (status, _, _) = pilot.send(get("/games/marbles", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (stand, config) = Pilot::fixture(Stand { no_sets: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, _) = pilot.send(get("/games/pokemon", None)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    // The home page then offers the categories, and the rest of what it has.
+    let (status, _, html) = pilot.send(get("/", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(">Featured categories</h2>") && !html.contains("Choose a game"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
     let category =
         html.split(r#"<a class="search-page__feature" href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
     assert!(category.split("</a>").next().unwrap().contains(">Singles</h3>"), "the whole tile is the link: {html}");
-    assert!(
-        !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
-        "home category links keep Corten prefetch enabled: {html}"
-    );
-    assert!(html.contains(">New arrivals</h2>"), "{html}");
-    assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
-    assert!(
-        !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
-        "home shelf links keep Corten prefetch enabled: {html}"
-    );
-    assert_eq!(html.matches("No image yet").count(), 3, "missing catalog art has an intentional label: {html}");
-    assert!(html.contains(r#"href="/items/card-1" aria-label="View details for "#), "{html}");
-    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
+    assert!(html.contains(">For sale now</h2>") && !html.contains("New releases"), "{html}");
+}
+
+#[tokio::test]
+async fn the_home_page_offers_games_what_is_for_sale_and_new_sets_until_something_is_asked() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The results' read for the filters, and the two shelves'.
+    let reads = search_reads(&pilot);
+    assert_eq!(reads.len(), 3, "{reads:?}");
+    for activity in ["listings", "offers"] {
+        let shelf = reads.iter().find(|r| r.get("marketActivity").map(String::as_str) == Some(activity)).expect(activity);
+        assert_eq!(shelf.get("limit").map(String::as_str), Some("12"), "{shelf:?}");
+        assert!(!shelf.contains_key("category"), "{shelf:?}");
+    }
+    assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
+    assert!(html.contains(r#"href="/search?marketActivity=listings&amp;sort=newest">See what"#), "{html}");
+    // The games, the one with the most first, in place of the categories.
+    let games = part(&html, "home-games-heading");
+    assert_eq!(links_to(games), ["/games/pokemon", "/games/yugioh"], "{games}");
+    assert!(text(games).contains("Trading Card Game 14 sets") && text(games).contains("Yu-Gi-Oh! 1 set"), "{games}");
+    assert!(!html.contains("Featured categories") && !html.contains("New arrivals"), "{html}");
+    // The newest sets of every game, each with its game.
+    let releases = part(&html, "home-releases-heading");
+    assert_eq!(links_to(releases)[..2], ["/sets/phantom", "/sets/crown"], "{releases}");
+    assert!(text(releases).contains("Yu-Gi-Oh! Phantom Duel 2026"), "{releases}");
+    let order = [
+        "home-games-heading",
+        "home-for-sale-heading",
+        "home-releases-heading",
+        "home-wanted-heading",
+        "marketplace-orientation-rail-title",
+    ]
+    .map(|id| html.find(&format!(r#"id="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}")));
+    assert!(order.is_sorted(), "{order:?}");
+    let offered = part(&html, "home-for-sale-heading");
+    assert!(offered.contains(r#"href="/items/card-1" aria-label="View details for "#), "{offered}");
+    assert!(text(offered).contains("From $"), "{offered}");
+    // What buyers want opens on the offers, and its asking price, which is no offer, stays out.
+    let wanted = part(&html, "home-wanted-heading");
+    assert!(wanted.contains(r#"href="/items/card-1?market=sell" aria-label="View details for "#), "{wanted}");
+    assert!(!text(wanted).contains('$'), "{wanted}");
+    // `/search` with nothing asked is the same page.
+    let (_, _, search) = pilot.send(get("/search", None)).await;
+    assert_eq!(part(&search, "home-games-heading"), games);
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/search" "#), "{html}");
     assert!(html.contains(r#"action="/""#), "the filters stay at the home page: {html}");
 
-    // Asked something, it is the search: the results, and no arrivals' read.
+    // Asked something, it is the search: the results, and no shelf's read.
     let (status, _, html) = pilot.send(get("/?q=pika", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert_eq!(search_reads(&pilot).len(), 3);
-    assert!(!html.contains("Featured categories"), "{html}");
+    let asked = search_reads(&pilot);
+    assert_eq!(asked.iter().filter(|read| read.contains_key("search")).count(), 1, "{asked:?}");
+    assert!(!asked.last().unwrap().contains_key("marketActivity"), "{asked:?}");
+    assert!(!html.contains("Choose a game"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
     // Every tile has a Buy, so none is filled; the filter sheet fills the button that closes it.
     assert_eq!(filled(&html), ["Show results"], "{html}");
@@ -30760,6 +31153,11 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
         }
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "15.00" => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "payout_destination_unavailable",
+            "We can't check where your payouts go right now, so we didn't start this one.",
+        ),
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -32037,15 +32435,19 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
         pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=13.00&attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("That didn’t work") && html.contains("Recent sales are held"), "{html}");
+    let (status, _, html) =
+        pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=15.00&attempt={ATTEMPT}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "nothing was started, so the page says why: {html}");
+    assert!(text(&html).contains("start this one") && kept(&html, "15.00"), "{html}");
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
-    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 3);
 
     // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
     // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
     // same request to Settlement.
     let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
-    for sent in 3..=4 {
+    for sent in 4..=5 {
         let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
         assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
@@ -37892,7 +38294,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
-                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null,"dismissKey":"not-lot"},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
@@ -37974,7 +38376,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
                 {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
                 {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
-                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"dismissKey":if chosen {Value::Null} else {json!("not-snorlax")},"choices":[]}
             ]
         })).into_response());
     }
@@ -41307,7 +41709,7 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
-    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert_eq!(html.matches("name=\"choices\"").count(), 2);
     assert!(
         html.contains(r#"<option value="">Decide later</option>"#)
             && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
@@ -41320,7 +41722,13 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
             && html.contains("Quantity changes: 0"),
         "{html}"
     );
-    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("Couldn’t identify") && html.contains("none of these cards is in my Chase Sets stock"), "{html}");
+    // Each unknown listing has an answer of its own, beside what it is, and nothing is ticked in advance.
+    let (_, unknown) = html.split_once("Snorlax · Jungle 11/64").unwrap();
+    let (card, _) = unknown.split_once("none of these cards is in my Chase Sets stock").unwrap();
+    assert!(card.contains(r#"type="checkbox" name="choices" value="not-snorlax""#), "{card}");
+    assert!(text(card).contains("$21.00") && text(card).contains("Quantity: 1"), "{card}");
+    assert!(!card.contains(r#"" checked"#), "{card}");
     assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
     let (status, headers, saved) = pilot
         .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
@@ -41331,6 +41739,10 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
         && c.body.contains(r#""intent":"review""#)
         && c.body.contains(r#""confirmUnknown":true"#)));
     assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    // One ticked listing is sent as its own choice, without an answer for the others.
+    pilot.send(post(path, "channeler", "intent=review&proof=snapshot&choices=not-snorlax&choices=", false)).await;
+    let alone = |body: &str| body.contains(r#""choices":["not-snorlax"]"#) && body.contains(r#""confirmUnknown":false"#);
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| alone(&c.body)));
     let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!managed.contains("Ready to manage"));

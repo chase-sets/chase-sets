@@ -47,7 +47,7 @@ use crate::{
     buying::{self, ADDED, BuyNotice},
     category_names::{self, CategoryName, NamedCategory},
     clock::Clock,
-    listing, saving, search, selling,
+    listing, printing, saving, search, selling,
     text::{ItemMsg, Pilot},
     views, watching,
 };
@@ -1028,8 +1028,13 @@ pub(crate) async fn page(
             BuyNotice::SaveOpen { input }
         });
     }
-    let (terms, history) =
-        tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));
+    let mut contents = std::mem::take(&mut item.contents);
+    let (terms, history, ()) = tokio::join!(
+        offer_terms(session, &caller, &item, &address),
+        market_history(&unwaited, &item, &address),
+        printing::fill_contents(&config, &mut contents)
+    );
+    item.contents = contents;
     if !behind {
         selected_evidence(&unwaited, &mut item, &address).await;
     }

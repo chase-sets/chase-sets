@@ -300,7 +300,7 @@
       "value": "true"
     }
   ],
-  "stagingWorkerListingPhotoEnv": [
+  "stagingListingPhotoEnv": [
     {
       "name": "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND",
       "value": "s3"
@@ -348,6 +348,12 @@
       "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
       "secret": true,
       "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "optional": true
+    },
+    {
+      "name": "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
+      "secret": true,
+      "secretKey": "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
       "optional": true
     }
   ],

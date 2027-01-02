@@ -63,7 +63,7 @@ pub const ENQUEUE: &str = "INSERT INTO notification_outbox (delivery_id, idempot
 /// amount is read as PostgreSQL's text, as node-postgres returns numeric.
 pub const LOAD: &str = "SELECT activity.activity_id, activity.market_side, activity.owner_account_id, activity.catalog_catalog_item_id, activity.product_id, activity.item_title, activity.product_summary, activity.price_amount::text AS price_amount, activity.price_currency_code, activity.quantity, activity.status, COALESCE(account.status, 'active') AS owner_account_status, COALESCE(suppression.offers_away, FALSE) AS buyer_offers_away, COALESCE(account.seller_listing_availability_status, 'available') AS seller_listing_availability_status FROM discovery_product_alert_market_activity AS activity LEFT JOIN discovery_market_accounts AS account ON account.account_id = activity.owner_account_id LEFT JOIN discovery_product_alert_offer_suppression AS suppression ON suppression.account_id = activity.owner_account_id WHERE activity.activity_id = $1";
 /// The incumbent's `loadProductAlertCandidates`, same predicate and no order.
-pub const CANDIDATES: &str = "SELECT alert_id, account_id, market_side, threshold_amount::text AS threshold_amount, threshold_currency_code FROM discovery_product_alert_pages WHERE status = 'active' AND market_side = $1 AND product_id = $2";
+pub const CANDIDATES: &str = "SELECT alert_id, account_id, market_side, threshold_amount::text AS threshold_amount, threshold_currency_code FROM discovery_product_alert_pages WHERE status = 'active' AND market_side = $1 AND product_id = $2 AND updated_at <= $3";
 
 /// The outbox's `DEFAULT_MAX_ATTEMPTS`.
 const MAX_ATTEMPTS: i32 = 5;
@@ -193,12 +193,16 @@ impl Tx<'_, '_> {
         }))
     }
 
-    async fn candidates(&self, next: &Activity) -> Result<Vec<Candidate>, Error> {
+    async fn candidates(&self, next: &Activity, at: &str) -> Result<Vec<Candidate>, Error> {
         let rows = self
             .rows(
                 CANDIDATES,
-                &[Type::TEXT, Type::TEXT],
-                &[Bind::Text(next.side.as_str()), Bind::Text(&next.product)],
+                &[Type::TEXT, Type::TEXT, Type::TIMESTAMPTZ],
+                &[
+                    Bind::Text(next.side.as_str()),
+                    Bind::Text(&next.product),
+                    Bind::Parsed(at),
+                ],
             )
             .await?;
         rows.iter()
@@ -393,7 +397,7 @@ impl Projection for Notifications {
         let position = row.position.to_string();
         // `event.trace.traceId ?? event.id`
         let correlation = row.trace_id.as_deref().unwrap_or(&row.id);
-        for alert in tx.candidates(&next).await? {
+        for alert in tx.candidates(&next, at).await? {
             if !should_notify(&alert, previous.as_ref(), &next) {
                 continue;
             }

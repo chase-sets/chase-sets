@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-/// JWKs an agent checks a signature with, the current one first.
+/// JWKs an agent checks a signature with, the current one first. None for a business that signs with no key.
 #[derive(Clone)]
 pub struct PublicKeys(Vec<Value>);
 
@@ -23,9 +23,6 @@ impl PublicKeys {
         let Ok(Value::Array(keys)) = serde_json::from_str(text) else {
             return Err("must be a JSON array of public keys");
         };
-        if keys.is_empty() {
-            return Err("must hold at least one public key");
-        }
         for key in &keys {
             let key = key
                 .as_object()
@@ -42,8 +39,9 @@ impl PublicKeys {
         Ok(Self(keys))
     }
 
-    pub(crate) fn published(&self) -> Value {
-        Value::Array(self.0.clone())
+    /// What the profile says of them. It says nothing of keys where there are none.
+    pub(crate) fn published(&self) -> Option<Value> {
+        (!self.0.is_empty()).then(|| Value::Array(self.0.clone()))
     }
 }
 
@@ -110,8 +108,14 @@ pub(crate) mod tests {
             json!([key("P-521"), key("P-384"), without("alg"), without("use")]),
         ] {
             let read = PublicKeys::read(&keys.to_string()).unwrap_or_else(|why| panic!("{why}"));
-            assert_eq!(read.published().to_string(), keys.to_string());
+            assert_eq!(read.published().unwrap().to_string(), keys.to_string());
         }
+    }
+
+    #[test]
+    fn a_business_without_keys_says_nothing_of_them() {
+        let none = PublicKeys::read("[]").unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(none.published(), None);
     }
 
     #[test]
@@ -131,9 +135,7 @@ pub(crate) mod tests {
 
     #[test]
     fn anything_but_public_ec_keys_is_refused() {
-        for text in [
-            "", "null", "{}", "[]", "[1]", "[[]]", "[{}]", "[{}", "\"[]\"",
-        ] {
+        for text in ["", "null", "{}", "[1]", "[[]]", "[{}]", "[{}", "\"[]\""] {
             assert!(PublicKeys::read(text).is_err());
         }
         assert!(refused(&key("P-256")), "one key outside an array");

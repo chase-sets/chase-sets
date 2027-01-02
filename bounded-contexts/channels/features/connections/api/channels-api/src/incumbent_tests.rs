@@ -1417,14 +1417,14 @@ fn the_typescript_is_the_one_this_follows() {
             CSV,
             "export function parseTcgplayerFullExport(",
             "export function serializeCsv(",
-            0x8196_3f98_dd02_2e8e,
+            0xc2c0_c0c1_7aaf_d786,
         ),
         (CSV, "function arraysEqual(", "", 0x796e_30ba_1aa1_4022),
         (
             RUNS,
             "const ingestTcgplayerExportSnapshot = async (",
             "\n  };\n",
-            0xd7a9_fa5d_947c_6ab6,
+            0xd949_c12f_fbaf_d36f,
         ),
         (
             RUNS,
@@ -1442,7 +1442,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNS,
             "export async function persistTcgplayerExportSnapshot(",
             "\n}\n",
-            0x667e_a0a1_4a36_3d50,
+            0x4197_26f6_28a8_1d5e,
         ),
         (
             RUNS,
@@ -1767,7 +1767,7 @@ fn the_typescript_is_the_one_this_follows() {
             OUTBOUND,
             "  orders: OrdersToRead = { raisesWait: false, unseenWaits: false },",
             "\n}\n",
-            0xe0ec_7270_f624_aaf1,
+            0x905f_7e59_624e_ba74,
         ),
         (
             OUTBOUND,

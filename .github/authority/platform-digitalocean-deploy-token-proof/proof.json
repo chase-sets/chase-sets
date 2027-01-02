@@ -1,0 +1,15 @@
+{
+  "name:Prove candidate read access": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra",
+    "DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE": "terraform-infra",
+    "OBSERVABILITY_OTLP_HEADERS": "terraform-infra",
+    "SES_AWS_ACCESS_KEY_ID": "terraform-infra",
+    "SES_AWS_SECRET_ACCESS_KEY": "terraform-infra",
+    "SES_SOURCE_ARN": "terraform-infra",
+    "SPACES_ACCESS_ID": "terraform-infra",
+    "SPACES_SECRET_KEY": "terraform-infra"
+  },
+  "name:Verify production drift reads": {
+    "DIGITALOCEAN_READONLY_TOKEN": "terraform-infra"
+  }
+}

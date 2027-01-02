@@ -217,9 +217,9 @@ route once for each method and reason (`platform-api.native.relayed`). Neither h
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
-are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
-for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. The routes that only the TypeScript API
+has are listed in `src/unported.rs`, to be named here. Any other request is for an address that nobody has. It is named by
+how its path begins, `/api/identity/*` for example, if a listed route begins so, and by `none` if not.
 
 The two counts differ from what callers saw in three ways:
 
@@ -233,6 +233,19 @@ The two counts differ from what callers saw in three ways:
 With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
 `not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
 that is to show what is still missing. No environment sets it.
+
+An address that nobody has is answered 404 there, in the TypeScript API's words, and the log names the first of a kind
+(`platform-api.native.unknown-address`). The count has it as `no-rule`. The TypeScript API asks somebody who is not signed
+in to sign in first at such an address of some contexts, with 401. This host says 404 to everybody and doesn't look up who
+asks. For other methods of `/api/public-presence/analytics/waitlist` the TypeScript API says 405, and below the addresses
+of site feedback its 404 is JSON. This host says the same 404 there as anywhere. A path that could be read in two ways
+stays a 501, since it may mean a route.
+
+So that a route which is only missing here isn't taken for one of these, `src/typescript-routes.json` holds all routes of
+the TypeScript API, and a test asks that each has a rule or stands in `src/unported.rs`. Whoever adds a route there renews
+the list with `native-typescript-routes.test.ts` (`-u`), and then ports the route or adds it to `src/unported.rs`. The
+list doesn't have the questions of browsers (`OPTIONS`) that the TypeScript API answers in front of its routes, those of
+`/mcp` and `/ucp/mcp`; they have their rules here.
 
 ## Configuration
 
@@ -289,7 +302,8 @@ that is to show what is still missing. No environment sets it.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
-   does not start with a key that is not public.
+   does not start with a key that is not public. A release works the value out where it writes staging's Secret
+   (`scripts/lib/ucp-public-signing-keys.mjs`), and a preview, which has no key, is told `[]`.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database of its own
    ("What agents find" below). `MCP_MAX_CONCURRENT_TOOL_CALLS`, `MCP_MAX_CONCURRENT_TOOL_CALLS_PER_PRINCIPAL`,
    `MCP_MAX_CONCURRENT_WRITE_TOOL_CALLS_PER_PRINCIPAL` and
@@ -480,16 +494,22 @@ answers some of them. Staging and previews name it. In production the TypeScript
    is sent on with its body. After something was sent that may be stored, it has failed here instead. A change can find
    the same before its key is used (`Runs::admit`), and is sent on then too. It has then counted toward the changes that
    this host allows its grant, and the TypeScript API counts it toward its own.
-10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
-   that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
-   rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
-   `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
-   before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
-   twice, once in each server.
-11. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider
+10. **Pages of other sites** (`src/pages.rs`). A browser says with `Origin` which page asks. At `/mcp`, `/ucp/mcp` and
+   what is below them, a page of the address that was asked may, one over HTTPS of `chasesets.com`, `chasesets.test` or
+   a name below those, and on a developer's machine any page of that machine. Its browser is told so on every answer,
+   and `OPTIONS`, which it asks first, is 204. Any other page is refused with 403 before anything is looked at. Who
+   sends no `Origin` is answered as ever. `/ucp/v1` has no such rule: a page is answered there like anybody, and its
+   browser is told nothing. Corten's own rule for pages holds for every other route, and `Sec-Fetch-Site` counts only
+   there.
+11. **What stays there.** The tools and resources that are not offered here, a text that JavaScript reads as JSON and this
+   host does not (half of a surrogate pair, a number no double holds, more than 128 levels), and a path below `/mcp`
+   that nobody knows, for a page too. A `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent
+   on as it arrives. Any other is read before it is known what it asks, stores nothing here, and is sent on with its
+   body, so its caller is looked up twice, once in each server.
+12. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider
    (`Runs::is_slow`).
 
-The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
+The other tools and resources have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
 `native-agent-checkout-sessions-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
@@ -547,9 +567,8 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
    of that is kept. Up to 1,000 profiles are kept at once. One past that is used for its request only. Whenever one
    is kept, up to 100 that are past their time go.
 4. **What stays there.** `GET /ucp/v1` without `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`. `POST /ucp/v1/catalog/search` while `VOYAGE_API_KEY` is
-   missing and searches by meaning are on. Every request of a page: one with an `Origin` header, and a `POST`
-   with `Sec-Fetch-Site`. A body of more than 64 KiB, one that does not say how long it is, and one that does
-   not read as JSON here. A caller at a host with characters that no name has.
+   missing and searches by meaning are on. A body of more than 64 KiB, one that does not say how long it is, and one
+   that only JavaScript reads as JSON. A caller at a host with characters that no name has.
 5. **What differs.** A name with several addresses is asked at each in turn, where the TypeScript API asks the
    first only. A profile with half of a surrogate pair, with a number no double holds, or more than 128 levels
    deep is `profile_malformed`. An address with `/ucp/mcp` in its query is a request like any other.
@@ -718,6 +737,10 @@ It differs from the script in these points:
 5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
+7. A look at a deployment or its pods that gets no answer, a 429 or a 5xx is repeated, with the usual pause between the tries,
+   for at most `CHASE_SETS_QUIESCE_TIMEOUT_SECONDS`: a node that has just begun may not reach Kubernetes at once. Any other
+   refusal stands, and a change is not repeated, apart from those that let the worker come back (point 5). What the steps
+   before the command take beyond that time is taken from the command's, so the Job still ends within its deadline.
 
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 

@@ -170,14 +170,12 @@ impl Handler<'_> {
     /// in its versions, or a row the incumbent's mapping refuses, is the
     /// permanent failure the incumbent throws.
     pub async fn target_stream(&self, stream: &str) -> Result<Vec<Fact>, Error> {
-        let statement = self.prepare(STREAM).await?;
+        let question = self.question(STREAM).await?;
         let mut history = Vec::new();
         loop {
             let from = next_version(&history)?;
             let read = Operation::begin(READ_STREAM);
-            let rows = self
-                .query(&statement, &[&stream, &from, &STREAM_PAGE])
-                .await?;
+            let rows = self.ask(&question, &[&stream, &from, &STREAM_PAGE]).await?;
             let full = rows.len() as i64 == STREAM_PAGE;
             for row in &rows {
                 history.push(fact(row).ok_or(Error::Handler)?);

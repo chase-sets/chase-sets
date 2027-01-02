@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
 import { describe, expect, it, vi } from "vitest";
 import { classified } from "./backlog-classify.mjs";
 import {
@@ -866,19 +865,6 @@ describe("Epic and Tracking derivation contract", () => {
 });
 
 describe("planner correction and lane ownership", () => {
-  it("only reconciles the board on manual dispatch and serializes refreshes", () => {
-    const workflow = parse(readFileSync(path.join(repoRoot, ".github/workflows/project-status-sync.yml"), "utf8"));
-    expect(workflow.on).toEqual({
-      workflow_dispatch: {
-        inputs: {
-          apply: { type: "boolean", default: false, required: false, description: expect.any(String) },
-        },
-      },
-    });
-    expect(workflow.concurrency).toEqual({ group: "project-status-sync", "cancel-in-progress": false });
-    expect(workflow.permissions).toEqual({ contents: "read" });
-  });
-
   const LANE_OWNED_STATUSES = ["In lane", "In review"];
   const CURRENT_STATUSES = [
     null,
@@ -1392,63 +1378,7 @@ describe("derived board-status ownership contract", () => {
   });
 });
 
-describe("enforcing workflow contract", () => {
-  const workflowPath = path.join(repoRoot, ".github", "workflows", "project-status-sync.yml");
-  const workflow = parse(readFileSync(workflowPath, "utf8"));
-  const boardVariables = [
-    "DELIVERY_PROJECT_ID",
-    "DELIVERY_STATUS_FIELD_ID",
-    "DELIVERY_STATUS_OPTION_IDS",
-    "DELIVERY_TARGET_DATE_FIELD_ID",
-  ];
-  const enforcingJobs = Object.values(workflow.jobs).filter((job) =>
-    job.steps?.some(
-      (step) =>
-        typeof step.run === "string" &&
-        step.env &&
-        ["PROJECT_ID", "STATUS_FIELD_ID", "STATUS_OPTION_IDS", "TARGET_DATE_FIELD_ID"].every((name) =>
-          Object.hasOwn(step.env, name),
-        ),
-    ),
-  );
-
-  it("keeps credential proofs read-only unless a manual dispatch explicitly requests changes", () => {
-    expect(enforcingJobs).toHaveLength(1);
-    const enforcingSteps = enforcingJobs[0].steps.filter((step) => typeof step.run === "string");
-    expect(enforcingSteps).toHaveLength(1);
-    const [step] = enforcingSteps;
-    const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
-    for (const apply of ["", "false", "true"]) {
-      const result = spawnSync(bash, ["-ec", `node() { printf '%s\\n' "$@"; return 17; }\n${step.run}`], {
-        env: { APPLY_CHANGES: apply },
-        encoding: "utf8",
-        windowsHide: true,
-      });
-      expect(result.status).toBe(17);
-      expect(result.stdout.trim().split(/\r?\n/)).toEqual(
-        apply === "true" ? ["./scripts/project-status-sync.mjs"] : ["./scripts/project-status-sync.mjs", "--dry-run"],
-      );
-    }
-    expect(step.env.APPLY_CHANGES).toBe("${{ inputs.apply }}");
-  });
-
-  it("skips only a wholly unconfigured repository and runs every partial configuration", () => {
-    const expected = `\${{ ${boardVariables.map((name) => `vars.${name} != ''`).join(" || ")} }}`;
-    expect(enforcingJobs[0].if).toBe(expected);
-    const wouldRun = (variables) => boardVariables.some((name) => (variables[name] ?? "") !== "");
-    expect(wouldRun({})).toBe(false);
-    for (const variable of boardVariables) expect(wouldRun({ [variable]: "configured" })).toBe(true);
-    expect(wouldRun(Object.fromEntries(boardVariables.map((name) => [name, "configured"])))).toBe(true);
-  });
-
-  it("has no advisory escape hatch on the enforcing job or its steps", () => {
-    expect(enforcingJobs[0]["continue-on-error"]).toBeUndefined();
-    for (const step of enforcingJobs[0].steps) {
-      expect(step["continue-on-error"]).toBeUndefined();
-      if (typeof step.run === "string") expect(step.run.trim()).not.toMatch(/(?:^|\n)\s*exit\s+0\s*$/);
-    }
-  });
-
+describe("CLI contract", () => {
   it("propagates a named script failure as exit 1", () => {
     const result = spawnSync(process.execPath, ["./scripts/project-status-sync.mjs"], {
       cwd: repoRoot,

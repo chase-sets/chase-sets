@@ -38,6 +38,8 @@ export const setAside = (
   revision: unknown = 1,
   sent?: Sent,
 ) => post(bench, `${sku}/ignore`, { ignored, revision }, sent);
+const startOver = (bench: Bench, sku: number | string, revision: unknown = 1, sent?: Sent) =>
+  post(bench, `${sku}/start-over`, { revision }, sent);
 /** A page of the listings that wait for that one answer. */
 const look = ({ at }: Bench, query = "", caller: CallerName = "owner") =>
   at(skuItems(`group=awaiting-form${query}`), caller);
@@ -191,6 +193,9 @@ export const asked = (dimension_id: string, options: readonly string[], reason: 
   reason,
 });
 export const printing = "channel-sku:printing";
+/** What a seller answered about a listing before. */
+const chose = (...answers: readonly (readonly [dimensionId: string, optionId: string])[]) =>
+  JSON.stringify(answers.map(([dimensionId, optionId]) => ({ dimensionId, optionId })));
 const confirm = asked(printing, ["printing:holofoil"], "choose-printing");
 const rawOf = (of: number) => ({
   productId: `${card(of)}::form:raw|condition:near-mint|grade:-`,
@@ -276,6 +281,10 @@ export async function refused(bench: Bench) {
     listing(7106, cards.proven, asked("gone", ["raw"], "choose-details")),
     listing(7107, cards.proven, { facts: { printing: "Holofoil" } }),
     listing(7108, cards.proven, { account_id: accounts.stranger }),
+    listing(7109, cards.proven, { seller_selection: chose(["form", "graded"]) }),
+    listing(7110, cards.proven, { seller_selection: chose(["form", "graded"]), ignored: true }),
+    listing(7111, cards.proven, { seller_selection: chose(["form", "graded"]), state: "matching", reason: null }),
+    listing(7112, cards.proven, { seller_selection: chose(["form", "graded"]), facts: null }),
   ]);
   const { compare } = bench;
   for (const [name, status, ask, told] of [
@@ -323,6 +332,17 @@ export async function refused(bench: Bench) {
     ["a listing set aside that is nothing", 409, setAside(bench, 999), changed],
     ["a listing set aside at another revision", 409, setAside(bench, 7101, true, 7), changed],
     ["a listing of another set aside", 409, setAside(bench, 7108), changed],
+    ["a listing started over in a body that is no JSON", 400, post(bench, "7109/start-over", "{"), misread],
+    ["a listing started over in a list", 400, post(bench, "7109/start-over", [1]), misread],
+    ["a listing started over without a revision", 400, post(bench, "7109/start-over", {}), misread],
+    ["a listing started over at a text", 400, startOver(bench, 7109, "1"), misread],
+    ["a listing started over that is nothing", 409, startOver(bench, 999), changed],
+    ["a listing started over at another revision", 409, startOver(bench, 7109, 2), changed],
+    ["a listing of another started over", 409, startOver(bench, 7108), changed],
+    ["a listing started over that nobody answered about", 409, startOver(bench, 7101), notAsked],
+    ["a listing started over that is set aside", 409, startOver(bench, 7110), notAsked],
+    ["a listing started over that is not matched yet", 409, startOver(bench, 7111), notAsked],
+    ["a listing started over that nobody has read", 409, startOver(bench, 7112), notAsked],
   ] as const satisfies readonly (readonly [string, number, Ask, string])[]) {
     const { native } = await compare.same(name, status, ask);
     compare.note(name, native.text === told ? null : `says ${native.text}`);
@@ -349,6 +369,7 @@ export async function callers(bench: Bench) {
       ["the form", say(bench, null, 99, null, who)],
       ["an answer", answer(bench, 999, "raw", 1, who)],
       ["a listing set aside", setAside(bench, 999, true, 1, who)],
+      ["a listing started over", startOver(bench, 999, 1, who)],
     ] as const)
       await bench.compare.same(`${what} by ${name}`, refusal(caller, "inventory.manage") ?? 409, ask);
     const reads = refusal(caller, "inventory.view") ?? 200;
@@ -477,13 +498,13 @@ export async function answered(bench: Bench) {
   await answers(bench, "that one of a card kept graded is raw", 7222, "raw", 1, "matched");
   await answers(bench, "a printing of a slab", 7223, "printing:holofoil", 1, "needs-you");
   await answers(bench, "a printing of what was called a slab", 7224, "printing:holofoil", 1, "needs-you");
-  await answers(bench, "a printing of a card kept graded", 7225, "printing:holofoil", 1, "needs-you");
+  await answers(bench, "a printing of a card kept graded", 7225, "printing:holofoil", 1, "matched");
   await stands(bench, "what was answered once all are raw", {
     7221: "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw",
     7222: isRaw,
     7223: "needs-you choose-form form",
     7224: "needs-you choose-details grade",
-    7225: "needs-you choose-form form",
+    7225: "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw",
   });
 
   await has(bench, [listing(7231, cards.proven), waits(7232, cards.proven)], "raw-except-marked");
@@ -565,36 +586,35 @@ export async function statements(bench: Bench) {
   ];
   await has(bench, [...held, ...others]);
   await said(bench, "that some are slabs", "some-graded", 0, 0);
-  await said(bench, "that all are raw", "all-raw", 2, 6, undefined, "back");
+  await said(bench, "that all are raw", "all-raw", 2, 8, undefined, "back");
   await stands(bench, "all raw", {
     7301: isRaw,
     7302: isRaw,
     7303: "matching",
     7304: `${isHeld} ignored`,
-    7305: isAsked,
+    7305: isRaw,
     7306: isAsked,
-    7310: isAsked,
+    7310: "matching",
+    7311: "matching",
+    7312: `needs-you choose-printing ${printing}`,
     73000: isRaw,
   });
-  // One is graded by now.
+  // A graded copy of one is in stock by now, which that statement outweighs.
   await everywhere(bench, "UPDATE inventory_items SET catalog_catalog_item_id = $1 WHERE item_id = $2", [
     card(cards.foil),
     item(904),
   ]);
-  await said(bench, "that all are raw, once more", "all-raw", 3, 3);
-  // What its seller said of it is kept with the question.
-  const isAskedAgain = `${isAsked} seller-confirmed-raw`;
-  await stands(bench, "all raw, once more", { 7301: isRaw, 7302: isAskedAgain, 7305: isAsked, 73000: isRaw });
-  await said(bench, "nothing any more", null, 4, 5, undefined, "back");
-  // Only what may be a slab is still asked about by itself.
+  await said(bench, "that all are raw, once more", "all-raw", 3, 4);
+  await stands(bench, "all raw, once more", { 7301: isRaw, 7302: isRaw, 7305: isRaw, 73000: isRaw });
+  await said(bench, "nothing any more", null, 4, 4, undefined, "back");
+  // Only a slab is still asked about by itself.
   await stands(bench, "nothing any more", {
     7301: isHeld,
-    7302: isAskedAgain,
+    7302: isHeld,
     7303: "matching",
     7305: isHeld,
     7306: isAsked,
-    7310: isHeld,
-    7311: isHeld,
+    7310: "matching",
     73000: isHeld,
   });
   await said(bench, "nothing, once more", null, 5, 0);
@@ -651,10 +671,10 @@ export async function statements(bench: Bench) {
   });
 
   // A look is of one statement and lasts a day.
-  await said(bench, "that all are raw after the rest", "all-raw", 2, 3);
-  await said(bench, "that some are slabs after all", "some-graded", 3, 4);
+  await said(bench, "that all are raw after the rest", "all-raw", 2, 5);
+  await said(bench, "that some are slabs after all", "some-graded", 3, 3);
   const anew = await sees(bench, "a page under another statement", look(bench, "&limit=100"), [
-    [7301, 7302, 7307, 73_000],
+    [7302, 7307, 73_000],
     true,
     true,
   ]);
@@ -670,17 +690,234 @@ export async function statements(bench: Bench) {
     false,
     false,
   ]);
-  const fresh = await sees(bench, "a page after an old look", look(bench), [[7301, 7302, 7307, 73_000], true, true]);
+  const fresh = await sees(bench, "a page after an old look", look(bench), [[7302, 7307, 73_000], true, true]);
   await stands(bench, "looks that are over", {});
-  await said(bench, "that the rest are raw after some", "raw-except-marked", 4, 4, fresh, "back");
+  await said(bench, "that the rest are raw after some", "raw-except-marked", 4, 3, fresh, "back");
   for (const query of ["&limit=0", "&limit=-1", "&limit=x", "&cursor=0"])
     await compare.same(
       `what waits by ${query}`,
       query.endsWith("x") || query.endsWith("r=0") ? 400 : 200,
       look(bench, query),
     );
-  // One that was asked about by itself is worked out anew.
+  // One that was asked about by itself was worked out anew once all were raw.
   await stands(bench, "in the end", { 7301: "matching", 7302: isRaw, 7307: isRaw, 73000: isRaw });
+}
+
+/** Questions whether a listing is raw or a slab, and who answers them: the seller about all, or about one. */
+export async function forms(bench: Bench) {
+  const { compare } = bench;
+  const isRaw = "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw";
+  const isAsked = "needs-you choose-form form";
+  const isHeld = "needs-you confirm-raw-listings form";
+  const raw = (sku: number, of: number, assertion: string) =>
+    listing(sku, of, {
+      state: "matched",
+      reason: null,
+      dimension_id: null,
+      question_options: "[]",
+      product_id: rawOf(of).productId,
+      selected_options: JSON.stringify(rawOf(of).selectedOptions),
+      form_evidence: {
+        source: "seller-confirmed-raw",
+        assertion,
+        assertedAt: then,
+        dimensionId: "form",
+        optionIds: ["raw", "graded"],
+      },
+    });
+  const questions = [
+    listing(7801, cards.stocked),
+    listing(7802, cards.proven, { seller_marked_slab: true }),
+    listing(7803, cards.proven, { ignored: true }),
+    listing(7804, cards.unproven, { seller_selection: chose([printing, "printing:holofoil"]) }),
+    listing(7805, cards.proven, { attempts: 6, claim_generation: 3 }),
+  ];
+  // Any other raw statement leaves one that may be a slab to be asked about.
+  await has(bench, questions, "raw-except-marked");
+  await said(bench, "nothing, after the rest was raw", null, 1, 3);
+  await stands(bench, "nothing, after the rest was raw", {
+    7801: isAsked,
+    7802: isAsked,
+    7803: `${isHeld} ignored`,
+    7804: isHeld,
+    7805: isHeld,
+  });
+
+  const matched = [raw(7806, cards.stocked, "all-raw"), raw(7807, cards.proven, "all-raw")];
+  await has(bench, [...questions, ...matched], "all-raw");
+  const all = await sees(bench, "nothing that waits", look(bench), [[], true, true]);
+  await said(bench, "that the rest are raw after all were", "raw-except-marked", 1, 2, all);
+  await stands(bench, "the rest raw after all were", {
+    7801: isAsked,
+    7806: `${isAsked} seller-confirmed-raw`,
+    7807: isRaw,
+  });
+  await said(bench, "that all are raw after the rest were", "all-raw", 2, 5, undefined, "back");
+  await stands(bench, "all raw after the rest were", {
+    7801: "matching",
+    7802: isAsked,
+    7803: `${isAsked} ignored`,
+    7804: "matching",
+    7805: "matching",
+    7806: "matching",
+    7807: isRaw,
+  });
+
+  // One that is taken up again is matched again, unless it is a slab. The answer names the revision it has then.
+  for (const [name, sku, isAside, from, to] of [
+    ["taken up again once all are raw", 7803, false, 1, 3],
+    ["a slab set aside", 7802, true, 1, 2],
+    ["a slab taken up again", 7802, false, 2, 3],
+    ["one that is not set aside, taken up again", 7807, false, 3, 4],
+  ] as const)
+    says(
+      bench,
+      name,
+      await compare.same(name, 200, setAside(bench, sku, isAside, from)),
+      `{"kind":"saved","ignored":${isAside},"revision":${to}}`,
+    );
+  await stands(bench, "what was taken up again once all are raw", { 7802: isAsked, 7803: "matching", 7807: isRaw });
+}
+
+type Item = Readonly<{
+  skuId: string;
+  reason: string;
+  action: Readonly<{ kind: string }>;
+  answers?: readonly string[];
+}>;
+
+/** A seller takes back what they answered about one listing. */
+export async function startedOver(bench: Bench) {
+  const { compare } = bench;
+  const again = async (name: string, sku: number, revision: number, state: string) => {
+    const ask = startOver(bench, sku, revision);
+    const told = await compare.same(name, 200, ask, { door: sku % 2 ? "front" : "back" });
+    says(bench, name, told, `{"kind":"answered","state":"${state}","revision":${revision + 1}}`);
+    const twice = `${name}, twice`;
+    says(bench, twice, await compare.same(twice, 409, ask), '"changed"');
+  };
+  /** What a page shows of each listing. */
+  const shows = async (name: string, group: string, right: readonly string[]) => {
+    const { native } = await compare.same(name, 200, bench.at(skuItems(`group=${group}`), "owner"));
+    const { items } = native.json<Readonly<{ items: readonly Item[] }>>();
+    const is = items.map(({ skuId, reason, action, answers }) =>
+      [skuId, reason, action.kind, answers === undefined ? "-" : answers.join("+")].join(" "),
+    );
+    compare.note(name, JSON.stringify(is) === JSON.stringify(right) ? null : `shows ${JSON.stringify(is)}`);
+  };
+  await has(bench, [
+    listing(7901, cards.proven),
+    listing(7902, cards.proven),
+    listing(7903, cards.unproven, confirm),
+    listing(7904, cards.printed, asked("printing", ["holofoil", "foil"], "choose-printing")),
+    listing(7905, cards.stocked),
+    edition(7906, "Unlimited", single, asked(printing, ["printing:unlimited"], "choose-printing")),
+    listing(7907, cards.proven, {
+      facts: null,
+      seller_selection: chose(["form", "raw"]),
+      product_id: "p",
+      state: "matched",
+      reason: null,
+    }),
+    listing(7908, cards.printed, {
+      state: "matched",
+      reason: null,
+      dimension_id: null,
+      product_id: "p",
+      seller_selection: chose(["edition", "first"], ["gone", "x"], ["printing", "gone"], [printing, "printing:other"]),
+    }),
+    listing(7909, 999, { state: "matched", reason: null, product_id: "p", seller_selection: chose(["form", "raw"]) }),
+    listing(7910, cards.proven, {
+      state: "excluded",
+      reason: "not-in-catalog",
+      seller_selection: chose(["form", "raw"]),
+    }),
+  ]);
+  await answers(bench, "that it is a slab, to be taken back", 7901, "graded", 1, "needs-you");
+  await answers(bench, "that it is raw, to be taken back", 7902, "raw", 1, "matched");
+  await answers(bench, "its printing, to be taken back", 7903, "printing:holofoil", 1, "needs-you");
+  await answers(bench, "its foil, to be taken back", 7904, "foil", 1, "needs-you");
+  await answers(bench, "its edition, to be taken back", 7904, "first", 2, "matched");
+  await answers(bench, "that one of a card kept graded is raw, to be taken back", 7905, "raw", 1, "matched");
+  await answers(bench, "another edition, to be taken back", 7906, "printing:unlimited", 1, "needs-you");
+  await compare.same("the counts with what was answered", 200, bench.at(skus, "owner"));
+  await shows("what was answered", "answered", [
+    "7902 linked ignore Of raw",
+    "7904 linked ignore Of foil+Of first",
+    "7905 linked ignore Of raw",
+    "7907 linked ignore -",
+    "7908 linked ignore Of first+Holofoil",
+    "7909 linked ignore ",
+  ]);
+  await shows("what was answered and is asked about", "needs-you", ["7901 choose-details choose-option Of graded"]);
+  await shows("what was answered and waits", "awaiting-form", [
+    "7903 confirm-raw-listings choose-option Holofoil",
+    "7906 confirm-raw-listings choose-option Unlimited",
+  ]);
+  await shows("what was answered and is left out", "excluded", ["7910 not-in-catalog ignore Of raw"]);
+  for (const query of ["group=answered&limit=2", "group=answered&limit=2&cursor=7904", "group=answered&cursor=x"])
+    await compare.same(
+      `what was answered by ${query}`,
+      query.endsWith("x") ? 400 : 200,
+      bench.at(skuItems(query), "owner"),
+    );
+
+  await again("a slab started over", 7901, 2, "needs-you");
+  await again("a raw card started over", 7902, 2, "needs-you");
+  await again("a printing started over", 7903, 2, "needs-you");
+  await again("a matched listing started over", 7904, 3, "needs-you");
+  await again("one of a card kept graded started over", 7905, 2, "needs-you");
+  await again("another edition started over", 7906, 2, "needs-you");
+  await again("a listing started over whose card says more", 7908, 1, "needs-you");
+  await again("a listing started over whose card is gone", 7909, 1, "excluded");
+  await again("a listing started over that was left out", 7910, 1, "needs-you");
+  const isHeld = "needs-you confirm-raw-listings form";
+  const isAskedPrinting = `needs-you choose-printing ${printing}`;
+  // Nobody has said of all listings what they are, which is asked before a printing.
+  await stands(bench, "what was started over", {
+    7901: isHeld,
+    7902: isHeld,
+    7903: isHeld,
+    7904: "needs-you choose-printing printing",
+    7905: "needs-you choose-form form",
+    7906: isHeld,
+    7908: "needs-you choose-printing printing",
+    7909: "excluded not-in-catalog",
+    7910: isHeld,
+  });
+  await shows("what is answered now", "answered", ["7907 linked ignore -"]);
+
+  // It is decided by what the seller says of all their listings, and by the other listings of its card.
+  await has(
+    bench,
+    [
+      listing(7921, cards.proven, {
+        reason: "choose-details",
+        ...asked("grade", ["ten", "nine"], "choose-details"),
+        seller_marked_slab: true,
+        seller_selection: chose(["form", "graded"]),
+      }),
+      listing(7922, cards.stocked, { seller_marked_slab: true, seller_selection: chose(["grade", "ten"]) }),
+      edition(7923, "1st Edition", single, {
+        state: "matched",
+        reason: null,
+        product_id: "p",
+        seller_selection: chose(["form", "raw"]),
+      }),
+      edition(7924, "Unlimited", single, {
+        state: "matched",
+        reason: null,
+        product_id: "p",
+        seller_selection: chose(["form", "raw"]),
+      }),
+    ],
+    "all-raw",
+  );
+  await again("a slab started over once all are raw", 7921, 1, "matched");
+  await again("a slab of a card kept graded started over once all are raw", 7922, 1, "matched");
+  await again("the only edition started over beside another", 7923, 1, "needs-you");
+  const isRaw = "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw";
+  await stands(bench, "what was started over once all are raw", { 7921: isRaw, 7922: isRaw, 7923: isAskedPrinting });
 }
 
 export async function heldUp(bench: Bench) {
@@ -691,6 +928,8 @@ export async function heldUp(bench: Bench) {
     listing(7403, cards.unproven, confirm),
     listing(7404, cards.proven),
     waits(7405, cards.proven),
+    listing(7406, cards.proven, { seller_selection: chose(["form", "graded"]), seller_marked_slab: true }),
+    listing(7407, cards.proven, { seller_selection: chose(["form", "graded"]), seller_marked_slab: true }),
   ]);
   await said(bench, "that some are slabs, before the waits", "some-graded", 0, 0);
   const of = (sql: string, values: readonly unknown[]) => (client: PgPoolClient) => client.query(sql, [...values]);
@@ -714,8 +953,15 @@ export async function heldUp(bench: Bench) {
       ]),
     ],
     ["a listing set aside while it changes", 409, setAside(bench, 7404), of(link, [accounts.owner, "7404"])],
-    ["the form while it is said", 409, say(bench, "all-raw", 3), of(statement, [accounts.owner, "some-graded"])],
-    ["the form while a listing changes", 200, say(bench, "all-raw", 4), of(link, [accounts.owner, "7405"])],
+    ["a listing started over while it changes", 409, startOver(bench, 7406), of(link, [accounts.owner, "7406"])],
+    [
+      "a listing started over while the form is said",
+      200,
+      startOver(bench, 7407),
+      of(statement, [accounts.owner, "raw-except-marked"]),
+    ],
+    ["the form while it is said", 409, say(bench, "all-raw", 4), of(statement, [accounts.owner, "some-graded"])],
+    ["the form while a listing changes", 200, say(bench, "all-raw", 5), of(link, [accounts.owner, "7405"])],
   ] as const satisfies readonly (readonly [string, number, Ask, (client: PgPoolClient) => Promise<unknown>])[])
     await blocking(
       bench,
@@ -730,10 +976,12 @@ export async function heldUp(bench: Bench) {
     );
   await stands(bench, "what was held up", {
     7401: "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw",
-    7402: "needs-you choose-form form",
+    7402: "matching",
     7403: "excluded catalog-reference-conflict",
-    7404: "needs-you choose-form form",
+    7404: "matching",
     7405: "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw",
+    7406: "needs-you choose-form form",
+    7407: "matched form:raw|condition:near-mint|grade:- seller-confirmed-raw",
   });
   await everywhere(bench, "UPDATE inventory_catalog_items SET card_number = '25' WHERE catalog_item_id = $1", [
     card(cards.unproven),
@@ -743,7 +991,14 @@ export async function heldUp(bench: Bench) {
 /** The host dies before or while something is committed, and it is asked for again. */
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
-  await has(bench, [listing(7501, cards.proven), listing(7502, cards.proven), waits(7503, cards.proven)]);
+  const slab = { seller_selection: chose(["form", "graded"]), seller_marked_slab: true };
+  await has(bench, [
+    listing(7501, cards.proven),
+    listing(7502, cards.proven),
+    waits(7503, cards.proven),
+    listing(7504, cards.proven, slab),
+    listing(7505, cards.proven, slab),
+  ]);
   await said(bench, "that some are slabs, before the host dies", "some-graded", 0, 0);
   const written = (table: string, verb: string): Caught => ({ table, on: `BEFORE ${verb} ON ${table}`, when: "true" });
   const committed = (table: string): Caught => ({
@@ -755,6 +1010,8 @@ export async function failures(bench: Bench) {
   for (const [name, ask, write, isStored] of [
     ["an answer cut off", answer(bench, 7501, "raw"), written(tables.links, "UPDATE"), false],
     ["an answer cut off at its commit", answer(bench, 7502, "raw"), committed(tables.links), true],
+    ["a listing started over, cut off", startOver(bench, 7504), written(tables.links, "UPDATE"), false],
+    ["a listing started over, cut off at its commit", startOver(bench, 7505), committed(tables.links), true],
     ["the form cut off", say(bench, "all-raw", 2), written(tables.links, "UPDATE"), false],
     ["the form cut off at its commit", say(bench, null, 3), committed(tables.links), true],
     ["a look cut off", look(bench), written(tables.looks, "INSERT"), false],
@@ -773,6 +1030,8 @@ export async function failures(bench: Bench) {
     7501: "matched form:raw|condition:near-mint|grade:- seller-answer",
     7502: "matched form:raw|condition:near-mint|grade:- seller-answer",
     7503: "needs-you confirm-raw-listings form",
+    7504: "needs-you confirm-raw-listings form",
+    7505: "needs-you confirm-raw-listings form",
   });
 }
 
@@ -805,6 +1064,15 @@ export async function races(bench: Bench) {
     1,
   );
   must("its revision", await count(`${tables.links} WHERE sku_id = '7601' AND revision = 2`), 1);
+  const over = many(() => startOver(bench, 7601, 2));
+  must("one listing started over many times", await won("one listing started over", over), 1);
+  must(
+    "what is left of the answers",
+    await count(
+      `${tables.links} WHERE sku_id = '7601' AND revision = 3 AND seller_selection = '[]' AND NOT seller_marked_slab`,
+    ),
+    1,
+  );
 
   const pages = many((n) => look(bench, n % 3 ? "&limit=100" : "&limit=4"));
   must("one look many times", await won("one look", pages), crowd);

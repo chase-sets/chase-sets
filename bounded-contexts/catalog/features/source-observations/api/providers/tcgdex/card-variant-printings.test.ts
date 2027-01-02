@@ -6,6 +6,7 @@ import {
   catalogUnclassifiedCardVariantPrefix,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { magicCardFinishes, magicNonfoilLabel } from "../magic-finishes";
+import { tcgdexUnlimitedPrintLabels } from "./card-variants";
 import { tcgdexPokemonTcgProviderProfile } from "./profiles";
 
 // Inventory proves a TCGplayer SKU's printing from the Card Variant label Catalog writes, so every
@@ -16,7 +17,8 @@ describe("Catalog card variant labels", () => {
     const magicLabels = magicCardFinishes(["nonfoil", "foil", "etched"]).map(
       (finish) => finish?.variant ?? magicNonfoilLabel,
     );
-    const labels = [...mapping.variantRules.map((rule) => rule.displayName), ...magicLabels];
+    const pokemonLabels = [...mapping.variantRules.map((rule) => rule.displayName), ...tcgdexUnlimitedPrintLabels];
+    const labels = [...pokemonLabels, ...magicLabels];
     const isSpecial = (label: string) => label.startsWith(catalogSpecialPrintCardVariantPrefix);
     expect(new Set(labels).size).toBe(labels.length);
     expect(labels.filter((label) => !isSpecial(label)).sort()).toEqual(

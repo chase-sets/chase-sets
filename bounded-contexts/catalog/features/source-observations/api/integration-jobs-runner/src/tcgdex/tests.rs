@@ -281,7 +281,7 @@ fn the_prints_of_a_card_are_told_apart() {
         "pricing": { "tcgplayer": { "holofoil": { "productId": 1 } }, "cardmarket": { "idProduct": 9 } },
     });
     let prints = [
-        "Standard Set Foil* tcgplayer product:1 cardmarket product:9",
+        "Unlimited Foil* tcgplayer product:1 cardmarket product:9",
         "Shadowless tcgplayer product:2",
         "1999-2000 Print",
         "1st Edition tcgplayer product:2:1st-edition",
@@ -299,7 +299,7 @@ fn the_prints_of_a_card_are_told_apart() {
     let corrected = variants::corrected(&charizard, of("base1")).unwrap();
     let printed = variants::printed(&older, &corrected).into_iter();
     let names: Vec<_> = printed.map(|variant| variant.name).collect();
-    assert_eq!(names, ["Standard Set Foil", "Shadowless", "1st Edition"]);
+    assert_eq!(names, ["Unlimited Foil", "Shadowless", "1st Edition"]);
 
     // The ordinary print is only a special copy, so none has the card's own key.
     let copied = json!({
@@ -327,7 +327,7 @@ fn the_prints_of_a_card_are_told_apart() {
 #[test]
 fn a_first_edition_stamp_is_a_print_of_its_own_without_its_mark() {
     const ORDINARY: &[&str] = &["Standard Set*"];
-    const BOTH: &[&str] = &["Standard Set*", "1st Edition"];
+    const BOTH: &[&str] = &["Unlimited*", "1st Edition"];
     let plain = json!({ "type": "normal", "size": "standard" });
     let with = |members: Value| {
         let mut detail = plain.clone();
@@ -391,7 +391,7 @@ fn a_first_edition_stamp_is_a_print_of_its_own_without_its_mark() {
             ],
         });
         let prints = [
-            "Standard Set* tcgplayer product:613042",
+            "Unlimited* tcgplayer product:613042",
             "1st Edition tcgplayer product:613042:1st-edition",
         ];
         assert_eq!(read_in("ADV1", "ja", &card), prints, "{mark}");

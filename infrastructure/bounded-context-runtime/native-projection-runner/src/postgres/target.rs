@@ -12,7 +12,7 @@ use super::{
     predicate,
     recovery::may_have_lost_rows,
     source::Source,
-    statements::{self, Statements},
+    statements::{self, Statements, Typed},
     steps::Steps,
 };
 use crate::{Cascades, Fact, pass::Transactions, recovery};
@@ -21,7 +21,10 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
-use tokio_postgres::{Client, Statement, types::ToSql};
+use tokio_postgres::{
+    Client, Row, Statement,
+    types::{ToSql, Type},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -72,6 +75,11 @@ pub(crate) struct Target<'a> {
     abandoned: Cell<bool>,
     /// What the open transaction has prepared.
     statements: Statements,
+    /// Whether the last read of this subscription's checkpoint found nothing a crash may
+    /// have emptied (`may_have_lost_rows`).
+    intact: Cell<bool>,
+    /// Whether the open transaction took the checkpoint's lock as it opened.
+    locked: bool,
     /// What the shared page's handlers wrote and has not been sent yet.
     later: Later,
     /// Whether the fact that is applied next may leave work to its stream's next one,
@@ -170,6 +178,8 @@ impl<'a> Target<'a> {
             clock,
             abandoned: Cell::new(false),
             statements: Statements::default(),
+            intact: Cell::new(false),
+            locked: false,
             later: Later::default(),
             may_leave: false,
             left: Vec::new(),
@@ -184,14 +194,15 @@ impl<'a> Target<'a> {
         self
     }
     async fn generation(s: &Session, sql: &str, started_at: Option<&str>) -> Result<i64, Error> {
-        let fence: Vec<&(dyn ToSql + Sync)> = match &started_at {
-            Some(at) => vec![at],
-            None => vec![],
+        let fence: &[Typed<'_>] = match &started_at {
+            Some(at) => &[(at, Type::TEXT)],
+            None => &[],
         };
         s.db.client()
-            .query_opt(sql, &fence)
+            .query_typed(sql, fence)
             .await
             .map_err(|_| Error::Generation)?
+            .first()
             .and_then(|r| r.try_get(0).ok())
             .filter(|g| *g > 0)
             .ok_or(Error::Generation)
@@ -236,12 +247,18 @@ impl<'a> Target<'a> {
         if self.state != State::Idle {
             return Err(Error::State);
         }
-        let key: [&(dyn ToSql + Sync); 1] = [&self.member.replay.checkpoint];
-        let client = self.session.db.client();
-        self.read(client.query_one(recovery::BLOCKED, &key), Error::Database)
-            .await?
-            .try_get(0)
-            .map_err(|_| Error::Database)
+        self.count_blocked(self.member.replay.checkpoint).await
+    }
+    async fn count_blocked(&self, key: &str) -> Result<i64, Error> {
+        let key: [Typed<'_>; 1] = [(&key, Type::TEXT)];
+        let blocked = self
+            .session
+            .db
+            .client()
+            .query_typed(recovery::BLOCKED, &key);
+        let rows = self.read(blocked, Error::Database).await?;
+        let blocked = rows.first().ok_or(Error::Database)?.try_get(0);
+        blocked.map_err(|_| Error::Database)
     }
     fn guard(&self) -> Result<(), Error> {
         if !(self.active)() {
@@ -302,6 +319,12 @@ impl<'a> Target<'a> {
         let statement = self.statements.prepare(client, s).await;
         Ok((client, statement.map_err(|_| Error::Database)?))
     }
+    /// `exec` of a statement whose types are known here: one round trip.
+    async fn exec_typed(&self, s: &str, p: &[Typed<'_>]) -> Result<u64, Error> {
+        self.ready().await?;
+        let done = self.session.db.client().execute_typed(s, p).await;
+        done.map_err(|_| Error::Database)
+    }
     async fn exec(&self, s: &'static str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
         let (client, statement) = self.prepared(s).await?;
         let done = client.execute(&statement, p).await;
@@ -312,28 +335,44 @@ impl<'a> Target<'a> {
     /// before its first event and every transaction as it opens, so the zero
     /// marker is always written before an event is applied.
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
-        let key: [&(dyn ToSql + Sync); 1] = [&k];
-        let client = self.session.db.client();
-        let row = self
-            .read(client.query_opt(s, &key), Error::Recovery)
-            .await?
-            .map(|r| {
-                Ok::<_, Error>(CheckpointRecoveryRow {
-                    last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
-                    recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
-                })
-            })
-            .transpose()?;
-        if may_have_lost_rows(row) {
-            let lost = client.query_one(recovery::ZERO_CHECKPOINT_LOST, &key);
-            let lost = self.read(lost, Error::Recovery).await?.try_get(0);
-            if lost.map_err(|_| Error::Recovery)? {
-                return Err(Error::Recovery);
-            }
-        }
+        let key: [Typed<'_>; 1] = [(&k, Type::TEXT)];
+        let asked = self.session.db.client().query_typed(s, &key);
+        let row = checkpoint_row(&self.read(asked, Error::Recovery).await?)?;
+        self.refuse_lost_rows(k, row).await?;
         Ok(row)
     }
+    /// The second half of `recovery`, for the row that its first half read.
+    async fn refuse_lost_rows(
+        &self,
+        k: &str,
+        row: Option<CheckpointRecoveryRow>,
+    ) -> Result<(), Error> {
+        let intact = !may_have_lost_rows(row);
+        if k == self.member.replay.checkpoint {
+            self.intact.set(intact);
+        }
+        if intact {
+            return Ok(());
+        }
+        let key: [Typed<'_>; 1] = [(&k, Type::TEXT)];
+        let client = self.session.db.client();
+        let lost = client.query_typed(recovery::ZERO_CHECKPOINT_LOST, &key);
+        let rows = self.read(lost, Error::Recovery).await?;
+        let lost = rows.first().ok_or(Error::Recovery)?.try_get(0);
+        match lost.map_err(|_| Error::Recovery)? {
+            true => Err(Error::Recovery),
+            false => Ok(()),
+        }
+    }
     async fn start(&mut self) -> Result<(), Error> {
+        self.start_with(None).await
+    }
+    /// Opens a transaction and reads what every one of them is fenced on: the group's
+    /// generation and this subscription's checkpoint. `BEGIN`, the two reads and then
+    /// `lock`, where the caller's next statement is the checkpoint's lock, are sent together
+    /// and run in this order. None of them writes, so nothing is written before the answers
+    /// are looked at here, not even if `BEGIN` itself was refused.
+    async fn start_with(&mut self, lock: Option<&'static str>) -> Result<(), Error> {
         self.guard()?;
         if self.state != State::Idle {
             return Err(Error::State);
@@ -342,6 +381,7 @@ impl<'a> Target<'a> {
         self.may_leave = false;
         self.left.clear();
         self.has_appended = false;
+        self.locked = false;
         self.deadline = self
             .member
             .replay
@@ -354,28 +394,46 @@ impl<'a> Target<'a> {
             Some(timeout) => format!("{}; {}", self.begin_sql, clock::statement(timeout)),
             None => self.begin_sql.clone(),
         };
-        let begun = self.session.db.client().batch_execute(&begin).await;
+        let client = self.session.db.client();
+        let key = self.member.replay.checkpoint;
+        let row = Cell::new(None);
+        let reading = load_checkpoint_recovery_state(key, async |s, k| {
+            let rows = client.query_typed(s, &[(&k, Type::TEXT)]).await;
+            row.set(checkpoint_row(&rows.map_err(|_| Error::Recovery)?)?);
+            Ok::<_, Error>(row.get())
+        });
+        let locking = async {
+            match lock {
+                Some(lock) => client
+                    .query_typed(lock, &[(&key, Type::TEXT)])
+                    .await
+                    .map(drop),
+                None => Ok(()),
+            }
+        };
+        let started_at = self.started_at.as_deref();
+        // In this order: what is polled first is sent first.
+        let (begun, generation, checkpoint, locked) = tokio::join!(
+            biased;
+            client.batch_execute(&begin),
+            Self::generation(&self.session, &self.generation_sql, started_at),
+            reading,
+            locking,
+        );
         begun.map_err(|_| Error::Drain)?;
         self.state = State::Open;
-        if Self::generation(
-            &self.session,
-            &self.generation_sql,
-            self.started_at.as_deref(),
-        )
-        .await?
-            != self.generation
-        {
+        if generation? != self.generation {
             return Err(Error::Generation);
         }
-        if load_checkpoint_recovery_state(self.member.replay.checkpoint, async |s, k| {
-            self.recovery(s, k).await
-        })
-        .await
-        .map_err(|_| Error::Recovery)?
-        .recovery_required
-        {
+        let checkpoint = checkpoint.map_err(|_| Error::Recovery)?;
+        self.refuse_lost_rows(key, row.get())
+            .await
+            .map_err(|_| Error::Recovery)?;
+        if checkpoint.recovery_required {
             return Err(Error::Recovery);
         }
+        locked.map_err(|_| Error::Database)?;
+        self.locked = lock.is_some();
         self.guard()
     }
     async fn finish(&mut self) -> Result<(), Error> {
@@ -512,17 +570,7 @@ impl<'a> Target<'a> {
                 {
                     return Err(Error::Recovery);
                 }
-                let params: [&(dyn ToSql + Sync); 1] = [key];
-                let client = self.session.db.client();
-                let blocked: i64 = self
-                    .read(
-                        client.query_one(recovery::BLOCKED, &params),
-                        Error::Database,
-                    )
-                    .await?
-                    .try_get(0)
-                    .map_err(|_| Error::Database)?;
-                if blocked != 0 {
+                if self.count_blocked(key).await? != 0 {
                     return Err(Error::State);
                 }
             }
@@ -611,7 +659,7 @@ impl<'a> Target<'a> {
             bounded,
         )
         .timed(self.clock)
-        .reusing(&self.statements)
+        .reusing(&self.statements, shared_page && !self.member.reaction)
         .gathering(
             (shared_page && !self.member.reaction && !self.member.signals).then_some(&self.later),
         )
@@ -674,11 +722,18 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
         let replied = self.record(op).await;
         replied.map_err(|error| self.clock.fault(error))
     }
+    async fn ledger_all(
+        &mut self,
+        ops: &[ApplicationOperation<'_>],
+    ) -> Result<Vec<ApplicationReply>, Error> {
+        let replied = self.record_all(ops).await;
+        replied.map_err(|error| self.clock.fault(error))
+    }
 }
 impl Target<'_> {
     async fn record(&self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
-        let (client, statement) = self.prepared(op.statement()).await?;
-        send(client, &statement, op).await
+        self.ready().await?;
+        send(self.session.db.client(), None, op).await
     }
     /// Sends the operations one behind the other, `TOGETHER` at a time without waiting for the
     /// answers in between. Each such group shares the time that is left when it is sent. After
@@ -689,11 +744,18 @@ impl Target<'_> {
     ) -> Result<Vec<ApplicationReply>, Error> {
         let mut replies = Vec::with_capacity(ops.len());
         for ops in ops.chunks(TOGETHER) {
-            let (client, statement) = self.prepared(ops[0].statement()).await?;
-            if ops.iter().any(|op| op.statement() != ops[0].statement()) {
-                return Err(Error::State);
-            }
-            for reply in together(ops.iter().map(|op| send(client, &statement, *op))).await {
+            let statement = if ops.len() > FEW {
+                if ops.iter().any(|op| op.statement() != ops[0].statement()) {
+                    return Err(Error::State);
+                }
+                Some(self.prepared(ops[0].statement()).await?.1)
+            } else {
+                self.ready().await?;
+                None
+            };
+            let client = self.session.db.client();
+            let sent = ops.iter().map(|op| send(client, statement.as_ref(), *op));
+            for reply in together(sent).await {
                 replies.push(reply?);
             }
         }
@@ -703,22 +765,44 @@ impl Target<'_> {
 /// How many of the ledger's statements go out at once: few enough that they usually
 /// end soon after the time they were given.
 const TOGETHER: usize = 50;
-/// Runs the operation, whose statement is prepared.
+/// Up to how many of them each bring their text along, unnamed. For more of one kind it
+/// costs less to prepare the text first, a round trip, than to have it read every time.
+const FEW: usize = 8;
+/// The one row a checkpoint and its marker are read as.
+fn checkpoint_row(rows: &[Row]) -> Result<Option<CheckpointRecoveryRow>, Error> {
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(CheckpointRecoveryRow {
+        last_global_position: row.try_get(0).map_err(|_| Error::Recovery)?,
+        recovery_global_position: row.try_get(1).map_err(|_| Error::Recovery)?,
+    }))
+}
+fn values<'a>(params: &[Typed<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
+    params.iter().map(|(value, _)| *value).collect()
+}
+/// Runs the operation, by its statement if that is prepared.
 async fn send(
     client: &Client,
-    statement: &Statement,
+    statement: Option<&Statement>,
     op: ApplicationOperation<'_>,
 ) -> Result<ApplicationReply, Error> {
     use ApplicationOperation::*;
-    let status = async |p: &[&(dyn ToSql + Sync)]| {
-        let row = client.query_opt(statement, p).await;
-        let status = row.and_then(|row| row.map(|row| row.try_get(0)).transpose());
+    let status = async |p: &[Typed<'_>]| {
+        let rows = match statement {
+            Some(statement) => client.query(statement, &values(p)).await,
+            None => client.query_typed(op.statement(), p).await,
+        };
+        let status = rows.and_then(|rows| rows.first().map(|row| row.try_get(0)).transpose());
         status
             .map(ApplicationReply::Status)
             .map_err(|_| Error::Database)
     };
-    let affected = async |p: &[&(dyn ToSql + Sync)]| {
-        let rows = client.execute(statement, p).await;
+    let affected = async |p: &[Typed<'_>]| {
+        let rows = match statement {
+            Some(statement) => client.execute(statement, &values(p)).await,
+            None => client.execute_typed(op.statement(), p).await,
+        };
         rows.map(ApplicationReply::Affected)
             .map_err(|_| Error::Database)
     };
@@ -729,23 +813,31 @@ async fn send(
             lease: l,
         } => {
             status(&[
-                &key,
-                &e.id,
-                &e.stream_id,
-                &e.stream_version,
-                &e.global_position,
-                &e.event_type,
-                &l.owner_id,
-                &l.fencing_token,
+                (&key, Type::TEXT),
+                (&e.id, Type::TEXT),
+                (&e.stream_id, Type::TEXT),
+                (&e.stream_version, Type::INT8),
+                (&e.global_position, Type::INT8),
+                (&e.event_type, Type::TEXT),
+                (&l.owner_id, Type::TEXT),
+                (&l.fencing_token, Type::INT8),
             ])
             .await
         }
-        Lock { key, event_id } => status(&[&key, &event_id]).await,
+        Lock { key, event_id } => status(&[(&key, Type::TEXT), (&event_id, Type::TEXT)]).await,
         Reclaim {
             key,
             event_id,
             lease: l,
-        } => affected(&[&key, &event_id, &l.owner_id, &l.fencing_token]).await,
+        } => {
+            affected(&[
+                (&key, Type::TEXT),
+                (&event_id, Type::TEXT),
+                (&l.owner_id, Type::TEXT),
+                (&l.fencing_token, Type::INT8),
+            ])
+            .await
+        }
         Complete {
             key,
             event_id,
@@ -753,16 +845,18 @@ async fn send(
             completion: c,
         } => {
             affected(&[
-                &key,
-                &event_id,
-                &c.status(),
-                &c.error_message(),
-                &token,
-                &c.output_positions(),
+                (&key, Type::TEXT),
+                (&event_id, Type::TEXT),
+                (&c.status(), Type::TEXT),
+                (&c.error_message(), Type::TEXT),
+                (&token, Type::INT8),
+                (&c.output_positions(), Type::INT8_ARRAY),
             ])
             .await
         }
-        ClearCascade { key, event_id } => affected(&[&key, &event_id]).await,
+        ClearCascade { key, event_id } => {
+            affected(&[(&key, Type::TEXT), (&event_id, Type::TEXT)]).await
+        }
     }
 }
 impl SubscriptionStreamTarget<Fact> for Target<'_> {
@@ -772,11 +866,11 @@ impl SubscriptionStreamTarget<Fact> for Target<'_> {
         key: &str,
         id: &str,
     ) -> Result<Option<BlockedStreamRow>, Error> {
-        let params: [&(dyn ToSql + Sync); 2] = [&key, &id];
-        let client = self.session.db.client();
-        let read = self.read(client.query_opt(s, &params), Error::Database);
-        read.await
-            .map_err(|error| self.clock.fault(error))?
+        let params: [Typed<'_>; 2] = [(&key, Type::TEXT), (&id, Type::TEXT)];
+        let asked = self.session.db.client().query_typed(s, &params);
+        let read = self.read(asked, Error::Database).await;
+        read.map_err(|error| self.clock.fault(error))?
+            .first()
             .map(|r| {
                 Ok(BlockedStreamRow {
                     projection_key: r.try_get(0)?,
@@ -858,21 +952,14 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let params: [&(dyn ToSql + Sync); 2] = [&k, &ids];
-        let client = self.session.db.client();
-        let read = self.read(client.query(s, &params), Error::Database);
+        let params: [Typed<'_>; 2] = [(&k, Type::TEXT), (&ids, Type::TEXT_ARRAY)];
+        let asked = self.session.db.client().query_typed(s, &params);
+        let read = self.read(asked, Error::Database);
         read.await
             .map_err(|error| self.clock.fault(error))?
             .iter()
             .map(|r| r.try_get(0).map_err(|_| Error::Database))
             .collect()
-    }
-    async fn ledger_all(
-        &mut self,
-        ops: &[ApplicationOperation<'_>],
-    ) -> Result<Vec<ApplicationReply>, Error> {
-        let replied = self.record_all(ops).await;
-        replied.map_err(|error| self.clock.fault(error))
     }
     async fn unclaim(
         &mut self,
@@ -881,7 +968,12 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
         events: &[&str],
         fencing_token: i64,
     ) -> Result<u64, Error> {
-        let deleted = self.exec(s, &[&key, &events, &fencing_token]).await;
+        let params: [Typed<'_>; 3] = [
+            (&key, Type::TEXT),
+            (&events, Type::TEXT_ARRAY),
+            (&fencing_token, Type::INT8),
+        ];
+        let deleted = self.exec_typed(s, &params).await;
         deleted.map_err(|error| self.clock.fault(error))
     }
     async fn defer(
@@ -962,21 +1054,30 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
     async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
         let s = op.statement();
         match op {
-            CheckpointOperation::Begin => self.start().await.map(|_| 0),
+            // The lock is the next statement in any case, unless the checkpoint is still to
+            // be looked at (`refuse_lost_rows`), which comes before it.
+            CheckpointOperation::Begin => {
+                let lock = CheckpointOperation::Lock(self.member.replay.checkpoint).statement();
+                let lock = self.intact.get().then_some(lock);
+                self.start_with(lock).await.map(|_| 0)
+            }
             CheckpointOperation::Commit => self.finish().await.map(|_| 0),
             CheckpointOperation::Rollback => self.undo().await.map(|_| 0),
-            CheckpointOperation::Lock(k) => self.exec(s, &[&k]).await,
+            CheckpointOperation::Lock(k) if self.locked && k == self.member.replay.checkpoint => {
+                self.guard().map(|()| 1)
+            }
+            CheckpointOperation::Lock(k) => self.exec_typed(s, &[(&k, Type::TEXT)]).await,
             CheckpointOperation::Save(b) => {
-                self.exec(
+                self.exec_typed(
                     s,
                     &[
-                        &b.key,
-                        &b.projection,
-                        &b.source_context,
-                        &b.subscription_version,
-                        &b.global_position,
-                        &b.owner,
-                        &b.fencing_token,
+                        (&b.key, Type::TEXT),
+                        (&b.projection, Type::TEXT),
+                        (&b.source_context, Type::TEXT),
+                        (&b.subscription_version, Type::INT4),
+                        (&b.global_position, Type::INT8),
+                        (&b.owner, Type::TEXT),
+                        (&b.fencing_token, Type::INT8),
                     ],
                 )
                 .await
@@ -996,10 +1097,11 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
         }
         // EXTRACT returns numeric; use the runtime's statement with a float8 projection.
         let query = format!("SELECT age_ms::float8 FROM ({sql}) AS elapsed");
-        let params: [&(dyn ToSql + Sync); 2] = [&key, &event];
-        let client = self.session.db.client();
-        self.read(client.query_opt(&query, &params), Error::Database)
+        let params: [Typed<'_>; 2] = [(&key, Type::TEXT), (&event, Type::TEXT)];
+        let asked = self.session.db.client().query_typed(&query, &params);
+        self.read(asked, Error::Database)
             .await?
+            .first()
             .map(|row| row.try_get(0).map_err(|_| Error::Database))
             .transpose()
     }

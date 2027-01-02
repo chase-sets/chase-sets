@@ -273,11 +273,13 @@ mod tests {
     fn no_page_formats_a_moment_itself() {
         const FORMATS: [&str; 6] = [".date(", ".date_time(", "DateStyle", "TimeStyle", "MonthStyle", "strftime("];
         /// What reads or sends a day instead of showing one.
-        const NOT_SHOWN: [(&str, &str); 2] = [
+        const NOT_SHOWN: [(&str, &str); 3] = [
             // The first instant of a picked day, as Marketplace's API takes it.
             ("seller_listings.rs", r#"at.strftime("%Y-%m-%dT%H:%M:%S")"#),
             // The days a price chart asks Pricing for.
             ("items.rs", "time::OffsetDateTime::now_utc().date()"),
+            // The day release dates are compared with.
+            ("games.rs", r#"jiff::Timestamp::now().strftime("%Y-%m-%d")"#),
         ];
         fn scan(dir: &Path, read: &mut usize, found: &mut Vec<String>) {
             for entry in fs::read_dir(dir).unwrap() {

@@ -134,7 +134,7 @@ export async function projectMarketplaceEventToProductAlertNotifications(
     return;
   }
 
-  const candidates = await loadProductAlertCandidates(db, next);
+  const candidates = await loadProductAlertCandidates(db, next, event.timing.recordedAt);
 
   for (const alert of candidates) {
     if (!next.price_currency_code || !shouldNotify(alert, previous.previous, next)) {
@@ -517,7 +517,8 @@ async function loadMarketActivity(db: PgQueryable, activityId: string): Promise<
   return result.rows[0] ?? null;
 }
 
-async function loadProductAlertCandidates(db: PgQueryable, activity: MarketActivity) {
+/** A replay brings listings and Offers from before an alert was made or resumed. Those are no news to its owner. */
+async function loadProductAlertCandidates(db: PgQueryable, activity: MarketActivity, recordedAt: string) {
   const result = await db.query<ProductAlertCandidate>(
     `SELECT
        alert_id,
@@ -530,8 +531,9 @@ async function loadProductAlertCandidates(db: PgQueryable, activity: MarketActiv
      FROM discovery_product_alert_pages
      WHERE status = 'active'
        AND market_side = $1
-       AND product_id = $2`,
-    [activity.market_side, activity.product_id],
+       AND product_id = $2
+       AND updated_at <= $3`,
+    [activity.market_side, activity.product_id, recordedAt],
   );
 
   return result.rows;

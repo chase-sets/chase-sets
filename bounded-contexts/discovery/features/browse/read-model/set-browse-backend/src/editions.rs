@@ -23,7 +23,13 @@ const EDITIONS: [(&str, &str, &[&str]); 4] = [
     (
         "unlimited",
         "Unlimited",
-        &["Standard Set", "Standard Set Foil"],
+        // Cards not imported since they are called Unlimited have the name of their finish.
+        &[
+            "Unlimited",
+            "Unlimited Foil",
+            "Standard Set",
+            "Standard Set Foil",
+        ],
     ),
     ("1999-2000", "1999-2000 Print", &["1999-2000 Print"]),
 ];
@@ -69,8 +75,8 @@ pub struct SetEdition {
     pub field_values: Vec<String>,
 }
 
-/// Catalog calls an unlimited card by its finish alone, so a release without another edition has none. Its
-/// special prints come last, with or without editions before them.
+/// Catalog calls a card Unlimited only beside another edition of it, so a release without another edition has
+/// none. Its special prints come last, with or without editions before them.
 pub(crate) fn of(rows: &[PrintingCount]) -> Vec<SetEdition> {
     let editions = EDITIONS.iter().filter_map(|(key, name, printings)| {
         edition(rows, key, name, |label| printings.contains(&label))
@@ -116,11 +122,13 @@ mod tests {
         let incumbent = include_str!("../../set-editions.ts");
         let id = "${catalogSeedIds.fields.cardVariant}";
         assert!(incumbent.contains(&SET_PRINTINGS.replace(CARD_VARIANT, id)));
+        let words: Vec<_> = incumbent.split_whitespace().collect();
+        let words = words.join(" ");
         for (key, name, printings) in EDITIONS {
             let printings: Vec<_> = printings.iter().map(|of| format!("\"{of}\"")).collect();
             let printings = printings.join(", ");
-            let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}] }},");
-            assert!(incumbent.contains(&line), "{line}");
+            let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}]");
+            assert!(words.contains(&line), "{line}");
         }
         let (key, name, printing) = SPECIAL_PRINTS;
         let line = format!("{{ key: \"{key}\", name: \"{name}\", printing: \"{printing}\" }}");
