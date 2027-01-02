@@ -25,6 +25,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -235,6 +239,14 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return { checkpoints: rows, generation: await generation(db) };
+}
 // Every column, amounts and times as the server renders them.
 async function rows(db: PgQueryable) {
   return (
@@ -362,8 +374,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_pricing_market_input_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -408,20 +428,34 @@ it.skipIf(!config)(
         quantityRequested: 1,
         ...data,
       });
-      const ts = (db = inc, c = otherControl, owner = "pricing-market-input-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "pricing-market-input-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source).group, ctx),
-        );
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "pricing-market-input-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "pricing-market-input-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
+      const synced = (label: string) =>
+        recorded
+          .ran(label, () =>
+            leased(otherControl, "pricing-market-input-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(inc, source).group, ctx);
+              return "completed";
+            }),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
       const state = async (db: PgQueryable) => ({ listings: await rows(db), offers: await offers(db) });
       async function parity() {
         expect(await state(native)).toEqual(await state(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
@@ -437,6 +471,7 @@ it.skipIf(!config)(
         return steps.join(",");
       };
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone) expect(await recoverUntilSettled(probe)).toMatch(/completed$/u);
         note("empty", await probe());
         // lst_a is repriced (a number amount), capped (a text cap), published,
         // paused without a reason, published again and paused for a reason.
@@ -485,7 +520,7 @@ it.skipIf(!config)(
         await appendTo(listingStream("lst_a"), "marketplace.listing.photos-added", { listingId: "lst_a" });
         await appendTo("marketplace.account-acc_1", "marketplace.account.created", { accountId: "acc_1" });
         note("a", await probe());
-        await ts();
+        await ts("a");
         await parity();
         expect(
           (await rows(native)).map((r) => [
@@ -515,17 +550,31 @@ it.skipIf(!config)(
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await listing("quantity-cap-updated", "lst_c", { quantityCap: 1 });
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control, "pricing-market-input-incumbent")).processed));
+        if (recorded.alone) await probe();
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await checkpoint(native)).toMatchObject({ owner: "pricing-market-input-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ owner: "pricing-market-input-incumbent" });
         await listing("published", "lst_c");
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ owner: "pricing-market-input-native" });
-        await ts();
+        await ts("b");
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = await state(native);
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        note("r", await probe());
+        await ts("r");
+        await parity();
+        expect(await state(native)).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
@@ -535,17 +584,10 @@ it.skipIf(!config)(
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const kept = await state(native);
         note("f-steps", await recoverUntilSettled(probe));
-        let settled = "completed";
-        await leased(otherControl, "pricing-market-input-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
-        note("f-incumbent", settled);
+        note("f-incumbent", await synced("f"));
         await parity();
         expect(await state(native)).toEqual(kept);
         note("f-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: replay in place settles revision 1 over the kept rows");
@@ -574,7 +616,7 @@ it.skipIf(!config)(
         await listing("paused", "q9", {}, "other.listing-q9");
         await listing("quantity-cap-updated", "lst_a", { quantityCap: 2 });
         note("d", await probe());
-        await ts();
+        await ts("d");
         await parity();
         note(
           "d-blocked",
@@ -584,10 +626,14 @@ it.skipIf(!config)(
         // still fails; retry counts match too.
         note("d-retry", await probe({ retry: listingStream("q2") }));
         note("d-retry-none", await probe({ retry: listingStream("none_blocked") }));
-        const retriedOnIncumbent = await leased(otherControl, "pricing-market-input-incumbent", (ctx) =>
-          incumbent(inc, source).runner.retryBlockedStream(listingStream("q2"), ctx),
+        note(
+          "d-retry-incumbent",
+          await recorded.ran("d-retry", () =>
+            leased(otherControl, "pricing-market-input-incumbent", async (ctx) =>
+              String((await incumbent(inc, source).runner.retryBlockedStream(listingStream("q2"), ctx)).state),
+            ),
+          ),
         );
-        note("d-retry-incumbent", String(retriedOnIncumbent.state));
         await parity();
         console.info("d: the handler's throws and PostgreSQL's rejections quarantine the same streams; retries match");
 
@@ -596,15 +642,8 @@ it.skipIf(!config)(
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
-        let incumbentRebuild = "completed";
-        await leased(otherControl, "pricing-market-input-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          incumbentRebuild = error instanceof Error ? error.message : "rejected";
-        });
-        note("e-incumbent", incumbentRebuild);
+        note("e-incumbent", await synced("e"));
         note("e-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("e: replay with blocked streams settles the same on both");
       });
@@ -614,8 +653,9 @@ it.skipIf(!config)(
         "empty=applied 0 0",
         // The type filter passes over two facts.
         "a=applied 31 29",
-        "b-incumbent=1",
+        ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 33 1",
+        "r=applied 33 31",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
@@ -634,6 +674,7 @@ it.skipIf(!config)(
         "e-incumbent=Projection group 'pricing.pricing-market-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
       ]);
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }
