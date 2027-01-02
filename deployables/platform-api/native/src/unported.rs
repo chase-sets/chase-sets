@@ -35,7 +35,6 @@ const CHANGES: &[&str] = &[
     "/api/identity/internal/auth/invitations/{invitationId}/verify-acceptance-token",
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
-    "/api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
 ];
 
 /// The route of such a request. None is one that is not listed.
