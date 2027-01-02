@@ -717,7 +717,12 @@ fn Contents<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render {
                 <p class={Muted}>{p.item_contents_about()}</p>
                 <ul class={ItemShelf {}}>
                     for (item, lines) in &inside {
-                        <Alike t={t} item={item} notes={inclusion(p, lines, |n| p.item_contents_quantity(n).to_string())} similar={false} />
+                        <Alike
+                            t={t}
+                            item={item}
+                            notes={inclusion(p, lines, |n| p.item_contents_quantity(n).to_string())}
+                            similar={false}
+                        />
                     }
                 </ul>
             </section>
@@ -735,7 +740,12 @@ fn IncludedIn<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render
                 <h2 class={PartTitle {}} id="item-included-in">{p.item_included_in_title()}</h2>
                 <ul class={ItemShelf {}}>
                     for (item, lines) in &products {
-                        <Alike t={t} item={item} notes={inclusion(p, lines, |n| p.item_included_in_quantity(n).to_string())} similar={false} />
+                        <Alike
+                            t={t}
+                            item={item}
+                            notes={inclusion(p, lines, |n| p.item_included_in_quantity(n).to_string())}
+                            similar={false}
+                        />
                     }
                 </ul>
             </section>
