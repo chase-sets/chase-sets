@@ -391,7 +391,7 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_ROUTES,
             "app.post(\"/\", ",
             "\n  return app;",
-            0x01f4_3e96_6166_f31b,
+            0x7c19_1a67_c209_8d78,
         ),
         (
             POSTAGE_RUNTIME,
