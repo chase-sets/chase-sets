@@ -266,6 +266,13 @@ export async function providers(bench: Bench) {
   const one = await proposed({}, 1);
   await proposed({ providerKey: " TCGdex ", unitKey: "AGENTS", autoAccept: false }, 0);
   const sure = await proposed({ unitKey: "sure", confidence: "high", autoAccept: true, reason: ` ${words} ` }, 2);
+  const another = { unitKey: "sure", coordinates: { setId: "base2", setName: "Base 2" } };
+  const inUse = "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.";
+  const onlyProposed = "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.";
+  await carry(bench, propose, { ...mapped, ...another }, inUse);
+  await carry(bench, propose, { ...mapped, scopeRecordId: "proposed-scope-agents", autoAccept: true }, onlyProposed);
+  await proposed({ ...another, autoAccept: true }, 2);
+  await proposed({ ...another, autoAccept: true }, 0);
   const decide = (intent: string, mappingIds: readonly string[], says: string | null, added = 0, reason = "a") =>
     carry(bench, review, { intent, mappingIds, reason }, says, added);
   for (const intent of ["", "ACCEPT", "drop"]) await decide(intent, [one], "refused");
@@ -278,8 +285,8 @@ export async function providers(bench: Bench) {
   await decide("reject", [one], null);
   await decide("accept", [one, sure], null, 1);
   await decide("revoke", [one], null, 1);
-  await sameKept(bench, "what was kept of providers", 50);
-  await sameKeys(bench, "the keys of providers", 25);
+  await sameKept(bench, "what was kept of providers", 58);
+  await sameKeys(bench, "the keys of providers", 29);
 }
 
 /** The rows of one operator are those of the one who asks here, and the other way round. */

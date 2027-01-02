@@ -2,6 +2,7 @@
 //! (`read-model/added-cards.ts`).
 use super::{column, date, reads::Job, time};
 use crate::orders::Line;
+use chase_sets_channels_ebay::card_origins;
 use chase_sets_inventory_channel_sale_recorder::postgres::Stop;
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,24 @@ pub(super) async fn name(handler: &Handler<'_>, job: &Job, lines: &mut [Line]) -
     {
         line.variation = Some(ADDED.to_owned());
     }
+    Ok(())
+}
+
+/// Takes down when the cards these listings became sold at eBay (`recordOriginSales`).
+pub(super) async fn sold(handler: &Handler<'_>, job: &Job, lines: &[Line]) -> Result<(), Stop> {
+    let sold = || lines.iter().filter(|line| !line.cancelled);
+    let listings: Vec<&str> = sold().map(|line| line.listing.as_str()).collect();
+    if listings.is_empty() {
+        return Ok(());
+    }
+    let times = sold().map(|line| date(line.sold_at));
+    let times = times.collect::<Result<Vec<_>, _>>()?;
+    handler
+        .run(
+            card_origins::SOLD,
+            &[&job.binding, &listings, &times, &card_origins::LAG],
+        )
+        .await?;
     Ok(())
 }
 

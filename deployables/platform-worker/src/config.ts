@@ -34,6 +34,7 @@ import { loadNativeJobs, type NativeJobName } from "./native-jobs";
 import {
   contextEnvironmentToken,
   loadNativeProjectionGroups,
+  requireStandaloneGroups,
   NATIVE_HOST_CONTEXTS,
   type NativeSharedGroupName,
 } from "./native-shared-groups";
@@ -572,9 +573,9 @@ export function loadConfig(): PlatformWorkerConfig {
       discoveryHostRequired,
     ),
     discoveryPickerHost: loadDiscoveryPickerHostMode(process.env.WORKER_DISCOVERY_PICKER_HOST, discoveryCategoryHost),
-    nativeProjectionGroups: loadNativeProjectionGroups(
-      process.env.WORKER_NATIVE_PROJECTION_GROUPS,
-      discoveryCategoryHost,
+    nativeProjectionGroups: requireStandaloneGroups(
+      loadNativeProjectionGroups(process.env.WORKER_NATIVE_PROJECTION_GROUPS, discoveryCategoryHost),
+      discoveryHostRequired,
     ),
     nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
     nativeIdleCheck,

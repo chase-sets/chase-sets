@@ -23,6 +23,8 @@ import {
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
   doksProductionNativeJobs,
+  doksStandaloneNativeProjectionGroups,
+  listedNativeGroups,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -42,6 +44,7 @@ import {
   contextEnvironmentToken,
   hostContexts,
   isNativeSharedGroupName,
+  standaloneGroups,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const repoRoot = path.resolve(".");
@@ -976,6 +979,18 @@ describe("render platform Helm values", () => {
     const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
     expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
     if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
+  });
+
+  it("lists every group only the native host can run, or renders nothing", () => {
+    expect(doksStandaloneNativeProjectionGroups).toEqual(standaloneGroups());
+    expect(listedNativeGroups(["notes", "cases"], ["cases"])).toBe("notes,cases");
+    expect(() => listedNativeGroups(["notes"], ["cases", "notes"])).toThrow(
+      "Only the native host runs cases: list them for it.",
+    );
+    // A worker started with the example's settings would refuse a list without them.
+    const example = readFileSync(path.join(repoRoot, "deployables/platform-worker/.env.example"), "utf8");
+    const listed = /^WORKER_NATIVE_PROJECTION_GROUPS=(.*)$/mu.exec(example)[1];
+    expect(() => listedNativeGroups(listed.split(","))).not.toThrow();
   });
 
   it.each([
@@ -1928,8 +1943,8 @@ spec:
     // and the add-ons were restarted under the pressure.
     const production = buildPlatformHelmProductionValues({ repoRoot });
     const expectedRequests = {
-      "platform-api": { cpu: "250m", memory: "512Mi" },
-      "platform-worker": { cpu: "200m", memory: "512Mi" },
+      "platform-api": { cpu: "250m", memory: "768Mi" },
+      "platform-worker": { cpu: "200m", memory: "1Gi" },
     };
     // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
     const expectedLimits = {
@@ -1990,8 +2005,6 @@ spec:
       expect(resources.limits, name).toEqual(expectedLimits[name]);
       expect(millicores(requests.cpu), name).toBeGreaterThanOrEqual(100);
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
-      expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
-      expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
       // Only the worker may take more than one CPU. That still leaves its 1900m node the API's request and some more.
       expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(name === "platform-worker" ? 1500 : 1000);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
@@ -2000,24 +2013,30 @@ spec:
 
     // A DOKS 2 vCPU / 4 GiB runtime node advertises 1900m CPU and 3074892Ki
     // memory allocatable. Requests are the only number the scheduler reads, so
-    // they have to be large enough to spread the pods yet stay comfortably
-    // under one node's share: all five must still fit on a single node beside
-    // ingress-nginx, cert-manager and the observability collector when only
-    // one node is schedulable.
-    const totalMillicores = Object.values(expectedRequests).reduce(
-      (total, requests) => total + millicores(requests.cpu),
-      0,
-    );
-    const totalMemoryKi = Object.values(expectedRequests).reduce(
-      (total, requests) => total + mebibytes(requests.memory) * 1024,
-      0,
-    );
+    // they have to be large enough to spread the pods yet leave the API and the
+    // three Corten apps room on a single node beside ingress-nginx, cert-manager
+    // and the observability collectors when only one node is schedulable. The
+    // worker waits for the second node then.
+    const serving = ["platform-api", "admin-corten", "marketplace-corten", "public-corten"].flatMap((name) => {
+      const { resources, native } = production.components[name];
+      return [resources.requests, ...(native?.resources ? [native.resources.requests] : [])];
+    });
+    const servingMillicores = serving.reduce((total, requests) => total + millicores(requests.cpu), 0);
+    const servingMemory = serving.reduce((total, requests) => total + mebibytes(requests.memory), 0);
+    // What the add-ons request on a node that carries all of them.
+    const addOns = { millicores: 997, memory: 1552 };
+    expect(1900 - servingMillicores).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - servingMemory).toBeGreaterThanOrEqual(addOns.memory);
 
-    expect(totalMillicores).toBe(450);
-    expect(totalMemoryKi).toBe(1048576);
-    // Headroom left on that node for the add-ons: 1450m CPU and 2026316Ki.
-    expect(1900 - totalMillicores).toBeGreaterThanOrEqual(900);
-    expect(3074892 - totalMemoryKi).toBeGreaterThanOrEqual(1024 * 1024);
+    // The worker's node may carry all of them and the Corten apps too, just not the API.
+    const api = production.components["platform-api"];
+    const besideApi = [api.resources.requests, ...(api.native?.resources ? [api.native.resources.requests] : [])];
+    const withWorker = (total, of, key) =>
+      total -
+      besideApi.reduce((sum, requests) => sum + of(requests[key]), 0) +
+      of(expectedRequests["platform-worker"][key]);
+    expect(1900 - withWorker(servingMillicores, millicores, "cpu")).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - withWorker(servingMemory, mebibytes, "memory")).toBeGreaterThanOrEqual(addOns.memory);
 
     // The deploy reads the generated overlay, not this builder.
     const [generated] = readChartFiles(["values.production.yaml"]);
@@ -2041,20 +2060,45 @@ spec:
     );
   });
 
-  it("production-app-components-spread-by-hostname", () => {
+  it("keeps production's worker off the API's node, and lets the API go first", () => {
     const production = buildPlatformHelmProductionValues({ repoRoot });
-    const hostnameSpread = [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway" }];
+    const api = production.components["platform-api"];
+    const worker = production.components["platform-worker"];
 
-    expect(production.components, "production overlay must carry per-component spread").toBeDefined();
+    expect(api.nodePlacement).toEqual({ near: ["platform-api"] });
+    expect(api).not.toHaveProperty("priorityClass");
+    expect(worker.nodePlacement).toEqual({ neverBeside: ["platform-api"] });
+    // Kubernetes also keeps the API off the worker's node, so the API must be able to push the worker out.
+    expect(worker.priorityClass).toEqual({
+      value: -10,
+      preemptionPolicy: "Never",
+      description: "Gives way to the platform's pods that answer requests.",
+    });
+    // With two nodes and the API on one, a second worker beside the first would never start.
+    expect(worker.strategy).toEqual({ type: "Recreate" });
 
-    for (const name of ["platform-api", "platform-worker"]) {
-      // ScheduleAnyway, not DoNotSchedule: a rolling cutover with one
-      // schedulable node must still place the replacement pod rather than hang
-      // Pending. The exact-equality also pins the absence of `labelSelector` --
-      // the chart owns that key, never the values file.
-      expect(production.components[name].topologySpreadConstraints, name).toEqual(hostnameSpread);
+    // Only production's. A PriorityClass belongs to the whole cluster, which previews share with each other.
+    for (const values of [
+      buildPlatformHelmValues({ repoRoot }),
+      buildPlatformHelmStagingValues(),
+      buildPlatformHelmPreviewValues({ repoRoot }),
+    ]) {
+      for (const component of Object.values(values.components)) {
+        expect(component).not.toHaveProperty("nodePlacement");
+        expect(component).not.toHaveProperty("priorityClass");
+      }
     }
 
+    const [helperTemplate, priorityClass] = readChartFiles(["templates/_helpers.tpl", "templates/priority-class.yaml"]);
+    expect(helperTemplate).toContain('{{- include "chase-sets-platform.nodePlacement" . }}');
+    expect(helperTemplate).toContain(
+      '{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}',
+    );
+    expect(helperTemplate).toContain("requiredDuringSchedulingIgnoredDuringExecution:");
+    expect(priorityClass).toContain("kind: PriorityClass");
+  });
+
+  it("leaves the spread of a component's own pods to its values", () => {
     // Documented empty default in the base chart, so staging, preview and
     // local boot keep rendering exactly as they did before the seam existed.
     const base = buildPlatformHelmValues({ repoRoot });
@@ -2081,19 +2125,5 @@ spec:
     expect(helperTemplate).toContain(
       '{{- $selectorLabels := include "chase-sets-platform.selectorLabels" (dict "root" .root "name" .name) -}}',
     );
-
-    const [generated] = readChartFiles(["values.production.yaml"]);
-    // admin-web, marketplace-web and public-web are gone, so they carry no spread.
-    expect(generated.split("\n").filter((line) => line.trim() === "topologySpreadConstraints:")).toHaveLength(2);
-    expect(generated).toContain(
-      [
-        "    topologySpreadConstraints:",
-        "      - maxSkew: 1",
-        '        topologyKey: "kubernetes.io/hostname"',
-        '        whenUnsatisfiable: "ScheduleAnyway"',
-        "",
-      ].join("\n"),
-    );
-    expect(generated).not.toContain("labelSelector");
   });
 });

@@ -1181,7 +1181,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPING_ROUTES,
             "const REVIEW_INTENTS =",
             "\nexport function providerScopeMappingRoutes(",
-            0xf785_45d9_9f21_112d,
+            0xdd65_b51b_c450_3214,
         ),
         (
             MAPPING_ROUTES,
@@ -1205,7 +1205,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPINGS,
             "export const decideProviderScopeMapping:",
             "\nexport { ",
-            0x949f_6912_0cc9_3513,
+            0x2919_c739_41c6_a6ee,
         ),
         (
             MAPPING,
@@ -1341,10 +1341,16 @@ fn the_typescript_is_the_one_this_follows() {
             0xbb04_867a_f7cc_177e,
         ),
         (
+            MAPPING_ROWS,
+            "export async function countScopeItemsWithProviderReference(",
+            "",
+            0xd0a5_6b2d_6da0_6b91,
+        ),
+        (
             MAPPING_RUNTIME,
             "    getScopeCoverageMatrix: async (scopeRecordId) => {",
             "\n    projectors: [",
-            0x326a_56ef_023e_daf1,
+            0x4c14_9939_02fe_7ba0,
         ),
         (
             MAPPING_RUNTIME,

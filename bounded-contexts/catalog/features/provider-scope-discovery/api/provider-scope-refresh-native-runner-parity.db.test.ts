@@ -854,6 +854,40 @@ it.skipIf(!config)(
         providers.says(revised);
         await due("ygoprodeck");
         await both("c-renamed");
+        // A set code alone is certain only where one set of the provider has it and has every word of our name.
+        for (const [id, name, code] of [
+          ["gold", "Gold Rares", "GLD"],
+          ["battles", "Battles of Legend", "BOL"],
+          ["tin", "Tin", "TIN"],
+        ])
+          await onBoth(
+            `INSERT INTO catalog_scope_records (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,
+              reference_record_key,name,lifecycle_status,official_set_code,language_editions)
+              VALUES ($1,'yugioh','set','set',$1,'key_'||$1,$2,'active',$3,'[]')`,
+            [id, name, code],
+          );
+        const coded = (...sets: readonly (readonly [name: string, code: string])[]): World => ({
+          ...revised,
+          [lists.ygoprodeck]: {
+            body: JSON.stringify(sets.map(([set_name, set_code]) => ({ set_name, set_code, num_of_cards: 9 }))),
+          },
+        });
+        // The two with one code are not stored in one batch.
+        const first = [
+          ["Premium Gold", "GLD"],
+          ["Battle of Legends: Part One", "BOL"],
+          ["Tin 2004", "TIN"],
+          ...Array.from({ length: 30 }, (_, n) => [`Filler ${n}`, `FIL${n}`] as const),
+          ["Tin 2005", "tin"],
+        ] as const;
+        providers.says(coded(...first));
+        await due("ygoprodeck");
+        await both("c-codes");
+        // Only the new one is matched, beside one that did not change.
+        providers.says(coded(...first, ["Premium Gold Rare", "GLD"]));
+        await due("ygoprodeck");
+        await both("c-codes-again");
+        providers.says(revised);
         console.info("c: decisions and changes");
 
         // Everything a provider may answer but its list. The options stored earlier are not taken for a new list.
@@ -1198,13 +1232,15 @@ const RECEIPTS: readonly string[] = [
   "a-again=not due | not due | asked 0 0 | no run | no mapping",
   "a-shorter=not due",
   "b-empty=ran 7 7 7 | due 7 failed 0 kept 34 mapped 0 | asked 10 13 | lorcanajson succeeded 0; lorcast succeeded 0; mtgjson succeeded 0; scryfall succeeded 0; tcgdex succeeded 34; ygojson succeeded 0; ygoprodeck succeeded 0 | no mapping",
-  "b-new=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
+  "b-new=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/proposed; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "b-second=ran 3 3 3 | due 3 failed 0 kept 23 mapped 23 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 5; ygojson succeeded 4 | lea>lea exact-id-or-code/auto-accepted; prm,X,40,nul,Z,0001,0002,0003,4>new new-canonical-scope/proposed; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
   "b-unchanged=ran 7 7 7 | due 7 failed 0 kept 107 mapped 0 | asked 17 20 | lorcanajson succeeded 18; lorcast succeeded 14; mtgjson succeeded 14; scryfall succeeded 5; tcgdex succeeded 49; ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
   "c-changed=ran 4 4 4 | due 4 failed 0 kept 84 mapped 5 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | 😀,😀>wild normalized-name/auto-accepted; 3,D23C>new exact-id-or-code/proposed; 2-Player Starter Deck>new normalized-name/proposed",
   "c-changed-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 63 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 60 options>new new-canonical-scope/proposed; Z,Z>new exact-id-or-code/proposed; 0002>new normalized-name/proposed",
   "c-newer-file=ran 2 2 2 | due 2 failed 0 kept 32 mapped 0 | asked 2 4 | lorcanajson succeeded 18; mtgjson succeeded 14 | no mapping",
   "c-renamed=ran 1 1 1 | due 1 failed 0 kept 3 mapped 1 | asked 1 1 | ygoprodeck succeeded 3 | Dated>new exact-id-or-code/proposed",
+  "c-codes=ran 1 1 1 | due 1 failed 0 kept 34 mapped 34 | asked 1 1 | ygoprodeck succeeded 34 | Premium Gold>gold exact-id-or-code/proposed; Battle of Legends: Part One>battles exact-id-or-code/auto-accepted; Tin 2004,Tin 2005>tin exact-id-or-code/proposed; 30 options>new new-canonical-scope/proposed",
+  "c-codes-again=ran 1 1 1 | due 1 failed 0 kept 35 mapped 1 | asked 1 1 | ygoprodeck succeeded 35 | Premium Gold Rare>gold exact-id-or-code/proposed",
   "d-refused-0=ran 7 0 0 mtgjson:refresh-failed lorcanajson:refresh-failed lorcast:refresh-failed scryfall:refresh-failed ygoprodeck:refresh-failed ygojson:refresh-failed tcgdex:refresh-failed | due 7 failed 7 kept 0 mapped 0 | asked 7 7 | lorcanajson LorcanaJSON request failed with HTTP 404.; lorcast Lorcast request failed with HTTP 429.; mtgjson MTGJSON request failed with HTTP 503.; scryfall Scryfall /sets failed (HTTP 429).; tcgdex TCGdex option query failed with upstream HTTP 502.; ygojson YGOJSON request failed with HTTP 500.; ygoprodeck YGOPRODeck request failed with HTTP 400. | no mapping",
   "d-refused-1=ran 6 0 0 lorcanajson:refresh-failed lorcast:refresh-failed scryfall:refresh-failed ygoprodeck:refresh-failed ygojson:refresh-failed tcgdex:refresh-failed | due 6 failed 6 kept 0 mapped 0 | asked 6 6 | lorcanajson LorcanaJSON promo grouping '1' collides with a set code.; lorcast Lorcast set payload did not include name.; scryfall Scryfall /sets returned invalid JSON (HTTP 200).; tcgdex TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/series.; ygojson YGOJSON set option is missing id.; ygoprodeck YGOPRODeck request failed: No sets today. | no mapping",
   "d-refused-2=ran 5 0 0 lorcanajson:refresh-failed lorcast:refresh-failed scryfall:refresh-failed ygoprodeck:refresh-failed tcgdex:refresh-failed | due 5 failed 5 kept 0 mapped 0 | asked 13 13 | lorcanajson LorcanaJSON promo grouping 'Q2' has the form of a set code.; lorcast Lorcast set payload did not include code.; scryfall Scryfall set option is missing code.; tcgdex TCGdex option query failed with upstream HTTP 599.; ygoprodeck YGOPRODeck set option is missing set_name. | no mapping",
@@ -1265,7 +1301,7 @@ const RECEIPTS: readonly string[] = [
   "i-conflicts-3=ran 1 0 0 ygojson:record-unavailable | due 1 failed 1 kept 0 mapped 0 | asked 1 1 | ygojson Catalog's database was not available while what the provider listed was stored. | no mapping",
   "i-conflicts-3-ygojson=met another",
   "i-conflicts-3-tries=3 | 3",
-  "i-anew=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
+  "i-anew=ran 4 4 4 | due 4 failed 0 kept 84 mapped 52 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 19 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/proposed; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "i-anew-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 83 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 69 options>new new-canonical-scope/proposed; lea>lea exact-id-or-code/auto-accepted; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
   'j-woke=ran 1 1 1 | due 1 failed 0 kept 14 mapped 3 | 3 wakes | {"kind":"event-store.commit","payload":{"eventCount":1,"eventTypes":["catalog.provider-scope-mapping.proposed"],"sourceContextName":"catalog","streamCategory":"catalog.provider-scope-mapping"},"payloadVersion":1,"schemaVersion":1,"source":"event-core-postgres"}',
   "k-native=ran 4 4 4 | not due | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 49; ygoprodeck succeeded 3 | ODD,ODD>new exact-id-or-code/proposed",

@@ -31,7 +31,8 @@ chase-sets-inventory-live-export-checker = { path = "../../../../../inventory/fe
 # Puts back on sale what an ended manual sync still holds paused.
 chase-sets-marketplace-inbound-clamp-releaser = { path = "../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# An export's rows stay text until each is needed.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
 tokio = { version = "1", features = ["rt", "macros"], optional = true }

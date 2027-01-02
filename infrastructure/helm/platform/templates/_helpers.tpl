@@ -240,6 +240,46 @@ topologySpreadConstraints:
 {{- end }}
 {{- end -}}
 
+{{- /*
+  Where a component runs beside others: it prefers the nodes of the components in `near`, and never runs on a node of
+  the ones in `neverBeside`. Kubernetes holds the second rule in both directions, so a component that has it needs a
+  lower priority than the ones it names, or it could keep them from starting.
+*/ -}}
+{{- define "chase-sets-platform.nodePlacement" -}}
+{{- $root := .root -}}
+{{- with .component.nodePlacement }}
+{{- if or $root.Values.global.previewStackColocation (not (empty $root.Values.global.affinity)) }}
+{{- fail "nodePlacement cannot be combined with global.affinity or global.previewStackColocation" }}
+{{- end }}
+affinity:
+{{- with .near }}
+  podAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+{{- range . }}
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+{{ include "chase-sets-platform.selectorLabels" (dict "root" $root "name" .) | nindent 14 }}
+{{- end }}
+{{- end }}
+{{- with .neverBeside }}
+{{- if ge (int (dig "value" 0 ($.component.priorityClass | default dict))) 0 }}
+{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}
+{{- end }}
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+{{- range . }}
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+{{ include "chase-sets-platform.selectorLabels" (dict "root" $root "name" .) | nindent 12 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "chase-sets-platform.previewStackAffinity" -}}
 {{- if .Values.global.previewStackColocation }}
 {{- if not (empty .Values.global.affinity) }}
@@ -288,6 +328,14 @@ affinity:
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
 {{- end -}}
 {{- end -}}
+{{- if hasKey $component "preStopSleepSeconds" -}}
+{{- if or $nativeHost.enabled (lt (int $component.preStopSleepSeconds) 1) (not (hasKey $component "terminationGracePeriodSeconds")) -}}
+{{- fail "preStopSleepSeconds needs at least a second and a terminationGracePeriodSeconds, and no nativeHost" -}}
+{{- end -}}
+{{- if le (int $component.terminationGracePeriodSeconds) (int $component.preStopSleepSeconds) -}}
+{{- fail "terminationGracePeriodSeconds must be longer than preStopSleepSeconds" -}}
+{{- end -}}
+{{- end -}}
 {{- $nativeHostPreviewCa := and $nativeHost.enabled $nativeHost.componentEnv $root.Values.previewPostgres.enabled -}}
 {{- $portName := ternary "upstream" "http" (default false $nativeHost.enabled) -}}
 {{- if $isQuiesceJob }}
@@ -314,6 +362,10 @@ nodeSelector:
 affinity:
 {{ toYaml . | nindent 2 }}
 {{- end }}
+{{- end }}
+{{- include "chase-sets-platform.nodePlacement" . }}
+{{- if $component.priorityClass }}
+priorityClassName: {{ include "chase-sets-platform.componentName" (dict "root" $root "name" .name) | quote }}
 {{- end }}
 {{- with $root.Values.global.tolerations }}
 tolerations:
@@ -408,6 +460,15 @@ containers:
       preStop:
         exec:
           command: ["sleep", {{ int $nativeHost.upstreamDrainDelaySeconds | quote }}]
+    {{- else if hasKey $component "preStopSleepSeconds" }}
+    {{- /*
+      The ingress still sends requests here until it has heard that the pod is going. The kubelet
+      does the waiting, so the image needs no sleep program.
+    */}}
+    lifecycle:
+      preStop:
+        sleep:
+          seconds: {{ int $component.preStopSleepSeconds }}
     {{- end }}
     {{- with $component.resources }}
     resources:

@@ -255,11 +255,13 @@ describe("the platform API's native host in its pod", () => {
       "notifications",
       "operator-session",
       "ordering",
+      "payments",
       "platform-control",
       "platform-operations",
       "policy-console",
       "pricing",
       "public-presence",
+      "settlement",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
@@ -273,7 +275,8 @@ describe("the platform API's native host in its pod", () => {
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
     const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
     const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
-    const kept = [confirm, ...stock];
+    const payouts = ["", "/preview"].map((path) => `POST /api/settlement/payouts${path}`);
+    const kept = [confirm, ...stock, ...payouts];
     const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, ...kept, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
