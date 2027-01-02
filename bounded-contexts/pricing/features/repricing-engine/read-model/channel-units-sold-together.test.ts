@@ -67,16 +67,25 @@ describe("units sold together on TCGplayer", () => {
     });
   });
 
-  it("keeps what the seller's own orders observed beside the added units", async () => {
+  it("keeps observed shipping only for a listing whose own rules use it", async () => {
     const observed = {
       ...own,
       observations: [{ subtotal: 500, netCents: 20 }],
       observedSamples: [{ unitCents: 500, remainingCents: 0, units: 1 }],
     };
-    const target = listing("acc_a", costs(500));
-    const add = await readChannelUnitsSoldTogether(async () => sold.slice(0, 1), [target], window);
+    const named = listing("acc_a", costs(500));
+    const mixed = {
+      ...named,
+      rules: [
+        ...named.rules,
+        ...listing("acc_a", { costSource: "orders", thresholdsCents: [700], netCostCents: [] }).rules,
+      ],
+    };
+    const add = await readChannelUnitsSoldTogether(async () => sold.slice(0, 1), [named, mixed], window);
     const samples = [own.samples[0], { unitCents: 600, remainingCents: 200, units: 7 }];
-    expect(add(target, observed)).toEqual({
+    // The listing that only names its own costs reads the same as when it is priced alone.
+    expect(add(named, observed)).toEqual(add(named, own));
+    expect(add(mixed, observed)).toEqual({
       ...observed,
       samples,
       version: sha256(["acc_a", "USD", samples, observed.observations, observed.observedSamples]),

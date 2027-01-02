@@ -273,7 +273,6 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
       economy: economics,
       configuration,
       standing,
-      channelUnitsSoldTogether: ports.channelUnitsSoldTogether,
       hasConsumerRoute: (expected) =>
         ports.pricingEvaluationConsumers?.some(
           ({ identity, pool: consumer }) =>

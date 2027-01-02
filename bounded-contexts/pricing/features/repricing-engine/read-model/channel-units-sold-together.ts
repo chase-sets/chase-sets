@@ -2,6 +2,7 @@
 import {
   nearbyShippingSamples,
   shippingThresholdsWithOwnCosts,
+  usesShippingThreshold,
   type ShippingBaskets,
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { sha256 } from "../../repricing-policies/domain/portfolio/portfolio";
@@ -37,6 +38,13 @@ const thresholdsOf = (listing: RepricingRoundListing): readonly number[] =>
       ].sort((left, right) => left - right)
     : [];
 
+const learnsCosts = (listing: RepricingRoundListing): boolean =>
+  listing.rules.some((rule) =>
+    rule.directive.guardrails?.some(
+      (guard) => usesShippingThreshold(guard) && (guard as { costSource?: unknown }).costSource === "orders",
+    ),
+  );
+
 /**
  * Adds the seller's TCGplayer orders to what their Chase Sets orders say about units that sell together. Only a rule
  * that names its own shipping costs learns from them, because what the seller paid to ship those orders is not known.
@@ -67,15 +75,13 @@ export async function readChannelUnitsSoldTogether(
     );
     if (near.length === 0) return own;
     const samples = together([...(own?.samples ?? []), ...near]);
-    return {
-      ...(own ?? { sellerAccountId: listing.sellerAccountId, currencyCode: CURRENCY }),
-      samples,
-      version: sha256(
-        own?.observations
-          ? [listing.sellerAccountId, CURRENCY, samples, own.observations, own.observedSamples]
-          : [listing.sellerAccountId, CURRENCY, samples],
-      ),
-    };
+    const scope = { sellerAccountId: listing.sellerAccountId, currencyCode: CURRENCY };
+    // The seller's observed shipping is read for the whole page. It belongs here only if a rule of this listing uses it.
+    if (!own?.observations || !learnsCosts(listing))
+      return { ...scope, samples, version: sha256([scope.sellerAccountId, CURRENCY, samples]) };
+    const { observations, observedSamples } = own;
+    const version = sha256([scope.sellerAccountId, CURRENCY, samples, observations, observedSamples]);
+    return { ...scope, samples, observations, observedSamples, version };
   };
 }
 

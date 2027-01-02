@@ -592,6 +592,8 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await keep("REFUNDED", [line("5.25")], { refund: 100 });
     await keep("GIVEN-AWAY", [line("5.25"), line("0.00")]);
     await keep("UNREAD", []);
+    // More than a bigint of cents in one order.
+    await keep("IMPOSSIBLE", [line("5.25"), ...Array.from({ length: 10 }, () => line("9999999999.99", 1_000_000))]);
     await keep("EARLIER", [line("5.25")], { soldAt: "2026-05-01T00:00:00.000Z" });
     await keep("LATER", [line("5.25")], { soldAt: "2026-10-02T00:00:00.000Z" });
     await db.query(

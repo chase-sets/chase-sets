@@ -138,7 +138,7 @@ costs also counts the seller's recorded TCGplayer orders from the same window, r
 `channelUnitsSoldTogether` port: the newest 5,000, without cancelled or refunded ones. eBay orders
 are never read, and a rule with `costSource: "orders"` keeps to native orders, because what the
 seller paid to ship TCGplayer orders is not known. If that history cannot be read, the round fails
-and is tried again. It never borrows native
+and changes no price; the next signal for the product evaluates it again. It never borrows native
 baskets for channel connections without order evidence. Only a higher discounted net with
 observed forecasts at both prices can move a bounded target. The trace records the comparison,
 and activity reports subsequent matching units for the latest applied decision, not attribution.

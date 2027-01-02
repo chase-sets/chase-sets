@@ -8,7 +8,7 @@ const MOST_ORDERS = 5_000;
  * What else was in the orders a seller's units sold in, from the TCGplayer orders they sent us: each unit's price, the
  * price of everything else in its order, and how many units sold that way. Only units priced within one of the ranges
  * are returned. An order that was cancelled or refunded, even in part, or that has a line sold for nothing, says
- * nothing here. eBay orders are kept elsewhere and are never read.
+ * nothing here. Nor does one worth more than can be counted exactly. eBay orders are kept elsewhere and are never read.
  */
 export async function readTcgplayerUnitsSoldTogether(
   db: PgQueryable,
@@ -31,8 +31,8 @@ export async function readTcgplayerUnitsSoldTogether(
        FROM recent CROSS JOIN LATERAL jsonb_array_elements(recent.facts->'lines') AS line
        WHERE recent.facts->>'status' <> 'cancelled' AND COALESCE((recent.facts->>'refund')::bigint, 0) = 0
      ), orders AS (
-       SELECT order_number, sum(unit_cents * quantity)::bigint AS total
-       FROM lines GROUP BY order_number HAVING min(unit_cents) > 0
+       SELECT order_number, sum(unit_cents * quantity) AS total
+       FROM lines GROUP BY order_number HAVING min(unit_cents) > 0 AND sum(unit_cents * quantity) <= $7
      )
      SELECT lines.unit_cents::text AS unit_cents, (orders.total - lines.unit_cents)::text AS remaining_cents,
        sum(lines.quantity)::text AS units
@@ -48,6 +48,7 @@ export async function readTcgplayerUnitsSoldTogether(
       input.unitCents.map(({ minimum }) => minimum),
       input.unitCents.map(({ maximum }) => maximum),
       MOST_ORDERS,
+      String(Number.MAX_SAFE_INTEGER),
     ],
   );
   return rows.map((row) => ({
