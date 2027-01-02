@@ -5,7 +5,7 @@ import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import { module as channelsModule } from "../../../index";
-import { createChannelsPolicyConsoleSource } from "../../../support/runtime-support/policy-console-source";
+import { createChannelsPolicyConsoleSource } from "../../../server";
 import { channelOutboundKillSwitchPolicy } from "../../reconciliation/domain/policy";
 import { tcgplayerStagedImportDispatchPolicy } from "../domain/staged-import-policy";
 import { decodeStagedImportDispatchPolicyResponse } from "../domain/staged-import-dispatch-policy";
