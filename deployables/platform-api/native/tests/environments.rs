@@ -220,6 +220,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/users/{id}/contact-methods/{contactMethodId}/verify",
     "POST /api/identity/users/{id}/reactivate",
     "POST /api/identity/users/{id}/suspend",
+    "POST /api/inventory/channel-skus/tcgplayer/confirm-printings",
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",

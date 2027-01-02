@@ -18,6 +18,7 @@ const baskets = () => import("./native-parity/inventory-checkout-batches");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
+const printings = () => import("./native-parity/inventory-sku-printings");
 const switched = () => import("./native-parity/inventory-switching");
 const handled = () => import("./native-parity/inventory-handled");
 
@@ -119,6 +120,12 @@ describeParity(
     "what is said of all listings": async () => (await channel()).statements,
     "answers that wait for each other": async () => (await channel()).heldUp,
     "answers that are cut off": async () => (await channel()).failures,
+    "printings nobody may confirm": async () => (await printings()).refused,
+    "a page of printings by every caller": async () => (await printings()).callers,
+    "printings of one card": async () => (await printings()).confirmed,
+    "cards that may have another printing": async () => (await printings()).doubtful,
+    "printings that wait for each other": async () => (await printings()).heldUp,
+    "printings that are cut off": async () => (await printings()).failures,
     "fixes nobody may make": async () => (await rows()).refused,
     "a fix by every caller": async () => (await rows()).callers,
     "a row of every kind of file": async () => (await rows()).read,
