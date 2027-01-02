@@ -307,6 +307,21 @@ describe("native crate test scope", () => {
     expect(members(manifest(["cart", "list"]) + "\n[profile.dev]\nopt-level = 1\n")).toEqual([cart, list]);
   });
 
+  it("reads a workspace in the repository's root, and leaves out what it excludes", async () => {
+    const root = fixture();
+    const host = "deployables/platform-api/native";
+    crate(root, host, "api-host", {
+      manifest: '[dependencies]\nshared = { path = "../../../infrastructure/shared" }\n',
+    });
+    const all = (await nativeCrateInputs(root)).map((entry) => entry.crate);
+    const crates = all.filter((each) => each !== host);
+    write(root, "Cargo.toml", `[workspace]\nexclude = ["deployables"]\nmembers = ${JSON.stringify(crates)}\n`);
+    const inputs = await nativeCrateInputs(root);
+    expect(inputs.map((entry) => entry.crate)).toEqual(all);
+    expect(inputs.filter((entry) => entry.locked.file === "Cargo.lock").map((entry) => entry.crate)).toEqual(crates);
+    expect(selectNativeCrates(inputs, ["Cargo.lock"])).toEqual(crates);
+  });
+
   it("runs one crate for a workflow change and every crate when the selection itself is in doubt", async () => {
     const inputs = await nativeCrateInputs(fixture());
     const all = inputs.map((entry) => entry.crate);

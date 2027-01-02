@@ -49,6 +49,8 @@ The platform control database records its one-time changes in the same `bounded_
 
 `20261020_evidence_window_journal_principal_write_refusal` installs a statement-level trigger that refuses `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` on `evidence_window` for any login named like the staging evidence window's run-named journal principal. That principal holds a column `UPDATE` grant only because `FOR SHARE` requires one; the trigger keeps the grant non-effective. Runtime access is unchanged. Rolling back means dropping the trigger and function and deleting the ledger row; do so only after every journal principal is revoked.
 
+`20270102_drop_projection_checkpoint_waiters` drops `platform_projection_checkpoint_waiters` with a five-second `lock_timeout`. Nothing has read or written the table since the two releases that removed its statements from the TypeScript and the native hosts, and the boot SQL no longer creates it. A process of a release before this one that starts afterwards, during the rollout or after a rollback, creates the table again from its own boot SQL, empty, and runs as before without using it. The ledger row stays, so a later release does not drop it a second time: such a leftover is harmless, and `DROP TABLE IF EXISTS platform_projection_checkpoint_waiters` removes it.
+
 ## Adding A Migration
 
 Add a migration only for cross-cutting or shared runtime schema work. Bounded-context-owned table changes should usually remain with that context's schema unless the change is a one-time data backfill, a large-table concurrent index, or another operation that must not run every boot.
