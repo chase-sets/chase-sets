@@ -31,7 +31,7 @@ Two to the control database and one to each context with long jobs, each opened 
 
 1. `durableWorkflows` has the six kinds of long job that work in parts. It does not have `catalog.display-identity-recompute` yet, whose health the TypeScript worker keeps partly in memory.
 2. `oldestHotQueuedAgeMs` in the evidence is the age of the oldest wake that waits in the hot lane.
-3. The native worker takes no wakes and has no groups of runners. So its heartbeat names none (`runnerGroups`, `runnerCount`, `runnerCapacity`), and the page of wakes does not count it among the workers that take them. Its status has `runtime: "native"` and no `loop`, `loops`, `capacity`, `databasePoolPressure`, `projectionWakeControls` or `projectionWakeRelay`.
+3. The native worker takes no wakes and has no groups of runners. So its heartbeat names none (`runnerGroups`, `runnerCount`, `runnerCapacity`), and the page of wakes does not count it among the workers that take them. Its status has `runtime: "native"` and no `loop`, `loops`, `capacity`, `databasePoolPressure`, `projectionWakeControls` or `projectionWakeRelay`. What it says of the native host's groups has the same names there as here, `confirmed` included, by which a release waits for a group.
 
 ## Evidence
 
