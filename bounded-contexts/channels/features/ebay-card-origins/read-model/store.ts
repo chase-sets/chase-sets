@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { addedCardVariation } from "../../ebay-orders/read-model/added-cards";
 import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import type { OriginReading } from "../domain/card-origin";
 import { addedSql, managedSql, watchedSql } from "./schema";
 
@@ -72,13 +73,53 @@ export async function cardMayGoOnSale(db: PgQueryable, accountId: string, itemId
   return rows.length === 0;
 }
 
+/** How long a daily look that did not finish waits for the next try. */
+const lookAgainSeconds = 3 * 60 * 60;
+const daySeconds = 24 * 60 * 60;
+
+export type DailyLook = Readonly<{ accountId: string; connectionId: string; startedAt: Date }>;
+
+/**
+ * Takes the connected seller who waits longest for the daily look: one with a card in stock whose eBay listing is not
+ * managed and of which nothing is known to have changed. A card added today was just read from eBay.
+ */
+export async function claimDailyLook(db: PgQueryable, environment: ChannelEnvironment): Promise<DailyLook | null> {
+  const { rows } = await db.query<DailyLook>(
+    `UPDATE channels_ebay_seller_bindings SET cards_check_due_at=now()+make_interval(secs => $2)
+     WHERE binding_id=(SELECT binding.binding_id FROM channels_ebay_seller_bindings binding
+       WHERE binding.environment=$1 AND binding.current_connection_id IS NOT NULL
+         AND binding.capabilities ? 'listingCensus'
+         AND (binding.cards_check_due_at IS NULL OR binding.cards_check_due_at<=now())
+         AND EXISTS (SELECT 1 FROM channels_ebay_card_origins origin
+           JOIN channels_inventory_item_facts item ON item.item_id=origin.item_id AND item.account_id=origin.account_id
+             AND item.total_quantity>0
+           WHERE origin.binding_id=binding.binding_id AND origin.external_listing_id IS NOT NULL
+             AND origin.missing_at IS NULL AND origin.confirmed_at IS NULL
+             AND origin.added_at<now()-make_interval(secs => $3) AND NOT ${managedSql})
+       ORDER BY binding.cards_check_due_at NULLS FIRST,binding.binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING account_id AS "accountId",current_connection_id AS "connectionId",now() AS "startedAt"`,
+    [environment, lookAgainSeconds, daySeconds],
+  );
+  return rows[0] ?? null;
+}
+
+/** Whether the scan that names the listings eBay was asked to move is from the last day. After that they are found again. */
+export async function scannedToday(db: PgQueryable, streamId: string, version: string) {
+  const { rows } = await db.query(
+    "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND stream_version=$2 AND recorded_at>now()-make_interval(secs => $3)",
+    [streamId, version, daySeconds],
+  );
+  return rows.length > 0;
+}
+
 /** How long eBay's listing search may still show a listing that sold. */
 const searchLagSeconds = 60 * 60;
 
 /**
- * Records what a finished listing check read, in the transaction that finishes it. `startedAt` is before its first
- * read, so it says nothing about a card added since, or about one the seller looked at since. A managed listing is
- * never missing: its sales were counted here until it ended.
+ * Records what a finished listing check or daily look read, in the transaction that finishes it. `startedAt` is before
+ * its first read, so it says nothing about a card added since, or one that the seller looked at since, and nothing at all
+ * once a reading that began later is recorded. A check that moves listings reads twice under one `startedAt`, in order.
+ * A managed listing is never missing: its sales were counted here until it ended. The next daily look is a day away.
  *
  * eBay's search can still show a listing for a while after it sold, so one found soon after a sale is not taken for live.
  *
@@ -91,10 +132,16 @@ export async function recordOriginReading(
   startedAt: Date,
 ) {
   if (!reading) return;
+  const latest = await db.query(
+    `UPDATE channels_ebay_seller_bindings SET cards_read_at=$2,cards_check_due_at=now()+make_interval(secs => $3)
+     WHERE binding_id=$1 AND (cards_read_at IS NULL OR cards_read_at<=$2) RETURNING binding_id`,
+    [bindingId, startedAt, daySeconds],
+  );
+  if (!latest.rows.length) return;
   await db.query(
     `UPDATE channels_ebay_card_origins origin SET
        seen_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN $4 ELSE seen_at END,
-       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>=$4 THEN missing_at END
+       missing_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN CASE WHEN missing_at>$4 THEN missing_at END
          WHEN ${managedSql} THEN missing_at ELSE coalesce(missing_at,$4) END,
        managed_at=CASE WHEN ${managedSql} THEN coalesce(managed_at,$4) END,
        confirmed_at=CASE WHEN external_listing_id=ANY($2::text[]) THEN NULL ELSE confirmed_at END,
@@ -220,7 +267,12 @@ const settleSeconds = 5 * 60;
 /**
  * Takes one card that is for sale here and may not be, however it came on sale, or one whose listings may go back. It
  * comes due again, later each time, until done. Each time it was put back on sale it is paused under a new name, because
- * a pause that something else ended is never Marketplace's to make again.
+ * a pause that something else ended, or that was let go, is never Marketplace's to make again. Once its listings may have
+ * begun to go back, `held_at` is the epoch, so the next pause has a new name and waits for nothing, also when the last one
+ * never finished.
+ *
+ * A try that did not finish is repeated under its name, but every fourth takes a new one: an older release that is still
+ * running may put a listing back behind the pause, which the same name can't undo.
  */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
   const { rows } = await db.query<OriginHold>(
@@ -230,9 +282,10 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
            AND (origin.held_at IS NULL OR origin.held_at<now()-make_interval(secs => $3)) END
        ORDER BY origin.retry_at,origin.item_id LIMIT 1 FOR UPDATE SKIP LOCKED)
      UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
-       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}') THEN origin.hold_ids
+       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}'
+         AND origin.attempts%4<>3) THEN origin.hold_ids
          ELSE origin.hold_ids||$1::uuid END,
-       held_at=CASE WHEN next.settled THEN origin.held_at END,
+       held_at=CASE WHEN next.settled THEN 'epoch'::timestamptz END,
        retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$2))
      FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
      RETURNING origin.account_id AS "accountId",origin.item_id AS "itemId",origin.binding_id AS "bindingId",

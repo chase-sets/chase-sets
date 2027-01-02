@@ -1146,7 +1146,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_RUNTIME,
             "export function createAccountManagementRuntime(",
             "\n}\n",
-            0x0a50_1f59_42f0_1e8d,
+            0x0ef8_42b3_417c_5502,
         ),
         (
             ATTEMPT_RUNTIME,
@@ -2226,7 +2226,7 @@ fn the_typescript_is_the_one_this_follows() {
             CAPABILITY_CHANGES,
             "export const AUTHORITY_RECEIPT_STREAM =",
             "",
-            0x75dd_b55a_db3a_72d2,
+            0x3a5c_0ff7_0d93_6193,
         ),
         (
             PREFERENCE_ATTEMPTS,
@@ -2250,7 +2250,7 @@ fn the_typescript_is_the_one_this_follows() {
             PREFERENCE_RUNTIME,
             "export class PreferenceWriteConflict extends",
             "",
-            0x74e0_5680_e05e_4420,
+            0x1ad2_6f51_532f_3133,
         ),
         (
             PREFERENCE_ROUTES,
@@ -2280,13 +2280,13 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ROUTES,
             "export function termsOfServiceConsentRoutes(",
             "",
-            0x3c48_fe81_3da5_d532,
+            0x9acf_efd4_53f4_a607,
         ),
         (
             AGREEMENT_ROUTES,
             "async function agreements(",
             "",
-            0x5d77_d361_6e14_afb5,
+            0x27b4_9058_d574_f282,
         ),
         (
             CONSENT_RUNTIME,
@@ -2334,7 +2334,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIVATION_ROUTES,
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
-            0x8968_698f_b50f_4710,
+            0x4390_4eee_9664_d49a,
         ),
         (
             ADMINISTRATOR,

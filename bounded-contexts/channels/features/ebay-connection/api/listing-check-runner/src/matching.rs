@@ -30,9 +30,22 @@ pub struct Stock {
     pub price_usd: Option<String>,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Who graded the slab, where eBay has no name for them: its condition fits any such
+    /// company's. Absent otherwise, which keeps the proof of stock without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unnamed_grader: Option<&'static str>,
     /// None when eBay has no known equivalent: the copy is recognized, never matched.
     pub condition: Option<String>,
     pub publish_quantity: i64,
+}
+
+impl Stock {
+    /// Whether a listing's title leaves no doubt about a slab whose grader eBay can't name
+    /// (`graderFits`).
+    pub fn grader_fits(&self, title: Option<&str>) -> bool {
+        let unnamed = self.unnamed_grader;
+        unnamed.is_none_or(|company| condition::title_names_grader(title, company))
+    }
 }
 
 /// What a check is about (`MatchScope`).
@@ -336,6 +349,8 @@ fn distinct<'a>(stock: impl Iterator<Item = &'a Stock>) -> Vec<&'a Stock> {
 /// An offer beside what it could be.
 struct Compared<'a> {
     observed: &'a Observed,
+    /// As eBay has it, else as the listing search does.
+    title: Option<&'a str>,
     duplicate: bool,
     /// Every copy it could be selling, and of those the ones that agree in everything.
     identity: Vec<&'a Stock>,
@@ -388,8 +403,6 @@ struct Work<'a> {
     scope: &'a Scope,
     action: &'a Action,
     snapshot: String,
-    /// What the listing search calls each listing, which is only ever shown.
-    titles: HashMap<&'a str, &'a Option<String>>,
     dismissed_before: HashSet<&'a str>,
     /// In how many offers an item is available.
     reach: HashMap<&'a str, usize>,
@@ -456,10 +469,8 @@ impl<'a> Work<'a> {
 
     fn offer(&mut self, row: &Compared<'a>) -> Result<Row, Refusal> {
         let offer = &row.observed.offer;
-        let searched = || self.titles.get(offer.listing_id.as_str()).copied().cloned();
-        let title = offer.title.clone().or_else(|| searched().flatten());
         let shown = |status| Row {
-            title: title.clone(),
+            title: row.title.map(str::to_owned),
             quantity: offer.quantity,
             price_usd: offer.price_usd.clone(),
             certificate: offer.certificate.clone(),
@@ -742,6 +753,7 @@ impl<'a> Outside<'a> {
             same && Some(copy.quantity) == item.quantity
                 && copy.graded == item.certificate.is_some()
                 && copy.certificate == item.certificate
+                && copy.grader_fits(listing.title.as_deref())
         };
         let candidates = single(listing).map_or_else(Vec::new, |item| {
             let copies = identity.iter().filter(|copy| agrees(item, copy));
@@ -899,12 +911,18 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
         let found = certificate.as_deref().and_then(|it| certificates.get(it));
         found.is_some_and(|times| *times > 1)
     };
+    let searched = census.listings().iter();
+    let searched: HashMap<&str, Option<&str>> = searched
+        .map(|it| (it.listing_id.as_str(), it.title.as_deref()))
+        .collect();
     let shelf = Shelf::new(stock);
     let compared: Vec<Compared<'_>> = observed
         .iter()
         .map(|observed| {
             let offer = &observed.offer;
             let identity = shelf.of_offer(offer);
+            let search = || searched.get(offer.listing_id.as_str()).copied().flatten();
+            let title = offer.title.as_deref().or_else(search);
             let agrees = |copy: &&Stock| {
                 copy.condition.is_some()
                     && copy.condition == offer.condition
@@ -915,6 +933,7 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
                     && Some(copy.quantity) == offer.quantity
                     && copy.graded == offer.certificate.is_some()
                     && copy.certificate == offer.certificate
+                    && copy.grader_fits(title)
             };
             let candidates: Vec<&Stock> = identity.iter().copied().filter(agrees).collect();
             let previous = active.of(offer);
@@ -931,14 +950,22 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
                 .map(|it| (&it.listing_id, &it.item_id))
                 .collect();
             let place = (offer.listing_id.as_str(), offer.variation.as_str());
+            // A title from the search can decide a match too, so a corrected one asks again.
+            let is_by_search =
+                offer.title.is_none() && identity.iter().any(|it| it.unnamed_grader.is_some());
             Compared {
                 observed,
+                title,
                 duplicate: repeated(&offer.certificate) || places[&place] > 1,
                 previous,
                 matched: linked
                     .and_then(|link| candidates.iter().copied().find(|copy| same(link, copy))),
                 available: candidates.iter().copied().filter(free).collect(),
-                dismissal: digest(&(offer, named)),
+                dismissal: if is_by_search {
+                    digest(&(offer, named, title))
+                } else {
+                    digest(&(offer, named))
+                },
                 identity,
                 candidates,
             }
@@ -961,11 +988,6 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
         scope,
         action,
         snapshot,
-        titles: census
-            .listings()
-            .iter()
-            .map(|it| (it.listing_id.as_str(), &it.title))
-            .collect(),
         dismissed_before: dismissed.iter().map(String::as_str).collect(),
         reach,
         chosen: chosen.iter().map(String::as_str).collect(),

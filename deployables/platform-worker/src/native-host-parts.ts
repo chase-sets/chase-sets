@@ -9,7 +9,7 @@ import { createSettlementPrepaidBalanceSwitch } from "@chase-sets/settlement/ser
 import { existsSync } from "node:fs";
 import type { PlatformWorkerConfig } from "./config";
 import type { startDiscoveryCategoryNative } from "./discovery-category-host";
-import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
+import { nativePictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { nativeEmail, nativeEvidence } from "./native-jobs";
 
@@ -35,7 +35,7 @@ export function nativeHostParts(
   const voyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
   const googleShopping = nativeGoogleShopping(config);
   const googleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
-  const catalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env, exists);
+  const catalogPictures = nativePictures(config.catalogAssetStorage, exists);
   const listingPictures = nativePictures(config.supportEvidenceStorage, exists);
   const evidence = nativeEvidence(hostPorts.supportEvidenceCleanup, config.supportEvidenceStorage);
   return {

@@ -159,7 +159,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  async function system(",
             "  async function read(",
-            0xab8e_c07c_6c18_52b2,
+            0xd162_bc1b_68ca_deed,
         ),
         (
             runtime,

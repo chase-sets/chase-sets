@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { IdentityApiEnv } from "../../../api";
 import {
   activeSnapshot,
@@ -293,5 +294,18 @@ describe("agreements for the signed-in person and account", () => {
       expect(await user.accept(item)).toBe(403);
     }
     expect(await h.consents.getConsentState(item.revision)).toBeNull();
+  });
+
+  it("does not say that an agreement changed when its acceptance may be stored", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const h = await fixture();
+      const [item] = await h.read();
+      const record = vi.spyOn(h.consents, "recordAgreement").mockRejectedValue(await lostCommitAnswer());
+      expect(await h.accept(item!)).toBe(500);
+      expect(record).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

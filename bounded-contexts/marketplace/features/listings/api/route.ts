@@ -1974,6 +1974,8 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "quantity-exceeds-stock",
+        "listed-elsewhere",
+        "outside-listing-unavailable",
         "command-rejected",
         "price-below-fee",
         "fee-quote-stale",

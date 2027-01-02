@@ -22,6 +22,10 @@ fn label(value: &str) -> &str {
         "sgc" => "SGC",
         "ace" => "ACE",
         "tag" => "TAG",
+        "rcg" => "RCG",
+        "bccg" => "BCCG",
+        "ags" => "AGS",
+        "fcg" => "FCG",
         "pristine-10" => "Pristine 10",
         "gem-mint-10" => "Gem Mint 10",
         "mint-9.5" => "Mint 9.5",
@@ -35,7 +39,21 @@ fn label(value: &str) -> &str {
         "good-3" => "Good 3",
         "good-2" => "Good 2",
         "poor-1" => "Poor 1",
+        "crown-jewel-10" => "Crown Jewel 10",
+        "legendary-10" => "Legendary 10",
         other => other,
+    }
+}
+
+/// The full name of a grading company that few buyers know by its letters, or that another
+/// company's letters are easily taken for. None for the rest.
+pub(crate) fn grader_name(company: &str) -> Option<&'static str> {
+    match company {
+        "RCG" => Some("Revolution Card Grading"),
+        "BCCG" => Some("Beckett Collectors Club Grading"),
+        "AGS" => Some("Automated Grading Systems"),
+        "FCG" => Some("Forensic Card Grading"),
+        _ => None,
     }
 }
 
@@ -66,7 +84,7 @@ pub(crate) fn named_options(summary: Option<&str>) -> Vec<(Option<&str>, &str)> 
 
 #[cfg(test)]
 mod tests {
-    use super::{label, named_options, options, options_text};
+    use super::{grader_name, label, named_options, options, options_text};
 
     #[test]
     fn a_summary_reads_as_labels_whichever_way_it_was_stored() {
@@ -78,6 +96,12 @@ mod tests {
         assert_eq!(options_text(Some(" ")), None);
         let named = named_options(Some("Form: raw | Condition: near-mint | 24 packs"));
         assert_eq!(named, [(Some("Form"), "Raw"), (Some("Condition"), "Near Mint"), (None, "24 packs")]);
+    }
+
+    #[test]
+    fn a_company_taken_for_another_has_its_full_name() {
+        assert_eq!(grader_name("BCCG"), Some("Beckett Collectors Club Grading"));
+        assert_eq!((grader_name("BGS"), grader_name("PSA"), grader_name("")), (None, None, None));
     }
 
     /// Catalog's own list, so a code it adds or renames is not shown raw.
@@ -99,6 +123,6 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 28, "read {seen} options from Catalog's seed");
+        assert!(seen >= 53, "read {seen} options from Catalog's seed");
     }
 }

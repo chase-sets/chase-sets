@@ -8,7 +8,7 @@ import type { MarketplaceApiEnv } from "../../../api";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
 import { sendListingCommandsWithFreshAttempts } from "../tests/listing-attempt-test-support";
-import { storeThatLosesAnswers } from "../tests/lost-commit-test-support";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createAccountListingRoutes, createPublicListingRoutes } from "./route";
 import { createMarketplaceListingRuntime } from "./runtime";
 

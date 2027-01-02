@@ -19,6 +19,7 @@ chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settl
 getrandom = "0.4"
 hmac = "0.13"
 http = "1"
+icu_locale = "2"
 icu_normalizer = "2"
 icu_properties = "2"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

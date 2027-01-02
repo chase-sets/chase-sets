@@ -2,11 +2,11 @@ import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
-import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import type { InventoryChannelStockAllocationSetPayload } from "@chase-sets/event-core/public-event-payloads/inventory";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import {
@@ -125,7 +125,7 @@ export function createInventoryChannelStockAllocationRuntime(
         allocation: evolveChannelStockAllocation(initial.allocation, payload, revision),
       };
     } catch (error) {
-      if (isConcurrencyConflict(error)) {
+      if (isStoreConflict(error)) {
         const concurrent = await rehydrate(deps, command.accountId, command.inventoryItemId);
         return concurrent.kind === "invalid"
           ? concurrent.failure
@@ -216,8 +216,4 @@ function revisionConflict(expectedRevision: number, actualRevision: number): Set
     expectedRevision,
     actualRevision,
   };
-}
-
-function isConcurrencyConflict(error: unknown): error is EventStoreError {
-  return !!error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict";
 }

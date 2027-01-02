@@ -31,12 +31,9 @@ fn told(held: Vec<Refused>) -> BTreeSet<(String, &'static str)> {
     held.into_iter().map(|of| (of.part, of.reason)).collect()
 }
 
-/// What is named of a worker with everything on, until it has a native runner.
-const ALWAYS: [(&str, &str); 1] = [("channels.ebay-card-origins", "typescript-only")];
-
 fn expected(parts: &[(&str, &'static str)]) -> BTreeSet<(String, &'static str)> {
-    let parts = parts.iter().chain(&ALWAYS);
     parts
+        .iter()
         .map(|(part, why)| ((*part).to_owned(), *why))
         .collect()
 }
@@ -104,9 +101,9 @@ fn a_setting_that_only_node_heeds_is_named() {
         ),
         ("CHANNEL_LISTING_RECHECK_ENABLED", Some("true")),
     ]);
-    let second = PROMOTING.replace("lane-1", "lane-2");
+    let third = PROMOTING.replace("lane-1", "lane-3");
     let found = expected(&[
-        (&second, "further-lane"),
+        (&third, "further-lane"),
         ("auth:auth-identity-account-projection", "ignored-wakes"),
         ("channels.listing-recheck", "typescript-only"),
     ]);

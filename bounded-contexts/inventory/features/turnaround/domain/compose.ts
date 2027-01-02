@@ -45,10 +45,13 @@ function later(left: TurnaroundReceiptEntryFact, right: TurnaroundReceiptEntryFa
 /**
  * The current cost entry of each receipt: follow corrections from the stock event's own entry.
  * Corrections are never edited or deleted, so the history rebuilds to the same answer.
+ *
+ * A corrected card's own receipt is one of them, and later corrections name that receipt. `itemIds` are
+ * all items the purchase has been.
  */
 export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
   entries: readonly T[],
-): readonly Readonly<{ original: T; current: T }>[] {
+): readonly Readonly<{ original: T; current: T; itemIds: ReadonlySet<string> }>[] {
   const corrections = new Map<string, T[]>();
   for (const entry of entries) {
     if (entry.correctsEntryId === null) continue;
@@ -60,19 +63,56 @@ export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
     .filter((entry) => entry.correctsEntryId === null && entry.entryId === entry.receiptId)
     .sort((left, right) => left.entryId.localeCompare(right.entryId));
   return originals.map((original) => {
-    let current = original;
-    const seen = new Set<string>([current.entryId]);
-    for (;;) {
-      const next = (corrections.get(current.entryId) ?? [])
-        .filter((entry) => entry.receiptId === original.receiptId && !seen.has(entry.entryId))
-        .sort(later)
-        .at(-1);
-      if (!next) break;
-      seen.add(next.entryId);
-      current = next;
-    }
-    return { original, current };
+    const reached = new Map<string, T>([[original.entryId, original]]);
+    const following = (entry: T) =>
+      (corrections.get(entry.entryId) ?? []).filter(
+        (next) => reached.has(next.receiptId) && !reached.has(next.entryId),
+      );
+    // Visits entries added on the way, too.
+    for (const entry of reached.values()) for (const next of following(entry)) reached.set(next.entryId, next);
+
+    const settled = (first: T): T => {
+      // The item's own corrections, and the cards that left it for another item.
+      const own = [first];
+      const left: T[] = [];
+      let current = first;
+      for (const entry of own)
+        for (const next of corrections.get(entry.entryId) ?? [])
+          if (reached.has(next.entryId)) (next.itemId === first.itemId ? own : left).push(next);
+      for (;;) {
+        const next = own
+          .filter((entry) => entry.correctsEntryId === current.entryId)
+          .sort(later)
+          .at(-1);
+        if (!next) break;
+        current = next;
+      }
+      return left.length ? withCorrected(current, left.sort(later), left.map(settled)) : current;
+    };
+    return {
+      original,
+      current: settled(original),
+      itemIds: new Set([...reached.values()].map((entry) => entry.itemId)),
+    };
   });
+}
+
+/**
+ * The cost of a receipt whose cards were corrected: what each costs now as its new item, and what the
+ * others keep of the receipt. With no others, a later change to the earlier item's cost says nothing
+ * about the card. Unknown unless every part is a paid amount in one currency.
+ */
+function withCorrected<T extends TurnaroundReceiptEntryFact>(receipt: T, left: readonly T[], now: readonly T[]): T {
+  const last = now.at(-1)!;
+  const others = receipt.quantity - left.reduce((sum, card) => sum + card.quantity, 0);
+  const quantity = now.reduce((sum, card) => sum + card.quantity, Math.max(0, others));
+  const parts = others > 0 ? [...now, receipt, ...left] : now;
+  const isPaid = (part: T) =>
+    part.costStatus === "actual" && part.totalCents !== null && part.currencyCode === last.currencyCode;
+  if (!parts.every(isPaid)) return { ...last, quantity, costStatus: "unknown", totalCents: null };
+  const sum = (of: readonly T[]) => of.reduce((cents, part) => cents + BigInt(part.totalCents!), 0n);
+  const kept = others > 0 ? sum([receipt]) - sum(left) : 0n;
+  return { ...last, quantity, totalCents: (sum(now) + (kept > 0n ? kept : 0n)).toString() };
 }
 
 export function composeTurnaround(accountId: string, facts: TurnaroundFacts): TurnaroundSummary {
@@ -109,7 +149,7 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     });
   }
 
-  const lots: TurnaroundLot[] = currentReceiptEntries(ownEntries).map(({ original, current }) => ({
+  const lots: TurnaroundLot[] = currentReceiptEntries(ownEntries).map(({ original, current, itemIds }) => ({
     lotId: original.receiptId,
     sellerAccountId: accountId,
     currencyCode: current.currencyCode,
@@ -121,7 +161,10 @@ export function composeTurnaround(accountId: string, facts: TurnaroundFacts): Tu
     publicationAt:
       original.occurredAt === null
         ? null
-        : firstPublicationAtOrAfter(statesByItem.get(original.itemId) ?? [], original.occurredAt),
+        : firstPublicationAtOrAfter(
+            [...itemIds].flatMap((itemId) => statesByItem.get(itemId) ?? []),
+            original.occurredAt,
+          ),
   }));
 
   const currencies = [

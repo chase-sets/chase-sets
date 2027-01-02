@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ChildStatus, DurableStatus, IntegrationJob, LinkState, Phase, RunStatus, child_status,
-    linked_run::RunOwner, run_status,
+    ChildStatus, DurableStatus, IntegrationJob, LinkState, NOT_ASKED, Phase, RunStatus,
+    child_status, linked_run::RunOwner, run_status, trimmed,
 };
 
 #[derive(Debug, Eq, PartialEq)]
@@ -229,7 +229,7 @@ pub fn project_public_run(
     let mut statuses = Vec::new();
     let mut children = Vec::new();
     let selected = parent.payload.selected_units.len();
-    for link in parent
+    for mut link in parent
         .result
         .and_then(|result| result.child_jobs)
         .unwrap_or_default()
@@ -249,7 +249,14 @@ pub fn project_public_run(
         let (status, targets, public_job) = match child {
             Some((id, child)) => {
                 let (status, targets, wire) = project_child(id, child, linked)?;
-                (status, Some(targets), wire)
+                let asked = wire["scope"]["ingestionUnitKey"].as_str();
+                if asked.is_none_or(|unit| unit == link.unit_key) {
+                    (status, Some(targets), wire)
+                } else {
+                    // A run of an earlier release may name one job for two units.
+                    link.error_message = Some(NOT_ASKED.to_owned());
+                    (ChildStatus::Failed, None, Value::Null)
+                }
             }
             None => (child_status(linked, None), None, Value::Null),
         };
@@ -393,10 +400,7 @@ fn normalized_scope(
             {
                 raw
             } else {
-                raw.trim_matches(|ch: char| {
-                    matches!(ch, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}'
-                        | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
-                })
+                trimmed(raw)
             };
             if !text.is_empty() {
                 fields.insert(key, Value::from(text));

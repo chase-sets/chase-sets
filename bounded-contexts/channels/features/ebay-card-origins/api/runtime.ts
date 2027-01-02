@@ -1,7 +1,11 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { MarketplaceChannelInboundClampCapability } from "../../../support/request-support/marketplace-channel-inbound-clamp";
+import type { EbayPost } from "../../ebay-connection/api/legacy-discovery";
+import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
+import type { CensusLimits } from "../../ebay-connection/domain/legacy-listings";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
+import { startAddedCardSales } from "../../ebay-orders/read-model/added-cards";
 import {
   cardMayGoOnSale,
   claimOriginHold,
@@ -12,6 +16,7 @@ import {
   rememberAddedCards,
   type OriginHold,
 } from "../read-model/store";
+import { createDailyCardLook } from "./daily-look";
 
 const sweepMs = 10 * 60_000;
 const holdsPerPass = 50;
@@ -36,10 +41,15 @@ function parseConfirmation(value: unknown) {
 /** Keeps a card from being sold here after the eBay listing it was added from has sold or ended. */
 export function createEbayCardOrigins(deps: {
   db: PgTransactionalPool;
+  ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
   marketplaceClamp: MarketplaceChannelInboundClampCapability;
   context: (accountId: string) => EventStoreContext;
+  post?: EbayPost;
+  censusLimits?: CensusLimits;
 }) {
+  const lookAtCards = createDailyCardLook(deps);
   let sweepFrom = 0;
+  let lookFrom = 0;
 
   const missingCards = (accountId: string) => readMissingCards(deps.db, accountId);
 
@@ -49,13 +59,21 @@ export function createEbayCardOrigins(deps: {
     return missingCards(accountId);
   }
 
-  /** Pauses whatever is for sale here of cards that may have sold on eBay, and puts back what it paused once it may. */
   async function processCardOrigins(): Promise<number> {
     if (Date.now() >= sweepFrom) {
       await forgetCardOrigins(deps.db);
       await rememberAddedCards(deps.db);
+      await startAddedCardSales(deps.db);
       sweepFrom = Date.now() + sweepMs;
     }
+    const done = await applyHolds();
+    // Reading eBay comes last, and for one seller at a time, so it never holds up a pause that is due.
+    if (Date.now() >= lookFrom && !(await lookAtCards())) lookFrom = Date.now() + sweepMs;
+    return done;
+  }
+
+  /** Pauses whatever is for sale here of cards that may have sold on eBay, and puts back what it paused once it may. */
+  async function applyHolds() {
     if (deps.marketplaceClamp.kind !== "available") return 0;
     let done = 0;
     for (; done < holdsPerPass; done++) {

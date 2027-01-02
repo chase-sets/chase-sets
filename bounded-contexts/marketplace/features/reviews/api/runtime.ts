@@ -11,6 +11,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createMarketplaceAttempt } from "../../mutation-recovery/api/attempt";
 import { reviewAttemptResultSchema, reviewReplyAttemptResultSchema } from "./attempt-result";
 import type { AccountId, OrderId, ReviewId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import {
   addReviewWindowDays,
@@ -516,10 +517,7 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
         )
         .catch(async (error: unknown) => {
           // Another attempt's Review for this order and direction was stored first.
-          if (
-            (error as { code?: string }).code === "concurrency_conflict" &&
-            (await nextReviewId(orderId, authorAccountId, subjectAccountId)) === null
-          )
+          if (isStoreConflict(error) && (await nextReviewId(orderId, authorAccountId, subjectAccountId)) === null)
             throw activeReviewExistsError();
           throw error;
         });

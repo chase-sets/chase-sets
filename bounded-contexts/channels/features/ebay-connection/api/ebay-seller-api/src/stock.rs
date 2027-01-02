@@ -4,11 +4,13 @@
 use crate::{By, Done, Of, Sellers, Stop, UNAVAILABLE, chosen, closed, token, within};
 use chase_sets_api_mounts::Failed;
 use chase_sets_channels_ebay_listing_check_runner::{
-    Refusal, condition, judge::Slab, postgres::judging::listed,
+    Refusal, condition,
+    judge::Slab,
+    postgres::{judging::listed, origins},
 };
 use chase_sets_channels_ebay_listing_photos_runner::postgres::slabs::identity;
 use chase_sets_channels_ebay_listing_stock_runner::stock::slab_options;
-use chase_sets_inventory_api::for_ebay::{Added, Listed};
+use chase_sets_inventory_api::for_ebay::{Added, Listed, item};
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, row::node_row},
@@ -415,8 +417,18 @@ async fn added(
     let number = said("certificate")?;
     let done = if listed.contains(number) {
         let environment = of.custody.ebay.as_ref().ok_or_else(unread)?.environment();
+        let source = format!("ebay:{}:{}", environment.as_str(), said("listingId")?);
+        let item = item(&which.account, &source);
+        let (of_it, listing) = (which.clone(), row.listing_id.clone());
+        let noted = within(&of.channels, async move |handler| {
+            let card = [&of_it.account, &of_it.connection, &item, &listing];
+            Ok(Ok(origins::to_add(handler, card.map(String::as_str)).await?))
+        });
+        if !noted.await.map_err(kept)? {
+            return Err(Failed("its connection has ended".into()));
+        }
         let slab = Listed {
-            source: &format!("ebay:{}:{}", environment.as_str(), said("listingId")?),
+            source: &source,
             card: &row.card,
             options: &slab_options(said("companyId")?, &row.grade),
             number,
@@ -446,10 +458,14 @@ async fn added(
             .await?;
         Ok(Ok(()))
     });
-    settled.await.map_err(|stop| match stop {
+    settled.await.map_err(kept)
+}
+
+fn kept(stop: Stop) -> Failed {
+    match stop {
         Stop::Failed(failed) => failed,
         _ => Failed("what became of a listing was not kept".into()),
-    })
+    }
 }
 
 /// `ListingStockView`

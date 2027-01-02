@@ -194,7 +194,11 @@ fn choice(
         (Some(blocker), _) => return Ok(Err(blocker)),
         (None, Some(item)) => item,
     };
-    let mut copies = read.stock.iter().filter(|copy| fits(item, copy));
+    let title = listing.title.as_deref();
+    let mut copies = read
+        .stock
+        .iter()
+        .filter(|copy| fits(item, copy) && copy.grader_fits(title));
     let first = copies.next();
     // Only one inventory item may be among them.
     let Some(copy) = first.filter(|first| copies.all(|copy| copy.item_id == first.item_id)) else {

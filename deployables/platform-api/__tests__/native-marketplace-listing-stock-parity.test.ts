@@ -13,6 +13,7 @@ describeParity(
     "how many are offered": async () => (await writes()).quantitiesSet,
     "more of what sold": async () => (await writes()).soldAndMore,
     "listings that go on sale": async () => (await writes()).putOnSale,
+    "items that may sell elsewhere": async () => (await writes()).stockElsewhere,
     "cards Catalog has more to say of": async () => (await writes()).stockUntold,
     "names a form prepared": async () => (await writes()).stockPrepared,
     "requests that rest on a listing": async () => (await writes()).stockDecidedOn,

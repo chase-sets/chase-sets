@@ -16,6 +16,7 @@ import { begun, pairHashes, priced } from "./marketplace-offer-policy-writes";
 import { matches, submitted } from "./marketplace-offer-reads";
 import { begin as opened, caughtUp, limited, offered, own, reprice, turn } from "./marketplace-offer-writes";
 import { offer, offers } from "./marketplace-offers";
+import * as outside from "./marketplace-elsewhere";
 import { all, availability } from "./marketplace-reads";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, last, refused, storing, tell, whyNot } from "./marketplace-review-told";
@@ -632,6 +633,46 @@ export async function acceptManaged(bench: Bench) {
     });
   await placed(bench, "managed offers");
   await align(bench);
+  await caughtUp(bench);
+}
+
+/** An item that may still sell in an eBay listing is not sold here, and its order takes no place. */
+export async function acceptElsewhere(bench: Bench) {
+  await begin(bench);
+  const { there, mine, fee } = await market(bench, 2);
+  const [one, last] = mine as [string, string];
+  const few = await forSale(bench, 2);
+  const many = await wanted(bench, { quantityRequested: 6 });
+  await caughtUp(bench);
+  for (const where of [there, few]) await outside.added(bench, stock.itemOf(where));
+  const ask = send(bench, one, named(there, fee));
+  await inForce(bench, policyKey, policy(rules));
+  await storing(bench, "offers for what may sell elsewhere", 0, async () => {
+    for (const door of ["front", "back"] as const)
+      await refused(bench, `an item that may sell elsewhere, ${door}`, notEligible, ask, { ...conflict, door });
+    await refused(
+      bench,
+      "more than there is of one that may sell elsewhere",
+      "Seller does not have enough active supply to accept this offer.",
+      send(bench, many, named(few, fee)),
+    );
+    await outside.silent(bench, async () => {
+      for (const door of ["front", "back"] as const)
+        await refused(bench, `Channels is silent, ${door}`, "offer_order_admission_unavailable", ask, {
+          status: 503,
+          door,
+        });
+    });
+  });
+  await placed(bench, "items that may sell elsewhere");
+  await inForce(bench, policyKey, null);
+  await align(bench);
+  await outside.confirmed(bench, stock.itemOf(there));
+  await takes(bench, "the same once it is confirmed", one, ask.body as Row);
+  await outside.added(bench, stock.itemOf(there), { account_id: accounts[buyer] });
+  await takes(bench, "what another may sell elsewhere", last, named(there, fee), "back");
+  await placed(bench, "once it is confirmed");
+  await begin(bench);
   await caughtUp(bench);
 }
 

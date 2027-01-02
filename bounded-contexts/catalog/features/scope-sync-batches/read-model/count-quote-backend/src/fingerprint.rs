@@ -102,7 +102,7 @@ fn text_object(raw: &str) -> Result<Vec<Part<'_>>, Error> {
     let TextOrder(mut fields) = from_str(raw)?;
     // JS enumerates array-index keys first, then all other keys in the
     // order the jsonb text supplies.
-    fields.sort_by_key(|(key, _)| array_index(key).map_or(u32::MAX, |index| index));
+    fields.sort_by_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
     Ok(object_parts(fields))
 }
 

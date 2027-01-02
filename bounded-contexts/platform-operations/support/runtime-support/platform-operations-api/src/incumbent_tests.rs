@@ -259,7 +259,7 @@ fn the_typescript_is_the_one_this_follows() {
             FEEDBACK,
             "function snoozedUntil(",
             "\nexport function createPlatformFeedbackRuntime(",
-            0x5fdb_6f17_aeec_f7f2,
+            0x10a0_02f0_7b70_493f,
         ),
         (
             FEEDBACK,
@@ -277,7 +277,7 @@ fn the_typescript_is_the_one_this_follows() {
             FEEDBACK,
             "    async submitPlatformFeedback(",
             "\n    async getPromptEligibility(",
-            0x038b_a19d_6b36_3f3f,
+            0xe0ed_f959_0724_9449,
         ),
         (
             FEEDBACK,
@@ -451,13 +451,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALERTS,
             "function rejectionAnswer(",
             "\nexport function createRiskAlertRoutes(",
-            0x12fb_bb60_240f_06b7,
+            0x3c6d_aa94_a5ed_e994,
         ),
         (
             ALERTS,
             "app.post(\"/:alertId/actions\", async (c) => {",
             ROUTE,
-            0x9473_7013_73b9_c6bb,
+            0x679a_3fa1_8454_1345,
         ),
         (
             ALERT_SERVICES,
@@ -548,13 +548,13 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "app.post(\"/\", async (c) => {",
             ROUTE,
-            0xe9f7_2613_821d_ef6f,
+            0xc923_e176_7c88_edc6,
         ),
         (
             LIMITS,
             "app.put(\"/:id\", async (c) => {",
             ROUTE,
-            0xfd9f_09ee_80c5_ab54,
+            0xbf69_5659_ee51_820d,
         ),
         (
             DEADLINES,
@@ -572,13 +572,13 @@ fn the_typescript_is_the_one_this_follows() {
             DEADLINES,
             "app.post(\"/\", async (c) => {",
             ROUTE,
-            0x52a8_3e9f_bcfe_989e,
+            0xb5e8_693a_8590_790f,
         ),
         (
             DEADLINES,
             "app.put(\"/:id\", async (c) => {",
             ROUTE,
-            0x65b9_949f_aef4_fc55,
+            0xa87e_93eb_1108_a19c,
         ),
         (
             LIMIT_VALUES,
@@ -610,7 +610,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction withCompiledOpenWindows(",
             0x2cbb_37e3_9f1b_0643,
         ),
-        (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
+        (ERRORS, "function isDomainError(", "", 0x4fd9_839c_fe12_e9e1),
         (
             CASES,
             "function requireSupportAccess(",

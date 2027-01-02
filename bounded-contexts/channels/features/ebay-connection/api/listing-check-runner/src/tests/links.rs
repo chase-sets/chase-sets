@@ -1,7 +1,7 @@
 //! Which listing sells which copy, as `listing-matches.test.ts` has it.
 use crate::{
     Refusal,
-    census::Census,
+    census::{Census, Listing},
     matching::{Action, Facts, Matched, Scan, Scope, Stock, matched},
     offers::{Observed, Offer},
     sha256,
@@ -59,6 +59,7 @@ fn copy(change: impl FnOnce(&mut Stock)) -> Stock {
         price_usd: Some("14.00".into()),
         title: "Dragonite".into(),
         subtitle: Some("Fossil".into()),
+        unnamed_grader: None,
         condition: Some("LIKE_NEW".into()),
         publish_quantity: 1,
     };
@@ -457,6 +458,74 @@ fn a_slab_is_known_by_its_certificate_and_the_rest_is_checked() {
         &[slab(|it| it.certificate = Some("N/A".into()))],
     );
     assert_eq!((screen.screen.linked, screen.screen.unknown), (0, 1));
+}
+
+const AGS: &str = "chc_seed_grading_company_ags";
+const FCG: &str = "chc_seed_grading_company_fcg";
+
+#[test]
+fn a_slab_whose_grader_ebay_cannot_name_is_linked_only_by_a_title_that_does() {
+    let titled = |title: Option<&str>| [listed_slab(|it| it.title = title.map(str::to_owned))];
+    let of = |company| [slab(|it| it.unnamed_grader = Some(company))];
+    for (title, company, linked) in [
+        (Some("Dragonite AGS 9"), AGS, 1),
+        (Some("Dragonite FCG 9"), AGS, 0),
+        (Some("Dragonite FCG 9"), FCG, 1),
+        (Some("Dragonite 9"), AGS, 0),
+        (Some("Dragonite AGS FCG 9"), AGS, 0),
+        (None, AGS, 0),
+    ] {
+        let found = scan(&titled(title), &of(company));
+        assert_eq!(found.screen.linked, linked, "{title:?}");
+        // A slab that could still be this one is not listed again.
+        let held: &[&str] = if linked == 1 { &[] } else { &["item"] };
+        assert_eq!(found.scan.held_items, held, "{title:?}");
+    }
+    // Stock without such a company says nothing of one, so its proof is what it was.
+    let told = |copy: Stock| serde_json::to_value(copy).unwrap();
+    assert_eq!(told(slab(|_| {})).get("unnamedGrader"), None);
+    let [copy] = of(AGS);
+    assert_eq!(told(copy)["unnamedGrader"], AGS);
+}
+
+#[test]
+fn a_title_the_search_has_counts_where_the_offer_has_none() {
+    let offers = [listed_slab(|it| it.title = None)];
+    let stock = [slab(|it| it.unnamed_grader = Some(AGS))];
+    let searched = |title: &str| {
+        Census::Complete(vec![Listing {
+            listing_id: "123".into(),
+            title: Some(title.into()),
+            format: Some("FIXED_PRICE".into()),
+            marketplace: Some("EBAY_US".into()),
+            on_hold: false,
+            lot_size: None,
+            items: Vec::new(),
+        }])
+    };
+    let run = |title: &str, previous: Option<&Scan>, action: &Action| {
+        let census = searched(title);
+        let mut reading = check(&offers, &stock, previous);
+        reading.census = &census;
+        reading.does(action).unwrap()
+    };
+    let linked = |title| run(title, None, &Action::Scan).screen.linked;
+    assert_eq!(
+        [linked("Dragonite AGS 9"), linked("Dragonite FCG 9")],
+        [1, 0]
+    );
+
+    // Left unmatched once, it is looked at again when the seller corrects the title.
+    let first = run("Dragonite 9", None, &Action::Scan);
+    let leave = first.screen.rows[0].leave_key.as_deref().unwrap();
+    let answer = choosing(&first.screen.proof, &[leave], false);
+    let left = run("Dragonite 9", Some(&first.scan), &answer);
+    assert_eq!(left.scan.dismissed.len(), 1);
+    let same = run("Dragonite 9", Some(&left.scan), &Action::Scan);
+    assert_eq!(same.scan.dismissed.len(), 1);
+    let corrected = run("Dragonite AGS 9", Some(&left.scan), &Action::Scan);
+    assert_eq!(corrected.screen.linked, 1);
+    assert!(corrected.scan.dismissed.is_empty());
 }
 
 #[test]

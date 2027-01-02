@@ -4,6 +4,7 @@ import type { TransportEvent } from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { module as settlementModule } from "../../../../index";
 import type { SettlementServices } from "../../../../support/runtime-support/services";
 import { createPayoutReviewHoldRuntime } from "../../api/payout-review-hold-runtime";
@@ -142,6 +143,16 @@ const operatorCells = badges.flatMap((badge) =>
 const baselineCells = badges.flatMap((badge) =>
   streamsBefore.filter((stream) => reachable(badge, stream)).map((stream) => ({ badge, stream })),
 );
+
+it("reads the hold again later when nobody knows if the migration's own change was stored", async () => {
+  const harness = createMigrationHarness();
+  harness.appendBadgeEvent("acc_synthetic_lost", "manual-payout-review", "assigned");
+  vi.spyOn(harness.holds, "place").mockRejectedValueOnce(await lostCommitAnswer());
+  const failed = await harness.runFromOrigin().catch((error: unknown) => error);
+  expect(isTransientProjectionError(failed)).toBe(true);
+  await harness.runFromOrigin();
+  expect(harness.holdEvents("acc_synthetic_lost")).toHaveLength(1);
+});
 
 async function runCell(
   badge: Badge,

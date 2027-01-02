@@ -49,7 +49,7 @@ import {
   matchScopeObservationsToScopeRecords,
   providerScopeMappingCoordinates,
 } from "./scope-observation-matcher";
-import type { ProviderScopeObservationRecord } from "./refresh-schedule-store";
+import { claimDueProviderRefreshes, type ProviderScopeObservationRecord } from "./refresh-schedule-store";
 import { getCanonicalScopeRecordProposal } from "./scope-record-proposal-store";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -423,6 +423,35 @@ INSERT INTO catalog_provider_scope_observations (
     const secondSweep = await runtime.processScheduledRefresh({ context: TEST_CONTEXT });
     expect(secondSweep.providersDue).toBe(0);
     expect(secondSweep.mappingsProposed).toBe(0);
+  });
+
+  it("only proposes a set code that the scan reads again in a later batch", async () => {
+    await insertScopeRecord({ id: "scope-paldean-fates", name: "Paldean Fates", officialSetCode: "PAF" });
+    const option = (value: string, label: string, abbreviation: string) => ({
+      value,
+      label,
+      parentValue: "sv",
+      metadata: { abbreviation },
+    });
+    const { runtime } = buildRuntime({
+      optionPagesByQueryKind: {
+        expansions: [
+          option("sv04.5", "Paldean Fates", "PAF"),
+          ...Array.from({ length: 30 }, (_, index) => option(`other-${index}`, `Other ${index}`, `OT${index}`)),
+          option("sv04.5p", "Paldean Fates Promos", "PAF"),
+        ],
+      },
+    });
+
+    const summary = await runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+
+    expect(summary.failures).toBe(0);
+    const { rows } = await pools.catalog.query<{ status: string }>(
+      `SELECT DISTINCT payload->>'reviewStatus' AS status FROM event_store_events
+        WHERE event_type = 'catalog.provider-scope-mapping.proposed'
+          AND payload->>'scopeRecordId' = 'scope-paldean-fates'`,
+    );
+    expect(rows).toEqual([{ status: "proposed" }]);
   });
 
   it("auto-accepts a unique normalized-name or accepted set-equivalent alias match", async () => {
@@ -833,6 +862,62 @@ INSERT INTO catalog_provider_scope_observations (
     const resumed = await runtime.processScheduledRefresh({ context: TEST_CONTEXT });
     expect(resumed.providers.map((provider) => provider.providerKey)).toEqual(["tcgdex"]);
     expect(queryCalls.every((call) => call.startsWith("tcgdex:"))).toBe(true);
+  });
+
+  describe("with five providers due together", () => {
+    // mtgjson never ran, so it waits the longest. The two that tie go by name.
+    const overdueHours = { ygojson: 2, mtgjson: null, lorcanajson: 1, ygoprodeck: 3, scryfall: 2 } as const;
+    const expected = ["mtgjson", "ygoprodeck", "scryfall", "ygojson", "lorcanajson"];
+    const cadenceConfig = Object.keys(overdueHours).map((providerKey) => ({
+      ...testCadence[0]!,
+      providerKey,
+      scheduleEnabled: true,
+      manualOnly: false,
+      intervalMs: 24 * 60 * 60 * 1000,
+    }));
+
+    async function fiveDue() {
+      const { runtime } = buildRuntime({ optionPagesByQueryKind: {}, cadenceConfig });
+      await runtime.listRefreshSchedules();
+      for (const [providerKey, hours] of Object.entries(overdueHours)) {
+        await pools.catalog.query(
+          `UPDATE catalog_provider_refresh_schedule
+           SET next_run_at = date_trunc('hour', now()) - make_interval(hours => $2::int)
+           WHERE provider_key = $1`,
+          [providerKey, hours],
+        );
+      }
+      return runtime;
+    }
+
+    it("runs one of them per pass, the longest overdue first", async () => {
+      const runtime = await fiveDue();
+      const passes: string[][] = [];
+      for (let pass = 0; pass < 6; pass += 1) {
+        const summary = await runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+        expect(summary.providersDue).toBe(summary.providers.length);
+        passes.push(summary.providers.map(({ providerKey }) => providerKey));
+        const due = (await runtime.listRefreshSchedules()).filter(
+          ({ nextRunAt }) => nextRunAt === null || new Date(nextRunAt).getTime() <= Date.now(),
+        );
+        expect(due).toHaveLength(Math.max(0, 4 - pass));
+      }
+      expect(passes).toEqual([...expected.map((providerKey) => [providerKey]), []]);
+    });
+
+    it("never gives two workers the same provider", async () => {
+      await fiveDue();
+      const claims = await Promise.all(Array.from({ length: 8 }, () => claimDueProviderRefreshes(pools.catalog)));
+      const claimed = claims.flat().map(({ providerKey }) => providerKey);
+      expect(claims.every((claim) => claim.length <= 1)).toBe(true);
+      expect(new Set(claimed).size).toBe(claimed.length);
+      // A claimant that met another's row may come back empty; what is left stays due for the next pass.
+      while (claimed.length < expected.length) {
+        const [next] = await claimDueProviderRefreshes(pools.catalog);
+        claimed.push(next!.providerKey);
+      }
+      expect([...claimed].sort()).toEqual([...expected].sort());
+    });
   });
 
   it("records a failed run on the schedule so the scheduled-alerting watch can see it", async () => {

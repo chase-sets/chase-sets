@@ -53,7 +53,7 @@ describe("known picture hosts", () => {
   const ask = (answer: (url: string) => Response, url = picture, providerKey = "lorcanajson") => {
     const fetcher = vi.fn<typeof fetch>(async (input) => answer(String(input)));
     const asked = () => fetcher.mock.calls.map(([input]) => String(input));
-    const result = fetchKnownPicture({ provider: "catalog-mirror", providerKey, url, fetcher });
+    const result = fetchKnownPicture({ providerKey, url, fetcher });
     return { fetcher, asked, result };
   };
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
@@ -74,6 +74,31 @@ describe("known picture hosts", () => {
     );
     await expect((await result).text()).resolves.toBe("picture");
     expect(asked()).toEqual([first, target]);
+  });
+
+  it.each(["ygojson", "ygoprodeck"])(
+    "asks Yugipedia's second host for %s only when the first leads there",
+    async (key) => {
+      const first = "https://ms.yugipedia.com//7/7a/synthetic.png";
+      const second = "https://img.yugipedia.com/7/7a/synthetic.png";
+      expect(isKnownPictureUrl(key, second)).toBe(false);
+      await expect(ask(() => new Response("picture"), second, key).result).rejects.toBeInstanceOf(
+        PictureHostRefusedError,
+      );
+      const { asked, result } = ask(
+        (url) => (url === first ? redirect(second, 301) : new Response("picture")),
+        first,
+        key,
+      );
+      await expect((await result).text()).resolves.toBe("picture");
+      expect(asked()).toEqual([first, second]);
+    },
+  );
+
+  it("does not follow another provider to Yugipedia's second host", async () => {
+    const { asked, result } = ask(() => redirect("https://img.yugipedia.com/7/7a/synthetic.png"));
+    await expect(result).rejects.toBeInstanceOf(PictureHostRefusedError);
+    expect(asked()).toEqual([picture]);
   });
 
   it("follows a redirect given without its host", async () => {

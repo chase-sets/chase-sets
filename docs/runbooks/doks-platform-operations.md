@@ -18,6 +18,16 @@ Use the environment-specific kubeconfig output from the DOKS Terraform root. Nev
 
 Staging has a separate `runtime-xl` node pool for migrations that need more memory than the default pool. It is untainted, so ordinary platform workloads can schedule there while the pool is enabled. Before removing or resizing it, cordon and drain its nodes, confirm every workload is ready on the default pool, and then apply the Terraform change. Terraform intentionally does not automate this drain because eviction timing and disruption evidence require an operator decision.
 
+## Production's Two Runtime Nodes
+
+`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has a lower priority than every other pod, so any pod that has no other place may push it out. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
+
+During a release the worker may be `Pending` for some minutes while an API pod stands on each node. A worker that stays `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" means that a node is missing or cordoned, or that the other pods on its node now request more than before. Compare `kubectl describe node` for both nodes, and restore the missing one; do not lower the requests to get past it. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
+
+A change to the worker's Deployment outside a release stops the old pod before it starts the new one, because a second worker would need the API's node.
+
+To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, and the chart names the class after the component, so another value also needs another name in `templates/priority-class.yaml` and `_helpers.tpl`.
+
 ## Preview Node Pool
 
 Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint.
@@ -240,7 +250,7 @@ The source run is the Platform Deploy run whose release commit equals the tag He
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish finds the failure through **Platform Delivery Failure Signatures**, which then calls the receipt workflow, so look for the receipt in the run of that name. The receipt workflow also has an hourly schedule. Each time it publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 
@@ -803,6 +813,8 @@ A restore-point fork copies the passwords its source had when it was created. Af
 ## Ingress, Certificates, And Load Balancer
 
 Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview wildcard resources are managed by `scripts/doks-cluster-addons.mjs`. Application Ingress resources live in the platform chart.
+
+Platform Deploy sets `DOKS_ADDONS_SKIP_UNCHANGED=true` on its two add-on steps. It is a variable and not an argument because the workflow can run an older commit's copy of the script, which ignores it and installs. A release that installs an add-on writes a digest of that upgrade's arguments, chart files and values files into the Helm revision's description. The next release reads the latest revision of each add-on in its plan (`helm history <release> --max 1`) and installs nothing when every one is `deployed`, carries exactly the digest this release would write, and is under 24 hours old. In every other case it runs the whole plan as before: a read that fails or takes over 30 seconds, a rollback, a manual or maintenance upgrade, or any changed input. The first release after 24 hours therefore reinstalls every add-on, and that is what repairs an object edited in the cluster without a Helm revision; until then such an edit stays. A skip also leaves out Helm's wait for the add-on workloads to be ready, so for up to 24 hours no release checks that the ingress controller, cert-manager and Argo Rollouts pods are ready; only the release's own requests through the ingress would show a broken controller. In production the DNS-01 token Secret is applied at every release, skipped or not; staging's token is applied by its own release step. A `force_deploy` release and the maintenance workflows never skip and write no digest, so the release after them installs again.
 
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run

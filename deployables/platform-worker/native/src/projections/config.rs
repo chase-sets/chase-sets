@@ -207,8 +207,8 @@ pub struct Config {
     pub listing_photos: Option<Option<jobs::PhotoStudio>>,
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
-    /// What the lane that promotes the providers' records may promote and where it keeps their
-    /// pictures: present exactly with it.
+    /// What the lanes that promote the providers' records may promote and where they keep their
+    /// pictures: present exactly with one of them.
     pub catalog_reviews: Option<catalog_reviews::Settings>,
     /// What the lane that imports the providers' records may ask and import, and where it keeps
     /// their pictures: present exactly with it.
@@ -569,8 +569,7 @@ pub fn studio(
     })
 }
 
-/// What the lanes that promote the providers' records go by, if one is hosted. The worker keeps
-/// them to itself where a provider send window may be armed.
+/// What the lanes that promote the providers' records go by, if one is hosted.
 fn catalog_promotions(
     asked: bool,
     get: impl Fn(&str) -> Option<String>,
@@ -581,7 +580,8 @@ fn catalog_promotions(
         return None;
     }
     if !asked {
-        let mut place = jobs::PICTURES.iter().chain([&jobs::PICTURES_ENDPOINT]);
+        let place = jobs::PICTURES.iter().chain([&jobs::PICTURES_ENDPOINT]);
+        let mut place = place.chain(&jobs::CLAIMS);
         let alone = production.is_none() && place.all(|name| get(name).is_none());
         return alone.then_some(None);
     }
@@ -597,12 +597,19 @@ fn catalog_promotions(
         };
         Rollout::read(work, setting).ok()
     };
+    let claims = |name| i32::try_from(jobs::whole(&get(name)?)?).ok();
+    let [workflow, job] = jobs::CLAIMS.map(claims);
     let studio = studio(jobs::PICTURES, jobs::PICTURES_ENDPOINT, &get)?;
     Some(Some(catalog_reviews::Settings {
-        windows: false,
         promotions: stops(Work::Promotion)?,
         reapplies: stops(Work::Reapply)?,
         pictures: Some(Arc::new(studio)),
+        claims: Some(catalog_reviews::Claims {
+            workflow: workflow?,
+            job: job?,
+        }),
+        // The host's own connections go with it (`promotion_readers`).
+        brake: None,
     }))
 }
 
@@ -836,7 +843,7 @@ impl Config {
             }
             _ => None,
         };
-        let catalog_reviews = promotions.filter(|_| hosts(jobs::PROMOTING));
+        let catalog_reviews = promotions.filter(|_| jobs::PROMOTIONS.into_iter().any(hosts));
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;

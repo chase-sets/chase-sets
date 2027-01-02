@@ -1,8 +1,3 @@
-import {
-  currentProviderSendAdmission,
-  currentProviderSendBinding,
-  ProviderSendStoppedError,
-} from "../providers/provider-send-admission";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import {
@@ -348,31 +343,12 @@ export async function normalizeLorcanaImageAsset(
 ): Promise<ProductAssetSet | null> {
   const evidence = extractApprovedLorcanaImageEvidence(input);
   const [sourceUrl] = evidence.imageUrls;
-  // An armed window stops on a bad address even though it would not be asked.
-  const [namedUrl] = httpsImageUrls(input.imageUrls);
-
-  if (namedUrl && currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-    const destination = new URL(sourceUrl ?? namedUrl);
-    // Evidence approves retention, not API access or credential-bearing image URLs.
-    if (
-      destination.protocol !== "https:" ||
-      destination.username ||
-      destination.password ||
-      destination.search ||
-      destination.hash ||
-      destination.hostname.split(".").includes("api") ||
-      /\/(?:api|v\d+)(?:\/|$)/i.test(destination.pathname) ||
-      !/\.(?:avif|gif|jpe?g|png|webp)$/i.test(destination.pathname)
-    )
-      throw new ProviderSendStoppedError("unknown-request");
-  }
   if (!sourceUrl) {
     return null;
   }
 
   const signal = AbortSignal.timeout(LORCANA_PICTURE_TIMEOUT_MS);
   const response = await fetchKnownPicture({
-    provider: "catalog-mirror",
     providerKey: evidence.providerKey,
     url: sourceUrl,
     fetcher: (address, init) => input.fetcher(address, { ...init, signal }),
@@ -528,15 +504,15 @@ export async function normalizePromotionImageAsset(input: {
   assetStorage: CatalogAssetWriter;
   findExisting: FindExistingPicture;
 }): Promise<ProductAssetSet> {
-  if (!isKnownPictureUrl(normalizeProviderKey(input.providerKey), input.sourceUrl)) throw new PictureHostRefusedError();
-  // This read refuses every redirect.
+  const pictureProviderKey = normalizeProviderKey(input.providerKey);
+  if (!isKnownPictureUrl(pictureProviderKey, input.sourceUrl)) throw new PictureHostRefusedError();
   const response = await readBoundedHttpObject({
     fetch: input.fetcher,
     url: input.sourceUrl,
     maxBytes: 10 * 1024 * 1024,
     deadlineMs: 15_000,
     accept: "image/*",
-    category: "asset",
+    pictureProviderKey,
   });
   if (!response.contentType.toLowerCase().startsWith("image/")) {
     throw new Error("Catalog promotion image response must be an image.");

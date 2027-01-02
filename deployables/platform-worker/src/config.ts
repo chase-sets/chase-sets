@@ -34,6 +34,7 @@ import { loadNativeJobs, type NativeJobName } from "./native-jobs";
 import {
   contextEnvironmentToken,
   loadNativeProjectionGroups,
+  requireStandaloneGroups,
   NATIVE_HOST_CONTEXTS,
   type NativeSharedGroupName,
 } from "./native-shared-groups";
@@ -318,7 +319,6 @@ export function getContextListenerDatabaseEnvName(contextName: PlatformWorkerCon
 }
 
 export function loadConfig(): PlatformWorkerConfig {
-  loadCatalogProviderSendWindowEnabled(process.env);
   const runtimeProfile = loadRuntimeProfile();
   const deploymentEnvironment = loadDeploymentEnvironment();
   const productionLike = deploymentEnvironment === "production";
@@ -552,9 +552,9 @@ export function loadConfig(): PlatformWorkerConfig {
       discoveryHostRequired,
     ),
     discoveryPickerHost: loadDiscoveryPickerHostMode(process.env.WORKER_DISCOVERY_PICKER_HOST, discoveryCategoryHost),
-    nativeProjectionGroups: loadNativeProjectionGroups(
-      process.env.WORKER_NATIVE_PROJECTION_GROUPS,
-      discoveryCategoryHost,
+    nativeProjectionGroups: requireStandaloneGroups(
+      loadNativeProjectionGroups(process.env.WORKER_NATIVE_PROJECTION_GROUPS, discoveryCategoryHost),
+      discoveryHostRequired,
     ),
     nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
     nativeIdleCheck,
@@ -830,7 +830,6 @@ function getUserIdListEnv(name: string): readonly string[] {
   }
   return userIds.sort((left, right) => left.localeCompare(right));
 }
-import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
 
 export function loadDiscoveryCategoryHostUrls(
   env: Readonly<Record<string, string | undefined>>,

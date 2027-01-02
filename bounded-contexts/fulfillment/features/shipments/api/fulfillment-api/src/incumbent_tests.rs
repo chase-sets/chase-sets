@@ -237,7 +237,7 @@ fn the_typescript_is_the_one_this_follows() {
             NEXT_STEP,
             "export const SHIPMENT_NEXT_STEP_CHOSEN",
             "",
-            0x535b_3d33_f61b_0671,
+            0x6948_04e5_af47_6ee0,
         ),
         (
             RUNTIME,
@@ -871,15 +871,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RETURNS,
-            "function isConcurrencyConflict(",
-            "\n}\n",
-            0x2d80_e3a0_c21f_1631,
-        ),
-        (
-            RETURNS,
             "function refusalResponse(",
             "\n}\n",
-            0xf699_4090_7358_2601,
+            0xf300_99fe_329c_4c17,
         ),
         (
             RETURNS,
@@ -974,7 +968,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             RETURNS,
             "function requiredFacilityId(",
-            "\nfunction isConcurrencyConflict(",
+            "\n/** Answers a refusal",
             0x054a_16c3_a801_1242,
         ),
         (
@@ -993,13 +987,13 @@ fn the_typescript_is_the_one_this_follows() {
             RETURNS,
             "  app.post(\"/unidentified\", async",
             "\n  });\n",
-            0xe7bf_b866_e717_9201,
+            0x9b0f_d817_deb1_082b,
         ),
         (
             RETURN_RUNTIME,
             "    completeFacilityIntake: async (",
             "\n    uploadEvidence",
-            0x3621_f3aa_7c85_f915,
+            0x7396_e312_7bd0_46fb,
         ),
         (
             RETURN_RUNTIME,
@@ -1247,7 +1241,7 @@ fn the_typescript_is_the_one_this_follows() {
             SAVED_PREFERENCES,
             "    /**\n     * Saves the whole set",
             "\nexport type ChannelShippingPreferencesService",
-            0xdd71_bf2c_f848_ae7e,
+            0x1e2b_3a52_f9da_9227,
         ),
         (
             PREFERENCE_RULES,
@@ -1352,7 +1346,7 @@ fn the_typescript_is_the_one_this_follows() {
             0x7674_9314_1304_b6d9,
         ),
         (PICKS, "function isSelection(", "", 0x98a3_071b_182d_3ed8),
-        (PICK_SESSION, "const prefix =", "", 0x7d46_ea02_fdae_c805),
+        (PICK_SESSION, "const prefix =", "", 0xcd8f_abbc_4e09_4d6b),
         (
             PICK_CONTRACT,
             "export const pickSorts",

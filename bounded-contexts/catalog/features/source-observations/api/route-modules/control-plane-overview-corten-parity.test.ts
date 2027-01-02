@@ -37,13 +37,11 @@ const countSpend = [
   { ...visibleDebit, debitId: "fixture-future-debit", debitedAt: "2026-06-25T12:00:01.001Z" },
 ];
 
-type Window = Awaited<ReturnType<NonNullable<SourceObservationRouteServices["getProviderSendWindow"]>>>;
 type Case = Readonly<{
   name: string;
   method: "GET" | "HEAD";
   query: string;
   permissions: ["catalog.view"] | ["catalog.manage"] | null;
-  window: Window | null;
   legacy: boolean;
   installedSources: boolean;
   expectedStatus: number;
@@ -53,11 +51,10 @@ const full = {
   method: "GET",
   query: "",
   permissions: ["catalog.view"],
-  window: { state: "disabled" },
   legacy: false,
   installedSources: false,
   expectedStatus: 200,
-  expectedReads: ["active", "readiness", "recent", "window"],
+  expectedReads: ["active", "readiness", "recent"],
 } as const satisfies Omit<Case, "name">;
 
 const cases: readonly Case[] = [
@@ -78,66 +75,32 @@ const cases: readonly Case[] = [
   },
   {
     ...full,
-    name: "window absence refuses without loading overview",
-    query: "?provider-send-window=true&provider-send-window=false",
-    window: null,
-    expectedStatus: 503,
-    expectedReads: [],
-  },
-  {
-    ...full,
-    name: "a stored unavailable window preserves its refusal",
-    query: "?provider-send-window=tr%75e",
-    window: { state: "unavailable", refusal: "authority-unavailable" },
-    expectedStatus: 503,
-    expectedReads: ["window"],
-  },
-  {
-    ...full,
-    name: "first true selects only the provider window",
-    query: "?provider-send-window=true&provider-send-window=false",
-    expectedReads: ["window"],
-  },
-  {
-    ...full,
-    name: "first false selects the full overview",
-    query: "?provider-send-window=false&provider-send-window=true",
-  },
-  {
-    ...full,
     name: "encoded daily wins over a later duplicate",
     query: "?audience=d%61ily&audience=full",
   },
   {
     ...full,
     name: "wrong case chooses the full audit view",
-    query: "?audience=Daily&provider-send-window=TRUE",
+    query: "?audience=Daily",
   },
   {
     ...full,
     name: "missing active snapshot uses the legacy source",
     legacy: true,
-    expectedReads: ["legacyActive", "readiness", "recent", "window"],
+    expectedReads: ["legacyActive", "readiness", "recent"],
   },
   {
     ...full,
     name: "installed profile and spend contribute to the full overview",
     installedSources: true,
-    expectedReads: ["active", "profiles", "readiness", "recent", "spend", "window"],
+    expectedReads: ["active", "profiles", "readiness", "recent", "spend"],
   },
   {
     ...full,
     name: "installed profiles are not exposed in the daily audit",
     query: "?audience=daily",
     installedSources: true,
-    expectedReads: ["active", "profiles", "readiness", "recent", "spend", "window"],
-  },
-  {
-    ...full,
-    name: "window-only request bypasses installed profile and spend sources",
-    query: "?provider-send-window=true",
-    installedSources: true,
-    expectedReads: ["window"],
+    expectedReads: ["active", "profiles", "readiness", "recent", "spend"],
   },
   { ...full, name: "HEAD remains bodyless", method: "HEAD" },
   {
@@ -157,14 +120,6 @@ function body(text: string): unknown {
 async function hono(test: Case) {
   const reads: string[] = [];
   const services = {
-    ...(test.window === null
-      ? {}
-      : {
-          getProviderSendWindow: async () => {
-            reads.push("window");
-            return test.window;
-          },
-        }),
     getCatalogIntegrationControlPlaneReadiness: async () => {
       reads.push("readiness");
       return seed.readiness;
@@ -291,7 +246,7 @@ it.skipIf(binary === undefined)("matches actual Hono overview and detached Corte
       const response = responses[index]!;
       expect({ ...response, body: body(response.body) }, test.name).toStrictEqual(expected[index]);
     });
-    expect(responses[cases.length]).toMatchObject({ status: 200, reads: ["readiness", "window"] });
+    expect(responses[cases.length]).toMatchObject({ status: 200, reads: ["readiness"] });
     const failed = responses.at(-1)!;
     expect(failed.status).toBe(500);
     expect(body(failed.body)).toEqual({ error: { code: "internal_error", message: "Internal server error." } });

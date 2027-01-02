@@ -40,7 +40,7 @@ The `tcgplayer` units are requests that the operator's browser extension fetches
 1. A product line asks for its set names. A set asks for its sealed products, or for its cards where the game's own source does not know the marketplace's products. A set takes part only if its accepted mapping names exactly one set of those the extension listed last (`catalog_provider_scope_observations`).
 2. The scope's record has to be active, and of the kind and game that the scope says; a set and an expansion are one kind. Otherwise the scope fails with "Set-name discovery requires an active Catalog scope."
 3. A run of such a scope belongs to one start of it: its batch, record and attempt. A start that a dead worker left without imports is gone on with.
-4. A request of the same operator for the same, under the same profile version, is joined while it waits for its answer. Else a job and a row of `catalog_set_name_requests` are written. The run is linked to it either way.
+4. A request of the same operator for the same, under the same profile version, is joined while it waits for its answer. Else a job and a row of `catalog_set_name_requests` are written. The run is linked to it either way, and has one for each unit of a set that it asks for.
 
 One request is open at a time. A pass closes the open one if it has expired, with "extension-unavailable" for its job and the scopes that wait for it, and what the extension had sent of it is not kept. Without an open one it opens the oldest that waits, for 15 minutes. `CATALOG_INTEGRATION_WORKER_MODE=disabled` stops both. The API does the same when an extension asks for work (`postgres::current`, which the native API calls), and an advisory lock keeps the two apart.
 
@@ -60,7 +60,7 @@ A request for the extension that the database refuses to close or open is named 
 
 ## Settings
 
-It reads the rollout settings of imports that the incumbent reads (`promotion::rollout::IMPORT_SETTINGS`), and `CATALOG_INTEGRATION_WORKER_MODE`. It refuses to start where `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` says that a provider send window may be armed, because an import that it asks for belongs to none. `DEPLOYMENT_ENVIRONMENT`, or else `NODE_ENV`, says whose account the counts and the usage of Scrydex belong to.
+It reads the rollout settings of imports that the incumbent reads (`promotion::rollout::IMPORT_SETTINGS`), and `CATALOG_INTEGRATION_WORKER_MODE`. `DEPLOYMENT_ENVIRONMENT`, or else `NODE_ENV`, says whose account the counts and the usage of Scrydex belong to.
 
 ## Differences
 

@@ -27,6 +27,7 @@ import {
   nativeJobKeepsContextsOpen,
   nativeJobDelivers,
   nativeJobRunsApart,
+  nativeJobWaitsForReaders,
 } from "../deployables/platform-worker/src/native-jobs.ts";
 
 const stagingGroup = "platform-deploy-staging";
@@ -161,20 +162,19 @@ export function nativeHostPassSessions(groups, native, jobs = "") {
  * or none when no job listed is one: a job's own context, the control plane and each further
  * context, all kept until the pass ends. Those that deliver mail or webhooks hold one
  * admission and the others another, both beside the host's, so the widest of each adds to it.
+ * Each lane that promotes sets has one of its own beside all these, so it always adds.
  * `ordering.interrupted-order-release` has one more to its own context, which is not counted:
  * it stays below the widest.
  * Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
   const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);
+  const sessions = (name) => 2 + nativeJobFurtherContexts(name).length;
+  const isPromotion = nativeJobWaitsForReaders;
   const widest = (delivers) =>
-    Math.max(
-      0,
-      ...names
-        .filter((name) => nativeJobDelivers(name) === delivers)
-        .map((name) => 2 + nativeJobFurtherContexts(name).length),
-    );
-  return widest(true) + widest(false);
+    Math.max(0, ...names.filter((name) => !isPromotion(name) && nativeJobDelivers(name) === delivers).map(sessions));
+  const promotions = names.filter(isPromotion).map(sessions);
+  return [widest(true), widest(false), ...promotions].reduce((sum, count) => sum + count, 0);
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
@@ -401,10 +401,14 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       nativeHostSource.includes('const LONG_ADMISSION: &str = "notification-dispatch";') &&
       nativeHostSource.includes('const DELIVERY_ADMISSION: &str = "delivery";') &&
       nativeHostSource.includes(
-        "admission: admission(&runner), long: admission(LONG_ADMISSION), deliveries: admission(DELIVERY_ADMISSION),",
+        "admission: admission(&runner), long: admission(LONG_ADMISSION), deliveries: admission(DELIVERY_ADMISSION), promotions: jobs::PROMOTIONS.map(admission),",
+      ) &&
+      // And one for each lane that promotes sets, by the lane's name.
+      nativeHostSource.includes(
+        "let lane = jobs::PROMOTIONS.iter().position(|lane| *lane == job); lane.map_or(Admits::Long, Admits::Promotion)",
       ) &&
       nativeHostSource.includes(
-        "Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries, Some(set) if set.apart.contains(&j.job.name()) => Admits::Long, _ => Admits::Turns,",
+        "Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries, Some(set) if set.apart.contains(&j.job.name()) => apart(j.job.name()), _ => Admits::Turns,",
       ) &&
       // It is told which those are by the same rules that count them here.
       categoryHostSource.includes(
@@ -413,10 +417,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       categoryHostSource.includes(
         'env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(","); env.DISCOVERY_SCHEDULE_DELIVERIES = schedule.deliveries.join(",");',
       ) &&
-      nativeHostSource.includes("Admits::Long | Admits::Deliveries if !is_own => Admits::Worker, admits => admits,") &&
+      nativeHostSource.includes("Admits::Turns => Admits::Turns, _ if !is_own => Admits::Worker, admits => admits,") &&
       nativeHostSource.includes("guarded.job(admits, pass).await") &&
       nativeGuardSource.includes(
-        "Admits::Turns => &guard.admission, Admits::Long => &guard.long, Admits::Deliveries => &guard.deliveries, Admits::Worker => return work.await, }; match admission.pass(&self.asker, work).await {",
+        "Admits::Turns => &guard.admission, Admits::Long => &guard.long, Admits::Deliveries => &guard.deliveries, Admits::Promotion(lane) => &guard.promotions[lane], Admits::Worker => return work.await, }; match admission.pass(&self.asker, work).await {",
       ) &&
       categoryHostSource.includes(
         "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",

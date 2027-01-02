@@ -1,4 +1,3 @@
-import type { ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   createIdentityProjectionFreshnessWaiter,
@@ -38,7 +37,6 @@ export function createAuthIdentityInvitationProjectionPositionReader(
 export function createInvitationProjectionFreshnessWaiter(
   input: Readonly<{
     readInvitationProjectionPosition: InvitationProjectionPositionReader;
-    workSignalGateway?: ReadConsistencyWorkSignalGateway;
     timeoutMs?: number;
     pollIntervalMs?: number;
     nowMs?: () => number;
@@ -48,7 +46,6 @@ export function createInvitationProjectionFreshnessWaiter(
   return createIdentityProjectionFreshnessWaiter({
     ...options,
     projectionNames: [AUTH_IDENTITY_INVITATION_PROJECTION],
-    routePath: "/api/auth/invitations/acceptance-link/request",
     readProjectionPosition: readInvitationProjectionPosition,
   });
 }

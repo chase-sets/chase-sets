@@ -52,7 +52,10 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-use tokio_postgres::{Row, types::FromSql};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, ToSql, Type},
+};
 
 mod candidates;
 mod cards;
@@ -63,7 +66,7 @@ mod reads;
 mod reapply;
 pub use listed::{held, listed};
 use patience::Patience;
-pub use reads::Reads;
+pub use reads::{Reads, Writes, texts};
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -155,15 +158,12 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
-/// The setting that lets a provider send window be armed.
-pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-
 /// Every variable that `Settings::read` asks for, beside those that name the environment.
 pub fn settings() -> impl Iterator<Item = &'static str> {
     let stops = rollout::IMPORT_SETTINGS.into_iter();
     stops
         .chain(rollout::REAPPLIES)
-        .chain([rollout::WORKER_MODE, WINDOWS])
+        .chain([rollout::WORKER_MODE])
 }
 
 /// What the worker is set up with.
@@ -190,15 +190,11 @@ pub struct Settings {
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
-    /// asked here is counted against one, so the worker keeps the lane from the host there.
+    /// incumbent refuses too.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -511,7 +507,7 @@ impl Imports {
         let snapshot = payload.get("profileSnapshot").filter(|of| !of.is_null());
         let of = snapshot.map_or(provider, |snapshot| text(snapshot, "providerKey"));
         let of = js::trim(of.unwrap_or_default()).to_lowercase();
-        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(held, &of).await);
+        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(&**held, &of).await);
         let stored = stored.await?;
         let chosen = profile::chosen(&stored, &scope, snapshot).map_err(Halt::Fail)?;
         let version = &chosen.version;
@@ -962,8 +958,8 @@ async fn histories(handler: &Handler<'_>, streams: &[String]) -> Result<Historie
 
 /// The stored versions of a provider's profiles, or of every provider for an empty key. `Halt::Fail` says
 /// which cannot be read.
-pub async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
-    let rows = handler.rows(PROFILES, &[&provider]).await?;
+pub async fn versions(db: &impl Reads, provider: &str) -> Result<Vec<Stored>, Halt> {
+    let rows = db.read(PROFILES, &texts([&provider])).await?;
     rows.iter().map(|row| stored(row)?.map_err(fail)).collect()
 }
 
@@ -1129,40 +1125,35 @@ pub struct Stand<'a> {
 }
 
 /// `upsertCatalogScopeSyncUnitState`
-pub async fn keep(handler: &Handler<'_>, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
+pub async fn keep(db: &impl Writes, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
     let [observed, changed, requested, failed] = &stand.counts;
-    handler
-        .run(
-            KEEP_UNIT,
-            &[
-                &unit.scope,
-                &unit.provider,
-                &unit.unit,
-                &unit.domain,
-                &unit.form,
-                &unit.language,
-                &unit.kind,
-                &unit.record,
-                &unit.name,
-                &unit.role,
-                &unit.requirement,
-                &unit.child,
-                &stand.state,
-                &stand.run,
-                &stand.job,
-                &stand.status,
-                observed,
-                changed,
-                requested,
-                failed,
-                &stand.error,
-                &stand.started,
-                &stand.completed,
-                &stand.at,
-            ],
-        )
-        .await
-        .map(drop)
+    let binds: [(&(dyn ToSql + Sync), Type); 24] = [
+        (&unit.scope, Type::TEXT),
+        (&unit.provider, Type::TEXT),
+        (&unit.unit, Type::TEXT),
+        (&unit.domain, Type::TEXT),
+        (&unit.form, Type::TEXT),
+        (&unit.language, Type::TEXT),
+        (&unit.kind, Type::TEXT),
+        (&unit.record, Type::TEXT),
+        (&unit.name, Type::TEXT),
+        (&unit.role, Type::TEXT),
+        (&unit.requirement, Type::TEXT),
+        (&unit.child, Type::JSONB),
+        (&stand.state, Type::TEXT),
+        (&stand.run, Type::TEXT),
+        (&stand.job, Type::TEXT),
+        (&stand.status, Type::TEXT),
+        (observed, Type::INT4),
+        (changed, Type::INT4),
+        (requested, Type::INT4),
+        (failed, Type::INT4),
+        (&stand.error, Type::TEXT),
+        (&stand.started, Type::TEXT),
+        (&stand.completed, Type::TEXT),
+        (&stand.at, Type::TEXT),
+    ];
+    db.change(KEEP_UNIT, &binds).await.map(drop)
 }
 /// `toSourceObservationIntegrationJobEventSnapshot`
 fn snapshot(job: &Record) -> Value {
@@ -1193,18 +1184,6 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn does_not_start_where_a_send_window_may_be_armed() {
-        let read = |value: Option<&'static str>| {
-            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
-            Settings::read(variable, None).err()
-        };
-        assert_eq!([read(None), read(Some("false"))], [None, None]);
-        for on in ["true", "", "1"] {
-            assert_eq!(read(Some(on)), Some(WINDOWS));
-        }
-    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

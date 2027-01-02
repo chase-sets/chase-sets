@@ -1,7 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
-import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
+import { importRowWithinLimits, parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import { checkEbayImportConflicts, rowSlab } from "../domain/ebay-import-conflicts";
 import {
   getInventoryImportSourceAdapter,
@@ -141,6 +141,9 @@ function verifyRowProof(
   const { hash: expected, ...metadata } = header;
   if (step !== value.length || inventoryMutationFingerprint({ ...metadata, root: hash }) !== expected) invalid();
 }
+
+/** The largest row number the stored rows can hold. */
+const MAX_ROW_NUMBER = 2_147_483_647;
 
 function invalid(): never {
   throw new InventoryDomainError("Import source snapshot is invalid; reselect the source or reconcile this attempt.");
@@ -410,12 +413,15 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   if (quantityMode !== "add" && quantityMode !== "replace") invalid();
   const adapter = getInventoryImportSourceAdapter(input.sourceKey);
   const sourceRowNumbers = adapter.sourceKey === "ebay-csv" ? ([] as number[]) : undefined;
-  const parsedRows = input.parsedRows ?? parseImportCsv(input.csvText ?? "", sourceRowNumbers);
+  const read = input.parsedRows ?? parseImportCsv(input.csvText ?? "", sourceRowNumbers);
   const seen = new Set<number>();
-  for (const value of parsedRows) {
-    const row = object(value, ["rowNumber", "values"]);
-    if (!Number.isSafeInteger(row.rowNumber) || Number(row.rowNumber) < 1 || seen.has(Number(row.rowNumber))) invalid();
-    seen.add(Number(row.rowNumber));
+  for (const value of read) {
+    // Only this file's own reader says that a row is refused.
+    const row = object(value, input.parsedRows ? ["rowNumber", "values"] : ["rowNumber", "values", "refusal"]);
+    const { rowNumber } = row;
+    if (typeof rowNumber !== "number" || !Number.isSafeInteger(rowNumber)) invalid();
+    if (rowNumber < 1 || rowNumber > MAX_ROW_NUMBER || seen.has(rowNumber)) invalid();
+    seen.add(rowNumber);
     if (
       !row.values ||
       typeof row.values !== "object" ||
@@ -426,6 +432,7 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
     )
       invalid();
   }
+  const parsedRows = input.parsedRows ? read.map(importRowWithinLimits) : read;
   if (!parsedRows.length) throw new InventoryDomainError("Import CSV must include at least one row.");
   if (adapter.sourceKey === "saved-list" && parsedRows.length > 10_000) invalid();
   const rows = adapter.normalize({ ...input, parsedRows, quantityMode });
