@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Lists the text pins of the native crates that no longer hold: a source file, the text a passage starts with, the
-// text it ends before, and the FNV-1a 64 hash of what lies between. A stale pin says that TypeScript changed and that
-// the Rust beside it may need the same change, so nothing is written unless a pin is named.
+// text it ends before, and the FNV-1a 64 or SHA-256 hash of what lies between. A stale pin says that TypeScript changed
+// and that the Rust beside it may need the same change, so nothing is written unless a pin is named.
 //
 //   node ./scripts/native-pins.mjs                                 report; exit 1 when a pin does not hold
 //   node ./scripts/native-pins.mjs --accept <file>:<line>:<hash>   write the new hash of that pin, may be repeated;
 //                                                                  the line may be left out when the hash is there once
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,9 @@ import { gitListingOptions, readGitText } from "./lib/git-listing.mjs";
 
 const STRING = String.raw`"(?:[^"\\]|\\[\s\S])*"`;
 const HASH = /\b0x[0-9a-f]{4}(?:_[0-9a-f]{4}){3}\b/g;
+// A SHA-256 is a text of its own. Most name data and not a passage, so one counts as a pin only once it held.
+const SHA = /(?<=")[0-9a-f]{64}(?=")/g;
+const SHA_ARGUMENT = new RegExp(String.raw`\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING}|\b[A-Za-z_]\w*\b`, "g");
 const FNV_START = "0xcbf2_9ce4_8422_2325";
 const ARGUMENT = String.raw`\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING}|\w+`;
 // Up to five arguments and a hash: `SOURCE, "from", "to", 0x...`, `part(SOURCE, "from", "to"), 0x...` or
@@ -52,6 +56,18 @@ export function pinHash(text) {
   const digits = [high, low].map((half) => half.toString(16).padStart(8, "0")).join("");
   hashed.set(text, `0x${digits.match(/.{4}/g).join("_")}`);
   return hashed.get(text);
+}
+
+const digestOf = (pin, text) =>
+  pin.hash.startsWith("0x") ? pinHash(text) : createHash("sha256").update(text).digest("hex");
+const flat = (text) => text.split(/\s+/).filter(Boolean).join(" ");
+
+/** The passage a pin is of. Crates may leave out the text it starts with, and its line breaks and indentation. */
+function pinned(source, { from, to, after, unbroken }) {
+  const found = passage(source, from, to);
+  if (found.text === undefined) return found;
+  const text = found.text.slice(after ? from.length : 0);
+  return { ...found, text: unbroken ? flat(text) : text };
 }
 
 function rustString(literal) {
@@ -162,6 +178,24 @@ function createReader(root) {
     // A helper other than `part` may cut its passage in a way of its own.
     return { sure: !closed || !call || call === "part", places: ways.map(([from, to]) => ({ source, from, to })) };
   };
+  /** The passages a SHA-256 may be of, by the files and texts named between `start` and it, likeliest first. */
+  const locateSha = (file, start, at, sources) => {
+    const named = [...read(file).slice(start, at).matchAll(SHA_ARGUMENT)];
+    const values = named.map(({ 0: argument, index }) => valueOf(file, argument, start + index));
+    const textsIn = (some) => some.map((value) => value?.text).filter(Boolean).slice(-8);
+    const last = values.findLastIndex((value) => value?.file);
+    const ways = last < 0 ? [] : [{ source: values[last].file, texts: textsIn(values.slice(last + 1)) }];
+    ways.push(...sources.map((source) => ({ source, texts: textsIn(values) })));
+    const places = ways.flatMap(({ source, texts }) => [
+      ...texts.flatMap((from, index) => [...texts.slice(index + 1), ""].map((to) => ({ source, from, to }))),
+      { source, from: "", to: "" },
+    ]);
+    return places.flatMap((place) =>
+      [false, true].flatMap((unbroken) =>
+        (place.from ? [false, true] : [false]).map((after) => ({ ...place, after, unbroken })),
+      ),
+    );
+  };
   /** Every file whose text a test file includes, by itself or through the modules around it. */
   const sourcesOf = (file) => {
     const found = [file, ...outerModules(file)].flatMap((module) =>
@@ -171,7 +205,7 @@ function createReader(root) {
     );
     return [...new Set(found.filter(Boolean))];
   };
-  return { read, locate, sourcesOf };
+  return { read, locate, locateSha, sourcesOf };
 }
 
 /** Every pin that can be read, and the files with hashes that cannot, with whether this branch may affect them. */
@@ -185,16 +219,16 @@ export function readPins(root) {
   const merging = git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).stdout.trim();
   const olds = [...new Set(["HEAD", merging, base, ...merge.split(" ").slice(1)].filter(Boolean))];
   const changed = new Set(olds.flatMap((old) => list("diff", "-z", "--name-only", old)));
-  const { read, locate, sourcesOf } = createReader(root);
+  const { read, locate, locateSha, sourcesOf } = createReader(root);
   const history = createHistory(root);
   const pins = [];
   const unread = [];
   const examine = (pin) => {
     const current = read(pin.source);
-    const found = current === undefined ? { problem: "the file is gone" } : passage(current, pin.from, pin.to);
+    const found = current === undefined ? { problem: "the file is gone" } : pinned(current, pin);
     const conflict = [pin.source, pin.file].find((name) => unmerged.has(name));
     if (conflict) found.problem = `${conflict} has unresolved conflicts`;
-    const now = found.text === undefined ? undefined : pinHash(found.text);
+    const now = found.text === undefined ? undefined : digestOf(pin, found.text);
     return { ...pin, ...found, now, held: now === pin.hash };
   };
   /** The reading that gives the pinned hash, now or in an earlier version; if it is not a sure one, there must be one. */
@@ -209,12 +243,13 @@ export function readPins(root) {
   };
   for (const file of files) {
     const text = read(file);
-    if (!text?.includes("0x")) continue;
     const hashes = new Map();
-    for (const { 0: hash, index } of text.matchAll(HASH)) if (hash !== FNV_START) hashes.set(index, hash);
-    const found = hashes.size;
-    if (found === 0) continue;
+    for (const { 0: hash, index } of text?.matchAll(HASH) ?? []) if (hash !== FNV_START) hashes.set(index, hash);
+    const digests = [...(text?.matchAll(SHA) ?? [])];
+    if (hashes.size + digests.length === 0) continue;
     const sources = sourcesOf(file);
+    if (sources.length > 0) for (const { 0: hash, index } of digests) hashes.set(index, hash);
+    const found = hashes.size;
     const take = (at, places, { sure, commits, ...rest }) => {
       if (!hashes.has(at)) return;
       const line = text.slice(0, at).split("\n").length;
@@ -230,6 +265,14 @@ export function readPins(root) {
       const length = groups.length ?? last;
       const lengthAt = groups.length ? indices.groups.length[0] : last && indices.groups.args[1] - last.length;
       take(indices.groups.hash[0], places, { sure, length, lengthAt });
+    }
+    let start = 0;
+    for (const { index } of digests) {
+      const places = hashes.has(index)
+        ? locateSha(file, Math.max(start, text.lastIndexOf("\n}\n", index)), index, sources)
+        : [];
+      take(index, places, { commits: olds });
+      start = index + 64 + 1;
     }
     // Whatever surrounds it, a hash of a whole file that is named here pins that file.
     const whole = sources.map((source) => ({ source, from: "", to: "" }));
@@ -272,10 +315,11 @@ function createHistory(root) {
     histories.set(key, versions);
     return versions;
   };
-  return ({ source, from, to, hash, problem }, only) => {
+  return (pin, only) => {
+    const { source, hash, problem } = pin;
     for (const version of versionsOf(source, only)) {
-      const { text } = passage(version.source, from, to);
-      if (text !== undefined && pinHash(text) === hash) return { commit: version.commit, text, problem };
+      const { text } = pinned(version.source, pin);
+      if (text !== undefined && digestOf(pin, text) === hash) return { commit: version.commit, text, problem };
     }
     // Its test may read the passage in another way than this script, so the hash has to come from that test.
     const never = "no version of that file in this history gives the pinned hash";
@@ -299,7 +343,7 @@ const nameOf = (pin) => `${pin.file}:${pin.line}:${pin.hash}`;
 
 function describe(pin) {
   const held = pin.was;
-  const bounds = `from ${JSON.stringify(pin.from)} to ${pin.to ? JSON.stringify(pin.to) : "the end"}`;
+  const bounds = `${pin.after ? "after" : "from"} ${JSON.stringify(pin.from)} to ${pin.to ? JSON.stringify(pin.to) : "the end"}`;
   const lines = [nameOf(pin), `  ${pin.source}, ${bounds}`, `  ${held.problem ?? `now ${pin.now}`}`];
   if (held.commit) {
     lines.push(`  last held at ${held.commit.slice(0, 10)}`, difference(held.text, pin.text ?? "").trimEnd());
@@ -351,7 +395,7 @@ export function main(argv, { cwd = process.cwd(), log = console.log } = {}) {
   const total = (some) => some.reduce((sum, { count }) => sum + count, 0);
   const affected = unread.filter((one) => one.affected);
   log(
-    `Not read: ${total(unread)} hashes in other shapes, and every SHA-256 pin. The crates' own tests remain the check.`,
+    `Not read: ${total(unread)} hashes in other shapes or of data. The crates' own tests remain the check.`,
   );
   if (affected.length > 0) log(`This branch may affect ${total(affected)} of them, so run the tests in:`);
   for (const { file, count } of affected) log(`  ${count} in ${file}`);
