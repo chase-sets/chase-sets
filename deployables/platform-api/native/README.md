@@ -767,12 +767,13 @@ It is not all that `bootstrap.ts` does:
 2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
    to wait for it, and where registration is by invitation so can the first registration. A page of Auth or Identity
    that read its events again could keep people out for that time. Three of Settlement's pages (payouts, payout readiness
-   and protection coverage) are emptied before they are read again, and a payout could be judged without them. So
-   `native-projection-groups.test.ts` refuses a raised revision of any of these and says what to do instead. Any other
-   page whose revision a release raises is late until the worker has read its events again. That is so for most pages
-   with the TypeScript bootstrap too. In staging and production it brings forward those of Auth and Identity (where the
-   administrator's settings are given), those that Settlement and Commercial Terms build from their own events, and
-   those the Catalog's seed reads.
+   and protection coverage) are emptied before they are read again. Without the payouts a request could be let through
+   that a recent failure stops, without the readiness every request is refused, and without the coverage a refund can
+   miss what was reserved for it. So `native-projection-groups.test.ts` refuses a raised revision of any of these and
+   says what to do instead. Any other page whose revision a release raises is late until the worker has read its events
+   again. That is so for most pages with the TypeScript bootstrap too. In staging and production it brings forward those
+   of Auth and Identity (where the administrator's settings are given), those that Settlement and Commercial Terms build
+   from their own events, and those the Catalog's seed reads.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
