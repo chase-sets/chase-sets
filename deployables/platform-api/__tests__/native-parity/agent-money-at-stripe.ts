@@ -652,15 +652,15 @@ export async function crowds(bench: Bench) {
     if (path.startsWith("/v1/transfers")) return payouts.transferred;
     return path.startsWith("/v1/payouts") ? payouts.paying : says(path);
   };
-  /** The same for a payout, before which the account of its own seller is looked at. */
-  const toPay = (path: string) => (path.startsWith("/v2/core/accounts/") ? payouts.look : reply(path));
   const crowd = (name: string, ask: () => ReturnType<typeof asks>) =>
     atOnce(bench, name, [200], Array.from({ length: 6 }, ask));
   const odd = (answers: readonly Answer[]) =>
     answers.map(wrong).filter((told) => told !== null && told !== inProgress && told !== calls.busy);
 
+  // What is said of an account is of the second interface.
+  await bench.keepAccountsWith("v2");
   await payouts.has(bench);
-  stripe.answers([], toPay);
+  stripe.answers([], reply);
   const one = asks(bench, pay);
   const alike = await crowd("one key", () => one);
   compare.note("what else is told of one key", odd(alike).join() || null);
@@ -670,7 +670,7 @@ export async function crowds(bench: Bench) {
 
   // The page of the wallet has enough for each of them, and the wallet for five.
   await payouts.has(bench);
-  stripe.answers([], toPay);
+  stripe.answers([], reply);
   const many = await crowd("many keys", () => asks(bench, pay, { amount: "100.00" }));
   const ran = many.filter((answer) => wrong(answer) !== calls.busy).length;
   compare.note("many keys", ran >= 2 ? null : `ran ${ran} at once`);
@@ -700,7 +700,7 @@ export async function crowds(bench: Bench) {
       const name = `${tool} that dies at ${death}`;
       await payouts.has(bench);
       if (tool !== pay) await setup.has(bench, {});
-      stripe.answers([], tool === pay ? toPay : reply);
+      stripe.answers([], reply);
       const ask = calls.from(asks(bench, tool), (named += 1));
       await strike(bench, "settlement", name, ask, write, isStored);
       const before = stripe.asked().native.length;
