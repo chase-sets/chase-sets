@@ -3,7 +3,7 @@
 
 use crate::{
     CATALOG,
-    routes::{needs_permits, set},
+    routes::set,
     tcgdex::{self, Tcgdex},
 };
 use chase_sets_api_mounts::{Answer, Call, Commits, Hosted};
@@ -27,12 +27,9 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// None with a setting that cannot be read, and where a request to a provider needs a permit.
+    /// None with a setting that cannot be read.
     pub fn of(hosted: &Hosted) -> Option<Self> {
         let setting = |name: &str| hosted.setting(name).map(str::to_owned);
-        if needs_permits(setting) {
-            return None;
-        }
         Some(Self {
             controls: Controls::read(setting).ok()?,
             tcgdex: Tcgdex::new(set(setting, STAND_IN).as_deref())?,

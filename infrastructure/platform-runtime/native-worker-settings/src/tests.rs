@@ -31,7 +31,6 @@ fn told(settings: &Settings) -> Map<String, Value> {
         attention_recipients,
         recomputes_display_identities,
         quotes_taxes_with_a_provider,
-        asks_catalog_providers_in_windows,
         google_shopping,
         google_merchant,
         voyage,
@@ -91,10 +90,6 @@ fn told(settings: &Settings) -> Map<String, Value> {
     put(
         "quotesTaxesWithAProvider",
         json!(quotes_taxes_with_a_provider),
-    );
-    put(
-        "asksCatalogProvidersInWindows",
-        json!(asks_catalog_providers_in_windows),
     );
     put("rechecksChannelListings", json!(rechecks_channel_listings));
     put("hasChannelKeyring", json!(channel_keyring.is_some()));

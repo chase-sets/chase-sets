@@ -86,7 +86,7 @@ it("bounds the whole refresh journey with separate cold adapters: landing, overv
       },
       profileVersions: store,
     },
-    { context, audience: "daily", providerSendWindow: { state: "unavailable" } },
+    { context, audience: "daily" },
   );
   expect(
     overview.providerReadiness.providers.find((provider) => provider.providerKey === "scrydex")?.usageBudget,

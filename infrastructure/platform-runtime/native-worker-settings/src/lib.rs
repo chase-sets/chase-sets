@@ -115,7 +115,6 @@ pub struct Settings {
     pub attention_recipients: Vec<String>,
     pub recomputes_display_identities: bool,
     pub quotes_taxes_with_a_provider: bool,
-    pub asks_catalog_providers_in_windows: bool,
     pub google_shopping: GoogleShopping,
     pub google_merchant: GoogleMerchant,
     pub voyage: Voyage,
@@ -140,7 +139,6 @@ impl Settings {
     /// worker would refuse.
     pub fn read(get: &dyn Fn(&str) -> Option<String>) -> Result<Self, Refusal> {
         let env = &Env(get);
-        let windows = work::windows(env)?;
         let profile = profile(env)?;
         let deployment = Deployment::read(env)?;
         let is_production = deployment == Deployment::Production;
@@ -193,7 +191,6 @@ impl Settings {
             attention_recipients,
             recomputes_display_identities,
             quotes_taxes_with_a_provider,
-            asks_catalog_providers_in_windows: windows,
             google_shopping: GoogleShopping::read(env),
             google_merchant,
             voyage: Voyage::read(env),

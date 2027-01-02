@@ -12,7 +12,7 @@ import { accounts, id } from "./callers";
 import { sides, type Side } from "./databases";
 import { align } from "./identity-attempts";
 import { consumer, locations } from "./inventory-fixtures";
-import { stockEvents } from "./inventory-receipts";
+import { stockEvents, unknown } from "./inventory-receipts";
 import { card, cards, item, product } from "./inventory-words";
 
 /** Items whose events tell everything there is of them, by what is special about each. */
@@ -83,6 +83,9 @@ export const stock = {
   wantedFew: 105,
   wantedLate: 106,
   unsaid: 99,
+  slab: 107,
+  slabNow: 108,
+  slabOfTwo: 109,
 } as const;
 
 export const contextOf = (account: string) =>
@@ -119,10 +122,19 @@ type Item = Readonly<{
   account?: string;
   /** What each cost, in dollars. */
   cost?: string;
+  /** What its first lot cost, where its events say so. */
+  receipt?: Readonly<Record<string, unknown>>;
   holds?: readonly Hold[];
 }>;
 
 const ofOrder = (n: number, quantity: number, more: Partial<Hold> = {}): Hold => ({ n, quantity, order: n, ...more });
+/** The change that says which item a card is once its details were corrected. */
+const left = (n: number) => ({
+  quantityDelta: -1,
+  reason: "Card details corrected",
+  reasonCode: "correction",
+  correctedToItemId: item(n),
+});
 const ofThree = (n: number) => [ofOrder(n, 2), ofOrder(n + 1, 1), ofOrder(n + 2, 2)];
 const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   free: { quantity: 10 },
@@ -211,6 +223,15 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   wantedFew: { quantity: 8 },
   wantedLate: { quantity: 9 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
+  // Its card's details were corrected, and so were those of the next card that came in.
+  slab: {
+    quantity: 1,
+    receipt: unknown(1),
+    changes: [left(108), { quantityDelta: 1, reason: "Counted", receipt: unknown(1) }, left(110)],
+  },
+  slabNow: { quantity: 1, receipt: unknown(1) },
+  // One was sold before the other's details were corrected.
+  slabOfTwo: { quantity: 2, receipt: unknown(2), changes: [-1, left(111)] },
 };
 
 export const orderId = (n: number) => id("ord", 40 + n);
@@ -220,7 +241,7 @@ const then = "2026-12-20T10:00:00.000Z";
 
 type Stream = readonly [streamId: string, events: readonly EventRecordToStore[]];
 
-function created(n: number, { quantity, certificate, account = accounts.owner, cost }: Item) {
+function created(n: number, { quantity, certificate, account = accounts.owner, cost, receipt }: Item) {
   return event("inventory.item.created", {
     itemId: item(n),
     accountId: account,
@@ -232,6 +253,7 @@ function created(n: number, { quantity, certificate, account = accounts.owner, c
     totalQuantity: quantity,
     acquisitionCostAmount: cost ?? null,
     acquisitionCostCurrencyCode: cost ? "USD" : null,
+    ...(receipt ? { receipt } : {}),
   });
 }
 

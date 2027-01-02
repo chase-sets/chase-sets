@@ -57,8 +57,6 @@ Catalog's paid requests are admitted, once for each request that was made.
 3. What became of the profile versions and the imports, newest first.
 
 `audience=daily` leaves out the third, for which nothing is read then, and tells ten imports of each unit.
-`provider-send-window=true` asks only whether requests to a provider need a window. Where these routes are
-native they do not, so that is `disabled`, and nobody is asked for it.
 
 **What waits for an operator.** The attention queue counts and lists seven kinds of work:
 
@@ -271,15 +269,14 @@ started is asked for with another one.
 
 ## When the TypeScript API answers
 
-The route of proposed sets, and its tool, are handed over unless the last two of these hold when the host starts.
+The route of proposed sets, and its tool, are handed over unless the last of these holds when the host starts.
 Every other route is handed over whole, and nothing is asked here, unless all of them do:
 
 1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent, or `NATIVE_SCRYDEX_CREDENTIALS` says that there are
    none ([below](#without-a-key)).
 2. With a key, `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger keeps what Scrydex says of the
    account in no other environment.
-3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
-4. Every setting of the rollout controls means something.
+3. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
 `NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex, where proposed sets are looked up. For a refresh it is
@@ -300,8 +297,8 @@ One refresh is always handed over: that of a provider whose requests cost someth
 
 | `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The routes of this mount |
 | --- | --- | --- |
-| unset or `present` | yes, and the four points above hold | native, and Scrydex is asked |
-| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Points 3 and 4 have to hold |
+| unset or `present` | yes, and the three points above hold | native, and Scrydex is asked |
+| `missing` | no | native in every environment; the key is `missing` and nobody is asked. Point 3 has to hold |
 | anything else | | the TypeScript API answers |
 
 1. `present` without a key leaves them to the TypeScript API: whether a key is good is only known to who asks with it.

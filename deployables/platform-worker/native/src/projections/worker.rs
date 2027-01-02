@@ -187,11 +187,8 @@ const NEEDS: [Need; 14] = [
         reason: "catalog-pictures",
         of: jobs::promotes,
         given: |worker| {
-            // The host counts no picture it asks for against a window.
-            let has_windows = worker.settings.asks_catalog_providers_in_windows;
             let store = &worker.settings.catalog_assets.0;
-            (!has_windows)
-                .then(|| pictures(worker, store, jobs::PICTURES, jobs::PICTURES_ENDPOINT))?
+            pictures(worker, store, jobs::PICTURES, jobs::PICTURES_ENDPOINT)
         },
     },
     Need {
@@ -960,9 +957,7 @@ fn email(worker: &Worker<'_>) -> Option<Given> {
 
 /// What an operator set about asking the providers, each by its own name, set or not.
 fn catalog_providers(worker: &Worker<'_>) -> Option<Given> {
-    let mut given = as_set(worker, provider_scopes::STOPS);
-    let windows = worker.settings.asks_catalog_providers_in_windows;
-    given.insert(provider_scopes::WINDOWS.to_owned(), windows.to_string());
+    let given = as_set(worker, provider_scopes::STOPS);
     let get = |name: &str| match name {
         DEPLOYED => (worker.env)(DEPLOYED),
         name => given.get(name).cloned(),
@@ -1012,8 +1007,6 @@ fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
         return None;
     }
     let mut given = as_set(worker, catalog_imports::settings());
-    let windows = worker.settings.asks_catalog_providers_in_windows;
-    given.insert(provider_scopes::WINDOWS.to_owned(), windows.to_string());
     let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
     let deployed = deployed.unwrap_or_else(|| "runtime".to_owned());
     given.insert(jobs::IMPORTS_FOR.to_owned(), deployed);

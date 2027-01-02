@@ -654,6 +654,18 @@ pub(super) const CATEGORY_SHOWN: &str = "SELECT slug, name, status
      FROM discovery_search_catalog_categories
      WHERE category_id = $1";
 
+/// A Blueprint whose rules allow the option, whichever Dimension the rule is of.
+pub(super) const ALLOWING: &str = "SELECT blueprint_id
+     FROM discovery_search_catalog_blueprint_dimensions
+     WHERE allowed_option_ids ? $1
+     LIMIT 1";
+
+/// The option, if it is stored with everything `OPTIONS` reads of it as given.
+pub(super) const OPTION_SHOWN: &str = "SELECT option_id
+     FROM discovery_search_catalog_dimension_options
+     WHERE option_id = $1 AND dimension_id = $2 AND label = $3 AND display_order = $4
+       AND numeric_value IS NOT DISTINCT FROM $5 AND status = $6";
+
 pub(super) const CATEGORY_SLUG: &str =
     "SELECT slug FROM discovery_search_catalog_categories WHERE category_id = $1";
 
