@@ -568,6 +568,16 @@ function providerEventIdFromEvent(event: StripeEventEnvelope, fallbackReference:
   return event.id?.trim() || `stripe:${event.type ?? "event"}:${fallbackReference}`;
 }
 
+/** What Stripe tells the endpoint for connected accounts, whichever Accounts API an account was made with. */
+function isConnectedAccountEvent(eventType: string) {
+  return (
+    eventType === "account.updated" ||
+    eventType === "account.external_account.created" ||
+    eventType === "account.external_account.updated" ||
+    eventType === "account.external_account.deleted"
+  );
+}
+
 function accountReferenceFromReadinessWebhook(
   event: StripeEventEnvelope,
   object: Record<string, unknown> | null | undefined,
@@ -730,7 +740,7 @@ export function createStripeConnectMoneyMovementGateway(
           idempotencyKey,
         });
       },
-      handlesReadinessWebhook: (eventType) => eventType === "account.updated",
+      handlesReadinessWebhook: isConnectedAccountEvent,
     };
   }
 
@@ -741,16 +751,16 @@ export function createStripeConnectMoneyMovementGateway(
       include.set("include[1]", "requirements");
       include.set("include[2]", "defaults");
 
-      const [account, externalAccounts] = await Promise.all([
-        stripeRequest<StripeAccountResponse>(
-          `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
-          {
-            method: "GET",
-          },
-        ),
-        listExternalAccounts(providerReference),
-      ]);
-      return { ...account, external_accounts: externalAccounts };
+      const account = await stripeRequest<StripeAccountResponse & Readonly<{ closed?: boolean | null }>>(
+        `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
+        {
+          method: "GET",
+        },
+      );
+      // A closed account is paid out to no more, so what Stripe says of its bank accounts must not get in the way.
+      return account.closed === true
+        ? account
+        : { ...account, external_accounts: await listExternalAccounts(providerReference) };
     }
 
     /**
@@ -870,9 +880,7 @@ export function createStripeConnectMoneyMovementGateway(
       handlesReadinessWebhook: (eventType) =>
         eventType === "v2.core.account[requirements].updated" ||
         eventType === "v2.core.account.updated" ||
-        eventType === "account.external_account.created" ||
-        eventType === "account.external_account.updated" ||
-        eventType === "account.external_account.deleted",
+        isConnectedAccountEvent(eventType),
     };
   }
 
@@ -1438,9 +1446,9 @@ type StripeListedPayout = Readonly<{
 type StripeListedAccount = Readonly<{ id?: string; metadata?: Readonly<Record<string, string>> | null }>;
 
 /**
- * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, and six
- * more requests to Stripe follow one another in it: create and read the account, set its payout schedule, set its
- * email address, read it again and open the setup session.
+ * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, and eight
+ * more requests to Stripe usually follow one another in it: create the account and read it, set its payout schedule
+ * and its email address, read it again and open the setup session. Reading an account takes two requests on v2.
  */
 const ACCOUNT_LOOKUP_TIME_LIMIT_MS = 4_000;
 

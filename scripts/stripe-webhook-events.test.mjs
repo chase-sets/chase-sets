@@ -63,21 +63,18 @@ describe("Stripe webhook event registry", () => {
     const cliSource = source("scripts/stripe-cli.mjs");
 
     expect(cliSource).toContain("webhookEventRegistry.payment");
-    expect(cliSource).toContain("webhookEventRegistry.connectAccounts[connectAccountsApi]");
+    expect(cliSource).toContain("...webhookEventRegistry.connectAccounts.v1,");
+    expect(cliSource).toContain('connectAccountsApi === "v2" ? webhookEventRegistry.connectAccounts.v2 : []');
     expect(cliSource).toContain("webhookEventRegistry.connectMoneyMovement");
   });
 
   it("derives the v1 webhook-endpoint Connect list from the registry without v2 names", () => {
-    expect(stripeV1ConnectWebhookEvents("v2")).toEqual([
-      "account.external_account.created",
-      "account.external_account.updated",
-      "account.external_account.deleted",
-      ...webhookEventRegistry.connectMoneyMovement,
-    ]);
     expect(stripeV1ConnectWebhookEvents("v1")).toEqual([
       ...webhookEventRegistry.connectAccounts.v1,
       ...webhookEventRegistry.connectMoneyMovement,
     ]);
+    // Accounts made through v2 send the v1 events too.
+    expect(stripeV1ConnectWebhookEvents("v2")).toEqual(stripeV1ConnectWebhookEvents("v1"));
     expect(stripeV1ConnectWebhookEvents(" V1 ")).toEqual(stripeV1ConnectWebhookEvents("v1"));
     for (const posture of ["v1", "v2"]) {
       expect(stripeV1ConnectWebhookEvents(posture)).toEqual(expect.arrayContaining(["payout.paid", "payout.failed"]));

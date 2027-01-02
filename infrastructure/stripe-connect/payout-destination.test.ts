@@ -8,7 +8,7 @@ const bank = { id: "ba_1", object: "bank_account", country: "US", currency: "usd
 const card = { id: "card_1", object: "card", country: "US", currency: "usd", last4: "4242" };
 
 /** Stripe with one connected account. `list` is its answer about the account's bank accounts and cards. */
-function stripe(accountsApi: "v1" | "v2", list: (startingAfter: string | null) => unknown) {
+function stripe(accountsApi: "v1" | "v2", list: (startingAfter: string | null) => unknown, account = {}) {
   const requests: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -20,7 +20,7 @@ function stripe(accountsApi: "v1" | "v2", list: (startingAfter: string | null) =
         return answer instanceof Response ? answer : Response.json(answer);
       }
       // Only a v1 account carries the list. This was seen in Stripe's test mode for both APIs.
-      return Response.json({ id: "acct_1", ...(accountsApi === "v1" ? { external_accounts: list(null) } : {}) });
+      return Response.json({ id: "acct_1", ...(accountsApi === "v1" ? { external_accounts: list(null) } : {}), ...account });
     }),
   );
   const gateway = createStripeConnectMoneyMovementGateway({
@@ -63,16 +63,34 @@ describe.each(["v1", "v2"] as const)("payout destination of an Accounts %s accou
     const { read } = stripe(accountsApi, () => ({ data, has_more: false }));
     expect((await read()).payoutDestinationFingerprint).toBe("ba_2:bank_account:US:usd:4242:new");
   });
+
+  // Stripe tells the endpoint for connected accounts of both kinds of account in the same way.
+  it.each([
+    ["account.updated", { id: "acct_1", object: "account" }],
+    ["account.external_account.created", bank],
+    ["account.external_account.updated", bank],
+    ["account.external_account.deleted", bank],
+  ])("is read again when Stripe sends %s", async (type, object) => {
+    const { webhook } = stripe(accountsApi, () => ({ data: [bank], has_more: false }));
+    await expect(webhook({ type, account: "acct_1", data: { object } })).resolves.toMatchObject({
+      kind: "payout-readiness-updated",
+      providerReference: "acct_1",
+      readiness: { payoutDestinationFingerprint: "ba_1:bank_account:US:usd:4242:new" },
+    });
+  });
 });
 
 describe("payout destinations of an Accounts v2 account", () => {
-  it("are asked for beside the account, which does not carry them", async () => {
+  it("are asked for after the account, which does not carry them", async () => {
     const { read, requests } = stripe("v2", () => ({ data: [bank], has_more: false }));
     await read();
-    expect([...requests].sort()).toEqual([
-      "/v1/accounts/acct_1/external_accounts?limit=100",
-      "/v2/core/accounts/acct_1",
-    ]);
+    expect(requests).toEqual(["/v2/core/accounts/acct_1", "/v1/accounts/acct_1/external_accounts?limit=100"]);
+  });
+
+  it("are not asked for when the account is closed", async () => {
+    const { read, requests } = stripe("v2", () => ({}), { closed: true });
+    expect((await read()).payoutDestinationFingerprint).toBeNull();
+    expect(requests).toEqual(["/v2/core/accounts/acct_1"]);
   });
 
   it.each<readonly [string, () => unknown]>([
@@ -140,19 +158,6 @@ describe("payout destinations of an Accounts v2 account", () => {
     }));
     await expect(read()).rejects.toMatchObject({ name: "ProviderAdapterError" });
     expect(requests.filter((request) => request.includes("external_accounts"))).toHaveLength(5);
-  });
-
-  it.each(["created", "updated", "deleted"])("are read again when Stripe reports one %s", async (what) => {
-    const { webhook, requests } = stripe("v2", () => ({ data: [bank], has_more: false }));
-
-    await expect(
-      webhook({ type: `account.external_account.${what}`, account: "acct_1", data: { object: bank } }),
-    ).resolves.toMatchObject({
-      kind: "payout-readiness-updated",
-      providerReference: "acct_1",
-      readiness: { payoutDestinationFingerprint: "ba_1:bank_account:US:usd:4242:new" },
-    });
-    expect(requests).toContain("/v2/core/accounts/acct_1");
   });
 
   it("refuses a report that does not name its account", async () => {

@@ -3,7 +3,7 @@ import webhookEventRegistry from "../infrastructure/stripe-config/webhook-events
 export const STRIPE_DELIVERABLE_PAYMENT_WEBHOOK_EVENTS = Object.freeze([...webhookEventRegistry.payment]);
 
 // /v1/webhook_endpoints accepts only v1 event types; Stripe serves v2.* events through v2 event destinations.
-// In v2 posture the Connect endpoint therefore subscribes to changed payout destinations and money movement only.
+// Accounts made through v2 send the v1 account events as well, so the Connect endpoint's list is the same for both.
 export function stripeV1ConnectWebhookEvents(connectAccountsApi) {
   const posture = String(connectAccountsApi ?? "")
     .trim()
@@ -12,7 +12,7 @@ export function stripeV1ConnectWebhookEvents(connectAccountsApi) {
     throw new Error("STRIPE_CONNECT_ACCOUNTS_API must be one of: v1, v2.");
   }
   return Object.freeze([
-    ...webhookEventRegistry.connectAccounts[posture].filter((event) => !event.startsWith("v2.")),
+    ...webhookEventRegistry.connectAccounts.v1,
     ...webhookEventRegistry.connectMoneyMovement,
   ]);
 }
