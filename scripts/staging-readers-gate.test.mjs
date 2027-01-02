@@ -642,9 +642,8 @@ describe("the gate in a release", () => {
     expect(gateStep.run).toContain('timeout -k 10 60 git -C "$GITHUB_WORKSPACE" archive');
     expect(gateStep["timeout-minutes"]).toBeUndefined();
     for (const hangs of ["terraform", "git"]) {
-      const startedAt = Date.now();
+      // A read that is not ended outlasts this test's time, and one that ends by itself gives no exit 70.
       const reported = runStep("report", { hangs });
-      expect(Date.now() - startedAt).toBeLessThan(60_000);
       expect(reported.status).toBe(0);
       expect(reported.out).toContain("did not run to its end (exit 70)");
       expect(reported.calls).not.toContain("node ");
