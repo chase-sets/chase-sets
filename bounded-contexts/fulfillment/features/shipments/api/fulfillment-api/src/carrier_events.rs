@@ -101,6 +101,7 @@ impl From<StoreError> for Halted {
             StoreError::Db(error) => error.into(),
             StoreError::Conflict => Self::Again(error.to_string()),
             StoreError::PayloadTooLarge => Self::Never("an event of it is too large"),
+            StoreError::Unstorable => Self::Never("an event of it cannot be stored"),
             _ => Self::Never("the stored history is not valid"),
         }
     }
