@@ -461,6 +461,8 @@ pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";
 /// import (`catalog_imports::settings`), and the deployment's name, which says whose account the
 /// usage of a provider belongs to.
 pub const IMPORTS_FOR: &str = "NATIVE_CATALOG_ENVIRONMENT";
+/// The key and the team that lane asks Scrydex with, both empty where the worker has no account there.
+pub const SCRYDEX: [&str; 2] = ["NATIVE_CATALOG_SCRYDEX_KEY", "NATIVE_CATALOG_SCRYDEX_TEAM"];
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of
