@@ -150,8 +150,8 @@ export async function gateChanges(bench: Bench) {
   await compare.same("limits from now on", 201, post(bench, limits({ status: "inactive", effectiveUntil: 5 })));
 
   // From now on, in force at once, and changed.
-  const current = await compare.same("limits in force", 201, post(bench, limits({ effectiveUntil: "2027-06-01" })));
-  const more = limits({ effectiveUntil: "2027-06-01", maxListingEvidenceCount: 7 });
+  const current = await compare.same("limits in force", 201, post(bench, limits({ effectiveUntil: "2039-01-01" })));
+  const more = limits({ effectiveUntil: "2039-01-01", maxListingEvidenceCount: 7 });
   await compare.same("limits in force that change", 200, change(current, more), { door: "back" });
   // Whoever reads what was just changed waits for it, by the name of this context.
   const position = await last(bench);
@@ -164,13 +164,16 @@ export async function gateChanges(bench: Bench) {
   await new Promise((resolve) => setTimeout(resolve, 1_100));
   const { native } = await compare.same("the limits at last", 200, read);
   const told = native.json<Row & { history: readonly unknown[]; value: Row }>();
-  expected(
-    bench,
-    "the limits at last",
-    native,
-    () => [told.source, told.history.length, told.value.maxListingEvidenceCount],
-    ["policy", 2, 7],
-  );
+  expected(bench, "the limits at last", native, () => [told.source, told.history.length, told.value], [
+    "policy",
+    2,
+    {
+      ...limits({ maxListingEvidenceCount: 7 }),
+      // What is left out has its usual value.
+      maxListingEvidenceTotalBytes: 62_914_560,
+      evidenceGarbageCollectionSafeDelayHours: 168,
+    },
+  ]);
   await everywhere(bench, "UPDATE platform_policy_documents SET status = 'inactive' WHERE policy_key = $1", [gateKey]);
 }
 
