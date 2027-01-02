@@ -333,7 +333,7 @@ export async function closed(bench: Bench) {
   await fill(bench, accounts.stranger, mixed(accounts.stranger));
   const source = await judge(bench, "stranger");
   const n = await held(bench, 651, [{}]);
-  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();
