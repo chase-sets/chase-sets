@@ -2,7 +2,7 @@
 //! the handler's answer.
 
 use crate::{
-    agent_tools::Here,
+    agent_tools::{self, Here, calls::Calls},
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
     errors, files,
     freshness::Freshness,
@@ -155,6 +155,13 @@ impl Native {
 
     pub fn streams(&self) -> Option<Streams> {
         self.0.streams.clone()
+    }
+
+    /// Which tools of agents a call is answered of, and which are left, where the mount for them is enabled.
+    pub fn called(&self) -> Option<[Vec<&'static str>; 2]> {
+        let is_on = self.0.contexts.contains_key(agent_tools::NAME);
+        let hosted = self.0.hosted.as_ref().filter(|_| is_on);
+        hosted.map(Calls::names_in)
     }
 
     /// Whether answers under a rule may take longer than others.
