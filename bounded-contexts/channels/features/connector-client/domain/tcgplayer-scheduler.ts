@@ -645,11 +645,12 @@ export function createTcgplayerScheduler(ports: Ports) {
           const lane = (state.lanes[host] ??= initial(host));
           lane.inFlight = lane.inFlight.filter((r) => r.token !== token);
           if (dispatched !== undefined) lane.next = Math.max(lane.next, dispatched + lane.delay);
-          if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
+          // A redirected price read waits the whole hour at once, also when its answer came after the read's time was
+          // up. The seller check only backs off, as orders need it.
+          const redirected =
+            response !== undefined && isRedirect(response) && job.lane === "market" && job.endpoint !== "session";
+          if ((completed || transportFailure) && !wrongOrigin && !unsent && (!job.signal.aborted || redirected)) {
             const status = response?.status ?? 200;
-            // A redirected price read waits the whole hour at once. The seller check only backs off, as orders need it.
-            const redirected =
-              response !== undefined && isRedirect(response) && job.lane === "market" && job.endpoint !== "session";
             const retry = redirected
               ? maxCooldown / 1000
               : response

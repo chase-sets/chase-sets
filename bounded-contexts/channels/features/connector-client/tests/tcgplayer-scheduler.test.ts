@@ -605,6 +605,25 @@ describe("extension-wide TCGplayer scheduler", () => {
       }
     });
 
+    it("waits an hour after a redirect that arrives once the read's time is up", async () => {
+      const f = fixture();
+      const window = new AbortController();
+      const scheduler = createTcgplayerScheduler({
+        indexedDB: f.indexedDB,
+        now: f.now,
+        wait: f.wait,
+        request: async () => {
+          window.abort(new Error("window over"));
+          return new Response(null, { status: 302 });
+        },
+      });
+      await scheduler.run("seller", "market", "sales", window.signal, (send) => send(request(hosts.sales)));
+      f.advance(3_599_999);
+      expect(await scheduler.ready("seller", ["sales"])).toBe(false);
+      f.advance(1);
+      expect(await scheduler.ready("seller", ["sales"])).toBe(true);
+    });
+
     it("counts a refusal of another read on a price host, but not the catalog's own", async () => {
       for (const [lane, stopped] of [
         ["skus", true],

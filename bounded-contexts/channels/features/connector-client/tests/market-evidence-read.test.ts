@@ -224,7 +224,7 @@ describe("seller market evidence reader", () => {
       "manual",
     ]);
 
-    // Asks are read without a sign-in, so there it is only a missing answer.
+    // Asks are read without a sign-in, so a redirected first page is only a missing answer.
     const listings = harness({ listings: redirect });
     const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, listings.ports);
     if (result.kind !== "submission") throw new Error(result.kind);
