@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createTransactionalProjectorHandlerMap } from "./projector";
+import { createProjectionHandlerSet, createTransactionalProjectorHandlerMap } from "./projector";
 import { buildTransportEvent } from "./test-support";
 import type { TransportEvent } from "./transport";
 
@@ -14,6 +14,29 @@ const event: TransportEvent = buildTransportEvent(
     timing: { occurredAt: "2026-05-26T00:00:00.000Z", recordedAt: "2026-05-26T00:00:00.000Z" },
   },
 );
+
+describe("projection of the native host", () => {
+  const eventTypes = ["authenticity.case.opened"];
+  const handlers = { "authenticity.case.opened": async () => undefined };
+
+  it("names its events and has no handlers", () => {
+    const set = createProjectionHandlerSet({ projectionName: "cases", handlers: {}, eventTypes, nativeHost: true });
+    expect(set).toMatchObject({ nativeHost: true, eventTypes, handlers: {} });
+    expect(createProjectionHandlerSet({ projectionName: "cases", handlers })).not.toHaveProperty("nativeHost");
+  });
+
+  it("is refused without events, with a handler, or applied with the commit", () => {
+    for (const config of [
+      { handlers: {} },
+      { handlers: {}, eventTypes: [] },
+      { handlers, eventTypes },
+      { handlers: {}, eventTypes, inlineApply: true },
+    ])
+      expect(() => createProjectionHandlerSet({ projectionName: "cases", nativeHost: true, ...config })).toThrow(
+        "must name its event types and register no handlers",
+      );
+  });
+});
 
 describe("transactional projection handlers", () => {
   it("requires the transaction-scoped projection database", async () => {

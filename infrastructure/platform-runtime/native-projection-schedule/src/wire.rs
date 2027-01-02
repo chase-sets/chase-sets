@@ -100,6 +100,7 @@ pub fn told(event: &Event, names: &[String]) -> String {
                 "outcome": outcome, "reason": reason,
             })
         }
+        Event::Recovering { group } => json!({ "event": "recovering", "group": names[*group] }),
         Event::Unread { contexts } => json!({ "event": "unread", "contexts": contexts }),
         Event::Looked { waited } => {
             let waited = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
