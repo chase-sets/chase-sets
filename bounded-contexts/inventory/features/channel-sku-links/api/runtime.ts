@@ -47,6 +47,7 @@ import {
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   reopenHeldOutChannelSkuPrintings,
+  reopenSettledChannelSkuPrintingQuestions,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -254,6 +255,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       productReferenceCatalogItemId: product?.catalog_item_id ?? null,
       cardVariant: item.card_variant ?? null,
       cardNumber: item.card_number ?? null,
+      blueprintId: item.blueprint_id,
     };
   }
 
@@ -410,8 +412,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
      * opened for matching; unchanged ones keep their link, so each is enriched once. SKUs held out
-     * for their printing are matched again once Catalog can place that printing. SKUs in stock are
-     * read before sold-out ones; stock is not evidence, so a sale never opens a SKU again.
+     * for their printing are matched again once Catalog can place that printing, and SKUs asked about
+     * it once their card settles the question. SKUs in stock are read before sold-out ones; stock is
+     * not evidence, so a sale never opens a SKU again.
      */
     async noteListedSkus(
       input: Readonly<{
@@ -458,6 +461,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         opened += chunk;
       }
       await reopenHeldOutChannelSkuPrintings(deps.db, { accountId: input.accountId, now: at });
+      await reopenSettledChannelSkuPrintingQuestions(deps.db, { accountId: input.accountId, now: at });
       return { opened };
     },
 

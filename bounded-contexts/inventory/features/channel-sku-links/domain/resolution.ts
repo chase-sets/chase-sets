@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { ProductSelectionOption } from "@chase-sets/product-selection";
 import {
   catalogCardVariantPrintingKeys,
@@ -6,8 +7,10 @@ import {
   tcgplayerConditionSynonyms,
   tcgplayerLanguageSynonyms,
   tcgplayerOptionKeysFor,
+  tcgplayerYugiohPrintingSynonyms,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { tcgplayerLanguageCode, type TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
+import { yugiohSingleEdition } from "@chase-sets/tcgplayer-market-observations/yugioh-single-editions";
 import {
   createInventoryProductDescriptor,
   getOrderedDimensions,
@@ -36,6 +39,7 @@ export type ChannelSkuCatalogTarget = Readonly<{
   cardVariant: string | null;
   /** The item's Catalog card number, when Catalog set one: a listing with another number is another card. */
   cardNumber: string | null;
+  blueprintId: string | null;
 }>;
 
 /**
@@ -380,7 +384,7 @@ export function resolveChannelSku(
       }
       const fit = printingWithoutDimension(facts, target.cardVariant);
       if (fit === "excluded") return { kind: "excluded", reason: exclusionFor.printing };
-      if (fit === "ask") {
+      if (fit === "ask" && !provesOnlyEdition(target, listingNumber, facts.printing)) {
         // Nothing proves which printing this card stands for, so its listing's printing never
         // defaults to it: the seller confirms, once, that this listing is this card.
         const optionId = channelSkuPrintingConfirmationOptionId(facts.printing);
@@ -461,7 +465,8 @@ function sealedValue(kind: "condition" | "printing", value: string): boolean {
  * printing means that, and a known variant naming no TCGplayer printing fits none. A sealed
  * product has no printing to prove, so only a neutral one (Normal, Sealed) fits it. For a card
  * whose variant proves nothing (none, another provider's label, or one Catalog could not classify)
- * a printing the vocabulary knows is asked about, never assumed to be Normal.
+ * a printing the vocabulary knows is asked about, never assumed to be Normal, unless
+ * `provesOnlyEdition` settles it.
  */
 function printingWithoutDimension(facts: TcgplayerSkuFacts, cardVariant: string | null): "fits" | "ask" | "excluded" {
   const named = new Set(tcgplayerOptionKeysFor(facts.printing, tcgplayerAnyPrintingSynonyms).map(key));
@@ -469,6 +474,23 @@ function printingWithoutDimension(facts: TcgplayerSkuFacts, cardVariant: string 
   if (proven !== null) return proven.some((printing) => named.has(key(printing))) ? "fits" : "excluded";
   if (sealedValue("condition", facts.condition)) return sealedValue("printing", facts.printing) ? "fits" : "excluded";
   return named.size > 0 ? "ask" : "excluded";
+}
+
+/**
+ * Whether a Yu-Gi-Oh! card settles its SKU's printing by itself: its print exists in one edition only,
+ * and the SKU is of that edition. The listing has to carry the item's number exactly, since two
+ * prints of a card differ in little else (`MRD-041`, `MRD-EN041`). Anything else proves nothing, a
+ * SKU of another edition included, and is asked about.
+ */
+export function provesOnlyEdition(
+  item: Readonly<{ blueprintId: string | null; languageCode: string; cardNumber: string | null }>,
+  listingNumber: string | null,
+  printing: string,
+): boolean {
+  if (item.blueprintId !== catalogSeedIds.blueprints.yugiohCardPrint || item.languageCode !== "en") return false;
+  if (item.cardNumber === null || item.cardNumber !== listingNumber) return false;
+  const edition = yugiohSingleEdition(item.cardNumber);
+  return edition !== null && tcgplayerOptionKeysFor(printing, tcgplayerYugiohPrintingSynonyms).includes(edition);
 }
 
 /**
