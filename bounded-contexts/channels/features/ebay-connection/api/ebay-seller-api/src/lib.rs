@@ -8,6 +8,7 @@ mod incumbent_tests;
 mod labels;
 mod listings;
 mod matches;
+mod missing;
 mod photos;
 mod sales;
 mod settings;
@@ -55,6 +56,7 @@ const CONSENT: &str = "/api/channels/ebay/consent";
 const START: &str = "/api/channels/ebay/start";
 const CALLBACK: &str = "/api/channels/ebay/callback";
 const DECLINED: &str = "/api/channels/ebay/declined";
+const MISSING: &str = "/api/channels/ebay/missing-cards";
 const CONNECTION: &str = "/api/channels/ebay/connections/{id}";
 const CHECKED: &str = "/api/channels/ebay/connections/{id}/orders/checked";
 const LABELS: &str = "/api/channels/ebay/connections/{id}/listing-labels";
@@ -66,8 +68,10 @@ const SETUP: &str = "/api/channels/ebay/connections/{id}/setup";
 
 const VIEW: &str = "channels.view";
 const MANAGE: &str = "channels.manage";
+/// What puts a listing back on sale takes besides.
+const LISTS: &str = "listings.manage";
 /// What bringing a card along takes besides.
-const STOCKS: [&str; 2] = ["inventory.manage", "listings.manage"];
+const STOCKS: [&str; 2] = ["inventory.manage", LISTS];
 
 /// A refusal of everything under `/api/channels` says no more than its code, twice.
 const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
@@ -95,6 +99,7 @@ pub static CONTEXT: Mounted = Mounted {
         name: NAME,
         rules: &[
             rule(Method::GET, CONSENT, VIEW, Waits::All),
+            rule(Method::GET, MISSING, VIEW, Waits::All),
             rule(Method::GET, CONNECTION, VIEW, Waits::All),
             rule(Method::GET, MATCHES, VIEW, Waits::All),
             rule(Method::GET, LISTINGS, VIEW, Waits::All),
@@ -105,6 +110,7 @@ pub static CONTEXT: Mounted = Mounted {
             rule(Method::POST, START, MANAGE, Waits::None),
             rule(Method::POST, CALLBACK, MANAGE, Waits::None),
             rule(Method::POST, DECLINED, MANAGE, Waits::None),
+            rule(Method::POST, MISSING, MANAGE, Waits::None),
             rule(Method::POST, CHECKED, MANAGE, Waits::None),
             rule(Method::POST, MATCHES, MANAGE, Waits::None),
             rule(Method::POST, LISTINGS, MANAGE, Waits::None),
@@ -200,12 +206,15 @@ impl Sellers {
         let of = Of {
             account: caller.account_id.clone(),
             connection: match rule.path {
-                START | CALLBACK | DECLINED => String::new(),
+                START | CALLBACK | DECLINED | MISSING => String::new(),
                 _ => call.params.get("id").to_owned(),
             },
         };
         let told = match (rule.path, &rule.method) {
             (CONNECTION, _) => connection::shown(self, of, caller.may(sales::VIEW)).await?,
+            (MISSING, &Method::GET) if caller.may(MANAGE) => {
+                missing::shown(&self.channels, of.account).await?
+            }
             (SETUP, &Method::GET) => setup::shown(self, of).await?,
             (LABELS, &Method::GET) if caller.may(MANAGE) => labels::shown(self, of).await?,
             (MATCHES, &Method::GET) if caller.may(MANAGE) => matches::shown(self, of).await?,
@@ -213,6 +222,10 @@ impl Sellers {
             (STOCK, &Method::GET) if caller.may(MANAGE) => stock::shown(self, of).await?,
             (PHOTOS, &Method::GET) if caller.may(MANAGE) => {
                 photos::shown(self, of, &call.query).await?
+            }
+            (MISSING, &Method::POST) if caller.may(LISTS) => {
+                let sent = sent(call.body).await?;
+                missing::confirmed(self, of, &sent).await?
             }
             (CHECKED, _) if caller.may(sales::VIEW) && caller.may(sales::MANAGE) => {
                 let sent = sent(call.body).await?;
