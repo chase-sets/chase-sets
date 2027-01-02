@@ -5,6 +5,7 @@ import type { PortfolioPlan, PortfolioSolveInput } from "../portfolio/portfolio"
 import {
   decideAtPoint,
   netProceedsAtPrice,
+  reachesUnreadSupply,
   toGoalCurveViews,
   toMoneyAmount,
   toSignedMoneyAmount,
@@ -180,6 +181,8 @@ export function definePricingGoal<const Parameter extends string, const Requires
         economics: economics as GoalEconomics<RequiresEconomics>,
       });
       if ("kind" in requested) return requested;
+      if (requiredCurveFeatures.includes("storeWinShare") && reachesUnreadSupply(curve, requested.price))
+        return unavailable("curve-feature-missing:storeWinShare");
       const { selectedPrice, equivalentPercentile, forecast } = decideAtPoint(curve, requested);
       const netProceeds = economics === null ? null : netProceedsAtPrice(selectedPrice, economics);
       return {

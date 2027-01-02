@@ -24,6 +24,8 @@ export type GoalCurvePoint = Readonly<{
   buyerArrivalIntervalDays: number | null;
   storeWinShare: number | null;
   medianSellDays: number | null;
+  /** The wait if no competing seller is left unread; the true one is no shorter. Null where all were read. */
+  medianSellDaysAtLeast: number | null;
   supplyStatus: CurvePoint["supplyStatus"] | null;
   /** Read by portfolio plans' sparse and capped counts only; no goal decides on them. */
   qualifyingSaleCount: number | null;
@@ -124,6 +126,7 @@ function interpolate(lower: GoalCurvePoint, upper: GoalCurvePoint, ratio: number
       storeWinShare,
       mixOptional(lower.medianSellDays, upper.medianSellDays, ratio),
     ),
+    medianSellDaysAtLeast: null,
     supplyStatus: lower.supplyStatus === upper.supplyStatus ? lower.supplyStatus : null,
     qualifyingSaleCount: mixOptional(lower.qualifyingSaleCount, upper.qualifyingSaleCount, ratio),
     historyCapped: lower.historyCapped || upper.historyCapped,
@@ -141,10 +144,11 @@ export function toGoalCurveViews(points: readonly CurvePoint[]): GoalCurveViews 
       const storeWinShare = isPositive(point.storeWinShare) ? point.storeWinShare : null;
       return {
         percentile: point.percentile,
-        price: Number(point.priceAmount),
+        price: point.exactPrice ?? Number(point.priceAmount),
         buyerArrivalIntervalDays,
         storeWinShare,
         medianSellDays: medianSellDays(buyerArrivalIntervalDays, storeWinShare, point.medianSellDays),
+        medianSellDaysAtLeast: medianSellDays(buyerArrivalIntervalDays, point.storeWinShareAtMost ?? null, null),
         supplyStatus: point.supplyStatus,
         qualifyingSaleCount: point.qualifyingSaleCount,
         historyCapped: point.historyCapped,
@@ -174,6 +178,18 @@ export function pointAtPercentile(curve: GoalCurveViews, percentile: number): Go
   const lower = points[upperIndex - 1]!;
   const span = upper.percentile - lower.percentile;
   return interpolate(lower, upper, span === 0 ? 0 : (percentile - lower.percentile) / span);
+}
+
+/**
+ * Whether a price lies at or past the last one with observed supply while the curve goes on above it.
+ * The best price may then be one whose competitors were not read.
+ */
+export function reachesUnreadSupply(curve: GoalCurveViews, price: number): boolean {
+  const last = curve.bySellTime.reduce((highest, point) => Math.max(highest, point.price), 0);
+  return (
+    roundCurrency(price) >= roundCurrency(last) &&
+    curve.byPrice.some((point) => point.supplyStatus === "truncated" && point.price > last)
+  );
 }
 
 /** Requires a nonempty `bySellTime`; horizons beyond either end clamp to that end. */

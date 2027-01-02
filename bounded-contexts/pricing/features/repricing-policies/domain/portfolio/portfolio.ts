@@ -10,6 +10,7 @@ import {
 import {
   pointAtPrice,
   pointAtSellTime,
+  reachesUnreadSupply,
   readBackAtPrice,
   toMoneyAmount,
   type GoalCurveViews,
@@ -166,7 +167,10 @@ export function preparePortfolio(
       continue;
     }
     const curve = listing.curve === null ? null : goalCurveViews(listing.curve.points, requiredCurveFeatures);
-    const views = curve === null || "kind" in curve || curve.bySellTime.length === 0 ? null : curve;
+    const views =
+      curve === null || "kind" in curve || curve.bySellTime.length === 0 || reachesUnreadSupply(curve, Infinity)
+        ? null
+        : curve;
     baseline.push({
       listingId: listing.listingId,
       currentCents,
