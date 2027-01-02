@@ -37,7 +37,8 @@ export const contextsInNoPreview = [
 /**
  * The host to start, or undefined. CHASE_SETS_DEV_NATIVE_API lists the contexts it answers; `preview` stands for all
  * that a preview's host answers, and `all` for all that it can, with stand-ins for the providers that it asks. With
- * PLATFORM_API_RELAYS=refused it answers for the API's health too, since the browser tests wait for that.
+ * PLATFORM_API_RELAYS=refused it answers for the API's health too, since the browser tests wait for that. With both it
+ * is alone: the TypeScript API isn't started, so nothing leans on what that does beside answering either.
  */
 export function resolveDevNativeApi(environment = process.env, platform = process.platform) {
   const named = (environment.CHASE_SETS_DEV_NATIVE_API ?? "")
@@ -49,13 +50,14 @@ export function resolveDevNativeApi(environment = process.env, platform = proces
   const inPreviews = Object.keys(nativeApiPreviewContexts);
   const meant = { preview: inPreviews, all: [...inPreviews, ...contextsInNoPreview] };
   const contexts = named.flatMap((name) => meant[name] ?? [name]);
-  if (environment.PLATFORM_API_RELAYS?.trim() === "refused") contexts.push(healthContext);
+  const isRefusing = environment.PLATFORM_API_RELAYS?.trim() === "refused";
+  if (isRefusing) contexts.push(healthContext);
   const configured = environment.PLATFORM_API_NATIVE_BINARY?.trim();
   const built = platform === "win32" ? "chase-sets-platform-api.exe" : "chase-sets-platform-api";
   const binary = configured
     ? path.resolve(configured)
     : path.join(repoRoot, "deployables", "platform-api", "native", "target", "debug", built);
-  return { binary, contexts: [...new Set(contexts)].sort(), isWhole };
+  return { binary, contexts: [...new Set(contexts)].sort(), isWhole, isAlone: isWhole && isRefusing };
 }
 
 /** Fails before anything else starts. */
@@ -72,7 +74,7 @@ export function readPlatformApiSettings(directory = path.join(repoRoot, "deploya
   return { ...read(".env.example"), ...read(".env.local") };
 }
 
-/** Gives the API's port to the host and moves the TypeScript API behind it. */
+/** Gives the API's port to the host and moves the TypeScript API behind it, or leaves that out. */
 export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }) {
   return definitions.flatMap((definition) => {
     if (definition.name !== "platform-api") return [definition];
@@ -128,6 +130,6 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
       env: { PORT: String(providersPort) },
       port: providersPort,
     };
-    return [providers, upstream, native];
+    return host.isAlone ? [providers, native] : [providers, upstream, native];
   });
 }

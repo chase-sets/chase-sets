@@ -3,7 +3,8 @@ name: Native Browser
 # Runs a required browser suite with the API's native host in front of the TypeScript API, as every deployed
 # environment has it. It tells how much of the API the host answered itself and lists the routes it left to the
 # TypeScript API, by their patterns. With relays refused the host answers alone: what it would have handed over fails
-# there, and is listed too. Everything here is synthetic: the sandbox's database ends with the job, and no secret,
+# there, and is listed too. With all contexts besides, the TypeScript API is not even started.
+# Everything here is synthetic: the sandbox's database ends with the job, and no secret,
 # environment or provider is reachable. Logs of this repository are public, so a branch that must stay private is
 # tried elsewhere.
 #

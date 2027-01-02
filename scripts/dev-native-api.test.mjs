@@ -22,20 +22,22 @@ describe("the API's native host in the development stack", () => {
     expect(resolveDevNativeApi({ CHASE_SETS_DEV_NATIVE_API: " , " })).toBeUndefined();
     const named = { CHASE_SETS_DEV_NATIVE_API: "preview, local-files,catalog", PLATFORM_API_NATIVE_BINARY: binary };
     const contexts = [...Object.keys(nativeApiPreviewContexts), "local-files"].sort();
-    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts, isWhole: false });
+    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts, isWhole: false, isAlone: false });
   });
 
   it("answers all that it can where it is asked to", () => {
     const named = { CHASE_SETS_DEV_NATIVE_API: "all", PLATFORM_API_NATIVE_BINARY: binary };
     const contexts = [...Object.keys(nativeApiPreviewContexts), ...contextsInNoPreview];
     expect(new Set(contexts).size).toBe(contexts.length);
-    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts: contexts.sort(), isWhole: true });
+    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts: contexts.sort(), isWhole: true, isAlone: false });
+    expect(resolveDevNativeApi({ ...named, PLATFORM_API_RELAYS: "refused" }).isAlone).toBe(true);
   });
 
   it("answers for the API's health where it may ask the TypeScript API nothing", () => {
     const named = { CHASE_SETS_DEV_NATIVE_API: "preview", PLATFORM_API_NATIVE_BINARY: binary };
     expect(resolveDevNativeApi(named).contexts).not.toContain("platform-health");
     const alone = resolveDevNativeApi({ ...named, PLATFORM_API_RELAYS: "refused" });
+    expect(alone.isAlone).toBe(false);
     expect(alone.contexts).toEqual([...Object.keys(nativeApiPreviewContexts), "platform-health"].sort());
     expect(resolveDevNativeApi({ PLATFORM_API_RELAYS: "refused" })).toBeUndefined();
   });
@@ -111,6 +113,8 @@ describe("the API's native host in the development stack", () => {
     const [providers, , native] = putNativeApiInFront([given], { host, ca, sandbox, settings });
     expect(Object.values(sandbox.ports)).not.toContain(providers.port);
     expect(native.env).toMatchObject(providerSettings(`http://127.0.0.1:${providers.port}`));
+    const alone = putNativeApiInFront([given], { host: { ...host, isAlone: true }, ca, sandbox, settings });
+    expect(alone).toEqual([providers, native]);
   });
 });
 
