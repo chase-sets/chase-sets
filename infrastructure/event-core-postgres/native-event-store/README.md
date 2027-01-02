@@ -30,7 +30,9 @@ What a caller has to know:
 7. An event whose payload or metadata is no object, is nested more than 127 levels deep or holds a
    number beyond a double is `Unstorable`, and nothing is sent. Native readers refuse a stored event like that.
    `event-store.ts` checks the size only: it stores any depth, and `JSON.stringify` writes a number beyond
-   a double as null. Metadata that is null is stored as `{}` by both.
+   a double as null. Metadata that is null is stored as `{}` by both. A route without an answer of its own
+   for it tells a plain failure. This holds for the appends of this crate; `Handler::append` of
+   `native-projection-runner` checks the size.
 
 `fold_stream` reads a history of any length for whoever only keeps what it amounts to. Its pages count for the
 room only while they are read.

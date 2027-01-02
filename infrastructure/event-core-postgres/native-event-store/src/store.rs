@@ -695,7 +695,11 @@ mod tests {
             (json!({}), json!("a")),
         ] {
             let refused = refusal(payload.clone(), metadata.clone());
-            assert_eq!(refused, Some(StoreError::Unstorable), "{payload} {metadata}");
+            assert_eq!(
+                refused,
+                Some(StoreError::Unstorable),
+                "{payload} {metadata}"
+            );
         }
     }
 

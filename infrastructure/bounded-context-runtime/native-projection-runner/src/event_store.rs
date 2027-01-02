@@ -182,7 +182,10 @@ mod tests {
         for value in [json!(null), json!([]), json!("a"), json!(1), json!(true)] {
             assert!(!is_storable(&value), "{value}");
         }
-        for value in [json!({}), json!({ "a": [f64::MAX, f64::MIN, u64::MAX, null] })] {
+        for value in [
+            json!({}),
+            json!({ "a": [f64::MAX, f64::MIN, u64::MAX, null] }),
+        ] {
             assert!(is_storable(&value), "{value}");
         }
         // An object around lists, one level each.
