@@ -36,12 +36,13 @@ const claimed = {
 export type Caught = Readonly<{ table: string; on: string; when: string; kind?: "CONSTRAINT" }>;
 
 /** Lets one write, unless told otherwise the last of a claim, wait until it is told to go on, or fail. */
-export async function trap(pool: PgTransactionalPool, fails: boolean, write: Caught = claimed) {
+export async function trap(pool: PgTransactionalPool, fails: boolean | "the connection", write: Caught = claimed) {
+  const ends = fails === "the connection";
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
       PERFORM pg_advisory_xact_lock(${lock.join(", ")});
-      ${fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
+      ${ends ? "PERFORM pg_terminate_backend(pg_backend_pid());" : fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
       IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
       RETURN NEW;
     END $$;

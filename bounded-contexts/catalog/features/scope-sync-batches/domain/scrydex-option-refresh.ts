@@ -156,7 +156,6 @@ export function evaluateScrydexUsagePreflight(
 
 export function evaluateScrydexOptionRefreshAdmission(input: {
   provider: unknown;
-  providerSendWindow: unknown;
   rolloutControls: unknown;
   unitKeys: readonly string[];
   periodReserve?: unknown;
@@ -167,16 +166,6 @@ export function evaluateScrydexOptionRefreshAdmission(input: {
   | { admitted: false; reason: string; preflight: ScrydexOptionRefreshPreflight; decision?: ScrydexPeriodDecision } {
   const usage = evaluateScrydexUsagePreflight(input.provider);
   if (!usage.admitted) return usage;
-
-  const sendWindow = (input.providerSendWindow ?? {}) as Record<string, unknown>;
-  const sendState = sendWindow.state;
-  if (sendState !== "disabled" && sendState !== "unarmed") {
-    return {
-      admitted: false,
-      reason: `provider-send-window:${typeof sendState === "string" ? sendState : "missing"}`,
-      preflight: usage.preflight,
-    };
-  }
 
   const controls = (input.rolloutControls ?? {}) as Record<string, unknown>;
   if (!Array.isArray(controls.controls)) {

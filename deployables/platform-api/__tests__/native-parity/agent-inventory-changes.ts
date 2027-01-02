@@ -671,6 +671,7 @@ export async function sentIn(bench: Bench) {
     ["with a link", { ...isNative, csvText: "sellerSku,b\nhttps://example.test,2" }, notRead],
     ["with a long text", { ...isNative, csvText: `sellerSku,b\n${"x".repeat(1025)},2` }, notRead],
     ["with two rows of one number", { ...isNative, parsedRows: [row(2), row(2)] }, notRead],
+    ["with a row beyond what is kept", { ...isNative, parsedRows: [row(2_147_483_648)] }, notRead],
     ["with a torn cell", { ...isNative, parsedRows: [row(2, { a: "\u0000" })] }, notRead],
     ["with a row numbered zero", { ...isNative, parsedRows: [row(0, { a: 1 })] }, "Invalid parsed import row."],
     ["with a row beyond counting", { ...isNative, parsedRows: [row(1e300)] }, "Invalid parsed import row."],
@@ -1119,11 +1120,6 @@ export async function crowds(bench: Bench) {
   );
   is(bench, "what is told of one file", new Set(uploads.filter((it) => words(it) === null).map(told)).size, 1);
   is(bench, "the files of one name", await count(bench, "inventory_import_batches"), before + 1);
-  // What no list of cards has is refused here before it is kept.
-  const beyond = asks(bench, create, { ...isNative, parsedRows: [row(3e9)] });
-  const many = "a row beyond what is kept";
-  expected(bench, many, await alone(bench, many, beyond), notRead);
-  is(bench, "the files of none", await count(bench, "inventory_import_batches"), before + 1);
 
   before = await count(bench);
   const ends = await crowd("one card that many give up", () => asks(bench, decide, about(decide, 13)));

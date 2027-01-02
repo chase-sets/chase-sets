@@ -70,7 +70,6 @@
     "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
     "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED",
     "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS",
-    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
     "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
     "CHANNELS_CREDENTIAL_KEYRING_JSON",
     "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
@@ -232,7 +231,6 @@
     "attentionRecipients": [],
     "recomputesDisplayIdentities": false,
     "quotesTaxesWithAProvider": false,
-    "asksCatalogProvidersInWindows": false,
     "rechecksChannelListings": false,
     "hasChannelKeyring": false,
     "decisions.announced": [
@@ -697,35 +695,6 @@
         "stripe.payments.secretKey": "sk_live_a",
         "stripe.payouts.secretKey": "sk_live_a"
       }
-    },
-    {
-      "name": "send windows on staging",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "DEPLOYMENT_ENVIRONMENT": "staging",
-        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
-      },
-      "changes": {
-        "asksCatalogProvidersInWindows": true,
-        "deployment": "staging"
-      }
-    },
-    {
-      "name": "send windows elsewhere",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
-      },
-      "refusal": "Catalog provider-send window enablement requires staging."
-    },
-    {
-      "name": "send windows in other words",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "yes"
-      },
-      "refusal": "CATALOG_PROVIDER_SEND_WINDOW_ENABLED must be true or false."
     },
     {
       "name": "wakes that are ignored",
@@ -2091,7 +2060,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
@@ -2335,7 +2303,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
@@ -2571,7 +2538,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",

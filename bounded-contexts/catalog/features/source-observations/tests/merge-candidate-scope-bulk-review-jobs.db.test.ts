@@ -3155,7 +3155,6 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       jobId: "job_legacy_queued",
       units: [{ unitId: straggler, unitKind: "merge-candidate-promote", payload: { candidateId: straggler } }],
     });
-    // A pre-cutover job holds no provider-send binding, so drain it without the send gate.
     await drainWorker(runtimeWith({}));
     const legacy = await requireJob(services.sourceObservations, "job_legacy_queued");
     expect(legacy).toMatchObject({ promotionApplicationVersion: null, result: { promoted: 0, failed: 1 } });
