@@ -456,6 +456,9 @@ components:
         memory: "896Mi"
       limits:
         memory: "896Mi"
+    terminationGracePeriodSeconds: 90
+    job:
+      nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json"
 previewPostgres:
   image:
     repository: "ghcr.io/chase-sets/ci-mirror-pgvector-18"

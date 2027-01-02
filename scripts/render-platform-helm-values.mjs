@@ -1649,6 +1649,15 @@ const previewApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
 };
 
+// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
+// release does in the databases"). The time to end covers the tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1675,6 +1684,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
             resources: previewResources(name),
             ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
+            ...(name === "platform-bootstrap" ? nativeBootstrap : {}),
           },
         ]),
     ),

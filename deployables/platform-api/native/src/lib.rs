@@ -21,6 +21,7 @@ pub mod policy_console;
 pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_bootstrap;
 pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
