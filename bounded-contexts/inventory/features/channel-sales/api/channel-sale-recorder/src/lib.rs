@@ -189,9 +189,9 @@ impl Command {
     }
 
     /// The item's event: the units that left or, when it had none to give, the
-    /// claim that still moves its stream, so no hold can take the same stock.
-    fn item_event(&self, taken: &Taken<'_>) -> Decision {
-        let item = self.item();
+    /// claim that still moves its stream, so no hold can take the same stock. `item`
+    /// is the one the card is now.
+    fn item_event(&self, item: &str, taken: &Taken<'_>) -> Decision {
         if taken.applied == 0 {
             let claim = json!({
                 "itemId": item, "authorityRef": format!("collision:{item}"),
@@ -214,7 +214,7 @@ impl Command {
     }
 
     /// The collision's event, when the holds left too little.
-    fn collision(&self, id: &str, at: &str, taken: &Taken<'_>) -> Option<Decision> {
+    fn collision(&self, item: &str, id: &str, at: &str, taken: &Taken<'_>) -> Option<Decision> {
         let orders = taken.orders.iter().map(|(hold, [order, request])| {
             json!({
                 "holdId": hold.id, "orderId": order, "reservationRequestId": request,
@@ -223,7 +223,7 @@ impl Command {
         });
         (taken.refused > 0).then(|| {
             let collision = json!({
-                "collisionId": id, "accountId": self.account(), "itemId": self.item(),
+                "collisionId": id, "accountId": self.account(), "itemId": item,
                 "storageLocationId": self.location(), "reason": REASON, "mode": MODE,
                 "authorizedByRole": null, "requestedQuantity": self.units(),
                 "appliedQuantity": taken.applied, "refusedQuantity": taken.refused,
@@ -354,9 +354,9 @@ impl Cancellation {
         format!("inventory.external-channel-sale-cancellation-v1-{digest}")
     }
 
-    /// The item the sale is of and the event that took it out of stock, or None
-    /// when nothing was taken. An error is a history that is no sale of the account.
-    fn taken(&self, history: &[Fact]) -> Result<Option<(String, String)>, ()> {
+    /// The event that took the sale out of stock, or None when nothing was taken. An error is a
+    /// history that is no sale of the account.
+    fn taken(&self, history: &[Fact]) -> Result<Option<String>, ()> {
         let Some(event) = history.first() else {
             return Ok(None);
         };
@@ -366,12 +366,12 @@ impl Cancellation {
             return Err(());
         }
         let change = sale["inventoryAdjustmentEventId"].as_str();
-        Ok(change.map(|change| (command.item().into(), change.into())))
+        Ok(change.map(str::to_owned))
     }
 
     /// What Marketplace gives the units back from. `change` is the stock change with
-    /// its position, and `listing` the one it names.
-    fn event(&self, item: &str, listing: &str, change: (&str, &str)) -> Decision {
+    /// its position, `item` the one it is of and `listing` the one it names.
+    fn event(&self, item: Option<&str>, listing: &str, change: (&str, &str)) -> Decision {
         let payload = json!({
             "eventVersion": 1, "saleId": self.sale(), "accountId": self.account,
             "inventoryItemId": item, "listingId": listing,

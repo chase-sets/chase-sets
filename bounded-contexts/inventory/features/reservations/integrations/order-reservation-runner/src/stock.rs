@@ -99,6 +99,29 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
     }))
 }
 
+/// `maximumCorrectedItems`: how often one card's details can have been corrected for
+/// its items to still be followed.
+pub const MOST_CORRECTED: usize = 20;
+
+/// `correctedItemOf`: the item an empty one's card moved to when its details were
+/// corrected. Whether the history is sound is not asked here.
+pub fn corrected_to(events: &[Stored]) -> Option<&str> {
+    let (mut total, mut later) = (0, None);
+    for event in events {
+        let data = &event.payload;
+        match event.kind.as_str() {
+            "inventory.item.created" => total = whole(&data["totalQuantity"])?,
+            "inventory.item.adjusted" => {
+                total += whole(&data["quantityDelta"])?;
+                later = data["correctedToItemId"].as_str();
+            }
+            _ => {}
+        }
+    }
+    // A card that came back to this item since then is this item's again.
+    later.filter(|_| total == 0)
+}
+
 /// A hold as the stock it keeps is counted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Held {

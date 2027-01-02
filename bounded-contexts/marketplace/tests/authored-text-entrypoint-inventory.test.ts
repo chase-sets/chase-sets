@@ -92,6 +92,12 @@ const inventory: Readonly<Record<string, InventoryEntry>> = {
     evidence: ['type: "AddListingPhotos"', 'type: "ClassifyListingPhoto"'],
     absent: ["altText"],
   },
+  "bounded-contexts/marketplace/features/listings/api/replacement-draft.ts": {
+    surface: "owner-runtime",
+    classification: `Carries a withdrawn listing's photos and their descriptions into its new draft; ${SAFEGUARD_BY_DECIDER}`,
+    evidence: ['type: "AddListingPhotos"', "...photo,"],
+    absent: ["altText"],
+  },
   "bounded-contexts/marketplace/features/reports/api/runtime.ts": {
     surface: "owner-runtime",
     classification: "Report owner services; report details unchanged",
