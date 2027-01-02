@@ -11,7 +11,7 @@ pub const PATH: &str = "catalogItem.cardVariant";
 #[derive(Debug, Clone)]
 pub struct Finish {
     pub change: Change,
-    /// What TCGdex named for this card in another finish, and does not any more.
+    /// What TCGdex named for this card in another variant, and does not any more.
     stale: HashSet<Pair>,
 }
 
@@ -22,7 +22,7 @@ fn is_tcgdex_card(of: &source::Revision) -> bool {
 /// The records whose card has another finish than the approved one and that still describe this
 /// Item: the card has no print in the approved finish any more, and no other candidate holds the
 /// new one. An Item whose finish was corrected before can also go back to the approved one, and a
-/// card in the approved finish can have another name for it by now.
+/// card in the approved finish can have another name for it by now, when all these records agree on it.
 pub async fn refinished<'a, S: Store>(
     store: &mut S,
     unit: Unit<'_>,
@@ -31,6 +31,12 @@ pub async fn refinished<'a, S: Store>(
     is_corrected: bool,
 ) -> Result<Vec<&'a str>, Failed<S>> {
     let mut refinished = Vec::new();
+    let label = |of: &Value| facts::fact(of, "cardVariantLabel");
+    let names: HashSet<_> = { members.iter() }
+        .filter(|of| is_tcgdex_card(&of.current))
+        .filter(|of| facts::same_product(of.approved.facts(), of.current.facts()))
+        .filter_map(|of| label(of.current.facts()))
+        .collect();
     for Member {
         approved, current, ..
     } in members
@@ -39,8 +45,7 @@ pub async fn refinished<'a, S: Store>(
             continue;
         }
         let (approved, now) = (approved.facts(), current.facts());
-        let [before, label] = [approved, now].map(|of| text(of, "cardVariantLabel").map(js::trim));
-        let is_renamed = before != label;
+        let is_renamed = names.len() == 1 && !names.contains(&label(approved).unwrap_or_default());
         let is_back = (is_corrected || is_renamed) && facts::same_product(approved, now);
         let is_printed = text(approved, "cardVariantSourceKey")
             .is_some_and(|source| now["variants"][source] == true);
@@ -102,19 +107,28 @@ impl Finish {
             let told = told.filter_map(Pair::of).map(|pair| pair.canonical());
             told.collect::<Vec<_>>()
         };
-        let is_other = |of: &&source::Revision| {
-            let own = text(of.facts(), "cardVariantLabel").map(js::trim);
-            of.kind() != "pokemon-card" || own != Some(label)
-        };
         let cards = members
             .iter()
             .filter(|of| same(&of.current.provider, "tcgdex"));
-        let (mut stale, mut now) = (HashSet::new(), HashSet::new());
+        let variant = |of: &'_ source::Revision| text(of.facts(), "cardVariantKey").map(str::to_owned);
+        let is_named = |of: &source::Revision| {
+            let own = facts::fact(of.facts(), "cardVariantLabel");
+            of.kind() == "pokemon-card" && own.as_ref() == Some(label)
+        };
+        let own: HashSet<_> = { cards.clone().map(|of| &of.current) }
+            .filter(|of| is_named(of))
+            .map(variant)
+            .collect();
+        let is_other =
+            |of: &&source::Revision| of.kind() != "pokemon-card" || !own.contains(&variant(of));
+        let (mut stale, mut kept) = (HashSet::new(), HashSet::new());
         for card in cards {
-            now.extend(keys(&card.current));
-            stale.extend(card.recorded.iter().filter(is_other).flat_map(keys));
+            kept.extend(keys(&card.current));
+            let (other, own): (Vec<_>, Vec<_>) = card.recorded.iter().partition(is_other);
+            kept.extend(own.into_iter().flat_map(keys));
+            stale.extend(other.into_iter().flat_map(keys));
         }
-        stale.retain(|pair| !now.contains(pair));
+        stale.retain(|pair| !kept.contains(pair));
         Some(Self {
             change: Change {
                 field,
@@ -126,7 +140,8 @@ impl Finish {
 
     /// `finishReferenceEvents`: a marketplace product is sold in one finish, so the Item gives up
     /// those of another. The next import links those of the finish it has now, for only an import
-    /// can tell a product that several cards share.
+    /// can tell a product that several cards share. It keeps those of the finish it has,
+    /// also ones its record no longer names: someone can have linked them.
     pub fn unlinked(&self, item: &Item) -> Result<Vec<Written>, Refusal> {
         let mut events = Vec::new();
         for reference in list(&item.told, "externalCatalogItemReferences") {

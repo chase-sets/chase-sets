@@ -209,10 +209,13 @@ fn an_item_gets_a_better_name_for_the_finish_it_has() {
     let (mut world, stream) = promoted();
     let mut named = finish(STANDARD, &["normal"], &["product:1"]);
     named["cardVariantLabel"] = "Special Print - Cosmos Foil".into();
+    // Another finish in between that nobody promoted does not take its products away.
+    says(&mut world, &foil());
     says(&mut world, &named);
     assert_eq!(run(&mut world, "job_2").status, "promoted");
     assert_eq!(has(&world, FIELD), "Special Print - Cosmos Foil");
-    assert_eq!(products(&world), ["product:1"]);
+    // Someone can have linked the one its record no longer names.
+    assert_eq!(products(&world), ["product:1", "product:9"]);
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);
 
     let own = json!({ "fieldId": FIELD, "value": "My Own Foil" });
