@@ -641,11 +641,6 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, p: Pilot, screen: &'a SearchScreen) -> i
         });
     // To what is for sale, or to the newest sets while little is.
     let releases = screen.shelf.as_ref().is_some_and(|shelf| shelf.for_sale.is_empty() && !shelf.releases.is_empty());
-    let (to, action) = if releases {
-        (NewReleasesId.fragment().to_string(), p.home_hero_releases())
-    } else {
-        (url::Search { terms: for_sale(Vec::new()) }.href(), p.home_hero_for_sale())
-    };
     html! {
         <div class={Hero}>
             <section
@@ -669,10 +664,17 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, p: Pilot, screen: &'a SearchScreen) -> i
                         if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
                         {after}
                     </h1>
-                    <a class={Explore} href={&to}>
-                        {action}
-                        <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
-                    </a>
+                    if releases {
+                        <a class={Explore} href={NewReleasesId.fragment()}>
+                            {p.home_hero_releases()}
+                            <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
+                        </a>
+                    } else {
+                        <a class={Explore} href={url::Search { terms: for_sale(Vec::new()) }}>
+                            {p.home_hero_for_sale()}
+                            <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
+                        </a>
+                    }
                 </div>
             </section>
         </div>

@@ -383,7 +383,10 @@ async function storefront(page, js, theme) {
     if (width === 390) {
       const last = await games.last().boundingBox();
       const nav = await page.locator("nav").filter({ hasText: "Browse" }).last().boundingBox();
-      assert(last.y + last.height <= nav.y, "the games end at " + (last.y + last.height) + ", over the navigation at " + nav.y);
+      assert(
+        last.y + last.height <= nav.y,
+        "the games end at " + (last.y + last.height) + ", over the navigation at " + nav.y,
+      );
     }
     const rail = page.locator(".orientation-rail__orientation-rail");
     const lead = await rail.getByRole("heading", { level: 2 }).boundingBox();

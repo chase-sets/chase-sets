@@ -39,7 +39,6 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
     let everything = url::Search { terms: Terms { sort: NEWEST.to_owned(), ..screen.terms() } };
     let offered = url::Search { terms: for_sale(vec![screen.filter.clone()]) };
     let here = url::Game { key: &screen.key, find: Find::default() };
-    let narrow = format!("{}{}", here.href(), AllSetsId.fragment());
     let eras = screen.eras();
     let named = eras.len() > 1;
     let narrowed = !screen.find.is_empty();
@@ -91,7 +90,7 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
             <section class={Part} id={AllSetsId} aria-labelledby="game-sets">
                 <h2 id="game-sets" class={PartTitle {}}>{p.game_all_sets(screen.set_count as u64).to_string()}</h2>
                 if screen.set_count > MANY || narrowed {
-                    <form class={Narrow} method="get" action={&narrow} role="search" aria-label={p.game_find()}>
+                    <form class={Narrow} method="get" action={here.at(AllSetsId)} role="search" aria-label={p.game_find()}>
                         <label for={FindSetId}>{p.game_find()}</label>
                         <div class={NarrowField}>
                             <span class={SearchBox {}}>

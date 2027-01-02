@@ -1342,7 +1342,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return realtime(&uri);
     }
     if uri.path() == "/api/marketplace/sets" {
-        return if stand.no_sets { StatusCode::INTERNAL_SERVER_ERROR.into_response() } else { Json(json!({ "sets": every_set() })).into_response() };
+        return if stand.no_sets {
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        } else {
+            Json(json!({ "sets": every_set() })).into_response()
+        };
     }
     if let Some(answer) = search(&uri, stand.illustrated_catalog) {
         return answer;
@@ -11608,17 +11612,13 @@ async fn a_category_whose_name_games_share_says_its_game_wherever_it_is_named() 
         html.split(start.as_str()).skip(1).map(|rest| text(&format!("<a{}", rest.split_once("</a>").unwrap().0))).collect()
     };
     // The home page offers categories while it cannot tell the games.
-    let (featuring, config) =
-        Pilot::fixture(Stand { illustrated_catalog: true, no_sets: true, ..Stand::default() }).await;
+    let (featuring, config) = Pilot::fixture(Stand { illustrated_catalog: true, no_sets: true, ..Stand::default() }).await;
     let featuring = Pilot { router: app(config).router(), stand: featuring };
     let (_, _, home) = featuring.send(get("/", None)).await;
     // The filter, which hides the game its heading says, and the featured tile.
     assert_eq!(
         links(&home, "singles-magic"),
-        [
-            "Magic: The Gathering Singles (602)",
-            "Magic: The Gathering Singles Raw and graded single cards. 602 items"
-        ]
+        ["Magic: The Gathering Singles (602)", "Magic: The Gathering Singles Raw and graded single cards. 602 items"]
     );
     assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Pokemon TCG Booster Packs 1 item"]);
     assert_eq!(links(&home, "booster-boxes-one-piece"), ["One Piece Card Game Booster Boxes (4)"]);
@@ -11742,7 +11742,10 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     // What is for sale of the game, read for it alone.
     let offered = part(&html, "game-for-sale");
     assert!(text(offered).contains("For sale now See everything for sale (30)"), "{offered}");
-    assert!(offered.contains(r#"href="/search?marketActivity=listings&amp;sort=newest&amp;reference.product-line=ref_pokemon""#), "{offered}");
+    assert!(
+        offered.contains(r#"href="/search?marketActivity=listings&amp;sort=newest&amp;reference.product-line=ref_pokemon""#),
+        "{offered}"
+    );
     let reads = search_reads(&pilot);
     assert!(reads.iter().all(|read| read.get("reference.product-line").map(String::as_str) == Some("ref_pokemon")), "{reads:?}");
     // All of them by series, the newest series first and the sets of none last.
@@ -11816,8 +11819,14 @@ async fn the_home_page_offers_games_what_is_for_sale_and_new_sets_until_somethin
     let releases = part(&html, "home-releases-heading");
     assert_eq!(links_to(releases)[..2], ["/sets/phantom", "/sets/crown"], "{releases}");
     assert!(text(releases).contains("Yu-Gi-Oh! Phantom Duel 2026"), "{releases}");
-    let order = ["home-games-heading", "home-for-sale-heading", "home-releases-heading", "home-wanted-heading", "marketplace-orientation-rail-title"]
-        .map(|id| html.find(&format!(r#"id="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}")));
+    let order = [
+        "home-games-heading",
+        "home-for-sale-heading",
+        "home-releases-heading",
+        "home-wanted-heading",
+        "marketplace-orientation-rail-title",
+    ]
+    .map(|id| html.find(&format!(r#"id="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}")));
     assert!(order.is_sorted(), "{order:?}");
     let offered = part(&html, "home-for-sale-heading");
     assert!(offered.contains(r#"href="/items/card-1" aria-label="View details for "#), "{offered}");
