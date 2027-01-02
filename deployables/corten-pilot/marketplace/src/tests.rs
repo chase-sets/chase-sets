@@ -39474,7 +39474,7 @@ async fn a_seller_says_which_of_several_cards_tcgplayer_sold() {
         "Dragonite Fossil PSA 9 · Listed with its own photo This one sold",
         "Dragonite Listed without a photo This one sold",
         "Dragonite Jungle PSA 8 · Listed with its own photo A card without a button can’t be the whole order line.",
-        "None of these, I’ll change my stock myself",
+        "these cards go back on sale right away. If one of them is gone, change its stock straight after. None of these, I’ll",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }

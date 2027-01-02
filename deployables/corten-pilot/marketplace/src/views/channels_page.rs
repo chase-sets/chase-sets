@@ -797,6 +797,7 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                 <p class={Muted}>{p.orders_to_check_by_hand()}</p>
             }
         }
+        if panel.manage && has("which-card") { <p>{p.orders_to_check_back_on_sale()}</p> }
         if panel.manage {
             <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
                 <input type="hidden" name={f.order_number} value={&order.order_number}>

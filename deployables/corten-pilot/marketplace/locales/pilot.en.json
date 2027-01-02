@@ -2399,6 +2399,7 @@
     "this_one_named": "This one sold: {title}",
     "neither": "None of these, I’ll change my stock myself",
     "by_hand": "A card without a button can’t be the whole order line. If it was sold too, choose “None of these” and change your stock yourself.",
+    "back_on_sale": "If you choose “None of these”, these cards go back on sale right away. If one of them is gone, change its stock straight after.",
     "product": "TCGplayer product {id}",
     "unknown": "Unnamed item",
     "more": "More items in this order: {count}"

@@ -851,6 +851,24 @@ describeDb("external-channel-sale real event-store authority", () => {
       expect(await hold("next", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
     });
 
+    it("keeps its stock from being lowered by hand until it is given back", async () => {
+      await hold("unclear", "inv_slab");
+      const sellOut = () =>
+        services.items.adjustItem(
+          { accountId, itemId: "inv_slab", quantityDelta: -1, reason: "Sold elsewhere", reasonCode: "correction" },
+          withInventoryMutationAttempt(context, randomUUID()),
+        );
+      await expect(sellOut()).rejects.toThrow("1 units are committed to open orders.");
+      await held().release({
+        accountId,
+        saleKey: command("unclear").saleKey,
+        itemIds: ["inv_slab"],
+        because: "another-item-sold",
+      });
+      await sellOut();
+      expect(await hold("later", "inv_slab")).toEqual({ status: "nothing-free", heldQuantity: 0 });
+    });
+
     it("holds only what is free and leaves another line's hold alone when its sale is recorded", async () => {
       await seedItem("inv_two", 2);
       expect(await hold("first", "inv_two")).toEqual({ status: "active", heldQuantity: 1 });
