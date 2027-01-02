@@ -13,17 +13,17 @@ export type StatedCondition = Readonly<{ title: string; description: string }>;
 
 /**
  * What a listing has to say when the marketplace has no value for this ungraded card's condition.
- * `listedAs` is that marketplace's name for the condition the card is listed under.
+ * `marketplace.listedAs` is its name for the condition the card is listed under.
  */
 export function stateCondition(
   options: readonly Readonly<{ dimensionId: string; optionId: string }>[],
-  listedAs: string,
+  marketplace: Readonly<{ name: string; listedAs: string }>,
 ): StatedCondition | null {
   const chosen = options.find(({ dimensionId }) => dimensionId === condition.dimensionId);
   const name = chosen && unlisted.get(chosen.optionId);
   if (!name) return null;
   return {
     title: `${name} condition`,
-    description: `This card is in ${name} condition. This marketplace has no ${name} condition, so it is listed as ${listedAs}.`,
+    description: `This card is in ${name} condition. ${marketplace.name} has no ${name} option for ungraded cards, so it is listed as ${marketplace.listedAs}.`,
   };
 }

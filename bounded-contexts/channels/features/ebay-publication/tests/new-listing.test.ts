@@ -137,18 +137,19 @@ describe("a card eBay does not have yet", () => {
       }),
     );
     expect(listing.condition.descriptors).toEqual([["40001", "400010"]]);
-    expect(listing.title.startsWith(`${name} condition Dragonite 4/62`)).toBe(true);
+    expect(listing.title).toMatch(new RegExp(`^Dragonite 4/62 Fossil .* ${name} condition$`));
+    expect(listing.title.length).toBeLessThanOrEqual(80);
     expect(listing.description).toContain(
-      `<p>This card is in ${name} condition. This marketplace has no ${name} condition, so it is listed as Near mint or better.</p>`,
+      `<p>This card is in ${name} condition. eBay has no ${name} option for ungraded cards, so it is listed as Near mint or better.</p>`,
     );
   });
 
-  it("keeps a part of a name whose first word does not fit behind the condition", () => {
+  it("cuts a name of one long word by whole characters, and never the condition", () => {
     const mint = [raw[0]!, choose(condition.dimensionId, condition.optionIds.mint)];
     const { title } = ready(facts({ selectedOptions: mint, itemTitle: text("A".repeat(90)) }));
-    expect(title).toBe(`Mint condition ${"A".repeat(65)}`);
+    expect(title).toBe(`${"A".repeat(65)} Mint condition`);
     const split = facts({ selectedOptions: mint, itemTitle: text(`${"A".repeat(64)}\u{1F409}AAA`) });
-    expect(ready(split).title).toBe(`Mint condition ${"A".repeat(64)}`);
+    expect(ready(split).title).toBe(`${"A".repeat(64)} Mint condition`);
   });
 
   it("states no condition eBay already shows", () => {
