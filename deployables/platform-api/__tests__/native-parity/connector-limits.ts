@@ -505,8 +505,9 @@ export async function troubled(bench: Bench) {
     gone.closeAllConnections();
     gone.close();
   }
-  await shows(bench, connection, "paired");
   await compare.same("a claim after all that", 200, claims(access, connection));
+  // Only now both have seen the extension.
+  await shows(bench, connection, "paired");
   await given(bench, held.byRefresh(client, refresh));
 }
 
