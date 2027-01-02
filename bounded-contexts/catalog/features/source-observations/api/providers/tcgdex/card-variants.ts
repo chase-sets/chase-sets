@@ -54,6 +54,8 @@ const detailedOnlyReverseFoils: ReadonlySet<string> = new Set([
  */
 const reverseFoilLooks: ReadonlySet<string> = new Set(["energy", "firework", "set-logo"]);
 const unnamedReverseFoil = "parallel-set";
+/** Before the name of a print that did not come in a booster pack, in the profile's source keys. */
+const specialPrintPrefix = "special:";
 /** Also TCGdex's mark for the 1st Edition, which it leaves out for most Japanese sets that have one. */
 const firstEditionSourceKey = "firstEdition";
 /** The subtypes a first print carries. The red-cheeked Pikachu is a card of its own beside it. */
@@ -88,10 +90,39 @@ function reverseFoilLook(profile: CatalogProviderIntegrationProfile, card: Tcgde
   return look && others.length === 0 ? look : unnamedReverseFoil;
 }
 
+/** The source key of a print that did not come in a booster pack, or null when the profile has no name for it. */
+function specialPrintSourceKey(profile: CatalogProviderIntegrationProfile, detail: JsonRecord): string | null {
+  const name = text(detail.specialPrint);
+  const sourceKey = `${specialPrintPrefix}${name}`;
+  const { variantRules } = profile.normalizedObservationMapping;
+  return name && variantRules.some((rule) => rule.sourceKeys.includes(sourceKey)) ? sourceKey : null;
+}
+
+/**
+ * The version whose foil a card's only holo has. Then it is the card's holo, under that variant's key, so an Item
+ * made before the foil had a name stays the same Item. Beside a plain holo it is a variant of its own.
+ *
+ * TCGplayer sells it as a product of its own, so a product recorded for the whole card is not about it.
+ */
+function onlyHolo(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): JsonRecord | null {
+  const isHolo = (type: string) => normalizeVariantKey(profile, type) === normalizeVariantKey(profile, "holo");
+  if (!Object.entries(card.variants ?? {}).some(([key, value]) => value === true && isHolo(key))) return null;
+  const holos = (card.variants_detailed ?? []).filter(
+    (detail) =>
+      isHolo(text(detail.type)) &&
+      ["", "unlimited"].includes(text(detail.subtype)) &&
+      ["", "standard"].includes(text(detail.size)) &&
+      [detail.stamp ?? []].flat().map(text).filter(Boolean).length === 0,
+  );
+  const [only, ...others] = holos;
+  return only && others.length === 0 && specialPrintSourceKey(profile, only) ? only : null;
+}
+
 function cardVersion(
   profile: CatalogProviderIntegrationProfile,
   detail: JsonRecord,
   hasPlainReverse: boolean,
+  isOnlyHolo: boolean,
 ): CardVersion | null {
   const type = text(detail.type);
   if (!type) return null;
@@ -106,6 +137,8 @@ function cardVersion(
     detail,
   });
 
+  const special = isOnlyHolo ? null : specialPrintSourceKey(profile, detail);
+  if (special) return version(special, versionRank.ordinary);
   if (stamps.length === 1 && isFirstEditionStamp(stamps[0])) {
     const plain = firstEditionSubtypes.has(subtype) && !foil;
     return version(firstEditionSourceKey, plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
@@ -125,14 +158,20 @@ function cardVersion(
 
 function cardVersions(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): readonly CardVersion[] {
   const hasPlainReverse = hasPlainReverseFoil(card);
-  return (card.variants_detailed ?? []).flatMap((detail) => cardVersion(profile, detail, hasPlainReverse) ?? []);
+  const holo = onlyHolo(profile, card);
+  return (card.variants_detailed ?? []).flatMap(
+    (detail) => cardVersion(profile, detail, hasPlainReverse, detail === holo) ?? [],
+  );
 }
 
 /** Whether a variant is known from the detailed list alone, so nothing recorded for the whole card is about it. */
 function detailedOnly(sourceKey: string | null): boolean {
   return (
     sourceKey !== null &&
-    (detailedOnlySubtypes.has(sourceKey) || detailedOnlyReverseFoils.has(sourceKey) || reverseFoilLooks.has(sourceKey))
+    (detailedOnlySubtypes.has(sourceKey) ||
+      detailedOnlyReverseFoils.has(sourceKey) ||
+      reverseFoilLooks.has(sourceKey) ||
+      sourceKey.startsWith(specialPrintPrefix))
   );
 }
 
@@ -186,12 +225,14 @@ export function tcgdexCardVariants(
       .map((version) => version.sourceKey),
   ).filter((key) => !marked.some((other) => normalizeVariantKey(profile, other) === normalizeVariantKey(profile, key)));
   const reverseKey = normalizeVariantKey(profile, "reverse");
-  const look = reverseFoilLook(profile, card);
+  const looks = new Map<string, string | null>([[reverseKey, reverseFoilLook(profile, card)]]);
+  const holo = onlyHolo(profile, card);
+  if (holo) looks.set(normalizeVariantKey(profile, "holo"), specialPrintSourceKey(profile, holo));
   const variant = (sourceKey: string, isPrimaryImage: boolean): PokemonCardVariant => {
     const key = normalizeVariantKey(profile, sourceKey);
     return {
       key,
-      displayName: variantLabel(profile, key === reverseKey && look ? look : sourceKey),
+      displayName: variantLabel(profile, looks.get(key) ?? sourceKey),
       sourceKey,
       isPrimaryImage,
       parallelSet: variantRuleByVariantKey(profile, key)?.parallelSet ?? false,
@@ -246,6 +287,7 @@ export function tcgdexCardReferencesByVariant(input: {
     (rule) => rule.target === "catalog-item-reference",
   );
   const versions = cardVersions(profile, card);
+  const specialHoloKey = onlyHolo(profile, card) ? normalizeVariantKey(profile, "holo") : null;
   const sharedProducts = new Set<string>();
   const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
 
@@ -268,7 +310,8 @@ export function tcgdexCardReferencesByVariant(input: {
       rank === versionRank.oversized
         ? []
         : own.filter((version) => version.rank === rank).flatMap((version) => read(version.detail));
-    const fromCard = rank === versionRank.oversized || detailedOnly(variant.sourceKey) ? [] : read(card);
+    const isOwnPrint = detailedOnly(variant.sourceKey) || variant.key === specialHoloKey;
+    const fromCard = rank === versionRank.oversized || isOwnPrint ? [] : read(card);
 
     const references = [...new Set(rules.map((rule) => rule.providerKey))].flatMap((providerKey) => {
       const named = fromVersions.filter((reference) => reference.providerKey === providerKey);

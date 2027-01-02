@@ -96,10 +96,17 @@ pub struct Finish {
 }
 
 /// The finishes a card of Scryfall or MTGJSON is printed in, the nonfoil first, which is none.
-/// `magicCardFinishes`.
-pub fn finishes(listed: Option<&Value>) -> Vec<Option<Finish>> {
-    let listed = listed.and_then(Value::as_array);
-    let is_listed = |finish: &str| listed.is_some_and(|listed| listed.contains(&finish.into()));
+/// `magicCardFinishes`. A text lists what stands in it. None where it is neither that nor a list.
+pub fn finishes(listed: Option<&Value>) -> Option<Vec<Option<Finish>>> {
+    let listed = listed.unwrap_or(&Value::Null);
+    if !matches!(listed, Value::Null | Value::String(_) | Value::Array(_)) {
+        return None;
+    }
+    let is_listed = |finish: &str| match listed {
+        Value::String(text) => text.contains(finish),
+        Value::Array(listed) => listed.contains(&finish.into()),
+        _ => false,
+    };
     let foils = [("foil", "Foil"), ("etched", "Etched Foil")].into_iter();
     let foils = foils.filter(|(key, _)| is_listed(key));
     let foils: Vec<_> = foils
@@ -107,7 +114,7 @@ pub fn finishes(listed: Option<&Value>) -> Vec<Option<Finish>> {
         .collect();
     let has_plain = foils.is_empty() || is_listed("nonfoil");
     let plain = has_plain.then_some(None);
-    plain.into_iter().chain(foils).collect()
+    Some(plain.into_iter().chain(foils).collect())
 }
 
 /// The languages Magic sells sets in, by Scryfall's codes.
@@ -147,7 +154,8 @@ fn set_aside(card: &mut Map<String, Value>) {
 /// The payloads of one card, one for each finish it is printed in, nonfoil first.
 pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
     let card = json::parse(card.get());
-    let card = card.ok_or("Scryfall card payload cannot be read.")?;
+    let wrong = "Scryfall card payload cannot be read.";
+    let card = card.ok_or(wrong)?;
     let missing = "Scryfall card payload is missing id.";
     let Value::Object(mut card) = card else {
         return Err(missing.into());
@@ -178,7 +186,7 @@ pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
         Value::from(payload)
     };
 
-    let finishes = finishes(card.get("finishes"));
+    let finishes = finishes(card.get("finishes")).ok_or(wrong)?;
     let count = finishes.len();
     let mut payloads = Vec::with_capacity(count);
     for (at, finish) in finishes.into_iter().enumerate() {
