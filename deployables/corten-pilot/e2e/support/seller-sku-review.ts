@@ -42,11 +42,20 @@ const form = choose("Form", [
 // Only the API is a stand-in. Like Inventory's channel SKU links, it keeps one account-level form
 // answer by revision, refuses a stale one, holds the waiting listings on that one answer until the
 // seller says they are raw cards, and confirms "the rest are raw" only for a look it handed out.
-function reviewApi() {
+// With `printings`, three listings ask only whether they are the card: one is confirmed with the
+// others, which are two printings of one card and keep their questions.
+function reviewApi(printings: boolean) {
   let assertion: string | null = null;
   let revision = 4;
   let matched = 412;
-  let needsPrinting = true;
+  let needsPrinting = !printings;
+  let confirming = printings
+    ? [
+        { skuId: "7004001", name: "Kuriboh", printing: "1st Edition" },
+        { skuId: "7004002", name: "Feral Imp", printing: "1st Edition" },
+        { skuId: "7004003", name: "Feral Imp", printing: "Unlimited" },
+      ]
+    : [];
   let waiting = [
     { skuId: "7002001", name: "Charizard ex", number: "199/165" },
     { skuId: "7002002", name: "Mew ex", number: "151/165" },
@@ -84,7 +93,7 @@ function reviewApi() {
           status: "needs-you",
           counts: {
             matched,
-            needsYou: Number(needsPrinting) + slabs.length,
+            needsYou: Number(needsPrinting) + slabs.length + confirming.length,
             awaitingForm: waiting.length,
             excluded: 1,
             matching: 0,
@@ -109,7 +118,13 @@ function reviewApi() {
                     listing: listing("Umbreon ex", "161/131"),
                   },
                 ]
-              : [],
+              : confirming.map((sku) => ({
+                  skuId: sku.skuId,
+                  revision: 3,
+                  reason: "choose-printing",
+                  action: choose("", [["printing:" + sku.printing, sku.printing]]),
+                  listing: { ...listing(sku.name, "MRD-EN001"), condition: "Near Mint " + sku.printing },
+                })),
             nextCursor: null,
           },
         },
@@ -155,6 +170,17 @@ function reviewApi() {
       }
       return json({ kind: "saved" });
     }
+    if (url.pathname === root + "/tcgplayer/confirm-printings") {
+      const sent = (body.skus as { skuId: string }[]).map((sku) => sku.skuId);
+      const confirmed = confirming.filter((sku) => sent.includes(sku.skuId) && sku.name === "Kuriboh").length;
+      confirming = confirming.filter((sku) => sku.name !== "Kuriboh");
+      matched += confirmed;
+      const skus = sent.map((skuId) => ({
+        skuId,
+        outcome: confirming.some((sku) => sku.skuId === skuId) ? "another-printing" : "confirmed",
+      }));
+      return json({ kind: "confirmed", confirmed, changed: 0, needsLook: confirming.length, skus });
+    }
     const answered = /^\/api\/inventory\/channel-skus\/tcgplayer\/(\d+)\/answer$/.exec(url.pathname);
     if (answered?.[1] === "7001001" && body.optionId === "opt_reverse" && body.revision === 3 && needsPrinting) {
       needsPrinting = false;
@@ -183,10 +209,14 @@ async function listen(server: Server) {
   return address.port;
 }
 
-async function withReviewSeller(page: Page, run: (origin: string, writes: Write[]) => Promise<void>) {
+async function withReviewSeller(
+  page: Page,
+  run: (origin: string, writes: Write[]) => Promise<void>,
+  { printings = false } = {},
+) {
   const reservation = createServer();
   const port = await listen(reservation);
-  const { server: api, writes } = reviewApi();
+  const { server: api, writes } = reviewApi(printings);
   const apiPort = await listen(api);
   const origin = "http://127.0.0.1:" + port;
   reservation.close();
@@ -324,6 +354,26 @@ export function registerSellerSkuReviewTests() {
   }) => {
     test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
     await answerRawCardsInOneTap(page);
+  });
+  test("seller confirms the printings on the page together and sees which still need a look @marketplace-seller @browser-e2e-seed @mobile", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await withReviewSeller(
+      page,
+      async (origin, writes) => {
+        await page.goto(origin + reviewPath);
+        await page.getByRole("button", { name: "Confirm these printings" }).click();
+        await expect(page.getByText("Confirmed: 1. Not confirmed: 2.")).toBeVisible();
+        await expect(page.getByText("Kuriboh")).toHaveCount(0);
+        await expect(page.getByRole("heading", { name: "Feral Imp" })).toHaveCount(2);
+        // Asking the same two again could only get the same answer.
+        await expect(page.getByRole("button", { name: "Confirm these printings" })).toHaveCount(0);
+        const skus = ["7004001", "7004002", "7004003"].map((skuId) => ({ skuId, revision: 3 }));
+        expect(writes).toEqual([{ path: root + "/tcgplayer/confirm-printings", body: { skus } }]);
+      },
+      { printings: true },
+    );
   });
   test("seller marks a graded slab and confirms the rest are raw cards @marketplace-seller @browser-e2e-seed", async ({
     page,

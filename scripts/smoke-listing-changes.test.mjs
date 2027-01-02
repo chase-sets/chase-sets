@@ -84,6 +84,7 @@ async function run({
       });
       return [{ id: listing.id, status: "draft" }, 201];
     }
+    if (pathname === `${listings}/preview`) return [{ fee_quote_fingerprint: `the fee at ${body.priceAmount}` }];
     const [id, what] = pathname.slice(listings.length + 1).split("/");
     if (id !== listing.id) return [{ error: { code: "listing_not_found" } }, 404];
     if (what === "publish") {
@@ -93,7 +94,12 @@ async function run({
     if (what === "pause") listing.status = "paused";
     if (what === "withdraw") listing.status = "withdrawn";
     if (what === "price") listing.price_amount = body.priceAmount;
-    if (what === "quantity-cap") listing.quantity_cap = body.quantityCap;
+    if (what === "quantity-cap") {
+      if (body.feeQuoteFingerprint !== `the fee at ${listing.price_amount}`) {
+        return [{ error: { code: "fee_quote_stale" } }, 409];
+      }
+      listing.quantity_cap = body.quantityCap;
+    }
     return [{ id, status: what }];
   };
   const fetchImpl = async (url, init) => {
@@ -107,6 +113,8 @@ async function run({
     if (refused) return answer({ error: { code: refused[1], message: "words nobody should print" } }, refused[0]);
     if (init.method === "POST") {
       const name = headers.get(pathname.startsWith(stock) ? "Inventory-Mutation-Attempt" : "Idempotency-Key");
+      // It only asks.
+      if (pathname === `${listings}/preview`) return answer(...change(pathname, body));
       if (!name) return answer({ error: { code: "invalid_attempt" } }, 400);
       if (!made.has(name)) made.set(name, change(pathname, body));
       if (lose(pathname, times)) throw new TypeError("words nobody should print");
@@ -172,6 +180,7 @@ describe("listing change probe", () => {
       "marketplace/account/listings",
       "publish",
       "price",
+      "marketplace/account/listings/preview",
       "quantity-cap",
       "pause",
       "publish",
@@ -284,7 +293,7 @@ describe("listing change probe", () => {
     expect(changes).toHaveLength(1);
   });
 
-  it.each(["/publish", "/price", "/quantity-cap", "/pause"])(
+  it.each(["/publish", "/price", "/preview", "/quantity-cap", "/pause"])(
     "withdraws and empties after %s failed",
     async (ending) => {
       const ran = await run({ refuse: endsWith(ending, [500, "internal_error"]) });

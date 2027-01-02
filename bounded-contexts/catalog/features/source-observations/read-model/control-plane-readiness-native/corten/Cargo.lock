@@ -109,13 +109,13 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "corten-macros"
-version = "0.7.0"
-source = "git+https://github.com/corten-run/corten?rev=60b9ea013ff8eb736268950fcb4b6776ce5aeced#60b9ea013ff8eb736268950fcb4b6776ce5aeced"
+version = "0.9.0"
+source = "git+https://github.com/corten-run/corten?rev=60ecb29397a446f84837365905506401400633c6#60ecb29397a446f84837365905506401400633c6"
 
 [[package]]
 name = "corten-run"
-version = "0.7.0"
-source = "git+https://github.com/corten-run/corten?rev=60b9ea013ff8eb736268950fcb4b6776ce5aeced#60b9ea013ff8eb736268950fcb4b6776ce5aeced"
+version = "0.9.0"
+source = "git+https://github.com/corten-run/corten?rev=60ecb29397a446f84837365905506401400633c6#60ecb29397a446f84837365905506401400633c6"
 dependencies = [
  "bytes",
  "corten-macros",

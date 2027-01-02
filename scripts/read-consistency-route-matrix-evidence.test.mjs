@@ -11,7 +11,6 @@ import {
   routeMatrixRouteEvidence,
   runReadConsistencyRouteMatrixEvidence,
   validateReadConsistencyRouteMatrixEvidenceOptions,
-  workSignalErrorRateQuery,
 } from "./read-consistency-route-matrix-evidence.mjs";
 
 const checkedAt = "2026-06-30T20:00:00.000Z";
@@ -78,7 +77,6 @@ describe("read consistency route matrix evidence", () => {
         p95Ms: 420,
         p99Ms: 710,
         timeoutRate: 0,
-        workSignalErrorRate: 0,
         missingReceiptCount: 0,
         diagnosticMissingReceiptCount: 5,
         missingTargetContextCount: 0,
@@ -91,7 +89,6 @@ describe("read consistency route matrix evidence", () => {
       checkedAt,
       window: "30m",
       prometheusUrl: "https://user:password@prometheus.staging.chasesets.com/api?token=secret",
-      globalWorkSignalErrorRate: 0,
       routes,
     });
 
@@ -101,7 +98,6 @@ describe("read consistency route matrix evidence", () => {
       summary: {
         routeCount: 6,
         passingRouteCount: 6,
-        globalWorkSignalErrorRate: 0,
       },
       source: {
         queryUrl: "https://prometheus.staging.chasesets.com/api",
@@ -134,7 +130,6 @@ describe("read consistency route matrix evidence", () => {
       p95Ms: 420,
       p99Ms: 710,
       timeoutRate: 0,
-      workSignalErrorRate: 0,
       missingReceiptCount: 0,
       missingTargetContextCount: 0,
       exactDependencyFallbackCount: 0,
@@ -162,7 +157,6 @@ describe("read consistency route matrix evidence", () => {
         p95Ms: null,
         p99Ms: null,
         timeoutRate: 0,
-        workSignalErrorRate: 0,
         missingReceiptCount: 0,
         missingTargetContextCount: 0,
         exactDependencyFallbackCount: 0,
@@ -193,7 +187,6 @@ describe("read consistency route matrix evidence", () => {
         p95Ms: null,
         p99Ms: null,
         timeoutRate: 1,
-        workSignalErrorRate: 0,
         missingReceiptCount: 0,
         missingTargetContextCount: 0,
         exactDependencyFallbackCount: 0,
@@ -214,7 +207,6 @@ describe("read consistency route matrix evidence", () => {
         p95Ms: 420,
         p99Ms: 710,
         timeoutRate: 0,
-        workSignalErrorRate: 0,
         missingReceiptCount: 0,
         missingTargetContextCount: 0,
         exactDependencyFallbackCount: 0,
@@ -276,9 +268,6 @@ describe("read consistency route matrix evidence", () => {
       async (query) => {
         // Only the checkout route has in-window traffic, and it is green.
         const checkoutRoute = query.includes('route_path="/account/checkout-sessions/:sessionId"');
-        if (query.includes("work_signal_errors")) {
-          return 0;
-        }
         if (query.includes("histogram_quantile(0.95")) {
           return checkoutRoute ? 420 : null;
         }
@@ -346,7 +335,6 @@ describe("read consistency route matrix evidence", () => {
     const evidence = await runReadConsistencyRouteMatrixEvidence(
       { prometheusUrl: "https://prometheus.staging.chasesets.com", environment: "staging", window: "30m", checkedAt },
       async (query) => {
-        if (query.includes("work_signal_errors")) return 0;
         if (query.includes("histogram_quantile")) return null;
         return query.includes('route_path="/account/checkout-sessions/:sessionId"') ? 12 : 0;
       },
@@ -390,7 +378,6 @@ describe("read consistency route matrix evidence", () => {
     expect(queries.missingTargetContextCount).toContain('target_context_header=~"missing|present_invalid"');
     expect(queries.exactDependencyFallbackCount).toContain('receipt="present"');
     expect(queries.exactDependencyFallbackCount).toContain('wait_mode!="exact-dependency"');
-    expect(workSignalErrorRateQuery("30m")).toContain("chase_sets_projection_freshness_work_signal_errors_total");
   });
 
   it("collects route evidence through an injected Prometheus query function", async () => {
@@ -402,9 +389,6 @@ describe("read consistency route matrix evidence", () => {
         checkedAt,
       },
       async (query) => {
-        if (query.includes("work_signal_errors")) {
-          return 0;
-        }
         if (query.includes("histogram_quantile(0.95")) {
           return 420;
         }

@@ -219,7 +219,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function projectionFreshnessAuditMetricRecords(",
                 "\nexport function projectionInlineApplyOutcomeMetricRecord(",
             ),
-            0xcfcf_1332_0019_033b,
+            0x9103_4f9c_f652_9ab0,
         ),
         (
             part(
@@ -233,7 +233,7 @@ fn the_typescript_is_the_one_this_follows() {
             part(
                 OBSERVABILITY,
                 "const projectionFreshnessEvaluationCounter =",
-                "\nconst projectionFreshnessWakeRequestCounter =",
+                "\nconst projectionInlineApplyOutcomeCounter =",
             ),
             0x96e5_3de7_d4c1_3ab4,
         ),

@@ -18,7 +18,7 @@ import { UNFILTERED_COUNTING_RULE } from "./search-facet-store";
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const STORE = "discovery_search_unfiltered_counts";
 const SUMMARIES = "'field'::text AS kind";
-const CATEGORIES = "COUNT(DISTINCT item.catalog_item_id)";
+const CATEGORIES = "SELECT category_slug AS slug, COUNT(*)::integer AS count";
 const LOCK = "pg_try_advisory_xact_lock";
 // Roles are the server's, not the database's, so each run names its own.
 const READER = `stored_counts_reader_${randomBytes(8).toString("hex")}`;
