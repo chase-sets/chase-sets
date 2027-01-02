@@ -233,12 +233,12 @@ async function kept({ channels: db }: Side, since: number, without: readonly str
   for (const { name, row } of rows)
     if (!theirs || !theirs.test(String(row))) found.get(String(name))!.push(plain(String(row)));
   for (const rows of found.values()) rows.sort();
-  // An operation names its event's position too.
+  // An operation names its event's position too. What was in place already comes from a case here, without an event.
   expect(
     await all(
       db,
       `SELECT operation_id FROM channel_outbound_operations o LEFT JOIN event_store_events e ON e.event_id=o.source_event_id
-          WHERE e.global_position IS DISTINCT FROM o.source_global_position`,
+          WHERE e.global_position IS DISTINCT FROM o.source_global_position AND o.in_place_at IS NULL`,
     ),
   ).toEqual([]);
   return found;
@@ -689,6 +689,48 @@ it.skipIf(!config)(
           [run, JSON.stringify(rows)],
         );
       };
+
+      type Placed = Readonly<{ sequence?: number; name?: string }>;
+      /** Changes that asked for what an export already showed, so nothing was sent, as a report of them is kept. */
+      const placed = async (
+        store: string,
+        at: number,
+        listings: Readonly<Record<string, Shown>>,
+        { sequence = 1, name = "in_place" }: Placed = {},
+      ) => {
+        for (const [id, { sku, condition = nearMint, price = 1_000, quantity = 2 }] of Object.entries(listings)) {
+          const amount = { amountMinor: price, currency: "USD" };
+          const payload = quantity
+            ? { kind: "draft", draft: { price: amount, quantity } }
+            : { kind: "delist", delist: { lastPublishedPrice: amount, lastPublishedQuantity: 0 } };
+          const operation = [name, id, sequence].join("_");
+          await inChannels(
+            `INSERT INTO channel_outbound_operations (operation_id,connection_id,channel_listing_id,listing_id,operation_kind,listing_revision,
+                source_desired_state_sequence,payload,payload_digest,status,revision,next_attempt_at,link_write_state,source_event_id,
+                source_stream_id,source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at,
+                terminal_at,in_place_snapshot_id,in_place_external_listing_id,in_place_at)
+              VALUES ($1,$2,$3,'of_'||$3,$4,$5::bigint+6,$5,$6::text::jsonb,$7,'succeeded',2,$8::text::timestamptz,'applied',$1,$1,$5,1,$7,
+                $8::text::timestamptz,$8::text::timestamptz,$8::text::timestamptz,$1||'_export',$9,$8::text::timestamptz)`,
+            [
+              operation,
+              store,
+              id,
+              quantity ? "update" : "delist",
+              sequence,
+              JSON.stringify(payload),
+              digest(operation),
+              ago(at),
+              external(sku, condition),
+            ],
+          );
+        }
+      };
+      /** How a store's newest run by the seller's browser stands, and when that wrote something. */
+      const wrote = (store: string, at: number, { state = "awaiting-live-verification", live = true } = {}) =>
+        inChannels(
+          "UPDATE channel_sync_runs SET state=$2,upload_attempted_at=$3::text::timestamptz,move_attempted_at=CASE WHEN $4 THEN $3::text::timestamptz END WHERE run_id=$1",
+          [`${store}_run_${runs}`, state, ago(at), live],
+        );
 
       let orders = 0;
       type Ordered = Readonly<{ recorded?: boolean; state?: string; unread?: boolean; restated?: boolean }>;
@@ -1754,6 +1796,101 @@ it.skipIf(!config)(
         await retired("s_known", "s_new");
         console.info("s: health");
 
+        // A listing an export showed just as Chase Sets wants it was never sent. It is its own from then on, so a
+        // later edit there is asked about, and a drop is looked into.
+        const three = { v_one: { sku: "901" }, v_two: { sku: "902" }, v_three: { sku: "903" } };
+        const shownOf = (one: Partial<Shown> = {}) => [{ ...three.v_one, ...one }, three.v_two, three.v_three];
+        await connected("v");
+        await wants("v", three);
+        await uploaded("v", 6, shownOf());
+        await again("v-unsent", "v");
+        await placed("v", 6, three);
+        await again("v-in-place", "v");
+        await uploaded("v", 5, shownOf({ price: 1_200 }));
+        await again("v-edited", "v");
+        note("v-restored", await answered("v", "restore"));
+        await again("v-asked", "v");
+        // A change of our own, which nobody confirmed until a later export showed it.
+        await wants("v", { v_one: { sku: "901", price: 1_300 } });
+        await moved("v", null, { v_one: { sku: "901", price: 1_300 } });
+        await wrote("v", 4);
+        await again("v-sent", "v");
+        await uploaded("v", 3, shownOf({ price: 1_300 }));
+        await again("v-shown", "v");
+        await placed("v", 3, { v_one: { sku: "901", price: 1_300 } }, { sequence: 2 });
+        await again("v-found", "v");
+        // One that was proven counts from then on, and not what was in place before it.
+        await wants("v", { v_one: { sku: "901", price: 1_400 } });
+        await moved("v", 2, { v_one: { sku: "901", price: 1_400 } });
+        await again("v-proven", "v");
+        await uploaded("v", 1, shownOf({ price: 1_400 }));
+        await again("v-proven-shown", "v");
+        await uploaded("v", 0.5, shownOf({ price: 1_300 }));
+        await again("v-edited-back", "v");
+        await retired("v");
+
+        // An export shows what was written before it only past the time its clock may run ahead.
+        const times = { v_close: 4, v_clear: 6 };
+        await connected(Object.keys(times));
+        for (const [store, minutes] of Object.entries(times)) {
+          const listed = { [store + "_1"]: { sku: "904" } };
+          await wants(store, listed);
+          await moved(store, null, { [store + "_1"]: { sku: "904", price: 900 } });
+          await wrote(store, 3);
+          await placed(store, 3 - minutes / 60, listed);
+          await uploaded(store, 1, [{ sku: "904" }]);
+        }
+        await again("v-clocks", ...Object.keys(times));
+        await retired(...Object.keys(times));
+
+        // A quantity that fell since is asked after, whatever a run had left there before.
+        const before = ["v_fell", "v_fell_proven", "v_fell_unsure", "v_fell_staged"];
+        await connected(before);
+        for (const store of before) {
+          const full = { sku: "905", quantity: 5 };
+          await wants(store, { [store + "_1"]: { sku: "905", quantity: 3 } });
+          if (store !== "v_fell") {
+            await moved(store, store === "v_fell_proven" ? 7 : null, { [store + "_1"]: { ...full, price: 1_200 } });
+            if (store !== "v_fell_proven")
+              await wrote(store, 7, store === "v_fell_staged" ? { state: "application-unknown" } : {});
+          }
+          if (store === "v_fell_staged") {
+            await moved(store, null, { [store + "_1"]: full });
+            await wrote(store, 5, { state: "staged-applied", live: false });
+          }
+          await placed(store, 6, { [store + "_1"]: full });
+          await uploaded(store, 6, [full]);
+          await uploaded(store, 3, [{ sku: "905", quantity: 3 }]);
+        }
+        await again("v-fell", ...before);
+        await retired(...before);
+
+        // Which listing there it is: the one of its newest change, of a run or of what was in place.
+        const linkedAnew = ["v_twice", "v_moved", "v_filed"];
+        await connected(linkedAnew);
+        const [wrong, right] = [{ sku: "906" }, { sku: "907" }];
+        for (const store of linkedAnew) await wants(store, { [store + "_1"]: right });
+        await placed("v_twice", 4, { v_twice_1: wrong }, { name: "z" });
+        await placed("v_twice", 4, { v_twice_1: right }, { name: "a", sequence: 2 });
+        await moved("v_moved", 5, { v_moved_1: wrong });
+        await placed("v_moved", 4, { v_moved_1: right });
+        await imported("v_filed", { v_filed_1: wrong });
+        await placed("v_filed", 4, { v_filed_1: right });
+        for (const store of linkedAnew) await uploaded(store, 3, [right]);
+        await again("v-linked", ...linkedAnew);
+        await retired(...linkedAnew);
+
+        // One that is sold out here and there, and then is in stock again only there.
+        await connected("v_empty");
+        await wants("v_empty", { v_empty_1: { sku: "908", intent: "delist", shown: "delisted" } });
+        await placed("v_empty", 4, { v_empty_1: { sku: "908", quantity: 0 } });
+        await uploaded("v_empty", 4, [{ sku: "908", quantity: 0 }]);
+        await again("v-sold-out", "v_empty");
+        await uploaded("v_empty", 2, [{ sku: "908" }]);
+        await again("v-in-stock-there", "v_empty");
+        await retired("v_empty");
+        console.info("v: listings in place");
+
         // Only the native pass has a time limit. It begins no other run after 20 seconds, and a run goes on to no other
         // page after 35, so that what it began can still end.
         aside.push("t_large");
@@ -1929,6 +2066,22 @@ const RECEIPTS: readonly string[] = [
   "s-unlike=ran 1 1 1 health.1cba1f197acc612eb3c14a7a5f49b16e91dcb1400d8d414c7dc2a14df03fe62b:record-refused | failed: Conflicting reconciliation health delivery. Connection s_known, work 1cba1f197acc612eb3c14a7a5f49b16e91dcb1400d8d414c7dc2a14df03fe62b. | s_known completed 6: inSync 1, listingsReconciled 1; success drift",
   "s-unlike-waits=waiting: s_nobody",
   "s-unlike-over=ran 1 1 1 | processed 1 | s_known completed 7: inSync 1, listingsReconciled 1; success drift",
+  "v-unsent=ran 1 1 1 | processed 1 | v bounded-unknown 1: sourceUnavailable 3, listingsReconciled 3; 1 open: source:state source-unavailable open; success drift",
+  "v-in-place=ran 1 1 1 | processed 1 | v completed 2: inSync 3, listingsReconciled 3; 1 recovered-automatically: source:state source-unavailable recovered; desired-state succeeded; desired-state succeeded; desired-state succeeded; success drift",
+  "v-edited=ran 1 1 1 | processed 1 | v completed 3: inSync 2, foreignEdit 1, listingsReconciled 3; 2 open: listing:v_one foreign-edit open; desired-state succeeded; desired-state succeeded; desired-state succeeded; success drift",
+  "v-restored=1 settled 0 moved on",
+  "v-asked=ran 1 1 1 | processed 1 | v completed 4: inSync 2, foreignEdit 1, listingsReconciled 3; 2 open: listing:v_one foreign-edit open asked; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-sent=ran 1 1 1 | processed 1 | v bounded-unknown 5: inSync 2, sourceUnavailable 1, listingsReconciled 3; 3 open: listing:v_one foreign-edit open asked, source:state source-unavailable open; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-shown=ran 1 1 1 | processed 1 | v bounded-unknown 6: inSync 2, sourceUnavailable 1, listingsReconciled 3; 3 open: listing:v_one foreign-edit open asked, source:state source-unavailable open; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-found=ran 1 1 1 | processed 1 | v completed 7: inSync 3, listingsReconciled 3; 3 recovered-automatically: listing:v_one foreign-edit recovered asked, source:state source-unavailable recovered; desired-state succeeded; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-proven=ran 1 1 1 | processed 1 | v completed 8: inSync 3, listingsReconciled 3; 3 recovered-automatically: listing:v_one foreign-edit recovered asked, source:state source-unavailable recovered; desired-state succeeded; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-proven-shown=ran 1 1 1 | processed 1 | v completed 9: inSync 3, listingsReconciled 3; 3 recovered-automatically: listing:v_one foreign-edit recovered asked, source:state source-unavailable recovered; desired-state succeeded; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-edited-back=ran 1 1 1 | processed 1 | v completed 10: inSync 2, foreignEdit 1, listingsReconciled 3; 4 open: listing:v_one foreign-edit open asked; desired-state succeeded; desired-state succeeded; desired-state succeeded; desired-state succeeded; repush pending; success drift",
+  "v-clocks=ran 2 2 2 | processed 2 | v_close bounded-unknown 1: sourceUnavailable 1, listingsReconciled 1; 1 open: source:state source-unavailable open; desired-state succeeded; success drift | v_clear completed 1: inSync 1, listingsReconciled 1; desired-state succeeded; success drift",
+  "v-fell=ran 4 4 4 | processed 4 | v_fell completed 1: inSync 1, missedSaleGaps 1, listingsReconciled 1; 1 open: finding:pair structural open; persistent-sale-gap snapshot-quantity-drop-unaccounted; desired-state succeeded; success drift | v_fell_proven completed 1: inSync 1, missedSaleGaps 1, listingsReconciled 1; 1 open: finding:pair structural open; persistent-sale-gap snapshot-quantity-drop-unaccounted; desired-state succeeded; success drift | v_fell_unsure completed 1: inSync 1, missedSaleGaps 1, listingsReconciled 1; 1 open: finding:pair structural open; persistent-sale-gap snapshot-quantity-drop-unaccounted; desired-state succeeded; success drift | v_fell_staged completed 1: inSync 1, missedSaleGaps 1, listingsReconciled 1; 1 open: finding:pair structural open; persistent-sale-gap snapshot-quantity-drop-unaccounted; desired-state succeeded; success drift",
+  "v-linked=ran 3 3 3 | processed 3 | v_twice completed 1: inSync 1, listingsReconciled 1; desired-state succeeded; desired-state succeeded; success drift | v_moved completed 1: inSync 1, listingsReconciled 1; desired-state succeeded; success drift | v_filed completed 1: inSync 1, listingsReconciled 1; desired-state succeeded; success drift",
+  "v-sold-out=ran 1 1 1 | processed 1 | v_empty completed 1: listingsReconciled 1; desired-state succeeded; success drift",
+  "v-in-stock-there=ran 1 1 1 | processed 1 | v_empty completed 2: structural 1, listingsReconciled 1; 1 open: finding:state structural open; unmapped-channel-state channel-state-link-not-found; desired-state succeeded; success drift",
   "t-slowly=ran 2 1 1 | t_large bounded-unknown 1: inSync 1000, missedSaleGaps 4, sourceUnavailable 1, listingsReconciled 1000; 1 open: finding:pair structural open, finding:pair structural open, finding:pair structural open, finding:pair structural open, source:state source-unavailable open; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; success drift untold | t_next has no run",
   "t-over=ran 2 2 2 | processed 2 | t_large completed 2: inSync 1001, missedSaleGaps 4, listingsReconciled 1001; 1 open: finding:pair structural open, finding:pair structural open, finding:pair structural open, finding:pair structural open, source:state source-unavailable recovered; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; success drift | t_next completed 1: inSync 1, listingsReconciled 1; success drift",
   "t-incumbent=t_large completed 1: inSync 1001, missedSaleGaps 4, listingsReconciled 1001; 1 open: finding:pair structural open, finding:pair structural open, finding:pair structural open, finding:pair structural open; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; persistent-sale-gap snapshot-quantity-drop-unaccounted; success drift",

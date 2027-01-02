@@ -3,7 +3,7 @@ use super::{Asked, IDS_TS, Reply, asking, nothing_found, replies};
 use crate::{
     condition::Condition,
     draft::{self, Found, offers, publish, save},
-    judge::{Facts, New, Scope, Stopped, judge},
+    judge::{Facts, New, Problem as Fault, Scope, Slab, Stopped, judge},
     matching::{Assignment, Link},
 };
 use chase_sets_channels_desired_state_runner::compose::{Connection, Listing, Quantity, Settings};
@@ -11,7 +11,6 @@ use chase_sets_channels_ebay_setup_check_runner::problems::{LOCATION, Problem, R
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use chase_sets_channels_outbound_operations_runner::offer::Refusal;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 const RAW: [(&str, &str); 2] = [
     ("dim_seed_form", "chc_seed_form_raw"),
@@ -22,6 +21,7 @@ const SLAB: [(&str, &str); 3] = [
     ("dim_seed_grading_company", "chc_seed_grading_company_psa"),
     ("dim_seed_grade", "chc_seed_grade_mint_9"),
 ];
+const NEW_TS: &str = include_str!("../../../../../ebay-publication/domain/new-listing.ts");
 const PHOTO: &str = "https://photos.example/1.webp";
 
 fn scope() -> Scope {
@@ -35,7 +35,7 @@ fn scope() -> Scope {
             id: "conn".into(),
             account: "acc".into(),
             provider: "ebay".into(),
-            active: true,
+            connected: true,
         },
         settings: Settings::default(),
         setup: Selection {
@@ -49,7 +49,7 @@ fn scope() -> Scope {
         },
         problems: Vec::new(),
         scan: nothing_found(),
-        listed: HashSet::new(),
+        listed: Vec::new(),
     }
 }
 
@@ -278,13 +278,21 @@ fn catalogs_own_name_for_a_game_comes_first() {
         &[("one", Some(" "))],
         &[("one", None)],
     ] {
-        refused("not one game", &scope(), |it| filed(it, several));
+        refused("not one game", Fault::Game, &scope(), |it| {
+            filed(it, several)
+        });
     }
 }
 
-fn refused(what: &str, scope: &Scope, change: impl FnOnce(&mut Facts)) {
+fn refused(
+    what: &str,
+    why: impl Into<Option<Fault>>,
+    scope: &Scope,
+    change: impl FnOnce(&mut Facts),
+) {
     let judged = judge(scope, &facts(change));
-    assert_eq!(judged, Err(Stopped::Other), "{what}");
+    let why = why.into().map_or(Stopped::Unavailable, Stopped::Problem);
+    assert_eq!(judged, Err(why), "{what}");
 }
 
 #[test]
@@ -308,18 +316,22 @@ fn a_card_waits_only_for_what_is_wrong_with_its_own_setup() {
         (LOCATION, "warehouse-1", Reason::Unusable),
     ] {
         let judged = judge(&with(&[problem]), &same());
-        assert_eq!(judged, Err(Stopped::Setup), "{problem:?}");
+        assert_eq!(judged, Err(Stopped::SETUP), "{problem:?}");
     }
     let elsewhere = (LOCATION, "warehouse-2", Reason::Missing);
     assert_eq!(judge(&with(&[elsewhere]), &same()), Ok(card()));
     let both = with(&[elsewhere, (LOCATION, "warehouse-1", Reason::Missing)]);
-    assert_eq!(judge(&both, &same()), Err(Stopped::Setup));
+    assert_eq!(judge(&both, &same()), Err(Stopped::SETUP));
 
     // Another reason comes first: such a card does not wait for the setup.
     let broken = with(&[("return", "return-1", Reason::Missing)]);
-    refused("no price", &broken, |it| it.listing.price = None);
-    refused("no storage", &broken, |it| it.storage = None);
-    refused("sold out", &broken, |it| {
+    refused("no price", Fault::Price, &broken, |it| {
+        it.listing.price = None
+    });
+    refused("no storage", Fault::Location, &broken, |it| {
+        it.storage = None
+    });
+    refused("sold out", None, &broken, |it| {
         it.listing.quantity = Quantity::Units(0)
     });
 }
@@ -333,14 +345,19 @@ fn a_card_the_seller_has_to_look_at_is_left() {
     };
     let same = |_: &mut Facts| {};
     let held = within(|it| it.scan.held_items = vec!["itm_01-A".into()]);
-    refused("a held item", &held, same);
+    refused("a held item", Fault::Matches, &held, same);
     let held = within(|it| it.scan.held_products = vec!["567".into()]);
-    refused("a held product", &held, same);
-    for managed in [false, true] {
+    refused("a held product", Fault::Matches, &held, same);
+    // Only one that Chase Sets manages here is nothing to look at.
+    for (managed, connection, why) in [
+        (false, "conn", Some(Fault::Matches)),
+        (true, "another", Some(Fault::Matches)),
+        (true, "conn", None),
+    ] {
         let mut known = scope();
         known.scan.assigned = vec![Assignment {
             link: Link {
-                connection_id: "conn".into(),
+                connection_id: connection.into(),
                 binding_id: "seller".into(),
                 channel_listing_id: "cl".into(),
                 listing_id: "listing-synthetic".into(),
@@ -351,19 +368,28 @@ fn a_card_the_seller_has_to_look_at_is_left() {
             },
             managed,
         }];
-        refused("one it is already sold by", &known, same);
+        refused("one it is already sold by", why, &known, same);
     }
     let left = within(|it| it.settings.excluded = vec!["listing-synthetic".into()]);
-    refused("left out", &left, same);
+    refused("left out", Fault::Settings, &left, same);
+    // A missing price counts for more than the seller's own rules, and being sold out for most.
+    refused("left out", Fault::Price, &left, |it| {
+        it.listing.price = None
+    });
+    refused("left out", None, &left, |it| {
+        it.listing.quantity = Quantity::Units(0)
+    });
     let left = within(|it| it.settings.categories = Some(vec!["another".into()]));
-    refused("a category left out", &left, same);
+    refused("a category left out", Fault::Settings, &left, same);
 
     let all = &scope();
-    refused("sealed", all, |it| choose(&mut it.listing, &[]));
-    refused("no game", all, |it| {
+    refused("sealed", Fault::Sealed, all, |it| {
+        choose(&mut it.listing, &[])
+    });
+    refused("no game", Fault::Game, all, |it| {
         it.listing.categories = vec!["another".into()];
     });
-    refused("an unknown condition", all, |it| {
+    refused("an unknown condition", Fault::Condition, all, |it| {
         let scale = ("dim_seed_condition", "another-scale");
         choose(&mut it.listing, &[RAW[0], scale]);
     });
@@ -372,36 +398,81 @@ fn a_card_the_seller_has_to_look_at_is_left() {
         ("below eBay's least", Some(("0.98", "USD"))),
         ("another currency", Some(("20.00", "EUR"))),
     ] {
-        refused(what, all, |it| {
+        refused(what, Fault::Price, all, |it| {
             it.listing.price = amount.map(|(a, c)| (a.into(), c.into()));
         });
     }
     let least = ready(|it| it.listing.price = Some(("0.99".into(), "USD".into())));
     assert_eq!(least.price, 99);
-    refused("another storage", all, |it| {
+    refused("another storage", Fault::Location, all, |it| {
         it.storage = Some("storage-2".into())
     });
-    refused("no storage", all, |it| it.storage = None);
-    refused("low stock", all, |it| {
+    refused("no storage", Fault::Location, all, |it| it.storage = None);
+    refused("low stock", Fault::Settings, all, |it| {
         it.listing.quantity = Quantity::Withheld
     });
-    refused("sold out", all, |it| {
+    refused("sold out", None, all, |it| {
         it.listing.quantity = Quantity::Units(0)
     });
-    refused("paused", all, |it| {
+    refused("paused", None, all, |it| {
         it.listing.status = "paused".into();
         it.listing.pause = Some("seller".into());
     });
-    refused("no name", all, |it| it.listing.texts[0] = None);
+    refused("no name", None, all, |it| it.listing.texts[0] = None);
+    let unread = judge(all, &facts(|it| it.listing.option_key = "another".into()));
+    assert_eq!(unread, Err(Stopped::Unread));
+}
+
+#[test]
+fn a_seller_is_told_the_first_thing_that_stops_a_card() {
+    type Change = fn(&mut Facts);
+    // Each comes before those after it.
+    let all: [(Fault, Change); 5] = [
+        (Fault::Sealed, |it| choose(&mut it.listing, &[])),
+        (Fault::Game, |it| it.listing.categories = vec!["x".into()]),
+        (Fault::Condition, |it| {
+            if it.listing.options != json!([]) {
+                let scale = ("dim_seed_condition", "another-scale");
+                choose(&mut it.listing, &[RAW[0], scale]);
+            }
+        }),
+        (Fault::Price, |it| {
+            it.listing.price = Some(("0.98".into(), "USD".into()));
+        }),
+        (Fault::Location, |it| it.storage = None),
+    ];
+    let mut broken = scope();
+    broken.problems = vec![Problem {
+        item: "return",
+        key: "return-1".into(),
+        reason: Reason::Missing,
+    }];
+    for (at, (first, _)) in all.iter().enumerate() {
+        refused(first.as_str(), *first, &broken, |it| {
+            all[at..].iter().for_each(|(_, change)| change(it));
+        });
+    }
+    assert_eq!(judge(&broken, &facts(|_| {})), Err(Stopped::SETUP));
+
+    let listed = "export const newListingProblems = [";
+    let (_, rest) = NEW_TS.split_once(listed).unwrap();
+    let (told, _) = rest.split_once(']').unwrap();
+    let told: Vec<&str> = told.split('"').skip(1).step_by(2).collect();
+    assert_eq!(told, Fault::ALL.map(Fault::as_str));
 }
 
 #[test]
 fn a_slab_that_ebay_has_already_is_left_and_every_other_card_is_not() {
     let mut scope = scope();
+    let seen = |certificate: &str| Slab {
+        title: Some(format!("PSA 9 {certificate}")),
+        certificate: certificate.into(),
+    };
     // One without a number that identifies it is no other's.
-    scope.listed = ["12345678", "N/A"].map(str::to_owned).into();
+    scope.listed = ["12345678", "N/A"].map(seen).into();
     let same = |it: &mut Facts| slab(it, &json!("# 1234 5678"));
-    refused("the same slab", &scope, same);
+    let on_ebay = Err(Stopped::OnEbay(seen("12345678")));
+    assert_eq!(judge(&scope, &facts(same)), on_ebay);
     for other in [json!("87654321"), json!("N/A"), Value::Null] {
         let judged = judge(&scope, &facts(|it| slab(it, &other)));
         assert!(judged.is_ok(), "{other}");
@@ -414,9 +485,9 @@ fn a_slab_that_ebay_has_already_is_left_and_every_other_card_is_not() {
         key: "return-1".into(),
         reason: Reason::Missing,
     }];
-    refused("the same slab", &scope, same);
+    assert_eq!(judge(&scope, &facts(same)), on_ebay);
     let raw = judge(&scope, &facts(|_| {}));
-    assert_eq!(raw, Err(Stopped::Setup));
+    assert_eq!(raw, Err(Stopped::SETUP));
 }
 
 /// Where a request went, without what every address starts with.

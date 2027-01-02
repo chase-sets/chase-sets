@@ -926,7 +926,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(listCall?.values).toEqual(["active", "pokemon", "pokemon", JSON.stringify(["cards"]), "pokemon", 25]);
     expect(calls.some((call) => call.sql.startsWith("SELECT COUNT(*) AS count"))).toBe(true);
     expect(calls.some((call) => call.sql.includes("AS summaries"))).toBe(true);
-    expect(calls.some((call) => call.sql.includes("AS slug, COUNT(DISTINCT item.catalog_item_id)"))).toBe(true);
+    expect(calls.some((call) => call.sql.includes("category_slug AS slug, COUNT(*)::integer AS count"))).toBe(true);
   });
 
   it.each([
@@ -1446,7 +1446,10 @@ describe("searchDiscoveryItems facets", () => {
       expect(facet.sql).toContain("market.lowest_price_amount >=");
       expect(facet.sql).toContain("market.lowest_price_amount <=");
       expect(facet.sql).toContain("COUNT(DISTINCT price_currency_code) = 1");
-      expect(facet.sql).toContain("catalog_options AS MATERIALIZED");
+      // The options come from the distinct dimension lists, and only an item with activity has its own list read.
+      expect(facet.sql).toContain("GROUP BY item.dimension_list_key");
+      expect(facet.sql).toContain("AND item.catalog_item_id = activity.catalog_catalog_item_id");
+      expect(facet.sql).not.toContain("SELECT DISTINCT item.catalog_item_id, facet.value");
       expect(facet.values).toContain(JSON.stringify([{ dimensionId: "condition", optionId: "mint" }]));
       expect(facet.values).not.toContain(JSON.stringify([{ dimensionId: "finish", optionId: "foil" }]));
       expect(facet.values.slice(-2)).toEqual(["10", "30"]);

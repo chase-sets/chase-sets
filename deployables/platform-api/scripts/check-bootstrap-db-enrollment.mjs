@@ -97,8 +97,8 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         identity: "de799f65824dcee1",
       },
       {
-        name: "publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables",
-        identity: "a5baa5636855e91b",
+        name: "publishes the existing 154-Product bootstrap profile atomically through context and replaces all six consumer tables",
+        identity: "fd426f8d94ce6c6d",
       },
       {
         name: "resumes the real representative commerce command after offer acceptance without duplicate creation events",
@@ -222,10 +222,6 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         name: "completes representative commerce seeds, projections, fan-outs and post-state",
         identity: "461226b7d876abba",
       },
-      {
-        name: "completes admin-QA fixtures and retains their seeded identity post-state",
-        identity: "9e7b99abfd2756ab",
-      },
     ],
   },
   "bootstrap-scenario.db.test.ts": {
@@ -264,7 +260,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
-        identity: "119d53278b4453d7",
+        identity: "59b4ad33569ecf32",
       },
       {
         name: "NC-1 resumes an undrained Dimension seed without duplicate creation",

@@ -41,22 +41,6 @@ export async function upsertApiKeySecret(
   );
 }
 
-export async function getApiKeySecretByPrefix(db: PgQueryable, keyPrefix: string) {
-  const result = await db.query<{
-    api_key_id: string;
-    user_id: string;
-    key_prefix: string;
-    secret_hash: string;
-  }>(
-    `SELECT api_key_id, user_id, key_prefix, secret_hash
-     FROM identity_api_key_secrets
-     WHERE key_prefix = $1`,
-    [keyPrefix],
-  );
-
-  return result.rows[0] ?? null;
-}
-
 export async function deleteApiKeySecret(db: PgQueryable, apiKeyId: string) {
   await db.query(`DELETE FROM identity_api_key_secrets WHERE api_key_id = $1`, [apiKeyId]);
 }

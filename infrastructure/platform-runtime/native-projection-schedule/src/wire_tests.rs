@@ -143,7 +143,12 @@ fn the_worker_names_groups_and_then_starts() {
     other.revision = 5;
     assert!(scheduled(other, reset, &[50], status).is_none());
 
-    for (turns, expected) in [("one", false), ("small", true)] {
+    let turns = [
+        ("one", Beside::None),
+        ("small", Beside::Small),
+        ("any", Beside::Any),
+    ];
+    for (turns, expected) in turns {
         let line = format!(r#"{{"start":{{"pollMs":1000,"turns":"{turns}"}}}}"#);
         let Some(Asked::Start { poll, beside }) = asked(&line) else {
             panic!("{line}");
@@ -188,7 +193,16 @@ fn each_event_is_one_line_that_names_its_group() {
             },
             json!({"event": "recovery", "group": "checkout-cart", "outcome": "failed", "reason": "why"}),
         ),
-        (Event::Looked, json!({"event": "looked"})),
+        (
+            Event::Recovering { group: 0 },
+            json!({"event": "recovering", "group": "checkout-cart"}),
+        ),
+        (
+            Event::Looked {
+                waited: Duration::from_millis(1_500),
+            },
+            json!({"event": "looked", "waitedMs": 1_500}),
+        ),
         (
             Event::Unread {
                 contexts: vec!["ordering"],

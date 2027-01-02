@@ -6,6 +6,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import {
   decideMarketplaceOffer,
   evolveMarketplaceOffer,
@@ -346,7 +347,7 @@ export function createBuyerOfferPolicyRuntime(
         context,
       );
     } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
+      if (isStoreConflict(error)) {
         throw new BuyerOfferPolicyError("stale_preview", "Policy or selected Offers changed. Request a fresh preview.");
       }
       // An event says every selected Offer with its evidence, so how many fit depends on that evidence.

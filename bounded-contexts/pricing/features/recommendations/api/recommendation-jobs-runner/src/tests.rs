@@ -1277,7 +1277,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS_TS,
             "          workflowName: \"pricing.recommendation-jobs\",",
             "    ...(processNextEvaluationJob ",
-            0x4e2b_2460_86b2_6da2,
+            0x217f_70eb_8906_5cba,
         ),
     ];
     let changed: Vec<_> = pins

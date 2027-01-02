@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { describe, expect, it, vi } from "vitest";
 import { discoverEbayOffers } from "../api/listing-discovery";
 import { EbayAnswerRefused } from "../api/provider-answers";
@@ -409,6 +410,62 @@ const discover = (first: unknown, second: unknown) =>
   );
 const items = { total: 1, inventoryItems: [inventory] },
   offers = { total: 1, offers: [published] };
+
+describe("slabs of a grading company eBay only calls Other", () => {
+  const { ags, fcg } = catalogSeedIds.dimensions.gradingCompany.optionIds;
+  const stocked = (unnamedGrader: string): Stock => ({ ...item, graded: true, certificate: "777", unnamedGrader });
+  const offered = (title: string | null): EbayOffer => ({ ...offer, title, certificate: "777" });
+
+  it.each([
+    ["Dragonite AGS 9", ags, 1],
+    ["Dragonite FCG 9", ags, 0],
+    ["Dragonite FCG 9", fcg, 1],
+    ["Dragonite 9", ags, 0],
+    ["Dragonite AGS FCG 9", ags, 0],
+    [null, ags, 0],
+  ])("links the listing %s only to the company its title names", (title, company, linked) => {
+    const found = match([offered(title)], [stocked(company)]);
+    expect(found.screen.linked).toBe(linked);
+    // A slab that could still be this one is not listed again.
+    expect(found.scan.heldItems).toEqual(linked ? [] : ["item"]);
+  });
+
+  it("reads the title from the search when the Inventory API leaves it out", () => {
+    const census = (title: string): LegacyCensus => ({
+      status: "complete",
+      listings: [
+        {
+          listingId: "123",
+          title,
+          format: "FIXED_PRICE",
+          marketplace: "EBAY_US",
+          onHold: false,
+          lotSize: null,
+          items: [],
+        },
+      ],
+    });
+    const linked = (title: string) =>
+      matchEbayListings(scope, [offered(null)], [stocked(ags)], null, { intent: "scan" }, census(title)).screen.linked;
+    expect([linked("Dragonite AGS 9"), linked("Dragonite FCG 9")]).toEqual([1, 0]);
+
+    // Left unmatched once, it is looked at again when the seller corrects the title.
+    const run = (title: string, previous: Scan | null, command: Parameters<typeof matchEbayListings>[4]) =>
+      matchEbayListings(scope, [offered(null)], [stocked(ags)], previous, command, census(title));
+    const first = run("Dragonite 9", null, { intent: "scan" });
+    const left = run("Dragonite 9", first.scan, {
+      intent: "review",
+      proof: first.screen.proof,
+      choices: [first.screen.rows[0]!.leaveKey!],
+    });
+    expect(left.scan.dismissed).toHaveLength(1);
+    expect(run("Dragonite 9", left.scan, { intent: "scan" }).scan.dismissed).toHaveLength(1);
+    expect(run("Dragonite AGS 9", left.scan, { intent: "scan" })).toMatchObject({
+      screen: { linked: 1 },
+      scan: { dismissed: [] },
+    });
+  });
+});
 
 describe("Sandbox inventory and offer observations", () => {
   it("reads how many units sold, and tells a listing without stock from one with a problem", async () => {

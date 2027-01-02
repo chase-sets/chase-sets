@@ -365,7 +365,7 @@ describe("shared E2E setup regression and enforcement", () => {
     },
   );
 
-  it("preserves matrix, budgets, retries and success-only publication wiring", () => {
+  it("preserves matrix, budgets, retries and flake report wiring", () => {
     const workflow = parseYaml(headWorkflow);
     const job = workflow.jobs["e2e-tests"];
     expect(job.name).toBe("E2E Tests (${{ matrix.suite_batch }})");
@@ -375,9 +375,6 @@ describe("shared E2E setup regression and enforcement", () => {
       matrix: { suite_batch: "${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}" },
     });
     expect(job.steps.find(({ id }) => id === "e2e-producer")["continue-on-error"]).toBeUndefined();
-    expect(job.steps.find(({ name }) => name === "Upload successful responsive evidence").if).toBe(
-      "steps.responsive-evidence.outputs.publish == 'true'",
-    );
     expect(job.steps.find(({ name }) => name === "Publish Playwright flake report")).toMatchObject({
       if: "${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
       uses: "./.github/actions/publish-playwright-flake-report",
@@ -745,7 +742,7 @@ describe("shared CI gate plan", () => {
     });
   });
 
-  it("gives a secret, a write permission or an environment to two jobs only, and only after Change Scope", () => {
+  it("gives a secret, a write permission or an environment to the preview deploy only, and only after Change Scope", () => {
     const workflow = parseYaml(headWorkflow);
     const canChangeSomething = ({ permissions, environment, ...job }) =>
       environment !== undefined ||
@@ -761,24 +758,23 @@ describe("shared CI gate plan", () => {
     const privileged = Object.entries(workflow.jobs)
       .filter(([, job]) => [job, ...called(job)].some(canChangeSomething))
       .map(([id]) => id);
-    expect(privileged).toEqual(["docker-image", "preview-deploy-smoke"]);
+    expect(privileged).toEqual(["preview-deploy-smoke"]);
 
     const outputs = new Proxy({}, { get: () => "true" });
     for (const id of privileged) {
       const job = workflow.jobs[id];
       const needs = [job.needs].flat();
-      const admits = (result, cancelled = false) =>
+      const admits = (result) =>
         runInNewContext(job.if, {
           needs: {
             ...Object.fromEntries(needs.map((need) => [need, { result: "success", outputs }])),
             "change-scope": { result, outputs },
           },
           always: () => true,
-          cancelled: () => cancelled,
+          cancelled: () => false,
         });
       expect(admits("success"), id).toBe(true);
       for (const result of ["failure", "cancelled", "skipped"]) expect(admits(result), id).toBe(false);
-      if (id === "docker-image") expect(admits("success", true)).toBe(false);
     }
   });
 
@@ -1133,6 +1129,9 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/support/system.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
+      "scripts/dev-native-worker.mjs",
+      "scripts/lib/worker-without-node.mjs",
       "scripts/platform-compose-ingress.mjs",
       "deployables/platform-worker/native/src/bin/discovery-projections.rs",
       "deployables/platform-worker/native/Cargo.lock",
@@ -1247,6 +1246,9 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/admin/support/seed-contract-gap.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
+      "scripts/dev-native-worker.mjs",
+      "scripts/lib/worker-without-node.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
     ];
@@ -1319,6 +1321,9 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
+      "scripts/dev-native-worker.mjs",
+      "scripts/lib/worker-without-node.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
       "scripts/playwright-chromium-install.mjs",
@@ -1439,6 +1444,7 @@ describe("shared CI gate plan", () => {
     }
     expect(restores.sort()).toEqual([
       ".github/actions/corten-pilot-check/action.yml",
+      ...Array(2).fill(".github/workflows/native-browser.yml"),
       ".github/workflows/native-discovery-host-cache.yml",
       ...Array(6).fill(".github/workflows/platform-pr.yml"),
       ".github/workflows/release-route-pictures.yml",

@@ -95,7 +95,7 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: TALK,
-                asked: Some(Asked::Larger(LONGEST)),
+                asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
             },
         ],
         projections: &[],
@@ -318,6 +318,9 @@ impl AgentTools {
                     None => calls.call(offer, params, calling).await?,
                     Some(named) => calls.read(offer, name, named, calling).await?,
                 };
+                let Some(told) = told else {
+                    return Ok(Answer::relayed());
+                };
                 let (name, told, lacks) = match told {
                     Told::Result(told) => ("result", told, vec![]),
                     Told::Error(told) => ("error", told, vec![]),
@@ -376,6 +379,11 @@ pub(crate) fn echoed(id: &Value) -> Option<Value> {
 }
 
 impl Answers for AgentTools {
+    /// What is called is only known once the body is read.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == TALK && self.calls.as_ref().is_some_and(Calls::is_slow)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }

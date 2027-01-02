@@ -1,12 +1,18 @@
 //! What the native jobs ask eBay: tokens of its identity service, as
 //! `createEbayOAuthProvider` asks it, and what a seller has there.
-use crate::{Environment, Invalid, Refresh, TokenSet};
+use crate::{
+    Environment, Invalid, Refresh, TokenSet,
+    credential::{member, members},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_projection_runner::js;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, StatusCode, Url, header, redirect::Policy};
+use ring::rand::{SystemRandom, generate};
 use serde_json::Value;
 use std::{
     fmt,
+    future::Future,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{Instant, timeout_at};
@@ -17,6 +23,10 @@ pub const REVOCATION: Duration = Duration::from_secs(10);
 const TRIES: u32 = 3;
 /// The longest a refresh may take, as the incumbent allows it.
 pub const REFRESHING: Duration = Duration::from_secs(20);
+/// The longest eBay may take to say who signed in and to give tokens for them.
+pub const SIGNING_IN: Duration = Duration::from_secs(20);
+/// The most bytes an eBay user's id may take.
+const USER: usize = 1024;
 /// The most bytes an answer may take, where no more is allowed (`readEbayProviderJson`).
 pub const ANSWER: usize = 65536;
 /// The longest a call may take with its answer, and the most bytes that may have
@@ -59,6 +69,10 @@ pub struct Ebay {
     base: String,
     /// Where the Listing API is.
     listings: String,
+    /// Where it says who a token is for.
+    identity: String,
+    /// Where a seller signs in. Only their browser goes there.
+    consent: &'static str,
     client: Client,
 }
 
@@ -98,12 +112,19 @@ impl Ebay {
     }
 
     fn new(environment: Environment, client_id: &str, client_secret: &str) -> Option<Self> {
-        let (base, listings) = match environment {
-            Environment::Sandbox => (
+        let [base, listings, identity, consent] = match environment {
+            Environment::Sandbox => [
                 "https://api.sandbox.ebay.com",
                 "https://graphqlapi.sandbox.ebay.com",
-            ),
-            Environment::Production => ("https://api.ebay.com", "https://graphqlapi.ebay.com"),
+                "https://apiz.sandbox.ebay.com",
+                "https://auth.sandbox.ebay.com",
+            ],
+            Environment::Production => [
+                "https://api.ebay.com",
+                "https://graphqlapi.ebay.com",
+                "https://apiz.ebay.com",
+                "https://auth.ebay.com",
+            ],
         };
         let client = Client::builder()
             .no_proxy()
@@ -117,6 +138,8 @@ impl Ebay {
             client_secret: Zeroizing::new(client_secret.to_owned()),
             base: base.to_owned(),
             listings: listings.to_owned(),
+            identity: identity.to_owned(),
+            consent,
             client,
         })
     }
@@ -126,11 +149,53 @@ impl Ebay {
         let port = Url::parse(base).ok()?.port()?;
         self.base = format!("http://127.0.0.1:{port}");
         self.listings.clone_from(&self.base);
+        self.identity.clone_from(&self.base);
         (base == self.base).then_some(self)
     }
 
     pub fn environment(&self) -> Environment {
         self.environment
+    }
+
+    /// Where a seller allows at eBay what `scopes` name. eBay sends them back to what it
+    /// knows as `ru_name`, with `state`.
+    pub fn consent(&self, ru_name: &str, scopes: &[&str], state: &str) -> String {
+        let mut asked = form_urlencoded::Serializer::new(String::new());
+        asked
+            .append_pair("client_id", &self.client_id)
+            .append_pair("redirect_uri", ru_name)
+            .append_pair("response_type", "code")
+            .append_pair("scope", &scopes.join(" "))
+            .append_pair("state", state);
+        format!("{}/oauth2/authorize?{}", self.consent, asked.finish())
+    }
+
+    /// Asks eBay, once each, for the tokens of a seller who came back with `code`
+    /// (`exchange`), and then for their user's id there (`identity`). eBay takes a code
+    /// once, so tokens whose answer never came are lost.
+    pub async fn sign_in(
+        &self,
+        code: &str,
+        ru_name: &str,
+    ) -> Result<(TokenSet, Zeroizing<String>), Unanswered> {
+        let until = Instant::now() + SIGNING_IN;
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", ru_name),
+        ];
+        let body = told(until, self.post("", &fields)).await?;
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = since.ok().and_then(|it| i64::try_from(it.as_millis()).ok());
+        let tokens = now.and_then(|now| TokenSet::first(&body, now));
+        let tokens = tokens.ok_or(Unanswered::Invalid)?;
+        let request = self
+            .client
+            .get(format!("{}/commerce/identity/v1/user/", self.identity))
+            .bearer_auth(tokens.access_token.as_str());
+        let body = told(until, request.send()).await?;
+        let user = user(&body).ok_or(Unanswered::Invalid)?;
+        Ok((tokens, user))
     }
 
     /// Asks eBay, once, for tokens to go on with (`refresh`). None when there is no
@@ -189,6 +254,31 @@ impl Ebay {
             .header(header::ACCEPT, "application/json")
             .header(header::ACCEPT_LANGUAGE, LANGUAGE);
         request.send().await.ok().map(Reply)
+    }
+
+    /// Asks eBay, once, to keep or turn on the location `path` names, as the seller whose access token
+    /// this is (`writeEbayLocation`). The status it answers with, or None for no answer. Neither says that
+    /// the location is there, which only eBay's own list does. The caller bounds the time it may take.
+    pub async fn keep_location(
+        &self,
+        path: &str,
+        access_token: &str,
+        body: Option<String>,
+    ) -> Option<u16> {
+        let request = self
+            .client
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(access_token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE)
+            .header(header::CONTENT_LANGUAGE, LANGUAGE);
+        let request = match body {
+            Some(body) => request.body(body),
+            // As fetch sends it. The client leaves it out.
+            None => request.header(header::CONTENT_LENGTH, 0),
+        };
+        let reply = Reply(request.send().await.ok()?);
+        (!reply.elsewhere()).then(|| reply.status())
     }
 
     /// Asks eBay, once, about listings that its Inventory API does not show, as the seller
@@ -271,16 +361,27 @@ impl Ebay {
     /// for no answer: whether eBay did what it was asked is not known then, and the
     /// caller has to look before it asks again.
     pub async fn send(&self, call: Call, path: &str, access_token: &str) -> Option<Answered> {
-        self.send_within(CALLING, call, path, access_token).await
+        self.ask(call, path, access_token).await.ok()
     }
 
-    pub(crate) async fn send_within(
+    /// `send`, which also tells no answer from a success that cannot be read. That one leaves
+    /// as open what eBay did, and its status is the error.
+    pub async fn ask(
+        &self,
+        call: Call,
+        path: &str,
+        access_token: &str,
+    ) -> Result<Answered, Option<u16>> {
+        self.ask_within(CALLING, call, path, access_token).await
+    }
+
+    pub(crate) async fn ask_within(
         &self,
         longest: Duration,
         call: Call,
         path: &str,
         access_token: &str,
-    ) -> Option<Answered> {
+    ) -> Result<Answered, Option<u16>> {
         let until = Instant::now() + longest;
         let (method, body) = match call {
             Call::Get => (Method::GET, None),
@@ -303,19 +404,22 @@ impl Ebay {
             None if method == Method::POST => request.header(header::CONTENT_LENGTH, 0),
             None => request,
         };
-        let reply = Reply(timeout_at(until, request.send()).await.ok()?.ok()?);
+        let Ok(Ok(sent)) = timeout_at(until, request.send()).await else {
+            return Err(None);
+        };
+        let reply = Reply(sent);
         if reply.elsewhere() {
-            return None;
+            return Err(None);
         }
         let (status, ok) = (reply.status(), reply.ok());
         // eBay answers a stored item or offer without a body.
         if stores && ok {
-            return Some(Answered::bare(status));
+            return Ok(Answered::bare(status));
         }
         match timeout_at(until, reply.json(CALLED)).await.ok().flatten() {
-            Some(answer) => Some(Answered::read(status, answer)),
-            None if ok => None,
-            None => Some(Answered::bare(status)),
+            Some(answer) => Ok(Answered::read(status, answer)),
+            None if ok => Err(Some(status)),
+            None => Ok(Answered::bare(status)),
         }
     }
 
@@ -342,16 +446,67 @@ impl Ebay {
         action: &str,
         fields: &[(&str, &str)],
     ) -> Result<reqwest::Response, reqwest::Error> {
-        let mut body = form_urlencoded::Serializer::new(String::new());
-        body.extend_pairs(fields);
+        // The writer may not be held while eBay is waited for.
+        let body = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
         self.client
             .post(format!("{}/identity/v1/oauth2/token{action}", self.base))
             .basic_auth(&self.client_id, Some(self.client_secret.as_str()))
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body.finish())
+            .body(body)
             .send()
             .await
     }
+}
+
+/// Why eBay gave nothing to go on with for a seller who signed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unanswered {
+    /// It gave no answer, or refused.
+    Unavailable,
+    /// Its answer broke off, or is not what it gives.
+    Invalid,
+}
+
+impl Unanswered {
+    /// As the seller is told.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unavailable => "provider-unavailable",
+            Self::Invalid => "invalid-provider-response",
+        }
+    }
+}
+
+/// What a sign-in is known by until its seller comes back (`createOAuthState`). None
+/// without randomness.
+pub fn sign_in_state() -> Option<String> {
+    let bytes: [u8; 32] = generate(&SystemRandom::new()).ok()?.expose();
+    Some(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// The bytes eBay answers with by `until` (`readEbayProviderJson`).
+async fn told(
+    until: Instant,
+    request: impl Future<Output = Result<reqwest::Response, reqwest::Error>>,
+) -> Result<Zeroizing<Vec<u8>>, Unanswered> {
+    let reply = timeout_at(until, request).await.ok().and_then(Result::ok);
+    let reply = Reply(reply.ok_or(Unanswered::Unavailable)?);
+    // These two never have anything to read.
+    if !reply.ok() || matches!(reply.status(), 204 | 205) {
+        return Err(Unanswered::Unavailable);
+    }
+    let body = timeout_at(until, reply.body(ANSWER)).await;
+    body.ok().and_then(Result::ok).ok_or(Unanswered::Invalid)
+}
+
+/// The id in what eBay says of a user (`parseIdentity`). Nothing else of it is read.
+fn user(answer: &[u8]) -> Option<Zeroizing<String>> {
+    let answer = String::from_utf8_lossy(answer);
+    let user_id: Zeroizing<String> = member(members(answer.as_bytes())?.remove("userId")?)?;
+    let is_id = (1..=USER).contains(&user_id.len()) && !user_id.contains(|c| c < ' ');
+    is_id.then_some(user_id)
 }
 
 /// What `Ebay::listings` asks.
@@ -412,6 +567,7 @@ pub struct Answered {
     /// What a success says. Null after a `Put`, and for a refusal.
     pub body: Value,
     said: Option<String>,
+    errors: Value,
 }
 
 impl Answered {
@@ -421,11 +577,12 @@ impl Answered {
             ids: Vec::new(),
             body: Value::Null,
             said: None,
+            errors: Value::Null,
         }
     }
 
     /// An answer as `Ebay::send` gives it, which a stand-in for eBay can give too.
-    pub fn read(status: u16, answer: Value) -> Self {
+    pub fn read(status: u16, mut answer: Value) -> Self {
         let mut answered = Self::bare(status);
         let errors = &answer["errors"];
         answered.ids = error_ids(errors);
@@ -433,6 +590,9 @@ impl Answered {
             answered.body = answer;
         } else {
             answered.said = explanation(errors);
+            if let Some(errors) = answer.get_mut("errors") {
+                answered.errors = errors.take();
+            }
         }
         answered
     }
@@ -443,9 +603,15 @@ impl Answered {
     }
 
     /// Why eBay refused, in its own words. They are the seller's to read and may name
-    /// what they sell, so they belong in no log and no error.
+    /// what they sell, so they belong in no error, and in no log but the one `errors` is for.
     pub fn explanation(&self) -> Option<&str> {
         self.said.as_deref()
+    }
+
+    /// All that eBay lists as wrong in a refusal, in its own words. Only the log of refused
+    /// changes to a listing takes them, which keeps them short.
+    pub fn errors(&self) -> &Value {
+        &self.errors
     }
 }
 

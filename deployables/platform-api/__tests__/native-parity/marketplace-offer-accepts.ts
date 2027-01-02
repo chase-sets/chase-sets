@@ -16,6 +16,7 @@ import { begun, pairHashes, priced } from "./marketplace-offer-policy-writes";
 import { matches, submitted } from "./marketplace-offer-reads";
 import { begin as opened, caughtUp, limited, offered, own, reprice, turn } from "./marketplace-offer-writes";
 import { offer, offers } from "./marketplace-offers";
+import * as outside from "./marketplace-elsewhere";
 import { all, availability } from "./marketplace-reads";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, last, refused, storing, tell, whyNot } from "./marketplace-review-told";
@@ -53,13 +54,13 @@ const named = (listingId: string, fee: unknown, more: Row = {}): Row => ({
   ...more,
 });
 /** What the seller would be paid, as the seller is shown it. */
-async function feeOf({ compare, at }: Bench, one: string, where: string, caller: CallerName = seller) {
+export async function feeOf({ compare, at }: Bench, one: string, where: string, caller: CallerName = seller) {
   const { native } = await compare.same(`what is paid for ${one}`, 200, at(termsOf(one, where), caller));
   return native.json<{ fee_quote_fingerprint: string }>().fee_quote_fingerprint;
 }
 
 /** An offer for the card that the seller's listings are of. */
-const wanted = (bench: Bench, more: Row = {}) =>
+export const wanted = (bench: Bench, more: Row = {}) =>
   offered(bench, [], {
     buyerAccountId: accounts[buyer],
     catalogItemId: card(cards.whole),
@@ -75,7 +76,7 @@ const sentTo = (city: string, name: string = address.name): Row => ({
     name,
   },
 });
-const forSale = (bench: Bench, total = 9, told: readonly Told[] = [onSale], change: Row = {}) =>
+export const forSale = (bench: Bench, total = 9, told: readonly Told[] = [onSale], change: Row = {}) =>
   stock.stocked(bench, total, told, change);
 /** A listing and as many offers for it. */
 async function market(bench: Bench, count = 1, more: Row = {}) {
@@ -96,8 +97,8 @@ const buyerSeen = (bench: Bench, status: "available" | "unavailable") =>
   );
 
 /** Nothing is asked of a listing's photos, both accounts are there, and Ordering knows of no limit and of no listing. */
-export async function begin(bench: Bench) {
-  await opened(bench);
+export async function begin(bench: Bench, hasWorkers = true) {
+  await opened(bench, hasWorkers);
   await stock.begin(bench);
   await buyerSeen(bench, "available");
   for (const who of [seller, buyer] as const)
@@ -120,7 +121,7 @@ export const limitTo = (bench: Bench, most: number | null) =>
     [accounts[seller], most],
   );
 /** What Ordering knows of a listing: how many units it offers, and where they are sent from. */
-async function known({ databases }: Bench, one: string, quantity: number, origin: Row = {}, follows = false) {
+export async function known({ databases }: Bench, one: string, quantity: number, origin: Row = {}, follows = false) {
   for (const side of sides) {
     const db = databases.on(side, ordering);
     await insert(db, "ordering_listing_quantities", {
@@ -145,7 +146,7 @@ async function known({ databases }: Bench, one: string, quantity: number, origin
   }
 }
 /** The places and the units both sides took, whatever each calls the attempt. */
-async function placed({ compare, databases }: Bench, name: string) {
+export async function placed({ compare, databases }: Bench, name: string) {
   for (const [table, key] of [
     ["ordering_offer_order_admissions", "source_id, order_key"],
     ["ordering_listing_quantity_claims", "source_id, claim_id, listing_id"],
@@ -632,6 +633,46 @@ export async function acceptManaged(bench: Bench) {
     });
   await placed(bench, "managed offers");
   await align(bench);
+  await caughtUp(bench);
+}
+
+/** An item that may still sell in an eBay listing is not sold here, and its order takes no place. */
+export async function acceptElsewhere(bench: Bench) {
+  await begin(bench);
+  const { there, mine, fee } = await market(bench, 2);
+  const [one, last] = mine as [string, string];
+  const few = await forSale(bench, 2);
+  const many = await wanted(bench, { quantityRequested: 6 });
+  await caughtUp(bench);
+  for (const where of [there, few]) await outside.added(bench, stock.itemOf(where));
+  const ask = send(bench, one, named(there, fee));
+  await inForce(bench, policyKey, policy(rules));
+  await storing(bench, "offers for what may sell elsewhere", 0, async () => {
+    for (const door of ["front", "back"] as const)
+      await refused(bench, `an item that may sell elsewhere, ${door}`, notEligible, ask, { ...conflict, door });
+    await refused(
+      bench,
+      "more than there is of one that may sell elsewhere",
+      "Seller does not have enough active supply to accept this offer.",
+      send(bench, many, named(few, fee)),
+    );
+    await outside.silent(bench, async () => {
+      for (const door of ["front", "back"] as const)
+        await refused(bench, `Channels is silent, ${door}`, "offer_order_admission_unavailable", ask, {
+          status: 503,
+          door,
+        });
+    });
+  });
+  await placed(bench, "items that may sell elsewhere");
+  await inForce(bench, policyKey, null);
+  await align(bench);
+  await outside.confirmed(bench, stock.itemOf(there));
+  await takes(bench, "the same once it is confirmed", one, ask.body as Row);
+  await outside.added(bench, stock.itemOf(there), { account_id: accounts[buyer] });
+  await takes(bench, "what another may sell elsewhere", last, named(there, fee), "back");
+  await placed(bench, "once it is confirmed");
+  await begin(bench);
   await caughtUp(bench);
 }
 

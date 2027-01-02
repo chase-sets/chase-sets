@@ -47,6 +47,7 @@ When the Collector refuses requests or does not answer:
 
 - Log lines wait at most one second and go out together in one request. At most `LOG_EXPORT_QUEUE_SIZE` lines wait (default 100) and at most `LOG_EXPORT_MAX_IN_FLIGHT` requests are under way (default 4), each given one second. Lines beyond that are dropped, never retried, so memory stays bounded. An error is sent at once, with the lines before it. A process that exits without shutting down, as after a crash, can still lose its last second of lines here. Standard output still has every line.
 - `chase_sets_observability_log_export_dropped_total` counts the dropped lines by `reason`: `queue_full`, `rejected` (the Collector answered with an error) or `failed` (no answer in time). It counts from process start, so the loss shows once metrics reach the Collector again, unless the pod restarted in between.
+- Native processes, such as `platform-api-native` and `platform-worker-native`, count under the same name and reasons. They do not read the two settings: at most 2048 lines wait, one request at a time takes up to 512 of them and is given ten seconds.
 - Spans wait in the OpenTelemetry SDK's span queue, which has a fixed size and drops what does not fit. Metrics are totals for each series, so they do not grow while the Collector is away.
 - At shutdown the process gives telemetry five seconds to deliver what it still holds, then stops and logs `observability.shutdown_timed_out`.
 
@@ -67,6 +68,7 @@ Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
 - projections and reactions that keep trying without progress ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
+- a native schedule that gives projection groups no turns ([Stalled Schedule Alert](./projection-operations.md#stalled-schedule-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;
@@ -74,6 +76,7 @@ Starter alerts intentionally stay low-noise:
 - pending projection freshness rows with sanitized last-error presence;
 - UCP signature verification failures;
 - UCP idempotency conflicts;
+- agent tool calls that fail on our side ([Agent Tool Failure Alert](./ucp-agent-commerce.md#agent-tool-failure-alert));
 - a refund that was reserved over 15 minutes ago and that Stripe was never asked for ([Refund Waiting On The Payment Processor](./checkout-support-operations.md#refund-waiting-on-the-payment-processor));
 - no worker running projections in staging or in production ([Missing Worker Alert](./projection-operations.md#missing-worker-alert)).
 
@@ -177,7 +180,7 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
-The **Prometheus Questions** workflow (`prometheus-questions.yml`, started by hand on main) asks an environment's Prometheus one of the fixed lists of questions in `scripts/prometheus-questions.mjs`. Its first list, `api-hosts`, counts the request and freshness series of the API's two hosts, `platform-api` and `platform-api-native`, in the last hour, and how the requests and freshness checks of those pods ended since each pod started. A warning there means that alerts and dashboards do not see what the native host answers. "No API series at all" points at the `deployment_environment` label or the collector instead. The list `worker-hosts` counts how long reactions held the append lock, as `platform-worker` and `platform-worker-native` sent it: the series behind the lock-hold alert.
+The **Prometheus Questions** workflow (`prometheus-questions.yml`, started by hand on main) asks an environment's Prometheus one of the fixed lists of questions in `scripts/prometheus-questions.mjs`. Its first list, `api-hosts`, counts the request and freshness series of the API's two hosts, `platform-api` and `platform-api-native`, in the last hour, and how the requests and freshness checks of those pods ended since each pod started. A warning there means that alerts and dashboards do not see what the native host answers. "No API series at all" points at the `deployment_environment` label or the collector instead. The list `api-relays` tells how many of the API's requests `platform-api-native` answers itself, and which it leaves to `platform-api`: by reason, and the 50 routes it leaves most often ([what the reasons mean](../../deployables/platform-api/native/README.md#what-is-left-to-the-typescript-api)). The list `worker-hosts` counts how long reactions held the append lock, as `platform-worker` and `platform-worker-native` sent it: the series behind the lock-hold alert. The list `event-to-turn` tells how long events took until the end of their projection group's turn (`chase_sets_projection_event_to_turn_ms`), by how the schedule learnt of them, and how long the checks took that found a checkout session's projection fresh: the median of the first and the 90th percentile of both, for everything that a pod of the last hour did since it started. A turn that came after five minutes or more is not measured, and a check that ran out of time is not among these. The figures are estimated within the limits of the buckets (100, 250, 500, 750, 1,000, 2,500, 5,000, 7,500 and 10,000 ms), so a difference inside one of them says nothing, and anything longer reads as 10,000.
 
 The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
 

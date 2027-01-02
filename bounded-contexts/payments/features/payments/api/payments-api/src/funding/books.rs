@@ -2,7 +2,11 @@
 //! `wallet-funding/api/runtime.ts`, and the account's wallet at Settlement, with `prepaid-refund-authority.ts`
 //! there. Whatever another writer got in the way of is decided again on what that one left.
 
-use crate::{NAME, payments::MOST_EVENTS};
+use crate::{
+    NAME,
+    availability::{AGREES_AT, NOT_AGREED},
+    payments::MOST_EVENTS,
+};
 use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Type, append,
@@ -26,6 +30,9 @@ const WALLET_TRIES: usize = 5;
 /// `releaseWalletFundingCreation`
 pub const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = true WHERE funding_id = $1";
 
+/// `restoreWalletFundingCreation`
+pub const RESTORE: &str = "UPDATE payments_wallet_funding_creation_reservations SET released = false WHERE funding_id = $1 AND released";
+
 /// Why a request is not answered as it was asked.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Halt {
@@ -41,7 +48,10 @@ impl Halt {
     /// `failure` of `route.ts`: only a 4xx may be read as a refusal.
     pub fn answer(self, code: &str) -> Answer {
         match self {
-            Self::Rule(rule) => Answer::refused(StatusCode::BAD_REQUEST, rule, None),
+            Self::Rule(rule) => {
+                let message = (rule == NOT_AGREED).then_some(AGREES_AT);
+                Answer::refused(StatusCode::BAD_REQUEST, rule, message)
+            }
             other => {
                 let Failed(why) = other.into();
                 tracing::warn!(%why, "A wallet funding request failed.");
@@ -127,8 +137,8 @@ impl Books<'_> {
         Ok((Funding::of(facts)?, version))
     }
 
-    /// Records what `decide` makes of the funding, and that its amount stops counting against its account's limit
-    /// where it does. The funding with it, and what `decide` answered.
+    /// Records what `decide` makes of the funding, and that its amount stops or starts again to count against its
+    /// account's limit where it does. The funding with it, and what `decide` answered.
     pub async fn record<T>(
         &self,
         mut decide: impl FnMut(&mut Funding) -> Result<T, Wrong>,
@@ -158,18 +168,26 @@ impl Books<'_> {
         version: i64,
     ) -> Result<Vec<Stored>, StoreError> {
         let events = std::mem::take(&mut funding.decided);
-        if events.is_empty() && !funding.freed {
+        if events.is_empty() && !funding.freed && !funding.restored {
             return Ok(Vec::new());
         }
         let stream = format!("{FUNDING_STREAM}{}", self.id);
         db.begin().await?;
         let stored = store(db, &stream, version, self.context, events).await?;
-        if funding.freed {
-            db.execute(RELEASE, &[(&self.id, Type::TEXT)]).await?;
-        }
+        count_again(db, self.id, funding).await?;
         db.commit().await?;
         Ok(stored)
     }
+}
+
+/// Whether the funding's amount counts against its account's limit from now on, where that was decided.
+pub async fn count_again(db: &mut Session, id: &str, funding: &Funding) -> Result<(), DbError> {
+    for (is, sql) in [(funding.restored, RESTORE), (funding.freed, RELEASE)] {
+        if is {
+            db.execute(sql, &[(&id, Type::TEXT)]).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn store(

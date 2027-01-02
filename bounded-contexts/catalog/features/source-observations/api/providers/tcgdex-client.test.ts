@@ -853,6 +853,107 @@ describe("TCGdex client", () => {
       expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
     });
 
+    it.each([
+      ["mep", "027", "me/mep"],
+      ["svp", "191", "sv/svp"],
+    ])("finds the picture of a promo from %s whose record names none", async (setId, localId, folder) => {
+      const [observation, ...others] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(others).toEqual([]);
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it.each([
+      ["sm3.5", "1", "sm/sm35"],
+      ["sm7.5", "78", "sm/sm75"],
+    ])("finds the picture of a card from %s in the folder without the dot", async (setId, localId, folder) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it.each([
+      ["S8b", "242", "S/S8b"],
+      ["S12a", "258", "S/S12a"],
+      ["SM8b", "120", "SM/SM8b"],
+      ["SM12a", "135", "SM/SM12a"],
+      ["SV5M", "001", "SV/SV5M"],
+      ["SV8", "032", "SV/SV8"],
+    ])("finds the picture of a Japanese card from %s whose record names none", async (setId, localId, folder) => {
+      const [observation] = await importCard({ setId, localId, languageCode: "ja", variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/ja/${folder}/${localId}`;
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    describe("a card TCGdex has no picture of and pokemon-tcg-data has", () => {
+      const listed = { setId: "ecard2", localId: "H01", name: "Ampharos", variants: { holo: true } };
+      const imageUrl = "https://images.pokemontcg.io/ecard2/H1_hires.png";
+
+      it("gets that picture, by its address as it is", async () => {
+        const [observation] = await importCard(listed);
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: imageUrl, imageUrls: [imageUrl] });
+        expect(observation?.sourcePayload).not.toHaveProperty("image");
+      });
+
+      it("keeps the picture TCGdex names", async () => {
+        const image = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
+        const [observation] = await importCard({ ...listed, image });
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+      });
+
+      it.each([
+        ["another name", { name: "Arcanine" }],
+        ["another number", { localId: "H99" }],
+        ["another set", { setId: "ecard1" }],
+        ["another language", { languageCode: "de" }],
+      ])("gets none with %s", async (_what, changed) => {
+        const [observation] = await importCard({ ...listed, ...changed });
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: null, imageUrls: [] });
+      });
+
+      it("says whose picture another finish shows", async () => {
+        const observations = await importCard({ ...listed, variants: { holo: true, reverse: true } });
+
+        expect(observations[1]?.normalized.imageDisclaimer).toMatch(/^Pokemon TCG Data provides one image/);
+      });
+    });
+
+    it("guesses no picture for a Japanese set TCGdex has none of", async () => {
+      const [observation] = await importCard({
+        setId: "E1",
+        localId: "010",
+        languageCode: "ja",
+        variants: { normal: true },
+      });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
+    });
+
+    it("keeps the picture TCGdex names for a promo itself", async () => {
+      const image = "https://assets.tcgdex.net/en/sv/named-by-tcgdex/085";
+      const [observation] = await importCard({ setId: "svp", localId: "085", image, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+    });
+
+    it.each([
+      ["ecard2", "50a"],
+      ["xy8", "146a"],
+    ])("guesses no picture for %s %s, whose number another print shares", async (setId, localId) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
+    });
+
     it.each(["swsh12.5", "xy5tg"])("guesses no picture for a card from %s", async (setId) => {
       const [observation] = await importCard({ setId, localId: "TG01", variants: { holo: true } });
 

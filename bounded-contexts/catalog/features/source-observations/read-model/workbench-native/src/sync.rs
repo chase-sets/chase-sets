@@ -213,6 +213,19 @@ fn estimate(chosen: &[&Value], spending: &[Value]) -> Value {
     })
 }
 
+/// `catalogSyncProductForm`: a plan refuses each unit of another form than its scope names. A unit of set data imports
+/// no cards, and its form would hide those that do. Import units of several forms would hide each other.
+fn form<'a>(units: &[Value], first: &'a Value) -> Option<&'a str> {
+    let form = text(first, "productForm").filter(|form| *form != "set")?;
+    let imports = units.iter().filter(|unit| {
+        unit["productDomain"] == first["productDomain"]
+            && plain(unit, "unitKey").split(':').nth(3) == Some("source-observation-import")
+    });
+    let mut forms = imports.map(|unit| &unit["productForm"]);
+    let one = forms.next();
+    forms.all(|form| Some(form) == one).then_some(form)
+}
+
 /// `catalogSyncScope`: the most specific of what is selected stands for the Scope Record.
 fn scope(workset: &Workset) -> Value {
     let scope = &workset.scope;
@@ -222,7 +235,6 @@ fn scope(workset: &Workset) -> Value {
             .all(|of| !plain(unit, of).is_empty())
     };
     let unit = workset.units.iter().find(is_whole);
-    let form = unit.and_then(|unit| text(unit, "productForm"));
     let (kind, id) = if let Some(id) = truthy(&scope.expansion_id) {
         (Some("expansion"), Some(id))
     } else if let Some(id) = truthy(&scope.series_id) {
@@ -237,8 +249,7 @@ fn scope(workset: &Workset) -> Value {
     json!({
         "scopeVersion": "catalog-sync-scope-v2",
         "productDomain": unit.and_then(|unit| text(unit, "productDomain")),
-        // A unit of set data imports no cards, and its form would hide the units that do.
-        "productForm": form.filter(|form| *form != "set"),
+        "productForm": unit.and_then(|unit| form(&workset.units, unit)),
         "languageCode": scope.language_code,
         "reference": { "kind": kind, "scopeRecordId": id },
         "label": workset.label,
@@ -362,4 +373,59 @@ fn compact(record: &Value) -> Value {
     });
     let told = told.map(|(name, value)| (name.clone(), value.clone()));
     Value::Object(told.collect::<Map<_, _>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(units: &[&str]) -> Option<String> {
+        let of = |key: &&str| {
+            let parts: Vec<_> = key.split(':').collect();
+            json!({ "unitKey": key, "productDomain": parts[1], "productForm": parts[2] })
+        };
+        let units: Vec<_> = units.iter().map(of).collect();
+        form(&units, &units[0]).map(str::to_owned)
+    }
+
+    fn both_ways(units: &[&str]) -> [Option<String>; 2] {
+        let back: Vec<_> = units.iter().rev().copied().collect();
+        [named(units), named(&back)]
+    }
+
+    #[test]
+    fn a_page_names_a_form_only_where_it_hides_no_import() {
+        let one_piece = [
+            "scrydex:one-piece:sealed-product:source-observation-import",
+            "scrydex:one-piece:single-card:source-observation-import",
+            "tcgplayer:one-piece:single-card:source-observation-import",
+        ];
+        assert_eq!(both_ways(&one_piece), [None, None]);
+        let pokemon = [
+            "tcgdex:pokemon:single-card:source-observation-import",
+            "tcgplayer:pokemon:sealed-product:source-observation-import",
+        ];
+        assert_eq!(both_ways(&pokemon), [None, None]);
+        let cards = || Some("single-card".to_owned());
+        assert_eq!(both_ways(&one_piece[1..]), [cards(), cards()]);
+        // What only describes sealed products and sets hides nothing.
+        let duels = [
+            "tcgplayer:yugioh:single-card:source-observation-import",
+            "ygojson:yugioh:sealed-product:reference-data",
+            "ygojson:yugioh:set:reference-data",
+            "ygoprodeck:yugioh:single-card:reference-data",
+        ];
+        assert_eq!(both_ways(&duels), [cards(), cards()]);
+        // Nor does a unit of another game.
+        assert_eq!(named(&[one_piece[1], pokemon[1]]), cards());
+        for first in [
+            "mtgjson:mtg:set:reference-data",
+            "lorcast:lorcana:set:reference-data",
+        ] {
+            assert_eq!(
+                named(&[first, "other:mtg:single-card:source-observation-import"]),
+                None
+            );
+        }
+    }
 }

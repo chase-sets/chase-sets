@@ -16,6 +16,7 @@
 // As in the library.
 #![recursion_limit = "256"]
 
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::brake::Brake;
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -38,6 +39,7 @@ use chase_sets_projection_schedule::{
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
 use guard::{Admits, Guard, Guarded, Told};
 use job_schedule::{JobSchedule, ScheduledJob};
+use promotion_readers::PromotionReaders;
 use reach::{Database, Reach};
 use schedule::{Hosted, Scheduler};
 use std::{
@@ -58,32 +60,52 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[path = "../projections/care.rs"]
+mod care;
 #[path = "../projections/check.rs"]
 mod check;
 #[path = "../projections/config.rs"]
 mod config;
+#[path = "../projections/console.rs"]
+mod console;
 #[path = "../projections/guard.rs"]
 mod guard;
+#[path = "../projections/heard.rs"]
+mod heard;
 #[path = "../projections/idle.rs"]
 mod idle;
 #[path = "../projections/job_schedule.rs"]
 mod job_schedule;
+#[path = "../projections/known.rs"]
+mod known;
+#[path = "../projections/leased.rs"]
+mod leased;
 #[path = "../projections/operator.rs"]
 mod operator;
 #[path = "../projections/operator_runs.rs"]
 mod operator_runs;
+#[path = "../projections/passes.rs"]
+mod passes;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
+#[path = "../projections/program.rs"]
+mod program;
+#[path = "../projections/promotion_readers.rs"]
+mod promotion_readers;
 #[path = "../projections/reach.rs"]
 mod reach;
+#[path = "../projections/relay.rs"]
+mod relay;
 #[path = "../projections/schedule.rs"]
 mod schedule;
 #[path = "../projections/telemetry.rs"]
 mod telemetry;
+#[path = "../projections/turns.rs"]
+mod turns;
 #[path = "../projections/worker.rs"]
 mod worker;
-use chase_sets_platform_worker::{jobs, shared};
+use chase_sets_platform_worker::{catalog_imports, jobs, shared};
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -1336,6 +1358,12 @@ struct MultiHost<'a> {
 const LONG_ADMISSION: &str = "notification-dispatch";
 const DELIVERY_ADMISSION: &str = "delivery";
 
+/// What a job that runs apart from the host's turns takes, unless it delivers.
+fn apart(job: &str) -> Admits {
+    let lane = jobs::PROMOTIONS.iter().position(|lane| *lane == job);
+    lane.map_or(Admits::Long, Admits::Promotion)
+}
+
 /// A scheduled job's service: its job, socket, interval, attested fingerprint
 /// and owner.
 struct JobHost<'a> {
@@ -1395,10 +1423,29 @@ impl Termination {
     }
 }
 
-/// `stage` says what it is at, for the line it ends with.
-async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
+/// Runs until it ends by itself, and is told when the process is asked to end.
+async fn until_asked(
+    run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>,
+) -> Result<(), ()> {
     let mut term = Termination::new()?;
-    let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let (stop, stopping) = watch::channel(false);
+    let mut running = std::pin::pin!(run(stopping));
+    tokio::select! {
+        done = &mut running => return done,
+        () = term.recv() => {}
+    }
+    stop.send_replace(true);
+    running.await
+}
+
+/// `stage` says what it is at, for the line it ends with. `asked`: to drain and end. `program`: the
+/// worker without Node, where no other process asks for anything.
+async fn host(
+    stage: &Cell<&'static str>,
+    mut config: config::Config,
+    asked: watch::Receiver<bool>,
+    program: Option<&program::Program>,
+) -> Result<(), ()> {
     let stripe = config.stripe.take();
     let easypost = config.easypost.take();
     let voyage = config.voyage.take();
@@ -1407,7 +1454,15 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let ebay = config.ebay.take();
     let listing_photos = config.listing_photos.take();
     let catalog_providers = config.catalog_providers.take();
-    let catalog_reviews = config.catalog_reviews.take();
+    let mut catalog_reviews = config.catalog_reviews.take();
+    if let Some(settings) = &mut catalog_reviews {
+        // No lane promotes sets here that could not wait for who shows their cards.
+        let pools = config.schedule_contexts();
+        let readers = pools.and_then(PromotionReaders::new);
+        let readers = readers.ok_or_else(|| stage.set("promotion-readers"))?;
+        settings.brake = Some(Arc::new(Brake::new(Box::new(readers))));
+    }
+    let catalog_imports = config.catalog_imports.take();
     let ses = config.ses.take();
     let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
@@ -1514,7 +1569,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 interval_ms: j.interval_ms,
                 admits: match &config.schedule {
                     Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries,
-                    Some(set) if set.apart.contains(&j.job.name()) => Admits::Long,
+                    Some(set) if set.apart.contains(&j.job.name()) => apart(j.job.name()),
                     _ => Admits::Turns,
                 },
                 compared: j.compared.clone(),
@@ -1543,42 +1598,55 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let mut hosted = vec![Hosted::new(
         "category",
         path,
-        ["category.run", "category.recover"],
+        [
+            "category.run",
+            "category.recover",
+            "category.rebuild",
+            "category.retry",
+        ],
         attested.clone(),
         &[&chase_sets_discovery_category_runner::REPLAY],
         [],
     )];
     hosted.extend(search_host.iter().map(|host| {
         let replay = &chase_sets_discovery_search_runner::REPLAY;
-        let verbs = ["search.run", "search.recover"];
+        let verbs = [
+            "search.run",
+            "search.recover",
+            "search.rebuild",
+            "search.retry",
+        ];
         let attested = host.attested.clone();
         Hosted::new("search", host.path, verbs, attested, &[replay], [])
     }));
     hosted.extend(picker_host.iter().map(|host| {
-        let verbs = ["picker.run", "picker.recover"];
+        let verbs = [
+            "picker.run",
+            "picker.recover",
+            "picker.rebuild",
+            "picker.retry",
+        ];
         let attested = host.attested.clone();
         Hosted::new("picker", host.path, verbs, attested, &[&picker::REPLAY], [])
     }));
     hosted.extend(shared_hosts.iter().map(|host| {
-        let [run, recover, ..] = host.group.verbs;
         let attested = host.attested.clone();
         Hosted::new(
             host.group.name,
             host.path,
-            [run, recover],
+            host.group.verbs,
             attested,
             &[host.group.replay],
             host.group.further(),
         )
     }));
     hosted.extend(multi_hosts.iter().map(|host| {
-        let [run, recover, ..] = host.group.verbs;
         let attested = host.attested.clone();
         let replays: Vec<_> = host.group.members.iter().map(|m| m.replay).collect();
         Hosted::new(
             host.group.name,
             host.path,
-            [run, recover],
+            host.group.verbs,
             attested,
             &replays,
             host.group.reads.iter().copied(),
@@ -1599,6 +1667,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                 admission: admission(&runner),
                 long: admission(LONG_ADMISSION),
                 deliveries: admission(DELIVERY_ADMISSION),
+                promotions: jobs::PROMOTIONS.map(admission),
                 reach: Reach::new(config.databases()),
                 told: Told::default(),
             })
@@ -1632,7 +1701,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                     host.attested.clone(),
                     host.job.contexts().collect(),
                     host.compared.clone(),
-                    host.admits == Admits::Long,
+                    matches!(host.admits, Admits::Long | Admits::Promotion(_)),
                 )
             });
             let jobs = JobSchedule::new(jobs.collect());
@@ -1677,7 +1746,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     };
     tokio::select! {
         biased;
-        _ = term.recv() => return Ok(()),
+        () = wait_stop(asked.clone()) => return Ok(()),
         result = verified => result?,
     }
     stage.set("settings");
@@ -1738,6 +1807,9 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     if catalog_reviews.is_some_and(|settings| {
         !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings)
     }) {
+        return Err(());
+    }
+    if catalog_imports.is_some_and(|settings| !catalog_imports::keep(settings)) {
         return Err(());
     }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
@@ -1989,7 +2061,8 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                     let schedule = scheduling.as_ref();
                     let is_own = schedule.is_some_and(|(_, s)| s.jobs.runs());
                     let admits = match host.admits {
-                        Admits::Long | Admits::Deliveries if !is_own => Admits::Worker,
+                        Admits::Turns => Admits::Turns,
+                        _ if !is_own => Admits::Worker,
                         admits => admits,
                     };
                     let pass = async {
@@ -2024,6 +2097,11 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                     Ok(())
                 })
             }));
+            if let Some(program) = program {
+                services.push(Box::new(move |_, stop| {
+                    Box::pin(async move { program.work(scheduler, config, &stop).await })
+                }));
+            }
         }
         Some(services)
     })();
@@ -2037,7 +2115,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let served = serve_all(
         stop,
         async {
-            let _ = term.recv().await;
+            wait_stop(asked).await;
             // Before the passes under way end, so that a lane among them gives
             // its claim back with the attempt refunded.
             lane::worker_stopping();
@@ -2060,12 +2138,14 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     served.into_iter().fold(remove_all(), Result::and)
 }
 
-/// `--check` says what keeps the worker with this environment from running without Node.
+/// `--check` says what keeps the worker with this environment from running without Node, and `--worker`
+/// is that worker. Without either it is the host beside the TypeScript worker, which starts it.
 fn main() -> ExitCode {
     let given: Vec<_> = std::env::args_os().skip(1).collect();
     match given.as_slice() {
         [] => hosting(),
         [one] if one == "--check" => checking(),
+        [one] if one == "--worker" => working(),
         _ => ExitCode::FAILURE,
     }
 }
@@ -2090,15 +2170,57 @@ fn checking() -> ExitCode {
 
 fn hosting() -> ExitCode {
     // Its exporters keep blocking clients, which start and end outside of the runtime.
-    let _exporting = telemetry::start(BUILD);
+    let _exporting = telemetry::start(BUILD, false);
+    let stage = Cell::new("configuration");
+    let done = ending(async |asked| {
+        let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+        host(&stage, config, asked, None).await
+    });
+    ended(done, &stage)
+}
+
+fn working() -> ExitCode {
+    let exporting = Cell::new(Some(telemetry::start(BUILD, true)));
+    let stage = Cell::new("configuration");
+    let again = Cell::new(None);
+    let done = ending(async |asked| {
+        let sockets = program::Sockets::new().map_err(drop)?;
+        let env = |name: &str| std::env::var(name).ok();
+        let has_file = |path: &str| Path::new(path).is_file();
+        let directory = sockets.path().to_str().ok_or(())?;
+        let program = program::Program::read(&env, directory, &has_file);
+        let program = program.map_err(|lines| telemetry::missing(&lines))?;
+        let hosting = async |config, asked| host(&stage, config, asked, Some(&program)).await;
+        let done = program.run(asked.clone(), hosting).await;
+        // What it had to tell is sent before another program takes its place.
+        let last = async || {
+            telemetry::ended(done, stage.get());
+            telemetry::sent(exporting.take()).await;
+        };
+        match program.again(&asked, last).await {
+            None if program.is_due() => Ok(()),
+            next => {
+                again.set(next);
+                done
+            }
+        }
+    });
+    match again.take() {
+        Some(again) => again.begin(),
+        None => ended(done, &stage),
+    }
+}
+
+/// Runs the process until it ends or is asked to.
+fn ending(run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>) -> Result<(), ()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
-    let stage = Cell::new("configuration");
-    let done = match runtime {
-        Ok(runtime) => runtime.block_on(host(&stage)),
-        Err(_) => Err(()),
-    };
+    runtime.map_err(drop)?.block_on(until_asked(run))
+}
+
+/// Says how it ended.
+fn ended(done: Result<(), ()>, stage: &Cell<&'static str>) -> ExitCode {
     telemetry::ended(done, stage.get());
     match done {
         Ok(()) => ExitCode::SUCCESS,

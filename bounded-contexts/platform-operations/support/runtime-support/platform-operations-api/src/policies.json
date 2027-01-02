@@ -99,7 +99,7 @@
   {
     "policyKey": "payments.wallet-funding-limits",
     "contextName": "payments",
-    "schemaSummary": "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: card[]",
+    "schemaSummary": "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: unique card and/or bank-account, or []",
     "defaultValue": {
       "minimumAmount": "5.00",
       "maximumAmount": "500.00",
@@ -112,13 +112,16 @@
   {
     "policyKey": "payments.wallet-funding-account-limits",
     "contextName": "payments",
-    "schemaSummary": "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours.card.newAccount and .established: 0-720; absent members take their defaults",
+    "schemaSummary": "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours per card and bank-account: newAccount and established 0-720; absent members take their defaults",
     "defaultValue": {
       "maximumBalanceAmount": "2000.00",
       "newAccountDays": 30,
       "newAccountMaximumAmount": "100.00",
       "newAccountRollingThirtyDayMaximumAmount": "200.00",
-      "spendWaitHours": { "card": { "newAccount": 72, "established": 0 } }
+      "spendWaitHours": {
+        "card": { "newAccount": 72, "established": 0 },
+        "bank-account": { "newAccount": 72, "established": 0 }
+      }
     }
   },
   {
@@ -454,6 +457,12 @@
     }
   },
   {
+    "policyKey": "public-presence.waitlist-emails",
+    "contextName": "public-presence",
+    "schemaSummary": "{ postalAddress } (one line; empty means no news or invitation email goes to the waitlist)",
+    "defaultValue": { "postalAddress": "" }
+  },
+  {
     "policyKey": "discovery.query-vocabulary",
     "contextName": "discovery",
     "schemaSummary": "{ expansions: { [key: one lowercase search word, at most 32 characters and no digits]: expansion of 1-6 words, each at most 32 characters, at most 200 characters in all }, at most 200 entries }",
@@ -479,5 +488,75 @@
       "parcelIncludedOunces": 4,
       "parcelAdditionalOunceAmount": "0.32"
     }
+  },
+  {
+    "policyKey": "channels.tcgplayer-staged-import-dispatch",
+    "contextName": "channels",
+    "schemaSummary": "TcgplayerStagedImportDispatchPolicy/v1 { minimumRequestStartIntervalSeconds: integer 60..600 seconds }; engineering bound, not provider capacity",
+    "defaultValue": { "minimumRequestStartIntervalSeconds": 60 }
+  },
+  {
+    "policyKey": "channels.outbound-kill-switch",
+    "contextName": "channels",
+    "schemaSummary": "{ heldProviderKeys: unique sorted opaque strings[], heldConnectionIds: unique sorted opaque strings[] }",
+    "defaultValue": { "heldProviderKeys": [], "heldConnectionIds": [] }
+  },
+  {
+    "policyKey": "channels.tcgplayer-staged-import",
+    "contextName": "channels",
+    "schemaSummary": "{ maxRowsPerBatch: safe integer 1-1000000 }",
+    "defaultValue": { "maxRowsPerBatch": 500 }
+  },
+  {
+    "policyKey": "channels.tcgplayer-manual-claim-lease",
+    "contextName": "channels",
+    "schemaSummary": "{ leaseMs: safe integer 60000-7200000 }",
+    "defaultValue": { "leaseMs": 1800000 }
+  },
+  {
+    "policyKey": "channels.connector-transport",
+    "contextName": "channels",
+    "schemaSummary": "Closed connector lease, poll window, live-export cadence, producer member and manual-ingest bounds.",
+    "defaultValue": {
+      "leaseMs": 1800000,
+      "pollWindowSeconds": 60,
+      "maxOperationsPerClaim": 100,
+      "maxIngestBytes": 33554432,
+      "maxIngestRecords": 100000,
+      "liveExportIntervalSeconds": 21600
+    }
+  },
+  {
+    "policyKey": "channels.outbound-operation-budget",
+    "contextName": "channels",
+    "schemaSummary": "{ incidentMultiplier: number 0.1-10, providers: { [providerKey:environment]: { maxRequestsPerWindow?, windowMs?, maxInFlightPerConnection?, maxAttempts?, baseBackoffMs?, maxBackoffMs?, disabled? } } }",
+    "defaultValue": { "incidentMultiplier": 1, "providers": {} }
+  },
+  {
+    "policyKey": "channels.reconciliation",
+    "contextName": "channels",
+    "schemaSummary": "{ cadenceMs, saleLookbackMs, backdatingAttentionAfterMs, gapPersistenceRuns, maxListingsPerRun, maxSaleLinesPerRun, attentionListingLimit, snapshotMaxAgeMs: bounded integers }; exact legacy records default snapshotMaxAgeMs to 86400000",
+    "defaultValue": {
+      "cadenceMs": 900000,
+      "saleLookbackMs": 86400000,
+      "backdatingAttentionAfterMs": 21600000,
+      "gapPersistenceRuns": 3,
+      "maxListingsPerRun": 50000,
+      "maxSaleLinesPerRun": 5000,
+      "attentionListingLimit": 100,
+      "snapshotMaxAgeMs": 86400000
+    }
+  },
+  {
+    "policyKey": "channels.connection-health",
+    "contextName": "channels",
+    "schemaSummary": "channels.connection-health/v1: { windowSeconds, consecutiveFailureThreshold, failureBudgetCount }: integers 1..2592000",
+    "defaultValue": { "windowSeconds": 900, "consecutiveFailureThreshold": 3, "failureBudgetCount": 5 }
+  },
+  {
+    "policyKey": "channels.ebay-seller-setup-reconciliation",
+    "contextName": "channels",
+    "schemaSummary": "channels.ebay-seller-setup-reconciliation/v1: fixed cadence, retry backoff and attempt budget",
+    "defaultValue": { "cadenceSeconds": 86400, "retryBackoffSeconds": [60, 300, 1800, 7200], "maxAttempts": 5 }
   }
 ]

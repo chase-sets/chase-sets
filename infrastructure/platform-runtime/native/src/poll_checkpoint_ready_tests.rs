@@ -31,7 +31,6 @@ struct Transaction {
     calls: Vec<&'static str>,
     rows: Vec<CheckpointReadyRow>,
     write_position: Option<i64>,
-    waiter_position: Option<i64>,
     notice: Option<Value>,
     refuse: Option<&'static str>,
     refuse_rollback: bool,
@@ -104,11 +103,6 @@ impl CheckpointReadyTransaction for Transaction {
     ) -> Result<(), Self::Error> {
         use CheckpointReadyBinding::*;
         match (statement, bindings) {
-            (SATISFY, [Text(key), Text(source), Position(position)]) => {
-                assert_eq!((*key, *source), (REQUEST.key, REQUEST.source));
-                self.waiter_position = Some(*position);
-                self.step("satisfy")
-            }
             (NOTIFY, [Text(channel), Text(payload)]) => {
                 assert_eq!(*channel, CHANNEL);
                 self.notice = Some(serde_json::from_str(payload).unwrap());
@@ -176,7 +170,7 @@ fn row() -> CheckpointReadyRow {
 }
 
 #[test]
-fn sql_matches_the_current_store_including_monotonic_upsert_and_live_waiter_fences() {
+fn sql_matches_the_current_store_including_monotonic_upsert() {
     let incumbent = include_str!("../../work-signal-store.ts");
     let readiness_columns = incumbent
         .split_once("const CHECKPOINT_READINESS_COLUMNS = `")
@@ -194,19 +188,17 @@ fn sql_matches_the_current_store_including_monotonic_upsert_and_live_waiter_fenc
         .nth(1)
         .unwrap()
         .replace("${CHECKPOINT_READINESS_COLUMNS}", readiness_columns);
-    let satisfy = statements.nth(1).unwrap();
     let compact = |sql: &str| {
         sql.chars()
             .filter(|character| !character.is_ascii_whitespace())
             .collect::<String>()
     };
     assert_eq!(compact(RECORD), compact(&record));
-    assert_eq!(compact(SATISFY), compact(satisfy));
     assert!(include_str!("../../work-signal-composite.ts").contains(&format!("`{NOTIFY}`")));
 }
 
 #[test]
-fn notification_uses_committed_row_candidate_but_waiters_use_requested_position() {
+fn notification_uses_committed_row_candidate() {
     let mut db = Transaction {
         rows: vec![row()],
         ..Default::default()
@@ -222,9 +214,8 @@ fn notification_uses_committed_row_candidate_but_waiters_use_requested_position(
         .unwrap(),
         row()
     );
-    assert_eq!(db.calls, ["begin", "upsert", "satisfy", "notify", "commit"]);
+    assert_eq!(db.calls, ["begin", "upsert", "notify", "commit"]);
     assert_eq!(db.write_position, Some(REQUEST.position));
-    assert_eq!(db.waiter_position, Some(REQUEST.position));
     assert_eq!(
         db.notice,
         Some(json!({
@@ -266,12 +257,12 @@ fn notification_cap_is_in_bytes_and_does_not_discard_durable_readiness() {
         ))
         .is_ok()
     );
-    assert_eq!(db.calls, ["begin", "upsert", "satisfy", "commit"]);
+    assert_eq!(db.calls, ["begin", "upsert", "commit"]);
     assert!(db.notice.is_none());
 }
 
 #[test]
-fn invalid_input_or_receipt_never_satisfies_waiters_or_notifies() {
+fn invalid_input_or_receipt_never_notifies() {
     let mut db = Transaction::default();
     assert_eq!(
         ready(record_poll_checkpoint_ready(
@@ -328,7 +319,6 @@ fn invalid_input_or_receipt_never_satisfies_waiters_or_notifies() {
             CheckpointReadyErrorCause::UnexpectedRow
         );
         assert_eq!(db.calls, ["begin", "upsert", "rollback"]);
-        assert!(db.waiter_position.is_none());
         assert!(db.notice.is_none());
     }
 }
@@ -339,9 +329,8 @@ fn transaction_failures_do_not_claim_a_commit_and_report_failed_rollback() {
     for (step, cause, stopped_at) in [
         ("begin", Begin("begin"), 1),
         ("upsert", Upsert("upsert"), 2),
-        ("satisfy", SatisfyWaiters("satisfy"), 3),
-        ("notify", Notify("notify"), 4),
-        ("commit", CommitUnconfirmed("commit"), 5),
+        ("notify", Notify("notify"), 3),
+        ("commit", CommitUnconfirmed("commit"), 4),
     ] {
         let mut db = Transaction {
             rows: vec![row()],
@@ -363,7 +352,7 @@ fn transaction_failures_do_not_claim_a_commit_and_report_failed_rollback() {
         );
         assert_eq!(
             &db.calls[..stopped_at],
-            &["begin", "upsert", "satisfy", "notify", "commit"][..stopped_at]
+            &["begin", "upsert", "notify", "commit"][..stopped_at]
         );
         assert_eq!(db.calls.len(), stopped_at + usize::from(step != "begin"));
     }
@@ -371,7 +360,7 @@ fn transaction_failures_do_not_claim_a_commit_and_report_failed_rollback() {
 
 #[test]
 fn observed_lease_loss_prevents_new_statements_and_rolls_back_an_open_transaction() {
-    let operations = ["begin", "upsert", "satisfy", "notify"];
+    let operations = ["begin", "upsert", "notify"];
     for after in 0..=operations.len() {
         let active = Rc::new(Cell::new(after != 0));
         let mut db = Transaction {

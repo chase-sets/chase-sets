@@ -16,7 +16,7 @@ import {
   ProjectionRebuildBlockedError,
   startProjectionDispatchPump,
 } from "../platform-runtime/worker";
-import { recordProjectionStatus, trackProjectionPasses } from "./index";
+import { recordMcpAuditRecord, recordProjectionStatus, trackProjectionPasses, trackScheduleWait } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -396,6 +396,172 @@ describe("durable projection stream alert proof", () => {
           .filter(([, { fires }]) => fires && at >= fires[0] && at <= fires[1])
           .map(([projection]) => ({
             exp_labels: { ...rule.labels, environment: "production", target_context: "native", projection },
+            exp_annotations: {},
+          })),
+      })),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+});
+
+describe("stalled native schedule alert proof", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    metrics.disable();
+  });
+
+  // What each worker's host tells in a minute: how many minutes a group has waited, or nothing.
+  // `null`: there is no such worker then.
+  type Worker = (minute: number) => number | "silent" | null;
+  const scenarios: Record<string, Readonly<{ workers: readonly Worker[]; fires?: readonly [number, number] }>> = {
+    "nothing waits": { workers: [() => 0] },
+    "a group waits until minute 20": { workers: [(minute) => (minute < 20 ? minute : 0)], fires: [14, 19] },
+    // Last heard of at minute 5, so silent for over ten minutes at minute 16.
+    "a schedule that is lost": { workers: [(minute) => (minute <= 5 ? 0 : "silent")], fires: [19, 40] },
+    "one of two workers gives turns": { workers: [() => "silent", () => 0] },
+    "neither of two workers gives turns": { workers: [(minute) => minute, (minute) => minute], fires: [14, 40] },
+    "a worker replaced after nine minutes": {
+      workers: [(minute) => (minute < 9 ? minute : null), (minute) => (minute < 9 ? null : 0)],
+    },
+  };
+
+  it.each(Object.entries(scenarios))("%s", async (_, { workers, fires }) => {
+    const { groups } = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
+      groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
+    };
+    const group = groups.find(({ rules }) => rules.some(({ uid }) => uid === "projection-schedule-stalled"))!;
+    const rule = group.rules.find(({ uid }) => uid === "projection-schedule-stalled")!;
+    const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
+    expect(threshold.type).toBe("gt");
+    // A worker that polls its groups itself publishes nothing.
+    expect(rule.noDataState).toBe("OK");
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const now = vi.spyOn(Date, "now");
+    const series = new Map<string, (number | string)[]>();
+    for (const [index, told] of workers.entries()) {
+      const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+      const provider = new MeterProvider({
+        readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+      });
+      metrics.disable();
+      metrics.setGlobalMeterProvider(provider);
+      let report: ReturnType<typeof trackScheduleWait> | undefined;
+      for (let minute = 0; minute <= 40; minute += 1) {
+        now.mockReturnValue(minute * 60_000);
+        const waited = told(minute);
+        if (waited === null) {
+          if (report) for (const [name, values] of series) if (name.includes(`"worker-${index}"`)) values.push("stale");
+          continue;
+        }
+        report ??= trackScheduleWait();
+        if (waited !== "silent") report(waited * 60_000);
+        await provider.forceFlush();
+        addExportedSamples(series, exporter, minute, { k8s_pod_name: `worker-${index}` });
+      }
+      await provider.shutdown();
+    }
+    const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
+    const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
+      alert_rule_test: Array.from({ length: 41 }, (_, minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts:
+          fires && minute >= fires[0] && minute <= fires[1]
+            ? [{ exp_labels: { ...rule.labels, environment: "production" }, exp_annotations: {} }]
+            : [],
+      })),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+});
+
+describe("agent tool failure alert proof", () => {
+  afterEach(() => {
+    metrics.disable();
+  });
+
+  // The minutes in which a call of each tool ends so, in one API process.
+  type Calls = Readonly<{ tool: string; reason: string | null; at: readonly number[]; environment?: string }>;
+  const scenarios: Record<string, Readonly<{ calls: readonly Calls[]; fires: Record<string, [number, number][]> }>> = {
+    "calls that work and calls that are refused": {
+      calls: [
+        { tool: "checkout.get-cart", reason: null, at: [3, 4] },
+        { tool: "checkout.get-cart", reason: "Missing required permission: orders.view.", at: [5] },
+        { tool: "checkout.add-cart-line", reason: "owner-command-failed", at: [6] },
+      ],
+      fires: {},
+    },
+    "the first failure of a tool": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [5] }],
+      fires: { "checkout.get-cart": [[5, 14]] },
+    },
+    "a tool that fails again after an hour": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [0, 60] }],
+      fires: {
+        "checkout.get-cart": [
+          [0, 9],
+          [60, 69],
+        ],
+      },
+    },
+    "calls that cannot be counted or let in": {
+      calls: [
+        { tool: "checkout.get-cart", reason: "MCP tool call limiter is unavailable.", at: [5] },
+        { tool: "identity.list-users", reason: "operator-authority-authority-unavailable", at: [20] },
+      ],
+      fires: { "checkout.get-cart": [[5, 14]], "identity.list-users": [[20, 29]] },
+    },
+    "a failure in a preview": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [5], environment: "preview" }],
+      fires: {},
+    },
+  };
+
+  it.each(Object.entries(scenarios))("%s", async (_, { calls, fires }) => {
+    const { groups } = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
+      groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
+    };
+    const uid = "platform-api-agent-tool-failures";
+    const group = groups.find(({ rules }) => rules.some((rule) => rule.uid === uid))!;
+    const rule = group.rules.find((rule) => rule.uid === uid)!;
+    const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
+    expect(threshold.type).toBe("gt");
+    expect(rule.noDataState).toBe("OK");
+    const series = new Map<string, (number | string)[]>();
+    for (const { tool, reason, at, environment = "production" } of calls) {
+      const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+      const provider = new MeterProvider({
+        readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+      });
+      metrics.disable();
+      metrics.setGlobalMeterProvider(provider);
+      for (let minute = 0; minute <= 75; minute += 1) {
+        if (at.includes(minute))
+          recordMcpAuditRecord({
+            outcome: reason ? "failed" : "allowed",
+            method: "tools/call",
+            toolName: tool,
+            reason,
+          });
+        await provider.forceFlush();
+        if (minute >= at[0]!)
+          addExportedSamples(series, exporter, minute, {
+            deployment_environment: environment,
+            pod: `${tool} ${reason}`,
+          });
+      }
+      await provider.shutdown();
+    }
+    const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
+    const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
+      alert_rule_test: Array.from({ length: 76 }, (_, minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: Object.entries(fires)
+          .filter(([, spans]) => spans.some(([first, last]) => minute >= first && minute <= last))
+          .map(([tool]) => ({
+            exp_labels: { ...rule.labels, deployment_environment: "production", tool },
             exp_annotations: {},
           })),
       })),
@@ -857,9 +1023,6 @@ describe("observability stack contracts", () => {
     );
     expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
       "chase_sets_projection_wake_intent_enqueue_outcomes_total",
-    );
-    expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
-      "chase_sets_projection_freshness_wake_enqueue_duration_ms",
     );
     expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
       "chase_sets_event_store_append_advisory_lock_hold_duration_ms",

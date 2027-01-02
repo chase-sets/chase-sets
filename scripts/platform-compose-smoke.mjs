@@ -19,6 +19,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readOption } from "./lib/cli-options.mjs";
+import { withoutNodeEnv } from "./lib/worker-without-node.mjs";
 import { buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
 
 // Compose renders the default release's preview Postgres service host with
@@ -155,7 +156,34 @@ function valueOverridesFor(origins) {
   };
 }
 
+/** The worker of the stack: as it is deployed, or the native program that replaces it, without Node. */
+export const composeSmokeWorkers = ["node", "native"];
+
+/** What the worker without Node needs besides, by name. It reaches every context's database directly. */
+function composeWithoutNodeEnv(env) {
+  const contexts = env.flatMap(({ name }) => /^DATABASE_URL_([A-Z_]+?)(?<!_WAITER)$/u.exec(name)?.[1] ?? []);
+  return {
+    ...Object.fromEntries(
+      contexts.map((context) => [
+        `BOOTSTRAP_DATABASE_URL_${context}`,
+        composeSmokeDatabaseUrl(`DATABASE_URL_${context}`),
+      ]),
+    ),
+    ...withoutNodeEnv(),
+    // It keeps Catalog pictures in a bucket only. Nobody answers at this one.
+    CATALOG_ASSET_STORAGE_KIND: "s3",
+    CATALOG_ASSET_S3_BUCKET: "compose-smoke",
+    CATALOG_ASSET_S3_REGION: "compose-smoke",
+    CATALOG_ASSET_S3_ENDPOINT: "https://bucket.invalid",
+    CATALOG_ASSET_S3_ACCESS_KEY_ID: "compose-smoke",
+    CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "compose-smoke-not-a-real-secret",
+    CATALOG_ASSET_PUBLIC_BASE_URL: "https://bucket.invalid",
+  };
+}
+
 export function buildComposeSmokeValues(options = {}) {
+  const worker = options.worker ?? "node";
+  if (!composeSmokeWorkers.includes(worker)) throw new Error(`Name a worker: ${composeSmokeWorkers.join(" or ")}.`);
   // The preview render: a preview release's worker runs the native Discovery host.
   const values = structuredClone(
     options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot, deploymentEnvironment: "preview" }),
@@ -167,6 +195,13 @@ export function buildComposeSmokeValues(options = {}) {
     const rendered = (component.env ?? []).map((entry) => toComposeSmokeEnvEntry(entry, overrides));
     if (name === "platform-worker" && !rendered.some((entry) => entry.name === previewPostgresHostEnvName)) {
       rendered.push({ name: previewPostgresHostEnvName, value: composeSmokePostgresHost });
+    }
+    if (name === "platform-worker" && worker === "native") {
+      const own = composeWithoutNodeEnv(rendered);
+      component.env = rendered
+        .filter((entry) => !(entry.name in own))
+        .concat(Object.entries(own).map(([name, value]) => ({ name, value })));
+      continue;
     }
     component.env = rendered;
   }
@@ -204,6 +239,7 @@ function parseArgs(argv) {
   const component = readOption(argv, "--component");
   const outPath = readOption(argv, "--out");
   const outDir = readOption(argv, "--out-dir");
+  const worker = readOption(argv, "--worker");
   const landingOrigin = readOption(argv, "--landing-origin") ?? defaultOrigins.landingOrigin;
   const marketplaceOrigin = readOption(argv, "--marketplace-origin") ?? defaultOrigins.marketplaceOrigin;
   const adminOrigin = readOption(argv, "--admin-origin") ?? defaultOrigins.adminOrigin;
@@ -213,13 +249,14 @@ function parseArgs(argv) {
     component,
     outPath,
     outDir,
+    worker,
     origins: { landingOrigin, marketplaceOrigin, adminOrigin },
   };
 }
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const values = buildComposeSmokeValues({ origins: options.origins });
+  const values = buildComposeSmokeValues({ origins: options.origins, worker: options.worker });
 
   if (options.command === "render-env") {
     if (!options.component || !options.outPath) {
@@ -234,7 +271,9 @@ function main() {
 
   if (options.command === "render-env-all") {
     if (!options.outDir) {
-      throw new Error("Usage: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir <dir>");
+      throw new Error(
+        "Usage: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir <dir> [--worker node|native]",
+      );
     }
     mkdirSync(options.outDir, { recursive: true });
     for (const componentName of composeSmokeComponentNames({ values })) {
@@ -247,7 +286,7 @@ function main() {
   }
 
   throw new Error(
-    "Usage: node ./scripts/platform-compose-smoke.mjs <render-env|render-env-all> [--component <name>] [--out <path>] [--out-dir <dir>] [--landing-origin <url>] [--marketplace-origin <url>] [--admin-origin <url>]",
+    "Usage: node ./scripts/platform-compose-smoke.mjs <render-env|render-env-all> [--component <name>] [--out <path>] [--out-dir <dir>] [--worker node|native] [--landing-origin <url>] [--marketplace-origin <url>] [--admin-origin <url>]",
   );
 }
 

@@ -15,6 +15,29 @@ const response = (body: unknown) => new Response(JSON.stringify(body), { status:
 afterEach(() => vi.unstubAllGlobals());
 
 describe("wallet funding Stripe contract (synthetic responses only)", () => {
+  it("uses only a US bank account with the order flow's instant verification, not card authentication", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      response({ id: "pi_bank", status: "requires_payment_method" }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await gateway().createPaymentSession({
+      paymentId: "wfp_bank",
+      buyerAccountId: "acc_synthetic",
+      orderIds: [],
+      amount: "10.06",
+      currencyCode: "usd",
+      paymentMethodCategory: "bank-account",
+      purpose: "wallet-funding",
+      description: "Wallet Funding Payment",
+      marketplaceRiskMetadata: { purpose: "wallet-funding" },
+    });
+    const form = new URLSearchParams(String(fetch.mock.calls[0][1]?.body));
+    expect(form.get("allowed_payment_method_types[0]")).toBe("us_bank_account");
+    expect(form.get("payment_method_options[us_bank_account][verification_method]")).toBe("instant");
+    expect(form.has("allowed_payment_method_types[1]")).toBe(false);
+    expect(form.has("payment_method_options[card][request_three_d_secure]")).toBe(false);
+    expect(form.get("metadata[purpose]")).toBe("wallet-funding");
+  });
   it("uses a card-only on-session PaymentIntent with funding metadata and 3DS any", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       response({ id: "pi_synthetic", client_secret: "synthetic-secret", status: "requires_confirmation" }),

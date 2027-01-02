@@ -13,10 +13,13 @@ mod credential;
 mod keyring;
 #[cfg(feature = "provider")]
 mod provider;
+mod subject;
 #[cfg(test)]
 #[cfg(feature = "provider")]
 mod tests;
 
+#[cfg(all(feature = "native-postgres", feature = "provider"))]
+pub mod card_origins;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod closure;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
@@ -28,16 +31,17 @@ pub mod pairing;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
 pub mod postgres;
 
-/// The event that ends a Connection.
-pub use chase_sets_channels_connection_runner::DISCONNECTED;
+/// The events that begin a Connection and end it.
+pub use chase_sets_channels_connection_runner::{CONNECTED, DISCONNECTED};
 pub use connection::{Connection, Status, read as read_connection};
 pub use credential::{Envelope, Refresh, Sealed, TokenSet};
 pub use keyring::{Closed, Keyring};
 #[cfg(feature = "provider")]
 pub use provider::{
-    ANSWER, Answered, CALLING, Call, Ebay, Feed, Listings, REFRESHING, REVOCATION, Reply, Unread,
-    component, error_ids,
+    ANSWER, Answered, CALLING, Call, Ebay, Feed, Listings, REFRESHING, REVOCATION, Reply,
+    SIGNING_IN, Unanswered, Unread, component, error_ids, sign_in_state,
 };
+pub use subject::{SealedSubject, is_subject};
 
 /// The one provider whose Connections these jobs touch.
 pub const PROVIDER: &str = "ebay";

@@ -2,12 +2,16 @@
 
 use crate::setup::acting_for;
 use chase_sets_api_mounts::{
-    Answer, Call, Failed, coerce,
+    Answer, Call, Failed,
+    agent_tools::Stopped,
+    coerce,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Append, Expected, NewEvent, Pool, StoreError, append_all, now};
+use chase_sets_event_store::{
+    Append, Context, Expected, NewEvent, Pool, StoreError, append_all, now,
+};
 use http::{HeaderValue, StatusCode, header};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 const SAVED: &str = "\
 SELECT stream_version, event_type, for_account_id, payload
@@ -284,6 +288,22 @@ pub async fn read(db: &Pool, ordering: &Pool, account: &str) -> Result<Answer, F
     Ok(rules.map_or_else(unavailable, |rules| Answer::ok(told(&rules, saved))))
 }
 
+/// An answer as an agent is told it: with the account, and with what to do about a refusal in one text.
+pub(crate) fn for_agents(account: String, answer: Answer) -> Result<Value, Stopped> {
+    if !answer.status.is_success() {
+        let of = |name: &str| answer.body["error"][name].as_str();
+        let field = of("field").map(|field| format!("{field}:"));
+        let words = [field.as_deref(), of("message"), of("nextAction")];
+        let words = words.into_iter().flatten().collect::<Vec<_>>();
+        return Err(Stopped::Told(words.join(" ")));
+    }
+    let mut told = Map::from_iter([("accountId".to_owned(), account.into())]);
+    if let Value::Object(read) = answer.body {
+        told.extend(read);
+    }
+    Ok(told.into())
+}
+
 /// What a body asks to save, and the version its sender saw.
 fn asked(body: &Value) -> Option<(f64, Preferences)> {
     let fields = body.as_object().filter(|fields| fields.len() == 2)?;
@@ -297,12 +317,21 @@ fn asked(body: &Value) -> Option<(f64, Preferences)> {
 /// request may be sent twice.
 pub async fn save(db: &Pool, ordering: &Pool, call: Call) -> Result<Answer, Failed> {
     let context = acting_for(call.signed_in()?, call.trace.clone());
+    match call.body.read().await {
+        Ok(body) => saved_as(db, ordering, &context, coerce::parse(&body).as_ref()).await,
+        Err(refused) => Ok(refused),
+    }
+}
+
+/// [`save`] of a body that was read.
+pub(crate) async fn saved_as(
+    db: &Pool,
+    ordering: &Pool,
+    context: &Context,
+    body: Option<&Value>,
+) -> Result<Answer, Failed> {
     let account = &context.for_account_id;
-    let body = match call.body.read().await {
-        Ok(body) => body,
-        Err(refused) => return Ok(refused),
-    };
-    let Some((seen, preferences)) = coerce::parse(&body).as_ref().and_then(asked) else {
+    let Some((seen, preferences)) = body.and_then(asked) else {
         return Ok(refused(INVALID));
     };
     let current = saved(db, account).await?;
@@ -330,7 +359,7 @@ pub async fn save(db: &Pool, ordering: &Pool, call: Call) -> Result<Answer, Fail
     let append = Append {
         stream: &stream(account),
         expected: Expected::Version(version),
-        context: &context,
+        context,
         events: &[set],
     };
     let stored = append_all(&mut db.session().await?, &[append]).await;

@@ -33,12 +33,12 @@ const rows = "discovery_google_shopping_feed_rows";
 const doors = ["front", "back"] as const satisfies readonly Door[];
 
 const internal = "Internal server error.";
-const unknown =
+export const unknown =
   "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
 const tooOld =
   "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.";
-const inProgress = "A matching MCP tool call is already in progress. Retry later.";
-const otherArguments = "Idempotency key was already used with different MCP tool arguments.";
+export const inProgress = "A matching MCP tool call is already in progress. Retry later.";
+export const otherArguments = "Idempotency key was already used with different MCP tool arguments.";
 
 let keys = 0;
 /** A key nobody has used, which is no UUID. */
@@ -63,8 +63,11 @@ const jobOf = (answers: Answers, side: Side = "native") => jobIn(answers[side])?
 const found = ({ compare }: Bench, name: string, is: unknown, wanted: unknown) =>
   compare.note(name, is === wanted ? null : `is ${String(is)}, not ${String(wanted)}`);
 
-/** What stands under each key is the same on both sides, and is then thrown away. */
-export async function sameKeys(bench: Bench, name: string, least = 1) {
+/**
+ * What stands under each key is the same on both sides, and is then thrown away. Where a call names what each side made
+ * (`isMinted`), its digest is another one on each.
+ */
+export async function sameKeys(bench: Bench, name: string, least = 1, isMinted = false) {
   const { compare, databases } = bench;
   const control = databases.control();
   const on = (side: Side) =>
@@ -73,7 +76,7 @@ export async function sameKeys(bench: Bench, name: string, least = 1) {
   const kept = await compare.rows(
     name,
     on,
-    `SELECT (to_jsonb(kept) - 'updated_at' - 'expires_at' - 'response' || jsonb_build_object(
+    `SELECT (to_jsonb(kept) - 'updated_at' - 'expires_at' - 'response'${isMinted ? " - 'request_hash'" : ""} || jsonb_build_object(
         'lives', expires_at - updated_at, 'refusal', response #> '{result,isError}', 'words',
         CASE WHEN response #> '{result,isError}' IS NOT NULL THEN response #> '{result,content}' END,
         'members', response - 'result', 'told', regexp_replace(

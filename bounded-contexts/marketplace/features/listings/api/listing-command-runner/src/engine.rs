@@ -14,12 +14,11 @@ pub const MISSING: &str = "policy-input-missing";
 pub(crate) const MOVED: &str = "The Listing changed after the caller decided.";
 pub(crate) const INACTIVE: &str = "Only active listings can be paused.";
 /// `assertListingQuantityLeft`.
-pub(crate) const SOLD_OUT: &str = "Every unit offered here has sold. Set a new quantity.";
-pub(crate) const UNCERTIFIED: &str = "Add a certification number before publishing this Listing.";
-pub(crate) const UNPRICED: &str =
+pub const SOLD_OUT: &str = "Every unit offered here has sold. Set a new quantity.";
+pub const UNCERTIFIED: &str = "Add a certification number before publishing this Listing.";
+pub const UNPRICED: &str =
     "Listing price is incomplete. Supply an amount and currency before publication.";
-pub(crate) const UNMEASURED: &str =
-    "Listings require a resolved shipping measure before publication.";
+pub const UNMEASURED: &str = "Listings require a resolved shipping measure before publication.";
 
 /// How the round found a listing when it planned a command for it. A listing that is
 /// so no longer conflicts with the command (`writableListingVersion`).
@@ -133,14 +132,21 @@ pub fn pause(listing: &Listing, reason: &str) -> Result<Option<Value>, Decision>
     Ok(Some(json!({ "reason": reason })))
 }
 
-/// The price a listing goes on sale at, or what it lacks of its own for that.
-pub fn offered(listing: &Listing) -> Result<&str, Decision> {
+/// Whether a listing is for sale here at all, and has units to offer. This is asked before
+/// anything of its item is.
+pub(crate) fn offers(listing: &Listing) -> Result<(), Decision> {
     if !listing.native {
         return Err(Decision::refused(price::CHANNEL_ONLY));
     }
     if listing.sold_out() {
         return Err(Decision::refused(SOLD_OUT));
     }
+    Ok(())
+}
+
+/// The price a listing goes on sale at, or what it lacks of its own for that.
+pub fn offered(listing: &Listing) -> Result<&str, Decision> {
+    offers(listing)?;
     if !listing.certified() {
         return Err(Decision::refused(UNCERTIFIED));
     }

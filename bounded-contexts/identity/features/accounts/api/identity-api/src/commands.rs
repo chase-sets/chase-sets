@@ -20,7 +20,7 @@ use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append,
     append_all, read_stream, read_to_head,
 };
-use chase_sets_owner_writes::{Failure, Status};
+use chase_sets_owner_writes::{Failure, Status, Step};
 use http::StatusCode;
 use serde_json::Value;
 
@@ -43,7 +43,11 @@ pub fn refused(why: &str) -> Ended {
 }
 
 fn conflict(why: &str) -> Ended {
-    Ended::Told(Answer::error(StatusCode::CONFLICT, "conflict", why))
+    Ended::Told(overtaken(why))
+}
+
+fn overtaken(why: &str) -> Answer {
+    Answer::error(StatusCode::CONFLICT, "conflict", why)
 }
 
 impl Ended {
@@ -93,6 +97,9 @@ impl From<Failure> for Ended {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Db(error) => error.into(),
+            Failure::TimedOut(Step::Commit) => {
+                Self::Told(overtaken(&failure.to_string()).unconfirmed())
+            }
             failure => conflict(&failure.to_string()),
         }
     }
@@ -177,8 +184,8 @@ enum Needs<'a> {
     Nothing,
     /// This account has another owner, or is closed.
     AnotherOwner(&'a str),
-    /// This consent counts, for whom and to which policy it is.
-    IsCurrent(&'a str, [&'a str; 3]),
+    /// This consent counts, for whom and to which policy it is, and in which account it was given.
+    IsCurrent(&'a str, [&'a str; 3], &'a str),
 }
 
 /// What one transaction stores, and what it holds and asks before.
@@ -236,7 +243,8 @@ impl Commands<'_> {
                 Needs::AnotherOwner(member.account().ok_or(owners::Invalid)?)
             }
             Owner::Consent(consent) => {
-                Needs::IsCurrent(id, consent.about().ok_or(owners::Invalid)?)
+                let about = consent.about().ok_or(owners::Invalid)?;
+                Needs::IsCurrent(id, about, consent.account().ok_or(owners::Invalid)?)
             }
             _ => Needs::Nothing,
         };
@@ -268,7 +276,7 @@ impl Commands<'_> {
                 let account = member.account();
                 account.map(|account| changes::account_scope(tenant, account))
             }
-            (_, Needs::IsCurrent(_, about)) => Some(changes::consent_scope(tenant, about)),
+            (_, Needs::IsCurrent(_, about, _)) => Some(changes::consent_scope(tenant, about)),
             _ => None,
         };
         let kind = match owner {
@@ -382,8 +390,8 @@ impl Commands<'_> {
                 }
                 Ok(Some((stream, history.len() as i64)))
             }
-            Needs::IsCurrent(id, about) => {
-                let current = fences::ask(session, &fences::CURRENT_CONSENT, &about).await?;
+            Needs::IsCurrent(id, about, account) => {
+                let current = fences::current_consent(session, about, account).await?;
                 if current.first().is_none_or(|current| current != id) {
                     return Err(conflict("current-consent"));
                 }
@@ -442,6 +450,11 @@ mod tests {
         assert_eq!(overtaken, told);
         assert!(Ended::from(StoreError::Conflict).is_overtaken());
         assert!(!Ended::from(Failure::NotClosing).is_overtaken());
+        for (step, is_unconfirmed) in [(Step::Query, false), (Step::Commit, true)] {
+            let answer = Ended::from(Failure::TimedOut(step)).answer().unwrap();
+            assert_eq!(answer.status, StatusCode::CONFLICT);
+            assert_eq!(answer.is_unconfirmed(), is_unconfirmed);
+        }
         let (code, stale) = status(Failure::NotClosing.into()).unwrap();
         assert_eq!(code, 409);
         assert!(stale.contains("Configuration epoch: not CLOSING"));

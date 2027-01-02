@@ -101,13 +101,13 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../payout-review-hold-migration.ts"),
             "",
             "",
-            0x495e_fffd_2841_b2cb,
+            0x31b1_3ddb_a034_6024,
         ),
         (
             include_str!("../../../../api/payout-review-hold-runtime.ts"),
             "",
             "",
-            0x33c2_c571_2c57_2d46,
+            0x9d04_fa20_3df6_3dc3,
         ),
         (
             include_str!("../../../../domain/payout-review-hold.ts"),

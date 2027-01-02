@@ -23,6 +23,8 @@ import {
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
   doksProductionNativeJobs,
+  doksStandaloneNativeProjectionGroups,
+  listedNativeGroups,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -37,11 +39,12 @@ import {
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
 import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
-import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { isNativeJobName, loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
   isNativeSharedGroupName,
+  standaloneGroups,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const repoRoot = path.resolve(".");
@@ -91,22 +94,7 @@ async function registryLorcanaUnitKeys() {
 }
 
 describe("render platform Helm values", () => {
-  it("declares the non-secret default-off Catalog send-window key once on both consumers only", () => {
-    const key = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-    const baseline = buildPlatformHelmValues({ repoRoot });
-    for (const [name, component] of Object.entries(baseline.components)) {
-      expect(component.env.filter((entry) => entry.name === key)).toEqual(
-        ["platform-api", "platform-worker"].includes(name) ? [{ name: key, value: "false" }] : [],
-      );
-    }
-    for (const values of [
-      baseline,
-      buildPlatformHelmStagingValues({ repoRoot }),
-      buildPlatformHelmProductionValues({ repoRoot }),
-    ]) {
-      expect(values.global?.envOverrides?.[key]).toBeUndefined();
-      for (const component of Object.values(values.components)) expect(component.envOverrides?.[key]).toBeUndefined();
-    }
+  it("lets a component's own override win over the one for all, and both over the declared value", () => {
     const [helper] = readChartFiles(["templates/_helpers.tpl"]);
     expect(helper).toContain("range .component.env");
     expect(helper.indexOf("hasKey $componentEnvOverrides .name")).toBeLessThan(
@@ -115,176 +103,6 @@ describe("render platform Helm values", () => {
     expect(helper.indexOf("hasKey $envOverrides .name")).toBeLessThan(
       helper.indexOf('value: {{ default "" .value | quote }}'),
     );
-  });
-
-  // Offline Helm v4.2.3 captures for #8477, projected from the actual Pod
-  // templates; not a JS imitation of Helm. Full YAML and exact command argv:
-  // .orchestrator/logs/8477-g1-render-{case}.yaml and
-  // .orchestrator/logs/8477-g1-render-commands.json (container root).
-  // Reproduce: helm template chase-sets-platform infrastructure/helm/platform
-  //   -f infrastructure/helm/platform/values.yaml --set doksIngress.enabled=true
-  // staging adds --values infrastructure/helm/platform/values.staging.yaml
-  //   --set-string global.envOverrides.DEPLOYMENT_ENVIRONMENT=staging
-  // on/off adds --set-string global.envOverrides.CATALOG_PROVIDER_SEND_WINDOW_ENABLED=true/false
-  // production substitutes values.production.yaml and environment=production.
-  // API-only/worker-only append -f JSON replacing the other component's env
-  // array with its real declared entries minus this key. test:scripts has no
-  // Helm binary, following the platform-helm-local-boot pinned-render convention.
-  it.each([
-    ["baseline", "Deployment/platform-api", "false", "false"],
-    ["staging-omitted", "Rollout/platform-api", "false", "false"],
-    ["staging-on", "Rollout/platform-api", "true", "true"],
-    ["staging-off", "Rollout/platform-api", "false", "false"],
-    ["production", "Deployment/platform-api", "false", "false"],
-    ["api-only", "Rollout/platform-api", "true", null],
-    ["worker-only", "Rollout/platform-api", null, "true"],
-  ])("pins the actual %s Helm Pod env capture", (name, apiKind, apiFlag, workerFlag) => {
-    const captures = {
-      baseline: {
-        "Deployment/admin-web": [],
-        "Deployment/marketplace": [],
-        "Deployment/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-omitted": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-on": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-off": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      production: {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/marketplace": [],
-        "Deployment/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/public-web": [],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Job/platform-bootstrap": [],
-      },
-      "api-only": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "worker-only": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-    };
-    const capture = captures[name];
-    expect(capture[apiKind]).toEqual(
-      apiFlag === null ? [] : [{ name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED", value: apiFlag }],
-    );
-    expect(capture["Deployment/platform-worker"]).toEqual(
-      workerFlag === null ? [] : [{ name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED", value: workerFlag }],
-    );
-    for (const [workload, entries] of Object.entries(capture)) {
-      if (![apiKind, "Deployment/platform-worker"].includes(workload)) expect(entries).toEqual([]);
-    }
   });
 
   it("renders the retained channel keyring only as shared API/worker Secret references", () => {
@@ -305,24 +123,25 @@ describe("render platform Helm values", () => {
       }
     }
   });
-  it("holds money added by card as Prepaid Balance on staging's API and worker together, and nowhere else", () => {
+  it.each([
+    ["staging", "true", buildPlatformHelmStagingValues],
+    ["production", "false", buildPlatformHelmProductionValues],
+  ])("tells %s's API and worker together whether added money is held as Prepaid Balance", (_, value, build) => {
     const setting = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
-    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const values = build({ repoRoot });
     for (const name of ["platform-api", "platform-worker"]) {
       // One entry that no override can turn into another value.
       expect(
-        staging.components[name].env.filter((entry) => entry.name === setting),
+        values.components[name].env.filter((entry) => entry.name === setting),
         name,
-      ).toEqual([{ name: setting, value: "true" }]);
-      expect(staging.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
+      ).toEqual([{ name: setting, value }]);
+      expect(values.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
     }
-    expect(staging.global?.envOverrides ?? {}).not.toHaveProperty(setting);
-    for (const [name, values] of Object.entries({
-      base: buildPlatformHelmValues({ repoRoot }),
-      production: buildPlatformHelmProductionValues({ repoRoot }),
-      preview: buildPlatformHelmPreviewValues({ repoRoot }),
-    }))
-      expect(JSON.stringify(values), name).not.toContain(setting);
+    expect(values.global?.envOverrides ?? {}).not.toHaveProperty(setting);
+  });
+  it("leaves adding money off in previews", () => {
+    for (const [name, build] of Object.entries({ buildPlatformHelmValues, buildPlatformHelmPreviewValues }))
+      expect(JSON.stringify(build({ repoRoot })), name).not.toMatch(/PREPAID_BALANCE|WALLET_FUNDING/);
   });
   it.each([
     ["staging", "production", buildPlatformHelmStagingValues],
@@ -353,6 +172,25 @@ describe("render platform Helm values", () => {
     expect(preview.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
   });
 
+  it("sells real labels for channel orders on production's API only", () => {
+    const setting = "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED";
+    const values = buildPlatformHelmValues({ repoRoot });
+    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    const preview = buildPlatformHelmPreviewValues();
+    const production = buildPlatformHelmProductionValues({ repoRoot });
+    expect(componentEnvValue(values.components["platform-api"], setting)).toBe("false");
+    for (const overlay of [staging, preview]) {
+      expect(overlay.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(overlay.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+    expect(componentEnvValue(staging.components["platform-api"], setting)).toBe("false");
+    // The chart gives an override only to a name its component lists.
+    expect(componentEnvValue(production.components["platform-api"], setting)).toBe("false");
+    expect(production.components["platform-api"].envOverrides[setting]).toBe("true");
+    expect(production.global.envOverrides[setting]).toBeUndefined();
+    expect(production.components["platform-worker"].env.map(({ name }) => name)).not.toContain(setting);
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -371,6 +209,7 @@ describe("render platform Helm values", () => {
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
     expect(production.components["platform-api"].envOverrides).toEqual({
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true",
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
     });
     expect(buildPlatformHelmPreviewValues().components["platform-api"].envOverrides).toEqual({
@@ -609,6 +448,10 @@ describe("render platform Helm values", () => {
     const stagingWithoutInheritedEnv = structuredClone(staging);
     delete stagingWithoutInheritedEnv.components["platform-api"].env;
     delete stagingWithoutInheritedEnv.components["platform-worker"].env;
+    // Names alone: the native host gets the value that the component has.
+    const { nativeHost } = stagingWithoutInheritedEnv.components["platform-api"];
+    expect(nativeHost.componentEnv.filter((name) => !/^[A-Z0-9_]+$/.test(name))).toEqual([]);
+    delete nativeHost.componentEnv;
     expect(JSON.stringify(stagingWithoutInheritedEnv)).not.toContain("CATALOG_INTEGRATION_");
   });
 
@@ -801,7 +644,6 @@ describe("render platform Helm values", () => {
     expect(poolMax).toBe(10);
     expect(envValue("WORKER_WAKE_MAX_CONCURRENT_RUNNERS")).toBe("2");
     expect(envValue("WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT")).toBe("1");
-    expect(envValue("CHANNELS_OUTBOUND_OPERATION_LANE_COUNT")).toBe("1");
     // #4762 widens projection concurrency for the DOKS staging overlay only;
     // the base/preview worker keeps the conservative single projection slot.
     expect(envValue("WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS")).toBe("1");
@@ -866,6 +708,25 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
+  it("keeps the photos that staging's worker brings in in staging's own bucket, with the Catalog keys it has already", () => {
+    const named = (values, component) =>
+      (values.components[component].env ?? []).filter(({ name }) => name.startsWith("MARKETPLACE_LISTING_PHOTO_"));
+    const staging = buildPlatformHelmStagingValues();
+    const photos = named(staging, "platform-worker");
+    const worker = staging.components["platform-worker"].env;
+    const bucketOf = (text) => /^ {4}staging {4}= "([^"]+)"$/m.exec(text)?.[1];
+    const assets = readFileSync(path.join(repoRoot, "infrastructure/digitalocean/catalog-assets/locals.tf"), "utf8");
+
+    expect(photos.find(({ name }) => name.endsWith("_S3_BUCKET")).value).toBe(bucketOf(assets));
+    for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
+      expect(worker, name).toContainEqual({ name: secretKey, secret, secretKey });
+    for (const environment of ["production", "preview", undefined])
+      expect(
+        named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker"),
+      ).toEqual([]);
+    expect(named(staging, "platform-api")).toEqual([]);
+  });
+
   it("renders the scaler value onto the staging worker only and the native category, search, picker and allocation hosts onto staging and production", () => {
     const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
     const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
@@ -884,9 +745,24 @@ describe("render platform Helm values", () => {
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const ownKey = (name) => ({
+      name: `MARKETPLACE_LISTING_PHOTO_S3_${name}`,
+      secret: true,
+      secretKey: `CATALOG_ASSET_S3_${name}`,
+    });
+    const stagingListingPhotoEnv = [
+      { name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", value: "s3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET", value: "chase-sets-staging-catalog-assets" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_REGION", value: "nyc3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT", value: "https://nyc3.digitaloceanspaces.com" },
+      { name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL", value: "https://assets.staging.chasesets.com" },
+      ownKey("ACCESS_KEY_ID"),
+      ownKey("SECRET_ACCESS_KEY"),
+    ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
+      ...stagingListingPhotoEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
@@ -905,7 +781,7 @@ describe("render platform Helm values", () => {
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,order-dispatch,cancel-refund,support-refund",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,order-dispatch,cancel-refund,support-refund,notice-facts",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -947,7 +823,6 @@ describe("render platform Helm values", () => {
       "channel-sold",
       "label-postage",
       "case-delivery",
-      "notice-facts",
       "dispute-holds",
       "dispute-orders",
       "dispute-support",
@@ -1006,6 +881,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const prepaidBalance = { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "false" };
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
@@ -1019,10 +895,15 @@ describe("render platform Helm values", () => {
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
       ...productionEbayEnv,
+      prepaidBalance,
     ]);
     expect(productionApi.env).toEqual([
       ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
       ...productionEbayEnv,
+      prepaidBalance,
+      { name: "PRODUCTION_WALLET_FUNDING_APPROVED", value: "false" },
+      { name: "PRODUCTION_WALLET_FUNDING_REFERENCE", value: "" },
+      { name: "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST", value: "" },
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
@@ -1118,6 +999,31 @@ describe("render platform Helm values", () => {
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.production.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(componentUsesDatabaseSecret({ ...baselineWorker, env: stagingWorker.env })).toBe(true);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("lets the %s worker's native host send the metrics that alerts read of its listed jobs", (_environment, build) => {
+    const { env } = build().components["platform-worker"];
+    const value = (name) => env.find((entry) => entry.name === name)?.value;
+    const jobs = value("WORKER_NATIVE_JOBS").split(",");
+    // Once native, nobody else counts what these do, and an alert on what fails would stay silent.
+    const counted = ["catalog.provider-scope-refresh", "job:catalog.source-observation-bulk-jobs.lane-1"];
+    expect(counted.filter((name) => !isNativeJobName(name))).toEqual([]);
+    if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
+  });
+
+  it("lists every group only the native host can run, or renders nothing", () => {
+    expect(doksStandaloneNativeProjectionGroups).toEqual(standaloneGroups());
+    expect(listedNativeGroups(["notes", "cases"], ["cases"])).toBe("notes,cases");
+    expect(() => listedNativeGroups(["notes"], ["cases", "notes"])).toThrow(
+      "Only the native host runs cases: list them for it.",
+    );
+    // A worker started with the example's settings would refuse a list without them.
+    const example = readFileSync(path.join(repoRoot, "deployables/platform-worker/.env.example"), "utf8");
+    const listed = /^WORKER_NATIVE_PROJECTION_GROUPS=(.*)$/mu.exec(example)[1];
+    expect(() => listedNativeGroups(listed.split(","))).not.toThrow();
   });
 
   it.each([
@@ -1269,13 +1175,13 @@ describe("render platform Helm values", () => {
           name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           secret: true,
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          optional: true,
         },
       ],
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
       envOverrides: {
-        PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
       },
       resources: {
@@ -1290,7 +1196,6 @@ describe("render platform Helm values", () => {
 
     // Base (production and preview render this without any overlay).
     const baselineApi = baselineValues.components["platform-api"];
-    expect(componentEnvValue(baselineApi, "PROJECTION_INLINE_APPLY_ENABLED")).toBe("false");
     expect(baselineApi.replicas).toBe(1);
     expect(baselineApi.resources).toEqual({});
     // Readiness stays strict and DB-aware; traffic gating is unchanged (#4765).
@@ -1874,9 +1779,9 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 135,
-      "platform-bootstrap": 61,
-      "platform-worker": 133,
+      "platform-api": 132,
+      "platform-bootstrap": 63,
+      "platform-worker": 127,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
@@ -2069,8 +1974,8 @@ spec:
     // and the add-ons were restarted under the pressure.
     const production = buildPlatformHelmProductionValues({ repoRoot });
     const expectedRequests = {
-      "platform-api": { cpu: "250m", memory: "512Mi" },
-      "platform-worker": { cpu: "200m", memory: "512Mi" },
+      "platform-api": { cpu: "250m", memory: "768Mi" },
+      "platform-worker": { cpu: "200m", memory: "1Gi" },
     };
     // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
     const expectedLimits = {
@@ -2099,6 +2004,17 @@ spec:
       envOverrides: { CHASE_SETS_NATIVE_SCHEMA_LOOK: "true" },
       job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
     });
+    // Staging's works without TypeScript, as a preview's does, and is kept for its lines as production's is. Without the
+    // command it would apply the schemas first and look at the seeds after.
+    const { envOverrides, ...staging } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
+    const { job: preview, terminationGracePeriodSeconds } =
+      buildPlatformHelmPreviewValues().components["platform-bootstrap"];
+    expect(staging).toEqual({
+      terminationGracePeriodSeconds,
+      job: { ...production.components["platform-bootstrap"].job, ...preview },
+    });
+    const settings = ["CHASE_SETS_NATIVE_SCHEMA_APPLY", "CHASE_SETS_NATIVE_SCHEMA_LOOK", "CHASE_SETS_NATIVE_SEED"];
+    expect(envOverrides).toEqual(Object.fromEntries(settings.map((name) => [name, "true"])));
     expect(production.components).not.toHaveProperty("admin-web");
     expect(production.components).not.toHaveProperty("public-web");
     for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {
@@ -2126,8 +2042,6 @@ spec:
       expect(resources.limits, name).toEqual(expectedLimits[name]);
       expect(millicores(requests.cpu), name).toBeGreaterThanOrEqual(100);
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
-      expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
-      expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
       // Only the worker may take more than one CPU. That still leaves its 1900m node the API's request and some more.
       expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(name === "platform-worker" ? 1500 : 1000);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
@@ -2136,24 +2050,30 @@ spec:
 
     // A DOKS 2 vCPU / 4 GiB runtime node advertises 1900m CPU and 3074892Ki
     // memory allocatable. Requests are the only number the scheduler reads, so
-    // they have to be large enough to spread the pods yet stay comfortably
-    // under one node's share: all five must still fit on a single node beside
-    // ingress-nginx, cert-manager and the observability collector when only
-    // one node is schedulable.
-    const totalMillicores = Object.values(expectedRequests).reduce(
-      (total, requests) => total + millicores(requests.cpu),
-      0,
-    );
-    const totalMemoryKi = Object.values(expectedRequests).reduce(
-      (total, requests) => total + mebibytes(requests.memory) * 1024,
-      0,
-    );
+    // they have to be large enough to spread the pods yet leave the API and the
+    // three Corten apps room on a single node beside ingress-nginx, cert-manager
+    // and the observability collectors when only one node is schedulable. The
+    // worker waits for the second node then.
+    const serving = ["platform-api", "admin-corten", "marketplace-corten", "public-corten"].flatMap((name) => {
+      const { resources, native } = production.components[name];
+      return [resources.requests, ...(native?.resources ? [native.resources.requests] : [])];
+    });
+    const servingMillicores = serving.reduce((total, requests) => total + millicores(requests.cpu), 0);
+    const servingMemory = serving.reduce((total, requests) => total + mebibytes(requests.memory), 0);
+    // What the add-ons request on a node that carries all of them.
+    const addOns = { millicores: 997, memory: 1552 };
+    expect(1900 - servingMillicores).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - servingMemory).toBeGreaterThanOrEqual(addOns.memory);
 
-    expect(totalMillicores).toBe(450);
-    expect(totalMemoryKi).toBe(1048576);
-    // Headroom left on that node for the add-ons: 1450m CPU and 2026316Ki.
-    expect(1900 - totalMillicores).toBeGreaterThanOrEqual(900);
-    expect(3074892 - totalMemoryKi).toBeGreaterThanOrEqual(1024 * 1024);
+    // The worker's node may carry all of them and the Corten apps too, just not the API.
+    const api = production.components["platform-api"];
+    const besideApi = [api.resources.requests, ...(api.native?.resources ? [api.native.resources.requests] : [])];
+    const withWorker = (total, of, key) =>
+      total -
+      besideApi.reduce((sum, requests) => sum + of(requests[key]), 0) +
+      of(expectedRequests["platform-worker"][key]);
+    expect(1900 - withWorker(servingMillicores, millicores, "cpu")).toBeGreaterThanOrEqual(addOns.millicores);
+    expect(3074892 / 1024 - withWorker(servingMemory, mebibytes, "memory")).toBeGreaterThanOrEqual(addOns.memory);
 
     // The deploy reads the generated overlay, not this builder.
     const [generated] = readChartFiles(["values.production.yaml"]);
@@ -2177,20 +2097,45 @@ spec:
     );
   });
 
-  it("production-app-components-spread-by-hostname", () => {
+  it("keeps production's worker off the API's node, and lets the API go first", () => {
     const production = buildPlatformHelmProductionValues({ repoRoot });
-    const hostnameSpread = [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway" }];
+    const api = production.components["platform-api"];
+    const worker = production.components["platform-worker"];
 
-    expect(production.components, "production overlay must carry per-component spread").toBeDefined();
+    expect(api.nodePlacement).toEqual({ near: ["platform-api"] });
+    expect(api).not.toHaveProperty("priorityClass");
+    expect(worker.nodePlacement).toEqual({ neverBeside: ["platform-api"] });
+    // Kubernetes also keeps the API off the worker's node, so the API must be able to push the worker out.
+    expect(worker.priorityClass).toEqual({
+      value: -10,
+      preemptionPolicy: "Never",
+      description: "Gives way to the platform's pods that answer requests.",
+    });
+    // With two nodes and the API on one, a second worker beside the first would never start.
+    expect(worker.strategy).toEqual({ type: "Recreate" });
 
-    for (const name of ["platform-api", "platform-worker"]) {
-      // ScheduleAnyway, not DoNotSchedule: a rolling cutover with one
-      // schedulable node must still place the replacement pod rather than hang
-      // Pending. The exact-equality also pins the absence of `labelSelector` --
-      // the chart owns that key, never the values file.
-      expect(production.components[name].topologySpreadConstraints, name).toEqual(hostnameSpread);
+    // Only production's. A PriorityClass belongs to the whole cluster, which previews share with each other.
+    for (const values of [
+      buildPlatformHelmValues({ repoRoot }),
+      buildPlatformHelmStagingValues(),
+      buildPlatformHelmPreviewValues({ repoRoot }),
+    ]) {
+      for (const component of Object.values(values.components)) {
+        expect(component).not.toHaveProperty("nodePlacement");
+        expect(component).not.toHaveProperty("priorityClass");
+      }
     }
 
+    const [helperTemplate, priorityClass] = readChartFiles(["templates/_helpers.tpl", "templates/priority-class.yaml"]);
+    expect(helperTemplate).toContain('{{- include "chase-sets-platform.nodePlacement" . }}');
+    expect(helperTemplate).toContain(
+      '{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}',
+    );
+    expect(helperTemplate).toContain("requiredDuringSchedulingIgnoredDuringExecution:");
+    expect(priorityClass).toContain("kind: PriorityClass");
+  });
+
+  it("leaves the spread of a component's own pods to its values", () => {
     // Documented empty default in the base chart, so staging, preview and
     // local boot keep rendering exactly as they did before the seam existed.
     const base = buildPlatformHelmValues({ repoRoot });
@@ -2217,19 +2162,5 @@ spec:
     expect(helperTemplate).toContain(
       '{{- $selectorLabels := include "chase-sets-platform.selectorLabels" (dict "root" .root "name" .name) -}}',
     );
-
-    const [generated] = readChartFiles(["values.production.yaml"]);
-    // admin-web, marketplace-web and public-web are gone, so they carry no spread.
-    expect(generated.split("\n").filter((line) => line.trim() === "topologySpreadConstraints:")).toHaveLength(2);
-    expect(generated).toContain(
-      [
-        "    topologySpreadConstraints:",
-        "      - maxSkew: 1",
-        '        topologyKey: "kubernetes.io/hostname"',
-        '        whenUnsatisfiable: "ScheduleAnyway"',
-        "",
-      ].join("\n"),
-    );
-    expect(generated).not.toContain("labelSelector");
   });
 });

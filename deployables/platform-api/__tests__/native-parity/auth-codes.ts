@@ -526,6 +526,8 @@ export async function firstProofs(bench: Bench) {
 let newcomers = 400;
 /** A number nobody has yet. */
 const nobodys = () => `${ours}0${(newcomers += 1)}`;
+const operation = (contact: string) =>
+  digest(`identity.registration-operation:v1:${contact.includes("@") ? "email" : "phone"}:${contact}`);
 /** How many people, accounts and memberships a number or an address has made. */
 export async function made({ compare, databases }: Bench, name: string, contact: string, wanted: number) {
   const sql = `SELECT count(*) FROM event_store_events claims JOIN event_store_events made ON made.stream_version = 1
@@ -534,10 +536,17 @@ export async function made({ compare, databases }: Bench, name: string, contact:
           'identity.membership-' || (claims.payload->>'membershipId'))
       WHERE claims.event_type = 'identity.registration-operation.claimed'
         AND claims.payload->>'operationKeyDigest' = $1`;
-  const sort = contact.includes("@") ? "email" : "phone";
-  const key = digest(`identity.registration-operation:v1:${sort}:${contact}`);
-  const { rows } = await databases.on("native", "identity").query<{ count: string }>(sql, [key]);
+  const { rows } = await databases.on("native", "identity").query<{ count: string }>(sql, [operation(contact)]);
   compare.note(name, Number(rows[0]!.count) === wanted ? null : `made ${rows[0]!.count}, not ${wanted}`);
+}
+/** How many texts whoever registered with a number or an address has agreed to. */
+export async function agreed({ compare, databases }: Bench, name: string, contact: string, wanted: number) {
+  const sql = `SELECT count(*) FROM event_store_events claims JOIN event_store_events given
+        ON given.event_type = 'identity.consent.recorded' AND given.payload->>'userId' = claims.payload->>'userId'
+      WHERE claims.event_type = 'identity.registration-operation.claimed'
+        AND claims.payload->>'operationKeyDigest' = $1`;
+  const { rows } = await databases.on("native", "identity").query<{ count: string }>(sql, [operation(contact)]);
+  compare.note(name, Number(rows[0]!.count) === wanted ? null : `agreed to ${rows[0]!.count}, not ${wanted}`);
 }
 const register = async (bench: Bench, name: string, phone: string, more: object = {}, door: Door = "front") =>
   given(bench, name, "session-started", use(bench, await sent(bench, phone), more), door);

@@ -13,6 +13,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const AGENTS: &str = include_str!("../../mcp.ts");
+const HTTP: &str = include_str!("../../../../../../../infrastructure/platform-runtime/http.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const CONTRACTS: &str = include_str!("../../contracts.ts");
 const SETTINGS: &str =
@@ -66,11 +68,6 @@ const PREPAID_SETTING: &str =
     include_str!("../../../../../../settlement/features/wallets/api/prepaid-balance-setting.ts");
 const TERMS_ACCEPTANCE: &str =
     include_str!("../../../../../../identity/features/consents/read-model/terms-acceptance.ts");
-const CONSENT_POLICIES: &str =
-    include_str!("../../../../../../identity/features/consents/domain/terms-of-service-policy.ts");
-const PAYMENTS_TERMS: &str = include_str!(
-    "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
-);
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../../commercial-terms/server.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -78,11 +75,6 @@ const CREDIT: &str =
     include_str!("../../../../../../settlement/features/wallets/api/balance-credit-resolver.ts");
 const WALLETS: &str =
     include_str!("../../../../../../settlement/features/wallets/read-model/queries.ts");
-const CONSENTS: &str =
-    include_str!("../../../../../../identity/features/consents/domain/consent-bundle.ts");
-const TERMS_OF_SERVICE: &str = include_str!(
-    "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
-);
 const CHECKOUT_CLOSED: &str =
     include_str!("../../../../../../checkout/support/request-support/checkout-closed.ts");
 const REASONS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
@@ -90,6 +82,9 @@ const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/payments.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+const IDENTITY_JSON: &str = include_str!("../../../../../../identity/context.json");
+const IDENTITY_WORKERS: &str =
+    include_str!("../../../../../../identity/tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -113,6 +108,54 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            AGENTS,
+            "const PAYMENT_METHOD_SETUP_PERMISSION",
+            "\nfunction paymentUriParts(",
+            0x0ef2_41c9_251e_a4e0,
+        ),
+        (
+            AGENTS,
+            "function paymentUriParts(",
+            "\nimport {",
+            0x551a_5db8_c112_1ae5,
+        ),
+        (
+            AGENTS,
+            "  const runPaymentMethodSetup = async (",
+            "",
+            0x4e2a_a946_8757_bba2,
+        ),
+        (
+            HTTP,
+            "export function resolveMarketplacePageOrigin(",
+            "\n}\n",
+            0xe814_1d83_fd5f_0b8a,
+        ),
+        (
+            RUNTIME,
+            "function savedCheckoutInstrumentAttemptUnconfirmed(",
+            "\nfunction requireSavedCheckoutInstrumentAttemptId(",
+            0x6f33_5be1_e546_8369,
+        ),
+        (
+            ROUTES,
+            "export function createPaymentProviderModeRoutes(",
+            "\n}\n",
+            0x7d62_4496_cbf9_7cef,
+        ),
+        (
+            CONTRACTS,
+            "export function parseProviderModeObservation(",
+            "\n}\n",
+            0x3f6a_ee26_81b1_5972,
+        ),
+        (
+            SETTINGS,
+            "  const paymentProcessor: PlatformPaymentProcessorConfig =",
+            "\n  return {\n",
+            0xd645_9e7e_75ef_ccdc,
+        ),
         (
             ROUTES,
             "export function createPaymentProviderModeRoutes(",
@@ -586,7 +629,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async processWebhook(",
             "\n    },\n",
-            0x72c7_5ab9_d0ce_6946,
+            0xc908_6519_4f2a_54e2,
         ),
         (
             FUNDING,
@@ -881,13 +924,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_ROUTES,
             "const requireAccess",
             "\n  app.post(\"/wallet-fundings\"",
-            0x2b11_5b1e_0cca_c716,
+            0x54b6_1059_0cdc_41c6,
         ),
         (
             FUNDING_VIEW,
             "export function accountRefundView(",
             "/** The funding as returned",
-            0x141b_9e12_b90d_a7ae,
+            0xe794_3aa5_6f40_c89e,
         ),
         (
             FUNDING_RUNTIME,
@@ -911,19 +954,19 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             ".get(\"/checkout/status\"",
             "\n    .get(",
-            0x8ee9_ec66_35c4_5f97,
+            0xa9a9_2fc2_1472_bd7f,
         ),
         (
             ROUTES,
             ".get(\"/checkout/preview-status\"",
             "\n    .get(",
-            0x0bd2_bc02_f03a_59e6,
+            0x0b12_1287_1a5a_6d92,
         ),
         (
             ROUTES,
             ".get(\"/checkout/recovery\"",
             "\n    .get(",
-            0x0af1_fdfc_1770_b8f4,
+            0xae37_7337_5706_8268,
         ),
         (
             RUNTIME,
@@ -941,7 +984,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async function buildCheckoutStatusFromAmount(",
             "\n}\n",
-            0x08f5_5885_f671_0857,
+            0x73e0_138e_23bf_56ce,
         ),
         (
             RUNTIME,
@@ -959,19 +1002,19 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getCheckoutStatus(params) {",
             "\n    },\n",
-            0x08e2_071c_f0a2_f569,
+            0x94ad_9150_2b02_863d,
         ),
         (
             RUNTIME,
             "async previewCheckoutStatus(params) {",
             "\n    },\n",
-            0x49a1_7d20_a4c8_a884,
+            0x46da_c002_8961_1aae,
         ),
         (
             RUNTIME,
             "async getCheckoutRecoveryOptions(params) {",
             "\n    },\n",
-            0x59cf_409b_7678_4592,
+            0x090b_1545_fc1d_8396,
         ),
         (
             FEES,
@@ -1019,7 +1062,7 @@ fn the_typescript_is_the_one_this_follows() {
             CREDIT,
             "async resolveBalanceCredit(input) {",
             "\n    },\n",
-            0x2ff9_68d5_5988_ad74,
+            0xecbb_2a8f_174d_1709,
         ),
         (
             WALLETS,
@@ -1288,8 +1331,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             FUNDING_ROUTES,
             "app.get(\"/wallet-fundings/availability\"",
-            "\n  );\n",
-            0x4d36_709d_a510_5dbe,
+            "\n  });\n",
+            0x2acb_949d_1a67_1107,
         ),
         (
             FUNDING_RUNTIME,
@@ -1301,31 +1344,31 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async availability(accountId: AccountId)",
             "\n    },\n",
-            0xc500_6f57_4b3e_79e7,
+            0x1ef7_169f_8ca6_5e8d,
         ),
         (
             FUNDING_QUERIES,
             "export async function walletFundingRemainingAmount(",
             "\n}\n",
-            0xa7b1_e1dc_e0b2_905d,
+            0xc94a_6d30_b3ed_7b78,
         ),
         (
             FUNDING_QUERIES,
             "const RESERVATION_TIMEOUT ",
             "export async function walletFundingRemainingAmount(",
-            0xf4cf_00ec_46a0_9e8d,
+            0x88da_e458_0a2e_108f,
         ),
         (
             FUNDING_QUERIES,
             "export async function walletFundingBalanceRoom(",
             "export async function walletFundingStartTimes(",
-            0xf668_8d16_6f3b_4171,
+            0xb9f2_f49e_b599_6e08,
         ),
         (
             FUNDING_QUERIES,
             "export async function reserveWalletFundingCreation(",
             "const RETURNED_MONEY_CHECK_DAYS ",
-            0xe00a_2ac3_83bb_79d1,
+            0x8175_568b_2a4d_16e9,
         ),
         (
             SPEND_WAIT,
@@ -1337,7 +1380,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_LIMITS,
             "export const defaultWalletFundingLimits:",
             "",
-            0x4dc7_a661_67d0_d480,
+            0x882d_a7c4_7070_f3fb,
         ),
         (
             FUNDING_ACCOUNTS,
@@ -1355,7 +1398,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_ROUTES,
             "function strictId<",
             "export function createWalletFundingRoutes(",
-            0xe8c9_13c1_c97a_601a,
+            0x1278_7463_0eba_9345,
         ),
         (
             FUNDING_ROUTES,
@@ -1373,7 +1416,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "function requireSameFunding(",
             "\n}\n",
-            0x340d_e308_9229_f1ce,
+            0xc11a_ccf5_f4f1_ac36,
         ),
         (
             FUNDING_RUNTIME,
@@ -1391,19 +1434,19 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "  async function currentPayment(",
             "\n  }\n",
-            0x008d_d118_ba0d_c0c3,
+            0x7343_5c86_de17_96b2,
         ),
         (
             FUNDING_RUNTIME,
             "  async function startedPayment(",
             "\n  }\n",
-            0xc2a0_8d85_c689_3cf5,
+            0xc4fb_5d44_167e_6275,
         ),
         (
             FUNDING_RUNTIME,
             "  async function settle(",
             "\n  }\n",
-            0xbdff_d862_c2de_35a7,
+            0x62c7_18df_2787_fdfc,
         ),
         (
             FUNDING_RUNTIME,
@@ -1475,7 +1518,7 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "    async create(",
             "\n    },\n",
-            0x72b5_48c4_21ba_9c73,
+            0x0c6f_a5c3_8827_f221,
         ),
         (
             FUNDING_RUNTIME,
@@ -1499,13 +1542,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING,
             "  if (command.type === \"Quote\") {",
             "\n  if (command.type === \"FailUnsubmitted\"",
-            0x1d89_8c5b_0d8f_6031,
+            0x04a8_c210_2a7c_de9f,
         ),
         (
             FUNDING,
             "  if (command.type === \"RequestRefund\") {",
             "\n  if (command.type",
-            0x062e_928a_f580_25b2,
+            0x5f1e_17db_a33c_bca3,
         ),
         (
             FUNDING_AUTHORITY,
@@ -1517,7 +1560,7 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "      if (input.purpose === \"wallet-funding\") {\n        const body",
             "\n      }\n",
-            0x8679_c02b_0f62_0d3a,
+            0xca5b_c8ed_3078_1882,
         ),
         (
             STRIPE,
@@ -1529,7 +1572,13 @@ fn the_typescript_is_the_one_this_follows() {
             TERMS_ACCEPTANCE,
             "export async function resolvePaymentsTermsAcceptanceStatus(",
             "\n}\n",
-            0xbb5e_f4bf_112e_7639,
+            0x15ce_c5f3_4309_71a7,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolveTermsAcceptanceStatus(",
+            "\n}\n",
+            0xf07b_7879_d9d0_3760,
         ),
     ];
     let changed: Vec<String> = pins
@@ -1699,7 +1748,7 @@ fn what_starts_a_payment_is_the_typescript_this_follows() {
             RUNTIME,
             "    async createAccountPayment(params, context) {",
             "\n    },\n",
-            0x1db7_5904_2504_80cc,
+            0x7634_da15_2ca3_8b39,
         ),
         (
             RUNTIME,
@@ -1907,43 +1956,15 @@ fn a_fee_is_what_the_typescript_publishes_without_a_policy() {
     assert_eq!(methods, fees::METHODS);
 }
 
-/// `checkout.rs` never pays a part from the balance, because nobody can have agreed to the Terms of
-/// Service that are published. Once they can be agreed to, read whether the buyer did, as
-/// `resolveTermsAcceptanceStatus` does, or leave the three reads of `checkout.rs` to the TypeScript.
 #[test]
-fn nobody_can_have_agreed_to_the_terms_of_service() {
-    assert_eq!(
-        TERMS_OF_SERVICE
-            .matches("consentActivatable: false")
-            .count(),
-        1
+fn an_account_is_told_where_to_agree_to_the_payments_terms() {
+    let words = format!(
+        "const paymentsTermsRequired =\n  \"{}\";\n",
+        availability::AGREES_AT
     );
-    let corpus = "\"terms-of-service\": publicPolicyPublicationRecords[\"terms-of-service\"]";
-    assert_eq!(CONSENTS.matches(corpus).count(), 1);
-    let asked = part(CONSENTS, "async function resolveMember(", "\n}\n");
-    let (before, _) = asked.split_once("authority.read(").unwrap();
-    assert!(before.contains(
-        "if (!isConsentActivatablePublication(publication)) {\n    return issueResolvedMember({ kind: \"publication-ineligible\""
-    ));
-}
-
-/// `availability.rs` refuses every account while the Payments Terms are in force, because nobody can have agreed to
-/// those that are published. Once they can be agreed to, read whether the account did, as
-/// `resolvePaymentsTermsAcceptanceStatus` does.
-#[test]
-fn nobody_can_have_agreed_to_the_payments_terms() {
-    let unpublished = "consentActivatable: false";
-    assert_eq!(PAYMENTS_TERMS.matches(unpublished).count(), 1);
-    let corpus = "\"payments-terms\": publicPolicyPublicationRecords[\"payments-terms\"]";
-    assert_eq!(CONSENTS.matches(corpus).count(), 1);
-    let policy = part(
-        CONSENT_POLICIES,
-        "export const identityPaymentsTermsActiveVersionPolicy",
-        ";\n",
-    );
-    assert!(policy.contains(&format!("policyKey: \"{}\"", availability::TERMS)));
-    let known = "\"payments-terms\": identityPaymentsTermsActiveVersionPolicy";
-    assert_eq!(CONSENT_POLICIES.matches(known).count(), 1);
+    assert_eq!(FUNDING_ROUTES.replace('\r', "").matches(&words).count(), 1);
+    let named = format!("\"{}\"", availability::NOT_AGREED);
+    assert_eq!(FUNDING_ROUTES.matches(&named).count(), 2);
 }
 
 #[test]
@@ -1974,12 +1995,10 @@ fn what_opens_a_funding_has_the_same_names() {
 #[test]
 fn a_checkout_is_refused_in_the_same_words() {
     for (code, message) in [checkout::NOTHING_TO_PAY, checkout::TERMS_NOT_ACCEPTED] {
+        // Words that are too long for one line stand on the next.
         let line = format!("  \"{code}\": \"{message}\",\n");
-        assert_eq!(
-            REASONS.replace('\r', "").matches(&line).count(),
-            1,
-            "{code}"
-        );
+        let reasons = REASONS.replace('\r', "").replace("\":\n    \"", "\": \"");
+        assert_eq!(reasons.matches(&line).count(), 1, "{code}");
     }
     assert!(COMMON.contains(&format!("\"{}\"", checkout::NOT_DOLLARS)));
     let source = format!("const checkoutRecoverySource = \"{}\"", checkout::RECOVERY);
@@ -2165,13 +2184,20 @@ fn list(value: &Value) -> &[Value] {
     value.as_array().unwrap()
 }
 
-/// What a read can wait for is what the workers run for the context, its reactions included. None of
-/// it is applied inside a request, which this host could not do.
+/// What a read can wait for is what the workers run for the context, its reactions included, and what they run for
+/// Identity of accounts and of what was agreed to. None of it is applied inside a request, which this host could not
+/// do.
 #[test]
 fn the_projections_are_those_the_workers_run() {
-    let graph = json(WORKERS);
+    let (graph, identity) = (json(WORKERS), json(IDENTITY_WORKERS));
+    let agreed = list(&identity["runners"]).iter();
+    let agreed = agreed.filter(|runner| {
+        let name = runner["projectionName"].as_str().unwrap();
+        [routes::ACCOUNTS, routes::AGREED, routes::AGREED_LAST].contains(&name)
+    });
     let run: BTreeSet<[&str; 4]> = list(&graph["runners"])
         .iter()
+        .chain(agreed)
         .map(|runner| {
             assert_eq!(runner["inlineApply"], false);
             let names = [
@@ -2205,21 +2231,28 @@ fn takes(route: &str, path: &str) -> bool {
             .all(|(wanted, given)| wanted.starts_with(':') || wanted == given)
 }
 
-/// A read waits for the projections of Payments that `context.json` names for its path by a table, and
-/// for all of them where it names none.
+/// A read waits for the projections that `context.json` names for its path by a table, one of Identity among them, and
+/// for all of Payments' where it names none.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
     let mut mounts = list(&context["apiMounts"]).iter();
     let mount = mounts.find(|mount| mount["mountPath"] == BASE).unwrap();
     let routes = list(&mount["readFreshnessRoutes"]);
-    let owner = |table: &Value| {
+    let identity = json(IDENTITY_JSON);
+    let owner = |one: &Value| {
+        let (context, table) = match one["targetContextName"].as_str() {
+            None => (&context, &one["readModelTable"]),
+            Some(other) => {
+                assert_eq!(other, "identity");
+                (&identity, &one["readModelTable"])
+            }
+        };
         let mut groups = list(&context["projectionGroups"]).iter();
         let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
         group.unwrap()["projectionName"].as_str().unwrap()
     };
-    let is_own = |one: &&Value| one["targetContextName"].is_null();
-    let (mut named, mut elsewhere) = (0, Vec::new());
+    let mut named = 0;
     for rule in CONTEXT.mount.rules {
         if rule.method != Method::GET {
             assert_eq!(rule.waits, Waits::None, "{}", rule.path);
@@ -2236,19 +2269,10 @@ fn a_read_waits_for_what_the_context_names() {
         let Waits::On(on) = rule.waits else {
             panic!("{path}");
         };
-        let (own, others): (Vec<_>, Vec<_>) = list(&route["dependencies"]).iter().partition(is_own);
-        let own = own.iter().map(|one| owner(&one["readModelTable"]));
-        assert_eq!(on, own.collect::<Vec<_>>(), "{path}");
-        elsewhere.extend(
-            others
-                .iter()
-                .map(|one| (path, one["readModelTable"].clone())),
-        );
+        let wanted = list(&route["dependencies"]).iter().map(owner);
+        assert_eq!(on, wanted.collect::<Vec<_>>(), "{path}");
     }
-    assert_eq!(named, 2);
-    // What buyers agreed to, which `nobody_can_have_agreed_to_the_terms_of_service` is about.
-    let consents = "identity_consent_current_states".into();
-    assert_eq!(elsewhere, [("/account/checkout/status", consents)]);
+    assert_eq!(named, 5);
 }
 
 #[test]

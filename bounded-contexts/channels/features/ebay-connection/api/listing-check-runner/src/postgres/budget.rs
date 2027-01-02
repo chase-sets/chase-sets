@@ -7,7 +7,7 @@ use chase_sets_projection_runner::postgres::{Error, Handler};
 /// The rolling day that every limit counts over.
 pub(crate) const WINDOW_SECONDS: f64 = 86_400.0;
 /// The calls all sellers together may reserve in it.
-pub(crate) const APP_CALLS: i32 = 2000;
+pub const APP_CALLS: i32 = 2000;
 /// What reading all of a seller's listings reserves: every page of the longest list, and one
 /// repeat per try.
 pub const CALLS: i32 = PAGES as i32 + 3;
@@ -53,8 +53,9 @@ pub(crate) fn spent(
     calls: i32,
     (reads, read_calls): (i32, i32),
     reads_per_day: i32,
+    of_all: i32,
 ) -> Option<Spent> {
-    if app_calls + calls > APP_CALLS {
+    if app_calls + calls > of_all {
         Some(Spent::App)
     } else {
         (reads >= day_of(reads_per_day, read_calls)).then_some(Spent::Seller)
@@ -62,20 +63,21 @@ pub(crate) fn spent(
 }
 
 /// Reserves the calls one read of a seller's listings may cost at most, counted under `name`,
-/// or says whose day has no room for it. No other is reserved until the caller's
-/// transaction ends.
+/// or says whose day has no room for it. All sellers' reads together may then have `of_all`
+/// calls. No other is reserved until the caller's transaction ends.
 pub async fn reserve(
     handler: &Handler<'_>,
     name: &str,
     reads_per_day: i32,
     calls: i32,
+    of_all: i32,
 ) -> Result<Result<String, Spent>, Error> {
     handler.rows(LOCK, &[&LOCKED]).await?;
     let used = handler.rows(USED, &[&name, &WINDOW_SECONDS]).await?;
     let used = used.first().ok_or(Error::State)?;
     let all = get(used, "app_calls")?;
     let reads = (get(used, "seller_checks")?, get(used, "seller_calls")?);
-    if let Some(spent) = spent(all, calls, reads, reads_per_day) {
+    if let Some(spent) = spent(all, calls, reads, reads_per_day, of_all) {
         return Ok(Err(spent));
     }
     let made = handler.rows(RESERVE, &[&name, &calls]).await?;

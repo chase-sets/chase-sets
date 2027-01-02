@@ -23,6 +23,7 @@ import {
   type Side,
 } from "./databases";
 import { openCallLogs } from "./agent-call-logs";
+import { ebayPorts, ebaySettings, startEbay, type EbaySettings } from "./ebay-notices";
 import {
   nativeHosts,
   startTypeScriptApi,
@@ -74,6 +75,8 @@ export type Subject = Readonly<{
   sellsLive?: true;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
+  /** Whether both hosts take eBay's notices, with an application at a stand-in for it. */
+  hearsEbay?: true;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -150,6 +153,13 @@ export type Bench = Readonly<{
    * these logins.
    */
   admit: (admission?: Admission, logins?: Logins) => Promise<void>;
+  /**
+   * Puts both hosts in front anew, and what is behind the native one, as those of staging, which are told this of the
+   * secret of the connector's drill and are called by these names.
+   */
+  asStaging: (drill: string, hosts: readonly string[]) => Promise<void>;
+  /** Puts both hosts in front anew, and what is behind the native one, with these settings of eBay's and no other. */
+  hear: (settings?: EbaySettings) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /**
@@ -175,7 +185,7 @@ export async function openBench(
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
   const { native: owned = control ?? mount, hasStreams = false, keepsCalls = false } = subject;
-  const { asksStripe = false, carrier, sellsLive } = subject;
+  const { asksStripe = false, carrier, sellsLive, hearsEbay } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -192,10 +202,14 @@ export async function openBench(
       carriers = { typescript: await start(), native: await start() };
       for (const { close: end } of Object.values(carriers)) opened.push(end);
     }
+    const ebay = hearsEbay ? await startEbay() : undefined;
+    /** What the hosts are told of eBay now. */
+    let heard: EbaySettings = ebaySettings;
     const setting = (only: boolean) => ({
       ...shared,
       ...stripe?.settings,
       ...carriers?.native.settings,
+      ...(ebay && { ...heard, EBAY_KEYS_STAND_IN_ORIGIN: ebay.url, EBAY_STAND_IN_ORIGIN: ebay.url }),
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
@@ -248,13 +262,13 @@ export async function openBench(
       accounts?: StripeConnectAccountsApi,
       admission?: Admission,
       logins?: Logins,
+      drill?: string,
     ) =>
       startTypeScriptApi(
         databases.urls[side],
         only,
         contexts.includes("marketplace"),
         controlled,
-        false,
         false,
         places,
         keys[side],
@@ -264,7 +278,9 @@ export async function openBench(
         logins,
         keeps?.(side),
         carriers?.[side].ports(),
+        ebay && ebayPorts(heard),
         side,
+        drill,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
@@ -333,6 +349,26 @@ export async function openBench(
         });
         await last.close();
       },
+      asStaging: async (drill, names) => {
+        const told = [undefined, undefined, undefined, drill] as const;
+        const next = await incumbent("typescript", handledEvents, ...told);
+        const last = behind;
+        behind = await incumbent("native", handledEvents, ...told);
+        await replace(next, {
+          DEPLOYMENT_ENVIRONMENT: "staging",
+          CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256: drill,
+          HOSTS: names.join(","),
+        });
+        await last.close();
+      },
+      hear: async (settings = ebaySettings) => {
+        heard = settings;
+        const next = await incumbent("typescript", handledEvents);
+        const last = behind;
+        behind = await incumbent("native", handledEvents);
+        await replace(next, {});
+        await last.close();
+      },
       firstRun: () => runGroups(databases, alone, context),
       sync: async (other, only) => {
         const which = [other ?? context, only ?? (other ? undefined : projections)] as const;
@@ -355,13 +391,14 @@ type Route = readonly [
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   status: number,
-  own?: Readonly<{ needs?: Needs; body?: unknown }>,
+  own?: Readonly<{ needs?: Needs; body?: unknown; isGetOnly?: boolean }>,
 ];
 
 /**
  * Every kind of caller on every route. `status` is what one who may use the route is answered, and
  * `needs` is what opens a route that does not name anything else. A `POST` and a `PUT` carry an
- * empty object unless the route gives another body. `told` is what `Comparison.same` takes.
+ * empty object unless the route gives another body. A `GET` is asked as a `HEAD` too unless
+ * `isGetOnly`. `told` is what `Comparison.same` takes.
  */
 export async function everyCaller(
   { compare, fixture, at }: Bench,
@@ -371,7 +408,7 @@ export async function everyCaller(
 ) {
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, status, own] of routes)
-      for (const verb of method === "GET" ? ["GET", "HEAD"] : [method])
+      for (const verb of method === "GET" && !own?.isGetOnly ? ["GET", "HEAD"] : [method])
         await compare.same(
           `${verb} ${path} by ${name}`,
           refusal(caller, own?.needs ?? needs) ?? status,

@@ -140,11 +140,11 @@ const buy = ({ at }: Bench, n: number, body: unknown = {}, by = nextKey(), calle
 const giveBack = ({ at }: Bench, n: number, by = nextKey(), caller: CallerName = "owner") =>
   at(`${sent(n)}/label/void`, caller, { method: "POST", headers: { "idempotency-key": key(by) } });
 
-const says = ({ carriers }: Bench, script?: Script) => {
+export const says = ({ carriers }: Bench, script?: Script) => {
   for (const side of sides) carriers![side].says(script);
 };
 /** What each side's carrier was asked since the last look. */
-const looked = ({ carriers }: Bench): Readonly<Record<Side, readonly Asked[]>> => ({
+export const looked = ({ carriers }: Bench): Readonly<Record<Side, readonly Asked[]>> => ({
   typescript: carriers!.typescript.asked(),
   native: carriers!.native.asked(),
 });
@@ -618,7 +618,7 @@ export async function unfinished(bench: Bench) {
 
 const holds = "fulfillment_payment_dispute_holds";
 /** The buyer's bank disputes the payment of a shipment's order. */
-async function dispute(
+export async function dispute(
   { databases }: Bench,
   n: number,
   state: "inquiry" | "open" | "won" | "lost",
@@ -636,7 +636,7 @@ async function dispute(
       ended_at: state === "won" || state === "lost" ? ago(0) : null,
     });
 }
-const isWon = (bench: Bench, n: number) =>
+export const isWon = (bench: Bench, n: number) =>
   everywhere(bench, `UPDATE ${holds} SET state = 'won', ended_at = now() WHERE provider_dispute_id = $1`, [
     `parity-label-${n}`,
   ]);

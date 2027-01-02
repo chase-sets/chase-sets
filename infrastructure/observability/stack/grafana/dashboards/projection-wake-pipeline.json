@@ -85,29 +85,12 @@
     {
       "type": "timeseries",
       "title": "Intent outcomes rate",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
           "expr": "sum by (outcome, priority_lane) (rate(chase_sets_projection_wake_intents_total[5m]))",
           "legendFormat": "{{outcome}} {{priority_lane}}"
-        }
-      ]
-    },
-    {
-      "type": "timeseries",
-      "title": "Freshness wake requests and work-signal errors",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (outcome, wait_mode) (rate(chase_sets_projection_freshness_wake_requests_total[5m]))",
-          "legendFormat": "wake requests {{outcome}} {{wait_mode}}"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (outcome, wait_mode) (rate(chase_sets_projection_freshness_work_signal_errors_total[5m]))",
-          "legendFormat": "work-signal errors {{outcome}} {{wait_mode}}"
         }
       ]
     },
@@ -125,20 +108,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Wake-before-wait enqueue latency p95",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 40 },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, outcome, route_path, target_context, projection) (rate(chase_sets_projection_freshness_wake_enqueue_duration_ms_milliseconds_bucket[5m])))",
-          "legendFormat": "p95 {{outcome}} {{route_path}} {{target_context}} {{projection}}"
-        }
-      ]
-    },
-    {
-      "type": "timeseries",
       "title": "Append advisory-lock hold p95",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 48 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 40 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
@@ -150,7 +121,7 @@
     {
       "type": "logs",
       "title": "Wake pipeline logs",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 56 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 48 },
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "Loki" },

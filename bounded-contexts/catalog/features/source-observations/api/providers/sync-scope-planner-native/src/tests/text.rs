@@ -36,13 +36,13 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export async function previewCatalogSyncProviderParticipation(",
             "export function normalizeCatalogSyncScope(",
-            0x3f0e_2902_1503_7e2f,
+            0xcf80_5d04_74bf_fd62,
         ),
         (
             PLANNER,
             "export function normalizeCatalogSyncScope(",
             "async function appendProviderReadinessBlockers(",
-            0xf70e_196e_dafc_44ec,
+            0xbb57_daf3_c3c3_fe8a,
         ),
         (
             PLANNER,
@@ -60,7 +60,7 @@ fn the_rules_are_the_incumbent_text() {
             COORDINATES,
             "function namesSetOf(",
             "export async function resolveSealedRequestCoordinates(",
-            0x91c9_7512_92b0_7295,
+            0xcddd_5f26_f441_bb45,
         ),
         (PROTOCOL, "const providerId = ", "\n", 0x5290_7e7f_a65b_c209),
         (
@@ -79,7 +79,7 @@ fn the_rules_are_the_incumbent_text() {
             CARDS,
             "const cardProductGames",
             "\n);\n",
-            0x30c6_3440_d7b1_594c,
+            0x0b54_7011_3a97_b193,
         ),
         (
             TCGPLAYER,
@@ -106,7 +106,7 @@ fn the_rules_are_the_incumbent_text() {
             0xf6f1_8b73_0884_de08,
         ),
         (REFERENCE_CARDS, PLAN, PLAN_END, 0xb3e2_7574_eb98_5646),
-        (SCRYDEX, PLAN, PLAN_END, 0xb83f_dba5_d0d3_e817),
+        (SCRYDEX, PLAN, PLAN_END, 0x7b7c_8c8c_1522_595f),
         (
             SCRYDEX,
             "const scrydexCardPageSize",
@@ -123,13 +123,38 @@ fn the_rules_are_the_incumbent_text() {
             SCRYDEX,
             "function planScrydexSetImport(",
             "async function fetchScrydexExpansions(",
-            0x326a_dc27_20ad_722f,
+            0x729c_eaa2_49a0_f199,
         ),
         (
             SCRYDEX,
             "function assertScrydexOnePieceUnit(",
             "function scrydexOnePieceOnlyUnitKeys(",
             0x4a49_f1f1_ba6d_6a52,
+        ),
+        // What an import is called and asks for, as its preview tells it.
+        (
+            SCRYDEX,
+            "const scrydexCardSelect =",
+            "\nconst scrydexSealedSelect",
+            0x6289_243a_cf13_b650,
+        ),
+        (
+            SCRYDEX,
+            "const scrydexSealedSelect =",
+            "\n",
+            0x2e16_6470_71f6_4b01,
+        ),
+        (
+            SCRYDEX,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
+        ),
+        (
+            YGOPRODECK,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
         ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
         (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),

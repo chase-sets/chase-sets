@@ -2,7 +2,7 @@
   "version": 2,
   "discovery": {
     "scannedFiles": 80,
-    "scannedSurfaces": 34
+    "scannedSurfaces": 33
   },
   "playwrightUploadFence": {
     "trackedFiles": 80,
@@ -139,11 +139,6 @@
       "workflowFile": ".github/workflows/platform-production.yml",
       "outPath": "artifacts/release-health/production-kubernetes-deployment-transition.json",
       "uploadPath": "artifacts/release-health/production-kubernetes-deployment-transition.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-production.yml",
-      "outPath": "artifacts/release-health/promoted-release.json",
-      "uploadPath": "artifacts/release-health/promoted-release.json"
     },
     {
       "workflowFile": ".github/workflows/platform-production.yml",

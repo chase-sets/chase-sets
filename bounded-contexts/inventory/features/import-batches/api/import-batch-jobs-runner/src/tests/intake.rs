@@ -2,7 +2,7 @@
 //! texts.
 use crate::{
     conflicts::{Conflict, Conflicts},
-    csv::{MOST_BYTES, MOST_COLUMNS, Sheet, Unread},
+    csv::{MOST_BYTES, MOST_COLUMNS, Quote, Sheet, Unread},
     intake::{File, Given, MOST_ROWS, Refused, Sent, Snapshot, prepare},
     snapshot::Mode,
 };
@@ -120,9 +120,27 @@ fn a_live_export_replaces_stock_and_nothing_else_does_it_unasked() {
         })
     };
     assert!(asked("replace").is_ok());
-    for mode in ["add", "", "other"] {
+    assert_eq!(asked("add"), Err(Refused::Live));
+    for mode in ["", "other"] {
         assert_eq!(asked(mode), Err(Refused::Invalid), "{mode:?}");
     }
+}
+
+#[test]
+fn a_row_of_a_live_export_is_refused_in_the_words_of_its_source() {
+    let row = |number, id: &str, note: &str| Given {
+        number,
+        columns: [("TCGplayer Id", id), ("Note", note)]
+            .map(|(name, text)| (name.into(), text.into()))
+            .into(),
+    };
+    let asked = |rows| prepare(sent("tcgplayer-csv", File::Rows(rows)));
+    let words = "Invalid TCGplayer Live stock row 3: invalid-input.";
+    let wrong = Err(Refused::Row(words.into()));
+    assert_eq!(asked(vec![row(3, "x", ""), row(4, "y", "")]), wrong);
+    // What no import can read counts first, also where it comes last.
+    let torn = vec![row(3, "x", ""), row(4, "1", "\u{1}")];
+    assert_eq!(asked(torn), Err(Refused::Invalid));
 }
 
 #[test]
@@ -142,6 +160,7 @@ fn a_graded_card_is_kept_by_its_grader_and_number() {
 
 #[test]
 fn a_file_that_cannot_be_read_is_told_by_its_row() {
+    use Quote::{Before, Open, Within};
     use Unread::{Columns, Encoding, Headers, Quotes};
     for (text, why) in [
         ("a,b\n1,\u{fffd}", Encoding),
@@ -150,13 +169,14 @@ fn a_file_that_cannot_be_read_is_told_by_its_row() {
         ("Seller SKU,seller-sku\n1,2", Headers(1)),
         ("a,b\n1,2\n\n1", Columns(4)),
         ("a,b\n1,2,3\n1", Columns(2)),
-        ("a,b\n1,\"2", Quotes(2)),
-        ("a,b\n1,x\"2\"", Quotes(2)),
-        ("a,b\n1,\"2\"x", Quotes(2)),
-        ("a,b\n1,\"2\" \n1,2", Quotes(2)),
-        ("a,b\n1,\"2\"\"\n1,2", Quotes(2)),
+        ("a,b\n1,\"2", Quotes(2, Open)),
+        ("a,b\n1,x\"2\"", Quotes(2, Within)),
+        ("a,b\n1,\"2\" \"3\"", Quotes(2, Before)),
+        ("a,b\n1,\"2\"x", Quotes(2, Before)),
+        ("a,b\n1,\"2\" \n1,2", Quotes(2, Before)),
+        ("a,b\n1,\"2\"\"\n1,2", Quotes(2, Open)),
         // Quotes are told before all else, however late in the file.
-        ("a,,b\n1\n\"", Quotes(3)),
+        ("a,,b\n1\n\"", Quotes(3, Open)),
         ("a,,b\n1\n", Headers(1)),
     ] {
         assert_eq!(
@@ -254,27 +274,76 @@ fn a_file_that_needs_too_much_says_so_before_it_is_read() {
     assert!(needs("native-csv", &rows(MOST_ROWS)) < MOST);
     assert!(needs("ebay-csv", &rows(MOST_ROWS)) > MOST);
     assert!(needs("native-csv", &rows(MOST_ROWS + 1)) > MOST);
-    let wide = |columns: usize| ",".repeat(columns - 1);
-    for (text, is_large) in [
-        (wide(MOST_COLUMNS), false),
-        (wide(MOST_COLUMNS + 1), true),
-        (format!("a\n{}", "x".repeat(MOST_BYTES - 1)), false),
-        (format!("a\n\"{}\"", "x".repeat(MOST_BYTES)), true),
-    ] {
-        assert_eq!(
-            needs("native-csv", &text) > MOST,
-            is_large,
-            "{}",
-            text.len()
-        );
-    }
-    let given = |columns: usize| {
-        let columns = (0..columns).map(|at| (at.to_string(), String::new()));
-        let columns = columns.collect();
-        sent("", File::Rows(vec![Given { number: 2, columns }])).needs()
+}
+
+#[test]
+fn a_row_that_is_too_long_is_refused_and_the_others_are_read() {
+    let told = |made: &Snapshot| {
+        let rows = made.rows().map(|row| {
+            let of = |key| row.value(key).map(str::to_owned);
+            (row.number, of("sellerSku"), of("importSkipReason"))
+        });
+        rows.collect::<Vec<_>>()
     };
-    assert!(given(MOST_COLUMNS) < MOST);
-    assert!(given(MOST_COLUMNS + 1) > MOST);
+    let (x, quotes) = ("x".repeat(MOST_BYTES - 2), "\"\"".repeat(MOST_BYTES / 2));
+    let text = format!("sellerSku,note\r\nA,{x}\r\nB,x{x}\r\n\"{quotes}\",\r\n\" {x}\",\r\nC,");
+    let made = read("native-csv", &text).unwrap();
+    assert_kept(&made);
+    let long = |number| {
+        let why = format!(
+            "Row {number} is larger than 256 KiB, the most one row may have. Shorten it, then import it again."
+        );
+        (number, None, Some(why))
+    };
+    let whole = |number, sku: &str| (number, Some(sku.to_owned()), None);
+    let all = [whole(2, "A"), long(3), long(4), long(5), whole(6, "C")];
+    assert_eq!(told(&made), all);
+    // It counts as a row all the same, and one that says nothing does not.
+    let blank = " ".repeat(MOST_BYTES);
+    for (rows, why) in [
+        (format!("x{x}x"), Unread::Columns(2)),
+        (format!("\"{x}xx"), Unread::Quotes(2, Quote::Open)),
+        (format!("{x}xx\",1"), Unread::Quotes(2, Quote::Within)),
+        (format!("\"{x}x\"x,1"), Unread::Quotes(2, Quote::Before)),
+    ] {
+        let sent = read("native-csv", &format!("sellerSku,note\n{rows}"));
+        assert_eq!(sent, Err(Refused::Unread(why)));
+    }
+    let text = format!("sellerSku,note\n{blank},\nA,");
+    assert_eq!(told(&read("native-csv", &text).unwrap()), [whole(2, "A")]);
+    // None of a Live export is any other file's.
+    let live = "TCGplayer Id,Total Quantity,Add to Quantity\n5001,1,0\n";
+    let made = read("tcgplayer-csv", &format!("{live}5002,{x}x,0")).unwrap();
+    assert_eq!(
+        (made.header.mode, told(&made)[1].clone()),
+        (Mode::Replace, long(3))
+    );
+}
+
+#[test]
+fn rows_that_are_given_and_names_of_columns_have_the_same_limits() {
+    let wide = |columns: usize| (0..columns).map(|at| (format!("c{at}"), String::new()));
+    let given = |columns: Vec<(String, String)>| {
+        let row = Given { number: 7, columns };
+        let made = prepare(sent("", File::Rows(vec![row]))).unwrap();
+        let row = made.rows().next().unwrap();
+        row.value("importSkipReason").map(str::to_owned)
+    };
+    let noted = |size: usize| vec![("note".to_owned(), "x".repeat(size - 4))];
+    assert_eq!(given(wide(MOST_COLUMNS).collect()), None);
+    assert_eq!(given(noted(MOST_BYTES)), None);
+    let why = given(wide(MOST_COLUMNS + 1).collect()).unwrap();
+    assert!(why.starts_with("Row 7 has more than 2,000 columns"));
+    let why = given(noted(MOST_BYTES + 1)).unwrap();
+    assert!(why.starts_with("Row 7 is larger than 256 KiB"));
+    let names = |columns| wide(columns).map(|(name, _)| name).collect::<Vec<_>>();
+    let refused = Err(Refused::Unread(Unread::Large(2)));
+    let many = names(MOST_COLUMNS).join(",");
+    assert_eq!(read("native-csv", &many), Err(Refused::Empty));
+    let many = names(MOST_COLUMNS + 1).join(",");
+    assert_eq!(read("native-csv", &format!("\n{many}\n1")), refused);
+    let long = "a".repeat(MOST_BYTES + 1);
+    assert_eq!(read("native-csv", &format!("\n{long}\n1")), refused);
 }
 
 #[test]

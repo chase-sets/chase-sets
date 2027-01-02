@@ -1161,15 +1161,13 @@ function validateInlineApplyEligibility(
 
   const errorPrefix = `Context '${targetContextName}' projection group '${group.projectionName}' cannot enable inlineApply`;
   if ((group.handlerKind ?? "projection") === "reaction") {
-    throw new Error(`${errorPrefix} because reaction handlers are never eligible for write-path projection apply.`);
+    throw new Error(`${errorPrefix} because reaction handlers are fresh only with their checkpoint.`);
   }
   if (group.sideEffectOnly) {
-    throw new Error(
-      `${errorPrefix} because side-effect-only handlers are never eligible for write-path projection apply.`,
-    );
+    throw new Error(`${errorPrefix} because side-effect-only handlers write no page to read.`);
   }
-  // Inline Apply only enforces same-stream predecessors. Global-strict order
-  // needs a global predecessor barrier and must remain on the async runner.
+  // The ledger says that an event was applied, not that every earlier event of
+  // another stream was. A global-strict projection needs both.
   if (inlineRunners.some((runner) => runner.errorPolicy === "global-strict")) {
     throw new Error(`${errorPrefix} because global-strict projections require total global order.`);
   }
@@ -1184,7 +1182,7 @@ function validateInlineApplyEligibility(
   if (
     inlineRunners.some((runner) => runner.checkpointBatchSize === 1 || runner.projectionCascadeChunkSize !== undefined)
   ) {
-    throw new Error(`${errorPrefix} because cascade-capable projections must remain on the asynchronous runner.`);
+    throw new Error(`${errorPrefix} because cascade-capable projections are fresh only with their checkpoint.`);
   }
 }
 

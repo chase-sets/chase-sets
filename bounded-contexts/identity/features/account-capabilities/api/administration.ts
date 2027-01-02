@@ -9,6 +9,7 @@ import {
 } from "../domain/domain";
 import type { AccountCapabilityCatalog, AccountCapabilityAssignmentResult } from "./runtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { isCommitOutcomeUnknown, isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { createIdentityBootstrapContext } from "../../../support/runtime-support/bootstrap-context";
 import { mintAccountCapabilityAssignmentAdmission, type AccountCapabilityAssignmentAdmission } from "./admission";
 import { DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY, type CapabilityAdministrationAuthority } from "./authority";
@@ -261,19 +262,11 @@ export function createCapabilityAdministration(
     try {
       return await assign(admission);
     } catch (error) {
-      await eventStore.appendToStream(
-        audit(
-          error instanceof Error && "code" in error && error.code === "concurrency_conflict"
-            ? "assignment_concurrency_conflict"
-            : "assignment_refused",
-          null,
-        ),
-      );
-      throw new CapabilityAdministrationError(
-        error instanceof Error && "code" in error && error.code === "concurrency_conflict"
-          ? "assignment_concurrency_conflict"
-          : "assignment_unavailable",
-      );
+      // The accepted attempt is stored with the assignment, so nothing may be called refused while that is open.
+      if (isCommitOutcomeUnknown(error)) throw new CapabilityAdministrationError("assignment_unavailable");
+      const conflict = isStoreConflict(error);
+      await eventStore.appendToStream(audit(conflict ? "assignment_concurrency_conflict" : "assignment_refused", null));
+      throw new CapabilityAdministrationError(conflict ? "assignment_concurrency_conflict" : "assignment_unavailable");
     }
   }
 

@@ -23,7 +23,7 @@ struct Reader {
     /// How long each of its events waited until its pass ended.
     waits: RefCell<Vec<Duration>>,
     ran: Cell<Instant>,
-    /// The longest time between two of its passes.
+    /// The longest time between two of its passes, or from the last one to the end.
     gap: Cell<Duration>,
 }
 
@@ -216,16 +216,17 @@ fn scheduled(reader: &Reader, share: Option<Share>) -> Scheduled {
     }
 }
 
-/// Ten minutes with four events of the catalog a second and one order every two seconds.
-async fn crowd(small: bool) -> Vec<Reader> {
+/// Ten minutes with so many events of the catalog a second and one order every so many seconds.
+/// `wide`: the first reader needs so many sessions that none can pass beside it.
+async fn crowd(may: Beside, rate: usize, every: usize, wide: bool) -> Vec<Reader> {
     let readers = readers();
-    let share = |reader: &Reader| {
-        small.then(|| Share {
+    let share = |(i, reader): (usize, &Reader)| {
+        (may != Beside::None).then(|| Share {
             holds: vec![reader.context],
-            sessions: 3,
+            sessions: if wide && i == 0 { 6 } else { 3 },
         })
     };
-    let shares: Vec<_> = readers.iter().map(share).collect();
+    let shares: Vec<_> = readers.iter().enumerate().map(share).collect();
     let pairs = readers.iter().zip(&shares);
     let groups: Vec<_> = pairs
         .map(|(r, share)| scheduled(r, share.clone()))
@@ -240,13 +241,14 @@ async fn crowd(small: bool) -> Vec<Reader> {
     };
     let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
     let gates: Vec<&Gate> = gates.iter().collect();
-    let schedule = Schedule::new(&groups, &gates, &crowd, &crowd, Duration::from_secs(1));
+    let poll = Duration::from_secs(1);
+    let schedule = Schedule::new(&groups, &gates, &crowd, &crowd, poll, may);
     let script = async {
         for quarter in 0..2_400 {
             sleep(Duration::from_millis(250)).await;
             let mut appended = crowd.appended.borrow_mut();
-            appended[0].push(Instant::now());
-            if quarter % 8 == 0 {
+            appended[0].extend((0..rate / 4).map(|_| Instant::now()));
+            if quarter % (4 * every) == 0 {
                 appended[1].push(Instant::now());
             }
         }
@@ -257,37 +259,79 @@ async fn crowd(small: bool) -> Vec<Reader> {
         () = schedule.run(std::future::pending()) => unreachable!(),
     }
     drop((crowd, groups));
+    for reader in &readers {
+        let last = reader.ran.get().elapsed();
+        reader.gap.set(last.max(reader.gap.get()));
+    }
     readers
+}
+
+/// How long nine of ten events of a source waited at most.
+fn p90(readers: &[Reader], source: usize) -> f64 {
+    let of = readers.iter().filter(|reader| reader.source == source);
+    let mut waits: Vec<_> = of
+        .flat_map(|reader| reader.waits.borrow().clone())
+        .collect();
+    waits.sort_unstable();
+    waits[waits.len() * 9 / 10].as_secs_f64()
+}
+
+fn of(readers: &[Reader], slow: bool) -> impl Iterator<Item = &Reader> {
+    let of = move |reader: &&Reader| (reader.takes >= LONG_TURN) == slow;
+    readers.iter().filter(of)
+}
+
+fn gap(readers: &[Reader], slow: bool) -> f64 {
+    let gaps = of(readers, slow).map(|reader| reader.gap.get().as_secs_f64());
+    gaps.fold(0.0, f64::max)
+}
+
+fn applied(readers: &[Reader], slow: bool) -> i64 {
+    of(readers, slow)
+        .map(|reader| reader.position.get() - 5)
+        .sum()
+}
+
+fn told(readers: &[Reader]) -> String {
+    let by = [true, false].map(|slow| (gap(readers, slow), applied(readers, slow)));
+    format!("orders {:.1} s, {by:?}", p90(readers, 1))
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_second_turn_shortens_the_waits_of_small_groups_and_lengthens_nobodys() {
-    let [one, small] = [crowd(false).await, crowd(true).await];
-    let p90 = |readers: &[Reader], source: usize| {
-        let of = readers.iter().filter(|reader| reader.source == source);
-        let mut waits: Vec<_> = of
-            .flat_map(|reader| reader.waits.borrow().clone())
-            .collect();
-        waits.sort_unstable();
-        waits[waits.len() * 9 / 10].as_secs_f64()
-    };
-    let gap = |readers: &[Reader], slow: bool| {
-        let of = readers.iter().filter(|r| (r.takes >= LONG_TURN) == slow);
-        of.map(|reader| reader.gap.get().as_secs_f64())
-            .fold(0.0, f64::max)
-    };
-    let applied = |readers: &[Reader], slow: bool| -> i64 {
-        let of = readers.iter().filter(|r| (r.takes >= LONG_TURN) == slow);
-        of.map(|reader| reader.position.get() - 5).sum()
-    };
-    let told = |readers: &[Reader]| {
-        let by = [true, false].map(|slow| (gap(readers, slow), applied(readers, slow)));
-        format!("orders {:.1} s, {by:?}", p90(readers, 1))
-    };
+    let one = crowd(Beside::None, 4, 2, false).await;
+    let small = crowd(Beside::Small, 4, 2, false).await;
     println!("one: {}\nsmall: {}", told(&one), told(&small));
     assert!(p90(&small, 1) < p90(&one, 1) / 2.0);
     for slow in [true, false] {
         assert!(applied(&small, slow) >= applied(&one, slow));
         assert!(gap(&small, slow) <= gap(&one, slow));
+    }
+}
+
+/// With more events than either can apply, every group has a page to do all the time.
+#[tokio::test(start_paused = true)]
+async fn two_long_passes_beside_each_other_apply_more_and_keep_nobody_waiting_longer() {
+    for (every, wide, percent) in [
+        // Not twice as much: after ten seconds both turns end once, for the jobs and for
+        // another worker.
+        (10, false, 125),
+        (10, true, 110),
+        // The groups that read the orders fill the second turn, so no long pass gets it.
+        (2, false, 100),
+        (2, true, 100),
+    ] {
+        let small = crowd(Beside::Small, 20, every, wide).await;
+        let any = crowd(Beside::Any, 20, every, wide).await;
+        let case = format!("every {every}, {wide}");
+        println!("{case}\nsmall: {}\nany: {}", told(&small), told(&any));
+        let most = |readers: &[Reader]| applied(readers, true) + applied(readers, false);
+        assert!(most(&any) * 100 >= most(&small) * percent, "{case}");
+        // With both turns full neither mode is ahead by more than chance.
+        let most = if every == 2 { 1.05 } else { 1.0 };
+        assert!(p90(&any, 1) <= p90(&small, 1) * most, "{case}");
+        for slow in [true, false] {
+            assert!(gap(&any, slow) <= gap(&small, slow) * most, "{case}");
+        }
     }
 }

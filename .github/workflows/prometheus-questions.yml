@@ -21,7 +21,9 @@ on:
         type: choice
         options:
           - api-hosts
+          - api-relays
           - worker-hosts
+          - event-to-turn
 
 permissions: {}
 

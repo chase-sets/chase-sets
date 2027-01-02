@@ -18,7 +18,7 @@ countable reviews. Some facts move money:
 - A capture spends the wallet credit the buyer held, credits each seller their
   proceeds and their shipping, credits the authenticity fee to the platform, and
   records each order's contribution to the protection reserve. Of the money the buyer
-  added by card it spends what the hold set aside, and what it needs past the hold
+  added it spends what the hold set aside, and what it needs past the hold
   comes from added funds nothing set aside, then from available balance and then from
   added funds that [have to wait](../../fulfillment-source/fulfillment-source-runner/README.md).
   Payments is asked about them on the pass's own session there, so a table locked for
@@ -156,6 +156,7 @@ through:
 - added funds spent, released and taken back for a lost dispute
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance
+- refunds that are taken from pending money, from available money or from both
 - refunds paid as they were authorized, and each reason one is quarantined
 - refunds of a whole sale, at once and in parts, that take its pending money, with
   wallets that owe for something else, one a cent short of the sale, and ones whose

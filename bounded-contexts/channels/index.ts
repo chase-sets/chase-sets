@@ -8,6 +8,7 @@ import {
   createChannelsEbayListingLabelRunners,
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
+  createChannelsEbayCardOriginRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
@@ -124,7 +125,7 @@ import {
   ebayConnectionRetentionSweeps,
   ebayListingCheckRetention,
 } from "./features/ebay-connection/read-model/retention-policy";
-import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
+import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks-schema";
 import { listingCensusBudgetMigrations } from "./features/ebay-connection/read-model/listing-census-budget";
 import { createEbayOrderRuntime } from "./features/ebay-orders/api/runtime";
 import {
@@ -158,6 +159,10 @@ import {
 import { accountScopedWorkerContext } from "./support/runtime-support/worker-jobs";
 import { ebayReceiptCustomRetention } from "./features/ebay-account-deletion/read-model/retention-policy";
 import { ebayReceiptSchemaSql, ebayReceiptSchemaMigrations } from "./features/ebay-account-deletion/read-model/schema";
+import {
+  createEbayNotificationKeyNames,
+  ebayNotificationKeyNameMigrations,
+} from "./features/ebay-account-deletion/read-model/key-names";
 import { createChannelConnectionRuntime } from "./features/connections/api/runtime";
 import { createConnectionPolicyAuthority } from "./features/connections/api/policy-authority";
 import type {
@@ -198,11 +203,15 @@ import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runt
 import { ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/retention-policy";
 import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-model/store";
 import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
+import { createEbayCardOrigins } from "./features/ebay-card-origins/api/runtime";
+import { ebayCardOriginRetention } from "./features/ebay-card-origins/read-model/retention-policy";
+import { ebayCardOriginMigrations } from "./features/ebay-card-origins/read-model/schema";
 import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
-import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/store";
+import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/schema";
 import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-listing-photos/api/runtime";
 import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
-import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
+import { ebayListingPhotoMigrations } from "./features/ebay-listing-photos/read-model/schema";
+import { requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
 import { createChannelListingRecheck } from "./features/listing-composition/api/listing-recheck";
 import {
@@ -384,6 +393,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
   schemaSql: `${platformPolicySchemaSql}\n${channelConnectionSchemaSql}\n${channelCredentialSchemaSql}\n${channelListingCompositionSchemaSql}\n${outboundSyncSchemaSql}\n${tcgplayerCsvSchemaSql}\n${channelHealthSchemaSql}\n${manualSyncSchemaSql}\n${channelReconciliationSchemaSql}\n${channelAttentionSchemaSql}\n${connectorFeedSchemaSql}\n${connectorInboundSchemaSql}\n${tcgplayerOrdersSchemaSql}\n${connectorLivenessSchemaSql}\n${fulfillmentObservationSchemaSql}\n${liveExportSnapshotSchemaSql}\n${ebayReceiptSchemaSql}\n${ebayConnectionSchemaSql}\n${ebaySellerSetupSchemaSql}\n${ebayCredentialRefreshSchemaSql}\n${ebayDeletionConsumerSchemaSql}`,
   schemaMigrations: [
     ...ebayReceiptSchemaMigrations,
+    ...ebayNotificationKeyNameMigrations,
     ...channelConnectionSchemaMigrations,
     ...channelCredentialSchemaMigrations,
     ...ebayConnectionSchemaMigrations,
@@ -398,6 +408,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingLabelMigrations,
     ...ebayListingStockMigrations,
     ...ebayListingPhotoMigrations,
+    ...ebayCardOriginMigrations,
     ...ebayListingLookMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
@@ -433,6 +444,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingLabelRetention,
     ...ebayListingStockRetention,
     ...ebayListingPhotoRetention,
+    ...ebayCardOriginRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],
@@ -478,7 +490,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       disconnectEffect: ebayConnection.disconnectEffect,
     });
     const policyCache = createPolicyCache();
-    const policies = createPolicyRuntime({ eventStore, db: pool, cache: policyCache });
+    const policies = createPolicyRuntime({
+      eventStore,
+      db: pool,
+      cache: policyCache,
+      commitSourceContextName: "channels",
+    });
     // A caller holding a Channels transaction resolves through it: a cache miss on the pool would wait on a size-1 pool.
     const resolveChannelPolicy = <Value>(definition: PolicyDefinition<Value>, transaction?: PgQueryable) =>
       (transaction ? createPolicyResolver({ db: transaction, cache: policyCache }) : policies).resolvePolicy(
@@ -727,6 +744,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         requestPhotos: ebayListingPhotos.enabled ? requestPhotosWithCards : null,
       }),
       ebayListingPhotos,
+      ebayCardOrigins: createEbayCardOrigins({
+        db: pool,
+        ebayConnection,
+        marketplaceClamp: ports.marketplaceChannelInboundClamp ?? { kind: "not-mounted" },
+        context: accountScopedWorkerContext,
+      }),
       ebayOutsideChanges,
       channelListingRecheck,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
@@ -742,6 +765,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         keyAuthority: createEbayDeletionKeyAuthority(
           ports.ebayAccountDeletionConfiguration?.applicationAuthority ?? null,
           ebayFetch,
+          Date.now,
+          ports.ebayAccountDeletionConfiguration?.applicationAuthority
+            ? createEbayNotificationKeyNames(
+                pool,
+                ports.ebayAccountDeletionConfiguration.applicationAuthority.environment,
+              )
+            : null,
         ),
         recordReceipt: (notice) =>
           withPgTransaction(pool, (tx) => ebayAccountDeletionReceipts.recordEbayAccountDeletionReceipt(tx, notice)),
@@ -818,6 +848,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         }),
       },
       db: pool,
+      policies,
       projectors: [
         ...connections.projectors,
         createEbaySellerSetupReconciliationProjector(pool),
@@ -924,6 +955,7 @@ export const module = {
     createChannelsEbayListingLabelRunners,
     createChannelsEbayListingStockRunners,
     createChannelsEbayListingPhotoRunners,
+    createChannelsEbayCardOriginRunners,
     createChannelsEbayListingComparisonRunners,
     createChannelsListingRecheckRunners,
     createChannelsOutboundRunners,

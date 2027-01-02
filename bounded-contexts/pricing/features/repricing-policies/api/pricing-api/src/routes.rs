@@ -8,8 +8,8 @@ use crate::{
     writer::Writer,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -180,7 +180,12 @@ pub static CONTEXT: Context = Context {
             change(RESUME, SILENT),
             change(DELETE, SILENT),
         ],
-        relayed: &[],
+        // A list this host has no room for.
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: BULK,
+            asked: Some(Asked::Larger(upload::LARGEST)),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "pricing-recommendation-projection": "pricing" "v1";

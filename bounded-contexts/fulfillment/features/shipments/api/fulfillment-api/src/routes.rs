@@ -25,7 +25,10 @@ use chase_sets_api_mounts::{
     Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_easypost::{EasyPost, Mode};
-use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_event_store::{
+    Pool,
+    room::{Most, changes_only_databases},
+};
 use chase_sets_object_storage::Bucket;
 use chase_sets_payments_account_limits::Pools;
 use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS, bucket};
@@ -39,16 +42,16 @@ const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-c
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
 pub(crate) const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
-const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
+pub(crate) const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
-const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
-const BUY_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/purchase";
-const VOID_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/void";
-const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
-const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
-const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
-const CANCEL: &str = "/api/marketplace/account/sales/shipments/{id}/cancel";
-const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
+pub(crate) const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
+pub(crate) const BUY_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/purchase";
+pub(crate) const VOID_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/void";
+pub(crate) const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
+pub(crate) const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
+pub(crate) const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
+pub(crate) const CANCEL: &str = "/api/marketplace/account/sales/shipments/{id}/cancel";
+pub(crate) const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
 const PICKS_READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
 const PICKS_SESSION: &str = "/api/marketplace/account/sales/channel-picks/session";
 const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/preview";
@@ -80,13 +83,14 @@ const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 pub(crate) const INTAKE: &str = "/api/marketplace/operations/return-intake";
 pub(crate) const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
-const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
-const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
+pub(crate) const COMPLETE: &str =
+    "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
+pub(crate) const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
 const PICTURES: &str = "/api/marketplace/operations/return-intake/evidence";
 const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
-const CORRECTIONS: &str =
+pub(crate) const CORRECTIONS: &str =
     "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
-const RECONCILE: &str =
+pub(crate) const RECONCILE: &str =
     "/api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile";
 
 const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";
@@ -305,7 +309,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[Relayed {
             method: Method::POST,
             path: PICTURES,
-            asked: Some(Asked::Larger(evidence_upload::LARGEST_FORM)),
+            asked: Some(Asked::Larger(Most::fixed(evidence_upload::LARGEST_FORM))),
         }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {

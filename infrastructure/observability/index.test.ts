@@ -19,9 +19,7 @@ import {
   parseOtlpHeaders,
   postWriteConsistencyEventAttributes,
   projectionFreshnessAuditMetricRecords,
-  projectionFreshnessWakeEnqueueMetricRecord,
   projectionInterestIndexLookupMetricRecord,
-  projectionInlineApplyOutcomeMetricRecord,
   projectionWakeIntentEnqueueOutcomeMetricRecord,
   publicPresenceWaitlistAnalyticsAttributes,
   recordCheckoutObservabilityEvent,
@@ -29,13 +27,11 @@ import {
   recordMcpAuditRecord,
   recordPlatformPolicyStaleServed,
   recordPostWriteConsistencyEvent,
-  recordProjectionFreshnessWakeEnqueue,
   recordProviderWebhookIngestion,
   recordDiscoverySearchQuerySignal,
   recordDiscoveryQueryEmbeddingLoad,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
-  recordProjectionInlineApplyOutcome,
   recordProjectionWakeIntentEnqueueOutcome,
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeNotificationEmitted,
@@ -1322,8 +1318,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 2,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1347,8 +1341,6 @@ describe("projection freshness observability", () => {
       },
     });
     expect(records.pending).toEqual([]);
-    expect(records.wakeRequests).toEqual([]);
-    expect(records.workSignalErrors).toEqual([]);
   });
 
   it("stops both receipt counts at 3, because a caller chooses them", () => {
@@ -1370,8 +1362,6 @@ describe("projection freshness observability", () => {
         receiptSourceCount,
         receiptEventCount,
         dependencies: [],
-        wakeRequestCount: 0,
-        workSignalError: null,
         pending: [],
       }).evaluations[0];
       return [attributes.receipt_source_count, attributes.receipt_event_count];
@@ -1399,8 +1389,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [],
-      wakeRequestCount: 2,
-      workSignalError: "present",
       pending: [
         {
           targetContextName: "checkout",
@@ -1440,23 +1428,6 @@ describe("projection freshness observability", () => {
         },
       },
     ]);
-    expect(records.wakeRequests).toEqual([
-      {
-        wakeRequestCount: 2,
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
-    expect(records.workSignalErrors).toEqual([
-      {
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
     expect(JSON.stringify(records)).not.toContain("chk_");
     expect(JSON.stringify(records)).not.toContain("account_");
     expect(JSON.stringify(records)).not.toContain("todd.skelton");
@@ -1481,8 +1452,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 0,
       receiptEventCount: 0,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1516,8 +1485,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1634,86 +1601,6 @@ describe("platform policy stale-served observability", () => {
 });
 
 describe("projection wake pipeline observability", () => {
-  it("records support-safe inline apply outcomes per attempt", () => {
-    expect(
-      projectionInlineApplyOutcomeMetricRecord({
-        outcome: "deferred",
-        reason: "predecessor-gap",
-        sourceContextName: "checkout",
-        targetContextName: "checkout",
-        projectionName: "checkout.session-projection",
-        subscriptionName: "checkout.session-projection",
-        durationMs: 4.6,
-      }),
-    ).toEqual({
-      attributes: {
-        outcome: "deferred",
-        reason: "predecessor-gap",
-        source_context: "checkout",
-        target_context: "checkout",
-        projection: "checkout.session-projection",
-        subscription: "checkout.session-projection",
-      },
-      durationMs: 5,
-    });
-    expect(() =>
-      recordProjectionInlineApplyOutcome({
-        outcome: "failed",
-        reason: "handler-failed",
-        sourceContextName: "checkout",
-        targetContextName: "checkout",
-        projectionName: "checkout.session-projection",
-        subscriptionName: "checkout.session-projection",
-        durationMs: Number.NaN,
-      }),
-    ).not.toThrow();
-  });
-
-  it("records wake-before-wait enqueue latency with support-safe labels", () => {
-    const record = projectionFreshnessWakeEnqueueMetricRecord({
-      outcome: "completed",
-      priorityLane: "hot",
-      requestCount: 2,
-      enqueuedCount: 2,
-      durationMs: 12.4,
-      sourceContextName: "checkout",
-      targetContextName: "checkout",
-      projectionName: "checkout.session-projection",
-      mountPath: "/api/marketplace",
-      routePath: "/account/checkout-sessions/chk_01KTMF9TCCPKGA3J3TYMGGXQ2R",
-    });
-
-    expect(record).toEqual({
-      durationMs: 12,
-      attributes: {
-        outcome: "completed",
-        priority_lane: "hot",
-        source_context: "checkout",
-        target_context: "checkout",
-        projection: "checkout.session-projection",
-        mount_path: "/api/marketplace",
-        route_path: "/account/checkout-sessions/:id",
-        request_count: 2,
-        enqueued_count: 2,
-      },
-    });
-    expect(JSON.stringify(record)).not.toContain("chk_01KTMF9TCCPKGA3J3TYMGGXQ2R");
-    expect(() =>
-      recordProjectionFreshnessWakeEnqueue({
-        outcome: "failed",
-        priorityLane: "hot",
-        requestCount: 1,
-        enqueuedCount: 0,
-        durationMs: -1,
-        sourceContextName: null,
-        targetContextName: null,
-        projectionName: null,
-        mountPath: null,
-        routePath: null,
-      }),
-    ).not.toThrow();
-  });
-
   it("records wake notification emissions without throwing", () => {
     expect(() =>
       recordProjectionWakeNotificationEmitted({

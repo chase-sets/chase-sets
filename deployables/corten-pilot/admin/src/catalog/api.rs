@@ -255,6 +255,12 @@ pub struct CoverageRow {
     pub state: String,
     #[serde(default)]
     pub mapping: Option<CoverageMapping>,
+    /// The mapping of each of the provider's units. A Catalog API of the release before names none.
+    #[serde(default)]
+    pub mappings: Vec<CoverageMapping>,
+    /// The units the scope needs from this provider that have no mapping yet.
+    #[serde(default)]
+    pub units_without_mapping: Vec<String>,
     #[serde(default)]
     pub synced_observations: u64,
     #[serde(default)]
@@ -266,6 +272,10 @@ pub struct CoverageRow {
 #[serde(rename_all = "camelCase")]
 pub struct CoverageMapping {
     pub mapping_id: String,
+    #[serde(default)]
+    pub unit_key: Option<String>,
+    #[serde(default)]
+    pub review_status: Option<String>,
     pub confidence: String,
     #[serde(default)]
     pub disposition: Option<String>,
@@ -465,6 +475,9 @@ pub struct ScopePromotion {
     /// The promoted cards that need another promotion; none from a Catalog API of the release before they were counted.
     #[serde(default)]
     pub newer_cards: u64,
+    /// Whether an import of the scope is queued or running, until whose end the API refuses a promotion.
+    #[serde(default)]
+    pub importing: bool,
 }
 
 /// `CatalogScopePromotion`: a scope's promotion that is queued or running, or else its last one, whoever
@@ -1000,8 +1013,13 @@ pub struct ReferenceRecord {
     pub type_key: String,
     pub key: String,
     pub name: String,
+    /// The name in every language it has (`LocalizedTextMap`), which `name` is one of.
+    #[serde(default)]
+    pub name_i18n: Value,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub description_i18n: Value,
     #[serde(default)]
     pub attributes: Value,
     #[serde(default)]

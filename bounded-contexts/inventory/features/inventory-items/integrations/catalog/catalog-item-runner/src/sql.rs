@@ -31,6 +31,18 @@ pub const BLUEPRINT_SCHEMA: &str = r#"UPDATE inventory_catalog_items
      WHERE blueprint_id = $1
        AND product_schema IS DISTINCT FROM $2::jsonb"#;
 
+/// A blueprint's items behind one, for `BLUEPRINT_SCHEMA` in pages.
+pub const PAGE_ITEMS: &str = "SELECT catalog_item_id FROM inventory_catalog_items
+     WHERE blueprint_id = $1 AND catalog_item_id > $2 ORDER BY catalog_item_id";
+
+/// `BLUEPRINT_SCHEMA` for a page of its items.
+pub const PAGE_SCHEMA: &str = r#"UPDATE inventory_catalog_items
+     SET product_schema = $3::text::jsonb,
+         updated_at = inventory_catalog_items.updated_at
+     WHERE catalog_item_id = ANY($1)
+       AND blueprint_id = $2
+       AND product_schema IS DISTINCT FROM $3::text::jsonb"#;
+
 /// `findBlueprintIdsByDimension`.
 pub const BY_DIMENSION: &str = r#"SELECT blueprint_id
      FROM inventory_catalog_blueprints

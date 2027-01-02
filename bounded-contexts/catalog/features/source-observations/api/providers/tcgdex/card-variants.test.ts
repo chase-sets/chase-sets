@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { correctTcgdexCard } from "./card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./card-variants";
 import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 
@@ -52,9 +53,24 @@ describe("the variants of a TCGdex card", () => {
       [["Standard Set*"], reverseFoil, masterBall],
     ],
     [
-      "me02.5-001, whose energy pattern has no Item of its own",
+      "me02.5-001, whose only reverse foil but the ball's has the energy pattern",
       { variants: marks, variants_detailed: [version("normal", null), ball("pokeball"), ball("energy")] },
-      [["Standard Set*"], reverseFoil, pokeBall],
+      [["Standard Set*"], ["Parallel Set - Energy Foil"], pokeBall],
+    ],
+    [
+      "M2a-001, with an energy pattern beside a plain one",
+      { variants: marks, variants_detailed: [version("normal", null), version("reverse", null), ball("energy")] },
+      [["Standard Set*"], reverseFoil, ["Parallel Set - Energy Foil"]],
+    ],
+    [
+      "sve-017, whose foil has no name here",
+      { variants: marks, variants_detailed: [version("normal", null), ball("tinsel")] },
+      [["Standard Set*"], ["Parallel Set"]],
+    ],
+    [
+      "dp5-92, with a league's foil beside a plain one",
+      { variants: marks, variants_detailed: [version("normal", null), version("reverse", null), ball("league")] },
+      [["Standard Set*"], reverseFoil],
     ],
     [
       "one marked in reverse foil alone",
@@ -79,7 +95,7 @@ describe("the variants of a TCGdex card", () => {
     expect(read(card).map(([name]) => name)).toEqual(["Standard Set*", ...reverseFoil, ...pokeBall]);
   });
 
-  it("tells Base Set's Unlimited, Shadowless and 1st Edition prints apart", () => {
+  it("tells Base Set's four prints apart", () => {
     // TCGdex base1-4.
     const charizard = {
       variants: { firstEdition: true, holo: true, normal: false, reverse: false },
@@ -91,11 +107,24 @@ describe("the variants of a TCGdex card", () => {
       ],
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     };
-    expect(read(charizard)).toEqual([
+    const prints = [
       ["Standard Set Foil*", "tcgplayer product:42382", "cardmarket product:273699"],
       ["Shadowless", "tcgplayer product:106999"],
       ["1st Edition", "tcgplayer product:106999:1st-edition"],
-    ]);
+    ];
+    const corrected = correctTcgdexCard(charizard, "base1", "en");
+    expect(read(corrected)).toEqual([...prints.slice(0, 2), ["1999-2000 Print"], prints[2]]);
+
+    // The same copyright line is no print of its own in Fossil, nor known of another language.
+    expect(read(correctTcgdexCard(charizard, "base3", "en"))).toEqual(prints);
+    expect(read(correctTcgdexCard(charizard, "base1", "de"))).toEqual(prints);
+
+    // A stored profile version without the name goes on as before.
+    const mapping = profile.normalizedObservationMapping;
+    const variantRules = mapping.variantRules.filter((rule) => rule.variantKey !== "1999-2000-print");
+    const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
+    const names = tcgdexCardVariants(older, corrected).map((variant) => variant.displayName);
+    expect(names).toEqual(["Standard Set Foil", "Shadowless", "1st Edition"]);
   });
 
   it("gives the red-cheeked Pikachu its own Item and leaves other special versions out", () => {
@@ -186,6 +215,49 @@ describe("the variants of a TCGdex card", () => {
       ["Premium Parallel Set - Poke Ball", "tcgplayer product:610536"],
       ["Premium Parallel Set - Master Ball", "tcgplayer product:610637"],
     ]);
+  });
+
+  it("gives each pattern of Ascended Heroes its own Item and product", () => {
+    // TCGdex me02.5-044.
+    const hoothoot = {
+      variants: { normal: true, reverse: true },
+      variants_detailed: [
+        version("normal", 675856),
+        version("reverse", 676888, { foil: "duskball" }),
+        version("reverse", 677028, { foil: "energy" }),
+      ],
+    };
+    expect(read(hoothoot)).toEqual([
+      ["Standard Set*", "tcgplayer product:675856"],
+      ["Parallel Set - Energy Foil", "tcgplayer product:677028"],
+      ["Premium Parallel Set - Dusk Ball", "tcgplayer product:676888"],
+    ]);
+    // The Item made before the pattern had a name stays the same one.
+    expect(tcgdexCardVariants(profile, hoothoot).map(({ key }) => key)).toEqual([
+      "standard",
+      "reverse-holo",
+      "dusk-ball",
+    ]);
+  });
+
+  it("names no look that a stored profile version has no rule for", () => {
+    const older = {
+      ...profile,
+      normalizedObservationMapping: {
+        ...profile.normalizedObservationMapping,
+        variantRules: profile.normalizedObservationMapping.variantRules.filter(({ variantKey }) =>
+          ["standard", "holofoil", "reverse-holo", "poke-ball", "master-ball"].includes(variantKey),
+        ),
+      },
+    };
+    for (const foil of ["duskball", "energy", "tinsel"]) {
+      const card = { variants: marks, variants_detailed: [version("normal", null), ball(foil), ball("pokeball")] };
+      expect(tcgdexCardVariants(older, card).map(({ key, displayName }) => [key, displayName])).toEqual([
+        ["standard", "Standard Set"],
+        ["reverse-holo", "Parallel Set - Reverse Foil"],
+        ["poke-ball", "Premium Parallel Set - Poke Ball"],
+      ]);
+    }
   });
 
   it("prefers the ordinary version of a variant, then another foil, then a stamped one, never a jumbo", () => {

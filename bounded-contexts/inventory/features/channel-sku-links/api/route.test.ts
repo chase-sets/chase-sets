@@ -49,6 +49,52 @@ describe("channel SKU review HTTP route", () => {
     expect(await ignored.json()).toEqual({ kind: "saved", ignored: true, revision: 7 });
   });
 
+  it("says what became of each listing in one answer for many, and refuses a malformed one", async () => {
+    const told = {
+      kind: "confirmed" as const,
+      confirmed: 1,
+      changed: 0,
+      needsLook: 1,
+      skus: [
+        { skuId: "7001001", outcome: "confirmed" as const },
+        { skuId: "7001002", outcome: "another-printing" as const },
+      ],
+    };
+    const confirmPrintings = vi.fn(async ({ skus }: { skus: readonly unknown[] }) =>
+      skus.length > 0 ? told : { kind: "refused" as const, reason: "invalid" as const },
+    );
+    const routes = app({ confirmPrintings } as never);
+    const path = "/channel-skus/tcgplayer/confirm-printings";
+    const skus = [
+      { skuId: "7001001", revision: 3 },
+      { skuId: "7001002", revision: 4 },
+    ];
+    const answered = await routes.request(path, post({ skus }));
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toEqual(told);
+    expect(confirmPrintings).toHaveBeenCalledWith({ accountId: "account-synthetic", skus });
+
+    for (const wrong of [null, {}, { skus: "7001001" }, { skus: [null] }, { skus: [{ skuId: 7001001, revision: 3 }] }])
+      expect((await routes.request(path, post(wrong))).status).toBe(400);
+    expect(confirmPrintings).toHaveBeenCalledTimes(1);
+    const none = await routes.request(path, post({ skus: [] }));
+    expect(none.status).toBe(400);
+    expect(await none.json()).toMatchObject({ error: { code: "channel_sku_refused" }, reason: "invalid" });
+  });
+
+  it("says why a single answer cannot put a second printing on a card", async () => {
+    const answer = vi.fn(async () => ({ kind: "refused" as const, reason: "another-printing" as const }));
+    const response = await app({ answer } as never).request(
+      "/channel-skus/tcgplayer/7001002/answer",
+      post({ optionId: "printing:unlimited", revision: 1 }),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: { code: "channel_sku_another_printing" },
+      reason: "another-printing",
+    });
+  });
+
   it("refuses stale or malformed commands without exposing internal states", async () => {
     const answer = vi.fn(async () => ({ kind: "refused" as const, reason: "changed" as const }));
     const routes = app({ answer } as never);

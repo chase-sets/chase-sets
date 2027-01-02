@@ -78,7 +78,13 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false, waitlistAnswer = null } = {}) {
+async function startCompositionServer({
+  deliberatelyBroken = true,
+  adminSignIn = false,
+  refusedSignIns = 0,
+  waitlistAnswer = null,
+  hasRealtime = false,
+} = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -94,12 +100,24 @@ async function startCompositionServer({ deliberatelyBroken = true, adminSignIn =
       response.end('{"ready":true}');
       return;
     }
+    if (hasRealtime && pathname === "/api/realtime/public/events") {
+      // It stays open, as the real one does.
+      response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+      response.write("event: heartbeat\ndata: {}\n\n");
+      return;
+    }
     if (waitlistAnswer && pathname === "/api/public-presence/waitlist") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(JSON.stringify(waitlistAnswer));
       return;
     }
     if (adminSignIn && pathname === "/api/auth/password-sign-in") {
+      const signIns = requests.filter((request) => request === pathname).length;
+      if (signIns <= refusedSignIns) {
+        // As Auth counts them: after five that failed it says 429, whoever asks.
+        response.writeHead(signIns > 5 ? 429 : 401).end();
+        return;
+      }
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"type":"session-started","sessionToken":"synthetic-session"}');
       return;
@@ -986,6 +1004,28 @@ describe("public route smoke workflow composition", () => {
   });
 });
 
+describe("platform smoke realtime", () => {
+  const ofLanding = { PLATFORM_ADMIN_EMAIL: "", PLATFORM_ADMIN_PASSWORD: "", SMOKE_LANDING_WEB: "absent" };
+  it.each([
+    { hasRealtime: true, code: 0 },
+    { hasRealtime: false, code: 1 },
+  ])("ends with $code where a stream that tells an event is there: $hasRealtime", async ({ hasRealtime, code }) => {
+    const fixture = await startCompositionServer({ hasRealtime });
+    const result = await runPlatformSmoke(fixture.baseUrl, {
+      env: {
+        ...ofLanding,
+        SMOKE_CHECK_ADMIN_SURFACE: "false",
+        SMOKE_REQUIRE_REALTIME: "true",
+        SMOKE_FETCH_ATTEMPTS: "1",
+      },
+    });
+
+    expect(result.code, result.stderr).toBe(code);
+    expect(fixture.requests).toEqual(["/api/health/ready", "/api/realtime/public/events"]);
+    expect(result.stderr.includes("Realtime stream answered 200 text/html")).toBe(!hasRealtime);
+  });
+});
+
 const landingWebOptOutWorkflows = [
   ".github/workflows/platform-compose-boot-smoke.yml",
   ".github/workflows/platform-ephemeral-verification.yml",
@@ -1165,6 +1205,28 @@ describe("platform smoke admin web opt-out", () => {
     expect(fixture.requests.slice(0, 2)).toEqual(["/api/health/ready", "/api/auth/password-sign-in"]);
     expect(fixture.requests.length).toBeGreaterThan(2);
     for (const request of fixture.requests) expect(request).toMatch(/^\/api\//);
+  });
+
+  it("signs in once the administrator is known, with no more tries than Auth counts", async () => {
+    const env = { ...signedInAdminEnv, SMOKE_ADMIN_WEB: "absent", SMOKE_FETCH_ATTEMPTS: "24" };
+    const signInsOf = (fixture) =>
+      fixture.requests.filter((request) => request === "/api/auth/password-sign-in").length;
+    const waitsOf = (result) =>
+      [...result.stderr.matchAll(/password sign-in attempt \d\/5 failed .* retrying in (\d+)ms/gu)].map(
+        ([, ms]) => +ms,
+      );
+
+    const known = await startCompositionServer({ adminSignIn: true, refusedSignIns: 4 });
+    const late = await runPlatformSmoke(known.baseUrl, { env: { ...env, SMOKE_FETCH_RETRY_DELAY_MS: "5" } });
+    expect(signInsOf(known)).toBe(5);
+    expect(waitsOf(late)).toEqual([10, 20, 30, 50]);
+    expect(known.requests.at(-1)).not.toBe("/api/auth/password-sign-in");
+
+    const unknown = await startCompositionServer({ adminSignIn: true, refusedSignIns: 99 });
+    const never = await runPlatformSmoke(unknown.baseUrl, { env: { ...env, SMOKE_FETCH_RETRY_DELAY_MS: "5" } });
+    expect(never.code).toBe(1);
+    expect(signInsOf(unknown)).toBe(5);
+    expect(never.stderr).toContain("password sign-in failed for");
   });
 
   it("still requests the admin pages after sign-in when SMOKE_ADMIN_WEB is unset", async () => {

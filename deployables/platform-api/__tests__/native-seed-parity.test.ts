@@ -57,7 +57,7 @@ const grants = {
   catalog: [
     ...appending,
     "SELECT, INSERT, UPDATE ON catalog_product_measure_profiles",
-    "SELECT (catalog_item_id) ON catalog_items",
+    "SELECT (blueprint_id, catalog_item_id) ON catalog_items",
     `SELECT, INSERT, UPDATE ON catalog_item_display_identity_recompute_work, catalog_product_content_types,
       catalog_product_content_inclusion_policies`,
     "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
@@ -250,8 +250,10 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
   async function runs(made: readonly [number, number, number]) {
     const { isFine, output } = await command({});
     expect(output.split("\n").filter((line) => line.includes("first policies"))).toEqual(
-      told(made).map((line) => `[seed] ${line}`),
+      told(made).map((line) => `[native-seed] ${line}`),
     );
+    const missing = made.reduce((sum, count) => sum + count, 0);
+    if (missing > 0) expect(output).not.toContain("nothing was missing");
     expect(isFine).toBe(true);
   }
 
@@ -314,6 +316,30 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     const all = await Promise.all([command({}), typescriptPolicies("native"), command({})]);
     expect([all[0].isFine, all[2].isFine]).toEqual([true, true]);
     expect(await policiesOf("native")).toEqual(await policiesOf("typescript"));
+  });
+
+  it("fails where a policy was not stored and nobody else stored it", async () => {
+    await forgetPolicies("native");
+    const terms = databases.on("native", "commercial-terms");
+    const { rows } = await terms.query<{ name: string }>("SELECT current_database() AS name");
+    const database = '"' + rows[0]?.name + '"';
+    const other = await terms.connect();
+    try {
+      await terms.query("ALTER DATABASE " + database + " SET lock_timeout = '500ms'");
+      // The policies can be read, and a document waits until its time is up. The store then tells of a conflict.
+      await other.query("BEGIN");
+      await other.query("LOCK TABLE event_store_events IN SHARE MODE");
+      const { isFine, output } = await command({});
+      expect(isFine).toBe(false);
+      expect(output).toContain("the first policies of Commercial Terms: commercial-terms.");
+      expect(output).toContain("not stored, and by nobody else");
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+      await terms.query("ALTER DATABASE " + database + " RESET lock_timeout");
+    }
+    expect(counts(await policiesOf("native"))).toEqual({ ...policies, "commercial-terms": 0 });
+    await runs([2, 0, 0]);
   });
 
   /** What a worker has to find when it starts. */
@@ -517,7 +543,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await typescriptMeasures("typescript");
     const { isFine, output } = await command({});
     expect(isFine).toBe(true);
-    expect(output).toContain(`[seed] ${made} first product measures made`);
+    expect(output).toContain(`[native-seed] ${made} first product measures made`);
     const all = await measuresOf("native");
     expect(all).toEqual(await measuresOf("typescript"));
     return all;
@@ -604,7 +630,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
   async function makeRecords(changed: number) {
     await typescriptRecords("typescript");
     const { isFine, output } = await command({});
-    expect(output).toContain(`[seed] ${changed} of the Catalog's first records made or changed`);
+    expect(output).toContain(`[native-seed] ${changed} of the Catalog's first records made or changed`);
     expect(isFine).toBe(true);
     const all = await recordsOf("native");
     expect(all).toEqual(await recordsOf("typescript"));
@@ -676,7 +702,7 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(isFine).toBe(true);
     const after = await recordsOf("native");
     expect(after).toEqual(await recordsOf("typescript"));
-    const count = Number(/\[seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
+    const count = Number(/\[native-seed\] (\d+) of the Catalog's first records/u.exec(output)?.[1]);
     expect(count).toBeGreaterThan(15);
     expect(count).toBeLessThan(153);
     expect(await makeRecords(0)).toEqual(after);
@@ -736,6 +762,26 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await changeRecords("DELETE FROM catalog_item_display_identity_recompute_work");
     await makeRecords(0);
     expect((await same())[0]).toEqual([]);
+
+    // The template of a Blueprint is for that Blueprint's items, and for those of the one it was for before.
+    const [own, other] = [catalogSeedIds.blueprints.pokemonCardSingle, "bpr_other"];
+    await changeRecords(
+      "INSERT INTO catalog_items (catalog_item_id, blueprint_id) VALUES ('itm_other', $1), ('itm_own', $2)",
+      [other, own],
+    );
+    for (const [said, queued] of [
+      [{ priority: 7 }, ["itm_own"]],
+      [{ target: { kind: "blueprint", id: other } }, ["itm_other", "itm_own"]],
+    ] as const) {
+      await changeRecords(
+        `UPDATE event_store_events SET payload = payload || $2::jsonb WHERE stream_id = $1
+          AND stream_version = (SELECT max(stream_version) FROM event_store_events WHERE stream_id = $1)`,
+        [changed, JSON.stringify(said)],
+      );
+      await makeRecords(1);
+      expect((await same())[0]?.map((row) => row.catalog_item_id)).toEqual(queued);
+      await changeRecords("DELETE FROM catalog_item_display_identity_recompute_work");
+    }
     await changeRecords("DELETE FROM catalog_items");
   });
 
@@ -923,6 +969,33 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     expect(refused.output).toContain("Only active memberships can change roles.");
     expect(await history("native")).toEqual(before);
     await same();
+  });
+
+  it("finds nothing missing where the TypeScript bootstrap has made all of it", async () => {
+    await forget("native");
+    await forgetPolicies("native");
+    await databases
+      .on("native", "catalog")
+      .query("TRUNCATE event_store_streams, catalog_product_measure_profiles CASCADE");
+    await typescriptPolicies("native");
+    await typescriptProfiles("native");
+    await typescriptRecords("native");
+    await typescriptMeasures("native");
+    await typescriptRows("native");
+    expect(await typescript("native")).toBe(true);
+    const nothing = await native();
+    expect(nothing.output).toContain("[native-seed] done: nothing was missing.");
+    expect(nothing.isFine).toBe(true);
+
+    await databases
+      .on("native", "identity")
+      .query("DELETE FROM event_store_streams WHERE stream_id = $1", [membership]);
+    await databases.on("native", "marketplace").query("DELETE FROM event_configuration_store_identity");
+    await databases.on("native", "settlement").query("DELETE FROM settlement_marketplace_label_postage_activation");
+    const three = await native();
+    expect(three.output).toContain("2 of the two rows a worker starts with made");
+    expect(three.output).toContain("[native-seed] done: 3 missing, there now.");
+    expect(three.isFine).toBe(true);
   });
 
   it("tells no setting", () => {

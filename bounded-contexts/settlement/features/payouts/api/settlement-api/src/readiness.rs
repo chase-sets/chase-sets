@@ -283,6 +283,11 @@ impl Readiness {
         }))
     }
 
+    /// As it is recorded, without what is decided of it.
+    pub fn as_recorded(&self) -> Value {
+        self.0.clone()
+    }
+
     /// `withPayoutSetupDecision`
     pub fn decided(&self) -> Value {
         let mut told = fields(self.0.clone());

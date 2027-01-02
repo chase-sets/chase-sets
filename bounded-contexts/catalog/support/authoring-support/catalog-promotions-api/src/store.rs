@@ -19,6 +19,8 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
+/// What is said of a row that only damage explains.
+pub const ODD_ROW: &str = "a row holds something else than it should";
 const OPERATION: &str = "SELECT gen_random_uuid()::text";
 
 /// Why a rule comes to no decision, besides those it has words for. No caller is told.
@@ -39,10 +41,9 @@ impl From<Refusal> for Fault {
 
 impl From<Error> for Fault {
     fn from(error: Error) -> Self {
-        let words = "a row holds something else than it should";
         match error {
             Error::Database => Self::Failed(Failed("the database gave no answer".into())),
-            _ => Self::Refused(Refusal::plain(words)),
+            _ => Self::Refused(Refusal::plain(ODD_ROW)),
         }
     }
 }
@@ -126,7 +127,7 @@ impl Catalog {
     }
 
     /// None of it is read unless the searches for keys have the indexes and functions they rest on.
-    pub async fn open(db: &Pool) -> Result<Self, Stop> {
+    pub async fn open(db: &Pool) -> Result<Self, Fault> {
         let mut catalog = Self(db.session().await?);
         targets::ready(&mut catalog).await?;
         Ok(catalog)

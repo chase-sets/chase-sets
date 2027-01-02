@@ -22,10 +22,13 @@ chase-sets-collections-api = { path = "../../../bounded-contexts/collections/fea
 chase-sets-commercial-terms-api = { path = "../../../bounded-contexts/commercial-terms/features/home/api/commercial-terms-api" }
 chase-sets-customer-feedback-api = { path = "../../../bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api" }
 chase-sets-discovery-api = { path = "../../../bounded-contexts/discovery/features/item-detail/api/discovery-api" }
+chase-sets-ebay-deletion-api = { path = "../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api" }
+chase-sets-ebay-seller-api = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api" }
 chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-fulfillment-api = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api" }
 chase-sets-identity-api = { path = "../../../bounded-contexts/identity/features/accounts/api/identity-api" }
 chase-sets-inventory-api = { path = "../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api" }
+chase-sets-managed-postgres = { path = "../../../infrastructure/event-core-postgres/native" }
 chase-sets-marketplace-api = { path = "../../../bounded-contexts/marketplace/features/listings/api/marketplace-api" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
@@ -45,7 +48,7 @@ chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/featu
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
-corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
+corten = { git = "https://github.com/corten-run/corten", rev = "60ecb29397a446f84837365905506401400633c6", package = "corten-run", features = ["json"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
@@ -53,10 +56,12 @@ icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
 ring = "0.17"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sha2 = "0.11"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }

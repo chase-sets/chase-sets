@@ -37,6 +37,7 @@ use chase_sets_projection_runner::{
             Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled, Record,
             Unit as WorkUnit, UnitState, Units, run_lane_fenced,
         },
+        steps::{Steps, run_steps_fenced},
     },
 };
 use serde_json::{Value, value::RawValue};
@@ -44,23 +45,30 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    future::Future,
     num::NonZeroU32,
-    sync::{Arc, Mutex},
+    pin::Pin,
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::time::Instant;
-use tokio_postgres::{Row, types::FromSql};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, ToSql, Type},
+};
 
 mod candidates;
 mod cards;
+pub mod counted;
 mod files;
 mod listed;
 mod patience;
 mod reads;
 mod reapply;
+mod scrydex;
 pub use listed::{held, listed};
 use patience::Patience;
-pub use reads::Reads;
+pub use reads::{Reads, Writes, texts};
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -152,8 +160,19 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
-/// The setting that lets a provider send window be armed.
-pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+/// Every variable that `Settings::read` asks for, beside those that name the environment.
+pub fn settings() -> impl Iterator<Item = &'static str> {
+    let stops = rollout::IMPORT_SETTINGS.into_iter();
+    stops
+        .chain(rollout::REAPPLIES)
+        .chain([rollout::WORKER_MODE])
+}
+
+/// Whether a worker of this environment that has an account at Scrydex may ask with it: what was asked has to be
+/// kept, and the ledger takes it in staging alone.
+pub fn may_ask_scrydex(environment: &str) -> bool {
+    chase_sets_catalog_scrydex::account::slot(environment).is_some()
+}
 
 /// What the worker is set up with.
 #[derive(Clone)]
@@ -169,6 +188,7 @@ pub struct Settings {
     ygoprodeck: Providers,
     lorcast: Providers,
     lorcanajson: Providers,
+    scrydex: scrydex::Account,
     /// What brings promoted observations up to date.
     promotions: Promotions,
     /// How long the set it is at has waited for its provider. The host has to keep the settings
@@ -179,15 +199,11 @@ pub struct Settings {
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
-    /// asked here is counted against one, so the worker keeps the lane from the host there.
+    /// incumbent refuses too.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -200,6 +216,7 @@ impl Settings {
             ygoprodeck: below(ygoprodeck::HOST)?,
             lorcast: below(lorcast::HOST)?,
             lorcanajson: below(lorcanajson::HOST)?,
+            scrydex: scrydex::Account::read(&variable, stand_in),
             promotions: Promotions {
                 reapplies: Rollout::read(Work::Reapply, &variable)?,
                 ..Promotions::default()
@@ -216,8 +233,53 @@ impl Settings {
     }
 }
 
-/// One leased pass for the parity fixture. No host has the lane before it serves all that the
-/// incumbent's does.
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+/// Names the settings once, before the first pass. False if they were named already.
+pub fn set_up(settings: Settings) -> bool {
+    SETTINGS.set(settings).is_ok()
+}
+
+/// What the lane sees to before each job it claims, for the worker it is told.
+pub type Before = for<'a> fn(
+    &'a mut Steps<'_>,
+    &'a str,
+) -> Pin<Box<dyn Future<Output = Result<Done, Error>> + 'a>>;
+
+/// One leased pass of `catalog.source-observation-integration-jobs`, after the host has named the
+/// settings.
+pub async fn run_imports(
+    before: Before,
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
+    run_joined(before, interval_ms, target, control, owner, settings).await
+}
+
+/// The same with the settings at hand, for the parity fixture.
+pub async fn run_joined(
+    before: Before,
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    settings: Settings,
+) -> Result<Done, Error> {
+    if !settings.works {
+        // What comes before the jobs goes on.
+        let work = async |steps: &mut Steps<'_>| before(steps, owner).await;
+        let schedule = &<Imports as Lane>::SCHEDULE;
+        return run_steps_fenced(schedule, interval_ms, target, control, owner, work).await;
+    }
+    let before = Some((before, owner.to_owned()));
+    let lane = Imports { settings, before };
+    run_lane_fenced(&lane, interval_ms, target, control, owner).await
+}
+
+/// One leased pass of the jobs alone, for the parity fixture.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -228,12 +290,14 @@ pub async fn run_served(
     if !settings.works {
         return Ok(JobPass::NotDue.into());
     }
-    let lane = Imports { settings };
+    let before = None;
+    let lane = Imports { settings, before };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }
 
 pub struct Imports {
     settings: Settings,
+    before: Option<(Before, String)>,
 }
 
 impl Lane for Imports {
@@ -266,6 +330,13 @@ impl Lane for Imports {
     /// reserved of it.
     const TERMINALS: Option<&'static str> = Some(FURTHER[0]);
 
+    async fn before(&self, steps: &mut Steps<'_>) -> Result<Done, Error> {
+        match &self.before {
+            Some((before, owner)) => before(steps, owner).await,
+            None => Ok(JobPass::NotDue.into()),
+        }
+    }
+
     /// `processIntegrationImportJobTurn`, and what its caller makes of its end.
     async fn run(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
         let words = match Box::pin(self.turn(claim)).await {
@@ -275,6 +346,7 @@ impl Lane for Imports {
         };
         // An operator may ask for the same job again.
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let stopped = job::stopped(&claim.job().progress);
         end_failed(claim, &stopped, &words, None).await
     }
@@ -369,6 +441,8 @@ struct Pace {
     has_tired: Cell<bool>,
     /// Whether it waited for the provider's list of sets.
     has_waited: Cell<bool>,
+    /// Whether it asked for something that is paid for.
+    has_paid: Cell<bool>,
 }
 
 impl Pace {
@@ -379,6 +453,7 @@ impl Pace {
             again: Cell::new(0),
             has_tired: Cell::new(false),
             has_waited: Cell::new(false),
+            has_paid: Cell::new(false),
         }
     }
 
@@ -446,7 +521,7 @@ impl Imports {
         let snapshot = payload.get("profileSnapshot").filter(|of| !of.is_null());
         let of = snapshot.map_or(provider, |snapshot| text(snapshot, "providerKey"));
         let of = js::trim(of.unwrap_or_default()).to_lowercase();
-        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(held, &of).await);
+        let stored = claim.on(async |held: &mut Held<'_, '_>| versions(&**held, &of).await);
         let stored = stored.await?;
         let chosen = profile::chosen(&stored, &scope, snapshot).map_err(Halt::Fail)?;
         let version = &chosen.version;
@@ -497,16 +572,21 @@ impl Imports {
                 let words = "Catalog's database did not take what the provider sent.";
                 Outcome::failed(words)
             }
-            Err(Halt::Pause) if turn.pace.has_tired.get() => {
+            // A worker that did not keep what it paid for would pay again.
+            Err(Halt::Pause) if turn.pace.has_tired.get() || turn.pace.has_paid.get() => {
                 if claim.job().attempt < ATTEMPTS {
                     let back = async |held: &mut Held<'_, '_>| held.requeue().await;
                     return claim.on(back).await;
                 }
-                Outcome::failed("Too many cards changed while the set was recorded.")
+                Outcome::failed(match turn.pace.has_tired.get() {
+                    true => "Too many cards changed while the set was recorded.",
+                    false => "Scrydex was asked for the set too often.",
+                })
             }
             Err(halt) => return Err(halt),
         };
         self.forget_patience();
+        self.settings.scrydex.forget(&claim.job().id);
         let of = [version.provider.as_str(), &target.language, &target.id];
         outcomes.push(outcome.value(of, turn.evidence()));
         if left.len() == 1 {
@@ -540,6 +620,10 @@ impl Imports {
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
             "mtgjson" | "ygojson" | "ygoprodeck" | "lorcast" | "lorcanajson" => {
                 let (observed, rows) = self.files(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
+            "scrydex" => {
+                let (observed, rows) = self.scrydex(claim, turn, chosen).await?;
                 (observed, rows, Vec::new())
             }
             provider => {
@@ -897,8 +981,8 @@ async fn histories(handler: &Handler<'_>, streams: &[String]) -> Result<Historie
 
 /// The stored versions of a provider's profiles, or of every provider for an empty key. `Halt::Fail` says
 /// which cannot be read.
-pub async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
-    let rows = handler.rows(PROFILES, &[&provider]).await?;
+pub async fn versions(db: &impl Reads, provider: &str) -> Result<Vec<Stored>, Halt> {
+    let rows = db.read(PROFILES, &texts([&provider])).await?;
     rows.iter().map(|row| stored(row)?.map_err(fail)).collect()
 }
 
@@ -1064,40 +1148,35 @@ pub struct Stand<'a> {
 }
 
 /// `upsertCatalogScopeSyncUnitState`
-pub async fn keep(handler: &Handler<'_>, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
+pub async fn keep(db: &impl Writes, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
     let [observed, changed, requested, failed] = &stand.counts;
-    handler
-        .run(
-            KEEP_UNIT,
-            &[
-                &unit.scope,
-                &unit.provider,
-                &unit.unit,
-                &unit.domain,
-                &unit.form,
-                &unit.language,
-                &unit.kind,
-                &unit.record,
-                &unit.name,
-                &unit.role,
-                &unit.requirement,
-                &unit.child,
-                &stand.state,
-                &stand.run,
-                &stand.job,
-                &stand.status,
-                observed,
-                changed,
-                requested,
-                failed,
-                &stand.error,
-                &stand.started,
-                &stand.completed,
-                &stand.at,
-            ],
-        )
-        .await
-        .map(drop)
+    let binds: [(&(dyn ToSql + Sync), Type); 24] = [
+        (&unit.scope, Type::TEXT),
+        (&unit.provider, Type::TEXT),
+        (&unit.unit, Type::TEXT),
+        (&unit.domain, Type::TEXT),
+        (&unit.form, Type::TEXT),
+        (&unit.language, Type::TEXT),
+        (&unit.kind, Type::TEXT),
+        (&unit.record, Type::TEXT),
+        (&unit.name, Type::TEXT),
+        (&unit.role, Type::TEXT),
+        (&unit.requirement, Type::TEXT),
+        (&unit.child, Type::JSONB),
+        (&stand.state, Type::TEXT),
+        (&stand.run, Type::TEXT),
+        (&stand.job, Type::TEXT),
+        (&stand.status, Type::TEXT),
+        (observed, Type::INT4),
+        (changed, Type::INT4),
+        (requested, Type::INT4),
+        (failed, Type::INT4),
+        (&stand.error, Type::TEXT),
+        (&stand.started, Type::TEXT),
+        (&stand.completed, Type::TEXT),
+        (&stand.at, Type::TEXT),
+    ];
+    db.change(KEEP_UNIT, &binds).await.map(drop)
 }
 /// `toSourceObservationIntegrationJobEventSnapshot`
 fn snapshot(job: &Record) -> Value {
@@ -1128,18 +1207,6 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn does_not_start_where_a_send_window_may_be_armed() {
-        let read = |value: Option<&'static str>| {
-            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
-            Settings::read(variable, None).err()
-        };
-        assert_eq!([read(None), read(Some("false"))], [None, None]);
-        for on in ["true", "", "1"] {
-            assert_eq!(read(Some(on)), Some(WINDOWS));
-        }
-    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

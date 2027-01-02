@@ -77,8 +77,8 @@ describe("Provider Scope Mapping MCP handlers", () => {
     const scope = readFileSync(new URL("scope.rs", cortenCatalog), "utf8");
     const reads = [...coverage.matchAll(/read_at::<\w+>\(Kind::ProviderScopeMappings, &format!\("([^"{?]+)/g)];
     expect(reads.map((match) => match[1]).sort()).toEqual(["/coverage", "/inbox"]);
-    expect(scope).toContain('Method::POST, Kind::ProviderScopeMappings, "/commands"');
-    expect(scope).toContain('Method::POST, Kind::ProviderScopeMappings, "/propose"');
+    expect(scope).toContain('(Kind::ProviderScopeMappings, "/commands"');
+    expect(scope).toContain('(Kind::ProviderScopeMappings, "/propose"');
   });
 
   it("keeps HTTP and MCP parsing aligned for inbox and review inputs", async () => {

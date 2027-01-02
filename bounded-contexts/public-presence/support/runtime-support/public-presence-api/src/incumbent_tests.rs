@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, addresses, admission, analytics, campaign, cohort, first_policies, joining, message,
-    promo, referral, routes, signup, standing, waitlist,
+    CONTEXT, addresses, admission, analytics, campaign, cohort, emails, first_policies, joining,
+    message, promo, referral, routes, signup, standing, waitlist,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -39,6 +39,11 @@ const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
 const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
 const ADDRESS: &str = feature!("waitlist/domain/signup-address.ts");
+const CHOICE: &str = feature!("waitlist/domain/email-choice.ts");
+const CHOICES: &str = feature!("waitlist/read-model/email-choices.ts");
+const EMAILS: &str = feature!("waitlist/domain/email-policy.ts");
+const LINKS: &str =
+    feature!("waitlist/integrations/transactional-email/transactional-email-intents.ts");
 const CODES: &str = feature!("waitlist/domain/public-referral-code.ts");
 const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
 const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
@@ -121,6 +126,48 @@ fn the_typescript_is_the_one_this_follows() {
             "function isReferralSummaryRateLimited(",
             FUNCTION,
             0xb855_56bc_1746_99fd,
+        ),
+        (
+            API,
+            "const waitlistEmailChoiceRateLimiter =",
+            "});\n",
+            0x19fb_3332_9462_ac3b,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/emails\", async (c) => {",
+            ROUTE,
+            0x7329_862b_2cd9_2edc,
+        ),
+        (
+            CHOICE,
+            "export const WAITLIST_EMAILS_STOPPED =",
+            "",
+            0xe716_2e41_9060_9335,
+        ),
+        (
+            CHOICES,
+            "/**\n * The address an unsubscribe link belongs to,",
+            "",
+            0xbc07_d269_1709_2702,
+        ),
+        (
+            EMAILS,
+            "export function decodeWaitlistEmailPolicyValue(",
+            FUNCTION,
+            0xacd9_dbb9_7166_c25d,
+        ),
+        (
+            LINKS,
+            "export function waitlistUnsubscribeLink(",
+            FUNCTION,
+            0xe4ae_da93_3761_dcc4,
+        ),
+        (
+            RUNTIME,
+            "    async setWaitlistEmails({ linkKey, wanted }, context) {",
+            "\n    },\n",
+            0x5f2f_858a_53f5_62de,
         ),
         (
             API,
@@ -433,7 +480,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async admitWave(params, context) {",
             "\n    },\n",
-            0x64b0_56a9_4bed_2c4a,
+            0x6123_dce1_8689_65f1,
         ),
         (
             RUNTIME,
@@ -633,7 +680,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  };\n",
             0x8018_9679_3b7d_9f0f,
         ),
-        (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
+        (ERRORS, "function isDomainError(", "", 0x4fd9_839c_fe12_e9e1),
         (
             LISTS,
             "export function escapeLikePattern(",
@@ -870,6 +917,7 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(routes::TOO_MANY, word("rate.limited"));
     assert_eq!(standing::NO_ID, word("request.failed"));
     assert_eq!(standing::NOT_FOUND, word("waitlist.signup.not.found"));
+    assert_eq!(emails::NO_LINK, word("waitlist.emails.link.not.found"));
     assert_eq!(promo::NOT_FOUND, word("promoBar.notFound"));
 }
 
@@ -929,6 +977,12 @@ fn a_signup_is_refused_with_the_same_words() {
         (&*decided, signup::ADMITTED),
         (&*admits, admission::TOO_FEW),
         (&*admits, admission::NOT_READY),
+        (&*admits, emails::NO_ADDRESS),
+        (EMAILS, emails::NO_TEXT),
+        (EMAILS, emails::POLICY),
+        (CHOICE, emails::STOPPED),
+        (CHOICE, emails::RESUMED),
+        (CHOICES, emails::ENDED),
         (&*route, admission::NO_WAVE),
         (&*makes, referral::NO_PROOF),
         (&*makes, referral::NOT_MADE),
@@ -937,6 +991,15 @@ fn a_signup_is_refused_with_the_same_words() {
         (store, signup::BEHIND),
     ] {
         assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
+/// The statements of an address's choice are those of the TypeScript.
+#[test]
+fn a_choice_is_stored_by_the_same_statements() {
+    let choices = CHOICES.replace('\r', "");
+    for sql in [emails::FIND, emails::CHOOSE, emails::END] {
+        assert_eq!(choices.matches(&format!("`{sql}`")).count(), 1, "{sql}");
     }
 }
 
@@ -988,6 +1051,10 @@ fn the_numbers_are_those_of_the_typescript() {
     assert_eq!(names("WAITLIST_GAMES"), campaign::GAMES);
     assert_eq!(names("WAITLIST_INVENTORY_SIZES"), campaign::SIZES);
     assert_eq!(given(COMMON, "WAITLIST_REFERRAL_GOAL ="), standing::GOAL);
+    let longest = given(EMAILS, "const POSTAL_ADDRESS_MAX_LENGTH =");
+    assert_eq!(usize::try_from(longest), Ok(emails::LONGEST));
+    let choosing = part(API, "const waitlistEmailChoiceRateLimiter =", "});\n");
+    assert_eq!(given(&choosing, "max:"), i64::from(addresses::CHOSEN));
     let limit = "ANALYTICS_RATE_LIMIT_MAX =";
     assert_eq!(given(ANALYTICS, limit), i64::from(addresses::DONE));
     assert!(ANALYTICS.contains("ANALYTICS_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;"));

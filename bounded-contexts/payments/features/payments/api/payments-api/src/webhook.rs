@@ -32,6 +32,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{
     Context, DbError, Param, Pool, Session, StoreError, Stored, Type, now,
 };
+use chase_sets_payments_wallet_funding_outcome_runner::Funding;
 use chase_sets_stripe::{
     Stripe,
     events::{self, Event, Happened},
@@ -330,12 +331,14 @@ impl Ear<'_> {
             stored: Vec::new(),
             effect: None,
             refunded: None,
+            failed: None,
         };
         let told = work.happen().await;
         let Work {
             stored,
             effect,
             refunded,
+            failed,
             ..
         } = work;
         let told = match told {
@@ -356,17 +359,25 @@ impl Ear<'_> {
         if let Some(effect) = effect.filter(|_| !told.is_ignored) {
             effects::attempt(self.db, self.stripe, &effect).await;
         }
+        let context = context();
+        let books = |id| Books {
+            payments: self.db,
+            context: &context,
+            commits: self.commits,
+            id,
+        };
+        if let Some(funding) = &failed {
+            let id = funding.id().unwrap_or_default();
+            if let Err(halt) = till::observed(&books(id), self.stripe, funding).await {
+                let Failed(why) = halt.into();
+                tracing::warn!(%why, funding_id = id, "A failed bank debit could not be closed.");
+            }
+        }
         if let Some((fundings::Refunded { funding, refund }, settlement)) =
             refunded.zip(self.settlement)
         {
             // What Settlement does is only decided on what is stored.
-            let books = Books {
-                payments: self.db,
-                context: &context(),
-                commits: self.commits,
-                id: &funding,
-            };
-            till::finished(&books, self.stripe, settlement, &refund).await?;
+            till::finished(&books(&funding), self.stripe, settlement, &refund).await?;
         }
         Ok(told)
     }
@@ -395,6 +406,8 @@ struct Work<'a> {
     effect: Option<effects::Effect>,
     /// What is done at Settlement once this is stored.
     refunded: Option<fundings::Refunded>,
+    /// Added money whose debit failed, which is cancelled at Stripe once this is stored.
+    failed: Option<Funding>,
 }
 
 impl Work<'_> {

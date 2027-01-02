@@ -19,67 +19,15 @@ const LIMIT: Duration = Duration::from_secs(6);
 type Runs = fn(&Settings) -> bool;
 
 /// The jobs that only the TypeScript worker has, and whether these settings let it run them.
-const UNPORTED: [(&str, Runs); 2] = [
-    (
-        "job:catalog.source-observation-integration-jobs.lane-1",
-        |_| true,
-    ),
-    ("channels.listing-recheck", |settings| {
-        settings.rechecks_channel_listings
-    }),
-];
-
-/// What else a worker with groups runs, and only in TypeScript: two runners of the projections' own
-/// tables, and what an alert on refunds that wait reads.
-const UNPORTED_CARE: [&str; 3] = [
-    "projection-ledger-compaction",
-    "projection-generation-retention",
-    "waiting-refunds",
-];
+const UNPORTED: [(&str, Runs); 1] = [("channels.listing-recheck", |settings| {
+    settings.rechecks_channel_listings
+})];
 
 /// The durable work whose number of lanes each variable says.
-const LANES: [(&str, &str); 10] = [
-    (
-        "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
-        "channels.outbound-operations",
-    ),
-    (
-        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
-        "catalog.source-observation-bulk-jobs",
-    ),
-    (
-        "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
-        "catalog.authoring-bulk-jobs",
-    ),
-    (
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT",
-        "catalog.source-observation-integration-jobs",
-    ),
-    (
-        "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT",
-        "inventory.import-batch-jobs",
-    ),
-    (
-        "PRICING_RECOMMENDATION_JOB_LANE_COUNT",
-        "pricing.recommendation-jobs",
-    ),
-    (
-        "PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT",
-        "pricing.repricing-evaluation-jobs",
-    ),
-    (
-        "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT",
-        "pricing.repricing-dry-run-jobs",
-    ),
-    (
-        "PRICING_BULK_REPRICE_JOB_LANE_COUNT",
-        "pricing.bulk-reprice-jobs",
-    ),
-    (
-        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
-        "settlement.payout-reconciliation-jobs",
-    ),
-];
+const LANES: [(&str, &str); 1] = [(
+    "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
+    "catalog.source-observation-bulk-jobs",
+)];
 
 /// One line for each thing that is in the way, and none when nothing is.
 pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
@@ -117,10 +65,15 @@ pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
             found.push(of("databases", "not-asked"));
         }
     }
+    lines(found)
+}
+
+/// One line for each of them, in order.
+pub fn lines(mut found: Vec<Refused>) -> Vec<String> {
     found.sort();
     found.dedup();
-    let lines = found.iter();
-    lines
+    let found = found.iter();
+    found
         .map(|Refused { part, reason }| format!("{part}: {reason}"))
         .collect()
 }
@@ -131,7 +84,7 @@ fn of(part: impl Into<String>, reason: &'static str) -> Refused {
 }
 
 /// What would run in Node with these settings, and what of them only Node heeds.
-fn held(worker: &Worker<'_>) -> Vec<Refused> {
+pub fn held(worker: &Worker<'_>) -> Vec<Refused> {
     let settings = worker.settings;
     if settings.profile == Profile::Landing {
         return Vec::new();
@@ -151,7 +104,6 @@ fn held(worker: &Worker<'_>) -> Vec<Refused> {
         };
         held.push(of(job, reason));
     }
-    held.extend(UNPORTED_CARE.map(|name| of(name, "typescript-only")));
     let ignored = projections().filter(|name| settings.wakes_ignored_for.contains(name));
     held.extend(ignored.map(|projection| of(projection, "ignored-wakes")));
     held
@@ -172,7 +124,7 @@ fn projections() -> impl Iterator<Item = String> {
 }
 
 /// The jobs the TypeScript worker runs with these settings, by the names of their native runners. Of the
-/// lanes beyond the first it names the second.
+/// lanes beyond the native ones it names the next.
 fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
     let settings = worker.settings;
     // The platform API has a timer for these, and no worker in TypeScript does.
@@ -185,11 +137,11 @@ fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
         .map(str::to_owned)
         .collect();
     for (variable, work) in LANES {
-        let count = settings.lanes.iter().find(|(name, _)| *name == variable);
-        if count.is_some_and(|(_, count)| *count >= 2.0)
-            && composed.contains(&format!("job:{work}.lane-1"))
-        {
-            composed.insert(format!("job:{work}.lane-2"));
+        let lane = |n: usize| format!("job:{work}.lane-{n}");
+        let is_native = |n: &usize| JOBS.iter().any(|job| job.name() == lane(*n));
+        let next = 1 + (1..).take_while(is_native).count();
+        if worker.lanes(variable) >= next as f64 && composed.contains(&lane(1)) {
+            composed.insert(lane(next));
         }
     }
     composed

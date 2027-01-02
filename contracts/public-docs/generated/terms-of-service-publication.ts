@@ -7,14 +7,14 @@ export const publicTermsOfServicePublicationRecord = {
   version: "v3",
   locale: "en",
   href: "/terms",
-  publicationStatus: "approved-not-in-effect",
-  effectiveAt: null,
+  publicationStatus: "published",
+  effectiveAt: "2027-01-03T06:00:00.000Z",
   counselApprovalReference: null,
   ownerApprovalReference: "todd-ruling-4388-6115402920",
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:5e5fb686850512093e7955175b6ff7593ac61f198a1e058d72cc8dc9913144f0",
-  consentActivatable: false,
+  contentFingerprint: "sha256:5070cdb7ecd63c4db27228804d2ae3d171918bca8df4d3257208aa64f76fd496",
+  consentActivatable: true,
 } as const satisfies PublicPolicyPublicationRecord<"terms-of-service">;
 
 export const publicTermsOfServicePublicationMetadata = {
@@ -22,8 +22,8 @@ export const publicTermsOfServicePublicationMetadata = {
   version: "v3",
   locale: "en",
   href: "/terms",
-  publicationStatus: "approved-not-in-effect",
-  effectiveAt: null,
+  publicationStatus: "published",
+  effectiveAt: "2027-01-03T06:00:00.000Z",
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
 } as const satisfies PublicTermsOfServicePublicationMetadata;

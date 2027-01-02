@@ -141,7 +141,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "  async function previewCatalogSyncScope(",
             "\n  }\n",
-            0x9282_0f8e_250b_9a37,
+            0x7c03_fd8d_efbd_ef03,
         ),
         (
             RUNS,
@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xe541_9490_bcab_6589,
+            0x4b9c_19d5_94b6_1ba9,
         ),
         (
             REQUESTS,
@@ -237,7 +237,7 @@ fn the_rules_are_the_incumbent_text() {
             REQUESTS,
             "    enqueue: (input: {",
             "\n      }),\n",
-            0x8a73_537c_2b15_0732,
+            0x5866_9d57_bb3a_760e,
         ),
         (
             REQUESTS,
@@ -309,7 +309,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "async function isActiveExtensionScope(",
             "\n}\n",
-            0x35f0_25c2_53a7_e89c,
+            0x664f_ff20_43a5_1bd0,
         ),
         (
             JOBS,

@@ -13,6 +13,7 @@ export const owners = [
   "public-presence",
   "discovery",
   "ordering",
+  "channels",
 ] as const satisfies readonly PlatformApiContextName[];
 
 const documents = "SELECT ON platform_policy_documents, platform_policy_document_history";
@@ -24,12 +25,15 @@ const changes = [
 ];
 const set: readonly PlatformApiContextName[] = [
   "payments",
+  "identity",
   "settlement",
   "commercial-terms",
   "marketplace",
+  "public-presence",
   "discovery",
   "pricing",
   "ordering",
+  "channels",
 ];
 
 /** What keeps the documents of each context. Its others may follow contexts that are not part of the test. */

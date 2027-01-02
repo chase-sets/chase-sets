@@ -207,20 +207,46 @@ describe("admin shell smoke matrix", () => {
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
-    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual([]);
+    // Agents ask at one address by POST: the smoke signs in there too, lists the tools and calls one. A seller's
+    // extension has a token of its own, which no smoke has. An answer of `realtime` never ends, so the smoke takes the
+    // first event of one and leaves.
+    const apart = ["realtime", "agent-tools", "channel-connector"];
+    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(apart);
+    expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
+    expect(platformSmoke).toContain("await expectRealtimeEvents(");
+    const previews = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
+    expect(previews).toContain('SMOKE_REQUIRE_REALTIME: "true"');
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);
     const routes = new Map([...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src")]));
+    // A mount of its own in the crate of Platform Operations.
+    routes.set("policy-console", routes.get("platform-operations"));
+    // One of the host itself.
+    routes.set("authenticity", resolve(dirname(host), "src"));
     const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(({ context, path, needs }) => {
       const files = readdirSync(routes.get(context)).filter((file) => file.endsWith(".rs") && !file.includes("tests"));
-      const crate = files.map((file) => readFileSync(join(routes.get(context), file), "utf8")).join("\n");
-      // Marketplace's rules name the permission of a read in `permitted`, and Commercial Terms' in a constant.
+      const crate = files
+        .map((file) => readFileSync(join(routes.get(context), file), "utf8"))
+        .join("\n")
+        .replace(/\s+/gu, " ");
+      // Marketplace's rules name the permission of a read in `permitted`, and Commercial Terms' in a constant. A
+      // route of an operator's session asks for its own.
       const access =
         needs === null
           ? ["Access::SignedIn"]
-          : [`Access::Permission("${needs}")`, `permitted(path, "${needs}"`, `: &str = "${needs}";`];
-      return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !access.some((rule) => crate.includes(rule));
+          : [
+              `Access::Permission("${needs}")`,
+              `permitted(path, "${needs}"`,
+              `: &str = "${needs}";`,
+              `Method::GET, path, "${needs}"`,
+              `Method::GET, EVIDENCE, "${needs}"`,
+              `if is_read { "${needs}" }`,
+              `Method::GET => "${needs}"`,
+            ];
+      const address = `"${path.split("?")[0]}"`;
+      const isRule = [`: &str = ${address};`, `rule(Method::GET, ${address})`].some((rule) => crate.includes(rule));
+      return !isRule || !access.some((rule) => crate.includes(rule));
     });
     expect(elsewhere).toEqual([]);
     const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>

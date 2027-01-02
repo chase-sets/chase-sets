@@ -208,8 +208,6 @@ function resetConfigEnv() {
   delete process.env.READ_CONSISTENCY_EXACT_DEPENDENCY_MODE;
   delete process.env.READ_CONSISTENCY_ROUTE_TUNING_JSON;
   delete process.env.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED;
-  delete process.env.READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED;
-  delete process.env.READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED;
   delete process.env.NODE_ENV;
   delete process.env.DEPLOYMENT_ENVIRONMENT;
   delete process.env.PLATFORM_DATA_PROFILES;
@@ -257,7 +255,6 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX;
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_WINDOW_MS;
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_DISABLED;
-  delete process.env.PROJECTION_INLINE_APPLY_ENABLED;
   delete process.env.CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256;
   delete process.env.DISCOVERY_SUGGESTION_READER_ORIGIN;
   delete process.env.CHASE_SETS_CHECKOUT_CLOSED;
@@ -475,10 +472,7 @@ describe("platform api config", () => {
       exactDependencyMode: "enabled",
       routeTuning: defaultCriticalReadConsistencyRouteTuning,
       handledEventsOnly: false,
-      wakeBeforeWaitEnabled: true,
-      readinessNotificationsEnabled: false,
     });
-    expect(config.projectionInlineApplyEnabled).toBe(false);
     expect(loadConfig().ucpSignatureCreatedFreshnessWindowMs).toBe(DEFAULT_UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS);
   });
 
@@ -1352,8 +1346,6 @@ describe("platform api config", () => {
         },
       ],
       handledEventsOnly: false,
-      wakeBeforeWaitEnabled: true,
-      readinessNotificationsEnabled: false,
     });
   });
 
@@ -1362,34 +1354,6 @@ describe("platform api config", () => {
     process.env.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED = "true";
 
     expect(loadConfig().readConsistency?.handledEventsOnly).toBe(true);
-  });
-
-  it("enables read consistency wake-before-wait from its environment flag", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env.READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED = "true";
-
-    expect(loadConfig().readConsistency?.wakeBeforeWaitEnabled).toBe(true);
-  });
-
-  it("retains the read consistency wake-before-wait opt-out", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env.READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED = "false";
-
-    expect(loadConfig().readConsistency?.wakeBeforeWaitEnabled).toBe(false);
-  });
-
-  it("enables projection inline apply from its environment kill switch", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env.PROJECTION_INLINE_APPLY_ENABLED = "true";
-
-    expect(loadConfig().projectionInlineApplyEnabled).toBe(true);
-  });
-
-  it("enables read consistency readiness notifications from their environment flag", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env.READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED = "true";
-
-    expect(loadConfig().readConsistency?.readinessNotificationsEnabled).toBe(true);
   });
 
   it("keeps environment read consistency route tuning after critical defaults so operators can override", () => {

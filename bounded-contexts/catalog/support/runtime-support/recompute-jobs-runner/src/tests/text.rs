@@ -31,7 +31,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "export function createCatalogProductMeasureSweepRunners(",
             "\n}\n",
-            0x5fd1_d9a0_cb42_5173,
+            0x2d78_4c08_0c3f_b1a3,
         ),
         (SWEEP, "const sweepPageSize = ", "\n", 0x4eeb_14d8_3b87_7fab),
         (
@@ -56,7 +56,7 @@ fn the_rules_are_the_incumbent_text() {
             SWEEP,
             "async function resolveCatalogItemMeasures(",
             "\n}\n",
-            0x3ff3_cc04_ab1b_8523,
+            0x6bf7_9129_4e21_ebe4,
         ),
         (
             SWEEP,

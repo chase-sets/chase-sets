@@ -12,7 +12,7 @@ chase-sets-catalog-api = { path = "../catalog-api" }
 chase-sets-catalog-bulk-review-jobs-runner = { path = "../../../features/source-observations/api/bulk-review-jobs-runner", features = ["native-postgres"] }
 chase-sets-catalog-integration-jobs-runner = { path = "../../../features/source-observations/api/integration-jobs-runner", features = ["native-postgres"] }
 chase-sets-catalog-promotions-api = { path = "../catalog-promotions-api" }
-chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../features/provider-scope-discovery/api/provider-scope-refresh-runner" }
+chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../features/provider-scope-discovery/api/provider-scope-refresh-runner", features = ["native-postgres"] }
 chase-sets-catalog-scope-sync-batch-runner = { path = "../../../features/scope-sync-batches/api/batch-runner", features = ["native-postgres"] }
 chase-sets-catalog-sync-scope-planner = { path = "../../../features/source-observations/api/providers/sync-scope-planner-native" }
 chase-sets-catalog-workbench = { path = "../../../features/source-observations/read-model/workbench-native" }
@@ -22,10 +22,12 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 http = "1"
 # Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-postgres = "0.7"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 url = "=2.5.9"
 
 [dev-dependencies]

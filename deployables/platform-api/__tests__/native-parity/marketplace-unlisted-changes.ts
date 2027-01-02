@@ -20,7 +20,7 @@ const [pricing_id, before] = ["pricing-changes-2", "pricing-changes-1"];
 
 const post = ({ at }: Bench, path: string, body?: unknown): Ask =>
   at(path, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
-const inventory = (n: number) => id("inv", 1_300 + n);
+export const inventory = (n: number) => id("inv", 1_300 + n);
 const item = (n: number, more: Row = {}): Row => ({
   account_id,
   inventory_item_id: inventory(n),
@@ -47,7 +47,7 @@ const by = {
 const listing: Row = { status: "listing", confirmed_revision: 2, event_context: JSON.stringify(by) };
 
 /** The seller's review as the next case finds it, or none. */
-async function begin(bench: Bench, change: Row | null = {}, own: readonly Row[] = usual) {
+export async function begin(bench: Bench, change: Row | null = {}, own: readonly Row[] = usual) {
   for (const table of [items, reviews])
     await everywhere(bench, `DELETE FROM ${table} WHERE account_id = $1`, [account_id]);
   if (change === null) return;
@@ -60,7 +60,7 @@ async function begin(bench: Bench, change: Row | null = {}, own: readonly Row[] 
 }
 
 /** Both sides keep the same review, with everything in it. */
-async function kept({ compare, databases }: Bench, name: string) {
+export async function kept({ compare, databases }: Bench, name: string) {
   const on = (side: Side) => databases.on(side, context);
   for (const [table, key] of [
     [reviews, "account_id"],

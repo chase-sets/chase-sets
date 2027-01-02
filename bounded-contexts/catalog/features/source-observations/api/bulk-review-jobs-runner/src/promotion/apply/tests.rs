@@ -1,7 +1,7 @@
 use super::*;
 use crate::promotion::{
     Correction, Entry,
-    pictures::Unmade,
+    pictures::{Unmade, Why},
     profile::{registry, tests::version},
     rollout::Work,
     tests::{MOVED, World, done},
@@ -485,7 +485,8 @@ pub(super) fn pokemon(base: Value) -> World {
 
 fn unmade(cause: Option<Cause>) -> Made {
     let words = "Words.".into();
-    Err(Unmade { words, cause })
+    let why = Why::Answered(403);
+    Err(Unmade { words, cause, why })
 }
 
 const BASE: &str = "https://assets.tcgdex.net/en/a/1";
@@ -511,6 +512,70 @@ fn a_new_pokemon_card_waits_for_its_picture_or_goes_without() {
         assert_eq!(
             (told.status, told.reason.as_deref()),
             ("failed", Some(words))
+        );
+    }
+}
+
+/// Where Catalog looks for the picture of a promo whose record names none.
+pub(super) const WORKED_OUT: &str = "https://assets.tcgdex.net/en/me/mep/1";
+
+/// A card of TCGdex whose record names no picture.
+pub(super) fn unnamed() -> World {
+    let mut world = pokemon(WORKED_OUT.into());
+    let record = &mut world.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourcePayload"] = json!({ "localId": "1" });
+    world
+}
+
+#[test]
+fn a_card_goes_without_what_is_not_at_an_address_that_was_worked_out() {
+    for cause in [Cause::NotFound, Cause::Invalid] {
+        let mut world = unnamed();
+        let told = run_as(&mut world, "job_1", &unmade(Some(cause)));
+        assert_eq!(told.status, "promoted", "{}", told.value);
+        assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+        assert_eq!(item(&world).1.told["productAssetSets"], json!([]));
+    }
+    // Nor does it matter that the address looks like one, if the record names it itself.
+    let mut named = unnamed();
+    let record = &mut named.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourcePayload"]["image"] = WORKED_OUT.into();
+    for (mut world, cause) in [(named, Cause::Invalid), (unnamed(), Cause::Passing)] {
+        let told = run_as(&mut world, "job_1", &unmade(Some(cause)));
+        assert_eq!(told.status, "failed", "{cause:?}");
+    }
+}
+
+#[test]
+fn an_address_that_was_worked_out_gives_way_to_a_later_one() {
+    const NAMED: &str = "https://assets.tcgdex.net/en/me/mep-named/1";
+    let asked = |world: &World| {
+        let mut world = world.clone();
+        (1..9).find_map(
+            |steps| match run_with(&mut world, "job_2", &Ok(None), steps) {
+                Ok(Step::Picture(order, _)) => match *order {
+                    Order::Fetch { address, .. } => Some(address),
+                    Order::Recut { .. } => None,
+                },
+                _ => None,
+            },
+        )
+    };
+    let mut world = unnamed();
+    let told = run_as(&mut world, "job_1", &unmade(Some(Cause::NotFound)));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    for (base, expected) in [(json!(NAMED), NAMED), (Value::Null, WORKED_OUT)] {
+        let mut world = world.clone();
+        let mut changed = world.streams[RECORD][0].payload.clone();
+        changed["normalized"]["imageBaseUrl"] = base;
+        changed["sourceRecordHash"] = "h2".into();
+        world.add(RECORD, "catalog.source-observation.changed", changed);
+        assert_eq!(asked(&world), Some(format!("{expected}/high.webp")));
+        let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+        assert_eq!(told.status, "promoted", "{}", told.value);
+        assert_eq!(
+            item(&world).1.told["productAssetSets"],
+            json!([picture("a")])
         );
     }
 }

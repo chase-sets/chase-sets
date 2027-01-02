@@ -10,8 +10,8 @@ use chase_sets_discovery_search_postgres_parameters::{
     read_port::{NativeSearchPort, PreparedSearchRead, ReadError, SearchReadCapability},
 };
 use chase_sets_discovery_set_browse::{
-    GridResult, ReferenceBatch, ReferenceRecord, SetBrowseReads, SetGrid, SetGridError, SetLookup,
-    SetRecord, read_set_grid,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseReads,
+    SetGrid, SetGridError, SetLookup, SetPrintings, SetRecord, SetSections, read_set_grid,
 };
 use postgres_types::Type;
 use serde::de::DeserializeOwned;
@@ -37,10 +37,25 @@ const REFERENCE_COLUMNS: &[(&str, Type, bool)] = &[
     ("status", Type::TEXT, false),
 ];
 
-/// Only these two Discovery-owned statements may cross the reference seam.
+const PRINTING_COLUMNS: &[(&str, Type, bool)] = &[
+    ("value", Type::TEXT, false),
+    ("label", Type::TEXT, false),
+    ("items", Type::INT4, false),
+];
+
+const SECTION_COLUMNS: &[(&str, Type, bool)] = &[
+    ("reference_record_id", Type::TEXT, false),
+    ("slug", Type::TEXT, false),
+    ("name", Type::TEXT, false),
+    ("items", Type::INT4, false),
+];
+
+/// Only these four Discovery-owned statements may cross the reference seam.
 pub enum SetBrowseReferenceRead<'a> {
     Lookup(SetLookup<'a>),
     Ancestors(ReferenceBatch<'a>),
+    Printings(SetPrintings<'a>),
+    Sections(SetSections<'a>),
 }
 
 impl SetBrowseReferenceRead<'_> {
@@ -48,6 +63,8 @@ impl SetBrowseReferenceRead<'_> {
         match self {
             Self::Lookup(read) => read.statement(),
             Self::Ancestors(read) => read.statement(),
+            Self::Printings(read) => read.statement(),
+            Self::Sections(read) => read.statement(),
         }
     }
 
@@ -63,12 +80,17 @@ impl SetBrowseReferenceRead<'_> {
                 ),
             ],
             Self::Ancestors(read) => vec![Binding::TextArray(read.ids.to_vec())],
+            Self::Printings(read) => vec![Binding::TextArray(read.tokens().to_vec())],
+            Self::Sections(read) => vec![
+                Binding::Text(read.release_id.to_owned()),
+                Binding::TextArray(read.type_keys().iter().map(ToString::to_string).collect()),
+            ],
         }
     }
 }
 
 /// The host implements this on the same capability used by native Search.
-/// The two reference statements never widen Search's sealed statement type.
+/// The four reference statements never widen Search's sealed statement type.
 pub trait SetBrowseReadCapability: SearchReadCapability {
     fn prepare_reference(
         &self,
@@ -158,6 +180,24 @@ impl<C: SetBrowseReadCapability + Send> SetBrowseReads for NativeSetBrowse<C> {
         read: ReferenceBatch<'_>,
     ) -> Result<Vec<ReferenceRecord>, Self::Error> {
         self.references(SetBrowseReferenceRead::Ancestors(read), REFERENCE_COLUMNS)
+            .await
+            .map_err(SetBrowseNativeError::Reference)
+    }
+
+    async fn set_printings(
+        &mut self,
+        read: SetPrintings<'_>,
+    ) -> Result<Vec<PrintingCount>, Self::Error> {
+        self.references(SetBrowseReferenceRead::Printings(read), PRINTING_COLUMNS)
+            .await
+            .map_err(SetBrowseNativeError::Reference)
+    }
+
+    async fn set_sections(
+        &mut self,
+        read: SetSections<'_>,
+    ) -> Result<Vec<SectionRow>, Self::Error> {
+        self.references(SetBrowseReferenceRead::Sections(read), SECTION_COLUMNS)
             .await
             .map_err(SetBrowseNativeError::Reference)
     }

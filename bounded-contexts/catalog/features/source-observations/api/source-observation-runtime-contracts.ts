@@ -1,5 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ProviderSendWindowReadout } from "./providers/provider-send-runtime";
 import type { PreparedProductAssetSource } from "./seeding/product-asset-normalization";
 import type { ProductContentsEvidenceLabelRows } from "./admin/source-observation-evidence-read";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -80,6 +79,7 @@ import type {
   CatalogAdminReplayReapplyImpactSummaryReadModel,
   CatalogAdminRollbackRetirementImpactSummaryReadModel,
 } from "./admin/admin-control-plane-read-model-contracts";
+import type { PromotionReaderWait } from "./promotion/promotion-reader-wait";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import type {
   ProviderAdapter,
@@ -1070,6 +1070,8 @@ export type BulkReviewJobServices = Readonly<{
       workflowMaxActiveClaims?: number;
       jobMaxActiveClaims?: number;
       laneName?: string | null;
+      /** Leaves a set's bulk promotion unclaimed while the pages that show its cards are far behind. */
+      promotionReaderWait?: PromotionReaderWait;
     } & SourceObservationJobRunContext,
   ) => Promise<number>;
   getBulkReviewWorkUnitSummary: (input?: { jobId?: string | null }) => Promise<DurableJobWorkUnitSummary>;
@@ -1151,6 +1153,7 @@ export type IntegrationJobServices = Readonly<{
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
   /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */
@@ -1358,6 +1361,8 @@ export type CatalogScopePromotionResponse = Readonly<{
   promotion: CatalogScopePromotion | null;
   /** The promoted cards an import changed since the last finished promotion, or for which that one failed. */
   newerCards: number;
+  /** An import of the set is queued or running, so its promotion is refused until that has ended. */
+  importing: boolean;
 }>;
 
 export type CatalogScopePromotionServices = Readonly<{
@@ -1365,12 +1370,10 @@ export type CatalogScopePromotionServices = Readonly<{
     input: Readonly<{ scopeRecordId: string; context: EventStoreContext }>,
   ) => Promise<CatalogScopePromotion | null>;
   countNewerPromotedCards: (scopeRecordId: string) => Promise<number>;
+  isCatalogSetBeingImported: (scopeRecordId: string) => Promise<boolean>;
 }>;
 
-export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;
-
-export type SourceObservationServices = ProviderSendWindowServices &
-  SourceObservationCommandServices &
+export type SourceObservationServices = SourceObservationCommandServices &
   ProviderAdapterServices &
   ProviderOptionQueryServices &
   ProviderProfileAdminServices &

@@ -4,6 +4,10 @@
 use crate::wakes::ACTIVE;
 
 const APP: &str = include_str!("../../src/app.ts");
+const REVOCATION: &str = include_str!("../../scripts/activate-agent-grant-revocation.mts");
+const REVOCATION_FLOOR: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/agent-grants/api/revocation-floor.ts"
+);
 const CONFIG: &str = include_str!("../../src/config.ts");
 const MAIN: &str = include_str!("../../src/main.ts");
 const AGENT_ANSWERS: &str =
@@ -11,6 +15,14 @@ const AGENT_ANSWERS: &str =
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const OBJECTS: &str = include_str!("../../../../infrastructure/object-storage/index.ts");
 const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observability/index.ts");
+const PREVIEW: &str = include_str!("../../src/preview-postgres.ts");
+const QUIESCE: &str =
+    include_str!("../../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs");
+const SESSION_CAPABILITY: &str =
+    include_str!("../../scripts/report-session-generation-capability.mts");
+const SESSION_GENERATION: &str = include_str!(
+    "../../../../bounded-contexts/auth/features/sessions/domain/session-generation.ts"
+);
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
 
@@ -47,6 +59,73 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (PREVIEW.replace('\r', ""), 0xa082_da8b_8348_b01c),
+        (
+            part(QUIESCE, "export function parseQuiesceOptions(", "\n}\n"),
+            0x49ef_8bf9_348a_464d,
+        ),
+        (
+            part(
+                QUIESCE,
+                "export async function runQuiescedBootstrap(",
+                "\n}\n",
+            ),
+            0x39b8_8312_da70_5096,
+        ),
+        (
+            part(QUIESCE, "export function createKubernetesClient(", "\n}\n"),
+            0x9938_9f5f_638b_b511,
+        ),
+        (
+            part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
+            0xdac5_df3c_aacb_28f7,
+        ),
+        // `agent_grant_revocation.rs`
+        (
+            part(REVOCATION, "function statusFailure(", "\n}\n"),
+            0x3337_9652_27ed_fdfd,
+        ),
+        (
+            part(REVOCATION, "export function activationDiagnostic(", "\n}\n"),
+            0x10bb_60a2_7f8c_e94e,
+        ),
+        (
+            part(REVOCATION, "async function main() {", "\n}\n"),
+            0x2dba_065f_0627_9733,
+        ),
+        (
+            part(
+                REVOCATION_FLOOR,
+                "export const AGENT_GRANT_REVOCATION_SUPPORT_VERSION",
+                "\n",
+            ),
+            0x03f3_9269_513f_c7a3,
+        ),
+        // `session_capability.rs`
+        (
+            part(
+                SESSION_GENERATION,
+                "export const SESSION_GENERATION_CAPABILITY_VERSION",
+                "\n",
+            ),
+            0x6355_a411_9b26_a5c2,
+        ),
+        (
+            part(
+                SESSION_GENERATION,
+                "export function sessionGenerationCapabilityReport(",
+                "\n}\n",
+            ),
+            0xf415_a396_374b_d11b,
+        ),
+        (
+            part(
+                SESSION_CAPABILITY,
+                "export function readSessionGenerationCapability(",
+                "\n}\n",
+            ),
+            0xad20_0c60_daf9_68dc,
+        ),
         (
             part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
             0x468a_1ec2_11f3_dc91,
@@ -65,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x79cc_a17c_a9c3_5ca7,
+            0x5340_2899_0082_81e1,
         ),
         (
             part(
@@ -138,15 +217,23 @@ fn the_typescript_is_the_one_this_follows() {
             part(
                 OBSERVABILITY,
                 "export function projectionFreshnessAuditMetricRecords(",
-                "\nexport function projectionInlineApplyOutcomeMetricRecord(",
+                "\nexport function recordProjectionWakeNotificationEmitted(",
             ),
-            0xcfcf_1332_0019_033b,
+            0x9103_4f9c_f652_9ab0,
+        ),
+        (
+            part(
+                OBSERVABILITY,
+                "export function recordPlatformPolicyStaleServed(",
+                "\n}\n",
+            ),
+            0x13ff_cd95_ded9_8e64,
         ),
         (
             part(
                 OBSERVABILITY,
                 "const projectionFreshnessEvaluationCounter =",
-                "\nconst projectionFreshnessWakeRequestCounter =",
+                "\nconst projectionWakeNotificationCounter =",
             ),
             0x96e5_3de7_d4c1_3ab4,
         ),

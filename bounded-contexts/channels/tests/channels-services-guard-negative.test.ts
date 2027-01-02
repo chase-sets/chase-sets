@@ -142,6 +142,7 @@ function validCandidate() {
     ebayListingLabels: { listingLabels: vi.fn(), processListingLabels: vi.fn() },
     ebayListingStock: { listingStock: vi.fn(), processStockLists: vi.fn() },
     ebayListingPhotos: { enabled: false, listingPhotos: vi.fn(), processListingPhotos: vi.fn() },
+    ebayCardOrigins: { missingCards: vi.fn(), confirmStillHere: vi.fn(), processCardOrigins: vi.fn() },
     ebayOutsideChanges: { enabled: false, compareListings: vi.fn() },
     channelListingRecheck: { enabled: false, recheckNext: vi.fn() },
     providerRegistry: channelProviderRegistry,
@@ -223,6 +224,12 @@ function validCandidate() {
     connectionAuthority: {
       capture: vi.fn<ChannelsServices["connectionAuthority"]["capture"]>(),
       registerConsumer: vi.fn<ChannelsServices["connectionAuthority"]["registerConsumer"]>(),
+    },
+    policies: {
+      createPolicyDocument: vi.fn(),
+      replacePolicyDocument: vi.fn(),
+      revisePolicyDocument: vi.fn(),
+      resolvePolicy: vi.fn(),
     },
     projectors: [],
     db: {},

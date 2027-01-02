@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgCommitOutcomeUnknown, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
   createMcpRoutes,
@@ -11,6 +11,7 @@ import {
   type McpToolHandlerInput,
 } from "@chase-sets/platform-runtime/mcp";
 import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createListingEvidencePolicyMcpHandlers } from "./mcp";
 import { createListingEvidencePolicyRuntime, type ListingEvidencePolicyRuntime } from "./runtime";
 
@@ -76,7 +77,7 @@ describe("MCP source-call contract coverage", () => {
     const common = { ...writeConfirmation, confirmationText: "Validate Listing Evidence Policy Draft." };
 
     await handlers["marketplace.get-listing-evidence-policy-overview"]!(input({}));
-    await handlers["marketplace.get-listing-evidence-policy-selectors"]!(input({}));
+    await handlers["marketplace.get-listing-evidence-policy-selectors"]!(input({ search: " Jungle " }));
     await handlers["marketplace.create-listing-evidence-policy-draft"]!(
       input({
         policyName: "Policy",
@@ -108,7 +109,7 @@ describe("MCP source-call contract coverage", () => {
     );
 
     expect(runtime.getOverview).toHaveBeenCalledTimes(1);
-    expect(runtime.loadSelectorCatalog).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runtime.loadSelectorCatalog).mock.calls).toEqual([[{ search: "Jungle" }]]);
     expect(runtime.createDraft).toHaveBeenCalledTimes(1);
     expect(runtime.createDraft).toHaveBeenCalledWith(
       expect.objectContaining({ actorUserId: "usr_operator" }),
@@ -278,7 +279,8 @@ function createProtocolHarness(runtime: ListingEvidencePolicyRuntime) {
 }
 
 function createStoredRuntime() {
-  const { eventStore, allEvents } = createInMemoryEventStore();
+  const { eventStore: stored, allEvents } = createInMemoryEventStore();
+  const { eventStore, loseNextAnswer } = storeThatLosesAnswers(stored);
   const now = () => new Date("2026-07-13T00:00:00.000Z");
   // Query fixture reconstructs projection rows from real stored policy events.
   const db: PgQueryable = {
@@ -336,10 +338,30 @@ function createStoredRuntime() {
     },
   };
   const policies = createPolicyRuntime({ eventStore, db, now });
-  return { allEvents, runtime: createListingEvidencePolicyRuntime({ db, policies, now }) };
+  return { allEvents, loseNextAnswer, runtime: createListingEvidencePolicyRuntime({ db, policies, now }) };
 }
 
 describe("Listing Evidence Policy MCP boundaries", () => {
+  it("does not call a draft's change refused when nobody knows if it was stored", async () => {
+    const { runtime, allEvents, loseNextAnswer } = createStoredRuntime();
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_operator" as never, forAccountId: "acc_operator" as never },
+    };
+    loseNextAnswer("stored");
+    await expect(
+      runtime.createDraft({ policyName: "Draft", rules: [], actorUserId: "usr_operator" }, context),
+    ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+    expect(allEvents).toHaveLength(1);
+
+    const documentId = String(allEvents[0]!.payload.documentId);
+    for (const change of [runtime.validateDraft, runtime.rejectDraft]) {
+      loseNextAnswer("stored");
+      await expect(change(documentId, "usr_operator", context)).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+    }
+    expect(allEvents).toHaveLength(3);
+  });
+
   it("requires exact frozen schemas, permissions, and non-dry-run guardrails", () => {
     expect(policyTools).toHaveLength(7);
     for (const tool of policyTools) {

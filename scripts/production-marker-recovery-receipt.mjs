@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { apiLimit } from "./github-api-limit.mjs";
 
 export const PRODUCTION_MARKER_RECOVERY_RECEIPT_VERSION = "production-marker-recovery/v1";
 const WORKFLOW_FILE = "platform-production.yml";
@@ -145,15 +146,20 @@ export function buildProductionMarkerRecoveryReceipt({ run, productionJob, check
   };
 }
 
+const limit = apiLimit();
+
 async function githubJson(path, token) {
   const api = process.env.GITHUB_API_URL || "https://api.github.com";
-  const response = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
+  let response;
+  do {
+    response = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+  } while (await limit(response));
   if (!response.ok) throw new Error(`github-authority-read-${response.status}`);
   return response.json();
 }
@@ -168,8 +174,8 @@ export function receiptArtifactName({ runId, attempt }) {
 }
 
 // Only a receipt this repository's main branch published counts: a pull request can upload any name.
-async function receiptPublished(source, token) {
-  const { artifacts } = await githubJson(`actions/artifacts?name=${receiptArtifactName(source)}&per_page=100`, token);
+export async function receiptPublished(source, read) {
+  const { artifacts } = await read(`actions/artifacts?name=${receiptArtifactName(source)}&per_page=100`);
   requireValue(Array.isArray(artifacts), "marker-recovery-artifacts-malformed");
   return artifacts.some(
     ({ expired, workflow_run: publisher }) =>
@@ -177,6 +183,13 @@ async function receiptPublished(source, token) {
       publisher?.head_branch === "main" &&
       publisher.head_repository_id === publisher.repository_id,
   );
+}
+
+/** The attempts that failed recently among these deploys, in the order given. */
+export function failedDeployAttempts(runs, now) {
+  return runs
+    .filter((run) => run.conclusion === "failure" && Date.parse(run.updated_at) >= now - LOOKBACK_MS)
+    .map((run) => ({ runId: run.id, attempt: run.run_attempt }));
 }
 
 /**
@@ -195,11 +208,10 @@ export async function findReceiptSources({ sourceRunId, token, now = Date.now() 
     token,
   );
   requireValue(Array.isArray(runs), "marker-recovery-runs-malformed");
-  const sources = runs
-    .filter((run) => Date.parse(run.updated_at) >= now - LOOKBACK_MS)
-    .map((run) => ({ runId: run.id, attempt: run.run_attempt }));
+  const read = (path) => githubJson(path, token);
   const missing = [];
-  for (const source of sources) if (!(await receiptPublished(source, token))) missing.push(source);
+  for (const source of failedDeployAttempts(runs, now))
+    if (!(await receiptPublished(source, read))) missing.push(source);
   return missing;
 }
 

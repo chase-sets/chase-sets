@@ -9,7 +9,7 @@ const log = "platform_mcp_audit_log";
 const keys = "platform_ucp_idempotency_records";
 /** The platform's own database is one for both sides, so the TypeScript side has tables of its own beside them. */
 const its = (table: string) => (side: Side) => (side === "native" ? table : `typescript.${table}`);
-const logOf = its(log);
+export const logOf = its(log);
 export const keysOf = its(keys);
 
 /** What the TypeScript API keeps of what agents call. */
@@ -57,7 +57,9 @@ export async function sameKept({ compare, databases }: Bench, name: string, leas
   const control = databases.control();
   const kept = async (side: Side) => {
     const { rows } = await control.query<{ row: string; called: string }>(
-      `SELECT (to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text AS row,
+      // A refusal can tell a plan, which says when it was made.
+      `SELECT regexp_replace((to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text,
+            '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z', 'a time', 'g') AS row,
           concat_ws(' ', outcome, tool_name, limit_kind) AS called
         FROM ${logOf(side)} kept ORDER BY 1`,
     );

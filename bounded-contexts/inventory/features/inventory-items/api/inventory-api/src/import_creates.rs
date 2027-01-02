@@ -4,15 +4,18 @@
 
 use crate::{
     jobs::{self, Job, snapshot},
-    mutations::{self, Making, Step, Stop, Work, text as bind},
+    mutations::{self, Attempt, Making, Step, Stop, Work, text as bind},
     refused,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Failed,
+    Answer, Call, Caller, Commits, Failed,
     form::{Entry, Form},
     rows,
 };
-use chase_sets_event_store::{Pool, Session, Type, create_id, room};
+use chase_sets_event_store::{
+    Pool, Session, Trace, Type, create_id,
+    room::{self, Most},
+};
 use chase_sets_inventory_import_batch_jobs_runner::{
     conflicts::{Conflict, Conflicts},
     csv::{Sheet, Unread},
@@ -27,7 +30,10 @@ use tokio::{sync::mpsc, task};
 
 /// A larger file is left to the TypeScript API, which takes up to 18 MiB. This much leaves room for the
 /// hashes of its rows in what one request may hold.
-pub const LARGEST: usize = 8 * 1024 * 1024;
+pub const LARGEST: Most = Most {
+    usual: 8 * 1024 * 1024,
+    ever: 18 * 1024 * 1024,
+};
 
 pub const KIND: &str = "create-snapshot-v1";
 pub const QUEUED: &str = "Import validation queued.";
@@ -64,7 +70,7 @@ pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
     let caller = call.signed_in()?.clone();
     let attempt = mutations::attempt(call.header(mutations::NAMED));
     let content_type = call.header("content-type").unwrap_or_default();
-    let body = match call.body.read_up_to(LARGEST).await {
+    let body = match call.body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -77,10 +83,34 @@ pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
     asked.sent.account.clone_from(&caller.account_id);
     room::makes(asked.sent.needs()).await?;
     let is_named = attempt.is_some();
-    let made = match apart(move || asked.prepare(is_named)).await? {
-        Ok(made) => Arc::new(made),
+    let rows = match apart(move || asked.prepare(is_named)).await? {
+        Ok(made) => made,
         Err(answer) => return Ok(answer),
     };
+    let named = attempt.as_ref();
+    match made(dbs, &caller, call.trace, &call.commits, named, rows).await {
+        Ok(told) => Ok(Answer::new(StatusCode::ACCEPTED, told)),
+        Err(Stop::Refused(_)) => Ok(refused(UNREAD)),
+        Err(stop) => stop.answer(),
+    }
+}
+
+/// What a seller sends as it is kept, once there is room for it, or why it is not taken.
+pub async fn read(sent: intake::Sent) -> Result<Result<Snapshot, Refused>, Failed> {
+    room::makes(sent.needs()).await?;
+    apart(move || prepare(sent)).await
+}
+
+/// Leaves a file to the import jobs under the name of the change, and tells of the job and of its batch.
+pub async fn made(
+    dbs: [&Pool; 2],
+    caller: &Caller,
+    trace: Option<Trace>,
+    commits: &Commits,
+    attempt: Option<&Attempt>,
+    made: Snapshot,
+) -> Result<Value, Stop> {
+    let made = Arc::new(made);
     let step = Step {
         path: "",
         family: "import-create",
@@ -91,21 +121,13 @@ pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
             "snapshotHash": made.header.hash,
         }),
     };
-    let named = attempt.as_ref();
-    let mut making = Making::new(dbs, &caller, call.trace, named, &call.commits, 0);
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = make(&mut work, &step, &made).await;
-            if let Some(told) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(told);
-            }
+    let mut making = Making::new(dbs, caller, trace, attempt, commits, 0);
+    loop {
+        let mut work = making.begin().await?;
+        let done = make(&mut work, &step, &made).await;
+        if let Some(told) = making.finish(work, done).await? {
+            return Ok(told);
         }
-    };
-    match done.await {
-        Ok(told) => Ok(Answer::new(StatusCode::ACCEPTED, told)),
-        Err(Stop::Refused(_)) => Ok(refused(UNREAD)),
-        Err(stop) => stop.answer(),
     }
 }
 
@@ -166,19 +188,20 @@ fn told(why: Refused, is_blank: bool) -> Answer {
         Refused::Conflicts(conflicts) => return contradicts(&conflicts),
         Refused::Unread(why) => unread(why),
         Refused::Empty | Refused::Invalid if is_blank => EMPTY.into(),
-        Refused::Source | Refused::Empty | Refused::Invalid => UNREAD.into(),
+        Refused::Source | Refused::Empty | Refused::Live | Refused::Row(_) | Refused::Invalid => {
+            UNREAD.into()
+        }
     };
     refused(&message)
 }
 
 pub fn unread(why: Unread) -> Cow<'static, str> {
     match why {
-        // It is left to the TypeScript API before.
-        Unread::Large => UNREAD.into(),
         Unread::Encoding => ENCODING.into(),
+        Unread::Large(row) => format!("Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.").into(),
         Unread::Headers(row) => format!("The column names in row {row} need fixing. Give every column a name, and use each name only once.").into(),
         Unread::Columns(row) => format!("Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.").into(),
-        Unread::Quotes(row) => format!("The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.").into(),
+        Unread::Quotes(row, _) => format!("The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.").into(),
     }
 }
 
@@ -335,7 +358,7 @@ impl<'de> de::Visitor<'de> for LineVisitor {
 }
 
 /// `Number.isSafeInteger`, of a number that counts.
-fn whole(number: f64) -> Option<i64> {
+pub fn whole(number: f64) -> Option<i64> {
     const MOST: f64 = 9_007_199_254_740_991.0;
     #[expect(clippy::cast_possible_truncation, reason = "it is whole and in range")]
     ((1.0..=MOST).contains(&number) && number.fract() == 0.0).then_some(number as i64)
@@ -493,6 +516,7 @@ async fn open(session: &mut Session, made: &Snapshot) -> Result<String, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_inventory_import_batch_jobs_runner::csv::Quote;
 
     fn read(
         content_type: &str,
@@ -629,7 +653,7 @@ mod tests {
         for (body, told) in [
             (
                 json!({ "csvText": "a,b\n1,\"2" }),
-                &*unread(Unread::Quotes(2)),
+                &*unread(Unread::Quotes(2, Quote::Open)),
             ),
             (json!({ "csvText": "a\n\n" }), EMPTY),
             (json!({ "csvText": "", "quantityMode": "other" }), EMPTY),

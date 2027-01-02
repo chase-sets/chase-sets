@@ -49,7 +49,7 @@ fn fnv(text: &str) -> u64 {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let pins = [
-        (RUNTIME, "const MONEY_PATTERN", "\n", 0xaf7b_b66c_adc8_9d47),
+        (RUNTIME, "const MONEY_PATTERN", "\n", 0xfeae_c236_d56d_01ad),
         (
             RUNTIME,
             "function clean(value",
@@ -60,13 +60,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function positiveWholeNumber",
             "function itemIdForRow",
-            0x3efa_6931_c480_1ded,
+            0x7b74_dba6_dcdb_11f5,
         ),
         (
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0xc0ec_7d44_99a2_8af7,
+            0xdb09_16db_713a_1d45,
         ),
         (
             RUNTIME,
@@ -120,7 +120,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "function rowLeaf",
             "export const INVENTORY_IMPORT_LEGACY_VALUE_MARKER",
-            0x7cfd_d957_dbd8_5f5b,
+            0xd66f_77ba_7b7f_24e0,
         ),
         (
             SNAPSHOT,
@@ -151,16 +151,16 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "export function prepareInventoryImportSnapshot",
             "export async function loadInventoryImportSnapshotHeader",
-            0x3a3a_79f8_499c_15e7,
+            0x0b7b_be0f_d0e4_4008,
         ),
         (
             CSV,
             "export class ImportCsvError",
             "function nativeInventoryExportOptionColumns",
-            0x066e_9f01_8e9c_fbee,
+            0xc6e8_a341_affc_b0ba,
         ),
-        (CSV, "function parseRecords", "", 0x0bc6_a864_dadb_d39a),
-        (CONFLICTS, "", "", 0x9720_112c_52fa_ac16),
+        (CSV, "function parseRecords", "", 0x524f_9492_abcc_57d7),
+        (CONFLICTS, "", "", 0x36fa_5026_abab_fe72),
         (KINDS, "", "", 0x6b2a_cc1d_2ef0_4dad),
         (PRODUCT, "", "", 0x862e_fc81_2967_b769),
         (REVIEW, "", "", 0x4be1_3a0d_6fb4_2e06),

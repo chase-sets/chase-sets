@@ -1,5 +1,6 @@
 import { coerceLocalizedTextMap, localizedTextMapFromEnglish } from "@chase-sets/localization";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { companiesAwarding, gradesAwardedBy } from "@chase-sets/catalog-seed/ids";
 import type { CatalogServices } from "../../../support/authoring-support/services";
 import type { OptionId, DimensionId } from "../../../ids";
 import { seedContext, sendSeedCommand } from "../../../support/seed-support/context";
@@ -41,8 +42,10 @@ type DimensionSeedRun = Readonly<{
   states: Map<string, DimensionState>;
   /** Streams whose events already record an option matching choice; reconciliation leaves those alone. */
   optionMatchingRecorded: Set<string>;
-  /** The stream version each retained stream had when this run read it. */
+  /** The version of each stream as this run read it, with what the run wrote since. */
   readVersions: Map<string, number>;
+  /** Options that were ever limited to certain others. Lifting that since was somebody's choice. */
+  everLimited: Set<string>;
 }>;
 
 const dimensionDefs: DimensionDef[] = [
@@ -228,6 +231,26 @@ const dimensionDefs: DimensionDef[] = [
         code: "tag",
         label: "TAG",
       },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.rcg as OptionId,
+        code: "rcg",
+        label: "RCG",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.bccg as OptionId,
+        code: "bccg",
+        label: "BCCG",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.ags as OptionId,
+        code: "ags",
+        label: "AGS",
+      },
+      {
+        optionId: catalogSeedIds.dimensions.gradingCompany.optionIds.fcg as OptionId,
+        code: "fcg",
+        label: "FCG",
+      },
     ],
   },
   {
@@ -316,6 +339,132 @@ const dimensionDefs: DimensionDef[] = [
         label: "Poor 1",
         numericValue: 1,
       },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.crownJewel10 as OptionId,
+        code: "crown-jewel-10",
+        label: "Crown Jewel 10",
+        numericValue: 10.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.legendary10 as OptionId,
+        code: "legendary-10",
+        label: "Legendary 10",
+        numericValue: 10.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number10 as OptionId,
+        code: "10",
+        label: "10",
+        numericValue: 10,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number95 as OptionId,
+        code: "9.5",
+        label: "9.5",
+        numericValue: 9.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number9 as OptionId,
+        code: "9",
+        label: "9",
+        numericValue: 9,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number85 as OptionId,
+        code: "8.5",
+        label: "8.5",
+        numericValue: 8.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number8 as OptionId,
+        code: "8",
+        label: "8",
+        numericValue: 8,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number75 as OptionId,
+        code: "7.5",
+        label: "7.5",
+        numericValue: 7.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number7 as OptionId,
+        code: "7",
+        label: "7",
+        numericValue: 7,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number65 as OptionId,
+        code: "6.5",
+        label: "6.5",
+        numericValue: 6.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number6 as OptionId,
+        code: "6",
+        label: "6",
+        numericValue: 6,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number55 as OptionId,
+        code: "5.5",
+        label: "5.5",
+        numericValue: 5.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number5 as OptionId,
+        code: "5",
+        label: "5",
+        numericValue: 5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number45 as OptionId,
+        code: "4.5",
+        label: "4.5",
+        numericValue: 4.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number4 as OptionId,
+        code: "4",
+        label: "4",
+        numericValue: 4,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number35 as OptionId,
+        code: "3.5",
+        label: "3.5",
+        numericValue: 3.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number3 as OptionId,
+        code: "3",
+        label: "3",
+        numericValue: 3,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number25 as OptionId,
+        code: "2.5",
+        label: "2.5",
+        numericValue: 2.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number2 as OptionId,
+        code: "2",
+        label: "2",
+        numericValue: 2,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number15 as OptionId,
+        code: "1.5",
+        label: "1.5",
+        numericValue: 1.5,
+      },
+      {
+        optionId: catalogSeedIds.dimensions.grade.optionIds.number1 as OptionId,
+        code: "1",
+        label: "1",
+        numericValue: 1,
+      },
     ],
   },
 ];
@@ -324,6 +473,14 @@ export type DimensionIds = Record<
   string,
   { dimensionId: DimensionId; optionIds: Record<string, OptionId>; orderedOptionIds: OptionId[] }
 >;
+
+/** A grade can be chosen only beside a company that awards it. */
+const awardedBy = (gradeId: OptionId) => [
+  {
+    dimensionId: catalogSeedIds.dimensions.gradingCompany.dimensionId as DimensionId,
+    optionIds: companiesAwarding(gradeId) as OptionId[],
+  },
+];
 
 // The order also determines the canonical identity of a card variant.
 export function cardDimensionRules(dimensions: DimensionIds) {
@@ -353,7 +510,12 @@ export const dimensionSeedRequirements = dimensionDefs.map((def) => ({
 export async function seedDimensions(services: CatalogServices): Promise<DimensionIds> {
   console.log("Seeding dimensions...");
   const result: DimensionIds = {};
-  const run: DimensionSeedRun = { states: new Map(), optionMatchingRecorded: new Set(), readVersions: new Map() };
+  const run: DimensionSeedRun = {
+    states: new Map(),
+    optionMatchingRecorded: new Set(),
+    readVersions: new Map(),
+    everLimited: new Set(),
+  };
 
   for (const def of dimensionDefs) {
     const streamId = `catalog.dimension-${def.dimensionId}`;
@@ -375,13 +537,7 @@ export async function seedDimensions(services: CatalogServices): Promise<Dimensi
       optionIds[option.code] = option.optionId;
       orderedOptionIds.push(option.optionId);
 
-      await sendDimensionSeedCommand(services, run, streamId, {
-        type: "AddOption",
-        optionId: option.optionId,
-        code: option.code,
-        label: localizedTextMapFromEnglish(option.label),
-        numericValue: option.numericValue ?? null,
-      });
+      await sendDimensionSeedCommand(services, run, streamId, addOptionCommand(def, option));
     }
 
     await sendDimensionSeedCommand(services, run, streamId, {
@@ -391,8 +547,123 @@ export async function seedDimensions(services: CatalogServices): Promise<Dimensi
     result[def.key] = { dimensionId: def.dimensionId, optionIds, orderedOptionIds };
     console.log(`  Dimension "${def.name}" created with ${def.options.length} options`);
   }
+  await extendRetainedGrades(services, run);
 
   return result;
+}
+
+/**
+ * The seed gives Options only to a Dimension it makes, so an environment from before RCG, BCCG, AGS and FCG has neither
+ * these companies nor their grades. Add them once, and limit each of the first grades to the first six companies, which
+ * alone use its words. Cards keep the Products they have: a Blueprint allows the new Options only when an operator adds
+ * them to its rules. Whatever somebody changed stays as it is, and the log says so.
+ */
+async function extendRetainedGrades(services: CatalogServices, run: DimensionSeedRun): Promise<void> {
+  const companies = retainedDimension(run, "grading-company");
+  const grades = retainedDimension(run, "grade");
+  const { psa } = catalogSeedIds.dimensions.gradingCompany.optionIds;
+  const firstGrades = gradesAwardedBy(psa) ?? new Set<string>();
+  const firstCompanies = new Set<string>([...firstGrades].flatMap((grade) => companiesAwarding(grade)));
+
+  for (const [{ def, state }, first] of [
+    [companies, firstCompanies],
+    [grades, firstGrades],
+  ] as const) {
+    const differs = def.options.find((option) => {
+      const byId = state.options.find(({ id }) => id === option.optionId);
+      const byCode = state.options.find(({ code }) => code === option.code);
+      return byId !== byCode || (byId === undefined && first.has(option.optionId));
+    });
+    if (state.status !== "active" || state.valueKind !== def.valueKind || differs) {
+      const because = differs
+        ? `its Option "${differs.code}" is missing or another one`
+        : `it is ${state.status} and ${state.valueKind}`;
+      console.log(`  Grading companies and grades stay as they are: in "${def.name}", ${because}`);
+      return;
+    }
+  }
+
+  for (const { def, state, streamId } of [companies, grades]) {
+    const missing = def.options.filter((option) => !state.options.some(({ id }) => id === option.optionId));
+    for (const option of missing) {
+      await sendRetainedDimensionCommand(services, run, streamId, addOptionCommand(def, option));
+    }
+    if (missing.length > 0) console.log(`  Dimension "${def.name}" received ${missing.length} Options`);
+  }
+
+  const unlimited = grades.state.options.filter(
+    (option) => firstGrades.has(option.id) && option.appliesWhen.length === 0,
+  );
+  const otherCompany = companies.state.options.find(({ id }) => gradesAwardedBy(id) === null);
+  if (otherCompany && unlimited.length > 0) {
+    console.log(`  The first grades stay open to every company: "${otherCompany.code}" is not one of the seed's`);
+    return;
+  }
+  for (const { id, code, label, numericValue, status } of unlimited) {
+    const seeded = grades.def.options.find((option) => option.optionId === id);
+    const isAsSeeded =
+      seeded !== undefined &&
+      isEnglishText(label, seeded.label) &&
+      numericValue === (seeded.numericValue ?? null) &&
+      status === "active" &&
+      !run.everLimited.has(id);
+    if (!isAsSeeded) {
+      console.log(`  Grade "${code}" stays open to every company: it was changed since it was seeded`);
+      continue;
+    }
+    await sendRetainedDimensionCommand(services, run, grades.streamId, {
+      type: "ReviseOption",
+      optionId: id,
+      code,
+      label: localizedTextMapFromEnglish(seeded.label),
+      numericValue,
+      appliesWhen: awardedBy(id),
+    });
+    console.log(`  Grade "${code}" limited to the companies that award it`);
+  }
+}
+
+function retainedDimension(run: DimensionSeedRun, key: string) {
+  const def = dimensionDefs.find((candidate) => candidate.key === key);
+  const streamId = `catalog.dimension-${def?.dimensionId}`;
+  const state = run.states.get(streamId);
+  if (!def || !state) throw new Error(`Catalog integration bootstrap has not read Dimension '${key}'.`);
+  return { def, streamId, state };
+}
+
+function isEnglishText(text: Parameters<typeof coerceLocalizedTextMap>[0], english: string): boolean {
+  const values = Object.entries(coerceLocalizedTextMap(text).values);
+  return values.length === 1 && values[0]![0] === "en" && values[0]![1] === english;
+}
+
+function addOptionCommand(def: DimensionDef, option: DimensionOptionDef): DimensionCommand {
+  return {
+    type: "AddOption",
+    optionId: option.optionId,
+    code: option.code,
+    label: localizedTextMapFromEnglish(option.label),
+    numericValue: option.numericValue ?? null,
+    ...(def.key === "grade" ? { appliesWhen: awardedBy(option.optionId) } : {}),
+  };
+}
+
+/** Fails when somebody else wrote to the Dimension since this run read it. The next run starts from what is there. */
+async function sendRetainedDimensionCommand(
+  services: CatalogServices,
+  run: DimensionSeedRun,
+  streamId: string,
+  command: DimensionCommand,
+): Promise<void> {
+  const expectedVersion = run.readVersions.get(streamId) ?? 0;
+  await services.dimensions.commandHandler({ streamId, command, context: seedContext, expectedVersion });
+  recordDimensionCommand(run, streamId, command);
+}
+
+function recordDimensionCommand(run: DimensionSeedRun, streamId: string, command: DimensionCommand): void {
+  const state = run.states.get(streamId) ?? initialDimensionState;
+  const events = decideDimension(state, command);
+  run.states.set(streamId, events.reduce(evolveDimension, state));
+  run.readVersions.set(streamId, (run.readVersions.get(streamId) ?? 0) + events.length);
 }
 
 /**
@@ -431,8 +702,7 @@ async function reconcileDimensionOptionMatching(
     optionMatching: def.optionMatching,
   };
   // The revision repeats values read above, so it must not land on top of a revision made since that read.
-  await services.dimensions.commandHandler({ streamId, command, context: seedContext, expectedVersion: readVersion });
-  run.states.set(streamId, decideDimension(state, command).reduce(evolveDimension, state));
+  await sendRetainedDimensionCommand(services, run, streamId, command);
   run.optionMatchingRecorded.add(streamId);
   console.log(`  Dimension "${def.name}" reconciled to ${def.optionMatching} option matching`);
 }
@@ -484,6 +754,10 @@ async function sendDimensionSeedCommand(
     if (persisted.events.some(recordsOptionMatching)) {
       run.optionMatchingRecorded.add(streamId);
     }
+    for (const { type, data } of persisted.events) {
+      if (type !== "catalog.dimension.option-added" && type !== "catalog.dimension.option-revised") continue;
+      if ((data.appliesWhen ?? []).length > 0) run.everLimited.add(data.optionId);
+    }
   }
 
   if (kind === "active") {
@@ -512,7 +786,7 @@ async function sendDimensionSeedCommand(
   }
 
   await sendSeedCommand(services.dimensions.commandHandler, streamId, command);
-  states.set(streamId, decideDimension(state, command).reduce(evolveDimension, state));
+  recordDimensionCommand(run, streamId, command);
   if (command.type === "CreateDimension") {
     run.optionMatchingRecorded.add(streamId);
   }

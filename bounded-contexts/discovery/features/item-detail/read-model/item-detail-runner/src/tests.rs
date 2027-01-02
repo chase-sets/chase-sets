@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan::{refreshes_blueprint, stored_option};
 use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
@@ -200,7 +201,7 @@ fn plans_option_labels_orders_and_reorders_as_the_incumbent_coerces_them() {
     assert_eq!(binds[4], text("Red"));
     assert_eq!(binds[5], text("0"));
     assert_eq!(binds[6], text("0.1"));
-    assert_eq!(option.refresh, Refresh::Dimension("d".into()));
+    assert_eq!(option.refresh, Refresh::Option("o".into()));
     assert_eq!(option.statements[0].sql, sql::OPTION);
 
     // Null and absent keep what is stored; anything else is written, an empty list included.
@@ -226,6 +227,14 @@ fn plans_option_labels_orders_and_reorders_as_the_incumbent_coerces_them() {
         };
         assert_eq!(statement.sql, sql);
     }
+
+    // A number binds as its text, and its items are found by the Dimension.
+    let numbered = plan(&fact(
+        "catalog.dimension.option-revised",
+        "catalog.dimension-d",
+        json!({"optionId": 7, "code": "c", "label": "L"}),
+    ));
+    assert_eq!(numbered.unwrap().refresh, Refresh::Dimension("d".into()));
 
     let reordered = plan(&fact(
         "catalog.dimension.options-reordered",
@@ -307,6 +316,109 @@ fn quarantines_a_wrong_stream_and_ignores_unhandled_category_lifecycle() {
     assert_eq!(revised.statements[0].binds[1], text(&slug));
     assert_eq!(revised.refresh, Refresh::Category("c".into()));
     assert_eq!(revised.redirect.unwrap().entity_kind, "category");
+}
+
+#[test]
+fn only_a_sound_option_event_may_take_over_a_refresh() {
+    let given = |kind: &str, stream: &str, change: Value| {
+        let mut option = json!({"optionId": "o", "code": "c", "label": "L"});
+        for (key, value) in change.as_object().unwrap() {
+            option[key] = value.clone();
+        }
+        fact(kind, stream, option)
+    };
+    let (added, revised, stream) = (
+        "catalog.dimension.option-added",
+        "catalog.dimension.option-revised",
+        "catalog.dimension-d",
+    );
+    for (kind, change) in [
+        (added, json!({})),
+        (revised, json!({"displayOrder": 3, "numericValue": 9.5})),
+        (
+            revised,
+            json!({"displayOrder": null, "numericValue": null, "appliesWhen": []}),
+        ),
+    ] {
+        assert_eq!(stored_option(&given(kind, stream, change)), Some("o"));
+    }
+    for change in [
+        json!({"optionId": 7}),
+        json!({"code": null}),
+        json!({"appliesWhen": {}}),
+        json!({"appliesWhen": [null]}),
+        json!({"appliesWhen": [{"dimensionId": 7}]}),
+        json!({"appliesWhen": [{"dimensionId": "e", "optionIds": [7]}]}),
+        json!({"label": "a\u{0}b"}),
+        json!({"displayOrder": 1.5}),
+        json!({"displayOrder": "1"}),
+        json!({"displayOrder": 2_147_483_648_i64}),
+        json!({"numericValue": "x"}),
+    ] {
+        let fact = given(revised, stream, change);
+        assert_eq!(stored_option(&fact), None, "{}", fact.payload);
+    }
+    assert_eq!(
+        stored_option(&given(revised, "catalog.other-d", json!({}))),
+        None
+    );
+    assert_eq!(
+        stored_option(&given(
+            "catalog.dimension.options-reordered",
+            stream,
+            json!({})
+        )),
+        None
+    );
+}
+
+#[test]
+fn only_a_sound_blueprint_event_may_take_over_a_refresh() {
+    let given = |kind: &str, payload: Value| {
+        let kind = format!("catalog.blueprint.{kind}");
+        refreshes_blueprint(&fact(&kind, "catalog.blueprint-b", payload))
+    };
+    let rules = |rule: Value| json!({ "dimensionRules": [rule] });
+    for (kind, payload) in [
+        ("revised", json!({"name": "B"})),
+        ("published", json!({})),
+        ("dimensions-set", json!({"dimensionRules": []})),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": ["o"],
+            "appliesWhen": [{"dimensionId": "e", "optionIds": ["p"]}]})),
+        ),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": null})),
+        ),
+        (
+            "product-resolution-rules-set",
+            json!({"canonicalDimensionOrder": ["d"]}),
+        ),
+    ] {
+        assert!(given(kind, payload.clone()), "{kind} {payload}");
+    }
+    for (kind, payload) in [
+        ("created", json!({"blueprintId": "b", "name": "B"})),
+        ("revised", json!({"name": "a\u{0}b"})),
+        ("dimensions-set", json!({})),
+        ("dimensions-set", rules(Value::Null)),
+        ("dimensions-set", rules(json!({"dimensionId": 7}))),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "allowedOptionIds": [7]})),
+        ),
+        (
+            "dimensions-set",
+            rules(json!({"dimensionId": "d", "appliesWhen": [null]})),
+        ),
+        ("product-resolution-rules-set", json!({})),
+    ] {
+        assert!(!given(kind, payload.clone()), "{kind} {payload}");
+    }
+    let elsewhere = fact("catalog.blueprint.published", "catalog.other-b", json!({}));
+    assert!(!refreshes_blueprint(&elsewhere));
 }
 
 #[test]

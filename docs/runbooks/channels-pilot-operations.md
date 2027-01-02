@@ -256,21 +256,60 @@ connection's Channel Outbound Hold source to `seller-pause`
 clears only through this seller command — Health does not write it and does
 not clear it.
 
+Pausing takes no listing down. Nothing is claimed while the connection is paused,
+and a listing that sold out meanwhile is sent once it is resumed. To take listings
+off the channel, withdraw them.
+
 ### Operator Kill Switch For Outbound Work
 
 The kill switch is the `channels.outbound-kill-switch` platform policy
 (`bounded-contexts/channels/features/reconciliation/domain/policy.ts`), a
 closed record of `heldProviderKeys` and `heldConnectionIds` (unique,
-ascending-sorted strings). Set it through the platform policy mechanism
-(`definePolicy`/policy store), not through a dedicated admin UI — none exists
-for this policy. To hold all TCGplayer outbound work, add the TCGplayer
-provider key to `heldProviderKeys`; to hold one connection, add its
-connection id to `heldConnectionIds`.
+ascending-sorted strings). Change it in the admin app under Policy Console,
+with `platform-policy.manage`. To hold all TCGplayer outbound work, add the
+TCGplayer provider key, `tcgplayer`, to `heldProviderKeys`; to hold one
+connection, add its connection id to `heldConnectionIds`. Keep the entries
+that already hold something else. To let go, save the lists without the entry.
+Use status Active and a start that is not in the future: a future start only
+schedules the change. Work the extension has already begun is not called back.
 
-`readChannelOutboundHold` fails closed: if the policy value cannot be
-decoded (`killSwitch === null`), outbound work for every connection is held,
-not released. A malformed policy write is safe; a missing or corrupt policy
-read is not silently permissive.
+With no document in force, or an inactive one, both lists are empty and nothing
+is held. If a process cannot read the policy, it goes on with what it last read;
+if it never read it, or the value cannot be decoded, outbound work for every
+connection is held. The page refuses a malformed value.
+
+### The Pace Of Automatic TCGplayer Uploads
+
+`channels.tcgplayer-staged-import-dispatch` is the least time between the
+starts of two requests of an automatic upload. The compiled default is never
+used for it: until a document is in force, the server answers
+`staged-import-policy-unavailable` and nothing is uploaded.
+
+Change it while no upload is running: a run stops when the pace changes under it.
+A change counts once the `policy-channels` projection group has applied it, so
+check first that this group is running and has nothing blocked.
+
+1. To allow uploads, open the policy in the admin app under Policy Console and
+   save `{ "minimumRequestStartIntervalSeconds": 60 }`, status Active, starting
+   now, with no end. 60 seconds is the product's own floor, not a limit
+   TCGplayer states, and a lower one needs a new decision. Values from 60 to
+   600 are accepted.
+2. To check it, open the policy again. Under Effective now it must show the
+   value with status Active.
+3. To stop every automatic upload, save it again with status Inactive, starting
+   now. Then check that Effective now shows Status as Not set and Source as the
+   fallback. It still shows 60 seconds there, but uploads don't use a fallback.
+   Nothing may be listed under Scheduled revisions: an active one would start
+   uploads again. The extension stops at its next read of the pace. A request that had
+   already been given the pace may still go out, and a sent one is not called
+   back, so look at Staged on TCGplayer before you start again.
+
+This is for every seller at once. To stop one connection, use the kill switch.
+
+The Policy Console lists Channels' other policies too, and jobs already run by
+them. Drift reconciliation reads `channels.reconciliation` and the kill switch,
+and reading Live exports follows `channels.connector-transport`. Saving one of
+them changes running work, so open the right policy and check its key first.
 
 ### Changes That Wait For A Read Of TCGplayer Live
 
@@ -409,8 +448,10 @@ question. An API process remembers a key that eBay doesn't have for ten minutes
 and asks again after that. At `limited`, five attempts had already started in
 that minute, either for keys the process had not seen before or for this one
 known key. An attempt counts even if its token request failed. Keys the process
-has seen before don't count toward the limit for new ones. A process knows no
-key right after a restart.
+has seen before don't count toward the limit for new ones. The names of the last
+eight keys that signed a stored notice are in
+`channels_ebay_notification_key_names`, so a new process knows them too and asks
+eBay for the key itself.
 
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
@@ -567,6 +608,10 @@ While the calls of one kind stay under ten times its number, the seller has four
   Manage can follow without another check. A store so large that both readings don't fit in the calls of
   one check is asked for a new one.
 - While a move would be refused, the page says why and from when it works, and doesn't offer it.
+- Once a day the `channels.ebay-card-origins` job looks by itself whether the listings are still for sale that
+  cards were added from ("Cards whose eBay listing sold or ended"). It has a number of its own: 2 in any 24 hours, or
+  up to 8 while they stay under 20 calls together. It starts only while all sellers together have used less than half of
+  the 2,000 calls, so the other half always stays for the checks that sellers ask for.
 
 ### When a listing check or a move stops
 
@@ -738,6 +783,19 @@ Each listing stands on its own. If the request stops part way, the cards already
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
 nothing twice. Finding listings again drops the ones that were not added yet.
 
+When such a listing sells on eBay before Chase Sets manages it, its order is the sale of that card. It
+does not need a custom label. The sale is recorded and the order can be packed here if the card's open
+sales take all the stock it has when the order is read. If there is less or more, or the card sold less
+than a day before it was added, the seller is asked first, on the eBay orders to check. The first sale has
+to be read within 90 days after the seller confirmed the listing. Later sales of that listing keep going to
+the same card until the account is disconnected, as long as its orders are read. They are read while the
+connection has a listing that Chase Sets manages or managed until 30 days ago, or a card added in the last
+90 days. Reading starts within about ten minutes after the first card was added, and goes back to a day
+before that. The card's row in `channels_ebay_sale_links` has the
+variation `added` and ended in 1970, which means that it never was managed: the eBay listing itself is
+never changed, and nobody is told that it ended. The first order read after this was released reads the
+last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
+
 #### The trial on one graded card
 
 It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
@@ -765,6 +823,55 @@ already added stay: a seller removes a wrong one like any other item. A warning 
 `a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
 the kind of error. That listing waits, and the seller can go on with it.
 
+### Cards whose eBay listing sold or ended
+
+A card added from an eBay listing can sell on eBay before Chase Sets manages that listing. Two things keep it from
+selling twice, with the same switch as the rest of the eBay connection:
+
+- It can't be published here, and an offer on it can't be accepted, until its eBay listing is managed or the seller says
+  that the card is still there. Publishing answers `listing_listed_elsewhere`. So does a new quantity for a listing that
+  sold out, when that would put it back on sale. Nothing is stored then, the quantity included.
+- When eBay reports an order for the card's listing, or a listing check has read every listing of the seller and no
+  longer finds it for sale, the `channels.ebay-card-origins` job pauses whatever is for sale here of the card, however it
+  came on sale. It looks every 30 seconds. The pause reason is `channel-inbound-dark`, the same as during a manual sync.
+
+A listing can also end without an order, and a seller may not let Chase Sets read their orders, or have added the card
+more than 90 days ago. So the same job looks for such listings once a day by itself. It does that for a connected seller
+who has a card in stock that was added more than a day ago, whose listing is not managed and of which nothing has
+changed as far as is known. Any finished listing check counts as the day's look. The look reads the listing search
+alone, changes nothing that the seller sees of their own checks, and is tried again after three hours when it did not
+finish. A listing that it can't find is left for the next look when a scan of the last day names it as moved.
+`cards_check_due_at` in `channels_ebay_seller_bindings` is when the next one may start, and `cards_read_at` when the
+last finished reading began. A warning named
+`the daily look at cards from eBay did not finish` gives the connection and the reason. `census-deferred` means that
+the calls for the day are used up, which needs nothing. With any other reason that returns for days, ask the seller to
+check their eBay listings, because the page then says what is wrong.
+
+A check or look that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
+eBay was just asked to move. Cards whose listing is managed are never paused this way, because their sales on eBay are
+counted here.
+
+The seller finds the cards under Channels, **Cards to check from eBay**. They record the sale on the item's page, or say
+that they still have the card, and then the job puts back the listings it paused. That answer is refused while the
+last finished check saw the eBay listing for sale. A card is not listed there while an order of it is
+still being recorded or asked about, a cancelled or refunded one included, or once none is in stock. An answer from a
+page that was opened before a later sale is refused too.
+
+After a disconnect nothing can say what became of the listings, so every card that was added from that account is
+listed there. Those that were managed stay on sale, because their sales were counted until then. The others are paused.
+None can be published again before the seller answers.
+
+A warning named `the listings of a card that left eBay could not be paused or put back` gives the item and the kind of
+error. The job tries again after a minute, then less often, at least once an hour.
+
+An API of an earlier release does not refuse yet, so during a rollout a card can still be published there. The job
+pauses it once its eBay listing is known to have sold or ended. A card that was paused before and is on sale again is
+paused anew, five minutes after its last pause at the earliest.
+
+When Channels can't be read, publishing and that new quantity answer 503 `listing_outside_check_unavailable`, accepting an
+offer answers 503
+`offer_order_admission_unavailable`, and nothing is changed.
+
 ### Photos from a seller's eBay listings
 
 `EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the
@@ -779,6 +886,13 @@ production. The API and the worker each have their own:
 
 Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
 both: until the worker restarts, a request waits.
+
+The worker keeps these photos in its environment's Catalog bucket, under `marketplace/listings/`. Production's worker
+does so without a setting. Staging's is told to by `stagingWorkerListingPhotoEnv` in the same `runtime-values.json`:
+staging's own bucket, with the Catalog keys the worker has anyway. Staging's API has no such setting, keeps uploaded
+photos as files in its pod and shows no listing photos. Give it the same one before photos are tried in staging; the
+sample listings then need their photos in the bucket, or they show broken images. That also moves the evidence files of
+returns and support cases to the bucket, and files left in a pod are no longer found.
 
 To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
 `productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run

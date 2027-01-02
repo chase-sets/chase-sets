@@ -43,12 +43,14 @@ pub mod event_store;
 pub mod js;
 #[cfg(feature = "measures")]
 pub mod measures;
+pub mod notes;
 pub mod package_plan;
 #[cfg(feature = "native-postgres")]
 mod pass;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod recovery;
+pub mod signals;
 #[cfg(test)]
 mod tests;
 pub mod time;

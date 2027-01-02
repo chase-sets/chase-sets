@@ -105,6 +105,11 @@ impl Lifetimes {
         after(self.guest)
     }
 
+    /// Of the link the drill is given, which never lasts as long as others may.
+    pub fn drill_ends(self) -> Result<String, Failed> {
+        after(self.link.min(10 * MINUTE))
+    }
+
     /// That of a link in milliseconds.
     pub fn link_ends_ms(self) -> Result<i64, Failed> {
         after_ms(self.link)
@@ -334,7 +339,7 @@ impl Changes<'_> {
             };
             let version = history.len() as i64;
             match self.begin(id, (&guard, version), started).await {
-                Err(Ended::Conflict(_)) if tries < TRIES => tries += 1,
+                Err(Ended::Conflict(_) | Ended::Unconfirmed(_)) if tries < TRIES => tries += 1,
                 done => return done,
             }
         }

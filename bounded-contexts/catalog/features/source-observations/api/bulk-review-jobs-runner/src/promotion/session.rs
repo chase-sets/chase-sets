@@ -255,8 +255,9 @@ impl Session {
             let by = || By::Observation(observation.clone());
             events = events.into_iter().map(|event| event.by(by())).collect();
         }
-        // Only what made the Item is read from a binding later. A refresh is complete once stored.
-        let mut writes = if is_new {
+        // An observation promoted by itself is marked after this append, so another try still has to
+        // read from a binding what made the Item. A kept plan and a refresh are complete once stored.
+        let mut writes = if is_new && keeper.is_none() {
             self.bind(Some(&execution), |previous| previous.execution.is_none())?
         } else {
             self.bind(None, |_| false)?

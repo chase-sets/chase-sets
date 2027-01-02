@@ -119,11 +119,12 @@ impl Relay {
     }
 }
 
-/// Whether a second, small group may pass beside the first.
+/// Whether a second group may pass beside the first: none, a small one, or any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turns {
     One,
     Small,
+    Any,
 }
 
 impl Turns {
@@ -131,7 +132,8 @@ impl Turns {
         match env.text_or("WORKER_NATIVE_TURNS", "one").as_str() {
             "one" => Ok(Self::One),
             "small" => Ok(Self::Small),
-            _ => refuse("WORKER_NATIVE_TURNS must be one or small."),
+            "any" => Ok(Self::Any),
+            _ => refuse("WORKER_NATIVE_TURNS must be one, small or any."),
         }
     }
 }
@@ -154,17 +156,6 @@ impl GoogleShopping {
             diagnostics_batch: of("DIAGNOSTICS_BATCH_SIZE", 100.0),
             previous_issues: of("DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE", 100.0),
         }
-    }
-}
-
-/// Whether Catalog's providers are asked only while a send window is armed. Only these exact words.
-pub(crate) fn windows(env: &Env<'_>) -> Result<bool, Refusal> {
-    const NAME: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-    match env.raw(NAME).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") if env.raw("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("staging") => Ok(true),
-        Some("true") => refuse("Catalog provider-send window enablement requires staging."),
-        Some(_) => refuse("CATALOG_PROVIDER_SEND_WINDOW_ENABLED must be true or false."),
     }
 }
 

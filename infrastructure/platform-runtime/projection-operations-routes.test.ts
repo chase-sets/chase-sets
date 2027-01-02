@@ -352,11 +352,6 @@ describe("projection operations routes", () => {
                 readinessCount: 0,
                 expiredReadinessCount: 0,
                 latestReadyRecordedAt: null,
-                pendingWaiterCount: 0,
-                expiredPendingWaiterCount: 0,
-                satisfiedWaiterCount: 0,
-                oldestPendingWaiterAt: null,
-                pendingWaiterOrigins: [],
               })),
             };
       const app = createRouteApp(platformActor, createRuntime(), { deriveWakeAttentionItems, workSignalStore });
@@ -412,11 +407,6 @@ describe("projection operations routes", () => {
           readinessCount: 0,
           expiredReadinessCount: 0,
           latestReadyRecordedAt: null,
-          pendingWaiterCount: 0,
-          expiredPendingWaiterCount: 0,
-          satisfiedWaiterCount: 0,
-          oldestPendingWaiterAt: null,
-          pendingWaiterOrigins: [],
         }),
       },
       controlPlane: createControlPlane({
@@ -838,10 +828,14 @@ describe("projection operations routes", () => {
 
   it("bounds a 20,000-row expired heartbeat fixture and publishes truncation metadata", async () => {
     const now = Date.now();
+    const consumedEventTypes = Array.from(
+      { length: 600 },
+      (_, index) => `some-context.some-aggregate.changed-${index}`,
+    );
     const expiredFixture = Array.from({ length: 20_000 }, (_, index) => ({
       worker_id: `expired-${String(index).padStart(5, "0")}`,
       worker_kind: "platform-worker",
-      metadata: { process: index },
+      metadata: { process: index, consumedEventTypes },
       started_at: new Date(now - 24 * 60 * 60_000).toISOString(),
       heartbeat_at: new Date(now - 11 * 60_000 - index * 1_000).toISOString(),
     }));
@@ -877,6 +871,7 @@ describe("projection operations routes", () => {
     };
     expect(body.workers).toHaveLength(101);
     expect(body.workers[0]).toMatchObject({ worker_id: "current-worker", worker_state: "active" });
+    expect(body.workers[1]!.metadata).toEqual({ process: 0 });
     expect(body.workers.slice(1).map((worker) => worker.worker_id)).toEqual(
       returnedExpired.map((worker) => worker.worker_id),
     );
