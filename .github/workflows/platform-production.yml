@@ -2060,7 +2060,26 @@ jobs:
           SMOKE_STARTED_AT: ${{ steps.staging_money_smoke.outputs.started_at }}
         run: |
           set -euo pipefail
+          containers="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            -l app.kubernetes.io/component=platform-api -o jsonpath='{.items[*].spec.containers[*].name}')"
+          for container in platform-api-native platform-api; do
+            case " $containers " in
+              *" $container "*) ;;
+              *)
+                echo "No API pod has the container $container, so it answered none of these." |
+                  tee -a "$GITHUB_STEP_SUMMARY"
+                echo >> "$GITHUB_STEP_SUMMARY"
+                ;;
+            esac
+          done
           answered() {
+            case " $containers " in
+              *" $1 "*) ;;
+              *)
+                echo 0
+                return
+                ;;
+            esac
             kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |

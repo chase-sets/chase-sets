@@ -116,6 +116,7 @@ describe("revocation release CLI decisions", () => {
     leftovers = [],
     floorDigests = [minimumDigest],
     servingDigest = imageDigest,
+    apiPods = [["platform-api"]],
   } = {}) {
     let floor = absent
       ? null
@@ -130,22 +131,26 @@ describe("revocation release CLI decisions", () => {
     const writes = [];
     const calls = [];
     let statusIndex = 0;
+    const pod = (name, containers) => ({
+      metadata: { name: `synthetic-${name}`, namespace: "synthetic", uid: `synthetic-uid-${name}` },
+      spec: {
+        containers: containers.map((name) => ({ name, image: `registry.example/synthetic@${servingDigest}` })),
+      },
+      status: {
+        phase: "Running",
+        containerStatuses: containers.map((name) => ({
+          name,
+          ready: true,
+          state: { running: {} },
+          imageID: `registry.example/synthetic@${servingDigest}`,
+        })),
+      },
+    });
     const pods = {
-      items: ["platform-api", "platform-worker"].map((role) => ({
-        metadata: { name: `synthetic-${role}`, namespace: "synthetic", uid: `synthetic-uid-${role}` },
-        spec: { containers: [{ name: role, image: `registry.example/synthetic@${servingDigest}` }] },
-        status: {
-          phase: "Running",
-          containerStatuses: [
-            {
-              name: role,
-              ready: true,
-              state: { running: {} },
-              imageID: `registry.example/synthetic@${servingDigest}`,
-            },
-          ],
-        },
-      })),
+      items: [
+        ...apiPods.map((containers, index) => pod(`platform-api${index ? `-${index}` : ""}`, containers)),
+        pod("platform-worker", ["platform-worker"]),
+      ],
     };
     const run = vi.fn((file, command, input) => {
       calls.push([file, ...command]);
@@ -534,6 +539,90 @@ describe("revocation release CLI decisions", () => {
       expect(f.applied).toEqual([]);
       expect(f.deleted).toEqual([]);
       if (action === "prepare") expect(status()).toMatchObject({ result: "refused", refusal });
+    });
+  });
+  describe("where the native host stands beside the TypeScript API or in its place", () => {
+    const both = ["platform-api", "platform-api-native"];
+    const nativeOnly = ["platform-api-native"];
+    const asked = (f) => f.calls.filter((call) => call.at(-1) === "--status").map((call) => call.slice(4));
+
+    it.each(["prepare", "check-rollback"])("%s asks the native host once no pod has the other", async (action) => {
+      const f = fixture({ apiPods: [nativeOnly] });
+      await main(args(action), f);
+      const question = [
+        "synthetic-platform-api",
+        "-c",
+        "platform-api-native",
+        "--",
+        "/usr/local/bin/chase-sets-platform-api",
+        "activate-agent-grant-revocation",
+        "--status",
+      ];
+      expect(new Set(asked(f).map((call) => call.join(" ")))).toEqual(new Set([question.join(" ")]));
+      expect(f.calls).toContainEqual(["git", "merge-base", "--is-ancestor", minimumCommit, releaseCommit]);
+      expect(policies(f)).toHaveLength(action === "prepare" ? 1 : 0);
+      if (action === "prepare")
+        expect(f.calls).toContainEqual([
+          ...["kubectl", "logs", "-n", "synthetic", "synthetic-platform-api", "-c", "platform-api-native"],
+          ...["--since=5m", "--tail=200"],
+        ]);
+    });
+    it.each([
+      ["beside it", [both]],
+      ["in another pod", [nativeOnly, both]],
+    ])("the TypeScript command is asked while it is %s", async (_where, apiPods) => {
+      const f = fixture({ apiPods });
+      await main(args("prepare"), f);
+      const [name] = ["synthetic-platform-api-1", "synthetic-platform-api"].slice(2 - apiPods.length);
+      expect(asked(f).length).toBeGreaterThan(0);
+      for (const call of asked(f)) expect(call.slice(0, 5)).toEqual([name, "-c", "platform-api", "--", "sh"]);
+      const logs = f.calls.filter(([, verb]) => verb === "logs");
+      expect(logs.map((call) => call[6])).toEqual([...apiPods.map((containers) => containers[0]), "platform-worker"]);
+    });
+    it("a refusal of the native command is no sign that revocations are off", async () => {
+      const refusal = Object.assign(new Error("exit 1"), { stderr: `${permissionDenied}\n` });
+      const f = fixture({ apiPods: [nativeOnly], statuses: [refusal] });
+      await expect(main(args("check-rollback"), f)).rejects.toThrow(permissionDenied);
+      expect(f.applied).toEqual([]);
+      expect(f.deleted).toEqual([]);
+    });
+    it("activate fences nothing where a pod comes without the TypeScript command", async () => {
+      for (const apiPods of [[nativeOnly], [both, nativeOnly]]) {
+        const f = fixture({ absent: true, apiPods, statuses: [dormant] });
+        await expect(main(args("activate"), f)).rejects.toThrow("revocation_activation_command_missing");
+        expect(f.applied).toEqual([]);
+        expect(f.spawn).not.toHaveBeenCalled();
+        expect(f.calls.some((call) => call.at(-1) === "--support")).toBe(false);
+      }
+    });
+    it("activate still turns them on through the TypeScript command beside it", async () => {
+      const f = fixture({ absent: true, apiPods: [both], statuses: [dormant] });
+      await main(args("activate"), f);
+      expect(f.spawn.mock.calls[0][1].slice(0, 7)).toEqual([
+        "exec",
+        "-i",
+        "-n",
+        "synthetic",
+        "synthetic-platform-api",
+        "-c",
+        "platform-api",
+      ]);
+      expect(f.writes[0].replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-worker"]);
+    });
+    it("the native commands are those of its program, at the chart's address", () => {
+      const read = (path) => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8");
+      const release = read("scripts/agent-grant-revocation-release.mjs");
+      const host = "deployables/platform-api/native/src";
+      expect(read(`${host}/agent_grant_revocation.rs`)).toContain(
+        'pub const COMMAND: &str = "activate-agent-grant-revocation";',
+      );
+      expect(read(`${host}/main.rs`)).toContain("agent_grant_revocation::COMMAND");
+      expect(read(`${host}/session_capability.rs`)).toContain('"report-session-generation-capability"');
+      const program = "/usr/local/bin/chase-sets-platform-api";
+      const schema = "/usr/local/share/chase-sets/schema.json";
+      for (const path of [program, schema]) expect(release).toContain(`"${path}"`);
+      expect(read("infrastructure/helm/platform/values.preview.yaml")).toContain(`${program} bootstrap ${schema}`);
+      expect(read("infrastructure/helm/platform/values.production.yaml")).toContain(`command: "${program}"`);
     });
   });
   it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {
@@ -1012,6 +1101,46 @@ describe("revocation-floor serving membership and admission", () => {
       expect(() => captureServingSet({ ...options, pods: changed, support: supported })).toThrow();
     },
   );
+  describe("the native API host", () => {
+    const withNative = (change = () => {}) => {
+      const changed = pods();
+      const [api] = changed.items;
+      const native = (entry) => ({ ...entry, name: "platform-api-native" });
+      api.spec.containers.push(native(api.spec.containers[0]));
+      api.status.containerStatuses.push(native(api.status.containerStatuses[0]));
+      change(api);
+      return { ...options, pods: changed, support };
+    };
+    it("is the same member as the TypeScript API beside it, and a member in its place", () => {
+      const alone = withNative((api) => {
+        api.spec.containers.shift();
+        api.status.containerStatuses.shift();
+      });
+      const before = captureServingSet({ ...options, pods: pods(), support });
+      expect(captureServingSet(withNative())).toEqual(before);
+      expect(captureServingSet(alone)).toEqual(before);
+    });
+    it.each([
+      ["another image", (api) => (api.spec.containers[1].image = "registry.example/old@sha256:old")],
+      ["another running image", (api) => (api.status.containerStatuses[1].imageID = "registry.example/old@sha256:old")],
+      ["no readiness", (api) => (api.status.containerStatuses[1].ready = false)],
+      ["no status", (api) => api.status.containerStatuses.pop()],
+      ["a twin", (api) => api.spec.containers.push(api.spec.containers[1])],
+      [
+        "a worker beside it",
+        (api) => (api.spec.containers[0] = { ...api.spec.containers[0], name: "platform-worker" }),
+      ],
+    ])("is refused with %s", (_what, change) => {
+      expect(() => captureServingSet(withNative(change))).toThrow(/^revocation_census_(invalid|unsupported)_member$/);
+    });
+    it("is held to the admitted images", () => {
+      const input = { namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests: [imageDigest] };
+      const [{ spec }] = admissionResources({ ...input, frozen: false });
+      const isServing = "c.name in ['platform-api', 'platform-worker', 'platform-api-native']";
+      expect(spec.matchConditions[0].expression).toContain(`.spec.containers.exists(c, ${isServing})`);
+      expect(spec.validations[0].expression).toContain(`.spec.containers.filter(c, ${isServing}).all(c, `);
+    });
+  });
   it("fences membership changes during append and enforces immutable images on later replacement/rollback", () => {
     const input = { namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests: [imageDigest] };
     const [frozen, binding] = admissionResources({ ...input, frozen: true });
@@ -1349,6 +1478,25 @@ describe("session-generation-floor-receipt", () => {
           ),
         ),
       ).toBe(true);
+    });
+
+    it("asks the native host where the TypeScript API is gone", async () => {
+      const mixed = pods();
+      mixed.items[1] = member("platform-api-b", "platform-api-native");
+      const f = cluster([mixed, mixed]);
+
+      await main(args(), { run: f.run, now: () => options.now });
+
+      expect(f.calls.find((call) => call[1] === "exec" && call[4] === "platform-api-b").slice(5)).toEqual([
+        "-c",
+        "platform-api-native",
+        "--",
+        "/usr/local/bin/chase-sets-platform-api",
+        "report-session-generation-capability",
+        "/usr/local/share/chase-sets/schema.json",
+      ]);
+      const { replicas } = JSON.parse(readFileSync(out, "utf8"));
+      expect(replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-api", "platform-worker"]);
     });
 
     it("passes over a worker evicted between the reports and the census", async () => {
