@@ -29,6 +29,10 @@ pub fn language(given: &str) -> Form {
     if text == "tw" {
         return Form::Is(text.into());
     }
+    let is_written = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    if !text.bytes().all(is_written) {
+        return Form::Nothing;
+    }
     let parts: Vec<String> = text.split('-').map(str::to_ascii_lowercase).collect();
     let first = &parts[0];
     let is_long = (5..=8).contains(&first.len()) && first.bytes().all(|it| it.is_ascii_lowercase());
