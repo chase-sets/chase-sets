@@ -243,7 +243,9 @@ describe("platform Kubernetes secret", () => {
     expect(read.filter((key) => !keys.includes(key))).toEqual([]);
     const summary = summarizePlatformSecret({ deploymentEnvironment: environment, env: {}, secretName: "synthetic" });
     expect(summary.keys).toEqual(keys);
-    const env = Object.fromEntries(keys.map((key) => [key, "synthetic-value"]));
+    // The public keys are worked out from the private one, so that has to be a key or nothing.
+    const signing = { UCP_BUSINESS_SIGNING_KEY_ID: "", UCP_BUSINESS_SIGNING_PRIVATE_JWK: "" };
+    const env = { ...Object.fromEntries(keys.map((key) => [key, "synthetic-value"])), ...signing };
     const bundle = buildPlatformSecretBundle({
       deploymentEnvironment: environment,
       env,

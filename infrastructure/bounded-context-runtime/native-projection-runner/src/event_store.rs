@@ -2,7 +2,7 @@
 //! them and from `event-store.ts`: the lock every append shares, the row that is a stream's head,
 //! how a stream is filed, and the notice of a commit.
 use crate::js;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// `EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY`. Appenders share it; a
 /// catch-up read takes it exclusively before it captures the horizon.
@@ -31,6 +31,9 @@ const LARGE_EVENTS: &[&str] = &[
     "payments.payment-fraud-review-opened",
     "payments.payment-fraud-review-closed",
 ];
+/// How many levels of objects and lists a payload or metadata may have, itself included. serde_json,
+/// with which every native reader takes an event, refuses one more.
+pub const LEVELS: usize = 127;
 /// `EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES`.
 pub const WAKE_LIMIT: usize = 4 * 1024;
 
@@ -49,6 +52,24 @@ pub fn payload_limit(kind: &str) -> usize {
         LARGE_PAYLOAD_LIMIT
     } else {
         PAYLOAD_LIMIT
+    }
+}
+
+/// Whether an event can have this as its payload or metadata, so that every reader gets back what was
+/// stored: an object of at most [`LEVELS`] levels, without a number beyond a double. Only a build with
+/// serde_json's `arbitrary_precision` can hold such a number, and `js::stringify` writes it as null.
+pub fn is_storable(value: &Value) -> bool {
+    value.is_object() && is_readable(value, LEVELS)
+}
+
+fn is_readable(value: &Value, levels: usize) -> bool {
+    match value {
+        Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+        Value::Array(items) => levels > 0 && items.iter().all(|item| is_readable(item, levels - 1)),
+        Value::Object(fields) => {
+            levels > 0 && fields.values().all(|item| is_readable(item, levels - 1))
+        }
+        Value::Null | Value::Bool(_) | Value::String(_) => true,
     }
 }
 
@@ -154,6 +175,31 @@ mod tests {
             payload_limit("ordering.order.reservation-confirmed"),
             PAYLOAD_LIMIT
         );
+    }
+
+    #[test]
+    fn only_an_object_that_can_be_read_back_is_storable() {
+        for value in [json!(null), json!([]), json!("a"), json!(1), json!(true)] {
+            assert!(!is_storable(&value), "{value}");
+        }
+        for value in [
+            json!({}),
+            json!({ "a": [f64::MAX, f64::MIN, u64::MAX, null] }),
+        ] {
+            assert!(is_storable(&value), "{value}");
+        }
+        // An object around lists, one level each.
+        let nested = |levels: usize| {
+            let lists = (1..levels).fold(json!(1), |inner, _| json!([inner]));
+            json!({ "a": lists })
+        };
+        for levels in [1, 2, LEVELS - 1, LEVELS, LEVELS + 1, LEVELS + 2] {
+            let value = nested(levels);
+            let is_read = serde_json::from_str::<Value>(&js::stringify(&value)).is_ok();
+            assert_eq!(is_read, levels <= LEVELS, "{levels}");
+            assert_eq!(is_storable(&value), is_read, "{levels}");
+        }
+        assert!(serde_json::from_str::<Value>(r#"{"a":1e400}"#).is_err());
     }
 
     #[test]

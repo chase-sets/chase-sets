@@ -209,10 +209,11 @@ describe("admin shell smoke matrix", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
     // Agents ask at one address by POST: the smoke signs in there too, lists the tools and calls one. A seller's
     // extension has a token of its own, which no smoke has. An answer of `realtime` never ends, so the smoke takes the
-    // first event of one and leaves.
-    const apart = ["realtime", "agent-tools", "channel-connector"];
+    // first event of one and leaves. What tells agents of this shop is read without signing in.
+    const apart = ["realtime", "agent-documents", "agent-tools", "channel-connector"];
     expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(apart);
     expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
+    expect(platformSmoke).toContain("await expectUcpEndpoints(");
     expect(platformSmoke).toContain("await expectRealtimeEvents(");
     const previews = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
     expect(previews).toContain('SMOKE_REQUIRE_REALTIME: "true"');

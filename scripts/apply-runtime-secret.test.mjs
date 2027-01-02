@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { applyRuntimeSecret, runtimeSecretEnv } from "./apply-runtime-secret.mjs";
+import { publicSigningKeys, publicSigningKeysName } from "./lib/ucp-public-signing-keys.mjs";
 import { collectPlatformSecretKeys } from "./platform-kubernetes-secret.mjs";
 import { isDatabaseSecretKey } from "./render-platform-helm-values.mjs";
 
@@ -90,6 +92,12 @@ describe.skipIf(process.platform === "win32").each(environments)(
         return secret ? [[name, secret]] : [];
       }),
     );
+    // Staging's public keys are worked out from the private one, which has to be a key for that.
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const signing = environment === "staging" && {
+      ...defaults,
+      UCP_BUSINESS_SIGNING_PRIVATE_JWK: JSON.stringify(privateKey.export({ format: "jwk" })),
+    };
     const keys = collectPlatformSecretKeys(undefined, {
       deploymentEnvironment: environment,
       env: { STRIPE_WEBHOOK_SECRET_PREVIOUS: "set" },
@@ -117,6 +125,9 @@ describe.skipIf(process.platform === "win32").each(environments)(
             // An earlier step exports the database URLs under the names the apps use.
             ...Object.fromEntries(keys.filter(isDatabaseSecretKey).map((key) => [key, key])),
             ...bound,
+            ...Object.fromEntries(
+              Object.entries(signing || {}).map(([name, value]) => [`TF_VAR_${name.toLowerCase()}`, value]),
+            ),
             TF_VAR_observability_otlp_headers: headers,
             ...overrides,
           },
@@ -149,6 +160,13 @@ describe.skipIf(process.platform === "win32").each(environments)(
         CHASE_SETS_OTLP_TOKEN: token,
         OTEL_EXPORTER_OTLP_HEADERS: headers,
         PLATFORM_PREVIEW_POSTGRES_ADMIN_URL: "",
+        ...signing,
+        ...(signing && {
+          [publicSigningKeysName]: publicSigningKeys({
+            ...signing,
+            UCP_BUSINESS_SIGNING_KEY_ID: "UCP_BUSINESS_SIGNING_KEY_ID",
+          }),
+        }),
         ...(environment === "production" && {
           EBAY_APPLICATION_CLIENT_ID: "EBAY_PRODUCTION_APP_ID",
           EBAY_APPLICATION_CLIENT_SECRET: "EBAY_PRODUCTION_CERT_ID",
