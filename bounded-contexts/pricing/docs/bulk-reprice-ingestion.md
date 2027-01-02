@@ -38,6 +38,8 @@ mechanical:
 
 1. **Ingestion surface**: CSV upload (multipart or raw `csvText`) or JSON row batch via
    `POST /api/marketplace/account/bulk-reprice`. Rows are `(sellerSku or listingId, newPrice)`.
+   A price has at most two decimals. Zeros after them are accepted, so `0.3500`, as TCGplayer writes it, is
+   0.35; `10.505` is refused, because a price is never rounded.
 2. **Diff-first**: every wave resolves rows to a listing and its current price via Pricing's own local
    `pricing_market_listing_inputs` read model (already projected from Marketplace's listing events) before
    ever calling Marketplace -- unchanged rows never leave this feature.
