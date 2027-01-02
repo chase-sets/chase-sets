@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, acceptance, agents, aliases, attention, attention_queue, batches, blueprints,
     categories, components, coverage, dimensions, fields, impact, import_changes, imports, items,
-    jobs, mappings, observations, profiles, publishing, references, scopes, table::iso_utc,
-    templates, uses,
+    jobs, mappings, observations, profiles, publishing, references, scope_promotion, scopes,
+    table::iso_utc, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -275,6 +275,9 @@ const EXTENSION_JOBS: &str = include_str!(
 );
 const IMPORT_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
+);
+const SCOPE_PROMOTION: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-scope-promotion.ts"
 );
 const PROFILE_BLOCKING: &str = include_str!(
     "../../../../features/source-observations/read-model/profile-lifecycle-blocking-jobs.ts"
@@ -1761,6 +1764,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xdcae_8ee4_721a_2b2a,
         ),
         (
+            SCOPE_PROMOTION_ROUTES,
+            "  app.get(\"/scopes/:scopeRecordId/promotion\"",
+            "\n  return app;",
+            0x4b75_4670_d73a_c9bb,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "const promotionKinds =",
+            "\n/**",
+            0x719e_50ce_1268_f8e6,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "    [\n      input.scopeRecordId,",
+            "",
+            0x4bf4_1794_0dbb_da63,
+        ),
+        (
             BULK_JOB_ROUTES,
             "function mergeCandidateBulkJobListFilter(",
             "\n}\n",
@@ -2713,7 +2734,7 @@ fn the_typescript_is_the_one_this_follows() {
             SYNC_RUNS,
             "  async function toCatalogSyncRun(",
             "\n  const services: ",
-            0xdf2c_383b_e2b8_9afd,
+            0x6b2f_5fcc_0cf5_160d,
         ),
         (
             SCOPE_STATES,
@@ -3159,6 +3180,36 @@ fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_count
     assert_eq!(sql.replace("${ownJobLimit}", "10"), profiles::RACING);
 }
 
+/// The same for the promotion of a set, with the jobs it looks at.
+#[test]
+fn how_far_the_promotion_of_a_set_is_is_asked_as_the_typescript_asks_it() {
+    let (latest, newer) = SCOPE_PROMOTION
+        .split_once("export async function countNewerPromotedCards")
+        .unwrap();
+    for (source, part, asked) in [
+        (latest, 3, scope_promotion::LATEST),
+        (newer, 1, scope_promotion::NEWER),
+    ] {
+        let sql = source.split('`').nth(part).unwrap();
+        let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(sql, asked);
+    }
+    let [promotes, defers, applies] = scope_promotion::LATER;
+    assert_eq!(scope_promotion::PROMOTING, [promotes, applies]);
+    for (source, line) in [
+        (
+            JOB_CONTRACTS,
+            format!("catalogMergeCandidateBulkJobKinds = [\"{promotes}\", \"{defers}\"] as const;"),
+        ),
+        (
+            CANDIDATE_JOBS,
+            format!("catalogMergeCandidatePromotionApplicationJobKind = \"{applies}\";"),
+        ),
+    ] {
+        assert!(source.contains(&line), "{line}");
+    }
+}
+
 const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
@@ -3223,10 +3274,9 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The reads of source observations that are left: how far the promotion of a set is, what asks a
+/// The reads of source observations that are left: what asks a
 /// provider or a setting of the API, and the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 8] = [
-    "/scopes/{scopeRecordId}/promotion",
+const OBSERVATION_READS_LEFT: [&str; 7] = [
     "/integration-options",
     "/integration-control-plane/readiness",
     "/workbench-surfaces/daily/import-preview",
@@ -3362,7 +3412,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             DIMENSION_SEED,
             "export async function seedDimensions(",
             "",
-            0x6cb8_585e_4291_750f,
+            0x02f7_c42e_70b8_5c8a,
         ),
         (
             FIELD_SEED,

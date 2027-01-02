@@ -270,6 +270,9 @@ export function hasTcgplayerLiveColumns(values: Readonly<Record<string, string>>
   return Object.keys(values).some((key) => ["tcgplayerid", "addtoquantity"].includes(normalizeHeader(key)));
 }
 
+/** Why a listing of the seller's own is not imported. */
+export const customTcgplayerListingReason = "Custom TCGplayer listings have no TCGplayer SKU to link.";
+
 function liveStockValues(
   row: ImportCsvRow,
   locationName: string,
@@ -303,7 +306,7 @@ function liveStockValues(
       sourcePriceAmount: "",
       condition: columns.get("condition") ?? "",
       rowNote: `Not imported: custom TCGplayer listing ${label} has no TCGplayer SKU to link.`,
-      importSkipReason: "Custom TCGplayer listings have no TCGplayer SKU to link.",
+      importSkipReason: customTcgplayerListingReason,
     };
   }
   const stock = normalizeTcgplayerExportRow(
@@ -344,12 +347,35 @@ function liveStockValues(
   };
 }
 
+/** A row that is not read keeps its number and why, and in a Live export that it is one of those. */
+function refusedRow(
+  sourceKey: InventoryImportSourceKey,
+  row: ImportCsvRow,
+  refusal: string,
+): NormalizedInventoryImportRow {
+  const isLive = sourceKey === "tcgplayer-csv" && hasTcgplayerLiveColumns(row.values);
+  const values: Record<string, string> = {
+    importSkipReason: refusal,
+    ...(isLive ? { pendingQuantityDelta: "0" } : {}),
+  };
+  return {
+    rowNumber: row.rowNumber,
+    values,
+    rawRow: values,
+    externalReference: null,
+    externalReferences: [],
+    selectedOptionCandidates: [],
+    rowFingerprint: fingerprint(sourceKey, row.rowNumber, values, [], []),
+  };
+}
+
 function createCsvImportAdapter(profile: InventoryImportSourceProfile): InventoryImportSourceAdapter {
   return {
     sourceKey: profile.sourceKey,
     adapterVersion: profile.adapterVersion,
     normalize: (input) =>
       rowsForInput(input).map((row) => {
+        if (row.refusal !== undefined) return refusedRow(profile.sourceKey, row, row.refusal);
         const locationName = storageLocationName(row, profile.storageLocationNameHeaders);
         const stock =
           profile.sourceKey === "tcgplayer-csv"

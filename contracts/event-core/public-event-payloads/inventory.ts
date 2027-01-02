@@ -206,6 +206,10 @@ export type InventoryItemCreatedPayload = Readonly<{
   acquisitionCostCurrencyCode?: string | null;
   acquisitionOccurrence?: AcquisitionOccurrence;
   receipt?: InventoryReceiptFact;
+  /** The item this graded card was before its seller corrected its company, grade or certification number. */
+  correctedFromItemId?: string;
+  /** The purchase this card came from: the earlier item's receipt, and its cost entry when the card was corrected. */
+  correctedFromReceipt?: Readonly<{ receiptId: string; entryId: string }>;
 }>;
 
 /** The channel sale that took units out of stock, and the Listing it sold them from. `saleId` is the sale's stream. */

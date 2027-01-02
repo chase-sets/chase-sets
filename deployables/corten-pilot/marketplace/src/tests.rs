@@ -23170,9 +23170,11 @@ async fn a_graded_inventory_item_sends_only_its_certification_number_and_invento
     let (_, _, html) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_graded&redraw=1", Some("seller"))).await;
     assert!(html.contains(r#"name="certificationNumber""#), "{html}");
+    assert!(hrefs(&html, "Ask us to add it").iter().any(|href| href.ends_with("/contact")), "{html}");
     let (_, _, raw) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_raw&redraw=1", Some("seller"))).await;
     assert!(!raw.contains(r#"name="certificationNumber""#), "a raw card has none");
+    assert!(!raw.contains("Ask us to add it"), "{raw}");
     // The page sends the number (null when blank), never a card, and shows Inventory's refusal.
     for (typed, sent) in [("12345", json!("12345")), ("%20%20", Value::Null)] {
         let body = format!(
@@ -40187,7 +40189,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
                 result("2", json!("certificate")),
                 result("3", json!("location")),
                 result("4", json!("card")),
-                result("5", json!("unchecked"))
+                result("5", json!("unchecked")),
+                result("7", json!("grade"))
             ]);
         }
         _ => {}
@@ -40761,6 +40764,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "Its certificate number is already in your inventory.",
                 "That storage location can’t be used.",
                 "Choose another card.",
+                "We can’t add this card with this grader and grade yet. Nothing was added.",
                 "Your last eBay check didn’t see it for sale.",
                 "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
@@ -40769,7 +40773,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(words.matches("Not added").count(), 6, "{words}");
             assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }

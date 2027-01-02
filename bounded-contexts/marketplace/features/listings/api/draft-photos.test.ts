@@ -7,7 +7,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { initialMarketplaceListingState, type MarketplaceListingPhoto } from "../domain/domain";
-import { storeThatLosesAnswers } from "../tests/lost-commit-test-support";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createMarketplaceDraftPhotoPort } from "./draft-photos";
 import { createMarketplaceListingRuntime } from "./runtime";
 
@@ -164,6 +164,36 @@ describe("photos brought into a draft", () => {
     expect(t.files.size).toBe(7);
     expect(await t.add(listingId, body)).toMatchObject({ outcome: "known" });
     expect(t.files.size).toBe(7);
+  });
+
+  it("stores no photo of another card, also when the seller changes the number while it is stored", async () => {
+    const gradedCard = {
+      gradingCompany: "CGC",
+      grade: "10",
+      certificationNumber: "1001",
+      population: null,
+      conditionDescriptors: [],
+    };
+    const listingId = await t.draft({ gradedCard });
+    const body = await picture(10);
+    const add = (number: string) =>
+      t.listings.draftPhotos.addDraftPhoto(
+        {
+          accountId,
+          listingId,
+          body,
+          contentType: "image/jpeg",
+          isCard: (card) => card?.certificationNumber === number,
+        },
+        context,
+      );
+    expect(await add("1002")).toEqual({ outcome: "other-card" });
+    t.whileStoring(() =>
+      t.append(listingId, "marketplace.listing.certification-number-set", { certificationNumber: "1002" }),
+    );
+    expect(await add("1001")).toEqual({ outcome: "other-card" });
+    expect(t.files.size).toBe(0);
+    expect(await add("1002")).toMatchObject({ outcome: "added" });
   });
 
   it("touches only the seller's own listing that was never on sale", async () => {

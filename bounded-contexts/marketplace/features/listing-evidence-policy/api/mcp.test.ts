@@ -11,7 +11,7 @@ import {
   type McpToolHandlerInput,
 } from "@chase-sets/platform-runtime/mcp";
 import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
-import { storeThatLosesAnswers } from "../../listings/tests/lost-commit-test-support";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createListingEvidencePolicyMcpHandlers } from "./mcp";
 import { createListingEvidencePolicyRuntime, type ListingEvidencePolicyRuntime } from "./runtime";
 

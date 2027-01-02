@@ -2603,6 +2603,120 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(await state()).toEqual([placed[0], placed[1], ["7006003", "matched", "cat_raichu_reverse"]]);
   });
 
+  it("takes back a printing question once the card itself settles it, and nothing else", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
+    // SKU, product, printed number, the SKU's edition, blueprint.
+    const cards = [
+      ["7007001", "MP18-EN131", "1st Edition", yugiohCardPrint], // a tin
+      ["7007002", "SDWA-EN041", "1st Edition", yugiohCardPrint], // a structure deck
+      ["7007003", "CRMS-EN023", "1st Edition", yugiohCardPrint], // printed in both editions
+      ["7007004", "SRL-100", "Unlimited", yugiohCardPrint], // not listed
+      ["7007005", "MP18-EN132", "Unlimited", yugiohCardPrint], // another edition than its only one
+      ["7007006", "MP18-EN133", "1st Edition", pokemonCardSingle],
+      ["7007007", "MP18-EN134", "Unlimited", yugiohCardPrint], // the seller confirms it
+      ["7007008", "MP18-EN135", "1st Edition", yugiohCardPrint], // the seller ignores it
+      ["7007009", "MP18-EN136", "1st Edition", yugiohCardPrint], // the seller answered something before
+      ["7007010", "DB2-EN227", "Unlimited", yugiohCardPrint],
+    ] as const;
+    // The cards' numbers are not known yet, so every printing is asked about.
+    for (const [skuId, , , blueprintId] of cards) {
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, blueprint_id)
+         VALUES ($1, 'en', 'A card', 'active', $2::jsonb, $3)`,
+        [`cat_${skuId}`, JSON.stringify(conditionOnly), blueprintId],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2)`,
+        [`product:${skuId}`, `cat_${skuId}`],
+      );
+    }
+    const service = links();
+    const list = () =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: cards.map(([skuId, number]) => ({ skuId, listing: { ...listing("A card"), number } })),
+      });
+    const rows = async () =>
+      (
+        await pools.inventory.query<{ sku_id: string; state: string; reason: string | null; revision: string }>(
+          "SELECT sku_id, state, reason, revision FROM inventory_channel_sku_links ORDER BY sku_id",
+        )
+      ).rows.map((row) => [row.sku_id, row.state, row.reason, Number(row.revision)] as const);
+    await list();
+    await service.recordEnrichment({
+      accountId: "acc_seller",
+      results: (await claimAll()).map((work) => ({
+        skuId: work.skuId,
+        evidenceDigest: work.evidenceDigest,
+        claim: work.claim,
+        outcome: {
+          kind: "observed",
+          facts: facts(work.skuId, {
+            productId: work.skuId,
+            printing: cards.find(([skuId]) => skuId === work.skuId)![2],
+          }),
+        },
+      })),
+    });
+    expect(new Set((await rows()).map(([, state, reason]) => `${state} ${reason}`))).toEqual(
+      new Set(["needs-you choose-printing"]),
+    );
+    const revisionOf = async (skuId: string) => (await rows()).find(([id]) => id === skuId)![3];
+    await service.answer({
+      accountId: "acc_seller",
+      skuId: "7007007",
+      revision: await revisionOf("7007007"),
+      optionId: channelSkuPrintingConfirmationOptionId("Unlimited"),
+    });
+    await service.setIgnored({
+      accountId: "acc_seller",
+      skuId: "7007008",
+      revision: await revisionOf("7007008"),
+      ignored: true,
+    });
+    await pools.inventory.query(
+      `UPDATE inventory_channel_sku_links SET seller_selection = '[{"dimensionId":"dim_form","optionId":"opt_raw"}]'::jsonb
+       WHERE sku_id = '7007009'`,
+    );
+    const before = await rows();
+    await list();
+    expect(await rows()).toEqual(before);
+
+    for (const [skuId, number] of cards) {
+      await pools.inventory.query("UPDATE inventory_catalog_items SET card_number = $2 WHERE catalog_item_id = $1", [
+        `cat_${skuId}`,
+        number,
+      ]);
+    }
+    await list();
+    const settled = ["7007001", "7007002", "7007010"];
+    expect(await rows()).toEqual(
+      before.map((row) => (settled.includes(row[0]) ? [row[0], "matching", null, row[3] + 1] : row)),
+    );
+    // From the facts already read: no TCGplayer read is asked for.
+    expect(await claimAll()).toEqual([]);
+    expect(await service.rematchKnownFacts()).toBe(3);
+    const after = await rows();
+    expect(after).toEqual(
+      before.map((row) => (settled.includes(row[0]) ? [row[0], "matched", null, expect.any(Number)] : row)),
+    );
+    expect(
+      (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: settled }))
+        .map(({ skuId }) => skuId)
+        .sort(),
+    ).toEqual(settled);
+
+    // The next export finds nothing more to take back.
+    await list();
+    expect(await rows()).toEqual(after);
+  });
+
   it("keeps a foil SKU the seller ignored out of stock when its foil Item appears", async () => {
     const service = links();
     const list = () =>

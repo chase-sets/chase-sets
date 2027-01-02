@@ -4,7 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
-    local_files,
+    authenticity_cases, local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -17,7 +17,7 @@ use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_auth_api::persona;
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
-    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
+    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, QUEUED, REAPPLY, SYNCED, Work, is_open,
 };
 use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
@@ -158,8 +158,8 @@ pub(crate) fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
-/// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 15] = [
+/// The mounts that are no context and have no database of their own, and the context that reads none here.
+const NO_DATABASE: [&str; 16] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -172,6 +172,7 @@ const NO_DATABASE: [&str; 15] = [
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
+    authenticity_cases::NAME,
     local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
@@ -427,8 +428,17 @@ impl Config {
         if !is_open(Work::Promotion, set) {
             ownership.hand_back(&Method::POST, ADMITTED);
         }
-        if !is_open(Work::Reapply, set) {
+        let [may_import, may_reapply] =
+            [Work::Import, Work::Reapply].map(|work| is_open(work, set));
+        if !may_reapply {
             ownership.hand_back(&Method::POST, REAPPLY);
+        }
+        if !may_import {
+            ownership.hand_back(&Method::POST, SYNCED);
+        }
+        // One route for both kinds of job.
+        if !may_import || !may_reapply {
+            ownership.hand_back(&Method::POST, QUEUED);
         }
         if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
@@ -1352,11 +1362,35 @@ mod tests {
             assert_eq!(native(name, value, REAPPLY), is_native, "{name}");
             assert!(native(name, value, preview), "{name}");
         }
-        assert!(!native(
-            "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-            "tcgdex",
-            REAPPLY
-        ));
+        // What starts an import, and the route that also reads anew what was promoted.
+        for (name, value, natives) in [
+            ("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "open", [true; 3]),
+            (
+                "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+                "dry-run-only",
+                [false; 3],
+            ),
+            (
+                "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+                "tcgdex",
+                [false, true, false],
+            ),
+            (
+                "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+                "tcgdex",
+                [true, false, false],
+            ),
+            (
+                "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+                "tcgdex",
+                [true; 3],
+            ),
+            ("DEPLOYMENT_ENVIRONMENT", "production", [false; 3]),
+            (SEND_WINDOW, "true", [false; 3]),
+        ] {
+            let told = [REAPPLY, SYNCED, QUEUED].map(|path| native(name, value, path));
+            assert_eq!(told, natives, "{name}");
+        }
     }
 
     #[test]

@@ -40,6 +40,7 @@ mod names;
 mod owners;
 pub mod platform_admin;
 mod preference_changes;
+mod preference_forms;
 mod preferences;
 mod registering;
 mod registration_consent;

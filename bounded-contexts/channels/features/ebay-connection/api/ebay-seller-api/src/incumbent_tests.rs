@@ -222,7 +222,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ORIGINS,
             "  const missingCards = (accountId: string)",
-            "  /** Pauses whatever",
+            "  async function processCardOrigins(",
             0x446e_1b4f_bc63_2732,
         ),
         (
@@ -318,7 +318,7 @@ fn the_typescript_is_the_one_this_follows() {
             PHOTOS,
             "  async function listingPhotos(",
             "  /** Brings in photos for the seller",
-            0xb06f_be42_abc0_7cdf,
+            0xaa62_8197_462d_c65d,
         ),
         (
             PHOTO_RULES,
@@ -336,7 +336,7 @@ fn the_typescript_is_the_one_this_follows() {
             SLABS,
             "export async function readSlabDrafts(",
             "",
-            0x5b4f_4733_f4c0_c1ca,
+            0x63f3_c2cf_b863_ed27,
         ),
         (
             ROUTE,

@@ -94,15 +94,8 @@ describeDb("Discovery market listing json columns on Postgres", () => {
   }
 
   it("writes a created listing's shipping measures and graded card as objects or SQL NULL", async () => {
-    await pool.query(
-      `INSERT INTO discovery_market_product_measures (catalog_item_id, product_id, measure_snapshot, updated_at)
-       VALUES ('cat_one', 'cat_one::raw', $1::jsonb, now())`,
-      [JSON.stringify(snapshot)],
-    );
-
     await created("lst_payload", { productMeasureSnapshot: snapshot, gradedCard });
-    await created("lst_stored", { gradedCard: null });
-    await pool.query("DELETE FROM discovery_market_product_measures");
+    await created("lst_null", { productMeasureSnapshot: null, gradedCard: null });
     await created("lst_missing", {});
 
     expect(await stored()).toEqual({
@@ -113,10 +106,32 @@ describeDb("Discovery market listing json columns on Postgres", () => {
         graded_type: "object",
         graded_card: gradedCard,
       },
-      lst_stored: { snapshot_type: "object", product_measure_snapshot: snapshot, graded_type: null, graded_card: null },
+      lst_null: { snapshot_type: null, product_measure_snapshot: null, graded_type: null, graded_card: null },
     });
   });
 
+  it("gives a listing created without a measure the one Catalog publishes next, and keeps it", async () => {
+    await created("lst_waiting", {});
+    expect((await stored()).lst_waiting).toMatchObject({ product_measure_snapshot: null });
+
+    const resolved = buildTransportEvent(
+      "catalog.catalog-item.product-measures-resolved",
+      { catalogItemId: "cat_one", products: [snapshot, { ...snapshot, productId: "cat_one::graded" }] },
+      {
+        id: "evt_measures",
+        streamId: "catalog.product-measures-cat_one",
+        streamVersion: 1,
+        globalPosition: "2",
+        timing: { occurredAt: "2026-12-18T00:00:00.000Z", recordedAt: "2026-12-18T00:00:00.000Z" },
+      },
+    );
+    await buildDiscoveryMarketProjectionHandlers(pool)["catalog.catalog-item.product-measures-resolved"]!(resolved);
+    expect((await stored()).lst_waiting).toMatchObject({ product_measure_snapshot: snapshot });
+
+    // The same listing event delivered again takes nothing away.
+    await created("lst_waiting", {});
+    expect((await stored()).lst_waiting).toMatchObject({ product_measure_snapshot: snapshot });
+  });
   const backfillId = "20261217_discovery_market_listing_json_objects";
 
   async function ledgerRows() {

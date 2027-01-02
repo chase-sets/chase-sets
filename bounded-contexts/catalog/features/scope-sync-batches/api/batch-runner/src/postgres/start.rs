@@ -8,14 +8,14 @@ use super::{
 };
 use chase_sets_catalog_integration_jobs_runner::{
     job::{self, RETIRED, Told},
-    postgres::{Reads, Stand, counted, keep, versions},
+    postgres::{Reads, Stand, Writes, counted, keep, texts, versions},
     profile::{self, Stored},
     run::{self, Selected},
     sync,
 };
 use chase_sets_catalog_sync_scope_planner::{game, scrydex::PROVIDER};
 use chase_sets_platform_runtime::{DURABLE_JOB_STORE_SOURCE, durable_job_event_notice};
-use chase_sets_projection_runner::postgres::{Error, Handler, append::now, lane::Halt};
+use chase_sets_projection_runner::postgres::{Error, append::now, lane::Halt};
 use serde_json::{Value, json};
 use std::ops::ControlFlow;
 use tokio_postgres::{
@@ -35,8 +35,9 @@ const TAKE: &str =
      WHERE lease.expires_at <= clock_timestamp()";
 const RELEASE: &str = "DELETE FROM catalog_sync_fanout_leases WHERE lease_key = $1";
 /// `findReusableCatalogSyncRun`, but for how the runs stand.
-const RUNS: &str = "SELECT job_id FROM (
-         SELECT job_id, payload, updated_at, created_at
+const RUNS: &str = "SELECT job_id, has_imports FROM (
+         SELECT job_id, payload, updated_at, created_at,
+                coalesce(jsonb_array_length(result->'childJobs'), 0) > 0 AS has_imports
          FROM catalog_source_observation_integration_durable_jobs
          WHERE job_kind = 'catalog-sync-scope'
            AND event_context->>'tenantId' = $1
@@ -135,30 +136,50 @@ const COMPLETE: &str = "UPDATE catalog_source_observation_integration_durable_jo
      FROM clock_timestamp() AS ended(at)
      WHERE job_id = $1 AND job_kind = 'catalog-sync-scope'";
 
-/// A scope whose turn it is to start.
-pub(super) struct Start<'a> {
+/// A scope that is to start: one of a batch whose turn it is, or one that an operator starts.
+pub struct Start<'a> {
     pub scope: &'a Value,
-    /// Who confirmed the batch.
+    /// Who confirmed the batch, or asks for the scope.
     pub context: &'a Value,
     /// When the operator chose to import again.
     pub since: Option<&'a str>,
-    /// Which start of the scope this is: its batch, record and attempt.
-    pub dispatch: &'a str,
-    /// What its batch may ask of a provider whose requests are paid for.
-    pub purse: Purse<'a>,
+    /// Which start of the scope this is: its batch, record and attempt. None without a batch.
+    pub(super) dispatch: Option<&'a str>,
+    /// What its batch may ask of a provider whose requests are paid for. Without a batch nobody has
+    /// set a limit, so a scope that needs one is refused.
+    pub(super) purse: Option<Purse<'a>>,
 }
 
-pub(super) enum Started {
+impl<'a> Start<'a> {
+    /// By itself, for an operator.
+    pub fn alone(scope: &'a Value, context: &'a Value, since: Option<&'a str>) -> Self {
+        Self {
+            scope,
+            context,
+            since,
+            dispatch: None,
+            purse: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Started {
     /// The run that now sees to it.
     Run(String),
     Refused(String),
+    /// It would ask a provider whose requests are paid for, and nobody set a limit.
+    NeedsLimit,
+    /// A provider whose requests are paid for is in the plan, and by itself a run tells what the account
+    /// has left there. Nobody is asked for that here, so nothing that was stored may stay.
+    Elsewhere,
     /// Not now: someone else starts it.
     Later,
 }
 
 /// `enqueueCatalogSyncRun`, all of it in one transaction.
-pub(super) async fn start(
-    handler: &mut Handler<'_>,
+pub async fn start(
+    handler: &impl Writes,
     settings: &Settings,
     start: &Start<'_>,
 ) -> Result<Started, Error> {
@@ -168,7 +189,7 @@ pub(super) async fn start(
         Err(Halt::Error(error)) => return Err(error),
         Err(_) => return Err(Error::State),
     };
-    let plan = match planned(&*handler, &settings.environment, &stored, start.scope).await? {
+    let plan = match planned(handler, &settings.environment, &stored, start.scope).await? {
         Ok(plan) => plan,
         Err(words) => return Ok(Started::Refused(words.into())),
     };
@@ -188,16 +209,16 @@ pub(super) async fn start(
     // The extension's answer is news each time, so each start asks for it and none joins another's.
     let asks_the_browser = units.iter().any(Selected::is_for_the_browser);
     let mut key = run::key(start.context, &plan["scope"], &units, start.since);
-    if asks_the_browser {
-        key = format!("{key}:{}", start.dispatch);
+    if let Some(dispatch) = start.dispatch.filter(|_| asks_the_browser) {
+        key = format!("{key}:{dispatch}");
     }
     let lease = format!("catalog-fanout:{key}");
     let takes_turns = asks_the_browser || start.since.is_some();
-    if takes_turns && handler.run(TAKE, &[&lease]).await? == 0 {
+    if takes_turns && handler.change(TAKE, &texts([&lease])).await? == 0 {
         return Ok(Started::Later);
     }
     if asks_the_browser && !is_active(handler, &plan["scope"], false).await? {
-        handler.run(RELEASE, &[&lease]).await?;
+        handler.change(RELEASE, &texts([&lease])).await?;
         let words = "Set-name discovery requires an active Catalog scope.";
         return Ok(Started::Refused(words.into()));
     }
@@ -210,19 +231,33 @@ pub(super) async fn start(
         start,
         asks: asker(start.context),
     };
-    let found = match asks_the_browser {
-        true => fan.dispatched(handler).await?,
-        false => fan.reusable(handler).await?.map(ControlFlow::Break),
+    let found = match (asks_the_browser, start.dispatch) {
+        (true, Some(_)) => fan.dispatched(handler).await?,
+        _ => fan.reusable(handler, asks_the_browser).await?,
     };
     let run = match found {
-        Some(ControlFlow::Break(run)) => run,
+        Some(ControlFlow::Break(run)) => Started::Run(run),
         Some(ControlFlow::Continue(begun)) => fan.out(handler, Some(begun)).await?,
         None => fan.out(handler, None).await?,
     };
     if takes_turns {
-        handler.run(RELEASE, &[&lease]).await?;
+        handler.change(RELEASE, &texts([&lease])).await?;
     }
-    Ok(Started::Run(run))
+    Ok(run)
+}
+
+/// Whether the TypeScript asks a provider how its account stands to make this plan, which it does for
+/// each unit of theirs whose requests it can name.
+fn asks_an_account(plan: &Value) -> bool {
+    let steps = |unit: &Value| {
+        let steps = unit["estimate"]["transportSteps"].as_array();
+        steps.is_some_and(|steps| !steps.is_empty())
+    };
+    let units = plan["units"].as_array();
+    units.is_some_and(|units| {
+        let mut units = units.iter();
+        units.any(|unit| unit["providerKey"] == "scrydex" && steps(unit))
+    })
 }
 
 /// Whose jobs a batch may see: `jobMatchesContext`.
@@ -242,7 +277,7 @@ fn asker(context: &Value) -> [&str; 3] {
 
 /// `isActiveExtensionScope`. A record that is `held` stays as it is until the transaction ends.
 pub(super) async fn is_active(
-    handler: &Handler<'_>,
+    handler: &impl Writes,
     scope: &Value,
     held: bool,
 ) -> Result<bool, Error> {
@@ -250,7 +285,7 @@ pub(super) async fn is_active(
     let reference = &scope["reference"];
     let record = said(&reference["scopeRecordId"]);
     let sql = if held { HELD_RECORD } else { RECORD };
-    let rows = handler.rows(sql, &[&record]).await?;
+    let rows = handler.read(sql, &texts([&record])).await?;
     let Some(row) = rows.first() else {
         return Ok(false);
     };
@@ -408,16 +443,25 @@ struct Fan<'a> {
 }
 
 impl Fan<'_> {
-    /// A run of the same that has not ended.
-    async fn reusable(&self, handler: &Handler<'_>) -> Result<Option<String>, Error> {
+    /// A run of the same that has not ended. One that is without the imports it began for is still to
+    /// be gone on with, where the extension is asked.
+    async fn reusable(
+        &self,
+        handler: &impl Writes,
+        asks_the_browser: bool,
+    ) -> Result<Option<ControlFlow<String, String>>, Error> {
         let [tenant, account, user] = &self.asks;
         for row in handler
-            .rows(RUNS, &[tenant, account, user, &self.key])
+            .read(RUNS, &texts([tenant, account, user, &self.key]))
             .await?
         {
             let run: String = at(&row, 0)?;
             if let Observed::Open = observed(handler, &run, self.start.context).await? {
-                return Ok(Some(run));
+                let has_imports: bool = at(&row, 1)?;
+                return Ok(Some(match asks_the_browser && !has_imports {
+                    true => ControlFlow::Continue(run),
+                    false => ControlFlow::Break(run),
+                }));
             }
         }
         Ok(None)
@@ -426,12 +470,11 @@ impl Fan<'_> {
     /// The run of this very start. One without imports is still to be gone on with.
     async fn dispatched(
         &self,
-        handler: &Handler<'_>,
+        handler: &impl Writes,
     ) -> Result<Option<ControlFlow<String, String>>, Error> {
         let [tenant, account, user] = &self.asks;
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
-            [tenant, account, user, &self.key];
-        let rows = handler.rows(DISPATCHED, &binds).await?;
+        let binds = texts([tenant, account, user, &self.key]);
+        let rows = handler.read(DISPATCHED, &binds).await?;
         let Some(row) = rows.first() else {
             return Ok(None);
         };
@@ -445,7 +488,7 @@ impl Fan<'_> {
     }
 
     /// `fanout`, for a run that a worker had begun if there is one.
-    async fn out(&self, handler: &Handler<'_>, begun: Option<String>) -> Result<String, Error> {
+    async fn out(&self, handler: &impl Writes, begun: Option<String>) -> Result<Started, Error> {
         let scope = &self.plan["scope"];
         let record = scope["reference"]["scopeRecordId"]
             .as_str()
@@ -453,7 +496,7 @@ impl Fan<'_> {
         let holds_conflicts = self.units.iter().any(Selected::is_free_to_repeat)
             && at(
                 handler
-                    .rows(CONFLICTS, &[&record])
+                    .read(CONFLICTS, &texts([&record]))
                     .await?
                     .first()
                     .ok_or(Error::State)?,
@@ -461,17 +504,27 @@ impl Fan<'_> {
             )?;
         let mut settled = Vec::with_capacity(self.units.len());
         for unit in self.units {
-            settled.push(self.settled(handler, unit, holds_conflicts).await?);
+            let import = self.settled(handler, unit, holds_conflicts).await?;
+            // Before a run or an import exists, so that a refused scope leaves nothing behind.
+            if self.start.purse.is_none() && import.is_none() && unit.is_paid() {
+                return Ok(Started::NeedsLimit);
+            }
+            settled.push(import);
+        }
+        if self.start.purse.is_none() && asks_an_account(self.plan) {
+            return Ok(Started::Elsewhere);
         }
 
-        let payload = json!({
+        let mut payload = json!({
             "runVersion": "catalog-sync-run-v1",
             "idempotencyKey": self.key,
             "scope": scope,
             "selectedUnits": self.units.iter().map(|unit| &unit.value).collect::<Vec<_>>(),
             "preview": self.plan,
-            "batchId": self.start.purse.batch,
         });
+        if let Some(purse) = &self.start.purse {
+            payload["batchId"] = json!(purse.batch);
+        }
         let id = match begun {
             Some(id) => id,
             None => {
@@ -505,21 +558,26 @@ impl Fan<'_> {
         let links: Vec<_> = links.map(|(unit, asked)| asked.link(unit, &id)).collect();
         let (status, progress, words) = run::ended(&links, self.units.len());
         let result = json!({ "childJobs": links });
-        handler
-            .run(COMPLETE, &[&id, &status, &progress, &result, &words])
-            .await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 5] = [
+            (&id, Type::TEXT),
+            (&status, Type::TEXT),
+            (&progress, Type::JSONB),
+            (&result, Type::JSONB),
+            (&words, Type::TEXT),
+        ];
+        handler.change(COMPLETE, &binds).await?;
 
         let now = now()?;
         for (unit, asked) in self.units.iter().zip(&asked) {
             let unit = sync::unit(&payload, &unit.scope).ok_or(Error::State)?;
             keep(handler, &unit, &asked.stand(&id, &now)).await?;
         }
-        Ok(id)
+        Ok(Started::Run(id))
     }
 
     async fn settled(
         &self,
-        handler: &Handler<'_>,
+        handler: &impl Writes,
         unit: &Selected,
         holds_conflicts: bool,
     ) -> Result<Option<Import>, Error> {
@@ -532,7 +590,7 @@ impl Fan<'_> {
     /// `enqueueIntegrationJob`. `Halt::Fail` is why the unit is refused.
     async fn import(
         &self,
-        handler: &Handler<'_>,
+        handler: &impl Writes,
         unit: &Selected,
         run: &str,
     ) -> Result<Asked, Halt> {
@@ -550,7 +608,10 @@ impl Fan<'_> {
         let snapshot = run::snapshot(chosen).map_err(fail)?;
 
         let [tenant, account, user] = &self.asks;
-        for row in handler.rows(ACTIVE, &[tenant, account, user]).await? {
+        for row in handler
+            .read(ACTIVE, &texts([tenant, account, user]))
+            .await?
+        {
             let import = Import::read(&row)?;
             if !import.is_own || !run::is_same_import(&at(&row, 8)?, scope, &snapshot) {
                 continue;
@@ -564,8 +625,9 @@ impl Fan<'_> {
             break;
         }
 
+        // Without a batch no such unit gets here.
         if unit.provider().to_lowercase() == PROVIDER {
-            let purse = &self.start.purse;
+            let purse = self.start.purse.as_ref().ok_or(Error::State)?;
             let units = self.plan["units"].as_array().into_iter().flatten();
             let mut planned = units.filter(|of| of["unitKey"] == unit.value["unitKey"]);
             let planned = planned.next().ok_or(Error::State)?;
@@ -582,16 +644,18 @@ impl Fan<'_> {
         Ok(Asked::New(id))
     }
 
-    async fn held(&self, handler: &Handler<'_>, id: &str) -> Result<Option<Import>, Error> {
+    async fn held(&self, handler: &impl Writes, id: &str) -> Result<Option<Import>, Error> {
         let [tenant, account, user] = &self.asks;
-        let rows = handler.rows(HOLD, &[tenant, account, user, &id]).await?;
+        let rows = handler
+            .read(HOLD, &texts([tenant, account, user, &id]))
+            .await?;
         rows.first().map(Import::read).transpose()
     }
 
     /// `enqueueSetNames`: asks the operator's extension. `Halt::Fail` is why the unit is refused.
     async fn request(
         &self,
-        handler: &Handler<'_>,
+        handler: &impl Writes,
         unit: &Selected,
         run: &str,
     ) -> Result<Asked, Halt> {
@@ -622,7 +686,7 @@ impl Fan<'_> {
 
         let key = requests::key(scope, &snapshot, self.start.context);
         requests::hold(handler, &key).await?;
-        if let Some(id) = requests::linked(handler, wanted, run).await? {
+        if let Some(id) = requests::linked(handler, wanted, run, unit.unit()).await? {
             let held = self.held(handler, &id).await?.ok_or(Error::State)?;
             return Ok(Asked::UnderWay(held));
         }
@@ -652,15 +716,20 @@ impl Fan<'_> {
     /// The durable job store's `enqueue`: the job, its first event and the notice of it.
     async fn enqueue(
         &self,
-        handler: &Handler<'_>,
+        handler: &impl Writes,
         id: &str,
         kind: &str,
         payload: &Value,
         progress: &Value,
     ) -> Result<(), Error> {
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 5] =
-            [&id, &kind, payload, progress, self.start.context];
-        let rows = handler.rows(JOB, &binds).await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 5] = [
+            (&id, Type::TEXT),
+            (&kind, Type::TEXT),
+            (payload, Type::JSONB),
+            (progress, Type::JSONB),
+            (self.start.context, Type::JSONB),
+        ];
+        let rows = handler.read(JOB, &binds).await?;
         let created: String = at(rows.first().ok_or(Error::State)?, 0)?;
         let mut snapshot = if kind != "catalog-sync-scope" {
             let told = Told {
@@ -688,16 +757,20 @@ impl Fan<'_> {
         ] {
             snapshot[member] = json!(at);
         }
-        handler.run(EVENT, &[&id, &snapshot]).await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 2] = [(&id, Type::TEXT), (&snapshot, Type::JSONB)];
+        handler.change(EVENT, &binds).await?;
         told(handler, id, 1).await
     }
 }
 
 /// Tells those who wait for a job of its newest event.
-pub(super) async fn told(handler: &Handler<'_>, id: &str, sequence: i32) -> Result<(), Error> {
+pub(super) async fn told(handler: &impl Writes, id: &str, sequence: i32) -> Result<(), Error> {
     let notice = durable_job_event_notice(DURABLE_JOB_STORE_SOURCE, id, sequence, &now()?);
     let notice = notice.ok_or(Error::State)?;
-    handler.rows(NOTIFY, &[&CHANNEL, &notice]).await.map(drop)
+    handler
+        .read(NOTIFY, &texts([&CHANNEL, &notice]))
+        .await
+        .map(drop)
 }
 
 pub(super) fn at<'a, T: FromSql<'a>>(row: &'a Row, column: usize) -> Result<T, Error> {

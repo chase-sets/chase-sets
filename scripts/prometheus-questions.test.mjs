@@ -105,6 +105,8 @@ describe("questions to Prometheus", () => {
             left("excepted", "/api/orders/:id/lines", 3),
             left("not-enabled", "/.well-known/ucp", 480),
             left("no-rule", "none", 12),
+            left("no-rule", "/api/identity/*", 10),
+            left("no-rule", "/api/*/usr_1", 9),
             left("no-rule", "/api/orders/::error::", 8),
           ],
         ][place],
@@ -116,7 +118,7 @@ describe("questions to Prometheus", () => {
       "What the API's native host leaves to the TypeScript API, pods of the last hour, in production:",
       "Requests it answered itself since each pod started (chase_sets_http_server_requests_total): platform-api-native 36.",
       `Requests it left, by reason (${metric}): excepted 3, not-enabled 500.`,
-      `The 50 routes it left most often (${metric}): not-enabled GET /.well-known/ucp 480, no-rule GET none 12, no-rule GET (other) 8, excepted GET /api/orders/:id/lines 3.`,
+      `The 50 routes it left most often (${metric}): not-enabled GET /.well-known/ucp 480, no-rule GET none 12, no-rule GET /api/identity/* 10, no-rule GET (other) 9, no-rule GET (other) 8, excepted GET /api/orders/:id/lines 3.`,
       "platform-api-native answered 36 of 539 requests itself (6.7 percent).",
     ]);
     for (const { url } of seen) {

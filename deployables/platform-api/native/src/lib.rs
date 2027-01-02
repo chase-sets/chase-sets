@@ -5,6 +5,7 @@
 mod agent_commerce;
 pub mod agent_grant_revocation;
 mod agent_tools;
+mod authenticity_cases;
 pub mod caller;
 pub mod config;
 mod errors;
@@ -20,12 +21,14 @@ pub mod policy_console;
 pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_bootstrap;
 pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
 pub mod session_capability;
 pub mod streams;
+mod unported;
 pub mod wakes;
 pub mod workers_stopped;
 
@@ -49,6 +52,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_agent_documents_api::CONTEXT,
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
+    &authenticity_cases::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_catalog_providers_api::CONTEXT,

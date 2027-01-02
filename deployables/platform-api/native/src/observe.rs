@@ -125,6 +125,22 @@ where
     }
 }
 
+/// `recordPlatformPolicyStaleServed`: a request was limited by rules this old, because they could not be read again.
+pub fn stale_limits(age: Duration) {
+    static AGE: LazyLock<Histogram<f64>> = LazyLock::new(|| {
+        let name = "chase_sets_platform_policy_stale_served_age_ms";
+        global::meter(SCOPE)
+            .f64_histogram(name)
+            .with_unit("ms")
+            .build()
+    });
+    let policy = [
+        KeyValue::new("policy_key", "platform-operations.rate-limits"),
+        KeyValue::new("context", "platform-operations"),
+    ];
+    AGE.record((age.as_secs_f64() * 1_000.0).round(), &policy);
+}
+
 /// The requests this process leaves to the TypeScript API, by the route they ask for and why. With the requests it
 /// answers they are all that reached it, but for its own health.
 pub struct Handovers {
@@ -150,7 +166,7 @@ impl Handovers {
     /// Counts a request. False where it is not to be relayed.
     pub fn count(&self, method: &Method, left: Left) -> bool {
         let (method, reason) = (named(method), left.why.name());
-        let route = left.route.map_or_else(|| "none".to_owned(), label);
+        let route = route_of(left);
         self.requests.add(
             1,
             &[
@@ -180,6 +196,15 @@ impl Handovers {
             );
         }
         true
+    }
+}
+
+/// What was asked for, as far as this build knows it.
+fn route_of(left: Left) -> String {
+    match (left.route, left.area) {
+        (Some(route), _) => label(route),
+        (None, Some(area)) => format!("{area}/*"),
+        (None, None) => "none".to_owned(),
     }
 }
 
@@ -226,6 +251,17 @@ fn label(template: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_has_no_route_is_labelled_by_how_it_begins() {
+        let left = |route, area| {
+            let why = crate::ownership::Why::NoRule;
+            route_of(Left { route, area, why })
+        };
+        assert_eq!(left(Some("/api/x/{id}"), None), "/api/x/:id");
+        assert_eq!(left(None, Some("/api/x")), "/api/x/*");
+        assert_eq!(left(None, None), "none");
+    }
 
     #[test]
     fn a_route_is_labelled_without_its_values() {

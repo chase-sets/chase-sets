@@ -451,13 +451,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALERTS,
             "function rejectionAnswer(",
             "\nexport function createRiskAlertRoutes(",
-            0x12fb_bb60_240f_06b7,
+            0x3c6d_aa94_a5ed_e994,
         ),
         (
             ALERTS,
             "app.post(\"/:alertId/actions\", async (c) => {",
             ROUTE,
-            0x9473_7013_73b9_c6bb,
+            0x679a_3fa1_8454_1345,
         ),
         (
             ALERT_SERVICES,

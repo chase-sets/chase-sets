@@ -66,6 +66,8 @@ const schemas = [
   "incumbent_inventory",
 ] as const;
 type Side = Readonly<Record<"channels" | "control" | "stock", PgTransactionalPool>>;
+/** A pool for each database a deployment has. Their schemas share one here, and Channels reads the stock inside a transaction. */
+type Pools = Readonly<Record<"admin" | "control" | "stock", PgTransactionalPool>>;
 // Made for this run and thrown away with it.
 const application = { id: "throwaway-app", secret: randomBytes(24).toString("hex"), ruName: "throwaway-runame" };
 const keyring = {
@@ -76,9 +78,9 @@ const keyring = {
   ]),
 };
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -98,7 +100,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const databases = schemas.map((schema) => schemaPool(raw, schema));
+  const raw = [pools.admin, pools.control, pools.stock];
+  const databases = schemas.map((schema, i) => schemaPool(raw[i % raw.length]!, schema));
   const side = (from: number): Side => ({
     channels: databases[from]!,
     control: databases[from + 1]!,
@@ -408,6 +411,12 @@ const gemMint = [
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
   { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
 ];
+/** A slab of a company that gives its grades as numbers. */
+const nineOf = (company: "rcg" | "ags" | "fcg") => [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds[company] },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.number9 },
+];
 const secrets = /access-for-|refresh-|throwaway-app|Bearer/u;
 
 const config = readFixture("CHANNELS_EBAY_LISTING_LABELS", name);
@@ -415,7 +424,11 @@ it.skipIf(!config)(
   "labels a seller's eBay listings natively with the incumbent's requests, answers and handback",
   async () => {
     if (!config) throw new Error("missing channels ebay listing labels fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      control: config.url.href,
+      stock: config.url.href,
+    });
     const ebay = await startEbay();
     vi.stubGlobal("fetch", ebay.fetch);
     /** What the incumbent wrote to its log since the last look, as the native job writes it. */
@@ -443,7 +456,7 @@ it.skipIf(!config)(
         .filter((line) => line.includes("label file"))
         .map((line) => line.replace(/(seconds_since_\w+)=\d+/gu, "$1"));
     try {
-      const { native, inc, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { native, inc, passwords } = await setup(pools, config.marker, config.major);
       const passes = new Map<Side, readonly Pass[]>([native, inc].map((side) => [side, []]));
       /** Whose pass is asking eBay. */
       let asking: Side = native;
@@ -504,16 +517,17 @@ it.skipIf(!config)(
         total?: number;
         /** Another card that is the same product. */
         like?: string;
-        /** The certificate of a PSA 10. */
+        /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
+        grader?: "rcg" | "ags" | "fcg";
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, like = card, slab } = given;
+        const { epid, total = 1, like = card, slab, grader } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + like;
-        const options = slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         await db.query(
           `INSERT INTO channels_inventory_item_facts
@@ -861,13 +875,13 @@ it.skipIf(!config)(
         console.info("a: the schedule");
 
         // The seller is shown which listings can get a label and why others cannot, and confirms some.
-        const slabbed = (certificate: string) => ({
+        const slabbed = (certificate: string, title = "slab on eBay", company = "275010", points = "275020") => ({
           sellerProduct: {
-            title: "slab on eBay",
+            title,
             itemCondition: {
               conditionDescriptors: [
-                ["27501", "275010", null],
-                ["27502", "275020", null],
+                ["27501", company, null],
+                ["27502", points, null],
                 ["27503", null, certificate],
               ].map(([id, value, additionalInformation]) => ({
                 conditionDescriptor: { conditionDescriptorId: id },
@@ -920,6 +934,20 @@ it.skipIf(!config)(
         await lists("b-list-after", "b");
         await selling("b-empty", {});
         await lists("b-empty", "b-empty");
+        // eBay calls AGS and FCG "Other", so a label needs a title that names the slab's company.
+        const graded = (grader: "rcg" | "ags" | "fcg", certificate: string, title: string, company = "2750123") => ({
+          stock: { slab: certificate, grader, epid: undefined },
+          made: { epid: null },
+          changes: slabbed(certificate, title, company, "275022"),
+        });
+        await selling("b-other", {
+          ags: graded("ags", "90000001", "Dragonite AGS 9"),
+          fcg: graded("fcg", "90000002", "Dragonite Forensic Card Grading 9"),
+          wrong: graded("ags", "90000003", "Dragonite FCG 9"),
+          open: graded("ags", "90000004", "Dragonite 9"),
+          rcg: graded("rcg", "90000005", "Dragonite", "2750117"),
+        });
+        await lists("b-other", "b-other");
         console.info("b: from a list to a label");
 
         // A list that cannot be read is tried again, and then the seller hears why.
@@ -1365,7 +1393,7 @@ it.skipIf(!config)(
         await pass("f-no-census", "f-down");
         ebay.hides.add("f-daily");
         await brings("f-daily", "done");
-        await spent(await bindingOf("f-daily"), 12, 1);
+        await spent(await bindingOf("f-daily"), 48, 1);
         await later(120, "f-daily");
         await pass("f-daily", "f-daily");
         // A listing with a label on its way is not offered again, and a list also shows what became of labels.
@@ -1699,6 +1727,7 @@ const RECEIPTS: readonly string[] = [
   "b-nothing-left=ran 0 0 0 | interval completed | processed 0 | done | plain set looked 1, dearer changed, liked refused (You can't revise this listing.), slab set looked 1 | calls 1 of 1+1 of 1+1 of 1+1 of 1",
   "b-list-after=ran 1 1 1 | interval completed | b items+search, itmbmanaged offers | processed 1 | ready | can label 2 dearer liked | labelled 4, variations 2, format 1, lot 1, marketplace 1, on-hold 1, stock 2, unmatched 1, several-items 1, listed-twice 1 | plain set looked 1, dearer changed, liked refused (You can't revise this listing.), slab set looked 1 | calls 1 of 1+1 of 1+1 of 1+1 of 1+1 of 1",
   "b-empty=ran 1 1 1 | interval completed | b-empty items+search | processed 1 | ready | can label | calls 1 of 1",
+  "b-other=ran 1 1 1 | interval completed | b-other items+search | processed 1 | ready | can label 3 ags fcg rcg | stock 2 | calls 1 of 1",
   "c-down-1=ran 1 1 0 | interval completed | c-down items+search | processed 1 | reading read partly tried 1, due in 20 s | calls 1 of 33",
   "c-down-2=ran 1 1 0 | interval completed | c-down items+search | processed 1 | reading read partly tried 2, due in 20 s | calls 2 of 33",
   "c-down-3=ran 1 1 0 | interval completed | c-down items+search | processed 1 | reading read partly tried 3, due in 20 s | calls 3 of 33",
@@ -1815,7 +1844,7 @@ const RECEIPTS: readonly string[] = [
   "f-down-5=ran 1 1 0 | interval completed | f-down search | processed 1 | done | one accepted in vain 5 due in 86400 s, two accepted in vain 5 due in 86400 s | 7 reads",
   "f-down-over=ran 1 1 1 | interval completed | f-down search | processed 1 | done | one accepted looked 1 due in 600 s, two accepted looked 1 due in 600 s | 8 reads",
   "f-no-census=ran 1 1 0 | interval completed | processed 1 | done | one accepted looked 1 in vain 1 due in 3600 s, two accepted looked 1 in vain 1 due in 3600 s | 8 reads",
-  "f-daily=ran 1 1 0 | interval completed | processed 1 | done | card accepted in vain 1 due in 3600 s | 14 reads",
+  "f-daily=ran 1 1 0 | interval completed | processed 1 | done | card accepted in vain 1 due in 3600 s | 50 reads",
   "f-waiting=ran 1 1 1 | interval completed | f-waiting items+search | processed 1 | ready | can label | waiting 1, labelled 1 | one unknown due later, two set | calls 1 of 1+1 of 1+1 of 1",
   "f-turn-1=ran 1 1 1 | interval completed | f-first items+search | processed 1 | ready | can label | labelled 1 | card set | calls 1 of 1+1 of 1+1 of 1 | done | card accepted due | calls 1 of 1+1 of 1",
   "f-turn-2=ran 1 1 1 | interval completed | f-second search | processed 1 | ready | can label | labelled 1 | card set | calls 1 of 1+1 of 1+1 of 1 | done | card set looked 1 | calls 1 of 1+1 of 1+1 of 1",
