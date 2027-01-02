@@ -293,7 +293,12 @@
   },
   "evidence": {
     "show_values": "Show values",
-    "show_values_hint": "Show the values for the selector chosen"
+    "show_values_hint": "Show the values for the selector chosen",
+    "search": "Find a card or product",
+    "search_hint": "Title, set or number, for example Electrode Jungle #2. This narrows the lists of every rule below.",
+    "search_apply": "Search",
+    "more_found": "These are the first 50. Search above to find others.",
+    "none_found": "Nothing matches. Search above for a card's title, set or number."
   },
   "proposed": {
     "title": "Proposed sets",

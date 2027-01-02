@@ -15,6 +15,10 @@
 //! JavaScript. A rule's fields are parallel lists, one entry per rule; Require buyer acknowledgment
 //! sends its rule's index.
 //!
+//! There are too many cards and products to list: the API lists 50 of each that match a search, and
+//! those the rules name. One search serves every rule of the form. A form sent with a search that its
+//! lists don't show yet is drawn again with them and writes nothing, as Enter in the field sends it.
+//!
 //! An invalid draft's diagnostics are shown, Validate is offered for a validated draft as well as
 //! a draft so a validated one can still be activated, and a write comes back here, under
 //! `/platform`. The effective times are drawn in the operator's zone and read in the zone the
@@ -119,7 +123,10 @@ pub struct Choice {
 #[serde(default, rename_all = "camelCase")]
 pub struct Selectors {
     pub catalog_items: Vec<Choice>,
+    /// Whether more cards match than are listed.
+    pub has_more_catalog_items: bool,
     pub products: Vec<Choice>,
+    pub has_more_products: bool,
     pub blueprints: Vec<Choice>,
     pub categories: Vec<Choice>,
     pub options: Vec<Choice>,
@@ -140,6 +147,20 @@ impl Selectors {
             _ => &[],
         }
     }
+
+    /// Whether a kind has more values that match than are listed.
+    pub fn has_more(&self, kind: &str) -> bool {
+        match kind {
+            "catalog-item" => self.has_more_catalog_items,
+            "product" => self.has_more_products,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a kind's values are found by a search, and never typed.
+pub fn is_searched(kind: &str) -> bool {
+    matches!(kind, "catalog-item" | "product")
 }
 
 /// The selector kinds, in admin-web's order.
@@ -257,6 +278,9 @@ pub struct Posted {
     pub buyer_acknowledgment: Vec<String>,
     /// `add`, `refresh` or a rule's index to remove: draw the form again and write nothing.
     pub rerow: Option<String>,
+    /// What the cards and products are searched by, and what those the form lists were.
+    pub search: String,
+    pub searched: String,
     pub effective_from: Entry<LocalDateTime>,
     pub effective_until: Entry<LocalDateTime>,
     /// The zone the Activate form was drawn in, which its times are read in.
@@ -269,13 +293,15 @@ pub struct Posted {
 #[derive(Clone, Debug, Serialize, ToJson)]
 pub struct Draft {
     pub policy_name: String,
+    /// What the cards and products listed match.
+    pub search: String,
     pub rows: Vec<Row>,
 }
 
 impl Draft {
     /// A new draft: admin-web's default name and one rule.
     pub fn fresh(o: Ops) -> Self {
-        Draft { policy_name: o.lep_default_policy_name().to_owned(), rows: vec![Row::new(1)] }
+        Draft { policy_name: o.lep_default_policy_name().to_owned(), search: String::new(), rows: vec![Row::new(1)] }
     }
 
     /// The draft a form posted.
@@ -301,15 +327,34 @@ impl Draft {
                 buyer_acknowledgment: checked(i),
             })
             .collect();
-        Draft { policy_name: posted.policy_name.clone(), rows }
+        Draft { policy_name: posted.policy_name.clone(), search: posted.search.trim().to_owned(), rows }
+    }
+
+    /// Where the values its rules choose among are read: the cards and products its search finds,
+    /// and those its rules name.
+    fn selectors_path(&self) -> String {
+        let search = Some(("search", self.search.as_str())).filter(|(_, words)| !words.is_empty());
+        let named = self.rows.iter().filter_map(|row| {
+            let id = row.selector_value.trim();
+            let name = match row.selector_kind.as_str() {
+                "catalog-item" => "catalogItemId",
+                "product" => "productId",
+                _ => return None,
+            };
+            (!id.is_empty()).then_some((name, id))
+        });
+        let pairs: Vec<String> =
+            search.into_iter().chain(named).map(|(name, value)| format!("{name}={}", segment(value))).collect();
+        if pairs.is_empty() { format!("{BASE}/selectors") } else { format!("{BASE}/selectors?{}", pairs.join("&")) }
     }
 
     /// The draft after a `rerow` button: a rule more (numbered after the highest `rule-N`, so
     /// its id is new), a rule less (never the last), or as it was, to show the values of the
-    /// selectors chosen. None for a write.
+    /// selectors chosen. So is a draft sent with a search its lists don't show yet. None for a write.
     pub fn rerowed(posted: &Posted) -> Option<Self> {
         let mut draft = Draft::of(posted);
-        match posted.rerow.as_deref()? {
+        let is_new_search = posted.intent == "create-draft" && draft.search != posted.searched.trim();
+        match posted.rerow.as_deref().or_else(|| is_new_search.then_some("refresh"))? {
             "add" => {
                 let highest = draft
                     .rows
@@ -346,12 +391,13 @@ fn number(text: &str) -> Option<f64> {
 }
 
 /// A rule as admin-web's `toPolicyRule` writes it. A selector value that is not one of its kind's
-/// values counts as none, as admin-web clears the value when the kind changes.
+/// values counts as none, as admin-web clears the value when the kind changes. Where a kind has no
+/// values listed the value was typed, but for a card and a product.
 pub fn rule(row: &Row, selectors: &Selectors) -> Value {
     let kind = row.selector_kind.as_str();
     let value = row.selector_value.trim();
     let listed = selectors.of(kind);
-    let chosen = if listed.is_empty() {
+    let chosen = if listed.is_empty() && !is_searched(kind) {
         Some(value).filter(|v| !v.is_empty())
     } else {
         listed.iter().find(|c| c.id == value).map(|c| c.id.as_str())
@@ -477,19 +523,20 @@ async fn draw(
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt);
-    let selectors_path = format!("{BASE}/selectors");
+    let o: Ops = req.t();
+    let draft = kept.draft.unwrap_or_else(|| Draft::fresh(o));
+    let selectors_path = draft.selectors_path();
     let read = tokio::try_join!(caller.read::<Overview>(BASE, CONTEXT), caller.read::<Selectors>(&selectors_path, CONTEXT));
     let (overview, selectors) = match read {
         Ok(read) => read,
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let o: Ops = req.t();
     let screen = EvidenceScreen {
         overview,
         selectors,
         validation: kept.validation,
         refusal: kept.refusal,
-        draft: kept.draft.unwrap_or_else(|| Draft::fresh(o)),
+        draft,
         can_draft: viewer.can(DRAFT),
         can_validate: viewer.can(VALIDATE),
         can_activate: viewer.can(ACTIVATE),
@@ -583,11 +630,12 @@ async fn act(
             };
         }
         "create-draft" => {
-            let selectors = match caller.read::<Selectors>(&format!("{BASE}/selectors"), CONTEXT).await {
+            let typed = draft.as_ref().expect("a draft is read for its write");
+            let selectors = match caller.read::<Selectors>(&typed.selectors_path(), CONTEXT).await {
                 Ok(selectors) => selectors,
                 Err(error) => return read_failed(&req, error, false),
             };
-            (format!("{BASE}/drafts"), draft.as_ref().map(|d| d.body(&selectors)).unwrap_or_default())
+            (format!("{BASE}/drafts"), typed.body(&selectors))
         }
         "reject" => (format!("{BASE}/drafts/{id}/reject"), json!({})),
         "rollback" => (format!("{BASE}/documents/{id}/rollback-draft"), json!({})),
@@ -673,12 +721,40 @@ mod tests {
         let slots = rule_of(&graded)["outcome"]["requiredSlots"].clone();
         let views: Vec<&Value> = slots.as_array().unwrap().iter().map(|slot| &slot["viewKind"]).collect();
         assert_eq!(views, ["front", "back"], "the launch rule for graded cards can be written here");
+        let gone = Row { selector_kind: "catalog-item".into(), selector_value: "cat_gone".into(), ..Row::new(1) };
+        assert_eq!(rule_of(&gone)["selector"]["catalogItemIds"], json!([]), "a card is never typed");
         let reviews = Row { selector_kind: "seller-reviews".into(), selector_value: "x".into(), ..Row::new(1) };
         assert_eq!(rule_of(&reviews)["selector"]["seller"]["minimumReviewCount"], Value::Null);
     }
 
     fn rule_of(row: &Row) -> Value {
         rule(row, &selectors())
+    }
+
+    #[test]
+    fn the_values_read_are_those_searched_for_and_those_the_rules_name() {
+        let row = |kind: &str, value: &str| Row { selector_kind: kind.into(), selector_value: value.into(), ..Row::new(1) };
+        let draft = |search: &str, rows: Vec<Row>| Draft { policy_name: "Slabs".into(), search: search.into(), rows };
+        assert_eq!(draft("", vec![Row::new(1), row("category", "cat_1")]).selectors_path(), format!("{BASE}/selectors"));
+        let rows = vec![row("catalog-item", "cat_1"), row("catalog-item", " "), row("product", "cat_1::a:b|c:-")];
+        assert_eq!(
+            draft("Mime #64 & co", rows).selectors_path(),
+            format!("{BASE}/selectors?search=Mime%20%2364%20%26%20co&catalogItemId=cat_1&productId=cat_1%3A%3Aa%3Ab%7Cc%3A-")
+        );
+    }
+
+    #[test]
+    fn a_draft_sent_with_a_new_search_is_drawn_again() {
+        let posted = |intent: &str, search: &str, searched: &str| Posted {
+            intent: intent.into(),
+            search: search.into(),
+            searched: searched.into(),
+            ..Posted::default()
+        };
+        assert_eq!(Draft::rerowed(&posted("create-draft", " Jungle ", "")).unwrap().search, "Jungle");
+        assert!(Draft::rerowed(&posted("create-draft", "", "Jungle")).is_some(), "cleared");
+        assert!(Draft::rerowed(&posted("create-draft", "Jungle ", "Jungle")).is_none(), "a write");
+        assert!(Draft::rerowed(&posted("reject", "Jungle", "")).is_none(), "another write");
     }
 
     #[test]
