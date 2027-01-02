@@ -43,6 +43,11 @@ import {
   type OpeningPrices,
   type UnlistedStockServices,
 } from "../../features/unlisted-stock/api/runtime";
+import {
+  createSameEarningsRuntime,
+  type OrderSaleTermsReader,
+  type SameEarningsServices,
+} from "../../features/same-earnings/api/runtime";
 import { createBuyerOfferPolicyRuntime } from "../../features/offer-policy/api/runtime";
 import { createOfferPaymentAuthorization } from "../../features/offer-payment-authorization/api/runtime";
 import { buyerInstrumentHandoff } from "../../features/offer-payment-authorization/integrations/payments/reconcile";
@@ -68,6 +73,8 @@ export type MarketplaceServiceOptions = Readonly<{
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
   /** Absent refuses every acceptance, like `not-mounted`. Only the API host binds it: the worker accepts no Offers. */
   offerOrderAdmission?: OfferOrderAdmissionCapability;
+  /** Absent where Ordering is not mounted: then no price preview is worked out. */
+  readOrderSaleTerms?: OrderSaleTermsReader;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
   /** Absent, Marketplace still works on one photo at a time, but shares no limit with other contexts. */
@@ -85,6 +92,7 @@ export type MarketplaceServices = Readonly<{
   managedOfferWork: ReturnType<typeof createManagedOfferWork>;
   listings: ReturnType<typeof createMarketplaceListingRuntime>;
   unlistedStock: UnlistedStockServices;
+  sameEarnings: SameEarningsServices;
   offers: ReturnType<typeof createMarketplaceOfferRuntime>;
   buyerOfferPolicies: ReturnType<typeof createBuyerOfferPolicyRuntime>;
   offerPaymentAuthorization: ReturnType<typeof createOfferPaymentAuthorization>;
@@ -238,6 +246,7 @@ export function createMarketplaceServices(
     managedOfferWork,
     listings,
     unlistedStock: createUnlistedStockRuntime({ db, listings, openingPrices: options.openingPrices }),
+    sameEarnings: createSameEarningsRuntime({ db, readOrderSaleTerms: options.readOrderSaleTerms }),
     offers,
     buyerOfferPolicies,
     offerPaymentAuthorization: createOfferPaymentAuthorization({ eventStore, db }),

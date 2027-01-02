@@ -173,6 +173,7 @@
     "offers",
     "reports",
     "reviews",
+    "same-earnings",
     "seller-desk",
     "seller-metrics",
     "unlisted-stock"
@@ -942,6 +943,11 @@
       "portName": "offerOrderAdmission",
       "providedBy": "ordering",
       "purpose": "Ask Ordering for a place among the seller's open orders before an Offer is accepted, so an acceptance over their Order Capacity is refused before anything commits."
+    },
+    {
+      "portName": "readOrderSaleTerms",
+      "providedBy": "ordering",
+      "purpose": "Read the postage rates, postage policy and Order Protection rate in force, so a price preview counts what an order costs without Marketplace querying Ordering storage."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -2551,6 +2557,11 @@
       "classification": "slice",
       "purpose": "Own post-transaction review behavior, review-summary read models, review eligibility, and UI contracts for the marketplace context.",
       "expectedConsumers": ["Internal marketplace module composition", "Discovery public-account presentation"]
+    },
+    "same-earnings": {
+      "classification": "slice",
+      "purpose": "Work out the prices that leave a seller the same from a card on Chase Sets, TCGplayer and eBay, and show them for the seller's own listings before anything changes.",
+      "expectedConsumers": ["Marketplace account API"]
     },
     "seller-desk": {
       "classification": "slice",

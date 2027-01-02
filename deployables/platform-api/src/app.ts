@@ -118,6 +118,7 @@ import {
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
   createOfferOrderAdmission,
+  createOrderSaleTermsReader,
   listOrdersHeldAfterLostDispute,
   listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
@@ -791,6 +792,7 @@ export function createPlatformApiHost(
       offerOrderAdmission: (orderingPool
         ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
         : { kind: "not-mounted" }) satisfies OfferOrderAdmissionCapability,
+      ...(orderingPool ? { readOrderSaleTerms: createOrderSaleTermsReader(orderingPool) } : {}),
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
       }),

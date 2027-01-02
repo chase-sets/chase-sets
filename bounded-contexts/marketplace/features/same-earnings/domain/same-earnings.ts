@@ -1,4 +1,4 @@
-import { buildPackagePlan, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
+import { buildPackagePlan, type PostagePolicy, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 
 /**
  * Prices that leave a seller the same from a card on Chase Sets, TCGplayer and eBay. Amounts are whole cents and rates
@@ -122,25 +122,32 @@ export function sameEarningsPrices(
   return { "chase-sets": told("chase-sets"), tcgplayer: told("tcgplayer"), ebay: told("ebay") };
 }
 
+/** What Ordering charges on every order now, and when it sends one as a letter. */
+export type OrderSaleTerms = Readonly<{
+  orderProtectionBps: number;
+  letterMinor: number;
+  parcelMinor: number;
+  parcelIncludedOunces: number;
+  parcelExtraOunceMinor: number;
+  postagePolicy: PostagePolicy;
+}>;
+
 /** How Chase Sets would ship this card, from its measure and the postage rates in force. */
 export function chaseSetsPostage(
   measure: ProductMeasureSnapshot,
-  rates: Readonly<{
-    letterMinor: number;
-    parcelMinor: number;
-    parcelIncludedOunces: number;
-    parcelExtraOunceMinor: number;
-  }>,
-): Pick<ChaseSetsTerms, "letterMinor" | "parcelMinor"> {
+  rates: Omit<OrderSaleTerms, "orderProtectionBps">,
+): Pick<ChaseSetsTerms, "letterMinor" | "letterUpToMinor" | "parcelMinor"> {
   const packed = (itemSubtotalAmount: string) =>
     buildPackagePlan({
       shippingOption: "standard",
       itemSubtotalAmount,
+      postagePolicy: rates.postagePolicy,
       lines: [{ productId: measure.productId, quantity: 1, measure }],
     }).packages[0]!;
   const ounces = packed("1000.00").billableWeightOunces;
   return {
     letterMinor: packed("0.01").mailpieceClass === "letter" ? rates.letterMinor : null,
+    letterUpToMinor: Math.round(rates.postagePolicy.maxLetterDeclaredValueAmount * 100),
     parcelMinor: rates.parcelMinor + Math.max(0, ounces - rates.parcelIncludedOunces) * rates.parcelExtraOunceMinor,
   };
 }

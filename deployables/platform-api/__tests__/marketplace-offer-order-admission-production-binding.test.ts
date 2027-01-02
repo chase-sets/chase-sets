@@ -30,7 +30,8 @@ function mountedCapability() {
       processorGateway: createFakePaymentProcessorGateway(),
     },
   });
-  return { capability: createServices.mock.calls[0]?.[1]?.offerOrderAdmission, orderingQuery };
+  const ports = createServices.mock.calls[0]?.[1];
+  return { capability: ports?.offerOrderAdmission, readOrderSaleTerms: ports?.readOrderSaleTerms, orderingQuery };
 }
 
 describe("marketplace-offer-order-admission-production-binding", () => {
@@ -44,5 +45,14 @@ describe("marketplace-offer-order-admission-production-binding", () => {
       "acc_seller",
     ]);
     expect(orderingQuery).toHaveBeenCalledWith(expect.stringContaining("FROM ordering_listing_quantities"), [[]]);
+  });
+
+  it("gives Marketplace's price preview Ordering's postage and protection, the compiled ones without a policy", async () => {
+    const { readOrderSaleTerms } = mountedCapability();
+    await expect(readOrderSaleTerms?.()).resolves.toMatchObject({
+      orderProtectionBps: 100,
+      letterMinor: 149,
+      parcelMinor: 499,
+    });
   });
 });
