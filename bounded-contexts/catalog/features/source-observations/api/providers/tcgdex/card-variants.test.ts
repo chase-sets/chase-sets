@@ -200,7 +200,11 @@ describe("the variants of a TCGdex card", () => {
     it("are not the holo that packs had, when the card has no other finish than that and its reverse foil", () => {
       const card = {
         variants: { holo: true, reverse: true },
-        variants_detailed: [version("holo", 3, { foil: "cosmos" }), plain[1]],
+        variants_detailed: [
+          version("holo", 3, { foil: "cosmos" }),
+          plain[1],
+          version("normal", 7, { subtype: "no-e-reader" }),
+        ],
       };
       expect(labels(card)).toEqual([
         ["Standard Set Foil*", "tcgplayer product:3"],

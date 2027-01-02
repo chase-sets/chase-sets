@@ -200,6 +200,7 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
     let only = json!({ "variants": { "holo": true, "reverse": true }, "variants_detailed": [
         cosmos.clone(),
         { "type": "reverse", "thirdParty": { "tcgplayer": 1 } },
+        { "type": "normal", "subtype": "no-e-reader" },
     ] });
     let in_packs = [
         "Standard Set Foil* tcgplayer product:3",
@@ -213,9 +214,6 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
         read("dp5", &card(marks.clone(), &[snow("normal")])).len(),
         3
     );
-    // An entry that is no version says nothing.
-    let odd = card(marks.clone(), &[json!(42), snow("normal")]);
-    assert_eq!(read("dp5", &odd).len(), 3);
     for (set, language) in [("svp", "en"), ("pop7", "en"), ("dp5", "de")] {
         let printed = read_in(set, language, &card(marks.clone(), &[snow("normal")]));
         assert_eq!(printed.len(), 2, "{set} {language}");

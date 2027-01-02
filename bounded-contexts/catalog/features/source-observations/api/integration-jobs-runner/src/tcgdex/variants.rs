@@ -694,6 +694,12 @@ fn is_standard(detail: &Value) -> bool {
     detail["size"].is_null() || detail["size"] == "standard"
 }
 
+/// `isNoSubtype`
+fn is_no_subtype(detail: &Value) -> bool {
+    let subtype = &detail["subtype"];
+    subtype.is_null() || subtype == "" || subtype == "unlimited"
+}
+
 /// `isOrdinaryPrint`
 fn is_ordinary_print(detail: &Value) -> bool {
     is_standard(detail)
@@ -704,8 +710,6 @@ fn is_ordinary_print(detail: &Value) -> bool {
 /// `specialPrintName`: its stamps in alphabetical order and then its foil. TCGdex's words for both are
 /// small, with dashes, and anything else is no name we know.
 fn special_print(detail: &Value) -> Option<String> {
-    let subtype = &detail["subtype"];
-    let is_plain = subtype.is_null() || subtype == "" || subtype == "unlimited";
     let foil = match &detail["foil"] {
         Value::Null => "",
         foil => foil.as_str()?,
@@ -713,7 +717,7 @@ fn special_print(detail: &Value) -> Option<String> {
     let mut names = special_stamps(detail);
     names.sort_unstable();
     let is_foil_alone = detail["type"] == "holo" && !foil.is_empty() && stamps(detail).is_empty();
-    if !is_standard(detail) || !is_plain || (names.is_empty() && !is_foil_alone) {
+    if !is_standard(detail) || !is_no_subtype(detail) || (names.is_empty() && !is_foil_alone) {
         return None;
     }
     let is_kept = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
@@ -737,7 +741,7 @@ fn with_special_prints(card: &mut Value, set: &str) {
         return;
     }
     let is_in_packs =
-        { details.iter() }.any(|of| is_ordinary_print(of) && of["type"] != "reverse");
+        { details.iter() }.any(|of| is_ordinary_print(of) && is_no_subtype(of) && (of["type"] == "normal" || of["type"] == "holo"));
     let names: Vec<_> = { details.iter().map(special_print) }
         .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
         .collect();

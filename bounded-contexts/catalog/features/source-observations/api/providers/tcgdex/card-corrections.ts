@@ -693,7 +693,10 @@ function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: st
 function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: string): Card {
   const details = card.variants_detailed ?? [];
   if (blackStarPromoSetIds.has(setId) || /^pop\d+$/.test(setId) || !details.some(isOrdinaryPrint)) return card;
-  const isInPacks = details.some((detail) => isOrdinaryPrint(detail) && detail.type !== "reverse");
+  const isInPacks = details.some(
+    (detail) =>
+      isOrdinaryPrint(detail) && isNoSubtype(detail.subtype) && ["normal", "holo"].some((of) => of === detail.type),
+  );
   const names = details.map(specialPrintName).map((name) => (name?.startsWith("foil:") && !isInPacks ? null : name));
   return {
     ...card,
@@ -731,10 +734,14 @@ function isOrdinaryPrint(detail: Readonly<Record<string, unknown>>): boolean {
   );
 }
 
+function isNoSubtype(subtype: unknown): boolean {
+  return [null, "", "unlimited"].some((of) => of === (subtype ?? null));
+}
+
 function specialPrintName(detail: Readonly<Record<string, unknown>>): string | null {
   const { size, subtype, type } = detail;
   const foil = detail.foil ?? "";
-  const isPlain = (size ?? "standard") === "standard" && [null, "", "unlimited"].some((of) => of === (subtype ?? null));
+  const isPlain = (size ?? "standard") === "standard" && isNoSubtype(subtype);
   const isFoilAlone = type === "holo" && foil !== "" && [detail.stamp ?? []].flat().length === 0;
   const stamps = [...specialStamps(detail)].sort();
   if (!isPlain || (stamps.length === 0 && !isFoilAlone) || typeof foil !== "string") return null;
