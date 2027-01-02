@@ -605,8 +605,9 @@ $function$`,
     ],
   },
   {
-    // No statement of this release or the one before names the table. A process of an earlier release
-    // that starts afterwards creates it again, empty, from its boot SQL and leaves it unused.
+    // No runtime query of this release or the one before uses the table. The release before still creates it
+    // at its own start, as every earlier one does, so a process of theirs that starts afterwards makes it
+    // again, empty, and it is not dropped a second time.
     migrationId: "20270102_drop_projection_checkpoint_waiters",
     description: "Drop the projection checkpoint waiters table that nothing reads or writes.",
     statements: ["SET LOCAL lock_timeout = '5s'", "DROP TABLE IF EXISTS platform_projection_checkpoint_waiters"],
