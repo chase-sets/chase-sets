@@ -267,7 +267,9 @@ const settleSeconds = 5 * 60;
 /**
  * Takes one card that is for sale here and may not be, however it came on sale, or one whose listings may go back. It
  * comes due again, later each time, until done. Each time it was put back on sale it is paused under a new name, because
- * a pause that something else ended is never Marketplace's to make again.
+ * a pause that something else ended, or that was let go, is never Marketplace's to make again. Once its listings may have
+ * begun to go back, `held_at` is the epoch, so the next pause has a new name and waits for nothing, also when the last one
+ * never finished.
  */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
   const { rows } = await db.query<OriginHold>(
@@ -279,7 +281,7 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
      UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
        hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}') THEN origin.hold_ids
          ELSE origin.hold_ids||$1::uuid END,
-       held_at=CASE WHEN next.settled THEN origin.held_at END,
+       held_at=CASE WHEN next.settled THEN 'epoch'::timestamptz END,
        retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$2))
      FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
      RETURNING origin.account_id AS "accountId",origin.item_id AS "itemId",origin.binding_id AS "bindingId",
