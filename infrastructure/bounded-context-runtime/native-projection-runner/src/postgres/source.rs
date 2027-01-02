@@ -3,10 +3,7 @@ use crate::{Fact, Replay, pass::Page, signals::Operation};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
-use tokio_postgres::{
-    Row,
-    types::{ToSql, Type},
-};
+use tokio_postgres::{Row, types::Type};
 
 /// What metrics call it.
 pub(super) const READ_STREAM: &str = "read_stream";

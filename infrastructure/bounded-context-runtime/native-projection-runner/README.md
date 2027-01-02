@@ -116,8 +116,7 @@ there. TypeScript reads 100 events whatever they weigh; the two leave the same r
 ## Statements a page repeats
 
 `Handler::prepare` prepares a text once in each transaction and keeps the statement for the
-rest of the page, as the runner does with its own ledger statements. So a handler prepares
-what it needs for each fact and holds nothing itself.
+rest of the page. So a handler prepares what it needs for each fact and holds nothing itself.
 
 - Nothing kept outlives its transaction. It is closed before the commit or the rollback, and
   a pass that ends in any other way gives up its connection.
@@ -138,6 +137,28 @@ does not reach any more gives its claim back in the same transaction (`UNCLAIM`)
 stored for a fact that nobody has applied. Where each fact that publishes ends the transaction
 (`ToOutput`), and where facts run alone, each is claimed and marked at its turn.
 
+## Round trips of a fact that runs alone
+
+Preparing a text takes a round trip, which pays only when the transaction sends it again. So
+the runner's own statements go out unnamed with the types of their parameters, and nothing of
+them stays on the session. Only a shared page prepares the ledger's, when it has more than
+eight facts to claim or mark. Apart from its handler, a fact that runs alone then takes
+
+1. one trip for `BEGIN`, the group's generation and the checkpoint,
+2. one for its claim, after both were checked,
+3. one that clears its cascade cursor and marks it applied, and
+4. one for the commit.
+
+The transaction that saves the checkpoint takes three: the first of these with the
+checkpoint's lock behind it, the save and the commit. The lock has a trip of its own when the
+last read of the checkpoint left open whether a crash had emptied it, since that is asked first.
+
+PostgreSQL runs what is sent together one after the other, as if each had waited for the answer
+before it. After the first that fails it refuses the rest of the transaction, and the first
+failure is the one reported. The lease and the time that is left are checked before each
+trip and not between its statements; no statement that writes shares one with the reads that
+decide whether it may.
+
 A handler's own writes need not take one either. `Handler::write` is `execute` for a write
 whose answer the handler does not read. In a page whose facts share a transaction it waits and
 is sent together with the next query, of this fact or a later one, or with the marks at the end
@@ -153,7 +174,8 @@ each query finds what was written before it.
   its writes are slow. It then rolls back at half of the pass, and its facts run alone.
 - Reactions, handlers that signal, jobs and facts that run alone send every write at once.
 
-A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
+A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run`, there and
+in a reaction or a fact that runs alone, prepare a
 text of the program once in the process, to learn what its parameters are, and then send it with them
 in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration
 changed what the statement needs, the work ends as `Error::Database` once in each process, which
