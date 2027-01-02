@@ -286,7 +286,7 @@ export function createCatalogProductMeasureSweepRunners({
     createScheduledJobRunner(type, 60_000, controlPlane, async () => {
       let held: string | null = null;
       const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
-        maxDurationMs: 5_000,
+        maxDurationMs: 10_000,
         sourcesAreCurrent: async () => {
           held = await readSourceHoldReason(runtime, [
             "catalog-item-projection",

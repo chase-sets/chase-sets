@@ -28,7 +28,7 @@ const SOURCES: &[&Replay] = &[&ITEMS, &BLUEPRINTS, &DIMENSIONS];
 /// `sweepPageSize`.
 pub(crate) const PAGE: usize = 50;
 /// `maxDurationMs`: no page is begun, and no item of one, later than this.
-const TURN: Duration = Duration::from_secs(5);
+const TURN: Duration = Duration::from_secs(10);
 /// How often an item is decided, when its stream moves each time.
 const TRIES: usize = 3;
 /// No item is decided again later than this. A statement may take 30 seconds, and the
