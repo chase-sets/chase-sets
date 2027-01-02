@@ -357,7 +357,16 @@ export async function broken(bench: Bench) {
     // Its listing ended before the host died. The draft that the other side made is still to come here.
     const rest = `the draft after a death at ${name}`;
     if (isStored) await compare.alone(rest, "native", ask("native"), "front", 200);
-    await corrected(bench, `a card after a death at ${name}`, ask, { source, stored: isStored ? [0, 0] : [2, 2] });
+    const stored = isStored ? ([0, 0] as const) : ([2, 2] as const);
+    const ids = await corrected(bench, `a card after a death at ${name}`, ask, { source, stored });
+    // What was one request at the other side is two here, so that the draft has another trace.
+    if (isStored)
+      for (const side of sides)
+        await databases
+          .on(side, "marketplace")
+          .query("UPDATE event_store_events SET trace_id = NULL, span_id = NULL WHERE stream_id = $1", [
+            `marketplace.listing-${draftOf(ids[side], source)}`,
+          ]);
     for (const context of ["inventory", "marketplace"] as const) await align(bench, context);
   }
   for (const death of strikes.deaths("marketplace.listing.created")) {

@@ -559,8 +559,8 @@ const CHANGES: &[&str] = &[
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // Those of photos need a bucket and the program that draws them, and no preview gives the host either. Correcting
-    // a graded card needs the bucket, for its photos go along. The others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
-    // staging alone.
+    // a graded card needs the bucket, for its photos go along. The others ask Stripe or check what it sent, and no
+    // preview gives it a key. The connector's drill signs in in staging alone.
     "POST /api/auth/staging-persona-sign-in",
     "POST /api/inventory/items/{id}/slab-correction",
     "POST /api/inventory/items/{id}/slab-correction/draft",
