@@ -12557,6 +12557,52 @@ pub struct ListingDifferences {
     pub ended: EndedListings,
 }
 
+/// The seller's listings that are stuck on a channel (Channels' `ListingsToFix`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingsToFix {
+    pub connections: Vec<ConnectionToFix>,
+    /// Listings with stock that were never put on sale.
+    pub drafts: u64,
+    /// Every reason there is, whatever the page is filtered by.
+    pub counts: Vec<ListingToFixCount>,
+    pub items: Vec<ListingToFix>,
+    pub next_cursor: Option<String>,
+}
+
+/// What stops a whole connection, said once.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionToFix {
+    pub connection_id: String,
+    pub provider_key: String,
+    /// `sync-not-started`, `sign-in` or `reconnect`.
+    pub problem: String,
+    pub listings: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingToFixCount {
+    /// `None` when the listing is stuck everywhere.
+    pub connection_id: Option<String>,
+    pub provider_key: Option<String>,
+    pub reason: String,
+    pub count: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingToFix {
+    pub connection_id: Option<String>,
+    pub provider_key: Option<String>,
+    pub listing_id: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub detail: Option<String>,
+    pub reason: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct EndedListings {
@@ -13162,6 +13208,14 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    /// The seller's listings that are stuck on a channel, of a connection and a reason when given,
+    /// fifty from `cursor`.
+    async fn listings_to_fix(
+        &self,
+        connection: Option<&str>,
+        reason: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<ListingsToFix, ApiError>;
     async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError>;
     /// Answer the differences `keys` names (`channels.manage`): `restore` sends Chase Sets' values,
     /// `keep` leaves the channel's.
@@ -13248,6 +13302,19 @@ impl ChannelCalls for Caller<'_> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn listings_to_fix(
+        &self,
+        connection: Option<&str>,
+        reason: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<ListingsToFix, ApiError> {
+        let query: Vec<String> = [("connection", connection), ("reason", reason), ("cursor", cursor)]
+            .into_iter()
+            .filter_map(|(name, value)| Some(format!("{name}={}", segment(value?))))
+            .collect();
+        self.read(&format!("/api/channels/listings-to-fix?{}", query.join("&")), CHANNELS).await
     }
 
     async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError> {

@@ -83,6 +83,16 @@ const stoppedListings = `stopped AS MATERIALIZED (
 const canContinue =
   "(stopped.newer OR (stopped.blocked_reason='outcome-unknown' AND stopped.publish_state<>'blocked'))";
 
+/**
+ * The listings `readUnconfirmedHolds` calls `unconfirmed`, as the queries `stopped`, `tried` and `unconfirmed` of a
+ * `WITH`. `$1` is the account and `$2` the connection, or null for all of them.
+ */
+export const unconfirmedListingsSql = `${stoppedListings}, unconfirmed AS (
+    SELECT stopped.connection_id,stopped.listing_id,stopped.blocked_at FROM stopped
+    JOIN tried ON tried.connection_id=stopped.connection_id AND tried.channel_listing_id=stopped.channel_listing_id
+    WHERE stopped.blocked_reason='outcome-unknown' AND ${canContinue} AND tried.tries>=${unconfirmedChanges.tries}
+  )`;
+
 export type StoppedListing = Readonly<{
   connectionId: string;
   channelListingId: string;

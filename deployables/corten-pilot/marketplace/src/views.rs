@@ -64,6 +64,7 @@ mod listing_evidence;
 mod listing_new_page;
 mod listing_page;
 mod listing_recovery_notice;
+mod listings_to_fix_page;
 mod location_card;
 mod market_following;
 mod market_nav;
@@ -162,6 +163,7 @@ pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
+pub use listings_to_fix_page::ListingsToFixPage;
 pub use location_card::{ArchiveForm, CreateForm, LocationCard, UpdateForm};
 pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
@@ -532,7 +534,7 @@ pub const PRICING_HEALTH: &[Component] = &[
 /// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
 /// the kit's Steps for a manual sync's and its Dialog for the question before unpairing.
 pub const CHANNELS: &[Component] =
-    &[ChannelsPage, ListingDifferencesPage, Fold, platform::ui::dialog::Dialog, platform::ui::steps::Steps];
+    &[ChannelsPage, ListingDifferencesPage, ListingsToFixPage, Fold, platform::ui::dialog::Dialog, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 

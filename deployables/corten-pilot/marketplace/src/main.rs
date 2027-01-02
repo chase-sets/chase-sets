@@ -53,6 +53,7 @@ mod listing;
 mod listing_differences;
 mod listing_new;
 mod listing_recovery;
+mod listings_to_fix;
 mod locations;
 mod market_following;
 mod marketplace_attempt;
