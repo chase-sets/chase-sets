@@ -14,7 +14,6 @@ const READS: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits/{accountId}",
     // To be ported.
-    "/api/inventory/items/{id}/slab-correction",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
 ];
 const CHANGES: &[&str] = &[
@@ -39,8 +38,6 @@ const CHANGES: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
     // To be ported.
-    "/api/inventory/items/{id}/slab-correction",
-    "/api/inventory/items/{id}/slab-correction/draft",
     "/api/marketplace/account/listings/{id}/activate-channel",
     "/api/marketplace/account/listings/{id}/target-price",
     "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",

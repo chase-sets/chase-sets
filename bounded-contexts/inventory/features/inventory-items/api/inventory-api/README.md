@@ -1,14 +1,14 @@
 # Inventory API
 
-Twenty-three reads of what a seller has in stock, where it came from and where it may be sold, three changes
-that put something in stock, two of where stock is kept, four of how much there is or is free, one of
-where it may be sold, three of what a checkout keeps, two of what becomes of what came back, four of what a
-channel's listings are, two of a seller's own record and three of a file to import, under `/api/inventory`,
-for the [native platform API](../../../../../../deployables/platform-api/native/README.md). Two more routes
-are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost comes to for each
-of many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names
-`inventory`. Both read and write the same tables, so requests may be split between them, and either answers
-a change the other made.
+Twenty-four reads of what a seller has in stock, where it came from and where it may be sold, three changes
+that put something in stock, two of where stock is kept, four of how much there is or is free, one of where it
+may be sold, three of what a checkout keeps, two of what becomes of what came back, four of what a channel's
+listings are, two of a seller's own record, three of a file to import and two of what a graded card is, under
+`/api/inventory`, for the [native platform API](../../../../../../deployables/platform-api/native/README.md).
+Two more routes are a `POST` and change nothing: which items a seller's own SKUs stand for, and what a cost
+comes to for each of many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS`
+names `inventory`. Both read and write the same tables, so requests may be split between them, and either
+answers a change the other made.
 
 | Route | Handler |
 | --- | --- |
@@ -18,6 +18,9 @@ a change the other made.
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
 | `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
 | `POST /items/{id}/offline-sales` | `offline_sales.rs` |
+| `GET /items/{id}/slab-correction` | `slab_correction.rs`, `selection.rs` |
+| `POST /items/{id}/slab-correction` | `slab_correction.rs`, `certificates.rs`, `new_items.rs`, `receipts.rs` |
+| `POST /items/{id}/slab-correction/draft` | `slab_correction.rs` |
 | `POST /items/{id}/holds` | `holds.rs` |
 | `POST /holds/{id}/release` | `holds.rs` |
 | `POST /checkout-reservations` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
@@ -64,11 +67,11 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/{skuId}/start-over` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
-Every route is here but the three of a graded card's correction, `GET` and `POST /items/{id}/slab-correction`
-and `POST /items/{id}/slab-correction/draft`. A test fails when another is not. The host relays the stream
+Every route is here, and a test fails when one is not. The host relays the stream
 `GET /import-batches/jobs/{jobId}/events` while it is not told where
 [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
-(`PLATFORM_CONTROL_DATABASE_URL`).
+(`PLATFORM_CONTROL_DATABASE_URL`), and the three routes of a graded card's correction while it has no bucket
+with the photos of listings or leaves Inventory's changes to the TypeScript API.
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. The source profiles that `GET /import-batches/sources` tells are those the
@@ -234,6 +237,27 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    certificate in the transaction that adds to it, or is refused.
 5. Where another change of the item was first, taking away is tried twice more on what there is then.
    Adding and correcting are 409 and can be sent again.
+
+## How a graded card is corrected
+
+A card's company, its grade and its certification number are part of what an item is. Somebody who corrects them
+therefore gets a new item, and has to have `listings.manage` as well.
+
+1. Nothing is touched before every reason against it was looked for, in one order: the item is not one graded card
+   in stock, it is kept for somebody, the details are no product of this card or the ones it has, another card has
+   the number, or the card is for sale on a channel or may be.
+   [`native-corrected-slabs`](../../../../../channels/features/ebay-listing-stock/api/native-corrected-slabs/README.md)
+   says the last.
+2. The card's listings then end, each in a change of its own in Marketplace, and the channels are asked once more.
+   They have to have heard of the end. Until then it is `unconfirmed`, and the same request goes on later.
+3. The card moves in one transaction: one copy leaves the item, and the new item comes into stock with its cost, the
+   day it was bought and its place. A cost that changes at the same moment stops the move, which then carries the
+   new one. The claim of the certificate is part of it.
+4. The item it was names the new one, so the same request again finds what it became and goes on from there. Other
+   details for the same item are `already-corrected`, with the id of what it is now.
+5. The seller's own eBay listing goes along, and a draft is made like the listing that ended last, with copies of its
+   photos. Whatever fails here, the card is corrected, and the answer says `unfinished`. `POST .../draft` finishes it.
+6. No step is undone when a later one fails. Inventory, Marketplace and Channels have a transaction each.
 
 ## How a sale is recorded
 
@@ -440,12 +464,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 
 ## Before the TypeScript routes go
 
-Two things are left to them that this host has to do itself first:
-
-1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB, which is a
-   file of 8 MiB as text in JSON.
-2. Correcting the company, grade and number of a graded card. It also ends the card's listings, makes a new draft
-   and asks Channels where else the card is for sale, which the TypeScript API does in its own process.
+One thing is left to them that this host has to do itself first: a file above the limits of "How a file is sent".
+The largest request the TypeScript API takes is 18 MiB, which is a file of 8 MiB as text in JSON.
 
 ## Database access
 
@@ -497,6 +517,14 @@ For its changes it also needs:
    `SELECT`, `INSERT` and `UPDATE` on `inventory_import_commit_inputs`.
 6. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
+
+To correct a graded card, and to show what it can be, it also reads `DATABASE_URL_CHANNELS`,
+`DATABASE_URL_COMMERCIAL_TERMS` and `DATABASE_URL_IDENTITY`, and the settings
+`MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL` and
+`MARKETPLACE_LISTING_PHOTO_S3_*`. Its login needs what
+[Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-inventory-asks) and
+[Channels](../../../../../channels/features/ebay-listing-stock/api/native-corrected-slabs/README.md#database-access)
+list for it.
 
 ## What it refuses and what it keeps
 
@@ -574,11 +602,19 @@ For its changes it also needs:
     seller with more than 1 MiB of them, about 33,000 items, or of different selections of options gets the file
     from the TypeScript API. PostgreSQL adds up both before it sends either. A host with more memory holds more.
 
+30. A draft of a corrected card whose account has no terms in force is 500 here. The TypeScript answers 400 with a
+    sentence. In the answer of a correction both say `unfinished`.
+
+31. Where the connection ends before the COMMIT that moves a corrected card is answered, this host reads the card
+    again and goes on from what it finds. The TypeScript answers 500, and asking again goes on from there.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. `native-agent-inventory-parity.test.ts` and
+compares the status, headers and body of each answer. `native-slab-correction-parity.test.ts` does so for
+graded cards that are corrected, with the listings, photos and eBay listings they have, and compares what
+Inventory, Marketplace and Channels store. `native-agent-inventory-parity.test.ts` and
 `native-agent-inventory-changes-parity.test.ts` do so for what agents read and change, and compare what is kept of each
 call. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

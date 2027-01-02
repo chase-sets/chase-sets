@@ -5,7 +5,7 @@ use crate::{
     sha256,
 };
 pub use chase_sets_object_storage::Settings as BucketSettings;
-use chase_sets_object_storage::{Bucket, Public, address};
+use chase_sets_object_storage::{Bucket, Fault, Public, address};
 use chase_sets_picture_maker::{self as maker, Maker, said};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
@@ -33,11 +33,31 @@ pub struct Settings<'a> {
     pub public_url: &'a str,
 }
 
+/// Where photos are kept, and where anyone reads them.
+pub struct Files {
+    bucket: Bucket,
+    base: String,
+}
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Files")
+    }
+}
+
+/// A picture that is kept a second time.
+#[derive(Debug)]
+pub struct Copied {
+    pub from: String,
+    pub to: String,
+    /// The most bytes it can have.
+    pub most: usize,
+}
+
 /// Where photos are made and kept.
 pub struct Studio {
     maker: Maker,
-    bucket: Bucket,
-    base: String,
+    files: Files,
 }
 
 impl std::fmt::Debug for Studio {
@@ -82,15 +102,9 @@ pub struct Drawn {
     pub bodies: Vec<Vec<u8>>,
 }
 
-impl Studio {
+impl Files {
     /// None where a setting cannot be used.
-    pub fn new(settings: Settings<'_>) -> Option<Self> {
-        let Settings {
-            maker,
-            library,
-            bucket,
-            public_url,
-        } = settings;
+    pub fn new(bucket: BucketSettings<'_>, public_url: &str) -> Option<Self> {
         let host = ["https://", "http://"]
             .iter()
             .find_map(|scheme| public_url.strip_prefix(scheme));
@@ -98,9 +112,60 @@ impl Studio {
             !host.is_empty() && !host.contains(|of: char| of.is_whitespace() || "?#@".contains(of))
         });
         is_base.then_some(Self {
-            maker: Maker::new(maker, library)?,
             bucket: Bucket::new(bucket)?,
             base: public_url.into(),
+        })
+    }
+
+    /// Keeps each of these pictures under another key as well, and says where that is read. None for one that is
+    /// not there. Every copy has ended once this has, and what was kept before a failure stays.
+    pub async fn copies(&self, of: &[Copied]) -> Result<Vec<Option<String>>, Miss> {
+        let ended = join_all(of.iter().map(|one| self.copy(one))).await;
+        let unkept = |fault: Fault| Miss::Unkept(fault.code());
+        ended.into_iter().map(|one| one.map_err(unkept)).collect()
+    }
+
+    async fn copy(&self, Copied { from, to, most }: &Copied) -> Result<Option<String>, Fault> {
+        let Some(bytes) = self.bucket.get(from, *most).await? else {
+            return Ok(None);
+        };
+        self.put(to, &bytes).await?;
+        Ok(Some(address(&self.base, to)))
+    }
+
+    /// Whether something is kept under every key. None of it is read.
+    pub async fn are_kept(&self, keys: &[&str]) -> Result<bool, Miss> {
+        for found in join_all(keys.iter().map(|key| self.bucket.object(key, 0))).await {
+            if found.map_err(|fault| Miss::Unkept(fault.code()))?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn put(&self, key: &str, bytes: &[u8]) -> Result<(), Fault> {
+        let picture = Public {
+            key,
+            bytes,
+            content_type: "image/webp",
+            cache_control: CACHED,
+        };
+        self.bucket.put(picture).await
+    }
+
+    async fn remove(&self, keys: &[String]) {
+        if !keys.is_empty() {
+            let _ = self.bucket.delete(keys).await;
+        }
+    }
+}
+
+impl Studio {
+    /// None where a setting cannot be used.
+    pub fn new(settings: Settings<'_>) -> Option<Self> {
+        Some(Self {
+            maker: Maker::new(settings.maker, settings.library)?,
+            files: Files::new(settings.bucket, settings.public_url)?,
         })
     }
 
@@ -127,21 +192,14 @@ impl Studio {
         keys: Vec<String>,
         bodies: &[Vec<u8>],
     ) -> Result<Vec<(String, String)>, Miss> {
-        let puts = keys.iter().zip(bodies).map(|(key, bytes)| {
-            self.bucket.put(Public {
-                key,
-                bytes,
-                content_type: "image/webp",
-                cache_control: CACHED,
-            })
-        });
-        let ended = join_all(puts).await;
+        let puts = keys.iter().zip(bodies);
+        let ended = join_all(puts.map(|(key, bytes)| self.files.put(key, bytes))).await;
         if let Some(fault) = ended.iter().find_map(|put| put.as_ref().err()) {
             self.remove(&keys).await;
             return Err(Miss::Unkept(fault.code()));
         }
         let placed = keys.into_iter().map(|key| {
-            let read = address(&self.base, &key);
+            let read = address(&self.files.base, &key);
             (key, read)
         });
         Ok(placed.collect())
@@ -149,15 +207,13 @@ impl Studio {
 
     /// What is kept under a key, or None where there is nothing. More than `most` bytes are a miss.
     pub async fn kept(&self, key: &str, most: usize) -> Result<Option<Vec<u8>>, Miss> {
-        let kept = self.bucket.get(key, most).await;
+        let kept = self.files.bucket.get(key, most).await;
         kept.map_err(|fault| Miss::Unkept(fault.code()))
     }
 
     /// Removes pictures that no listing names. What storage does not do now stays.
     pub async fn remove(&self, keys: &[String]) {
-        if !keys.is_empty() {
-            let _ = self.bucket.delete(keys).await;
-        }
+        self.files.remove(keys).await;
     }
 }
 
