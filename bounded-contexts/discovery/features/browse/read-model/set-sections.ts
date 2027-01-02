@@ -58,5 +58,5 @@ export async function readSetSections(
 /** "Galarian Gallery" of "Crown Zenith Galarian Gallery", beside its release's name. */
 function sectionName(name: string, release: string): string {
   const own = name.startsWith(release) ? name.slice(release.length) : "";
-  return /^(?:: | - | )(\S.*)$/.exec(own)?.[1] ?? name;
+  return /^(?:: | - | )(\S.*)$/s.exec(own)?.[1] ?? name;
 }

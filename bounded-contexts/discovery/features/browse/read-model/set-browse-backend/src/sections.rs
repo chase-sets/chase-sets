@@ -1,5 +1,5 @@
 //! The sections of a release, as the galleries printed with it are: `set-sections.ts`.
-use crate::{ReferenceRecord, SET_TYPES};
+use crate::{ReferenceRecord, SET_TYPES, js_whitespace};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -99,7 +99,7 @@ fn section_name<'a>(name: &'a str, release: &str) -> &'a str {
         [": ", " - ", " "]
             .iter()
             .filter_map(|of| rest.strip_prefix(of))
-            .find(|own| own.starts_with(|c: char| !c.is_whitespace()))
+            .find(|own| own.starts_with(|c| !js_whitespace(c)))
     });
     own.unwrap_or(name)
 }
@@ -114,7 +114,7 @@ mod tests {
         let statement = RELEASE_AND_SECTIONS.replace("'section-of'", "'${SECTION_OF}'");
         assert!(incumbent.contains(&statement));
         assert!(incumbent.contains(&format!("const SECTION_OF = \"{SECTION_OF}\";")));
-        assert!(incumbent.contains("/^(?:: | - | )(\\S.*)$/"));
+        assert!(incumbent.contains("/^(?:: | - | )(\\S.*)$/s"));
     }
 
     #[test]
