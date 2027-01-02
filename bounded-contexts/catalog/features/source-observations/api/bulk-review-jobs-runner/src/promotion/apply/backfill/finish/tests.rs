@@ -205,6 +205,24 @@ fn a_corrected_name_comes_with_the_finish() {
 }
 
 #[test]
+fn an_item_gets_a_better_name_for_the_finish_it_has() {
+    let (mut world, stream) = promoted();
+    let mut named = finish(STANDARD, &["normal"], &["product:1"]);
+    named["cardVariantLabel"] = "Special Print - Cosmos Foil".into();
+    says(&mut world, &named);
+    assert_eq!(run(&mut world, "job_2").status, "promoted");
+    assert_eq!(has(&world, FIELD), "Special Print - Cosmos Foil");
+    assert_eq!(products(&world), ["product:1"]);
+    assert_eq!(run(&mut world, "job_3").status, SKIPPED);
+
+    let own = json!({ "fieldId": FIELD, "value": "My Own Foil" });
+    world.add(&stream, FIELD_SET, own);
+    says(&mut world, &standard());
+    assert_eq!(run(&mut world, "job_4").status, SKIPPED);
+    assert_eq!(has(&world, FIELD), "My Own Foil");
+}
+
+#[test]
 fn a_finish_that_says_nothing_of_the_item_changes_none() {
     let mut other = foil();
     other["cardNumber"] = "8".into();

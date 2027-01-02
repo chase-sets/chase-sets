@@ -1591,6 +1591,9 @@ function correctableFinishFieldId(
  * describe this Item: the card has no print in the approved finish any more, and no other candidate
  * holds the new one. A finish nobody knows says nothing of the Item's own, but the card's other facts
  * still count. An Item whose finish was corrected before can also go back to the approved one.
+ *
+ * So does a card in the approved finish that has another name by now, such as the stamp a set's reverse foils
+ * have: the variant key tells products apart, and its label only says what to call it.
  */
 async function refinishedMembers(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -1609,7 +1612,8 @@ async function refinishedMembers(
       current?.kind !== "pokemon-card"
     )
       continue;
-    if (correctedBefore && identifiesSameProduct(approved, current)) {
+    const isRenamed = approved.cardVariantLabel.trim() !== current.cardVariantLabel.trim();
+    if ((correctedBefore || isRenamed) && identifiesSameProduct(approved, current)) {
       refinished.push(member);
       continue;
     }

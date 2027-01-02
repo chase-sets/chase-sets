@@ -21,7 +21,8 @@ fn is_tcgdex_card(of: &source::Revision) -> bool {
 
 /// The records whose card has another finish than the approved one and that still describe this
 /// Item: the card has no print in the approved finish any more, and no other candidate holds the
-/// new one. An Item whose finish was corrected before can also go back to the approved one.
+/// new one. An Item whose finish was corrected before can also go back to the approved one, and a
+/// card in the approved finish can have another name for it by now.
 pub async fn refinished<'a, S: Store>(
     store: &mut S,
     unit: Unit<'_>,
@@ -38,7 +39,9 @@ pub async fn refinished<'a, S: Store>(
             continue;
         }
         let (approved, now) = (approved.facts(), current.facts());
-        let is_back = is_corrected && facts::same_product(approved, now);
+        let label = |of: &Value| text(of, "cardVariantLabel").map(|label| js::trim(label).to_owned());
+        let is_renamed = label(approved) != label(now);
+        let is_back = (is_corrected || is_renamed) && facts::same_product(approved, now);
         let is_printed = text(approved, "cardVariantSourceKey")
             .is_some_and(|source| now["variants"][source] == true);
         if !is_back && (is_printed || !facts::changes_finish(approved, now)) {

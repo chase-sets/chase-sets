@@ -834,11 +834,16 @@ it.skipIf(!config)(
           await matched(label, [await pokemon("obs_elsewhere_" + label, `88${at}`, filed(label, `88${at}`, given))]);
         await pictured("p-elsewhere", await submit());
         // TCGdex learns the finish an applied card was printed in. Its Item gets that one, and gives up the products
-        // of the other, unless the card has both, nobody knows the new one or another candidate holds it.
+        // of the other, unless the card has both, nobody knows the new one or another candidate holds it. The finish it
+        // has can also get a better name.
         await scene("finished");
         const printedIn = {
           standard: [{ key: "standard", displayName: "Standard Set", sourceKey: "normal" }, { normal: true }],
           foil: [{ key: "holofoil", displayName: "Standard Set Foil", sourceKey: "holo" }, { holo: true }],
+          named: [
+            { key: "standard", displayName: "Special Print - Cosmos Foil", sourceKey: "normal" },
+            { normal: true },
+          ],
           both: [
             { key: "holofoil", displayName: "Standard Set Foil", sourceKey: "holo" },
             { normal: true, holo: true },
@@ -886,6 +891,7 @@ it.skipIf(!config)(
           unknown: ["unknown"],
           "unknown and rarer": ["unknown", "Rare"],
           taken: ["foil"],
+          named: ["named"],
         } as const satisfies Record<string, readonly [keyof typeof printedIn, string?]>;
         for (const [at, label] of Object.keys(learned).entries())
           await matched(label, [await inFinish("obs_finish_" + at, `40${at}`, "standard", "first")]);
@@ -2112,14 +2118,14 @@ const RECEIPTS: readonly string[] = [
   "p-elsewhere=ran 3 3 3 0 | processed 3",
   "p-elsewhere-says=drawn: promoted create; page: promoted create asset-processing-failed; unavailable: promoted create asset-processing-failed",
   "p-elsewhere-kept=3 asked, 7 kept",
-  "p-finished=ran 7 7 3 0 | processed 7",
-  "p-finished-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: promoted create; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished=ran 8 8 4 0 | processed 8",
+  "p-finished-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; named: promoted create; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: promoted create; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-kept=0 asked, 0 kept",
-  "p-finished-again=ran 7 7 0 0 | processed 7",
-  "p-finished-again-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished-again=ran 8 8 0 0 | processed 8",
+  "p-finished-again-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil: skipped-not-eligible Catalog Merge Candidate application is already complete.; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; named: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-again-kept=0 asked, 0 kept",
-  "p-finished-back=ran 7 7 2 0 | processed 7",
-  "p-finished-back-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-finished-back=ran 8 8 2 0 | processed 8",
+  "p-finished-back-says=both: skipped-not-eligible Catalog Merge Candidate application is already complete.; foil and rarer: promoted create; foil: promoted create; holder: skipped-not-eligible Catalog Merge Candidate application is already complete.; named: skipped-not-eligible Catalog Merge Candidate application is already complete.; taken: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown and rarer: skipped-not-eligible Catalog Merge Candidate application is already complete.; unknown: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-finished-back-kept=0 asked, 0 kept",
   "p-renamed=ran 4 4 2 0 | processed 4",
   "p-renamed-says=corrected and foil: promoted create; corrected: promoted create; the same: skipped-not-eligible Catalog Merge Candidate application is already complete.; titled by an operator: skipped-not-eligible Catalog Merge Candidate application is already complete.",

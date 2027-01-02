@@ -2874,6 +2874,39 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(linked()).toEqual(["product:9"]);
     });
 
+    it("takes a better name for the finish it has, once, and keeps the products that are still named", async () => {
+      const product = (externalKey: string) => ({ providerKey: "tcgplayer", externalKey });
+      const products = (...keys: string[]) => ({ externalCatalogItemReferences: keys.map(product) });
+      const fixture = await arrange([card(products("product:1", "product:9"))], null, undefined, {
+        proposedCatalogItemFacts: facts,
+        proposedExternalCatalogItemReferences: [product("product:1"), product("product:9")] as never,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const renamed = { cardVariantLabel: "Special Print - Cosmos Foil", ...products("product:1") };
+      fixture.recordObservation(card(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
+      expect(fixture.item().externalCatalogItemReferences.map(({ externalKey }) => externalKey)).toEqual(["product:1"]);
+
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("keeps an operator's name for the finish when the provider's changes", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "card-variant" as FieldId,
+          value: "My Own Foil",
+        }),
+      );
+      fixture.recordObservation(card({ cardVariantLabel: "Special Print - Cosmos Foil" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["My Own Foil"]);
+    });
+
     it("takes a corrected rarity when its finish stays", async () => {
       const fixture = await arrangeApplied();
       fixture.recordObservation(card({ rarity: "Uncommon" }, "2").observation);
