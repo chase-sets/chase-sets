@@ -1,0 +1,287 @@
+# What pricing-catalog-input-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event catalog.catalog-item.archived 1
+event catalog.catalog-item.category-assigned 4
+event catalog.catalog-item.category-removed 1
+event catalog.catalog-item.created 5
+event catalog.catalog-item.display-identity-resolved 3
+event catalog.catalog-item.external-catalog-item-reference-linked 2
+event catalog.catalog-item.external-catalog-item-reference-unlinked 1
+event catalog.catalog-item.external-product-reference-linked 2
+event catalog.catalog-item.external-product-reference-unlinked 1
+event catalog.catalog-item.field-value-cleared 1
+event catalog.catalog-item.field-value-set 6
+event catalog.catalog-item.published 1
+event catalog.catalog-item.retired 1
+event catalog.category.archived 1
+event catalog.category.created 3
+event catalog.category.deprecated 1
+event catalog.category.published 3
+event catalog.category.revised 2
+event catalog.reference-record.archived 1
+event catalog.reference-record.created 8
+event catalog.reference-record.deprecated 1
+event catalog.reference-record.published 1
+event catalog.reference-record.revised 1
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 42 events b9d96480
+  41
+select pricing_catalog_item_inputs bc408ec7
+  {"catalog_item_id":"ci_a","language_code":"en","title":"Charizard ex","subtitle":"Special Illustration Rare","status":"active","category_ids":["cat_a"],"product_line_reference_id":"ref_line","product_line_name":"Scarlet & Violet Series","product_line_version":2,"slug":"charizard-ex-special-illustration-rare-ci-a-8dax0h","updated_at":"2026-07-01 00:00:23+00"}
+  {"catalog_item_id":"ci_b","language_code":"en","title":"Pikachu","subtitle":null,"status":"archived","category_ids":[],"product_line_reference_id":null,"product_line_name":null,"product_line_version":2,"slug":"pikachu-ci-b-7jc3xk","updated_at":"2026-07-01 00:00:20+00"}
+  {"catalog_item_id":"ci_c","language_code":"en","title":"Café & Booster Box","subtitle":null,"status":"archived","category_ids":[],"product_line_reference_id":"ref_line_1","product_line_name":"First","product_line_version":3,"slug":"cafe-and-booster-box-ci-c-7tbpmj","updated_at":"2026-07-01 00:00:38+00"}
+select pricing_catalog_category_inputs 796bf4bd
+  {"category_id":"cat_a","name":"Pokémon TCG","status":"active","updated_at":"2026-07-01 00:00:02+00","last_stream_version":3}
+  {"category_id":"cat_b","name":"Magic","status":"deprecated","updated_at":"2026-07-01 00:00:04+00","last_stream_version":2}
+select pricing_catalog_reference_inputs f9cf8f0e
+  {"catalog_item_id":"ci_a","field_id":"set","reference_id":"ref_set","updated_at":"2026-07-01 00:00:10+00","last_stream_version":2}
+  {"catalog_item_id":"ci_b","field_id":"set","reference_id":null,"updated_at":"2026-07-01 00:00:19+00","last_stream_version":3}
+  {"catalog_item_id":"ci_c","field_id":"line","reference_id":"ref_line_2","updated_at":"2026-07-01 00:00:37+00","last_stream_version":4}
+  {"catalog_item_id":"ci_c","field_id":"other","reference_id":"ref_line_1","updated_at":"2026-07-01 00:00:38+00","last_stream_version":5}
+  {"catalog_item_id":"ci_c","field_id":"set","reference_id":"ref_back","updated_at":"2026-07-01 00:00:36+00","last_stream_version":3}
+  {"catalog_item_id":"ci_unseen","field_id":"set","reference_id":"ref_set","updated_at":"2026-07-01 00:00:39+00","last_stream_version":1}
+select pricing_catalog_reference_records 266b3886
+  {"reference_id":"ref_back","type_key":"set","name":"Back","relationships":"[{\"referenceId\": \"ref_loop\", \"relationshipType\": \"part-of\"}]","status":"draft","updated_at":"2026-07-01 00:00:35+00","last_stream_version":1}
+  {"reference_id":"ref_line","type_key":"product-line","name":"Scarlet & Violet Series","relationships":"[]","status":"draft","updated_at":"2026-07-01 00:00:23+00","last_stream_version":2}
+  {"reference_id":"ref_line_1","type_key":"product-line","name":"First","relationships":"[]","status":"draft","updated_at":"2026-07-01 00:00:33+00","last_stream_version":1}
+  {"reference_id":"ref_line_2","type_key":"product-line","name":"Second","relationships":"[]","status":"draft","updated_at":"2026-07-01 00:00:32+00","last_stream_version":1}
+  {"reference_id":"ref_loop","type_key":"set","name":"Loop","relationships":"[{\"referenceId\": \"ref_back\", \"relationshipType\": \"part-of\"}, {\"referenceId\": \"ref_line\", \"relationshipType\": \"part-of\"}]","status":"draft","updated_at":"2026-07-01 00:00:34+00","last_stream_version":1}
+  {"reference_id":"ref_set","type_key":"set","name":"Obsidian Flames","relationships":"[{\"weight\": 1000000000000000000000, \"referenceId\": \"ref_line\", \"relationshipType\": \"part-of\"}]","status":"deprecated","updated_at":"2026-07-01 00:00:40+00","last_stream_version":3}
+  {"reference_id":"ref_y","type_key":"rarity","name":"Rare","relationships":"[]","status":"draft","updated_at":"2026-07-01 00:00:24+00","last_stream_version":1}
+select pricing_external_product_reference_inputs ee17953f
+  {"provider_key":"ebay","external_key":"9001","catalog_item_id":"ci_a","catalog_product_key":"ci_a::condition:NM|finish:Holofoil|Language:en","selected_options":"[{\"optionId\": \"Holofoil\", \"dimensionId\": \" finish \"}, {\"optionId\": \"NM\", \"dimensionId\": \"condition\"}, {\"optionId\": \"en\", \"dimensionId\": \"Language\"}]","updated_at":"2026-07-01 00:00:28+00"}
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  {"provider_key":"ebay","external_key":"501","catalog_item_id":"ci_a","updated_at":"2026-07-01 00:00:25+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000001","stream_id":"catalog.category-cat_a","stream_version":"1","global_position":"1","event_type":"catalog.category.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000002","stream_id":"catalog.category-cat_a","stream_version":"2","global_position":"2","event_type":"catalog.category.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000003","stream_id":"catalog.category-cat_a","stream_version":"3","global_position":"3","event_type":"catalog.category.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000004","stream_id":"catalog.category-cat_b","stream_version":"1","global_position":"4","event_type":"catalog.category.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000005","stream_id":"catalog.category-cat_b","stream_version":"2","global_position":"5","event_type":"catalog.category.deprecated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000006","stream_id":"catalog.category-cat_c","stream_version":"1","global_position":"6","event_type":"catalog.category.archived","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000007","stream_id":"catalog.reference-record-ref_line","stream_version":"1","global_position":"7","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000008","stream_id":"catalog.reference-record-ref_set","stream_version":"1","global_position":"8","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000009","stream_id":"catalog.reference-record-ref_set","stream_version":"2","global_position":"9","event_type":"catalog.reference-record.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000010","stream_id":"catalog.item-ci_a","stream_version":"1","global_position":"10","event_type":"catalog.catalog-item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000011","stream_id":"catalog.item-ci_a","stream_version":"2","global_position":"11","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000012","stream_id":"catalog.item-ci_a","stream_version":"3","global_position":"12","event_type":"catalog.catalog-item.display-identity-resolved","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000013","stream_id":"catalog.item-ci_a","stream_version":"4","global_position":"13","event_type":"catalog.catalog-item.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000014","stream_id":"catalog.item-ci_a","stream_version":"5","global_position":"14","event_type":"catalog.catalog-item.category-assigned","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000015","stream_id":"catalog.item-ci_a","stream_version":"6","global_position":"15","event_type":"catalog.catalog-item.category-assigned","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000016","stream_id":"catalog.item-ci_a","stream_version":"7","global_position":"16","event_type":"catalog.catalog-item.category-assigned","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000017","stream_id":"catalog.item-ci_a","stream_version":"8","global_position":"17","event_type":"catalog.catalog-item.category-removed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000018","stream_id":"catalog.item-ci_b","stream_version":"1","global_position":"18","event_type":"catalog.catalog-item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000019","stream_id":"catalog.item-ci_b","stream_version":"2","global_position":"19","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000020","stream_id":"catalog.item-ci_b","stream_version":"3","global_position":"20","event_type":"catalog.catalog-item.field-value-cleared","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000021","stream_id":"catalog.item-ci_b","stream_version":"4","global_position":"21","event_type":"catalog.catalog-item.retired","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000022","stream_id":"catalog.item-ci_c","stream_version":"1","global_position":"22","event_type":"catalog.catalog-item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000023","stream_id":"catalog.item-ci_c","stream_version":"2","global_position":"23","event_type":"catalog.catalog-item.archived","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000024","stream_id":"catalog.reference-record-ref_line","stream_version":"2","global_position":"24","event_type":"catalog.reference-record.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000025","stream_id":"catalog.reference-record-ref_x","stream_version":"1","global_position":"25","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000026","stream_id":"catalog.item-ci_a","stream_version":"9","global_position":"26","event_type":"catalog.catalog-item.external-catalog-item-reference-linked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000027","stream_id":"catalog.item-ci_b","stream_version":"5","global_position":"27","event_type":"catalog.catalog-item.external-catalog-item-reference-linked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000028","stream_id":"catalog.item-ci_b","stream_version":"6","global_position":"28","event_type":"catalog.catalog-item.external-catalog-item-reference-unlinked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000029","stream_id":"catalog.item-ci_a","stream_version":"10","global_position":"29","event_type":"catalog.catalog-item.external-product-reference-linked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000030","stream_id":"catalog.item-ci_a","stream_version":"11","global_position":"30","event_type":"catalog.catalog-item.external-product-reference-linked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000031","stream_id":"catalog.item-ci_a","stream_version":"12","global_position":"31","event_type":"catalog.catalog-item.external-product-reference-unlinked","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000033","stream_id":"catalog.reference-record-ref_line_2","stream_version":"1","global_position":"33","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000034","stream_id":"catalog.reference-record-ref_line_1","stream_version":"1","global_position":"34","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000035","stream_id":"catalog.reference-record-ref_loop","stream_version":"1","global_position":"35","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000036","stream_id":"catalog.reference-record-ref_back","stream_version":"1","global_position":"36","event_type":"catalog.reference-record.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000037","stream_id":"catalog.item-ci_c","stream_version":"3","global_position":"37","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000038","stream_id":"catalog.item-ci_c","stream_version":"4","global_position":"38","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000039","stream_id":"catalog.item-ci_c","stream_version":"5","global_position":"39","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000040","stream_id":"catalog.item-ci_unseen","stream_version":"1","global_position":"40","event_type":"catalog.catalog-item.field-value-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000041","stream_id":"catalog.reference-record-ref_set","stream_version":"3","global_position":"41","event_type":"catalog.reference-record.deprecated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000042","stream_id":"catalog.reference-record-ref_y","stream_version":"1","global_position":"42","event_type":"catalog.reference-record.archived","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 36fc4feb
+select event_projection_poison_events 3b11229f
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-catalog-input-projection:catalog:v8","pos":"42","marker":"42"}
+select event_projection_group_generations 4c74298d
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 44 events 28d05f5e
+  2
+select pricing_catalog_item_inputs bc408ec7
+  = 1-2
+  {"catalog_item_id":"ci_c","language_code":"en","title":"Booster Box","subtitle":"Sealed","status":"archived","category_ids":[],"product_line_reference_id":"ref_line_1","product_line_name":"First","product_line_version":3,"slug":"booster-box-sealed-ci-c-7tbpmj","updated_at":"2026-07-01 00:00:42+00"}
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-1
+  {"category_id":"cat_b","name":"Magic","status":"active","updated_at":"2026-07-01 00:00:43+00","last_stream_version":3}
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-41
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000043","stream_id":"catalog.item-ci_c","stream_version":"6","global_position":"43","event_type":"catalog.catalog-item.display-identity-resolved","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000044","stream_id":"catalog.category-cat_b","stream_version":"3","global_position":"44","event_type":"catalog.category.published","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 36fc4feb
+select event_projection_poison_events 3b11229f
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-catalog-input-projection:catalog:v8","pos":"44","marker":"44"}
+select event_projection_group_generations 4c74298d
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 44 events 28d05f5e
+  43
+select pricing_catalog_item_inputs bc408ec7
+  = 1-3
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-2
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-43
+select event_projection_blocked_streams 36fc4feb
+select event_projection_poison_events 3b11229f
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4c74298d
+  = 1-1
+delete event_projection_recovery_markers 157fd895
+  changed 1
+
+## f, after 44 events 28d05f5e
+  "completed"
+select pricing_catalog_item_inputs bc408ec7
+  {"catalog_item_id":"ci_a","language_code":"en","title":"Charizard ex","subtitle":"Special Illustration Rare","status":"active","category_ids":["cat_a"],"product_line_reference_id":"ref_line","product_line_name":"Scarlet & Violet Series","product_line_version":2,"slug":"charizard-ex-special-illustration-rare-ci-a-8dax0h","updated_at":"2026-07-01 00:00:16+00"}
+  = 2-3
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-2
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-43
+select event_projection_blocked_streams 36fc4feb
+select event_projection_poison_events 3b11229f
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4c74298d
+  = 1-1
+
+## d, after 52 events 4ba3d008
+  8
+select pricing_catalog_item_inputs bc408ec7
+  {"catalog_item_id":"ci_a","language_code":"en","title":"Charizard ex","subtitle":"Special Illustration Rare","status":"active","category_ids":["cat_c","cat_a"],"product_line_reference_id":"ref_line","product_line_name":"Scarlet & Violet Series","product_line_version":2,"slug":"charizard-ex-special-illustration-rare-ci-a-8dax0h","updated_at":"2026-07-01 00:00:51+00"}
+  = 2-3
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-2
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-43
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000045","stream_id":"catalog.cat-q1","stream_version":"1","global_position":"45","event_type":"catalog.category.revised","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000047","stream_id":"catalog.item-q2","stream_version":"1","global_position":"47","event_type":"catalog.catalog-item.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000048","stream_id":"catalog.item-q3","stream_version":"1","global_position":"48","event_type":"catalog.catalog-item.display-identity-resolved","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000049","stream_id":"catalog.item-q4","stream_version":"1","global_position":"49","event_type":"catalog.catalog-item.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000050","stream_id":"catalog.category-q5","stream_version":"1","global_position":"50","event_type":"catalog.category.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000051","stream_id":"catalog.reference-record-q6","stream_version":"1","global_position":"51","event_type":"catalog.reference-record.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-catalog-input-projection:catalog:v8","event_id":"evt_00000000000000000000000052","stream_id":"catalog.item-ci_a","stream_version":"14","global_position":"52","event_type":"catalog.catalog-item.category-assigned","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 36fc4feb
+  {"stream_id":"catalog.category-q5","first_blocked_global_position":"50","first_blocked_stream_version":"1","last_seen_global_position":"50","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"catalog.cat-q1","first_blocked_global_position":"45","first_blocked_stream_version":"1","last_seen_global_position":"46","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"catalog.item-q2","first_blocked_global_position":"47","first_blocked_stream_version":"1","last_seen_global_position":"47","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"catalog.item-q3","first_blocked_global_position":"48","first_blocked_stream_version":"1","last_seen_global_position":"48","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"catalog.item-q4","first_blocked_global_position":"49","first_blocked_stream_version":"1","last_seen_global_position":"49","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"catalog.reference-record-q6","first_blocked_global_position":"51","first_blocked_stream_version":"1","last_seen_global_position":"51","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events 3b11229f
+  {"event_id":"evt_00000000000000000000000045","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.cat-q1","stream_version":"1","event_type":"catalog.category.revised","global_position":"45","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000047","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.item-q2","stream_version":"1","event_type":"catalog.catalog-item.created","global_position":"47","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000048","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.item-q3","stream_version":"1","event_type":"catalog.catalog-item.display-identity-resolved","global_position":"48","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000049","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.item-q4","stream_version":"1","event_type":"catalog.catalog-item.created","global_position":"49","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000050","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.category-q5","stream_version":"1","event_type":"catalog.category.created","global_position":"50","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000051","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.reference-record-q6","stream_version":"1","event_type":"catalog.reference-record.created","global_position":"51","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-catalog-input-projection:catalog:v8","pos":"52","marker":"52"}
+select event_projection_group_generations 4c74298d
+  = 1-1
+
+## d-retry, after 52 events 4ba3d008
+  "still-blocked"
+select pricing_catalog_item_inputs bc408ec7
+  = 1-3
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-2
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-50
+select event_projection_blocked_streams 36fc4feb
+  = 1-6
+select event_projection_poison_events 3b11229f
+  = 1-1
+  {"event_id":"evt_00000000000000000000000047","projection_name":"pricing-catalog-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"catalog","projection_revision":null,"subscription_version":8,"stream_id":"catalog.item-q2","stream_version":"1","event_type":"catalog.catalog-item.created","global_position":"47","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-6
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4c74298d
+  = 1-1
+delete event_projection_recovery_markers 157fd895
+  changed 1
+
+## e, after 52 events 4ba3d008
+  threw "Projection group 'pricing.pricing-catalog-input-projection' cannot complete rebuild with blocked streams."
+select pricing_catalog_item_inputs bc408ec7
+  = 1-3
+select pricing_catalog_category_inputs 796bf4bd
+  = 1-2
+select pricing_catalog_reference_inputs f9cf8f0e
+  = 1-6
+select pricing_catalog_reference_records 266b3886
+  = 1-7
+select pricing_external_product_reference_inputs ee17953f
+  = 1-1
+select pricing_external_catalog_item_reference_inputs f3b7228f
+  = 1-1
+select event_subscription_applications 6e8f1a69
+  = 1-50
+select event_projection_blocked_streams 36fc4feb
+  = 1-1
+  {"stream_id":"catalog.cat-q1","first_blocked_global_position":"45","first_blocked_stream_version":"1","last_seen_global_position":"46","deferred_event_count":2,"state":"blocked"}
+  = 3-6
+select event_projection_poison_events 3b11229f
+  = 1-6
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4c74298d
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 52 events 4ba3d008
+  null

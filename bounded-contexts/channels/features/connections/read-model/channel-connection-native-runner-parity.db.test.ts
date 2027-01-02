@@ -636,7 +636,7 @@ it.skipIf(!config)(
         for (const id of ["p_secret", "q_day"]) {
           note(
             "d-retry-incumbent",
-            await recorded.ran("d-retry", () =>
+            await recorded.ran(`d-retry ${id}`, () =>
               leased(otherControl, "channel-connection-incumbent", async (ctx) =>
                 String((await incumbent(inc, source).runner.retryBlockedStream(stream(id), ctx)).state),
               ),

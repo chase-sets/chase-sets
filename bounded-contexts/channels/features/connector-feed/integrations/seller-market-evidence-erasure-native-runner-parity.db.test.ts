@@ -369,7 +369,7 @@ it.skipIf(!config)(
   "erases a closed account's market evidence natively with the incumbent's rows, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing channel market evidence erasure fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({ admin: config.url.href, watch: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, native, control, otherControl } = fixture;
@@ -554,7 +554,7 @@ it.skipIf(!config)(
           await connected(db, "2", "con_12");
           const pass = probe();
           for (let i = 0; i < 200 && !waited; i++) {
-            const { rows: waiting } = await pools.admin.query(
+            const { rows: waiting } = await pools.watch.query(
               "SELECT 1 FROM pg_stat_activity WHERE usename='channel_evidence_erasure_target_writer' AND wait_event_type='Lock'",
             );
             if (waiting.length) waited = "waited";

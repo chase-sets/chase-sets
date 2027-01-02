@@ -1,0 +1,232 @@
+# What pricing-inventory-input-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event inventory.external-channel-sale.recorded 3
+event inventory.hold.consumed 1
+event inventory.hold.converted 1
+event inventory.hold.expired 1
+event inventory.hold.extended 1
+event inventory.hold.placed 5
+event inventory.hold.released 3
+event inventory.item.adjusted 8
+event inventory.item.created 6
+event inventory.item.offline-sale-recorded 3
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 21 events f1358c79
+  20
+select pricing_inventory_item_inputs 34ff8666
+  {"item_id":"itm_a","seller_account_id":"acc_1","catalog_catalog_item_id":"ci_itm_a","product_id":"p_itm_a","total_quantity":1,"cost":"1.26","currency":"usd","updated_at":"2026-12-01 00:00:04+00","last_stream_version":3}
+  {"item_id":"itm_b","seller_account_id":"acc_1","catalog_catalog_item_id":"ci_itm_b","product_id":"p_itm_b","total_quantity":2,"cost":null,"currency":null,"updated_at":"2026-12-01 00:00:18+00","last_stream_version":3}
+  {"item_id":"itm_c","seller_account_id":"acc_1","catalog_catalog_item_id":"ci_itm_c","product_id":"p_itm_c","total_quantity":3,"cost":null,"currency":null,"updated_at":"2026-12-01 00:00:05+00","last_stream_version":2}
+select pricing_inventory_hold_inputs 76a3be75
+  {"hold_id":"h1","item_id":"itm_a","seller_account_id":"acc_1","quantity":2,"status":"active","released_at":null,"updated_at":"2026-12-01 00:00:07+00","last_stream_version":2}
+  {"hold_id":"h2","item_id":"itm_a","seller_account_id":"acc_1","quantity":1,"status":"released","released_at":"2026-12-02 10:00:00+00","updated_at":"2026-12-01 00:00:10+00","last_stream_version":3}
+  {"hold_id":"h3","item_id":"itm_b","seller_account_id":"acc_1","quantity":3,"status":"expired","released_at":"2026-12-03 07:30:00+00","updated_at":"2026-12-01 00:00:13+00","last_stream_version":3}
+  {"hold_id":"h4","item_id":"itm_b","seller_account_id":"acc_1","quantity":1,"status":"consumed","released_at":"2026-12-04 00:00:00+00","updated_at":"2026-12-01 00:00:19+00","last_stream_version":2}
+select pricing_own_sale_observations 2b0bd354
+  {"sale_event_id":"evt_00000000000000000000000015","seller_account_id":"acc_1","inventory_item_id":"itm_a","catalog_catalog_item_id":"ci_itm_a","product_id":"p_itm_a","source":"external-channel","provider_key":"ebay","offline_channel":null,"requested_quantity":2,"applied_quantity":1,"unit":"4.51","currency_code":"usd","shipping":"1.50","fee":"0.30","sold_at":"2026-12-01 12:00:00+00","recorded_at":"2026-12-01 00:00:14+00","sale_at":"2026-12-01 12:00:00+00","updated_at":"2026-12-01 00:00:14+00"}
+  {"sale_event_id":"evt_00000000000000000000000016","seller_account_id":"acc_1","inventory_item_id":"itm_unknown","catalog_catalog_item_id":null,"product_id":null,"source":"external-channel","provider_key":"ebay","offline_channel":null,"requested_quantity":2,"applied_quantity":1,"unit":null,"currency_code":null,"shipping":null,"fee":null,"sold_at":null,"recorded_at":"2026-12-01 00:00:15+00","sale_at":"2026-12-01 00:00:15+00","updated_at":"2026-12-01 00:00:15+00"}
+  {"sale_event_id":"evt_00000000000000000000000017","seller_account_id":"acc_offline","inventory_item_id":"itm_b","catalog_catalog_item_id":"ci_itm_b","product_id":"p_itm_b","source":"offline","provider_key":null,"offline_channel":"card-show","requested_quantity":null,"applied_quantity":1,"unit":"3.00","currency_code":null,"shipping":null,"fee":null,"sold_at":null,"recorded_at":"2026-12-01 00:00:16+00","sale_at":"2026-12-01 00:00:16+00","updated_at":"2026-12-01 00:00:16+00"}
+select pricing_inventory_acquisition_lots 58cc2d0c
+  {"account_id":"acc_1","inventory_item_id":"itm_a","event_stream_version":1,"quantity":3,"occurrence_kind":"occurred","acquired_at":"2026-11-30 08:00:00.12345+00","occurrence_source":"seller-supplied","last_source_event_id":"evt_00000000000000000000000001","recorded_at":"2026-12-01 00:00:00+00"}
+  {"account_id":"acc_1","inventory_item_id":"itm_a","event_stream_version":2,"quantity":2,"occurrence_kind":"unknown","acquired_at":null,"occurrence_source":null,"last_source_event_id":"evt_00000000000000000000000004","recorded_at":"2026-12-01 00:00:03+00"}
+  {"account_id":"acc_1","inventory_item_id":"itm_b","event_stream_version":1,"quantity":3,"occurrence_kind":"unknown","acquired_at":null,"occurrence_source":null,"last_source_event_id":"evt_00000000000000000000000002","recorded_at":"2026-12-01 00:00:01+00"}
+  {"account_id":"acc_1","inventory_item_id":"itm_c","event_stream_version":1,"quantity":2,"occurrence_kind":"unknown","acquired_at":null,"occurrence_source":null,"last_source_event_id":"evt_00000000000000000000000003","recorded_at":"2026-12-01 00:00:02+00"}
+  {"account_id":"acc_1","inventory_item_id":"itm_c","event_stream_version":2,"quantity":1,"occurrence_kind":"occurred","acquired_at":"2026-11-29 00:00:00+00","occurrence_source":"import-supplied","last_source_event_id":"evt_00000000000000000000000006","recorded_at":"2026-12-01 00:00:05+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000001","stream_id":"inventory.item-itm_a","stream_version":"1","global_position":"1","event_type":"inventory.item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000002","stream_id":"inventory.item-itm_b","stream_version":"1","global_position":"2","event_type":"inventory.item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000003","stream_id":"inventory.item-itm_c","stream_version":"1","global_position":"3","event_type":"inventory.item.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000004","stream_id":"inventory.item-itm_a","stream_version":"2","global_position":"4","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000005","stream_id":"inventory.item-itm_a","stream_version":"3","global_position":"5","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000006","stream_id":"inventory.item-itm_c","stream_version":"2","global_position":"6","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000007","stream_id":"inventory.hold-h1","stream_version":"1","global_position":"7","event_type":"inventory.hold.placed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000008","stream_id":"inventory.hold-h1","stream_version":"2","global_position":"8","event_type":"inventory.hold.converted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000009","stream_id":"inventory.hold-h2","stream_version":"1","global_position":"9","event_type":"inventory.hold.placed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000010","stream_id":"inventory.hold-h2","stream_version":"2","global_position":"10","event_type":"inventory.hold.extended","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000011","stream_id":"inventory.hold-h2","stream_version":"3","global_position":"11","event_type":"inventory.hold.released","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000012","stream_id":"inventory.hold-h3","stream_version":"1","global_position":"12","event_type":"inventory.hold.released","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000013","stream_id":"inventory.hold-h3","stream_version":"2","global_position":"13","event_type":"inventory.hold.placed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000014","stream_id":"inventory.hold-h3","stream_version":"3","global_position":"14","event_type":"inventory.hold.expired","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000015","stream_id":"inventory.item-itm_a","stream_version":"4","global_position":"15","event_type":"inventory.external-channel-sale.recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000016","stream_id":"inventory.item-itm_unknown","stream_version":"1","global_position":"16","event_type":"inventory.external-channel-sale.recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000017","stream_id":"inventory.item-itm_b","stream_version":"2","global_position":"17","event_type":"inventory.item.offline-sale-recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000018","stream_id":"inventory.hold-h4","stream_version":"1","global_position":"18","event_type":"inventory.hold.placed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000019","stream_id":"inventory.item-itm_b","stream_version":"3","global_position":"19","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000020","stream_id":"inventory.hold-h4","stream_version":"2","global_position":"20","event_type":"inventory.hold.consumed","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams c308afc9
+select event_projection_poison_events 461dbccf
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-inventory-input-projection:inventory:v3","pos":"21","marker":"21"}
+select event_projection_group_generations e521e883
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 23 events 389e3fa9
+  2
+select pricing_inventory_item_inputs 34ff8666
+  = 1-1
+  {"item_id":"itm_b","seller_account_id":"acc_1","catalog_catalog_item_id":"ci_itm_b","product_id":"p_itm_b","total_quantity":3,"cost":null,"currency":null,"updated_at":"2026-12-01 00:00:21+00","last_stream_version":4}
+  = 3-3
+select pricing_inventory_hold_inputs 76a3be75
+  {"hold_id":"h1","item_id":"itm_a","seller_account_id":"acc_1","quantity":2,"status":"released","released_at":"2026-12-05 00:00:00+00","updated_at":"2026-12-01 00:00:22+00","last_stream_version":3}
+  = 2-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-3
+  {"account_id":"acc_1","inventory_item_id":"itm_b","event_stream_version":4,"quantity":1,"occurrence_kind":"unknown","acquired_at":null,"occurrence_source":null,"last_source_event_id":"evt_00000000000000000000000022","recorded_at":"2026-12-01 00:00:21+00"}
+  = 4-5
+select event_subscription_applications 6e8f1a69
+  = 1-20
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000022","stream_id":"inventory.item-itm_b","stream_version":"4","global_position":"22","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000023","stream_id":"inventory.hold-h1","stream_version":"3","global_position":"23","event_type":"inventory.hold.released","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams c308afc9
+select event_projection_poison_events 461dbccf
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-inventory-input-projection:inventory:v3","pos":"23","marker":"23"}
+select event_projection_group_generations e521e883
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 23 events 389e3fa9
+  22
+select pricing_inventory_item_inputs 34ff8666
+  = 1-3
+select pricing_inventory_hold_inputs 76a3be75
+  = 1-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-6
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams c308afc9
+select event_projection_poison_events 461dbccf
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations e521e883
+  = 1-1
+delete event_projection_recovery_markers 4a24e70f
+  changed 1
+
+## f, after 23 events 389e3fa9
+  "completed"
+select pricing_inventory_item_inputs 34ff8666
+  = 1-3
+select pricing_inventory_hold_inputs 76a3be75
+  = 1-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-6
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams c308afc9
+select event_projection_poison_events 461dbccf
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations e521e883
+  = 1-1
+
+## d, after 33 events 9f0a27c5
+  10
+select pricing_inventory_item_inputs 34ff8666
+  {"item_id":"itm_a","seller_account_id":"acc_1","catalog_catalog_item_id":"ci_itm_a","product_id":"p_itm_a","total_quantity":2,"cost":"1.26","currency":"usd","updated_at":"2026-12-01 00:00:32+00","last_stream_version":6}
+  = 2-3
+select pricing_inventory_hold_inputs 76a3be75
+  = 1-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-2
+  {"account_id":"acc_1","inventory_item_id":"itm_a","event_stream_version":6,"quantity":1,"occurrence_kind":"unknown","acquired_at":null,"occurrence_source":null,"last_source_event_id":"evt_00000000000000000000000033","recorded_at":"2026-12-01 00:00:32+00"}
+  = 3-6
+select event_subscription_applications 6e8f1a69
+  = 1-22
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000024","stream_id":"inventory.item-q1","stream_version":"1","global_position":"24","event_type":"inventory.item.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000026","stream_id":"inventory.item-q2","stream_version":"1","global_position":"26","event_type":"inventory.item.adjusted","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000027","stream_id":"inventory.item-q3","stream_version":"1","global_position":"27","event_type":"inventory.item.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000028","stream_id":"inventory.item-q4","stream_version":"1","global_position":"28","event_type":"inventory.item.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000029","stream_id":"inventory.item-q5","stream_version":"1","global_position":"29","event_type":"inventory.external-channel-sale.recorded","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000030","stream_id":"inventory.item-q6","stream_version":"1","global_position":"30","event_type":"inventory.item.offline-sale-recorded","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000031","stream_id":"inventory.hold-q7","stream_version":"1","global_position":"31","event_type":"inventory.hold.placed","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000032","stream_id":"inventory.item-q8","stream_version":"1","global_position":"32","event_type":"inventory.item.offline-sale-recorded","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-inventory-input-projection:inventory:v3","event_id":"evt_00000000000000000000000033","stream_id":"inventory.item-itm_a","stream_version":"6","global_position":"33","event_type":"inventory.item.adjusted","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams c308afc9
+  {"stream_id":"inventory.hold-q7","first_blocked_global_position":"31","first_blocked_stream_version":"1","last_seen_global_position":"31","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q1","first_blocked_global_position":"24","first_blocked_stream_version":"1","last_seen_global_position":"25","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"inventory.item-q2","first_blocked_global_position":"26","first_blocked_stream_version":"1","last_seen_global_position":"26","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q3","first_blocked_global_position":"27","first_blocked_stream_version":"1","last_seen_global_position":"27","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q4","first_blocked_global_position":"28","first_blocked_stream_version":"1","last_seen_global_position":"28","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q5","first_blocked_global_position":"29","first_blocked_stream_version":"1","last_seen_global_position":"29","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q6","first_blocked_global_position":"30","first_blocked_stream_version":"1","last_seen_global_position":"30","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"inventory.item-q8","first_blocked_global_position":"32","first_blocked_stream_version":"1","last_seen_global_position":"32","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events 461dbccf
+  {"event_id":"evt_00000000000000000000000024","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q1","stream_version":"1","event_type":"inventory.item.created","global_position":"24","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000026","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q2","stream_version":"1","event_type":"inventory.item.adjusted","global_position":"26","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000027","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q3","stream_version":"1","event_type":"inventory.item.created","global_position":"27","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000028","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q4","stream_version":"1","event_type":"inventory.item.created","global_position":"28","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000029","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q5","stream_version":"1","event_type":"inventory.external-channel-sale.recorded","global_position":"29","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000030","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q6","stream_version":"1","event_type":"inventory.item.offline-sale-recorded","global_position":"30","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000031","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.hold-q7","stream_version":"1","event_type":"inventory.hold.placed","global_position":"31","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000032","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q8","stream_version":"1","event_type":"inventory.item.offline-sale-recorded","global_position":"32","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-inventory-input-projection:inventory:v3","pos":"33","marker":"33"}
+select event_projection_group_generations e521e883
+  = 1-1
+
+## d-retry, after 33 events 9f0a27c5
+  "still-blocked"
+select pricing_inventory_item_inputs 34ff8666
+  = 1-3
+select pricing_inventory_hold_inputs 76a3be75
+  = 1-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-7
+select event_subscription_applications 6e8f1a69
+  = 1-31
+select event_projection_blocked_streams c308afc9
+  = 1-8
+select event_projection_poison_events 461dbccf
+  = 1-1
+  {"event_id":"evt_00000000000000000000000026","projection_name":"pricing-inventory-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"inventory","projection_revision":null,"subscription_version":3,"stream_id":"inventory.item-q2","stream_version":"1","event_type":"inventory.item.adjusted","global_position":"26","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations e521e883
+  = 1-1
+delete event_projection_recovery_markers 4a24e70f
+  changed 1
+
+## e, after 33 events 9f0a27c5
+  threw "Projection group 'pricing.pricing-inventory-input-projection' cannot complete rebuild with blocked streams."
+select pricing_inventory_item_inputs 34ff8666
+  = 1-3
+select pricing_inventory_hold_inputs 76a3be75
+  = 1-4
+select pricing_own_sale_observations 2b0bd354
+  = 1-3
+select pricing_inventory_acquisition_lots 58cc2d0c
+  = 1-7
+select event_subscription_applications 6e8f1a69
+  = 1-31
+select event_projection_blocked_streams c308afc9
+  = 1-1
+  {"stream_id":"inventory.item-q1","first_blocked_global_position":"24","first_blocked_stream_version":"1","last_seen_global_position":"25","deferred_event_count":2,"state":"blocked"}
+  = 3-8
+select event_projection_poison_events 461dbccf
+  = 1-8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations e521e883
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 33 events 9f0a27c5
+  null
