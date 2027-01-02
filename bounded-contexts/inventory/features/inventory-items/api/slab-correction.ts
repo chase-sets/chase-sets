@@ -244,7 +244,8 @@ export function createSlabCorrectionServices(
       events,
       new Map([...current.values()].map((cost) => [cost.receiptId, cost.receipt])),
     );
-    const cost = [...current.values()].find(({ receiptId }) => receiptId === lastReceived(events)?.eventId);
+    const receivedId = lastReceived(events)?.eventId;
+    const cost = [...current.values()].find(({ receiptId }) => receiptId === receivedId);
     const { gradingCompany, grade, certificationNumber } = slab.gradedCard;
     const [left] = decideInventoryItem(state, {
       type: "AdjustInventoryItemQuantity",
