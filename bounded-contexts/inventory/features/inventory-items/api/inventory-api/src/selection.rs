@@ -299,6 +299,29 @@ pub fn question(
     Ok(None)
 }
 
+/// The label of a dimension's option as a question shows it, or none where Catalog has no such option
+/// any more.
+pub fn labels(schema: Option<&Value>, dimension: &Value, option: &Value) -> Read<Vec<Value>> {
+    let Some(schema) = schema.filter(|schema| !schema.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let mut labels = Vec::new();
+    for candidate in list(part(Some(schema), "dimensions")?)? {
+        if part(Some(candidate), "dimensionId")? != Some(dimension) {
+            continue;
+        }
+        for one in allowed(candidate)? {
+            let label = part(Some(one), "label")?.and_then(Value::as_str);
+            let label = label.map_or("", js::trim);
+            if part(Some(one), "optionId")? == Some(option) && !label.is_empty() {
+                labels.push(label.into());
+            }
+        }
+        break;
+    }
+    Ok(labels)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
