@@ -126,8 +126,10 @@ async function run({
     const [id, what, photoId] = pathname.slice(listings.length + 1).split("/");
     if (id !== listing.id) return [{ error: { code: "listing_not_found" } }, 404];
     if (what === "photos" && method === "POST") {
-      const variants = ["thumbnail", "source"].map((role) => ({ role, publicUrl: `${picturesAt}/${role}.webp` }));
-      listing.evidence = [{ photoId: "pho_1", status: "active", assetSet: { variants } }];
+      const [source, ...variants] = ["source", "thumbnail"].map((name) => ({
+        publicUrl: `${picturesAt}/${name}.webp`,
+      }));
+      listing.evidence = [{ photoId: "pho_1", status: "active", assetSet: { source, variants } }];
     }
     if (what === "photos" && method === "DELETE") {
       listing.evidence = listing.evidence.map((one) => (one.photoId === photoId ? { ...one, status: "removed" } : one));
@@ -356,7 +358,7 @@ describe("listing change probe", () => {
     const bytes = Buffer.from(await file.arrayBuffer());
     expect(bytes.subarray(1, 4).toString()).toBe("PNG");
     expect(bytes.subarray(-8, -4).toString()).toBe("IEND");
-    expect(loaded.map(({ url }) => url)).toEqual([`${pictures}/thumbnail.webp`, `${pictures}/source.webp`]);
+    expect(loaded.map(({ url }) => url)).toEqual([`${pictures}/source.webp`, `${pictures}/thumbnail.webp`]);
     expect(loaded.every(({ headers }) => !headers.has("Authorization"))).toBe(true);
     expect(listing.evidence.map(({ status }) => status)).toEqual(["removed"]);
   });
@@ -373,6 +375,7 @@ describe("listing change probe", () => {
     const ran = await run(options);
     expect(ran.result.error).toContain(reason);
     expect(ran.loaded.every(({ url }) => url.startsWith(pictures))).toBe(true);
+    expect(ran.listing.evidence.every(({ status }) => status === "removed")).toBe(true);
     expect(ran.wasOnSale).toHaveLength(2);
     expect(ran.listing.status).toBe("withdrawn");
     expect(ran.item.units).toBe(0);

@@ -264,19 +264,22 @@ async function pictured({ send, ask }, listingId, until) {
     [photo] = photos(told);
     return Boolean(photo);
   });
-  const addresses = (photo.assetSet?.variants ?? []).map(({ publicUrl }) => URL.parse(publicUrl));
-  assert(addresses.length > 0, "Expected the photo to have pictures.");
-  for (const address of addresses) {
-    assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
-    const picture = await send("a picture of the photo", `${address.pathname}${address.search}`, {
-      from: PICTURES,
-      isSignedIn: false,
-    });
-    assertStatus("a picture of the photo", picture, 200);
-    const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
-    assert(isPicture, "Expected a picture of the photo to be a picture.");
+  try {
+    const { source, variants = [] } = photo.assetSet ?? {};
+    for (const stored of [source, ...variants]) {
+      const address = URL.parse(stored?.publicUrl);
+      assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
+      const picture = await send("a picture of the photo", `${address.pathname}${address.search}`, {
+        from: PICTURES,
+        isSignedIn: false,
+      });
+      assertStatus("a picture of the photo", picture, 200);
+      const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
+      assert(isPicture, "Expected a picture of the photo to be a picture.");
+    }
+  } finally {
+    await ask("taking the photo away", `${page}/photos/${encodeURIComponent(photo.photoId)}`, { method: "DELETE" });
   }
-  await ask("taking the photo away", `${page}/photos/${encodeURIComponent(photo.photoId)}`, { method: "DELETE" });
   await until("the listing without the photo", page, (told) => photos(told).length === 0);
 }
 
