@@ -77,6 +77,9 @@ as completed.
 - A listing without a title, or with one that can't be shown, is shown with the title that the
   listing search of the same check has for it, if that search finished. What is linked depends on
   it only for a slab whose grading company eBay has no name for.
+- A listing that names nothing here is `unknown`. The seller says that it is not their stock, of
+  each one by its `dismissKey` or of all at once, and it is not asked about again unless it
+  changes. Where only the search has a title for it, that title counts as part of it.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
 - eBay calls AGS and FCG only "Other". A slab of theirs is linked, moved or labelled only when

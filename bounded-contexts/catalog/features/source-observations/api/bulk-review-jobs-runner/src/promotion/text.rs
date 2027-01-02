@@ -7,6 +7,7 @@ const ROLLOUT: &str = include_str!("../../../governance/catalog-integration-roll
 const PROFILES: &str = include_str!("../../../providers/provider-integration-profile-store.ts");
 const REGISTRY: &str = include_str!("../../../providers/registry.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex-client.ts");
+const PRINTS: &str = include_str!("../../../providers/tcgdex/print-pictures.ts");
 const CANDIDATES: &str = include_str!("../../../../domain/catalog-merge-candidate.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const ALIASES: &str = include_str!("../../../../../alias-equivalence/read-model/projection.ts");
@@ -39,7 +40,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x59eb_bd26_f056_f3ab
+            0x0591_bc2a_c81b_f537
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -125,7 +126,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "provider-duplicate-prevention-resolver.ts",
-            0x1274_9fdd_699e_fccc
+            0xb59a_2d72_b8d5_ea5a
         ),
         whole!(
             "promotion/",
@@ -146,14 +147,14 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "providers/",
             "bounded-http-object.ts",
-            0x41c0_012f_a99a_629a
+            0x05f5_24e4_f0ec_c9af
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0x374a_02e0_c91b_3ecf),
+        whole!("providers/", "picture-hosts.ts", 0xf492_9781_674b_bee5),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0xdd95_5bfd_813f_ddca
+            0x8400_dc68_b3b1_d232
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -464,19 +465,31 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x1c11_a755_ca95_64eb,
+            0x4c68_fecd_70e0_b223,
         ),
         (
             TCGDEX,
             "async function fetchPokemonTcgDataPicture(",
             "\n}\n",
-            0x3078_ecec_66dd_75b1,
+            0x0508_95fc_15d0_6fbd,
+        ),
+        (
+            TCGDEX,
+            "async function fetchPrintPicture(",
+            "\nfunction sanitizeTcgdexCardPayload(",
+            0xa37a_212d_c7f8_5040,
+        ),
+        (
+            PRINTS,
+            "export const scrydexCardBack = ",
+            "\n",
+            0x60a2_c69c_1e05_2aa8,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0xde5c_48bd_e3f3_736e,
+            0xc3de_5e6a_d80e_33af,
         ),
         (
             REGISTRY,

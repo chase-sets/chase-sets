@@ -351,6 +351,51 @@ describe("connector-feed-malformed-payload", () => {
       ).toThrow();
     }
   });
+  it("takes an export with or without its listings with photos, and refuses damaged ones", () => {
+    const payload = snapshot();
+    const listing = {
+      externalId: "C-700",
+      productLine: "Pokemon",
+      setName: "Example Set",
+      productName: "Example Card",
+      title: "Example Card",
+      number: "4/62",
+      conditionText: "Near Mint",
+      quantity: 1,
+      priceAmountText: "120.00",
+      priceAmountMinor: 12_000,
+      photoUrl: "https://pictures.example/700.jpg",
+      rowNumber: 90,
+    };
+    const check = (customListings: unknown, maxRecords = 3) =>
+      assertDerivedTcgplayerSnapshot(
+        { ...payload, parsed: { ...payload.parsed, customListings } },
+        { maxBytes: manualSyncIngestContract.maxBytes, maxRecords },
+      );
+    expect(() => check([])).not.toThrow();
+    expect(() => check([listing])).not.toThrow();
+    expect(() =>
+      check([{ ...listing, conditionText: null, quantity: null, priceAmountMinor: null, photoUrl: null }]),
+    ).not.toThrow();
+    for (const invalid of [
+      null,
+      {},
+      [{ ...listing, extra: true }],
+      [{ ...listing, externalId: "700" }],
+      [{ ...listing, externalId: "C-" + "7".repeat(64) }],
+      [{ ...listing, quantity: -1 }],
+      [{ ...listing, quantity: 1.5 }],
+      [{ ...listing, priceAmountMinor: -1 }],
+      [{ ...listing, photoUrl: "http://pictures.example/700.jpg" }],
+      [{ ...listing, photoUrl: "https://pictures.example/700.jpg?token=private" }],
+      [{ ...listing, rowNumber: payload.parsed.rows[0]!.rowNumber }],
+      [listing, { ...listing, rowNumber: 91 }],
+      [listing, { ...listing, externalId: "C-701" }],
+    ])
+      expect(() => check(invalid)).toThrow();
+    // Both kinds of row count toward the limit of one export.
+    expect(() => check([listing], 1)).toThrow();
+  });
   it("enforces logical rows, increasing unique row numbers, reference grammar and exact byte ceiling", () => {
     const payload = snapshot();
     const bytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength;

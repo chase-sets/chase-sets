@@ -48,6 +48,7 @@ import {
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   reopenHeldOutChannelSkuPrintings,
+  reopenRawChannelSkuForms,
   reopenSettledChannelSkuPrintingQuestions,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
@@ -108,8 +109,11 @@ export type ChannelSkuReviewItem = Readonly<{
   skuId: string;
   revision: number;
   listing: ChannelSkuListing;
-  reason: ChannelSkuHeldReason;
+  /** `linked` is a matched SKU the seller answered a question about. */
+  reason: ChannelSkuHeldReason | "linked";
   action: ChannelSkuReviewAction;
+  /** What the seller answered about the SKU, in order. Only a SKU they can start over has it. */
+  answers?: readonly string[];
 }>;
 /**
  * `all-set` and `none-linked` both mean nothing needs the seller, and excluded SKUs may still be
@@ -272,7 +276,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
    * the SKU is being resolved is never matched as raw. Each attempt also reads the Catalog Item
    * afresh, and the write holds it unchanged, so printing evidence Catalog changes meanwhile is
    * never written over. A SKU whose printing only its card settles is asked about instead when the
-   * seller has another printing of the card, which the write checks as it checks an answer.
+   * seller has another printing of the card, which the write checks as it checks an answer. A SKU
+   * matched again keeps what the seller answered about it, and a printing they confirmed is checked
+   * and, if the card went to another meanwhile, asked about in the same way.
    */
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
@@ -281,12 +287,13 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       | {
           sellerSelection: readonly InventorySelectedOptionEntry[];
           markSlab: boolean;
+          forgetSlab?: boolean;
           printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
         }
       | { claimGeneration: number }
     >,
   ) {
-    const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
+    let sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : row.sellerSelection;
     const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
     const answered = "printingConfirmation" in fence ? fence.printingConfirmation : undefined;
     let holdsOtherPrinting = false;
@@ -310,13 +317,18 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         row.listing.number || null,
       );
       const settled = resolution.kind === "matched" && resolution.printingSettledByCard;
-      const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);
+      const confirmed = sellerSelection.some(
+        (entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId,
+      );
+      const printingConfirmation =
+        answered ?? (settled || confirmed ? { printing: facts.printing, alone: false } : undefined);
       const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
         accountId: row.accountId,
         skuId: row.skuId,
         revision: row.revision,
         write: writeFor(facts, resolution, target?.catalogItemId ?? null),
         ...fence,
+        sellerSelection,
         printingConfirmation,
         assertionRevision: statement.revision,
         catalogEvidence: target
@@ -333,6 +345,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       if (written === "stale") return null;
       if (written === "another-printing" && !answered) {
         holdsOtherPrinting = true;
+        sellerSelection = sellerSelection.filter(
+          (entry) => entry.dimensionId !== channelSkuPrintingConfirmationDimensionId,
+        );
         continue;
       }
       if (written === "another-printing" || written === "still-matching" || written === "other-stock")
@@ -366,8 +381,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
       { dimensionId: row.dimensionId, optionId: input.optionId },
     ];
-    // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
-    // listing evidence later asks again instead of defaulting it to raw.
+    // Answering a form question with anything but Raw marks the SKU as a slab until the seller starts
+    // it over, so changed listing evidence later asks again instead of defaulting it to raw.
     const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
     const chosen = dimension?.allowedOptions.find((option) => option.optionId === input.optionId);
     const markSlab = formQuestion && !confirmation && chosen?.code.trim().toLowerCase() !== "raw";
@@ -383,9 +398,33 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
   }
 
+  /** Whether the SKU rests on an answer of the seller's that they can take back. */
+  function canStartOver(row: ChannelSkuLinkRow): row is ChannelSkuLinkRow & { facts: TcgplayerSkuFacts } {
+    return !row.ignored && row.state !== "matching" && row.facts !== null && row.sellerSelection.length > 0;
+  }
+
+  /** What the seller answered, in Catalog's words; an option Catalog no longer names is left out. */
+  async function answersOf(row: ChannelSkuLinkRow & { facts: TcgplayerSkuFacts }): Promise<readonly string[]> {
+    const item = row.catalogItemId ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
+    return row.sellerSelection.flatMap(({ dimensionId, optionId }) => {
+      if (dimensionId === channelSkuPrintingConfirmationDimensionId) return [row.facts.printing];
+      const labels = readStoredSchema(() => {
+        const dimension = item?.product_schema?.dimensions.find((one) => one.dimensionId === dimensionId);
+        return sellerOptions(dimension?.allowedOptions.filter((option) => option.optionId === optionId) ?? []);
+      });
+      return (labels ?? []).map(({ label }) => label);
+    });
+  }
+
   async function reviewItem(row: ChannelSkuLinkRow): Promise<ChannelSkuReviewItem> {
+    const item = await reviewQuestion(row);
+    return canStartOver(row) ? { ...item, answers: await answersOf(row) } : item;
+  }
+
+  async function reviewQuestion(row: ChannelSkuLinkRow): Promise<ChannelSkuReviewItem> {
     const base = { skuId: row.skuId, revision: row.revision, listing: row.listing };
     if (row.ignored) return { ...base, reason: "ignored", action: { kind: "include-again" } };
+    if (row.state === "matched") return { ...base, reason: "linked", action: { kind: "ignore" } };
     if (row.state === "needs-you" && row.dimensionId === channelSkuPrintingConfirmationDimensionId && row.facts) {
       // No Catalog dimension: the one option is the listing's own printing, named as TCGplayer names
       // it, and the screen words the question from the reason.
@@ -440,7 +479,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   async function readReviewItems(
     input: Readonly<{
       accountId: string;
-      group: "needs-you" | "awaiting-form" | "excluded";
+      group: "needs-you" | "awaiting-form" | "excluded" | "answered";
       cursor?: string | null;
       limit?: number;
       /** The reviewer, for the awaiting list's look; none, and no look is kept. */
@@ -482,8 +521,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
      * opened for matching; unchanged ones keep their link, so each is enriched once. SKUs held out
-     * for their printing are matched again once Catalog can place that printing, and SKUs asked about
-     * it once their card settles the question. SKUs in stock are read before sold-out ones; stock is
+     * for their printing are matched again once Catalog can place that printing, SKUs asked about
+     * it once their card settles the question, and SKUs asked about their form once the seller said
+     * all are raw. SKUs in stock are read before sold-out ones; stock is
      * not evidence, so a sale never opens a SKU again.
      */
     async noteListedSkus(
@@ -532,6 +572,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       }
       await reopenHeldOutChannelSkuPrintings(deps.db, { accountId: input.accountId, now: at });
       await reopenSettledChannelSkuPrintingQuestions(deps.db, { accountId: input.accountId, now: at });
+      await reopenRawChannelSkuForms(deps.db, { accountId: input.accountId, now: at });
       return { opened };
     },
 
@@ -766,10 +807,29 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     },
 
     async setIgnored(input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean }>) {
-      const written = await setChannelSkuLinkIgnored(deps.db, { ...input, now: now() });
-      return written
-        ? ({ kind: "saved", ignored: input.ignored, revision: input.revision + 1 } as const)
+      const revision = await setChannelSkuLinkIgnored(deps.db, { ...input, now: now() });
+      return revision !== null
+        ? ({ kind: "saved", ignored: input.ignored, revision } as const)
         : ({ kind: "refused", reason: "changed" } as const);
+    },
+
+    /**
+     * Takes back everything the seller answered about one SKU, a slab mark included, and decides it
+     * afresh from its facts, their account-level statement and the card as they are now. A matched
+     * SKU is decided again the same way; stock already added to its Product stays as it is.
+     */
+    async startOver(input: Readonly<{ accountId: string; skuId: string; revision: number }>) {
+      const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: input.skuId });
+      if (!row || row.revision !== input.revision) return { kind: "refused", reason: "changed" } as const;
+      if (!canStartOver(row)) return { kind: "refused", reason: "not-asked" } as const;
+      const resolution = await resolveAndWrite({ ...row, sellerMarkedSlab: false }, row.facts, {
+        sellerSelection: [],
+        markSlab: false,
+        forgetSlab: true,
+      });
+      if (!resolution) return { kind: "refused", reason: "changed" } as const;
+      if (resolution.kind === "refused") return resolution;
+      return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
     },
 
     /** Summary first: one status, four counts and the first questions; everything else on demand. */

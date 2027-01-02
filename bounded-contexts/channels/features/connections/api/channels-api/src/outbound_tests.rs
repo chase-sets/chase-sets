@@ -1,9 +1,24 @@
 //! These routes ask nobody but the databases. What reaches further has to be let in here first.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
 const MANIFEST: &str = include_str!("../Cargo.toml");
-const LOCK: &str = include_str!("../Cargo.lock");
+
+/// Every crate that is compiled into this one. The lock file says less: it also names what other crates ask of these.
+fn built_from() -> Vec<String> {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let tree = Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "--all-features"])
+        .args(["--edges", "normal,build", "--prefix", "none"])
+        .args(["--format", "{p}", "--manifest-path", manifest])
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&tree.stderr);
+    assert!(tree.status.success(), "{told}");
+    let names = String::from_utf8(tree.stdout).unwrap();
+    let names = names.lines().filter_map(|line| line.split(' ').next());
+    names.map(str::to_owned).collect()
+}
 
 /// The sources by name, each without its tests.
 fn sources(directory: &Path, found: &mut Vec<(String, String)>) {
@@ -69,11 +84,9 @@ fn nothing_it_is_built_from_speaks_http() {
             "url",
         ]
     );
-    let locked: Vec<_> = LOCK
-        .lines()
-        .filter_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
-        .collect();
-    assert!(locked.contains(&"tokio-postgres"));
+    let built_from = built_from();
+    let has = |name: &str| built_from.iter().any(|each| each == name);
+    assert!(has("tokio-postgres"));
     for client in [
         "attohttpc",
         "awc",
@@ -91,7 +104,7 @@ fn nothing_it_is_built_from_speaks_http() {
         "tungstenite",
         "ureq",
     ] {
-        assert!(!locked.contains(&client), "{client}");
+        assert!(!has(client), "{client}");
     }
 }
 
@@ -142,8 +155,12 @@ fn no_route_opens_a_connection_or_starts_a_program() {
     }
     addresses.sort_unstable();
     // Where the browser returns to in the seller's extension, and the link to the seller's own portal.
-    // An answer tells them, and nothing here calls them.
-    assert_eq!(addresses, ["grants.rs", "grants.rs", "sales.rs"]);
+    // An answer tells them, and nothing here calls them. The address of a photo in a seller's file is
+    // only kept.
+    assert_eq!(
+        addresses,
+        ["grants.rs", "grants.rs", "sales.rs", "sheet.rs"]
+    );
     let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
     assert_eq!(sales.matches("PORTAL").count(), 3);
     assert_eq!(sales.matches("const SITE: &str = PORTAL;").count(), 1);

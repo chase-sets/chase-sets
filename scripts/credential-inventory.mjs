@@ -13,7 +13,7 @@ import { STRIPE_KEY_CASES } from "./stripe-key-mode.mjs";
 export const CREDENTIAL_INVENTORY_PATH = ".github/credential-inventory.json";
 export const REPOSITORY_SCOPE = "repository";
 export const ENTRY_KINDS = Object.freeze(["credential", "identifier"]);
-export const ROTATION_KINDS = Object.freeze(["automatic", "assisted", "external-owner"]);
+export const ROTATION_KINDS = Object.freeze(["automatic", "assisted", "external-owner", "on-demand"]);
 export const LIVENESS_KINDS = Object.freeze([
   "digitalocean-account",
   "github-token",
@@ -240,6 +240,7 @@ function validateAgentTier(tier, byName, errors) {
       errors.push(`${label}: ${entry.liveness.kind} liveness reaches a whole account, so it is CI/deploy-only`);
     }
     if (entry.rotation === "external-owner") errors.push(`${label}: external-owner entries are CI/deploy-only`);
+    if (entry.rotation === "on-demand") errors.push(`${label}: on-demand entries are CI/deploy-only`);
     const partners = Array.isArray(entry.pairedWith) ? entry.pairedWith : [];
     for (const partner of partners) {
       if (!listed.has(partner)) errors.push(`${label}: pairedWith ${partner} is not in the agent tier`);
@@ -364,7 +365,7 @@ function validateEntry(entry, label, knownScopes, errors) {
   }
   if (!ENTRY_KINDS.includes(entry.kind)) errors.push(`${label}: kind must be credential or identifier`);
   if (!ROTATION_KINDS.includes(entry.rotation)) {
-    errors.push(`${label}: rotation must be automatic, assisted or external-owner`);
+    errors.push(`${label}: rotation must be one of: ${ROTATION_KINDS.join(", ")}`);
   }
   if ((entry.rotation === "external-owner") !== isPositiveInteger(entry.owner)) {
     errors.push(`${label}: owner issue is required for external-owner rotation and only there`);
@@ -375,7 +376,21 @@ function validateEntry(entry, label, knownScopes, errors) {
   if (entry.maxAgeDays !== null && !isPositiveInteger(entry.maxAgeDays)) {
     errors.push(`${label}: maxAgeDays must be a positive integer or null`);
   }
-  if (entry.kind === "identifier") {
+  if (entry.rotation === "on-demand") {
+    if (
+      entry.kind !== "credential" ||
+      !entry.optional ||
+      (Array.isArray(scope) && scope.length === 0) ||
+      !isPositiveInteger(entry.providerExpiryDays) ||
+      entry.maxAgeDays !== null ||
+      entry.liveness !== null ||
+      entry.proofWorkflows?.length !== 0
+    ) {
+      errors.push(
+        `${label}: on-demand entries need a GitHub scope, optional credential, provider expiry and no renewal checks`,
+      );
+    }
+  } else if (entry.kind === "identifier") {
     if (entry.maxAgeDays !== null || entry.providerExpiryDays !== null) {
       errors.push(`${label}: identifier entries carry no age limit or provider expiry`);
     }

@@ -29,6 +29,11 @@ on:
         required: true
         default: false
         type: boolean
+      recorded:
+        description: Runner specs only. Without TypeScript, against the file each spec recorded.
+        required: true
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -57,6 +62,7 @@ jobs:
         env:
           SPECS: ${{ inputs.specs }}
           POSTGRES: ${{ inputs.postgres }}
+          RECORDED: ${{ inputs.recorded }}
         run: node scripts/native-parity-runs.mjs
 
   host:
@@ -212,6 +218,7 @@ jobs:
         env:
           LOG_LEVEL: error
           PLATFORM_API_NATIVE_PARITY_HANDLED_EVENTS: ${{ inputs.handled_events }}
+          RUNNER_PARITY_RECORD: ${{ inputs.recorded && 'alone' || '' }}
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/native-parity.json"

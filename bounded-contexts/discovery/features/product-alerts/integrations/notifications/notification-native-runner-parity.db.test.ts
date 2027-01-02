@@ -535,10 +535,19 @@ it.skipIf(!config)(
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A lost recovery marker after activity rows were lost: the native step
-        // replays the group, restoring the rows without a second notification.
+        // replays the group, restoring the rows without a second notification. An
+        // alert made since hears nothing of the listings from before it. The
+        // incumbent's rebuild over the same loss leaves the same.
         const settled = { owned: await owned(native), outbox: await outbox(native) };
-        await native.query(
-          "DELETE FROM discovery_product_alert_market_activity WHERE activity_id IN ('lst_1','lst_4')",
+        for (const db of [native, inc]) {
+          await db.query("DELETE FROM discovery_product_alert_market_activity WHERE activity_id IN ('lst_1','lst_4')");
+          await db.query(
+            `INSERT INTO discovery_product_alert_pages (alert_id,account_id,market_side,catalog_catalog_item_id,product_id,status,created_at,updated_at)
+              VALUES ('pa_later','acc_later','listing','cat_x','prd_2','active',now(),now())`,
+          );
+        }
+        await leased(otherControl, "notify-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
         );
         await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const steps: string[] = [];
@@ -549,7 +558,9 @@ it.skipIf(!config)(
         note("c-current", await probe({ step: "recover" }));
         note("c-after", await probe({}));
         await parity();
-        console.info("c: lost marker reset and replay restores rows and sends nothing twice");
+        console.info(
+          "c: lost marker reset and replay restores rows, sends nothing twice and nothing old to a new alert",
+        );
 
         // Port-only refusals stall the native group without writing; the
         // incumbent applies the fact on handback and the native runner resumes.
