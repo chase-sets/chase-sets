@@ -65,6 +65,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
     env:
       DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}
     steps:
@@ -82,6 +83,7 @@ jobs:
       - name: Delete old registry manifests
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           LIMIT: ${{ github.event.inputs.limit }}
         run: |
           set -euo pipefail

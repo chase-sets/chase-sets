@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { writeJsonRecord } from "./lib/output-file.mjs";
@@ -21,78 +22,130 @@ export const REPOSITORIES = [
 export const RELEASES_TO_KEEP = 250;
 // Production must run one of this many newest releases, or nothing is deleted. The rest is room to roll back by hand.
 export const PRODUCTION_WITHIN = RELEASES_TO_KEEP - 50;
+// For pull requests that are closed. Images of open ones stay.
 export const PREVIEW_DAYS = 7;
-// A push stores an image's parts before the index that names them, so young manifests stay.
 export const MINIMUM_AGE_DAYS = 2;
-// An hour allows 5,000 requests. A run's own limit can only lower this.
-export const MAX_MANIFESTS_PER_RUN = 2000;
-// How many it deletes before it lists everything again.
-const ROUND = 250;
+// The token allows 5,000 requests an hour, and listing the largest repository takes about 70.
+export const MAX_MANIFESTS_PER_RUN = 1500;
+// How many it deletes from one listing, and for how long it trusts that listing.
+export const CHUNK = 50;
+const CHUNK_MS = 120_000;
+// A push while the pages are read can spoil a listing.
+const LISTING_ATTEMPTS = 4;
 
 const DAY = 86_400_000;
+const WORKFLOW = "/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const PREVIEW = /^pr-(\d+)-[0-9a-f]{40}$/;
 // A manifest with any other tag stays.
-const KNOWN_TAG = /^(?:(?:tree-|pr-\d+-)?[0-9a-f]{40}|release-.+)$/;
+const isKnownTag = (tag) => /^(?:tree-)?[0-9a-f]{40}$|^release-./.test(tag) || PREVIEW.test(tag);
+const keyOf = ({ repository, digest }) => `${repository}@${digest}`;
 
 /** Runs a command. The log is public, so a failure names the command and the HTTP status, not what it printed. */
 export async function commandOutput(command, args) {
   try {
-    const { stdout } = await promisify(execFile)(command, args, { maxBuffer: 2 ** 28, windowsHide: true });
-    return stdout;
+    const options = { maxBuffer: 2 ** 28, timeout: 120_000, windowsHide: true };
+    return (await promisify(execFile)(command, args, options)).stdout;
   } catch (error) {
-    const status = /: (\d{3}) /.exec(error.stderr ?? "")?.[1] ?? error.code;
+    const status = /: (\d{3}) /.exec(error.stderr ?? "")?.[1] ?? error.code ?? error.signal;
     throw new Error(`${[command, ...args.slice(0, 3)].join(" ")} failed (${status}).`);
   }
 }
 
-async function listManifests(output, repository) {
-  const listed = new Map();
-  // Twice, because a manifest tagged while the pages are read can be missed once. Its children would look unused.
-  for (let read = 0; read < 2; read += 1) {
-    const listing = await output("doctl", ["registry", "repository", "list-manifests", repository, "--output", "json"]);
-    const manifests = JSON.parse(listing);
-    if (!Array.isArray(manifests) || manifests.length === 0) throw new Error(`${repository} listed no manifests.`);
-    for (const { digest, tags, blobs, updated_at } of manifests) {
-      const updatedAt = Date.parse(updated_at);
-      if (!DIGEST.test(digest) || !Number.isFinite(updatedAt)) {
-        throw new Error(`${repository} listed a manifest without a digest or a date.`);
-      }
-      // The registry lists an untagged manifest it has just received with an empty tag.
-      listed.set(digest, { repository, digest, tags: (tags ?? []).filter(Boolean), blobs: blobs ?? [], updatedAt });
+/** How many manifests an image's own index must name. Fewer means that the listing left some out. */
+function fewestChildren({ repository, tags }) {
+  if (tags.some((tag) => PREVIEW.test(tag) || (COMMIT.test(tag) && repository !== PLATFORM))) return 2;
+  return tags.some((tag) => tag.startsWith("release-")) ? 1 : 0;
+}
+
+/** One repository's manifests with their parents and children. Throws unless the listing is whole. */
+async function readListing(output, repository) {
+  const refuse = (problem) => {
+    throw new Error(`The listing of ${repository} ${problem}.`);
+  };
+  const json = ["--output", "json"];
+  const counts = JSON.parse(await output("doctl", ["registry", "repository", "list-v2", ...json]));
+  const expected = counts.find(({ name }) => name === repository)?.manifest_count;
+  const rows = JSON.parse(await output("doctl", ["registry", "repository", "list-manifests", repository, ...json]));
+  if (!Array.isArray(rows) || rows.length === 0) refuse("is empty");
+  const listing = new Map();
+  for (const { digest, tags, blobs, updated_at } of rows) {
+    const updatedAt = Date.parse(updated_at);
+    // Every manifest names itself among its blobs, and at least one layer or image.
+    const isWhole =
+      Number.isFinite(updatedAt) &&
+      Array.isArray(blobs) &&
+      blobs.length > 1 &&
+      blobs.every((blob) => DIGEST.test(blob?.digest)) &&
+      blobs.some((blob) => blob.digest === digest);
+    if (!isWhole) refuse("has a manifest without its digest, date or blobs");
+    if (listing.has(digest)) refuse("names a manifest twice");
+    // An untagged manifest has no tags in the listing, or an empty one just after its push.
+    const named = (tags ?? []).filter(Boolean).sort();
+    listing.set(digest, { repository, digest, tags: named, blobs, updatedAt, parents: [], children: [] });
+  }
+  if (listing.size !== expected) refuse(`has ${listing.size} manifests where the registry counts ${expected}`);
+  for (const manifest of listing.values()) {
+    const others = manifest.blobs.filter(({ digest }) => digest !== manifest.digest);
+    manifest.children = others.map(({ digest }) => listing.get(digest)).filter(Boolean);
+    // An index names manifests and an image names layers, never both.
+    const isMixed = manifest.children.length > 0 && manifest.children.length < others.length;
+    if (isMixed || manifest.children.length < fewestChildren(manifest)) refuse("has an index without all its images");
+    for (const child of manifest.children) child.parents.push(manifest);
+  }
+  return listing;
+}
+
+async function listManifests({ output, sleep }, repository) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await readListing(output, repository);
+    } catch (error) {
+      if (attempt === LISTING_ATTEMPTS) throw error;
+      await sleep(10_000);
     }
   }
-  return listed;
 }
 
-async function readRegistry(output) {
-  const marker = await output("git", ["ls-remote", "origin", "refs/heads/production"]);
-  return {
-    productionCommit: marker.split("\t")[0],
-    listings: await Promise.all(REPOSITORIES.map((repository) => listManifests(output, repository))),
+async function readOpenPullRequests(output) {
+  const path = "repos/{owner}/{repo}/pulls?state=open&per_page=100";
+  const numbers = (await output("gh", ["api", "--paginate", path, "--jq", ".[].number"])).split(/\s+/).filter(Boolean);
+  if (numbers.length === 0 || !numbers.every((number) => /^\d+$/.test(number))) {
+    throw new Error("GitHub did not list the open pull requests.");
+  }
+  return new Set(numbers);
+}
+
+/** Manifests that are connected, parents before their children. They stay or go together. */
+function groupsOf(listing) {
+  const seen = new Set();
+  const visit = (manifest, into, next) => {
+    if (into.has(manifest)) return;
+    into.add(manifest);
+    for (const other of next(manifest)) visit(other, into, next);
   };
-}
-
-/** An index with its children, parent first. A manifest that belongs to no index is a family of its own. */
-function familiesOf(listing) {
-  // An index lists its children, and itself, among its blobs.
-  const childrenOf = ({ digest, blobs }) =>
-    blobs.map((blob) => listing.get(blob.digest)).filter((child) => child && child.digest !== digest);
-  const children = new Set([...listing.values()].flatMap(childrenOf));
-  return [...listing.values()]
-    .filter((manifest) => !children.has(manifest))
-    .map((root) => {
-      const family = new Set([root]);
-      for (const member of family) for (const child of childrenOf(member)) family.add(child);
-      return [...family];
-    });
+  return [...listing.values()].flatMap((manifest) => {
+    if (seen.has(manifest)) return [];
+    const group = new Set();
+    visit(manifest, group, ({ parents, children }) => [...parents, ...children]);
+    const ordered = [];
+    const place = (member) => {
+      if (seen.has(member)) return;
+      seen.add(member);
+      member.children.forEach(place);
+      ordered.unshift(member);
+    };
+    group.forEach(place);
+    return [ordered];
+  });
 }
 
 /**
  * Decides what stays and what this run deletes: first manifests with no tag, parent or child, then the oldest
- * families. Throws when it cannot be sure that what runs, or may be rolled back to, stays.
+ * groups. Throws when it cannot be sure that what production runs stays.
  */
-export function planCleanup({ listings, productionCommit }, { now, limit = MAX_MANIFESTS_PER_RUN }) {
+export function planCleanup({ listings, productionCommit, openPullRequests }, { now, limit = MAX_MANIFESTS_PER_RUN }) {
   const manifests = listings.flatMap((listing) => [...listing.values()]);
   // The newest date counts, so a release made from an older image that was tagged again is not taken for an old one.
   const taggedAt = new Map();
@@ -109,49 +162,44 @@ export function planCleanup({ listings, productionCommit }, { now, limit = MAX_M
         `Nothing is deleted unless it is one of the newest ${PRODUCTION_WITHIN}.`,
     );
   }
+  const hasTag = (listing, tag) => [...listing.values()].some(({ tags }) => tags.includes(tag));
+  const without = REPOSITORIES.filter((_, index) => !hasTag(listings[index], productionCommit));
+  if (without.length > 0) throw new Error(`Production's release has no image in ${without.join(", ")}.`);
 
   const keptReleases = releases.slice(0, RELEASES_TO_KEEP);
   const keepsRelease = new Set(keptReleases);
-  const stays = ({ tags, updatedAt }) =>
-    now - updatedAt < MINIMUM_AGE_DAYS * DAY ||
-    tags.some(
-      (tag) =>
-        keepsRelease.has(tag) ||
-        !KNOWN_TAG.test(tag) ||
-        (tag.startsWith("pr-") && now - updatedAt < PREVIEW_DAYS * DAY),
-    );
+  // A push stores an image's parts before the index that names them. Whatever is as young as a kept release stays,
+  // even if the listing does not show what it belongs to.
+  const youngest = Math.min(now - MINIMUM_AGE_DAYS * DAY, taggedAt.get(keptReleases.at(-1)) - DAY);
+  const keepsTag = (tag, updatedAt) => {
+    const pullRequest = PREVIEW.exec(tag)?.[1];
+    if (pullRequest) return openPullRequests.has(pullRequest) || now - updatedAt < PREVIEW_DAYS * DAY;
+    return keepsRelease.has(tag) || !isKnownTag(tag);
+  };
+  const stays = ({ tags, updatedAt }) => updatedAt > youngest || tags.some((tag) => keepsTag(tag, updatedAt));
 
-  const kept = new Set();
-  const deletable = [];
-  for (const family of listings.flatMap(familiesOf)) {
-    if (!family.some(stays)) {
-      deletable.push(family);
-      continue;
-    }
-    const [{ repository, digest, tags }] = family;
-    const isIndex = tags.some((tag) => tag.startsWith("release-") || (COMMIT.test(tag) && repository !== PLATFORM));
-    if (isIndex && family.length === 1) throw new Error(`${repository} lists no child of the kept index ${digest}.`);
-    for (const member of family) kept.add(member.digest);
-  }
-
-  const alone = (family) => family.length === 1 && family[0].tags.length === 0;
-  deletable.sort((a, b) => alone(b) - alone(a) || a[0].updatedAt - b[0].updatedAt);
-  const selected = new Map();
-  for (const family of deletable) {
-    const added = family.filter(({ digest }) => !kept.has(digest) && !selected.has(digest));
-    if (selected.size + added.length > limit) break;
-    for (const member of added) selected.set(member.digest, member);
+  const groups = listings.flatMap(groupsOf);
+  const kept = new Set(groups.filter((group) => group.some(stays)).flat());
+  const isAlone = (group) => group.length === 1 && group[0].tags.length === 0;
+  const deletable = groups
+    .filter(([first]) => !kept.has(first))
+    .map((group) => ({ group, alone: isAlone(group), age: Math.min(...group.map(({ updatedAt }) => updatedAt)) }))
+    .sort((a, b) => b.alone - a.alone || a.age - b.age);
+  const selected = [];
+  for (const { group } of deletable) {
+    if (selected.length + group.length > limit) break;
+    selected.push(...group);
   }
 
   // A layer is freed when no remaining manifest in any repository uses it.
+  const goes = new Set(selected);
   const used = new Set(
-    manifests.filter(({ digest }) => !selected.has(digest)).flatMap(({ blobs }) => blobs.map((blob) => blob.digest)),
+    manifests.filter((manifest) => !goes.has(manifest)).flatMap(({ blobs }) => blobs.map(({ digest }) => digest)),
   );
   const repositories = REPOSITORIES.map((repository, index) => {
-    const own = [...listings[index].values()];
-    const tags = new Set(own.flatMap((manifest) => manifest.tags));
-    const oldest = keptReleases.findLast((commit) => tags.has(commit));
-    const mine = [...selected.values()].filter((manifest) => manifest.repository === repository);
+    const isOwn = (manifest) => manifest.repository === repository;
+    const oldest = keptReleases.findLast((commit) => hasTag(listings[index], commit));
+    const mine = selected.filter(isOwn);
     let estimatedBytes = 0;
     for (const blob of mine.flatMap(({ blobs }) => blobs)) {
       if (used.has(blob.digest)) continue;
@@ -160,15 +208,15 @@ export function planCleanup({ listings, productionCommit }, { now, limit = MAX_M
     }
     return {
       repository,
-      kept: own.filter(({ digest }) => kept.has(digest)).length,
-      deletable: own.filter(({ digest }) => !kept.has(digest)).length,
-      deletableAlone: deletable.filter((family) => alone(family) && family[0].repository === repository).length,
+      kept: [...kept].filter(isOwn).length,
+      deletable: deletable.flatMap(({ group }) => group).filter(isOwn).length,
+      deletableAlone: deletable.filter(({ group, alone }) => alone && isOwn(group[0])).length,
       selected: mine.length,
       estimatedBytes,
       oldestKeptRelease: oldest ? { commit: oldest, taggedAt: new Date(taggedAt.get(oldest)).toISOString() } : null,
     };
   });
-  return { releases: releases.length, productionPlace, repositories, kept, selected: [...selected.values()] };
+  return { releases: releases.length, productionPlace, repositories, kept: [...kept], selected };
 }
 
 const summaryOf = ({ repository, digest, tags, updatedAt }) => ({
@@ -178,52 +226,75 @@ const summaryOf = ({ repository, digest, tags, updatedAt }) => ({
   updatedAt: new Date(updatedAt).toISOString(),
 });
 
-/** Plans, and unless it is a dry run deletes, giving `save` the record before the first deletion and as it goes. */
-export async function cleanRegistry({ dryRun, limit = MAX_MANIFESTS_PER_RUN }, dependencies = {}) {
-  const {
-    output = commandOutput,
-    env = process.env,
-    now = Date.now(),
-    save = async () => {},
-    log = console.log,
-  } = dependencies;
+/** Deletes what the plan selected from one repository, in chunks, each from a listing made just before it. */
+async function deleteFrom(repository, { plan, tools, record, save }) {
+  const isOwn = (manifest) => manifest.repository === repository;
+  const remaining = plan.selected.filter(isOwn);
+  while (remaining.length > 0) {
+    const live = await listKept();
+    const until = tools.clock() + CHUNK_MS;
+    const gone = new Set();
+    while (remaining.length > 0 && gone.size < CHUNK && tools.clock() < until) {
+      const planned = remaining.shift();
+      const current = live.get(planned.digest);
+      const isUnchanged =
+        current?.updatedAt === planned.updatedAt &&
+        current.tags.join() === planned.tags.join() &&
+        current.parents.every((parent) => gone.has(parent));
+      if (!isUnchanged) {
+        record.skipped.push(summaryOf(planned));
+        continue;
+      }
+      // A failure ends the run, so an index that stays never loses its images.
+      await tools.output("doctl", ["registry", "repository", "delete-manifest", repository, planned.digest, "--force"]);
+      gone.add(current);
+      record.deleted.push(summaryOf(planned));
+    }
+    await save(record);
+    tools.log(`Deleted ${record.deleted.length} of ${record.selected.length}.`);
+    if (remaining.length === 0) await listKept();
+  }
+
+  async function listKept() {
+    const live = await listManifests(tools, repository);
+    const lost = plan.kept.filter((manifest) => isOwn(manifest) && !live.has(manifest.digest));
+    if (lost.length > 0) throw new Error(`${repository} no longer lists ${lost.length} manifest(s) that had to stay.`);
+    return live;
+  }
+}
+
+/** Plans, and in the mode "apply" deletes. `save` gets the record before the first deletion and as it goes. */
+export async function cleanRegistry({ mode, limit }, dependencies = {}) {
+  checkOptions({ mode, limit });
+  const { env = process.env, save = async () => {} } = dependencies;
+  const tools = { output: commandOutput, clock: Date.now, sleep: delay, log: console.log, ...dependencies };
+  const now = tools.clock();
   const record = {
     schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
     checkedAt: new Date(now).toISOString(),
-    mode: dryRun ? "dry-run" : "apply",
+    mode,
     limit,
     result: "failure",
     errors: ["The cleanup did not finish."],
     repositories: [],
     selected: [],
     deleted: [],
+    skipped: [],
   };
   try {
-    if (!dryRun && env.GITHUB_ACTIONS !== "true") {
-      throw new Error("Registry cleanup deletes only in GitHub Actions. Use --dry-run=true here.");
+    // This stops a mistake, such as a run from a checkout. It is no protection against someone who sets the variable.
+    if (mode === "apply" && !env.GITHUB_WORKFLOW_REF?.endsWith(WORKFLOW)) {
+      throw new Error("Registry cleanup deletes only in its GitHub workflow on main. Use --dry-run=true here.");
     }
-    let plan = planCleanup(await readRegistry(output), { now, limit });
+    const marker = await tools.output("git", ["ls-remote", "origin", "refs/heads/production"]);
+    const openPullRequests = await readOpenPullRequests(tools.output);
+    const listings = await Promise.all(REPOSITORIES.map((repository) => listManifests(tools, repository)));
+    const plan = planCleanup({ listings, productionCommit: marker.split("\t")[0], openPullRequests }, { now, limit });
     const { releases, productionPlace, repositories, selected } = plan;
     Object.assign(record, { releases, productionPlace, repositories, selected: selected.map(summaryOf) });
     await save(record);
-    let remaining = selected;
-    while (!dryRun && remaining.length > 0) {
-      // A failure ends the run, so an index that stays never loses its children.
-      for (const manifest of remaining.slice(0, ROUND)) {
-        const { repository, digest } = manifest;
-        await output("doctl", ["registry", "repository", "delete-manifest", repository, digest, "--force"]);
-        record.deleted.push(summaryOf(manifest));
-      }
-      await save(record);
-      log(`Deleted ${record.deleted.length} of ${record.selected.length}.`);
-      const registry = await readRegistry(output);
-      for (const { digest } of record.deleted) for (const listing of registry.listings) listing.delete(digest);
-      const lost = [...plan.kept].filter((digest) => !registry.listings.some((listing) => listing.has(digest)));
-      if (lost.length > 0) throw new Error(`The registry no longer lists ${lost.length} manifest(s) that had to stay.`);
-      // What gained a tag or a parent meanwhile now stays. Nothing is added to the first selection.
-      plan = planCleanup(registry, { now, limit: Infinity });
-      const deletable = new Set(plan.selected.map(({ digest }) => digest));
-      remaining = selected.filter(({ digest }) => deletable.has(digest));
+    if (mode === "apply") {
+      for (const repository of REPOSITORIES) await deleteFrom(repository, { plan, tools, record, save });
     }
     Object.assign(record, { result: "success", errors: [] });
   } catch (error) {
@@ -246,6 +317,7 @@ export function summarize(record) {
     `- Limit: ${record.limit} manifests`,
     `- Selected: ${record.selected.length}`,
     `- Deleted: ${record.deleted.length}`,
+    `- Left because they changed meanwhile: ${record.skipped.length}`,
     ...(rows.length > 0
       ? [
           `- Production's release: number ${record.productionPlace} of ${record.releases}, newest first`,
@@ -260,20 +332,29 @@ export function summarize(record) {
   ].join("\n");
 }
 
+const isMode = (value) => ["apply", "dry-run"].includes(value);
+const isLimit = (value) => Number.isInteger(value) && value > 0 && value <= MAX_MANIFESTS_PER_RUN;
+
+function checkOptions({ mode, limit }) {
+  if (!isMode(mode)) throw new Error("The mode must be apply or dry-run.");
+  if (!isLimit(limit)) throw new Error(`The limit must be a whole number from 1 to ${MAX_MANIFESTS_PER_RUN}.`);
+}
+
 export function validateDigitalOceanRegistryCleanupRecord(record) {
   const isManifest = (entry) => REPOSITORIES.includes(entry?.repository) && DIGEST.test(entry.digest);
+  const areManifests = (value) => Array.isArray(value) && value.every(isManifest);
   const checks = {
     schemaVersion: (value) => value === DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
     checkedAt: (value) => Number.isFinite(Date.parse(value)),
-    mode: (value) => ["apply", "dry-run"].includes(value),
-    limit: (value) => Number.isInteger(value) && value > 0 && value <= MAX_MANIFESTS_PER_RUN,
+    mode: isMode,
+    limit: isLimit,
     result: (value) => ["success", "failure"].includes(value),
     errors: (value) => Array.isArray(value) && (record.result === "success") === (value.length === 0),
     repositories: (value) =>
       Array.isArray(value) && (value.length === REPOSITORIES.length || record.errors?.length > 0),
-    selected: (value) => Array.isArray(value) && value.every(isManifest),
-    deleted: (value) =>
-      Array.isArray(value) && value.every(isManifest) && (record.mode === "apply" || value.length === 0),
+    selected: areManifests,
+    deleted: (value) => areManifests(value) && (record.mode === "apply" || value.length === 0),
+    skipped: areManifests,
   };
   return Object.entries(checks)
     .filter(([field, isValid]) => !isValid(record?.[field]))
@@ -287,12 +368,12 @@ export function parseArguments(argv) {
     if (!name || name in options) throw new Error(`Unknown or repeated argument: ${argument}`);
     options[name] = value;
   }
-  if (!["true", "false"].includes(options["dry-run"])) throw new Error("--dry-run must be true or false.");
-  const limit = options.limit ? Number(options.limit) : MAX_MANIFESTS_PER_RUN;
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_MANIFESTS_PER_RUN) {
-    throw new Error(`--limit must be a whole number from 1 to ${MAX_MANIFESTS_PER_RUN}.`);
-  }
-  return { dryRun: options["dry-run"] === "true", limit, out: options.out };
+  const parsed = {
+    mode: { true: "dry-run", false: "apply" }[options["dry-run"]],
+    limit: options.limit ? Number(options.limit) : MAX_MANIFESTS_PER_RUN,
+  };
+  checkOptions(parsed);
+  return { ...parsed, out: options.out };
 }
 
 if (process.argv[1] && process.argv[1] === fileURLToPath(import.meta.url)) {
