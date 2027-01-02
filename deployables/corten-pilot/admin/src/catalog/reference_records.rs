@@ -422,7 +422,7 @@ async fn revise(
         let forms = RefRecordForms { edit: Some(draft), ..Default::default() };
         return record_page(&req, &staff.viewer, &config, &headers, &id, &after, forms).await;
     }
-    // The form has the words of one language; the record's others are sent back as they are.
+    // The form has the English words only; the record's other languages are sent back as they are.
     let record = match caller.get::<ReferenceRecord>(Kind::ReferenceRecords, &id).await {
         Ok(record) => record,
         Err(error) => return read_failed(&req, error, false),

@@ -18,14 +18,14 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", ulid::Ulid::new())
 }
 
-/// `text` in the language a stored text is shown in, beside the other languages it has
-/// (`english` when it has none, or when the text is taken away).
-fn retold(stored: &Value, text: &str) -> Value {
-    let (text, locale) = (text.trim(), stored["defaultLocale"].as_str());
-    let mut values = stored["values"].as_object().cloned().unwrap_or_default();
-    let Some(locale) = locale.filter(|_| !text.is_empty() && !values.is_empty()) else { return english(text) };
-    values.insert(locale.into(), json!(text));
-    json!({ "defaultLocale": locale, "values": values })
+/// `text` as the English of a stored text, or no English when it is taken away, beside the other
+/// languages the stored text has. A form shows and changes only the English.
+fn in_english(stored: &Value, text: &str) -> Value {
+    let mut text = english(text);
+    if let (Some(values), Some(stored)) = (text["values"].as_object_mut(), stored["values"].as_object()) {
+        values.extend(stored.iter().filter(|(locale, _)| *locale != "en").map(|(locale, of)| (locale.clone(), of.clone())));
+    }
+    text
 }
 
 /// `localizedTextMapFromEnglish`: the text in English, or no text.
@@ -411,9 +411,9 @@ impl RefRecordInput {
         let mut body = json!({
             "typeKey": self.type_key,
             "key": self.key,
-            "name": stored.map_or_else(|| english(&self.name), |of| retold(&of.name_i18n, &self.name)),
+            "name": stored.map_or_else(|| english(&self.name), |of| in_english(&of.name_i18n, &self.name)),
             "description": stored
-                .map_or_else(|| english(&self.description), |of| retold(&of.description_i18n, &self.description)),
+                .map_or_else(|| english(&self.description), |of| in_english(&of.description_i18n, &self.description)),
             "attributes": parse_attributes(&self.attributes),
             "relationships": relationships,
         });

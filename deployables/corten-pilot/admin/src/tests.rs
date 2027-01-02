@@ -2736,7 +2736,9 @@ fn reference_record(id: &str) -> Value {
     json!({
         "reference_record_id": id, "type_key": "product-line", "key": "pokemon", "name": "Pokemon TCG",
         "name_i18n": { "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } },
-        "description": null, "attributes": { "short-name": "PTCG", "sets": 12 },
+        "description": "",
+        "description_i18n": { "defaultLocale": "en", "values": { "ja": "カードゲーム" } },
+        "attributes": { "short-name": "PTCG", "sets": 12 },
         "relationships": [{ "relationshipType": "published-by", "referenceId": "ref_tpci" }],
         "status": "draft", "updated_at": "2026-01-01T00:00:00.000Z",
     })
@@ -5177,6 +5179,11 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
         body(1)["name"],
         json!({ "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } }),
         "the other languages are kept"
+    );
+    assert_eq!(
+        body(1)["description"],
+        json!({ "defaultLocale": "en", "values": { "ja": "カードゲーム" } }),
+        "without English too"
     );
 
     // The page shows the attributes and relationships; Edit is drawn on a GET, filled from the
