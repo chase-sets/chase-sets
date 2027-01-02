@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,8 +12,10 @@ import {
   DEFAULT_NAMES,
   DEFAULT_POLL_INTERVAL_MS,
   EVIDENCE_PATH,
+  REPORT_BUDGET_MS,
   REPORT_TITLE,
   runStagingReadersGate,
+  STAGING_ADMIN_ORIGIN,
 } from "./staging-readers-gate.mjs";
 
 const sub = (source, at, head, extra = {}) => ({
@@ -58,7 +61,6 @@ async function gate(answers, env = {}, signIn = (count) => ({ sessionToken: `ses
   const respond = (code, body) => ({ ok: code >= 200 && code < 300, status: code, json: async () => body });
   const exit = await runStagingReadersGate(
     {
-      ADMIN_DOMAIN: "admin.staging.example",
       PLATFORM_ADMIN_EMAIL: "operator@example.test",
       PLATFORM_ADMIN_PASSWORD: "not-a-real-password",
       GITHUB_STEP_SUMMARY: join(root, "summary.md"),
@@ -73,8 +75,9 @@ async function gate(answers, env = {}, signIn = (count) => ({ sessionToken: `ses
       },
       io: { stdout: { write: (line) => out.push(line) }, stderr: { write: (line) => err.push(line) } },
       fetchImpl: async (url, init) => {
-        const path = new URL(url).pathname;
-        requests.push({ path, authorization: init.headers.Authorization ?? null, signal: init.signal });
+        const { origin, pathname: path } = new URL(url);
+        const authorization = init.headers.Authorization ?? null;
+        requests.push({ origin, path, authorization, signal: init.signal, redirect: init.redirect });
         if (path === "/api/auth/password-sign-in") return respond(200, signIn(requests.length));
         const answer = answers[Math.min(read, answers.length - 1)];
         read += 1;
@@ -88,7 +91,7 @@ async function gate(answers, env = {}, signIn = (count) => ({ sessionToken: `ses
   const summary = readFileSync(join(root, "summary.md"), "utf8");
   const reads = requests.filter(({ path }) => path === "/api/platform/projections/refresh");
   const signIns = requests.length - reads.length;
-  return { exit, record, summary, reads, signIns, sleeps, out: out.join(""), err: err.join("") };
+  return { exit, record, summary, requests, reads, signIns, sleeps, out: out.join(""), err: err.join("") };
 }
 
 describe("staging readers gate", () => {
@@ -98,8 +101,9 @@ describe("staging readers gate", () => {
     expect(run.exit).toBe(0);
     expect(run).toMatchObject({ signIns: 1, sleeps: [], err: "" });
     expect(run.reads).toHaveLength(1);
-    // No request may wait for an answer without end.
+    // No request may wait for an answer without end, or follow a redirect with what it carries.
     expect(run.reads[0].signal).toBeInstanceOf(AbortSignal);
+    expect(run.requests.map(({ redirect }) => redirect)).toEqual(["error", "error"]);
     expect(run.record).toMatchObject({
       result: "level",
       promotionDecision: "proceed",
@@ -112,6 +116,65 @@ describe("staging readers gate", () => {
     expect(run.out).toContain("2 subscriptions had applied");
     expect(run.out).not.toContain("::warning");
     expect(run.summary).toContain("Staging's projections are level");
+  });
+
+  it("asks staging's own admin address only, whatever the environment names", async () => {
+    const run = await gate([status(search(100, 100))], { ADMIN_DOMAIN: "elsewhere.example", ADMIN_BASE_URL: "x" });
+
+    expect(STAGING_ADMIN_ORIGIN).toBe("https://admin.staging.chasesets.com");
+    expect(run.requests.map(({ origin }) => origin)).toEqual([STAGING_ADMIN_ORIGIN, STAGING_ADMIN_ORIGIN]);
+  });
+
+  it.each([307, 308])("follows no redirect with the password or the session (HTTP %i)", async (code) => {
+    // Two loopback servers: one stands in for staging and redirects, and the other must never hear of it.
+    const heard = [];
+    const other = createServer((request, response) => {
+      heard.push(`${request.method} ${request.url}`);
+      request.resume();
+      response.end("{}");
+    });
+    let redirected = "sign-in";
+    const admin = createServer((request, response) => {
+      request.resume();
+      if (request.url === "/api/auth/password-sign-in" && redirected !== "sign-in") {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ sessionToken: "session-1" }));
+        return;
+      }
+      response.writeHead(code, { Location: `http://127.0.0.1:${other.address().port}${request.url}` });
+      response.end();
+    });
+    await Promise.all([admin, other].map((server) => new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))));
+    try {
+      for (const [where, said] of [
+        ["sign-in", "the sign-in got no answer"],
+        ["status", "the projection status got no answer"],
+      ]) {
+        redirected = where;
+        const root = mkdtempSync(join(tmpdir(), "staging-readers-gate-redirect-"));
+        roots.push(root);
+        const exit = await runStagingReadersGate(
+          {
+            PLATFORM_ADMIN_EMAIL: "operator@example.test",
+            PLATFORM_ADMIN_PASSWORD: "not-a-real-password",
+            PROJECTION_CONVERGENCE_BUDGET_MS: "0",
+          },
+          {
+            root,
+            io: { stdout: { write: () => {} }, stderr: { write: () => {} } },
+            // The real fetch with every option the script gave it, sent to the stand-in instead of staging.
+            fetchImpl: (url, init) =>
+              fetch(url.replace(STAGING_ADMIN_ORIGIN, `http://127.0.0.1:${admin.address().port}`), init),
+          },
+        );
+
+        expect(exit).toBe(1);
+        expect(JSON.parse(readFileSync(join(root, EVIDENCE_PATH), "utf8")).lastStatusProblem).toContain(said);
+      }
+      expect(heard).toEqual([]);
+    } finally {
+      await Promise.all([admin, other].map((server) => new Promise((resolve) => server.close(resolve))));
+    }
   });
 
   it("waits for the head that was read first, not for events that arrive during the wait", async () => {
@@ -423,10 +486,10 @@ describe("staging readers gate", () => {
 
       expect(run.exit).toBe(0);
       expect(run.err).toBe("");
-      expect(run.reads).toHaveLength(DEFAULT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
+      expect(run.reads).toHaveLength(REPORT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
       expect(run.out).toContain(
         `${warning}The staging readers gate would have stopped this release: 2 subscriptions of 2 projection ` +
-          "groups had not applied what staging held once it was deployed, after 300 s. The release goes on",
+          "groups had not applied what staging held once it was deployed, after 100 s. The release goes on",
       );
       expect(run.out).toContain("- checkout-catalog-item-projection (checkout) from catalog: 38 events behind");
       expect(run.out).toContain("As a stop it would have kept this release from production");
@@ -475,25 +538,26 @@ describe("staging readers gate", () => {
       expect(run.record).toMatchObject({ mode: "report", wouldHaveStopped: true, promotionDecision: "proceed" });
     });
 
-    it("waits no longer than the default as a report, whatever the variable asks for", async () => {
+    it("waits its own short time as a report, whatever the variable asks for", async () => {
       const long = { PROJECTION_CONVERGENCE_BUDGET_MS: "3600000" };
       const run = await gate([status(search(90, 100))], { ...report, ...long });
 
       expect(run.exit).toBe(0);
-      expect(run.reads).toHaveLength(DEFAULT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
-      expect(run.out).toContain("As a report the wait ends after 300000 ms, not after the 3600000 ms");
+      expect(run.reads).toHaveLength(REPORT_BUDGET_MS / DEFAULT_POLL_INTERVAL_MS + 1);
+      expect(run.out).toContain("As a report it waits up to 100000 ms. As a stop it would wait up to 3600000 ms.");
       expect(run.out).not.toContain("Staging readers gate overridden");
-      expect(run.record.budgetMs).toBe(DEFAULT_BUDGET_MS);
-      expect(hardLimitMs({ ...report, ...long })).toBe(DEFAULT_BUDGET_MS + 60_000);
-      expect(hardLimitMs({ ...report, PROJECTION_CONVERGENCE_BUDGET_MS: "10000" })).toBe(70_000);
+      expect(run.record.budgetMs).toBe(REPORT_BUDGET_MS);
+      expect(hardLimitMs({ ...report, ...long })).toBe(REPORT_BUDGET_MS + 35_000);
+      expect(hardLimitMs({ ...report, PROJECTION_CONVERGENCE_BUDGET_MS: "10000" })).toBe(45_000);
       expect(hardLimitMs({ ...report, PROJECTION_CONVERGENCE_BUDGET_MS: "five minutes" })).toBe(
-        DEFAULT_BUDGET_MS + 60_000,
+        REPORT_BUDGET_MS + 35_000,
       );
 
       // A stop waits as long as an operator asked for.
       const stop = await gate([status(search(90, 100))], { PROJECTION_CONVERGENCE_BUDGET_MS: "600000" });
       expect(stop.reads).toHaveLength(600_000 / DEFAULT_POLL_INTERVAL_MS + 1);
-      expect(hardLimitMs(long)).toBe(3_660_000);
+      expect(hardLimitMs(long)).toBe(3_635_000);
+      expect(hardLimitMs({})).toBe(DEFAULT_BUDGET_MS + 35_000);
     });
 
     it("stops the release with the same readings once the mode is stop, or is not given", async () => {
@@ -546,36 +610,31 @@ describe("the gate in a release", () => {
   const steps = jobs["deploy-staging"].steps;
   const gateAt = steps.findIndex((step) => step.id === "staging_readers_gate");
   const gateStep = steps[gateAt];
+  const GIT_LIMIT = "timeout -k 5 15 git ";
   const gitBash = "C:/Program Files/Git/bin/bash.exe";
   const bash = process.platform === "win32" && existsSync(gitBash) ? gitBash : "bash";
 
-  /** Runs the step's own shell with a terraform and a node that end as told. */
-  function runStep(mode, { terraform = 0, node = 0, hangs = null, run = gateStep.run } = {}) {
+  /** Runs the step's own shell with a node that ends as told, and a git that never ends where asked. */
+  function runStep(mode, { node = 0, hangs = false } = {}) {
     const root = mkdtempSync(join(tmpdir(), "staging-readers-gate-step-"));
     roots.push(root);
-    for (const [name, exit] of [
-      ["terraform", terraform],
-      ["node", node],
-    ]) {
-      writeFileSync(
-        join(root, name),
-        `#!/bin/sh\necho "${name} $*" >> "${root.replaceAll("\\", "/")}/calls"\necho admin.example\nexit ${exit}\n`,
-      );
-      chmodSync(join(root, name), 0o755);
-    }
+    const here = root.replaceAll("\\", "/");
+    writeFileSync(join(root, "node"), `#!/bin/sh\necho "node $*" >> "${here}/calls"\nexit ${node}\n`);
+    chmodSync(join(root, "node"), 0o755);
+    let run = gateStep.run;
     if (hangs) {
       // Named by its path, because Git Bash looks for git in its own folders first.
-      const hung = `${root.replaceAll("\\", "/")}/${hangs}`;
-      writeFileSync(hung, "#!/bin/sh\nexec sleep 120\n");
-      chmodSync(hung, 0o755);
-      // The same shell, with a second instead of its one or two minutes for the command that hangs.
-      const limited = hangs === "terraform" ? "timeout -k 10 120 terraform " : "timeout -k 10 60 git ";
-      expect(run).toContain(limited);
-      run = run.replace(limited, () => `timeout -k 2 1 "${hung}" `);
+      writeFileSync(join(root, "git"), "#!/bin/sh\nexec sleep 120\n");
+      chmodSync(join(root, "git"), 0o755);
+      // The same shell, with one second instead of its fifteen for the read that hangs.
+      expect(run).toContain(GIT_LIMIT);
+      run = run.replace(GIT_LIMIT, () => `timeout -k 2 1 "${here}/git" `);
     }
     const result = spawnSync(bash, ["-c", run], {
       cwd: root,
       encoding: "utf8",
+      // A shell that hangs fails its test instead of holding the whole run.
+      timeout: 60_000,
       env: {
         ...process.env,
         PATH: `${root}${delimiter}${process.env.PATH}`,
@@ -596,7 +655,9 @@ describe("the gate in a release", () => {
       PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: setting("POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS),
       PROJECTION_CONVERGENCE_PROJECTION_NAMES: setting("PROJECTION_NAMES", DEFAULT_NAMES),
     });
-    expect(gateStep.run).toContain('archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"');
+    expect(gateStep.run).toContain(
+      `${GIT_LIMIT}-C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"`,
+    );
     expect(gateStep.run).toContain('node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"');
     // Only this one file is extracted, so it can import nothing else of the repository.
     const imports = readFileSync("scripts/staging-readers-gate.mjs", "utf8").matchAll(/^import .* from "([^"]+)";$/gm);
@@ -605,13 +666,30 @@ describe("the gate in a release", () => {
 
   it("only reports for now, beside the wait before the Buy Now probes, which stays as it was", () => {
     expect(gateStep.env.STAGING_READERS_GATE_MODE).toBe("report");
-    expect(gateStep["continue-on-error"]).toBeUndefined();
-    const wait = steps[gateAt + 1];
+    const wait = steps[gateAt + 2];
     expect(wait).toMatchObject({ id: "projection_convergence_gate", name: "Await staging projection convergence" });
     expect(wait.run).toContain("pnpm run guest-buy-now:freshness-probe -- \\\n  --convergence-gate");
     expect(wait.env.PROJECTION_CONVERGENCE_PROJECTION_NAMES).toContain("|| 'checkout.session-projection'");
     expect(steps.findIndex((step) => step.id === "staging_kubernetes_deploy")).toBeLessThan(gateAt);
     expect(steps.findIndex((step) => step.id === "buy_now_probes")).toBeGreaterThan(gateAt);
+  });
+
+  it("cannot fail or hold the job as a report: the runner ends it, well after the script ends itself", () => {
+    expect(gateStep["continue-on-error"]).toBe(true);
+    expect(gateStep["timeout-minutes"]).toBe(3);
+    // The git read, the wait, the last sign-in and status read, and half a minute to spare.
+    const longestMs = 15_000 + 5_000 + hardLimitMs({ STAGING_READERS_GATE_MODE: "report" });
+    expect(longestMs).toBe(155_000);
+    expect(longestMs).toBeLessThanOrEqual(gateStep["timeout-minutes"] * 60_000 - 25_000);
+  });
+
+  it("is given the admin's sign-in and no other secret", () => {
+    const secrets = Object.entries(gateStep.env).filter(([, value]) => String(value).includes("secrets."));
+    expect(secrets.map(([name]) => name)).toEqual(["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]);
+    expect(gateStep["working-directory"]).toBeUndefined();
+    expect(gateStep.run).not.toContain("terraform");
+    const grants = JSON.parse(readFileSync(".github/authority/platform-production/deploy-staging.json", "utf8"));
+    expect(Object.keys(grants[`name:${gateStep.name}`])).toEqual(["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]);
   });
 
   it("never fails the release as a report, whatever goes wrong, and fails it as a stop", () => {
@@ -621,34 +699,23 @@ describe("the gate in a release", () => {
     const fine = runStep("report");
     expect(fine).toMatchObject({ status: 0 });
     expect(fine.out).not.toContain("::warning");
-    expect(fine.calls).toContain("terraform output -raw admin_domain");
     expect(fine.calls).toContain(`node scripts/staging-readers-gate.mjs ${process.cwd()}`);
 
     const crashed = runStep("report", { node: 3 });
     expect(crashed.status).toBe(0);
     expect(crashed.out).toContain(`${warning} (exit 3). ${asStop}`);
-    const noDomain = runStep("report", { terraform: 1 });
-    expect(noDomain.status).toBe(0);
-    expect(noDomain.out).toContain(`${warning} (exit 70). ${asStop}`);
-    expect(noDomain.calls).not.toContain("node ");
 
     expect(runStep("stop", { node: 1 })).toMatchObject({ status: 1 });
-    expect(runStep("stop", { terraform: 1 })).toMatchObject({ status: 70 });
     expect(runStep("stop")).toMatchObject({ status: 0 });
   });
 
-  it("ends a Terraform read or a git read that hangs, instead of hanging the release", () => {
-    expect(gateStep.run).toContain('"$(timeout -k 10 120 terraform output -raw admin_domain)"');
-    expect(gateStep.run).toContain('timeout -k 10 60 git -C "$GITHUB_WORKSPACE" archive');
-    expect(gateStep["timeout-minutes"]).toBeUndefined();
-    for (const hangs of ["terraform", "git"]) {
-      // A read that is not ended outlasts this test's time, and one that ends by itself gives no exit 70.
-      const reported = runStep("report", { hangs });
-      expect(reported.status).toBe(0);
-      expect(reported.out).toContain("did not run to its end (exit 70)");
-      expect(reported.calls).not.toContain("node ");
-      expect(runStep("stop", { hangs }).status).toBe(70);
-    }
+  it("ends a git read that hangs, instead of hanging the release", () => {
+    // A read that is not ended outlasts the shell's time here, and one that ends by itself gives no exit 70.
+    const reported = runStep("report", { hangs: true });
+    expect(reported.status).toBe(0);
+    expect(reported.out).toContain("did not run to its end (exit 70)");
+    expect(reported.calls).not.toContain("node ");
+    expect(runStep("stop", { hangs: true }).status).toBe(70);
   }, 240_000);
 
   it("ends by itself when the script fails, as a report without failing and as a stop with a failure", () => {
@@ -659,7 +726,7 @@ describe("the gate in a release", () => {
     const run = (mode) =>
       spawnSync(process.execPath, ["scripts/staging-readers-gate.mjs", root], {
         encoding: "utf8",
-        env: { ...process.env, STAGING_READERS_GATE_MODE: mode, ADMIN_DOMAIN: "" },
+        env: { ...process.env, STAGING_READERS_GATE_MODE: mode },
       });
 
     const reported = run("report");
@@ -671,9 +738,17 @@ describe("the gate in a release", () => {
     expect(stopped.stderr).toContain("Staging projection convergence failed: ");
   });
 
-  it("keeps its evidence for the upload, and out of the classification of a failed staging deployment", () => {
+  it("uploads its record by itself, where a missing one fails nothing, and keeps it out of other evidence", () => {
+    const upload = steps[gateAt + 1];
+    expect(upload).toMatchObject({
+      name: "Upload staging readers report",
+      if: "always() && steps.staging_readers_gate.conclusion != 'skipped'",
+      "continue-on-error": true,
+      with: { name: "staging-readers-gate", path: EVIDENCE_PATH, "if-no-files-found": "ignore" },
+    });
     const using = (name) => JSON.stringify(steps.find((step) => step.name === name));
-    expect(using("Upload staging Buy Now probe evidence")).toContain(EVIDENCE_PATH);
+    // The Buy Now evidence is required, so a report that did not get to write its file must not be part of it.
+    expect(using("Upload staging Buy Now probe evidence")).not.toContain(EVIDENCE_PATH);
     // A report's record names what is behind, which must not explain a failure of another step.
     expect(using("Classify staging deployment failure")).not.toContain(EVIDENCE_PATH);
     expect(STAGING_VERIFICATION_STEPS).toContain(gateStep.name);

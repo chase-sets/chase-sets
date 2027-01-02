@@ -1,25 +1,29 @@
 #!/usr/bin/env node
-// Holds a release on staging until every projection has applied what staging held once the release was
-// deployed there, and stops the release when one has not after the budget. A release's bootstrap can store
+// Checks on staging that every projection has applied what staging held once the release was deployed
+// there, and stops the release when one has not after the budget. A release's bootstrap can store
 // events that make readers rebuild every item; production gets the same events a few minutes later.
-// With STAGING_READERS_GATE_MODE=report it does the same check, says what it would have stopped, and
-// never fails.
+// With STAGING_READERS_GATE_MODE=report it does the same check with a shorter wait, says what it would
+// have stopped, and never fails.
 // It imports only Node built-ins because Platform Deploy extracts this one file from the workflow's commit.
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const STAGING_READERS_GATE_VERSION = "staging-readers-gate/v1";
+/** The only address the script ever asks. It sends the admin's password there, so nothing can set another. */
+export const STAGING_ADMIN_ORIGIN = "https://admin.staging.chasesets.com";
 export const DEFAULT_BUDGET_MS = 300_000;
+/** A report waits this long at most, so that its step ends well inside the three minutes the runner gives it. */
+export const REPORT_BUDGET_MS = 100_000;
 export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_NAMES = "all";
 export const EVIDENCE_PATH = "artifacts/release-health/staging-readers-gate.json";
 export const REPORT_TITLE = "Staging readers gate, report only";
 /** How long after the budget the process ends whatever it waits for: the last sign-in and status read. */
-const HARD_LIMIT_EXTRA_MS = 60_000;
+const HARD_LIMIT_EXTRA_MS = 35_000;
 /** What a report says when it could not check: a stop never passes a release it could not check. */
 const UNCHECKED = "As a stop this would have failed the release. It says nothing about staging's projections.";
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_NAMED = 40;
 const RUNBOOK = "docs/runbooks/projection-operations.md";
 
@@ -92,8 +96,8 @@ function parseNames(value) {
   return { names: names.length > 0 ? names : null, leftOut, problem };
 }
 
-/** A report never holds a release up longer than the default wait, whatever the variable asks for. */
-const budgetFor = (asked, isReport) => (isReport ? Math.min(asked, DEFAULT_BUDGET_MS) : asked);
+/** A report never holds a release up longer than its own short wait, whatever the variable asks for. */
+const budgetFor = (asked, isReport) => (isReport ? Math.min(asked, REPORT_BUDGET_MS) : asked);
 
 /** When the process ends whatever it still waits for. */
 export function hardLimitMs(env) {
@@ -118,7 +122,7 @@ function readSettings(env) {
   const pollIntervalMs = number("PROJECTION_CONVERGENCE_POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS, 1);
   const { names, leftOut, problem } = parseNames(env.PROJECTION_CONVERGENCE_PROJECTION_NAMES);
   if (problem) problems.push(problem);
-  for (const name of ["ADMIN_DOMAIN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]) {
+  for (const name of ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]) {
     if (!env[name]) problems.push(`${name} is missing`);
   }
   return { askedBudgetMs, budgetMs, pollIntervalMs, names, leftOut, problems };
@@ -126,13 +130,14 @@ function readSettings(env) {
 
 /** Signs in once and keeps the session, so the wait stores one Auth event instead of one for each read. */
 function statusReader(env, fetchImpl) {
-  const base = `https://${env.ADMIN_DOMAIN}`;
   let sessionToken = null;
   const request = async (path, headers, body, what) => {
     let response;
     try {
-      response = await fetchImpl(`${base}${path}`, {
+      response = await fetchImpl(`${STAGING_ADMIN_ORIGIN}${path}`, {
         method: "POST",
+        // A redirect would send the password or the session on to wherever it points.
+        redirect: "error",
         headers: { "Content-Type": "application/json", ...headers },
         body,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -200,6 +205,7 @@ export async function runStagingReadersGate(
   const settings = readSettings(env);
   const { budgetMs, pollIntervalMs, names, leftOut } = settings;
   const isReport = env.STAGING_READERS_GATE_MODE === "report";
+  const usualBudgetMs = budgetFor(DEFAULT_BUDGET_MS, isReport);
   const overrides = [
     ...(leftOut.length > 0
       ? [
@@ -213,9 +219,9 @@ export async function runStagingReadersGate(
             "and no other projection group can stop this release",
         ]
       : []),
-    ...(budgetMs !== DEFAULT_BUDGET_MS && Number.isFinite(budgetMs)
+    ...(budgetMs !== usualBudgetMs && Number.isFinite(budgetMs)
       ? [
-          `it waits up to ${budgetMs} ms instead of ${DEFAULT_BUDGET_MS} ms ` +
+          `it waits up to ${budgetMs} ms instead of ${usualBudgetMs} ms ` +
             "because STAGING_PROJECTION_CONVERGENCE_BUDGET_MS is set",
         ]
       : []),
@@ -229,8 +235,7 @@ export async function runStagingReadersGate(
 
   if (settings.askedBudgetMs > budgetMs) {
     io.stdout.write(
-      `As a report the wait ends after ${budgetMs} ms, not after the ${settings.askedBudgetMs} ms of ` +
-        "STAGING_PROJECTION_CONVERGENCE_BUDGET_MS.\n",
+      `As a report it waits up to ${budgetMs} ms. As a stop it would wait up to ${settings.askedBudgetMs} ms.\n`,
     );
   }
 

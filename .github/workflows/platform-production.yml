@@ -1920,13 +1920,14 @@ jobs:
           fi
           exit "$status"
 
+      # Report only for now: the step cannot fail the job, and the runner ends it after three minutes whatever
+      # it waits for. As a stop it loses continue-on-error and gets the time its wait needs.
       - name: Check that staging's projections applied the release
         id: staging_readers_gate
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/platform
+        continue-on-error: true
+        timeout-minutes: 3
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
           PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
@@ -1939,18 +1940,15 @@ jobs:
           # A release's bootstrap can store events that make every projection rebuild what it holds, and
           # production gets the same events a few minutes later. This checks whether every projection has
           # applied what staging held once the release was deployed. It compares positions with the source
-          # heads it reads first, so an event stored during the wait holds nothing up.
+          # heads it reads first, so an event stored during the wait holds nothing up. The script asks
+          # staging's admin address, which it knows itself, and follows no redirect.
           # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
-          # Neither the Terraform read nor git can hang the release: each is ended after its time.
           check() {
-            local admin_domain gate
-            admin_domain="$(timeout -k 10 120 terraform output -raw admin_domain)" || return 70
-            cd ../../.. || return 70
-            gate="$RUNNER_TEMP/staging-readers-gate"
+            local gate="$RUNNER_TEMP/staging-readers-gate"
             mkdir -p "$gate" || return 70
-            timeout -k 10 60 git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
+            timeout -k 5 15 git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
             cd "$gate" || return 70
-            ADMIN_DOMAIN="$admin_domain" node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
+            node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
           }
           status=0
           check || status=$?
@@ -1959,6 +1957,17 @@ jobs:
             status=0
           fi
           exit "$status"
+
+      # Its own upload, so that a missing report can never fail the upload of the Buy Now evidence.
+      - name: Upload staging readers report
+        if: always() && steps.staging_readers_gate.conclusion != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: staging-readers-gate
+          path: artifacts/release-health/staging-readers-gate.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Await staging projection convergence
         id: projection_convergence_gate
@@ -2047,7 +2056,6 @@ jobs:
           name: staging-buy-now-freshness-probes
           path: |
             artifacts/release-health/staging-projection-convergence-gate.json
-            artifacts/release-health/staging-readers-gate.json
             artifacts/release-health/guest-buy-now-freshness-probe.json
             artifacts/release-health/account-buy-now-freshness-probe.json
           if-no-files-found: error
