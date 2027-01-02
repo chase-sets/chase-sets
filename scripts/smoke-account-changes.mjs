@@ -28,9 +28,9 @@ export async function runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, 
   const ask = asking(baseUrl, { fetchImpl, headers });
   try {
     const notifications = await changeNotifications(ask);
-    const savedList = await changeSavedList(ask, Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000));
     const preferences = await changePreferences(ask);
-    return { status: "ok", notifications, savedList, preferences };
+    const savedList = await changeSavedList(ask, Number(readEnv("SMOKE_ACCOUNT_CHANGES_RETRY_MS", env) ?? 2_000));
+    return { status: "ok", notifications, preferences, savedList };
   } catch (error) {
     if (mode === "true") {
       throw error;
