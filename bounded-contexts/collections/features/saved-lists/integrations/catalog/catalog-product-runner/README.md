@@ -29,6 +29,13 @@ The group's reset truncates its four owned tables in the reset transaction, and
 refuses when a table outside the group references one of them by foreign key
 (the incumbent would reset that table's group with it).
 
+A fact about a dimension, an option or a blueprint writes the new schema to every
+card of each blueprint it touches, one statement for each blueprint. A statement
+therefore has up to 30 s, which the incumbent gives the fact's whole transaction. The
+first fact of a page may use all of the pass's 60 s; one that shares a page ends at half
+of them, and then each fact runs alone. Cards whose stored schema stays the same are
+left alone.
+
 ## Differences from the incumbent
 
 - A payload that is not an object, or an array or object member bound directly

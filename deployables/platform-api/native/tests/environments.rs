@@ -875,8 +875,6 @@ fn lacking(values: &str, absent: &str) -> Config {
         }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
-        // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         "REALTIME_STREAM_LIMITER" => charted(values, name),
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.

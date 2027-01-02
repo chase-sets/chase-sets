@@ -85,11 +85,6 @@ export type ProviderImportScope = Readonly<{
 
 export type ProviderUsageEstimate = Readonly<{
   countSource?: import("../../../scope-sync-batches/domain/count-acquisition").ScrydexCountSource | null;
-  enforcedAdmissionMaximum?: Readonly<{
-    label: "enforced-admission-maximum";
-    requestCount: 256;
-    windowId: string;
-  }> | null;
   requestStrategy: "bulk-first" | "single-record" | "unknown";
   estimateState: "estimated" | "estimate-unavailable";
   estimatedRequestCount: number | null;

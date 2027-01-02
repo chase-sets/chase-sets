@@ -36,8 +36,6 @@ pass. A setting the incumbent refuses is refused there too, by name.
   again, after those that were due before that turn. It is then asked again, and only what
   the first turn did not get to is proposed.
 - A provider fails alone, also when one of its profiles is malformed.
-- While a provider send window is armed, and after it ended, no provider is asked and no
-  turn is taken. Requests of a turn that began before it was armed may still go out.
 
 No transaction is open while a provider is asked. A pass can wait for a provider for most
 of a minute, so the job belongs with those that hold back other such jobs and no
@@ -50,11 +48,10 @@ stopped unit's queries are neither looked at nor asked. The provider's other uni
 read and kept, and the run is then recorded as `failed`, with what it kept.
 
 A pass counts the provider whose turn it was, whether it was done with it and whether it
-kept its lists. A provider with no profile to ask by, one whose turn an operator took
-meanwhile and one reached after a send window was armed count as done with. Any other one
-is named with a code: `refresh-failed`, `out-of-time`, `record-refused` or
-`record-unavailable`. Why is on its schedule row, never in the log.
-`provider-send-window:in-force` means that no provider was asked because of the window.
+kept its lists. A provider with no profile to ask by and one whose turn an operator took
+meanwhile count as done with. Any other one is named with a code: `refresh-failed`,
+`out-of-time`, `record-refused` or `record-unavailable`. Why is on its schedule row, never
+in the log.
 
 Its host's metrics count each question in `chase_sets_catalog_integration_option_queries_total`, with the
 incumbent's labels. One that got more than 50 options counts once for each 50, as the incumbent reads
@@ -109,8 +106,8 @@ seeds, and one stand-in on the same machine for every provider. It compares what
 asks, the options, observations, proposals, mapping events and stream heads they leave,
 the schedule rows, the row count of every table and each commit wake. It also covers
 refused, cut and late answers, a pass killed while a provider answers, a lost lease, a
-second worker, an operator's run meanwhile, the stops and the send window. Where
-the two differ on purpose it pins what each stored and asked.
+second worker, an operator's run meanwhile and the stops. Where the two differ on purpose
+it pins what each stored and asked.
 
 The Catalog role needs:
 
@@ -118,9 +115,8 @@ The Catalog role needs:
   `catalog_provider_scope_observations`, `catalog_scope_record_proposals`,
   `catalog_provider_option_query_cache` and `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
-- SELECT on `catalog_provider_integration_profile_versions`, `catalog_scope_records`,
-  `catalog_reference_record_aliases`, `catalog_provider_send_windows` and
-  `catalog_provider_send_authority`
+- SELECT on `catalog_provider_integration_profile_versions`, `catalog_scope_records` and
+  `catalog_reference_record_aliases`
 
 The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_leases` and
 `platform_control_lease_fencing_tokens`, and SELECT, INSERT and UPDATE on

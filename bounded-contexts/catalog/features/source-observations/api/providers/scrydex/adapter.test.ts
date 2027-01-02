@@ -22,7 +22,6 @@ import {
   catalogSyncAcceptedScopeMappingFromRow,
   previewCatalogSyncProviderParticipation,
 } from "../catalog-sync-scope-planner";
-import { createProviderSendAdmission, runCatalogProviderWork } from "../provider-send-admission";
 
 // Every credential, identifier, URL, and usage value below is synthetic. The usage
 // body follows the real Scrydex `data` envelope captured by the host on 2026-10-09.
@@ -291,7 +290,7 @@ describe("Scrydex usage snapshot boundary", () => {
     expect(JSON.stringify(snapshot)).not.toContain("synthetic-maintenance");
   });
 
-  it("reports a redirect as unavailable after one usage GET with the send window disabled", async () => {
+  it("reports a redirect as unavailable after one usage GET", async () => {
     const requests: string[] = [];
     const server = createServer((request, response) => {
       requests.push(`${request.method} ${request.url}`);
@@ -311,20 +310,7 @@ describe("Scrydex usage snapshot boundary", () => {
         baseUrl: `http://127.0.0.1:${address.port}/onepiece/v1`,
         now: () => observedAt,
       });
-      const unexpectedLedgerCall = () => {
-        throw new Error("Disabled send admission must not contact the ledger.");
-      };
-      const admission = createProviderSendAdmission({
-        enabled: false,
-        ledger: {
-          debit: unexpectedLedgerCall,
-          settle: unexpectedLedgerCall,
-          stop: unexpectedLedgerCall,
-          bind: unexpectedLedgerCall,
-        },
-      });
-
-      const snapshot = await runCatalogProviderWork(admission, () => adapter.getUsageSnapshot());
+      const snapshot = await adapter.getUsageSnapshot();
 
       expect(requests).toEqual(["GET /account/v1/usage"]);
       expect(snapshot).toMatchObject({ attemptState: "unavailable", observedAt: null });

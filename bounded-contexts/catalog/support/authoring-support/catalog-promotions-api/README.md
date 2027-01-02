@@ -180,9 +180,8 @@ An import that names one product by the provider's id, and a `previewedAt` in an
 TypeScript API whole. So does a sync whose plan has a unit of Scrydex, once everything that is paid for was imported:
 that API tells what the account has left with the plan, and nobody is asked for that here.
 
-The routes that store a job are answered here only where no setting stops the work or binds it to a
-send window, and a version is put in force here only where none stops that. The host gets the settings that
-`admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
+The routes that store a job are answered here only where no setting stops the work, and a version is put in
+force here only where none stops that. The host gets the settings that `admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
 stays with the TypeScript API, which tells what is stopped.
 
 What may run and what a provider has are told without waiting for a write that the caller names, because no event

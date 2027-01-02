@@ -74,10 +74,6 @@ const PROFILES: &str =
      FROM catalog_provider_integration_profile_versions
      WHERE provider_key = $1 AND active = true AND lifecycle = 'active'
      ORDER BY profile_version DESC, profile_key ASC";
-/// Whether the send ledger would answer `unarmed` (`createPostgresProviderSendLedger`).
-const UNARMED: &str = "SELECT count(*) = 1 AND bool_and(window_id IS NULL)
-       AND NOT EXISTS (SELECT FROM catalog_provider_send_windows)
-     FROM catalog_provider_send_authority WHERE singleton = true";
 /// `recordProviderRefreshRun`, of the turn that began at `$6` only.
 const RECORD: &str = "UPDATE catalog_provider_refresh_schedule
      SET last_run_completed_at = $2::text::timestamptz,
@@ -95,15 +91,10 @@ const GIVE_BACK: &str = "UPDATE catalog_provider_refresh_schedule
 
 /// The settings that stop a question to a provider.
 pub use crate::rollout::SETTINGS as STOPS;
-/// The setting that lets a send window be armed.
-pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 
 /// What the worker's environment says about asking providers.
 pub struct Settings {
     rollout: Rollout,
-    /// Whether a send window may be armed here, during which each request is counted.
-    windows: bool,
     providers: Providers,
 }
 
@@ -117,14 +108,8 @@ impl Settings {
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
         let stops = STOPS.map(&variable);
-        let staging = || variable(ENVIRONMENT).as_deref() == Some("staging");
         Ok(Self {
             rollout: Rollout::read(stops.each_ref().map(Option::as_deref))?,
-            windows: match variable(WINDOWS).as_deref() {
-                None | Some("false") => false,
-                Some("true") if staging() => true,
-                Some(_) => return Err(WINDOWS),
-            },
             providers: Providers::new(stand_in).ok_or("stand-in")?,
         })
     }
@@ -160,7 +145,7 @@ pub async fn run_scope_refresh(
 ) -> Result<Done, Error> {
     let settings = SETTINGS.get().ok_or(Error::Session)?;
     let sweep = async |steps: &mut Steps<'_>| {
-        let (pass, due, counted) = steps
+        let (pass, due) = steps
             .on(CATALOG, async |handler: &mut Handler<'_>| {
                 reconcile(handler).await?;
                 let pass = Pass {
@@ -170,15 +155,10 @@ pub async fn run_scope_refresh(
                     context: None,
                 };
                 let due = turn(handler, &pass).await?;
-                Ok((pass, due, counted(handler, settings).await?))
+                Ok((pass, due))
             })
             .await?;
         let mut done = Tally::of(usize::from(due.is_some()));
-        if counted && due.is_some() {
-            let waits = Fault::Failed("in-force".into());
-            done.count("provider-send-window", Err(waits))?;
-            return Ok(done.into());
-        }
         if let Some(provider) = &due {
             done.count(provider, refresh(steps, settings, &pass, provider).await)?;
         }
@@ -406,29 +386,15 @@ async fn turn(handler: &Handler<'_>, pass: &Pass) -> Result<Option<String>, Erro
     rows.first().map(|row| get(row, 0)).transpose()
 }
 
-/// Whether a send window counts the requests that leave now, so that none may from here.
-async fn counted(handler: &Handler<'_>, settings: &Settings) -> Result<bool, Error> {
-    if !settings.windows {
-        return Ok(false);
-    }
-    let unarmed = handler.prepare(UNARMED).await?;
-    let rows = handler.query(&unarmed, &[]).await?;
-    let row = rows.first().ok_or(Error::State)?;
-    get::<bool>(row, 0).map(|unarmed| !unarmed)
-}
-
 /// Takes a provider's turn, with what it is asked or why it cannot be. None where there
-/// is nothing to do: the turn was taken or put off meanwhile, a window was armed, or its
-/// profiles list no scopes, which is recorded.
+/// is nothing to do: the turn was taken or put off meanwhile, or its profiles list no
+/// scopes, which is recorded.
 async fn claim(
     handler: &Handler<'_>,
     settings: &Settings,
     pass: &Pass,
     provider: &str,
 ) -> Result<Option<Result<Asking, String>>, Error> {
-    if counted(handler, settings).await? {
-        return Ok(None);
-    }
     let claim = handler.prepare(CLAIM).await?;
     if handler.execute(&claim, &[&pass.began, &provider]).await? == 0 {
         return Ok(None);

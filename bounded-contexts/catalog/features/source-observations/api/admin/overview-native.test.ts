@@ -89,7 +89,6 @@ it("keeps only valid spend at the overview clock, preserves order and caps befor
     "exact-response-clock",
   ]);
   expect(scrydex(onlyValid)?.usageBudget).toMatchObject({ freshness: "fresh", creditBalance: 0 });
-  expect(onlyValid.providerSendWindow).toEqual({ state: "disabled" });
   expect(onlyValid.providerReadiness.providers.find(({ providerKey }) => providerKey === "tcgdex")).not.toHaveProperty(
     "countSpend",
   );
