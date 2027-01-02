@@ -11,10 +11,15 @@ const PICTURE_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
   ["scryfall", ["cards.scryfall.io"]],
   // The second has the pictures listed in `tcgdex/pokemon-tcg-data-pictures.json`, which TCGdex lacks.
   ["tcgdex", ["assets.tcgdex.net", "images.pokemontcg.io"]],
-  // The first redirects every address to the second.
-  ["ygojson", ["ms.yugipedia.com", "img.yugipedia.com"]],
-  // The other two have the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
-  ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com", "img.yugipedia.com"]],
+  ["ygojson", ["ms.yugipedia.com"]],
+  // The second has the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
+  ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com"]],
+]);
+
+/** Hosts a provider's own host sends us on to. They are asked only then, never for an address a record holds. */
+const PICTURE_REDIRECT_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["ygojson", ["img.yugipedia.com"]],
+  ["ygoprodeck", ["img.yugipedia.com"]],
 ]);
 
 /** These hosts append a numeric timestamp to an address so that a changed picture is fetched again. */
@@ -30,9 +35,21 @@ export class PictureHostRefusedError extends Error {
   }
 }
 
+/** An address that redirected more often than Catalog follows. */
+export class PictureRedirectLimitError extends Error {
+  constructor() {
+    super("A picture address redirected too many times.");
+    this.name = "PictureRedirectLimitError";
+  }
+}
+
 export function isKnownPictureUrl(providerKey: string, url: string): boolean {
+  return isPictureUrlOn(PICTURE_HOSTS.get(providerKey), providerKey, url);
+}
+
+function isPictureUrlOn(hosts: readonly string[] | undefined, providerKey: string, url: string): boolean {
   const destination = URL.parse(url);
-  if (!destination || !PICTURE_HOSTS.get(providerKey)?.includes(destination.hostname)) return false;
+  if (!destination || !hosts?.includes(destination.hostname)) return false;
   const timestamp = TIMESTAMPED_PROVIDERS.includes(providerKey) && /^\?\d+$/.test(destination.search);
   return (
     destination.protocol === "https:" &&
@@ -62,7 +79,10 @@ export async function fetchKnownPicture(input: {
 }): Promise<Response> {
   let url = input.url;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    if (!isKnownPictureUrl(input.providerKey, url)) throw new PictureHostRefusedError();
+    const known =
+      isKnownPictureUrl(input.providerKey, url) ||
+      (redirects > 0 && isPictureUrlOn(PICTURE_REDIRECT_HOSTS.get(input.providerKey), input.providerKey, url));
+    if (!known) throw new PictureHostRefusedError();
     const response = await sendCatalogProviderRequest(
       input.provider,
       input.fetcher,
@@ -75,5 +95,5 @@ export async function fetchKnownPicture(input: {
     await response.body?.cancel();
     url = URL.parse(location, url)?.href ?? "";
   }
-  throw new Error("A picture address redirected too many times.");
+  throw new PictureRedirectLimitError();
 }

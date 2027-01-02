@@ -621,13 +621,16 @@ describe("product asset normalization", () => {
       }
     });
 
-    it("is not asked for on a host Catalog does not know", async () => {
-      const fetcher = vi.fn<typeof fetch>(async () => redirect("https://synthetic.invalid/card.png"));
+    it.each([
+      ["leads to a host Catalog does not know", "https://synthetic.invalid/card.png", 1],
+      ["never stops leading on", sourceUrl, 4],
+    ])("is refused when its address %s", async (_label, location, asked) => {
+      const fetcher = vi.fn<typeof fetch>(async () => redirect(location));
       await expect(normalize(fetcher)).rejects.toMatchObject({
         name: "BoundedHttpObjectError",
         code: "redirect-refused",
       });
-      expect(fetcher).toHaveBeenCalledOnce();
+      expect(fetcher).toHaveBeenCalledTimes(asked);
     });
   });
 

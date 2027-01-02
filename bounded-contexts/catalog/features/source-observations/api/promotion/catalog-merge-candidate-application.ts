@@ -2491,7 +2491,7 @@ function pictureFailureWords(error: unknown): string {
     case "deadline-exceeded":
       return "its host took too long";
     case "redirect-refused":
-      return "its host redirects to one Catalog does not know";
+      return "its host redirects to an address Catalog does not follow";
     case "transport-failed":
       return "its host could not be reached";
   }

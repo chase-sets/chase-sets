@@ -1501,7 +1501,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "scrydex");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         scrydexYugiohImage,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     },
   );
@@ -1518,7 +1518,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "ygojson");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         imageUrls.ygojson,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     }
   });
@@ -1865,7 +1865,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     ["its host has no file at the address", () => new Response("gone", { status: 404 })],
     ["its host answered with HTTP 403 instead of a picture", () => new Response("no", { status: 403 })],
     [
-      "its host redirects to one Catalog does not know",
+      "its host redirects to an address Catalog does not follow",
       () => new Response(null, { status: 301, headers: { location: "https://synthetic.invalid/card.jpg" } }),
     ],
     ["its file is too large", () => new Response("x", { headers: { "content-length": String(11 * 1024 * 1024) } })],

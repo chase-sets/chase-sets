@@ -1,4 +1,4 @@
-import { fetchKnownPicture, PictureHostRefusedError } from "./picture-hosts";
+import { fetchKnownPicture, PictureHostRefusedError, PictureRedirectLimitError } from "./picture-hosts";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
 
 export type BoundedHttpObjectErrorCode =
@@ -31,7 +31,7 @@ export async function readBoundedHttpObject(input: {
   deadlineMs: number;
   accept: string;
   category?: "mirror" | "asset";
-  /** Follows redirects to this provider's known picture hosts. Without it every redirect is refused. */
+  /** Follows redirects to this provider's picture hosts, within the one deadline. Without it every redirect fails. */
   pictureProviderKey?: string;
 }): Promise<Readonly<{ body: Uint8Array; contentType: string }>> {
   const controller = new AbortController();
@@ -111,7 +111,8 @@ export async function readBoundedHttpObject(input: {
     if (error instanceof ProviderSendStoppedError || error instanceof BoundedHttpObjectError) {
       throw error;
     }
-    if (error instanceof PictureHostRefusedError) throw new BoundedHttpObjectError("redirect-refused");
+    if (error instanceof PictureHostRefusedError || error instanceof PictureRedirectLimitError)
+      throw new BoundedHttpObjectError("redirect-refused");
     throw new BoundedHttpObjectError(controller.signal.aborted ? "deadline-exceeded" : "transport-failed");
   } finally {
     clearTimeout(deadline);
