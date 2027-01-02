@@ -37,8 +37,13 @@ function runCompletionShell(directory, overrides = {}) {
     process.platform === "win32"
       ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
       : "bash";
-  // Intercept only the executable boundary; use the actual workflow Bash block.
-  const stub = `pnpm() {
+  // Intercept only the executable boundaries; use the actual workflow Bash block.
+  const stub = `gh() {
+    [[ "$*" == 'api --hostname github.com repos/chase-sets/chase-sets/environments/production/secrets/public-key' ]] || return 44
+    printf '%s' 'synthetic public key'
+    return "\${SYNTHETIC_GH_EXIT:-0}"
+  }
+  pnpm() {
     [[ ! -v STRIPE_WEBHOOK_DELIVERY_CAPTURE ]] || return 42
     printf '%s\\0' "$@"
     if [[ "\${@:(-2):1}" == --delivery-file ]]; then
@@ -150,16 +155,21 @@ describe("production Stripe webhook endpoint creation workflow", () => {
     const inputs = { OPERATION: operation, PHASE: phase };
     const rejected = runCompletionShell(tmpdir(), inputs);
     expect(rejected.status, rejected.error?.message ?? rejected.stderr).toBe(1);
-    expect(rejected.stderr).toContain("Missing production ENVIRONMENT_SECRETS_TOKEN");
+    expect(rejected.stderr).toContain("Missing or unusable production ENVIRONMENT_SECRETS_TOKEN");
     expect(rejected.stderr).toContain("one-day fine-grained GitHub token");
     expect(rejected.stdout).toBe("");
+    const denied = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic", SYNTHETIC_GH_EXIT: "1" });
+    expect(denied.status, denied.error?.message ?? denied.stderr).toBe(1);
+    expect(denied.stderr).toBe(rejected.stderr);
+    expect(denied.stdout).toBe("");
     const allowed = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic" });
     expect(allowed.status, allowed.error?.message ?? allowed.stderr).toBe(0);
     expect(allowed.stdout).toContain(operation);
+    expect(allowed.stdout).not.toContain("synthetic public key");
   });
 
   it("permits replacement completion without the GitHub token", () => {
-    const completion = runCompletionShell(tmpdir());
+    const completion = runCompletionShell(tmpdir(), { SYNTHETIC_GH_EXIT: "1" });
     expect(completion.status, completion.error?.message ?? completion.stderr).toBe(0);
     expect(completion.stdout).toContain("complete");
   });
