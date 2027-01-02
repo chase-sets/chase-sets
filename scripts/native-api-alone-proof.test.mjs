@@ -23,7 +23,7 @@ const proved = (change) => prove({ namespace: "preview-1", release: "release-1" 
 describe("the proof that a preview's API runs without Node", () => {
   it("passes a pod with the native host alone, and tells its memory", () => {
     expect(proved({})).toEqual({
-      lines: ["api-1: most memory 100 MiB, limit 160Mi", "api-1: runs the native host alone, which refused nothing"],
+      lines: ["api-1: most memory 100 MiB, limit 160Mi", "api-1: runs the native host alone, which refused no route of the API"],
       faults: [],
     });
   });

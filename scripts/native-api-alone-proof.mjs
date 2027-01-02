@@ -89,7 +89,7 @@ export function prove({ namespace, release }, run = kubectl) {
       const limit = pod.spec.containers[0].resources?.limits?.memory ?? "none";
       const peak = peakBytes === null ? "not known" : `${Math.ceil(peakBytes / 2 ** 20)} MiB`;
       lines.push(`${name}: most memory ${peak}, limit ${limit}`);
-      if (wrong.length === 0) lines.push(`${name}: runs the native host alone, which refused nothing`);
+      if (wrong.length === 0) lines.push(`${name}: runs the native host alone, which refused no route of the API`);
     }
     faults.push(...wrong.map((fault) => `${name}: ${fault}`));
   }
