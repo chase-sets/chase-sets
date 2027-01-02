@@ -431,7 +431,7 @@ describe("platform ephemeral verification workflow", () => {
     const { on, jobs } = parse(verification);
     expect(on.workflow_dispatch.inputs.native_api_alone).toMatchObject({ default: false, type: "boolean" });
     const verify = jobs["verify-release"];
-    // The health report knows a verification by the job's name and by its record.
+    // The health reports know a verification by the job's name and by its record.
     expect(verify.name).toBe(
       "${{ inputs.native_api_alone && 'Native API Alone' || 'Verify Release in Ephemeral Namespace' }}",
     );

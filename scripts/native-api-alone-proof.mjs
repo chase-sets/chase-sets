@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Shows that a preview's API ran without Node: what its pods hold, which programs run in them, and that the native
-// host was asked nothing it can't answer. The preview was deployed with `--native-api-alone true`.
+// Shows that a preview's API runs without Node: what its pods hold, which programs run in them now, and that the
+// native host refused no route of the API. The preview was deployed with `--native-api-alone true`.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -89,7 +89,7 @@ export function prove({ namespace, release }, run = kubectl) {
       const limit = pod.spec.containers[0].resources?.limits?.memory ?? "none";
       const peak = peakBytes === null ? "not known" : `${Math.ceil(peakBytes / 2 ** 20)} MiB`;
       lines.push(`${name}: most memory ${peak}, limit ${limit}`);
-      if (wrong.length === 0) lines.push(`${name}: runs the native host alone, which answered all it was asked`);
+      if (wrong.length === 0) lines.push(`${name}: runs the native host alone, which refused nothing`);
     }
     faults.push(...wrong.map((fault) => `${name}: ${fault}`));
   }

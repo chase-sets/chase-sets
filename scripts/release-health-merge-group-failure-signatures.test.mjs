@@ -1565,13 +1565,13 @@ describe("GitHub event evaluation", () => {
       ["Platform Deploy", ".github/workflows/platform-production.yml", "workflow_dispatch"],
       ["Platform Ephemeral Verification", ".github/workflows/platform-ephemeral-verification.yml", "workflow_dispatch"],
     ];
-    const evaluatedRuns = async (run, selection) => {
+    const evaluatedRuns = async (run, selection, jobs = []) => {
       const fetchImpl = async (url) => {
         const { pathname } = new URL(url);
         if (pathname.endsWith("/issues")) return Response.json([unrelatedIssue]);
         if (pathname.endsWith("/actions/runs/123")) return Response.json(run);
         if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [run] });
-        if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs: [] });
+        if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs });
         throw new Error(`Unexpected request: ${url}`);
       };
       const { record } = await collectMergeGroupFailureSignatures({
@@ -1610,6 +1610,25 @@ describe("GitHub event evaluation", () => {
         { name: "Another Workflow" },
       ]) {
         expect(await evaluatedRuns({ ...run, ...change }, control.selection), JSON.stringify(change)).toBe(0);
+      }
+    });
+
+    it.each(["success", "failure"])("leaves out a run of the API without Node that ends in %s", async (conclusion) => {
+      const [name, path, event] = workflows[2];
+      const run = {
+        id: 123,
+        name,
+        path,
+        event,
+        head_repository: { full_name: repository },
+        conclusion,
+        run_attempt: 1,
+      };
+      for (const selection of [{ sourceRunId: "123" }, { maxRuns: 10 }]) {
+        const alone = [{ id: 1, name: "Native API Alone", conclusion, steps: [] }];
+        expect(await evaluatedRuns(run, selection, alone)).toBe(0);
+        const verified = [{ id: 1, name: "Verify Release in Ephemeral Namespace", conclusion: "skipped", steps: [] }];
+        expect(await evaluatedRuns({ ...run, conclusion: "success" }, selection, verified)).toBe(1);
       }
     });
   });
