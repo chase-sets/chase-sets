@@ -1,0 +1,178 @@
+# What economics-override-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event pricing.economics-fact-override-cleared 3
+event pricing.economics-fact-override-set 26
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 12 events 6d2d874b
+  10
+select pricing_economics_overrides 8ff3e218
+  {"account_id":"acc_a","scope_key":"channel-connection:conn_1","currency_code":"eur","fact_name":"sellerHandlingFixedPerUnitAmount","override_state":"active","override_value":"{\"amount\": \"0.00\", \"currency\": \"eur\"}","set_at":"2026-12-01 11:01:00+00","cleared_at":null,"last_stream_version":2,"last_source_event_id":"evt_00000000000000000000000008","last_source_event_recorded_at":"2026-07-01 00:00:07+00"}
+  {"account_id":"acc_a","scope_key":"channel-connection:conn_1","currency_code":"eur","fact_name":"turnaroundDays","override_state":"active","override_value":"2.5","set_at":"2026-12-01 11:00:00+00","cleared_at":null,"last_stream_version":1,"last_source_event_id":"evt_00000000000000000000000007","last_source_event_recorded_at":"2026-07-01 00:00:06+00"}
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"costBasisDiscountPerUnitAmount","override_state":"active","override_value":"{\"amount\": \"-1.25\", \"currency\": \"usd\"}","set_at":"2026-12-01 10:04:00+00","cleared_at":null,"last_stream_version":5,"last_source_event_id":"evt_00000000000000000000000005","last_source_event_recorded_at":"2026-07-01 00:00:04+00"}
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"dailyReturnHurdle","override_state":"active","override_value":"0.0000001","set_at":"2026-12-01 10:05:00+00","cleared_at":null,"last_stream_version":6,"last_source_event_id":"evt_00000000000000000000000006","last_source_event_recorded_at":"2026-07-01 00:00:05+00"}
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"platformFeeCapPerUnitAmount","override_state":"active","override_value":"null","set_at":"2026-12-01 10:02:00+00","cleared_at":null,"last_stream_version":3,"last_source_event_id":"evt_00000000000000000000000003","last_source_event_recorded_at":"2026-07-01 00:00:02+00"}
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"platformFeeFixedPerUnitAmount","override_state":"active","override_value":"{\"amount\": \"0.30\", \"currency\": \"usd\"}","set_at":"2026-12-01 08:01:00.123+00","cleared_at":null,"last_stream_version":2,"last_source_event_id":"evt_00000000000000000000000002","last_source_event_recorded_at":"2026-07-01 00:00:01+00"}
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"platformFeeRelativeBps","override_state":"cleared","override_value":null,"set_at":null,"cleared_at":"2026-12-01 15:33:00.5+00","last_stream_version":4,"last_source_event_id":"evt_00000000000000000000000004","last_source_event_recorded_at":"2026-07-01 00:00:03+00"}
+  {"account_id":"acc_b","scope_key":"native-marketplace","currency_code":"usd","fact_name":"shippingAllowanceBps","override_state":"active","override_value":"10000","set_at":"2026-12-02 00:00:00+00","cleared_at":null,"last_stream_version":1,"last_source_event_id":"evt_00000000000000000000000010","last_source_event_recorded_at":"2026-07-01 00:00:09+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000001","stream_id":"pricing.economics-overrides-s1","stream_version":"1","global_position":"1","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000002","stream_id":"pricing.economics-overrides-s1","stream_version":"2","global_position":"2","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000003","stream_id":"pricing.economics-overrides-s1","stream_version":"3","global_position":"3","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000004","stream_id":"pricing.economics-overrides-s1","stream_version":"4","global_position":"4","event_type":"pricing.economics-fact-override-cleared","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000005","stream_id":"pricing.economics-overrides-s1","stream_version":"5","global_position":"5","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000006","stream_id":"pricing.economics-overrides-s1","stream_version":"6","global_position":"6","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000007","stream_id":"pricing.economics-overrides-s2","stream_version":"1","global_position":"7","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000008","stream_id":"pricing.economics-overrides-s2","stream_version":"2","global_position":"8","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000009","stream_id":"pricing.economics-overrides-s3","stream_version":"1","global_position":"9","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000010","stream_id":"pricing.economics-overrides-s4","stream_version":"1","global_position":"10","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 6a2d5942
+select event_projection_poison_events ef7e338d
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-economics-overrides-projection:pricing:v1","pos":"12","marker":"12"}
+select event_projection_group_generations cee7cbf8
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 14 events 803ad126
+  2
+select pricing_economics_overrides 8ff3e218
+  {"account_id":"acc_a","scope_key":"channel-connection:conn_1","currency_code":"eur","fact_name":"costBasisCoverageBps","override_state":"active","override_value":"5000","set_at":"2026-12-01 13:00:00+00","cleared_at":null,"last_stream_version":3,"last_source_event_id":"evt_00000000000000000000000013","last_source_event_recorded_at":"2026-07-01 00:00:12+00"}
+  = 1-1
+  {"account_id":"acc_a","scope_key":"channel-connection:conn_1","currency_code":"eur","fact_name":"turnaroundDays","override_state":"cleared","override_value":null,"set_at":null,"cleared_at":"2026-12-01 14:00:00+00","last_stream_version":4,"last_source_event_id":"evt_00000000000000000000000014","last_source_event_recorded_at":"2026-07-01 00:00:13+00"}
+  = 3-8
+select event_subscription_applications 6e8f1a69
+  = 1-10
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000013","stream_id":"pricing.economics-overrides-s2","stream_version":"3","global_position":"13","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000014","stream_id":"pricing.economics-overrides-s2","stream_version":"4","global_position":"14","event_type":"pricing.economics-fact-override-cleared","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 6a2d5942
+select event_projection_poison_events ef7e338d
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-economics-overrides-projection:pricing:v1","pos":"14","marker":"14"}
+select event_projection_group_generations cee7cbf8
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 14 events 803ad126
+  12
+select pricing_economics_overrides 8ff3e218
+  = 1-9
+select event_subscription_applications 6e8f1a69
+  = 1-12
+select event_projection_blocked_streams 6a2d5942
+select event_projection_poison_events ef7e338d
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations cee7cbf8
+  = 1-1
+delete event_projection_recovery_markers 528121ef
+  changed 1
+insert pricing_economics_overrides 193e2aee
+  changed 1
+
+## f, after 14 events 803ad126
+  "completed"
+select pricing_economics_overrides 8ff3e218
+  = 1-9
+  {"account_id":"acc_stray","scope_key":"native-marketplace","currency_code":"usd","fact_name":"turnaroundDays","override_state":"active","override_value":"1","set_at":"2026-12-01 00:00:00+00","cleared_at":null,"last_stream_version":1,"last_source_event_id":"evt_stray","last_source_event_recorded_at":"2026-12-01 00:00:00+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-12
+select event_projection_blocked_streams 6a2d5942
+select event_projection_poison_events ef7e338d
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations cee7cbf8
+  = 1-1
+
+## d, after 30 events c30e5524
+  16
+select pricing_economics_overrides 8ff3e218
+  = 1-7
+  {"account_id":"acc_a","scope_key":"native-marketplace","currency_code":"usd","fact_name":"platformFeeRelativeBps","override_state":"active","override_value":"300","set_at":"2026-12-02 11:00:00+00","cleared_at":null,"last_stream_version":8,"last_source_event_id":"evt_00000000000000000000000030","last_source_event_recorded_at":"2026-07-01 00:00:29+00"}
+  = 9-10
+select event_subscription_applications 6e8f1a69
+  = 1-12
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000015","stream_id":"pricing.economics-overrides-q1","stream_version":"1","global_position":"15","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000017","stream_id":"pricing.economics-overrides-q2","stream_version":"1","global_position":"17","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000018","stream_id":"pricing.economics-overrides-q3","stream_version":"1","global_position":"18","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000019","stream_id":"pricing.economics-overrides-q4","stream_version":"1","global_position":"19","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000020","stream_id":"pricing.economics-overrides-q5","stream_version":"1","global_position":"20","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000021","stream_id":"pricing.economics-overrides-q6","stream_version":"1","global_position":"21","event_type":"pricing.economics-fact-override-cleared","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000022","stream_id":"pricing.economics-overrides-q7","stream_version":"1","global_position":"22","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000023","stream_id":"pricing.economics-overrides-q8","stream_version":"1","global_position":"23","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000024","stream_id":"pricing.economics-overrides-q9","stream_version":"1","global_position":"24","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000025","stream_id":"pricing.economics-overrides-q10","stream_version":"1","global_position":"25","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000026","stream_id":"pricing.economics-overrides-q11","stream_version":"1","global_position":"26","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000027","stream_id":"pricing.economics-overrides-q12","stream_version":"1","global_position":"27","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000028","stream_id":"pricing.economics-overrides-q13","stream_version":"1","global_position":"28","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000029","stream_id":"pricing.economics-overrides-q14","stream_version":"1","global_position":"29","event_type":"pricing.economics-fact-override-set","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-economics-overrides-projection:pricing:v1","event_id":"evt_00000000000000000000000030","stream_id":"pricing.economics-overrides-s1","stream_version":"8","global_position":"30","event_type":"pricing.economics-fact-override-set","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 6a2d5942
+  {"stream_id":"pricing.economics-overrides-q1","first_blocked_global_position":"15","first_blocked_stream_version":"1","last_seen_global_position":"16","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q10","first_blocked_global_position":"25","first_blocked_stream_version":"1","last_seen_global_position":"25","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q11","first_blocked_global_position":"26","first_blocked_stream_version":"1","last_seen_global_position":"26","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q12","first_blocked_global_position":"27","first_blocked_stream_version":"1","last_seen_global_position":"27","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q13","first_blocked_global_position":"28","first_blocked_stream_version":"1","last_seen_global_position":"28","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q14","first_blocked_global_position":"29","first_blocked_stream_version":"1","last_seen_global_position":"29","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q2","first_blocked_global_position":"17","first_blocked_stream_version":"1","last_seen_global_position":"17","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q3","first_blocked_global_position":"18","first_blocked_stream_version":"1","last_seen_global_position":"18","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q4","first_blocked_global_position":"19","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q5","first_blocked_global_position":"20","first_blocked_stream_version":"1","last_seen_global_position":"20","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q6","first_blocked_global_position":"21","first_blocked_stream_version":"1","last_seen_global_position":"21","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q7","first_blocked_global_position":"22","first_blocked_stream_version":"1","last_seen_global_position":"22","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q8","first_blocked_global_position":"23","first_blocked_stream_version":"1","last_seen_global_position":"23","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"pricing.economics-overrides-q9","first_blocked_global_position":"24","first_blocked_stream_version":"1","last_seen_global_position":"24","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events ef7e338d
+  {"event_id":"evt_00000000000000000000000015","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q1","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"15","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000017","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q2","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"17","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000018","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q3","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"18","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000019","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q4","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"19","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000020","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q5","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"20","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000021","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q6","stream_version":"1","event_type":"pricing.economics-fact-override-cleared","global_position":"21","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000022","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q7","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"22","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000023","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q8","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"23","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000024","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q9","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"24","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000025","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q10","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"25","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000026","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q11","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"26","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000027","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q12","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"27","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000028","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q13","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"28","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000029","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q14","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"29","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-economics-overrides-projection:pricing:v1","pos":"30","marker":"30"}
+select event_projection_group_generations cee7cbf8
+  = 1-1
+
+## d-retry, after 30 events c30e5524
+  "still-blocked"
+select pricing_economics_overrides 8ff3e218
+  = 1-10
+select event_subscription_applications 6e8f1a69
+  = 1-27
+select event_projection_blocked_streams 6a2d5942
+  = 1-14
+select event_projection_poison_events ef7e338d
+  = 1-13
+  {"event_id":"evt_00000000000000000000000029","projection_name":"pricing-economics-overrides-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"pricing","projection_revision":null,"subscription_version":1,"stream_id":"pricing.economics-overrides-q14","stream_version":"1","event_type":"pricing.economics-fact-override-set","global_position":"29","failure_kind":"poison","state":"blocked","retry_count":1}
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations cee7cbf8
+  = 1-1
+delete event_projection_recovery_markers 528121ef
+  changed 1
+
+## e, after 30 events c30e5524
+  threw "Projection group 'pricing.pricing-economics-overrides-projection' cannot complete rebuild with blocked streams."
+select pricing_economics_overrides 8ff3e218
+  = 1-10
+select event_projection_blocked_streams 6a2d5942
+  {"stream_id":"pricing.economics-overrides-q1","first_blocked_global_position":"15","first_blocked_stream_version":"1","last_seen_global_position":"16","deferred_event_count":2,"state":"blocked"}
+  = 2-14
+select event_projection_poison_events ef7e338d
+  = 1-14
+
+## end, after 30 events c30e5524
+  null

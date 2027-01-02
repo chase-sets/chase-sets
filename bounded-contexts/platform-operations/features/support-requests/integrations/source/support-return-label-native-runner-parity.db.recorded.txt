@@ -1,0 +1,163 @@
+# What support-return-label-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event fulfillment.return-shipment.cancelled.v1 1
+event fulfillment.return-shipment.carrier-accepted.v1 2
+event fulfillment.return-shipment.delivered.v1 2
+event fulfillment.return-shipment.expired.v1 1
+event fulfillment.return-shipment.in-transit-recorded.v1 1
+event fulfillment.return-shipment.label-purchase-failed.v1 1
+event fulfillment.return-shipment.label-ready.v1 4
+event fulfillment.return-shipment.label-voided.v1 1
+event fulfillment.return-shipment.requested.v1 8
+event fulfillment.return-shipment.requested.v2 2
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 14 events fede432c
+  13
+select support_return_label_sources 2e6f5ebe
+  {"r":"{\"support_request_id\":\"sr_a\",\"return_shipment_id\":\"rsh_a\",\"status\":\"delivered\",\"label_status\":\"voided\",\"cost_payer\":\"buyer\",\"tracking_identifier\":\"1Z\",\"label_document_url\":null,\"postage_amount_cents\":812,\"postage_currency\":\"USD\",\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-02T00:00:00+00:00\"}"}
+  {"r":"{\"support_request_id\":\"sr_b\",\"return_shipment_id\":\"rsh_b\",\"status\":\"requested\",\"label_status\":\"failed\",\"cost_payer\":\"seller\",\"tracking_identifier\":null,\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":\"declined\",\"ship_by_deadline_at\":\"2026-12-04T22:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-01T05:00:00+00:00\"}"}
+  {"r":"{\"support_request_id\":\"sr_c\",\"return_shipment_id\":\"rsh_c\",\"status\":\"expired\",\"label_status\":\"pending\",\"cost_payer\":\"5\",\"tracking_identifier\":null,\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-01T09:00:00+00:00\"}"}
+  {"r":"{\"support_request_id\":\"sr_e\",\"return_shipment_id\":\"rsh_e\",\"status\":\"requested\",\"label_status\":\"pending\",\"cost_payer\":\"seller\",\"tracking_identifier\":null,\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-01T00:00:00+00:00\"}"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000001","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"1","global_position":"1","event_type":"fulfillment.return-shipment.requested.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000002","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"2","global_position":"2","event_type":"fulfillment.return-shipment.label-ready.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000003","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"3","global_position":"3","event_type":"fulfillment.return-shipment.carrier-accepted.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000004","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"4","global_position":"4","event_type":"fulfillment.return-shipment.in-transit-recorded.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000005","stream_id":"fulfillment.return-shipment-rsh_b","stream_version":"1","global_position":"5","event_type":"fulfillment.return-shipment.requested.v2","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000006","stream_id":"fulfillment.return-shipment-rsh_b","stream_version":"2","global_position":"6","event_type":"fulfillment.return-shipment.label-purchase-failed.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000007","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"5","global_position":"7","event_type":"fulfillment.return-shipment.label-voided.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000008","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"6","global_position":"8","event_type":"fulfillment.return-shipment.delivered.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000009","stream_id":"fulfillment.return-shipment-rsh_c","stream_version":"1","global_position":"9","event_type":"fulfillment.return-shipment.cancelled.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000010","stream_id":"fulfillment.return-shipment-rsh_c","stream_version":"2","global_position":"10","event_type":"fulfillment.return-shipment.requested.v2","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000011","stream_id":"fulfillment.return-shipment-rsh_c","stream_version":"3","global_position":"11","event_type":"fulfillment.return-shipment.expired.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000012","stream_id":"fulfillment.return-shipment-rsh_a","stream_version":"7","global_position":"12","event_type":"fulfillment.return-shipment.requested.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000014","stream_id":"other.return-shipment-rsh_e","stream_version":"1","global_position":"14","event_type":"fulfillment.return-shipment.requested.v1","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 612692e0
+select event_projection_poison_events d883fc36
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"support-return-label-source-projection:fulfillment:v1","pos":"14","marker":"14"}
+select event_projection_group_generations 58fe7974
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 16 events 1146696d
+  2
+select support_return_label_sources 2e6f5ebe
+  = 1-1
+  {"r":"{\"support_request_id\":\"sr_b\",\"return_shipment_id\":\"rsh_b\",\"status\":\"ready-to-ship\",\"label_status\":\"ready\",\"cost_payer\":\"seller\",\"tracking_identifier\":\"2B\",\"label_document_url\":\"https://labels.example/b.pdf\",\"postage_amount_cents\":0,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-04T22:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-04T00:00:00+00:00\"}"}
+  = 3-3
+  {"r":"{\"support_request_id\":\"sr_e\",\"return_shipment_id\":\"rsh_e\",\"status\":\"ready-to-ship\",\"label_status\":\"ready\",\"cost_payer\":\"seller\",\"tracking_identifier\":\"9E\",\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-03T00:00:00+00:00\"}"}
+select event_subscription_applications 6e8f1a69
+  = 1-13
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000015","stream_id":"fulfillment.return-shipment-rsh_e","stream_version":"1","global_position":"15","event_type":"fulfillment.return-shipment.label-ready.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000016","stream_id":"fulfillment.return-shipment-rsh_b","stream_version":"3","global_position":"16","event_type":"fulfillment.return-shipment.label-ready.v1","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 612692e0
+select event_projection_poison_events d883fc36
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"support-return-label-source-projection:fulfillment:v1","pos":"16","marker":"16"}
+select event_projection_group_generations 58fe7974
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 16 events 1146696d
+  15
+select support_return_label_sources 2e6f5ebe
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-15
+select event_projection_blocked_streams 612692e0
+select event_projection_poison_events d883fc36
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 58fe7974
+  = 1-1
+delete event_projection_recovery_markers d2e2d6ce
+  changed 1
+
+## f, after 16 events 1146696d
+  "completed"
+select support_return_label_sources 2e6f5ebe
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-15
+select event_projection_blocked_streams 612692e0
+select event_projection_poison_events d883fc36
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 58fe7974
+  = 1-1
+
+## d, after 24 events 33487cba
+  8
+select support_return_label_sources 2e6f5ebe
+  = 1-3
+  {"r":"{\"support_request_id\":\"sr_e\",\"return_shipment_id\":\"rsh_e\",\"status\":\"carrier-accepted\",\"label_status\":\"ready\",\"cost_payer\":\"seller\",\"tracking_identifier\":\"9E\",\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-06T00:00:00+00:00\"}"}
+  {"r":"{\"support_request_id\":\"sr_q4\",\"return_shipment_id\":\"q4\",\"status\":\"requested\",\"label_status\":\"pending\",\"cost_payer\":\"seller\",\"tracking_identifier\":null,\"label_document_url\":null,\"postage_amount_cents\":null,\"postage_currency\":null,\"failure_reason\":null,\"ship_by_deadline_at\":\"2026-12-05T00:00:00+00:00\",\"return_by_deadline_at\":\"2026-12-10T00:00:00+00:00\",\"updated_at\":\"2026-12-01T00:00:00+00:00\"}"}
+select event_subscription_applications 6e8f1a69
+  = 1-15
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000017","stream_id":"fulfillment.return-shipment-q1","stream_version":"1","global_position":"17","event_type":"fulfillment.return-shipment.requested.v1","status":"poison","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000019","stream_id":"fulfillment.return-shipment-q2","stream_version":"1","global_position":"19","event_type":"fulfillment.return-shipment.requested.v1","status":"poison","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000020","stream_id":"fulfillment.return-shipment-q3","stream_version":"1","global_position":"20","event_type":"fulfillment.return-shipment.requested.v1","status":"poison","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000021","stream_id":"fulfillment.return-shipment-q4","stream_version":"1","global_position":"21","event_type":"fulfillment.return-shipment.requested.v1","status":"applied","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000022","stream_id":"fulfillment.return-shipment-q4","stream_version":"2","global_position":"22","event_type":"fulfillment.return-shipment.label-ready.v1","status":"poison","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000023","stream_id":"fulfillment.return-shipment-q5","stream_version":"1","global_position":"23","event_type":"fulfillment.return-shipment.delivered.v1","status":"poison","output_global_positions":null}
+  {"projection_key":"support-return-label-source-projection:fulfillment:v1","event_id":"evt_00000000000000000000000024","stream_id":"fulfillment.return-shipment-rsh_e","stream_version":"2","global_position":"24","event_type":"fulfillment.return-shipment.carrier-accepted.v1","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 612692e0
+  {"stream_id":"fulfillment.return-shipment-q1","first_blocked_global_position":"17","first_blocked_stream_version":"1","last_seen_global_position":"18","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"fulfillment.return-shipment-q2","first_blocked_global_position":"19","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"fulfillment.return-shipment-q3","first_blocked_global_position":"20","first_blocked_stream_version":"1","last_seen_global_position":"20","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"fulfillment.return-shipment-q4","first_blocked_global_position":"22","first_blocked_stream_version":"2","last_seen_global_position":"22","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"fulfillment.return-shipment-q5","first_blocked_global_position":"23","first_blocked_stream_version":"1","last_seen_global_position":"23","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events d883fc36
+  {"event_id":"evt_00000000000000000000000017","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q1","stream_version":"1","event_type":"fulfillment.return-shipment.requested.v1","global_position":"17","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000019","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q2","stream_version":"1","event_type":"fulfillment.return-shipment.requested.v1","global_position":"19","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000020","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q3","stream_version":"1","event_type":"fulfillment.return-shipment.requested.v1","global_position":"20","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000022","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q4","stream_version":"2","event_type":"fulfillment.return-shipment.label-ready.v1","global_position":"22","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000023","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q5","stream_version":"1","event_type":"fulfillment.return-shipment.delivered.v1","global_position":"23","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"support-return-label-source-projection:fulfillment:v1","pos":"24","marker":"24"}
+select event_projection_group_generations 58fe7974
+  = 1-1
+
+## d-retry, after 24 events 33487cba
+  "still-blocked"
+select support_return_label_sources 2e6f5ebe
+  = 1-5
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 612692e0
+  = 1-5
+select event_projection_poison_events d883fc36
+  = 1-1
+  {"event_id":"evt_00000000000000000000000019","projection_name":"support-return-label-source-projection","projection_kind":"subscription","target_context_name":"platform-operations","source_context_name":"fulfillment","projection_revision":null,"subscription_version":1,"stream_id":"fulfillment.return-shipment-q2","stream_version":"1","event_type":"fulfillment.return-shipment.requested.v1","global_position":"19","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-5
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 58fe7974
+  = 1-1
+delete event_projection_recovery_markers d2e2d6ce
+  changed 1
+
+## e, after 24 events 33487cba
+  threw "Projection group 'platform-operations.support-return-label-source-projection' cannot complete rebuild with blocked streams."
+select support_return_label_sources 2e6f5ebe
+  = 1-5
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 612692e0
+  {"stream_id":"fulfillment.return-shipment-q1","first_blocked_global_position":"17","first_blocked_stream_version":"1","last_seen_global_position":"18","deferred_event_count":2,"state":"blocked"}
+  = 2-5
+select event_projection_poison_events d883fc36
+  = 1-5
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 58fe7974
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 24 events 33487cba
+  null

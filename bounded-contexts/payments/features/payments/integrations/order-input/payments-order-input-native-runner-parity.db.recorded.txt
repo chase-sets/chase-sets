@@ -1,0 +1,163 @@
+# What payments-order-input-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event ordering.order.cancelled 1
+event ordering.order.created 16
+event ordering.order.pending-payment-recorded 3
+event ordering.order.ready-for-fulfillment-recorded 3
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 10 events 4ac9c7cc
+  9
+select payments_order_inputs 330647eb
+  {"r":"{\"order_id\":\"ord_a\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_a\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":12.34,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":9.90,\"shipping_allowance_percentage_bps\":500,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"pending-reservation\",\"pending_payment_at\":null,\"payment_deadline_at\":null,\"payment_deadline_policy\":null,\"created_at\":\"2026-07-01T00:00:00+00:00\",\"updated_at\":\"2026-07-01T00:00:07+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":null,\"shipping_destination_snapshot\":null,\"listing_evidence_snapshots\":[]}"}
+  {"r":"{\"order_id\":\"ord_b\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_b\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":5.00,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":2.50,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":2.50,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":12.40,\"shipping_allowance_percentage_bps\":500,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"pending-reservation\",\"pending_payment_at\":null,\"payment_deadline_at\":null,\"payment_deadline_policy\":null,\"created_at\":\"2026-07-01T00:00:03+00:00\",\"updated_at\":\"2026-07-01T00:00:03+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":null,\"shipping_destination_snapshot\":null,\"listing_evidence_snapshots\":[]}"}
+  {"r":"{\"order_id\":\"ord_c\",\"source_type\":null,\"source_reference_id\":\"crt_ord_c\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":12.34,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":\"none\",\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":9.90,\"shipping_allowance_percentage_bps\":0,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"cancelled\",\"pending_payment_at\":null,\"payment_deadline_at\":null,\"payment_deadline_policy\":null,\"created_at\":\"2026-07-01T00:00:05+00:00\",\"updated_at\":\"2026-12-03T07:30:00+00:00\",\"cancelled_at\":\"2026-12-03T07:30:00+00:00\",\"ready_for_fulfillment_at\":null,\"shipping_destination_snapshot\":{},\"listing_evidence_snapshots\":[{\"lineId\": 7, \"listingEvidenceSnapshot\": []}]}"}
+  {"r":"{\"order_id\":\"ord_e\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_e\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":12.34,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":9.90,\"shipping_allowance_percentage_bps\":500,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"pending-reservation\",\"pending_payment_at\":null,\"payment_deadline_at\":null,\"payment_deadline_policy\":null,\"created_at\":\"2026-07-01T00:00:09+00:00\",\"updated_at\":\"2026-07-01T00:00:09+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":null,\"shipping_destination_snapshot\":null,\"listing_evidence_snapshots\":[]}"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000001","stream_id":"ordering.order-ord_a","stream_version":"1","global_position":"1","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000002","stream_id":"ordering.order-ord_a","stream_version":"2","global_position":"2","event_type":"ordering.order.pending-payment-recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000003","stream_id":"ordering.order-ord_a","stream_version":"3","global_position":"3","event_type":"ordering.order.ready-for-fulfillment-recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000004","stream_id":"ordering.order-ord_b","stream_version":"1","global_position":"4","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000005","stream_id":"ordering.order-ord_c","stream_version":"1","global_position":"5","event_type":"ordering.order.pending-payment-recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000006","stream_id":"ordering.order-ord_c","stream_version":"2","global_position":"6","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000007","stream_id":"ordering.order-ord_c","stream_version":"3","global_position":"7","event_type":"ordering.order.cancelled","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000008","stream_id":"ordering.order-ord_a","stream_version":"4","global_position":"8","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000010","stream_id":"other.order-ord_e","stream_version":"1","global_position":"10","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 05724f1e
+select event_projection_poison_events 6b5904ce
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"payments-order-input-projection:ordering:v3","pos":"10","marker":"10"}
+select event_projection_group_generations 4a78a73c
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 13 events bd3c21bf
+  3
+select payments_order_inputs 330647eb
+  {"r":"{\"order_id\":\"ord_a\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_a\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":10.01,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":12.90,\"shipping_allowance_percentage_bps\":750,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"pending-payment\",\"pending_payment_at\":\"2026-12-05T00:00:00+00:00\",\"payment_deadline_at\":\"2026-12-09T00:00:00+00:00\",\"payment_deadline_policy\":\"standard\",\"created_at\":\"2026-07-01T00:00:00+00:00\",\"updated_at\":\"2026-12-05T00:00:00+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":null,\"shipping_destination_snapshot\":{\"city\": 0, \"name\": null, \"email\": \" \", \"line2\": \"Apt 2\"},\"listing_evidence_snapshots\":[{\"lineId\": \"l1\", \"itemTitle\": \"Card\", \"listingEvidenceSnapshot\": {\"photos\": [1.5, \"p\"]}}]}"}
+  = 2-3
+  {"r":"{\"order_id\":\"ord_e\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_e\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":12.34,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":9.90,\"shipping_allowance_percentage_bps\":500,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"ready-for-fulfillment\",\"pending_payment_at\":null,\"payment_deadline_at\":null,\"payment_deadline_policy\":null,\"created_at\":\"2026-07-01T00:00:09+00:00\",\"updated_at\":\"2026-12-04T00:00:00+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":\"2026-12-04T00:00:00+00:00\",\"shipping_destination_snapshot\":null,\"listing_evidence_snapshots\":[]}"}
+select event_subscription_applications 6e8f1a69
+  = 1-9
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000011","stream_id":"ordering.order-ord_e","stream_version":"1","global_position":"11","event_type":"ordering.order.ready-for-fulfillment-recorded","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000012","stream_id":"ordering.order-ord_a","stream_version":"6","global_position":"12","event_type":"ordering.order.created","status":"applied","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000013","stream_id":"ordering.order-ord_a","stream_version":"7","global_position":"13","event_type":"ordering.order.pending-payment-recorded","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 05724f1e
+select event_projection_poison_events 6b5904ce
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"payments-order-input-projection:ordering:v3","pos":"13","marker":"13"}
+select event_projection_group_generations 4a78a73c
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 13 events bd3c21bf
+  12
+select payments_order_inputs 330647eb
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-12
+select event_projection_blocked_streams 05724f1e
+select event_projection_poison_events 6b5904ce
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4a78a73c
+  = 1-1
+delete event_projection_recovery_markers 816b3c5b
+  changed 1
+
+## f, after 13 events bd3c21bf
+  "completed"
+select payments_order_inputs 330647eb
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-12
+select event_projection_blocked_streams 05724f1e
+select event_projection_poison_events 6b5904ce
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4a78a73c
+  = 1-1
+
+## d, after 24 events 2f5c659c
+  11
+select payments_order_inputs 330647eb
+  {"r":"{\"order_id\":\"ord_a\",\"source_type\":\"cart\",\"source_reference_id\":\"crt_ord_a\",\"buyer_account_id\":\"buy_1\",\"buyer_email\":null,\"seller_account_id\":\"sel_1\",\"sales_tax_amount\":0.00,\"total_amount\":10.01,\"marketplace_sales_fee_amount\":1.10,\"marketplace_sales_fee_lines\":[],\"authenticity_fee_amount\":0.00,\"marketplace_checkout_fee_amount\":0.00,\"seller_net_amount\":9.90,\"seller_item_net_amount\":9.90,\"shipping_allowance_amount\":0.00,\"shipping_overage_amount\":0.00,\"seller_shipping_payout_amount\":0.00,\"protection_amount\":0.00,\"protection_allowance_amount\":0.00,\"protection_overage_amount\":0.00,\"seller_payout_amount\":12.90,\"shipping_allowance_percentage_bps\":750,\"terms_schedule_id\":\"sch_1\",\"terms_agreement_id\":null,\"terms_resolved_at\":\"2026-11-01T00:00:00+00:00\",\"status\":\"ready-for-fulfillment\",\"pending_payment_at\":\"2026-12-05T00:00:00+00:00\",\"payment_deadline_at\":\"2026-12-09T00:00:00+00:00\",\"payment_deadline_policy\":\"standard\",\"created_at\":\"2026-07-01T00:00:00+00:00\",\"updated_at\":\"2026-12-06T00:00:00+00:00\",\"cancelled_at\":null,\"ready_for_fulfillment_at\":\"2026-12-06T00:00:00+00:00\",\"shipping_destination_snapshot\":{\"city\": 0, \"name\": null, \"email\": \" \", \"line2\": \"Apt 2\"},\"listing_evidence_snapshots\":[{\"lineId\": \"l1\", \"itemTitle\": \"Card\", \"listingEvidenceSnapshot\": {\"photos\": [1.5, \"p\"]}}]}"}
+  = 2-4
+select event_subscription_applications 6e8f1a69
+  = 1-12
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000014","stream_id":"ordering.order-q1","stream_version":"1","global_position":"14","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000016","stream_id":"ordering.order-q2","stream_version":"1","global_position":"16","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000017","stream_id":"ordering.order-q3","stream_version":"1","global_position":"17","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000018","stream_id":"ordering.order-q4","stream_version":"1","global_position":"18","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000019","stream_id":"ordering.order-q5","stream_version":"1","global_position":"19","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000020","stream_id":"ordering.order-q6","stream_version":"1","global_position":"20","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000021","stream_id":"ordering.order-q7","stream_version":"1","global_position":"21","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000022","stream_id":"ordering.order-q8","stream_version":"1","global_position":"22","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000023","stream_id":"ordering.order-q9","stream_version":"1","global_position":"23","event_type":"ordering.order.created","status":"poison","output_global_positions":null}
+  {"projection_key":"payments-order-input-projection:ordering:v3","event_id":"evt_00000000000000000000000024","stream_id":"ordering.order-ord_a","stream_version":"8","global_position":"24","event_type":"ordering.order.ready-for-fulfillment-recorded","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 05724f1e
+  {"stream_id":"ordering.order-q1","first_blocked_global_position":"14","first_blocked_stream_version":"1","last_seen_global_position":"15","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"ordering.order-q2","first_blocked_global_position":"16","first_blocked_stream_version":"1","last_seen_global_position":"16","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q3","first_blocked_global_position":"17","first_blocked_stream_version":"1","last_seen_global_position":"17","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q4","first_blocked_global_position":"18","first_blocked_stream_version":"1","last_seen_global_position":"18","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q5","first_blocked_global_position":"19","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q6","first_blocked_global_position":"20","first_blocked_stream_version":"1","last_seen_global_position":"20","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q7","first_blocked_global_position":"21","first_blocked_stream_version":"1","last_seen_global_position":"21","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q8","first_blocked_global_position":"22","first_blocked_stream_version":"1","last_seen_global_position":"22","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"ordering.order-q9","first_blocked_global_position":"23","first_blocked_stream_version":"1","last_seen_global_position":"23","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events 6b5904ce
+  {"event_id":"evt_00000000000000000000000014","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q1","stream_version":"1","event_type":"ordering.order.created","global_position":"14","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000016","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q2","stream_version":"1","event_type":"ordering.order.created","global_position":"16","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000017","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q3","stream_version":"1","event_type":"ordering.order.created","global_position":"17","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000018","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q4","stream_version":"1","event_type":"ordering.order.created","global_position":"18","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000019","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q5","stream_version":"1","event_type":"ordering.order.created","global_position":"19","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000020","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q6","stream_version":"1","event_type":"ordering.order.created","global_position":"20","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000021","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q7","stream_version":"1","event_type":"ordering.order.created","global_position":"21","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000022","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q8","stream_version":"1","event_type":"ordering.order.created","global_position":"22","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000023","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q9","stream_version":"1","event_type":"ordering.order.created","global_position":"23","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"payments-order-input-projection:ordering:v3","pos":"24","marker":"24"}
+select event_projection_group_generations 4a78a73c
+  = 1-1
+
+## d-retry, after 24 events 2f5c659c
+  "still-blocked"
+select payments_order_inputs 330647eb
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 05724f1e
+  = 1-9
+select event_projection_poison_events 6b5904ce
+  = 1-1
+  {"event_id":"evt_00000000000000000000000016","projection_name":"payments-order-input-projection","projection_kind":"subscription","target_context_name":"payments","source_context_name":"ordering","projection_revision":null,"subscription_version":3,"stream_id":"ordering.order-q2","stream_version":"1","event_type":"ordering.order.created","global_position":"16","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-9
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4a78a73c
+  = 1-1
+delete event_projection_recovery_markers 816b3c5b
+  changed 1
+
+## e, after 24 events 2f5c659c
+  threw "Projection group 'payments.payments-order-input-projection' cannot complete rebuild with blocked streams."
+select payments_order_inputs 330647eb
+  = 1-4
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 05724f1e
+  {"stream_id":"ordering.order-q1","first_blocked_global_position":"14","first_blocked_stream_version":"1","last_seen_global_position":"15","deferred_event_count":2,"state":"blocked"}
+  = 2-9
+select event_projection_poison_events 6b5904ce
+  = 1-9
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 4a78a73c
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 24 events 2f5c659c
+  null

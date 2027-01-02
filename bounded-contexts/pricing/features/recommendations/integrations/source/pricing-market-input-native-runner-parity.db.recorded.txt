@@ -1,0 +1,209 @@
+# What pricing-market-input-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event marketplace.listing.auto-unlisted 1
+event marketplace.listing.created 11
+event marketplace.listing.operator-unlisted 1
+event marketplace.listing.paused 4
+event marketplace.listing.price-updated 3
+event marketplace.listing.published 5
+event marketplace.listing.quantity-cap-updated 3
+event marketplace.listing.withdrawn 1
+event marketplace.offer.accepted 3
+event marketplace.offer.paused 2
+event marketplace.offer.price-updated 2
+event marketplace.offer.resumed 1
+event marketplace.offer.submitted 3
+event marketplace.offer.withdrawn 2
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 31 events 17c34a2c
+  29
+select pricing_market_listing_inputs 32630a5f
+  {"listing_id":"lst_a","seller_account_id":"acc_seller","inventory_item_id":"inv_1","catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"15.25","price_currency_code":null,"quantity_cap":5,"status":"paused","grading":"raw","created_at":"2026-07-01 00:00:00+00","pause_reason":"policy","updated_at":"2026-07-01 00:00:06+00","last_stream_version":7}
+  {"listing_id":"lst_b","seller_account_id":"acc_seller","inventory_item_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"10.00","price_currency_code":null,"quantity_cap":3,"status":"withdrawn","grading":"graded","created_at":"2026-07-01 00:00:07+00","pause_reason":null,"updated_at":"2026-07-01 00:00:08+00","last_stream_version":2}
+  {"listing_id":"lst_c","seller_account_id":"acc_seller","inventory_item_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"12.35","price_currency_code":"USD","quantity_cap":3,"status":"draft","grading":"raw","created_at":"2026-07-01 00:00:10+00","pause_reason":null,"updated_at":"2026-07-01 00:00:10+00","last_stream_version":2}
+  {"listing_id":"lst_d","seller_account_id":"acc_seller","inventory_item_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"10.00","price_currency_code":"USD","quantity_cap":3,"status":"paused","grading":"raw","created_at":"2026-07-01 00:00:12+00","pause_reason":null,"updated_at":"2026-07-01 00:00:14+00","last_stream_version":3}
+  {"listing_id":"lst_e","seller_account_id":"acc_seller","inventory_item_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"10.00","price_currency_code":"USD","quantity_cap":3,"status":"paused","grading":"raw","created_at":"2026-07-01 00:00:15+00","pause_reason":null,"updated_at":"2026-07-01 00:00:18+00","last_stream_version":4}
+select pricing_buyer_offer_inputs 0e709240
+  {"offer_id":"off_1","buyer_account_id":"acc_buyer","seller_account_id":"acc_seller","catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"9.00","price_currency_code":null,"quantity_requested":1,"status":"accepted","accepted_at":"2026-12-01 00:09:00+00","updated_at":"2026-12-01 00:09:00+00","last_stream_version":5}
+  {"offer_id":"off_2","buyer_account_id":"acc_buyer","seller_account_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"8.00","price_currency_code":null,"quantity_requested":2,"status":"withdrawn","accepted_at":null,"updated_at":"2026-07-01 00:00:25+00","last_stream_version":2}
+  {"offer_id":"off_3","buyer_account_id":"acc_buyer","seller_account_id":"acc_seller","catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"8.00","price_currency_code":null,"quantity_requested":1,"status":"withdrawn","accepted_at":"2026-12-01 00:07:00+00","updated_at":"2026-07-01 00:00:28+00","last_stream_version":2}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000001","stream_id":"marketplace.listing-lst_a","stream_version":"1","global_position":"1","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000002","stream_id":"marketplace.listing-lst_a","stream_version":"2","global_position":"2","event_type":"marketplace.listing.price-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000003","stream_id":"marketplace.listing-lst_a","stream_version":"3","global_position":"3","event_type":"marketplace.listing.quantity-cap-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000004","stream_id":"marketplace.listing-lst_a","stream_version":"4","global_position":"4","event_type":"marketplace.listing.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000005","stream_id":"marketplace.listing-lst_a","stream_version":"5","global_position":"5","event_type":"marketplace.listing.paused","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000006","stream_id":"marketplace.listing-lst_a","stream_version":"6","global_position":"6","event_type":"marketplace.listing.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000007","stream_id":"marketplace.listing-lst_a","stream_version":"7","global_position":"7","event_type":"marketplace.listing.paused","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000008","stream_id":"marketplace.listing-lst_b","stream_version":"1","global_position":"8","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000009","stream_id":"marketplace.listing-lst_b","stream_version":"2","global_position":"9","event_type":"marketplace.listing.withdrawn","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000010","stream_id":"marketplace.listing-lst_c","stream_version":"1","global_position":"10","event_type":"marketplace.listing.price-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000011","stream_id":"marketplace.listing-lst_c","stream_version":"2","global_position":"11","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000012","stream_id":"marketplace.listing-lst_other","stream_version":"1","global_position":"12","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000013","stream_id":"marketplace.listing-lst_d","stream_version":"1","global_position":"13","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000014","stream_id":"marketplace.listing-lst_d","stream_version":"2","global_position":"14","event_type":"marketplace.listing.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000015","stream_id":"marketplace.listing-lst_d","stream_version":"3","global_position":"15","event_type":"marketplace.listing.auto-unlisted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000016","stream_id":"marketplace.listing-lst_e","stream_version":"1","global_position":"16","event_type":"marketplace.listing.created","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000017","stream_id":"marketplace.listing-lst_e","stream_version":"2","global_position":"17","event_type":"marketplace.listing.published","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000018","stream_id":"marketplace.listing-lst_e","stream_version":"3","global_position":"18","event_type":"marketplace.listing.paused","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000019","stream_id":"marketplace.listing-lst_e","stream_version":"4","global_position":"19","event_type":"marketplace.listing.operator-unlisted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000020","stream_id":"marketplace.offer-off_1","stream_version":"1","global_position":"20","event_type":"marketplace.offer.submitted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000021","stream_id":"marketplace.offer-off_1","stream_version":"2","global_position":"21","event_type":"marketplace.offer.price-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000022","stream_id":"marketplace.offer-off_1","stream_version":"3","global_position":"22","event_type":"marketplace.offer.paused","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000023","stream_id":"marketplace.offer-off_1","stream_version":"4","global_position":"23","event_type":"marketplace.offer.resumed","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000024","stream_id":"marketplace.offer-off_1","stream_version":"5","global_position":"24","event_type":"marketplace.offer.accepted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000025","stream_id":"marketplace.offer-off_2","stream_version":"1","global_position":"25","event_type":"marketplace.offer.submitted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000026","stream_id":"marketplace.offer-off_2","stream_version":"2","global_position":"26","event_type":"marketplace.offer.withdrawn","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000027","stream_id":"marketplace.offer-off_3","stream_version":"1","global_position":"27","event_type":"marketplace.offer.accepted","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000028","stream_id":"marketplace.offer-off_x","stream_version":"1","global_position":"28","event_type":"marketplace.offer.paused","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000029","stream_id":"marketplace.offer-off_x","stream_version":"2","global_position":"29","event_type":"marketplace.offer.withdrawn","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 0d1288c1
+select event_projection_poison_events c1a2e9c8
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-market-input-projection:marketplace:v2","pos":"31","marker":"31"}
+select event_projection_group_generations c0ee910f
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 33 events 057f35f1
+  2
+select pricing_market_listing_inputs 32630a5f
+  = 1-2
+  {"listing_id":"lst_c","seller_account_id":"acc_seller","inventory_item_id":null,"catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"12.35","price_currency_code":"USD","quantity_cap":1,"status":"active","grading":"raw","created_at":"2026-07-01 00:00:10+00","pause_reason":null,"updated_at":"2026-07-01 00:00:32+00","last_stream_version":4}
+  = 4-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-29
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000032","stream_id":"marketplace.listing-lst_c","stream_version":"3","global_position":"32","event_type":"marketplace.listing.quantity-cap-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000033","stream_id":"marketplace.listing-lst_c","stream_version":"4","global_position":"33","event_type":"marketplace.listing.published","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 0d1288c1
+select event_projection_poison_events c1a2e9c8
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-market-input-projection:marketplace:v2","pos":"33","marker":"33"}
+select event_projection_group_generations c0ee910f
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 33 events 057f35f1
+  31
+select pricing_market_listing_inputs 32630a5f
+  = 1-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-31
+select event_projection_blocked_streams 0d1288c1
+select event_projection_poison_events c1a2e9c8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations c0ee910f
+  = 1-1
+delete event_projection_recovery_markers 8b98ddb0
+  changed 1
+
+## f, after 33 events 057f35f1
+  "completed"
+select pricing_market_listing_inputs 32630a5f
+  = 1-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-31
+select event_projection_blocked_streams 0d1288c1
+select event_projection_poison_events c1a2e9c8
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations c0ee910f
+  = 1-1
+
+## d, after 44 events 7da112ee
+  11
+select pricing_market_listing_inputs 32630a5f
+  {"listing_id":"lst_a","seller_account_id":"acc_seller","inventory_item_id":"inv_1","catalog_catalog_item_id":"cat_1","product_id":"prd_1","price_amount":"15.25","price_currency_code":null,"quantity_cap":2,"status":"paused","grading":"raw","created_at":"2026-07-01 00:00:00+00","pause_reason":"policy","updated_at":"2026-07-01 00:00:43+00","last_stream_version":9}
+  = 2-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-31
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000034","stream_id":"marketplace.listing-q1","stream_version":"1","global_position":"34","event_type":"marketplace.listing.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000036","stream_id":"marketplace.listing-q2","stream_version":"1","global_position":"36","event_type":"marketplace.listing.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000037","stream_id":"marketplace.listing-q3","stream_version":"1","global_position":"37","event_type":"marketplace.listing.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000038","stream_id":"marketplace.listing-q4","stream_version":"1","global_position":"38","event_type":"marketplace.listing.created","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000039","stream_id":"marketplace.offer-q5","stream_version":"1","global_position":"39","event_type":"marketplace.offer.submitted","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000040","stream_id":"marketplace.offer-q6","stream_version":"1","global_position":"40","event_type":"marketplace.offer.accepted","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000041","stream_id":"marketplace.listings-q7","stream_version":"1","global_position":"41","event_type":"marketplace.listing.price-updated","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000042","stream_id":"marketplace.listing-q8","stream_version":"1","global_position":"42","event_type":"marketplace.offer.price-updated","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000043","stream_id":"other.listing-q9","stream_version":"1","global_position":"43","event_type":"marketplace.listing.paused","status":"poison","output_global_positions":null}
+  {"projection_key":"pricing-market-input-projection:marketplace:v2","event_id":"evt_00000000000000000000000044","stream_id":"marketplace.listing-lst_a","stream_version":"9","global_position":"44","event_type":"marketplace.listing.quantity-cap-updated","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 0d1288c1
+  {"stream_id":"marketplace.listing-q1","first_blocked_global_position":"34","first_blocked_stream_version":"1","last_seen_global_position":"35","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"marketplace.listing-q2","first_blocked_global_position":"36","first_blocked_stream_version":"1","last_seen_global_position":"36","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.listing-q3","first_blocked_global_position":"37","first_blocked_stream_version":"1","last_seen_global_position":"37","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.listing-q4","first_blocked_global_position":"38","first_blocked_stream_version":"1","last_seen_global_position":"38","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.listing-q8","first_blocked_global_position":"42","first_blocked_stream_version":"1","last_seen_global_position":"42","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.listings-q7","first_blocked_global_position":"41","first_blocked_stream_version":"1","last_seen_global_position":"41","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.offer-q5","first_blocked_global_position":"39","first_blocked_stream_version":"1","last_seen_global_position":"39","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"marketplace.offer-q6","first_blocked_global_position":"40","first_blocked_stream_version":"1","last_seen_global_position":"40","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"other.listing-q9","first_blocked_global_position":"43","first_blocked_stream_version":"1","last_seen_global_position":"43","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events c1a2e9c8
+  {"event_id":"evt_00000000000000000000000034","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q1","stream_version":"1","event_type":"marketplace.listing.created","global_position":"34","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000036","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q2","stream_version":"1","event_type":"marketplace.listing.created","global_position":"36","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000037","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q3","stream_version":"1","event_type":"marketplace.listing.created","global_position":"37","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000038","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q4","stream_version":"1","event_type":"marketplace.listing.created","global_position":"38","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000039","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.offer-q5","stream_version":"1","event_type":"marketplace.offer.submitted","global_position":"39","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000040","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.offer-q6","stream_version":"1","event_type":"marketplace.offer.accepted","global_position":"40","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000041","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listings-q7","stream_version":"1","event_type":"marketplace.listing.price-updated","global_position":"41","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000042","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q8","stream_version":"1","event_type":"marketplace.offer.price-updated","global_position":"42","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000043","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"other.listing-q9","stream_version":"1","event_type":"marketplace.listing.paused","global_position":"43","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"pricing-market-input-projection:marketplace:v2","pos":"44","marker":"44"}
+select event_projection_group_generations c0ee910f
+  = 1-1
+
+## d-retry, after 44 events 7da112ee
+  "still-blocked"
+select pricing_market_listing_inputs 32630a5f
+  = 1-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-41
+select event_projection_blocked_streams 0d1288c1
+  = 1-9
+select event_projection_poison_events c1a2e9c8
+  = 1-1
+  {"event_id":"evt_00000000000000000000000036","projection_name":"pricing-market-input-projection","projection_kind":"subscription","target_context_name":"pricing","source_context_name":"marketplace","projection_revision":null,"subscription_version":2,"stream_id":"marketplace.listing-q2","stream_version":"1","event_type":"marketplace.listing.created","global_position":"36","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-9
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations c0ee910f
+  = 1-1
+delete event_projection_recovery_markers 8b98ddb0
+  changed 1
+
+## e, after 44 events 7da112ee
+  threw "Projection group 'pricing.pricing-market-input-projection' cannot complete rebuild with blocked streams."
+select pricing_market_listing_inputs 32630a5f
+  = 1-5
+select pricing_buyer_offer_inputs 0e709240
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-41
+select event_projection_blocked_streams 0d1288c1
+  {"stream_id":"marketplace.listing-q1","first_blocked_global_position":"34","first_blocked_stream_version":"1","last_seen_global_position":"35","deferred_event_count":2,"state":"blocked"}
+  = 2-9
+select event_projection_poison_events c1a2e9c8
+  = 1-9
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations c0ee910f
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 44 events 7da112ee
+  null
