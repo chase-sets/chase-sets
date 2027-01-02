@@ -137,7 +137,7 @@ describe("the automatic dispatch", () => {
     expect(limited.status).toBe(0);
     expect([limited.requests[0], limited.requests.at(-1)]).toEqual([request, request]);
     const looks = limited.requests.slice(1, -1);
-    expect(looks).toHaveLength(12);
+    expect(looks).toHaveLength(OPERATOR_RELEASE_WORKFLOWS.length * 3);
     expect(new Set(looks)).toEqual(new Set(OPERATOR_RELEASE_WORKFLOWS.map((name) => `look at ${name}`)));
   }, 30_000);
 
