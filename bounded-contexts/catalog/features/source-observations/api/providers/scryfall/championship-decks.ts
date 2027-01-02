@@ -52,6 +52,16 @@ export function championshipDeckOfCard(
   return prefix ? championshipDeck(`${scryfallSet}-${prefix}`) : undefined;
 }
 
+/**
+ * Why no set is imported by this code. It goes into a search, so anything but a code could ask for more than one set, or
+ * for a year of decks by another spelling.
+ */
+export function setCodeRefusal(setCode: string): string | undefined {
+  if (championshipDeck(setCode)) return undefined;
+  if (/^[a-z0-9]+$/i.test(setCode)) return wholeChampionshipRefusal(setCode);
+  return `'${setCode}' is not a Scryfall set code. Accept the set that provider discovery found, or enter its code.`;
+}
+
 /** Why one of the nine sets is not imported whole. */
 export function wholeChampionshipRefusal(setCode: string): string | undefined {
   const year = years.find((candidate) => candidate.set === setCode.toLowerCase());

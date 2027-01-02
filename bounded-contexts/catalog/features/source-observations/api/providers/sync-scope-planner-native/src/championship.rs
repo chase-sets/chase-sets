@@ -71,6 +71,19 @@ pub fn deck_of_card(scryfall_set: &str, collector_number: &str) -> Option<&'stat
     decks.find(|deck| is_card && deck.prefix == prefix)
 }
 
+/// Why no set is imported by this code. `setCodeRefusal`.
+pub fn code_refused(code: &str) -> Option<String> {
+    if deck(code).is_some() {
+        return None;
+    }
+    if !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return whole_refused(code);
+    }
+    Some(format!(
+        "'{code}' is not a Scryfall set code. Accept the set that provider discovery found, or enter its code."
+    ))
+}
+
 /// Why one of the nine sets is not imported whole.
 pub fn whole_refused(code: &str) -> Option<String> {
     let code = code.to_lowercase();
@@ -136,5 +149,26 @@ mod tests {
             Planned::Refused(whole_refused("wc99").unwrap())
         );
         assert!(matches!(planned("wc99-ml"), Planned::Import(_)));
+        for no_code in ["\"wc97\"", "wc97,ptc", "Time Spiral", "(wc97)", "wc97-xx", "ts\u{ff50}"] {
+            let words = code_refused(no_code).unwrap();
+            assert!(words.contains("is not a Scryfall set code"), "{words}");
+            assert_eq!(planned(no_code), Planned::Refused(words));
+        }
+        for code in ["tsp", "TSP", "40k", "wc99-mlp"] {
+            assert_eq!(code_refused(code), None, "{code}");
+        }
+    }
+
+    /// One card of each deck as Scryfall numbers it, with the player its bio names.
+    #[test]
+    fn each_deck_is_its_players() {
+        let cards = include_str!("../../scryfall/championship-deck-cards.json");
+        let cards: Vec<[String; 4]> = serde_json::from_str(cards).unwrap();
+        assert_eq!(cards.len(), 40);
+        for [set, number, code, player] in &cards {
+            let deck = deck_of_card(set, number).unwrap();
+            assert_eq!(&deck.code, code);
+            assert!(deck.name.contains(&format!(": {player}, ")), "{}", deck.name);
+        }
     }
 }

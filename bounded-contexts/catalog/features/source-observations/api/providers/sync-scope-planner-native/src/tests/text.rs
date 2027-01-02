@@ -185,12 +185,18 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x3d93_ff30_6fca_e27f,
         ),
-        (SCRYFALL, PLAN, PLAN_END, 0xd612_4838_c7b6_4ef9),
+        (SCRYFALL, PLAN, PLAN_END, 0x5c1b_f872_bcdd_8987),
         (
             CHAMPIONSHIPS,
             "const decksOfYears = new Map(",
-            "\n/** Why one",
+            "\n/**\n * Why no set",
             0x603b_a520_4518_80d3,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function setCodeRefusal(",
+            "\n}\n",
+            0x0,
         ),
         (
             CHAMPIONSHIPS,

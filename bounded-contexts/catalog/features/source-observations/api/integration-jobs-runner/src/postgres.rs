@@ -669,6 +669,9 @@ impl Imports {
         // The claim is held for the whole time the provider is asked.
         claim.renew().await?;
         let cards = self.read(claim, &plan).await?;
+        if let Some(words) = plan.refused(&cards) {
+            return Err(Halt::Fail(words));
+        }
 
         let mut recording = Recording::new(claim, turn, &contract)?;
         for card in cards {

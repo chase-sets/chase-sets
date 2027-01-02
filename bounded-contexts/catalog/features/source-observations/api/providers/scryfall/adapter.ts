@@ -24,6 +24,7 @@ import {
   championshipDeck,
   championshipDeckOfCard,
   championshipDecksOf,
+  setCodeRefusal,
   wholeChampionshipRefusal,
 } from "./championship-decks";
 
@@ -205,7 +206,7 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
       );
 
       if (setCode) {
-        assertNoWholeChampionship(setCode);
+        refuseFor(setCodeRefusal(setCode));
         return {
           unitKey: scope.unitKey,
           planKey: `scryfall:${scope.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY ? "image" : "card"}:set:${setCode.toLowerCase()}`,
@@ -426,7 +427,7 @@ async function listScryfallOptions(
     const setCode = stringValue(input.parentValues?.setCode ?? input.parentValues?.parentValue);
     const asked = stringValue(input.parentValues?.query ?? input.parentValues?.q);
     if (!asked && setCode) {
-      assertNoWholeChampionship(setCode);
+      refuseFor(setCodeRefusal(setCode));
       if (championshipDeck(setCode)) {
         return { items: (await fetchScryfallSetCards(setCode, options)).map(cardOptionItem) };
       }
@@ -534,7 +535,12 @@ async function fetchScryfallSetCards(
 ): Promise<readonly ScryfallCard[]> {
   const deck = championshipDeck(setCode);
   const cards = await fetchAllScryfallSearch(`set:${deck?.scryfallSet ?? setCode}`, options);
-  if (!deck) return cards;
+  if (!deck) {
+    // Whatever Scryfall answers, no year of decks goes into another set.
+    for (const { set } of cards)
+      if (championshipDecksOf(set).length > 0) refuseFor(wholeChampionshipRefusal(set ?? ""));
+    return cards;
+  }
   return cards.flatMap((card) => championshipCard(card) ?? []).filter((card) => card.set === deck.code);
 }
 
@@ -675,8 +681,7 @@ function championshipCard(card: ScryfallCard): ScryfallCard | null {
   return deck ? { ...card, set: deck.code, set_id: deck.code, set_name: deck.name } : null;
 }
 
-function assertNoWholeChampionship(setCode: string): void {
-  const refusal = wholeChampionshipRefusal(setCode);
+function refuseFor(refusal: string | undefined): void {
   if (refusal) throw new Error(refusal);
 }
 

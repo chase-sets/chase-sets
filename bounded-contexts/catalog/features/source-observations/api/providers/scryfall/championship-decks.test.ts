@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createScryfallProviderAdapter, SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY as unitKey } from "./adapter";
+import deckCards from "./championship-deck-cards.json" with { type: "json" };
 import { championshipDeckOfCard, championshipDecksOf } from "./championship-decks";
 
 const yearsSets = ["ptc", "wc97", "wc98", "wc99", "wc00", "wc01", "wc02", "wc03", "wc04"];
@@ -54,6 +55,14 @@ describe("the decks of the Magic World Championships", () => {
     expect(championshipDeckOfCard(set, number)?.name).toBe(name);
   });
 
+  // One card of each deck as Scryfall numbers it, with the player its bio names. The decks of 1996 have no bios.
+  it("has each deck under its own player", () => {
+    const found = deckCards.map(([set, number]) => championshipDeckOfCard(set, number));
+    expect(found.map((deck) => deck?.code)).toEqual(deckCards.map(([, , code]) => code));
+    expect(new Set(found).size).toBe(40);
+    for (const [at, [, , , player]] of deckCards.entries()) expect(found[at]?.name).toContain(`: ${player}, `);
+  });
+
   it("knows no deck for bios, deck lists, blank cards, adverts and cards of other sets", () => {
     for (const number of ["jk0a", "jk0b", "0", "00", "00a", "xx12", undefined])
       expect(championshipDeckOfCard("wc97", number)).toBeUndefined();
@@ -82,6 +91,25 @@ describe("the decks of the Magic World Championships", () => {
     const cards = { unitKey, optionKind: "cards", parentValues: { setCode: "wc99" } };
     await expect(adapter.listOptions(cards)).rejects.toThrow(refusal);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['"wc97"', "wc97,ptc", "(wc97)", "wc97-xx", "Time Spiral"])(
+    "refuses %s, which is no set code, before it asks Scryfall",
+    async (setName) => {
+      const { adapter, fetch, imported } = adapterOver({});
+      const refusal = `'${setName}' is not a Scryfall set code.`;
+      await expect(imported({ setName })).rejects.toThrow(refusal);
+      const cards = { unitKey, optionKind: "cards", parentValues: { setCode: setName } };
+      await expect(adapter.listOptions(cards)).rejects.toThrow(refusal);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records nothing of another set whose answer has a card of a year", async () => {
+    const url = "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=prints";
+    const data = [card("t", "1", { set: "tsp" }), card("a", "ml347a")];
+    const { imported } = adapterOver({ [url]: { data, has_more: false } });
+    await expect(imported({ setCode: "tsp" })).rejects.toThrow("World Championship Decks 1999 (wc99) is imported one");
   });
 
   it("places a card asked for by its id in its deck, and refuses what is no card of one", async () => {

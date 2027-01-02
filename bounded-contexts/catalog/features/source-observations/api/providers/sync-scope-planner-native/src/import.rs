@@ -269,7 +269,7 @@ fn scryfall(unit: &str, set: Option<&str>) -> Result<Import, String> {
         unit,
     )?;
     let set = set.ok_or("Scryfall import planning requires setCode, cardId, or exactName.")?;
-    if let Some(words) = championship::whole_refused(set) {
+    if let Some(words) = championship::code_refused(set) {
         return Err(words);
     }
     Ok(import(

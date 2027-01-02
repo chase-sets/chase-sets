@@ -388,13 +388,13 @@ fn the_rules_are_the_incumbent_text() {
             SCRYFALL,
             "    async planImport(scope) {",
             "\n    async getCredentialReadiness(",
-            0x774e_752f_2f34_26cb,
+            0x11a1_ff3c_c9f8_ac21,
         ),
         (
             SCRYFALL,
             "async function fetchScryfallCard(",
             "\nasync function fetchScryfallBulkData(",
-            0x99a0_5077_30ad_9c44,
+            0x3c79_a008_5549_c039,
         ),
         (
             SCRYFALL,
@@ -406,7 +406,7 @@ fn the_rules_are_the_incumbent_text() {
             SCRYFALL,
             "function scryfallEnvelope(",
             "\nfunction optionalMetadata(",
-            0x41c1_3844_901d_2297,
+            0x0932_1a35_91ce_078f,
         ),
         (
             MTGJSON,

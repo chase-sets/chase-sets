@@ -38,7 +38,7 @@ impl Plan {
         let Some(set) = set else {
             return card.map(Self::Card).ok_or_else(|| told.to_owned());
         };
-        if let Some(words) = championship::whole_refused(&set) {
+        if let Some(words) = championship::code_refused(&set) {
             return Err(words);
         }
         Ok(championship::deck(&set).map_or(Self::Set(set), Self::Deck))
@@ -75,6 +75,20 @@ impl Plan {
         let next = said("next_page").filter(|_| has_more);
         let next = next.as_ref().and_then(Value::as_str);
         Some((cards, next.filter(|url| !url.is_empty()).map(str::to_owned)))
+    }
+
+    /// Why none of these cards is recorded: no year of World Championship decks goes into another
+    /// set, whatever Scryfall answers.
+    pub fn refused(&self, cards: &[Box<RawValue>]) -> Option<String> {
+        if !matches!(self, Self::Set(_)) {
+            return None;
+        }
+        cards.iter().find_map(|card| {
+            let card = json::parse(card.get())?;
+            let set = card.get("set").and_then(Value::as_str)?;
+            let is_year = !championship::decks_of(set).is_empty();
+            is_year.then(|| championship::whole_refused(set)).flatten()
+        })
     }
 
     /// `championshipCard`: gives a card of a World Championship deck that deck as its set. False

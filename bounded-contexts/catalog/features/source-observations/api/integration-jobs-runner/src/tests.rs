@@ -15,10 +15,10 @@ fn a_set_is_asked_for_by_its_code_and_a_card_by_its_id() {
             .map(|(name, value)| (*name, (*value).to_owned()));
         Plan::read(CARDS, &values.collect::<BTreeMap<_, _>>())
     };
-    let set = of(&[("setCode", " t sp ")]).unwrap();
+    let set = of(&[("setCode", " tsp ")]).unwrap();
     assert_eq!(
         set.url(),
-        "https://api.scryfall.com/cards/search?q=set%3At%20sp&unique=prints"
+        "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=prints"
     );
     assert_eq!(set.place(2), "/cards/search page 2");
     let card = of(&[("cardId", "c1")]).unwrap();
@@ -85,6 +85,10 @@ fn a_world_championship_deck_is_a_set_of_its_own() {
     );
     let whole = plan("setName", "wc97").unwrap_err();
     assert!(whole.contains("one deck at a time"), "{whole}");
+    for expression in ["\"wc97\"", "wc97,ptc"] {
+        let refused = plan("setName", expression).unwrap_err();
+        assert!(refused.contains("is not a Scryfall set code"), "{refused}");
+    }
 
     let sent = |set: &str, number: &str| {
         json!({
@@ -105,6 +109,14 @@ fn a_world_championship_deck_is_a_set_of_its_own() {
     for number in ["js122sb", "jk0a", "jk0b", "00", "0"] {
         assert_eq!(of(&deck, number), Ok(Vec::new()), "{number}");
     }
+    // A year that comes with another set is not recorded at all.
+    let answer = |sets: [&str; 2]| {
+        let cards = sets.map(|set| sent(set, "jk352").to_string());
+        let cards = cards.map(|card| serde_json::value::RawValue::from_string(card).unwrap());
+        Plan::Set("tsp".into()).refused(&cards)
+    };
+    assert_eq!(answer(["tsp", "wc97"]), Some(whole));
+    assert_eq!(answer(["tsp", "plst"]), None);
     let bio = of(&Plan::Card("c1".into()), "jk0a").unwrap_err();
     assert!(bio.contains("is not imported"), "{bio}");
     let other = asked(&Plan::Card("c1".into()), CARDS, sent("tsp", "jk352")).unwrap();

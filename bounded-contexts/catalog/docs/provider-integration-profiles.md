@@ -357,6 +357,33 @@ from another.
   adverts (`0`) are left out.
 - One of the nine sets cannot be imported whole. The refusal lists its decks. A
   card imported by its id goes to its deck.
+- A set code is letters and digits, or the code of a deck. Anything else is
+  refused before Scryfall is asked, because it would go into a search: `"wc97"`
+  in quotes and `wc97,ptc` both bring whole years. If the answer for another set
+  has a card of the nine, the import fails and records nothing.
+
+No import makes a record for the year or ties a deck to it. Accepting a deck's
+proposal makes its record with `part-of` Magic only, and a promotion takes that
+record as it is, so a rule in the import profile would never reach it. An
+operator does this once, in admin and before the first deck is imported:
+
+1. Create and publish nine Reference Records of the type `set`, each with
+   `part-of` the Magic: The Gathering product line and without a provider's
+   code. The set page cuts the year's name off the front of a deck's name, so the
+   names must be exactly "Pro Tour Collector Set 1996" and "World Championship
+   Decks 1997" to "World Championship Decks 2004".
+2. Accept the 40 deck proposals from Scryfall's discovery, which creates the
+   decks' records.
+3. Add `section-of` to each deck's record, beside its `part-of`. Decks with
+   `ptc-` in front of their code go under 1996, those with `wc97-` under 1997,
+   and so on to `wc04-` under 2004.
+4. Import the decks.
+
+A Scryfall mapping of a whole year that was accepted before this rule no longer
+imports: every sync of it fails with the list of decks. Revoke the mapping on the
+scope's provider coverage, then follow the steps above. That record can stay as
+the year's if its name is the one in step 1. Look first whether it already has
+items from Scryfall: revoking does not move them to the decks.
 
 The decks are listed in `providers/scryfall/championship-decks.json`, and the
 native import has a copy that a test compares. Players and deck names are those
