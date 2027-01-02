@@ -1,7 +1,7 @@
 use crate::{
     Event,
     mapping::{ACTOR, Candidate, Mapping, Standing},
-    matching::{Matcher, ScopeRecord},
+    matching::{Codes, Matcher, ScopeRecord},
     observation::{Listed, Observation, ProviderScope, Target},
     options::{self, Key},
     profile::{self, Asking, Question, Row},
@@ -346,7 +346,20 @@ fn matched(
     records: &[ScopeRecord],
     proposals: &[Proposal],
 ) -> Option<Vec<(String, String, String)>> {
-    let candidates = Matcher::new(target, records, proposals).candidates(observation)?;
+    let mut codes = Codes::default();
+    codes.add(target, std::slice::from_ref(observation));
+    beside(target, observation, &codes, records, proposals)
+}
+
+/// The same with the codes of everything the scan read.
+fn beside(
+    target: &Target,
+    observation: &Observation,
+    codes: &Codes<'_>,
+    records: &[ScopeRecord],
+    proposals: &[Proposal],
+) -> Option<Vec<(String, String, String)>> {
+    let candidates = Matcher::new(target, records, proposals).candidates(observation, codes)?;
     let text = |value: &Value| value.as_str().unwrap().to_owned();
     Some(
         candidates
@@ -379,7 +392,7 @@ fn an_exact_match_is_proposed_as_the_incumbent_records_it() {
     observation.hash = "hash-lea".into();
     let target = mtgjson();
     let candidates = Matcher::new(&target, &[record], &[])
-        .candidates(&observation)
+        .candidates(&observation, &Codes::default())
         .unwrap();
     let [candidate] = candidates.as_slice() else {
         panic!("{candidates:?}");
@@ -518,6 +531,130 @@ fn several_matches_go_to_the_nearest_release_or_all_to_review() {
     );
 }
 
+/// How a set of TCGplayer's is matched beside the others of its scan. Its id there is a name.
+fn by_code(others: &[Observation], language_code: &'static str, name: &str, ours: &str) -> String {
+    let target = Target {
+        unit_key: "tcgplayer:pokemon:single-card:source-observation-import".into(),
+        scope: ProviderScope::SetName,
+        domain: Domain::Pokemon,
+        language_code,
+        ..mtgjson()
+    };
+    let metadata = json!({ "abbreviation": "PR", "cleanSetName": name });
+    let one = Observation::of(&target, &listed(name, name, metadata));
+    let mut codes = Codes::default();
+    codes.add(&target, std::slice::from_ref(&one));
+    codes.add(&target, others);
+    let record = ScopeRecord {
+        kind: target.scope.kind(target.domain),
+        ..record("ref_pr", ours, Some("PR"), None)
+    };
+    let found = beside(&target, &one, &codes, &[record], &[]).unwrap();
+    let [(id, method, review)] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        (id.as_str(), method.as_str()),
+        ("ref_pr", "exact-id-or-code")
+    );
+    review.clone()
+}
+
+#[test]
+fn a_code_is_certain_where_one_set_has_it_and_the_names_agree() {
+    let (sure, unsure) = ("auto-accepted", "proposed");
+    for (name, ours, review) in [
+        ("SV: Promos", "SV Promo Cards", unsure),
+        ("SV: Promos and Cards", "SV Promo", sure),
+        ("Pokemon Celebrations", "Celebration", sure),
+        ("Celebrations", "Pokemon Celebrations", sure),
+        ("Celebrations", "Celebrations: Classic Collection", unsure),
+        ("Base Set (Shadowless)", "Base Set", sure),
+        // Too short to be taken for a plural.
+        ("Gym Ace", "Gym Aces", sure),
+        ("Gym Ac", "Gym Acs", unsure),
+        ("Pokemon", "Pokemon", unsure),
+        ("Promo", "\u{30ef}", unsure),
+    ] {
+        assert_eq!(by_code(&[], "en", name, ours), review, "{name} for {ours}");
+    }
+    // Names of another language are not compared.
+    assert_eq!(by_code(&[], "ja", "Promo", "Another"), sure);
+}
+
+#[test]
+fn a_code_that_several_sets_of_a_scan_have_is_never_certain() {
+    let of = |id: &str, metadata: Value| Observation::of(&mtgjson(), &listed(id, id, metadata));
+    let name = "Promo";
+    for (other, metadata, review) in [
+        ("Promo 2", json!({ "abbreviation": "pr" }), "proposed"),
+        ("Promo 2", json!({ "code": " P.R. " }), "proposed"),
+        ("Promo 2", json!({ "setCode": "P R" }), "proposed"),
+        ("Promo 2", json!({ "abbreviation": "PRE" }), "auto-accepted"),
+        // The same set once more.
+        ("Promo", json!({ "abbreviation": "PR" }), "auto-accepted"),
+    ] {
+        let others = [of(other, metadata.clone())];
+        for language in ["en", "ja"] {
+            let found = by_code(&others, language, name, name);
+            assert_eq!(found, review, "{other} {metadata} {language}");
+        }
+    }
+    // Another unit, scope or language has codes of its own.
+    let target = mtgjson();
+    let elsewhere = [
+        Target {
+            unit_key: "another".into(),
+            ..target.clone()
+        },
+        Target {
+            scope: ProviderScope::Expansion,
+            ..target.clone()
+        },
+        Target {
+            language_code: "ja",
+            ..target.clone()
+        },
+    ];
+    let alpha = Observation::of(&target, &listed("Alpha", "Alpha", json!({ "code": "LEA" })));
+    let others = [of("Beta", json!({ "code": "LEA" }))];
+    let record = [record("ref_lea", "Alpha", Some("LEA"), None)];
+    let review = |beside_it: &[Target]| {
+        let mut codes = Codes::default();
+        for target in beside_it {
+            codes.add(target, &others);
+        }
+        beside(&target, &alpha, &codes, &record, &[]).unwrap()[0]
+            .2
+            .clone()
+    };
+    assert_eq!(review(&elsewhere), "auto-accepted");
+    assert_eq!(review(std::slice::from_ref(&target)), "proposed");
+}
+
+#[test]
+fn a_provider_s_own_id_is_certain_unless_it_is_only_the_name() {
+    let target = mtgjson();
+    let record = [record("ref_lea", "Another name", Some("LEA"), None)];
+    let others = [Observation::of(
+        &target,
+        &listed("Beta", "Beta", json!({ "code": "LEA" })),
+    )];
+    for (label, metadata, review) in [
+        ("Alpha", json!({ "code": "LEA" }), "auto-accepted"),
+        ("lea", json!({}), "proposed"),
+        ("Alpha", json!({ "cleanSetName": "L\u{e9}a" }), "proposed"),
+        ("Alpha", json!({ "setName": "LEA" }), "proposed"),
+        ("Alpha", json!({ "setName": 7 }), "auto-accepted"),
+    ] {
+        let one = Observation::of(&target, &listed("LEA", label, metadata.clone()));
+        let mut codes = Codes::default();
+        codes.add(&target, &others);
+        let found = beside(&target, &one, &codes, &record, &[]).unwrap();
+        assert_eq!(found[0].2, review, "{label} {metadata}");
+    }
+}
+
 #[test]
 fn an_accepted_proposal_stands_for_the_record_it_was_accepted_onto() {
     let target = mtgjson();
@@ -604,14 +741,14 @@ fn a_japanese_scope_is_matched_by_code_within_its_own_edition_only() {
 fn a_stored_proposal_is_mapped_onto_and_matched_by_later_observations() {
     let target = mtgjson();
     let mut matcher = Matcher::new(&target, &[], &[]);
-    assert_eq!(matcher.candidates(&alpha()), None);
+    assert_eq!(matcher.candidates(&alpha(), &Codes::default()), None);
     let stored = proposal("Limited Edition Alpha", Some("LEA"), Review::Proposed, None);
     let mapping = proposed(&matcher.proposed(&alpha(), &stored).unwrap());
     assert_eq!(mapping["scopeRecordId"], "proposed-scope-1");
     assert_eq!(mapping["confidence"], "generated");
     assert_eq!(mapping["evidence"]["matchedBy"], "new-canonical-scope");
     assert_eq!(mapping["evidence"]["proposedCanonicalScopeRecord"], true);
-    let again = matcher.candidates(&alpha()).unwrap();
+    let again = matcher.candidates(&alpha(), &Codes::default()).unwrap();
     assert_eq!(proposed(&again[0])["confidence"], "candidate");
     let rejected = proposal("Other", Some("OTH"), Review::Rejected, None);
     assert_eq!(matcher.proposed(&alpha(), &rejected), None);
@@ -630,7 +767,7 @@ fn a_scope_under_a_series_keeps_the_series_and_its_own_id() {
         ..record("ref_sv09", "Journey Together", None, None)
     };
     let candidates = Matcher::new(&target, &[expansion], &[])
-        .candidates(&observation)
+        .candidates(&observation, &Codes::default())
         .unwrap();
     let coordinates = &proposed(&candidates[0])["coordinates"];
     assert_eq!(coordinates["seriesId"], "sv");
@@ -1444,18 +1581,18 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("a provider's refresh", 6564, 0x3642_38d1_bbf9_8a41),
+            ("a provider's refresh", 6772, 0xdf18_61e5_4dde_fc67),
             ("the providers due", 1458, 0xae3a_be52_95a3_685c),
             ("a provider refreshed now", 1089, 0x64e1_7a60_4d83_6356),
             ("a target's options", 4462, 0xfb51_a9bf_3b5d_93ef),
-            ("what is proposed of them", 874, 0x80e3_3482_54a3_9ffa),
+            ("what is proposed of them", 957, 0x263e_3b9a_b7a9_1c9e),
             ("the targets", 5040, 0x35b9_ac6e_45e8_90fd),
             ("the cadences", 3887, 0x0509_4c0a_2832_2b6e),
             ("schedules and observations", 16692, 0x3b09_5ecb_3cae_eaed),
-            ("the matches", 22916, 0xe4a9_4978_86bb_7285),
+            ("the matches", 25753, 0xe92a_5420_0ad4_d32d),
             ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),
-            ("a mapping's decisions", 12102, 0x0ac1_09ad_a9f3_b6ce),
+            ("a mapping's decisions", 16328, 0x89e3_ae35_707d_f488),
             ("product domains", 4616, 0xf04c_3be8_5d50_82ca),
             ("a product domain's names", 388, 0x490d_0221_5560_7258),
             ("the stops", 5356, 0x0bef_a77b_1076_4b74),

@@ -140,8 +140,9 @@ The answer names no written events in its headers, as the TypeScript route's doe
 Each decision about a name or a mapping is one such change. One that was already made appends nothing.
 A request about many decides about one after the other, in the order they were named in, and what was
 decided before one that is refused stays (`reviews.rs`). A mapping an operator proposes is known by the
-set, the provider and the unit it is for. Proposing one again appends nothing when it says the same, or
-when somebody decided about it. `autoAccept` accepts it in a second change.
+set, the provider and the unit it is for. It is proposed, and with `autoAccept` accepted, in one change,
+also where another mapping of that unit was decided about before. Proposing what is there already appends
+nothing.
 
 A set that was proposed because the Catalog had no record of it is accepted onto a record there is, or
 onto a new one (`acceptance.rs`). A new record gets its id from the proposal, and its key is looked for
@@ -399,7 +400,12 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     `mappingIds` is a list, of which only texts count.
 34. A mapping has at least one of `productLineId`, `seriesId`, `setId` and `setName`, or the
     disposition `no-equivalent` with its reason and none of those. A `confidence` there is none of
-    is `manual`. Whether the set is there is not checked.
+    is `manual`. Whether the set is there is not checked, but one that is only proposed is refused.
+    `autoAccept` is `true`, `false` or null. Where a mapping is in use, another one takes its place only
+    with `autoAccept`. A product line that is not sent, and the language, stay those the unit had. Where a
+    mapping has both `setId` and `setName`, one of the two that is the same does not do for both. The
+    answer says whether anything `changed`, whether a mapping was `replaced`, and then how many items that
+    came from the set have an id of the provider, which stay as they are.
 35. Where these three routes take a text, a number or a list is read as JavaScript writes it. A body
     that is null, and a value JavaScript cannot write as text, are 400. The TypeScript API does so for
     decisions about mappings, and answers 500 for names and for a proposal.

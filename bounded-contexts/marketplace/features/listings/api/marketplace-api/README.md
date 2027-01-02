@@ -279,17 +279,17 @@ in Inventory.
     withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
     ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
     A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
-    where another change came before it. A price, limits, a pause and a withdrawal are not. Where the COMMIT of a
-    price, a pause or a withdrawal got no answer in time, the answer is 500, as the change may be stored.
+    where another change came before it. A price, limits, a pause and a withdrawal are not.
 16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
     what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
     which every such change writes, so of two listings changed at once one is decided again. Units on sale for
     the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
-    A new listing, a quantity and a publish are also decided again where the COMMIT got no answer in time. The
-    listing, read again, then tells whether it was stored. Without an answer to the last try it is 500. So is a
-    connection or a query that took too long, at once.
+    No change of a listing, a new one included, is decided again where the COMMIT got no answer in time, since it
+    may be stored, also a moment later. For a change with a name of its own the listing is read once more. Where it
+    has the change, that is told, and else the answer is 500. Asking again by the same name tells it then, or makes
+    it. A change of a photo has no such name and is 500 at once. So is a connection or a query that took too long.
 17. Whoever publishes a listing or accepts an offer is refused where Channels knows of an eBay listing that may still
     sell the item or has sold it. To publish, Channels is asked before the certificate, the price, the evidence and
     the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask. An
