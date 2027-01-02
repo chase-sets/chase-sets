@@ -93,7 +93,6 @@ When the step stops a release, its error and its summary name each projection th
 
 1. If every projection the step names moved during the wait, and none needs recovery or a rebuild, they are still working through events, however many are left, for example during a large import. The step then says so. Do not rebuild or retry them. Watch them in Projection Operations on staging. The next merge to main releases again, or dispatch Platform Deploy for main once they are level.
 2. If a projection did not move, needs recovery or a rebuild, or moves far too slowly to finish, find out why before anything else is released. When the events came from the release's own bootstrap, production's projections would have to do the same work. Correct the change or the projection first.
-3. If no projection moved at all, check first whether staging's worker was stopped during the wait. The Platform Staging Advisory Evidence run of the release before stops it while it seeds its scenario, and it starts only once no Deploy Staging job is active, so it can overlap the next release's check but not its own. Once the worker runs again and the projections are level, the next merge to main releases again, or dispatch Platform Deploy for main.
 
 The release that repairs a slow projection may itself be unable to pass, because staging is still behind on the earlier events. For that one release, set one of two variables in the `staging` environment:
 
