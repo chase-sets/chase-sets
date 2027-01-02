@@ -3199,6 +3199,9 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::IMPORTS_FOR {
         return Some("staging".into());
     }
+    if jobs::SCRYDEX.contains(&s) {
+        return Some(String::new());
+    }
     if s == jobs::PROMOTES_IN_PRODUCTION {
         return Some("off".into());
     }
@@ -4516,6 +4519,7 @@ fn without_imports() -> Vec<(&'static str, Option<&'static str>)> {
     };
     let alone = catalog_imports::settings().filter(is_its_own);
     let names = lane.into_iter().chain(alone).chain([jobs::IMPORTS_FOR]);
+    let names = names.chain(jobs::SCRYDEX);
     names.map(|name| (name, None)).collect()
 }
 
@@ -4525,7 +4529,8 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
     assert!(job_config(&[]).unwrap().catalog_imports.is_some());
     // One that is missing may have stopped an import.
     assert_eq!(catalog_imports::settings().count(), 15);
-    for name in catalog_imports::settings().chain([jobs::IMPORTS_FOR]) {
+    let its_own = [jobs::IMPORTS_FOR].into_iter().chain(jobs::SCRYDEX);
+    for name in catalog_imports::settings().chain(its_own) {
         assert!(job_config(&[(name, None)]).is_none(), "{name}");
     }
     let accepts = |name, value| job_config(&[(name, Some(value))]).is_some();
@@ -4535,13 +4540,27 @@ fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks
     assert!(!accepts(mode, "perhaps") && !accepts(stop, "nobody"));
     assert!(!accepts(jobs::IMPORTS_FOR, " "));
 
+    // An account at Scrydex is a key and a team, and is asked with in staging alone.
+    let [key, team] = jobs::SCRYDEX;
+    let asks = |environment, key_is, team_is| {
+        let given = [
+            (jobs::IMPORTS_FOR, environment),
+            (key, key_is),
+            (team, team_is),
+        ];
+        job_config(&given.map(|(name, value)| (name, Some(value)))).is_some()
+    };
+    assert!(asks("staging", "fixture", "fixture"));
+    assert!(!asks("staging", "fixture", " ") && !asks("staging", "", "fixture"));
+    assert!(!asks("production", "fixture", "fixture") && asks("production", "", ""));
+
     // The other two keep what they share with it.
     let without = without_imports();
     let others = job_config(&without).unwrap();
     assert!(others.catalog_imports.is_none());
     assert!(others.catalog_providers.is_some() && others.catalog_reviews.is_some());
     assert_eq!(others.jobs.len(), jobs::JOBS.len() - 1);
-    assert_eq!(without.len(), 7);
+    assert_eq!(without.len(), 9);
     for (name, _) in &without {
         let mut edits = without.clone();
         edits.retain(|(edited, _)| edited != name);

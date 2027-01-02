@@ -440,17 +440,22 @@ name = "chase-sets-catalog-integration-jobs-runner"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-api",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-scrydex",
  "chase-sets-catalog-source-observation-runner",
  "chase-sets-catalog-sync-scope-planner",
  "chase-sets-projection-runner",
+ "regex",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -582,6 +587,20 @@ dependencies = [
  "regex",
  "serde_json",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-catalog-scrydex"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
