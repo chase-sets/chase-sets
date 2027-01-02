@@ -358,7 +358,7 @@ impl<'a> Matched<'a> {
             Some(evidence) => evidence,
             None => {
                 let evidence = Evidence::new(&directive.guardrails, self.subject, &self.currency)?;
-                self.evidence.get_or_init(|| evidence)
+                self.evidence.get_or_init(|| Box::new(evidence))
             }
         }))
     }

@@ -32,7 +32,7 @@ pub(crate) struct Matched<'a> {
     /// Other sellers' hard asks in that currency, less the outliers.
     pub hard_asks: Vec<&'a Ask>,
     /// What the rule's guardrails read, once a price reaches them.
-    pub evidence: OnceCell<Evidence<'a>>,
+    pub evidence: OnceCell<Box<Evidence<'a>>>,
 }
 
 pub(crate) enum Selection<'a> {
