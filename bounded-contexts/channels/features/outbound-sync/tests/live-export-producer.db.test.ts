@@ -38,8 +38,8 @@ describeDb("live-export-producer", () => {
     const result: Awaited<ReturnType<ConnectorTransportServices["claim"]>> = await response.json();
     return result.reservation;
   }
-  async function claimed(token?: string) {
-    const reservation = await claim(capable, token);
+  async function claimed(token?: string, body: unknown = capable) {
+    const reservation = await claim(body, token);
     expect(reservation?.operations).toHaveLength(1);
     const member = reservation!.operations[0]!;
     if (member.operationKind !== "tcgplayer-live-export") throw new Error("missing-live-export");
@@ -171,9 +171,9 @@ describeDb("live-export-producer", () => {
       }),
     ).toBeNull();
     await h.enqueue("live_export_mix");
-    const { reservation } = await claimed();
-    expect(reservation.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-live-export"]);
     const all = { capabilities: [...capable.capabilities, "publish"] };
+    const { reservation } = await claimed(undefined, all);
+    expect(reservation.operations.map((member) => member.operationKind)).toEqual(["tcgplayer-live-export"]);
     expect(await claim()).toBeNull();
     expect((await claim(all))?.operations.map((member) => member.operationKind)).toEqual(["publish"]);
   });
