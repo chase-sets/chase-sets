@@ -203,7 +203,7 @@ describeDb("Identity receipted access workspace read", () => {
       c.set("context", context);
       await next();
     });
-    attachWriteConsistencyMiddleware(app, mounts, projectionGroups, { enabled: false });
+    attachWriteConsistencyMiddleware(app, mounts);
     attachReadConsistencyMiddleware(app, mounts, projectionGroups, {
       recordReadConsistencyAudit: (audit) => audits.push(audit),
     });

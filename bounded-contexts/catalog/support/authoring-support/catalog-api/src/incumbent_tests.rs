@@ -3396,7 +3396,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             TEMPLATE_SEED,
             "export async function seedDisplayTemplates(",
             "type ExistingSeedDisplayTemplateRow ",
-            0x66e5_4f2a_5fa5_6fc2,
+            0x17a2_8f22_f20e_c6d4,
         ),
         (
             TEMPLATE_SEED,
@@ -3415,6 +3415,12 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             "export async function enqueueAllCatalogItemDisplayIdentityRecomputeWork(",
             "\n}\n",
             0x70f0_039e_760b_92d2,
+        ),
+        (
+            NAMES_AGAIN,
+            "export async function enqueueDisplayTemplateTargetRecomputeWork(",
+            "\n}\n",
+            0x9db6_1cff_c9a0_1509,
         ),
         (
             DIMENSION_SEED,

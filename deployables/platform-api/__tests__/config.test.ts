@@ -255,7 +255,6 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX;
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_WINDOW_MS;
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_DISABLED;
-  delete process.env.PROJECTION_INLINE_APPLY_ENABLED;
   delete process.env.CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256;
   delete process.env.DISCOVERY_SUGGESTION_READER_ORIGIN;
   delete process.env.CHASE_SETS_CHECKOUT_CLOSED;
@@ -474,7 +473,6 @@ describe("platform api config", () => {
       routeTuning: defaultCriticalReadConsistencyRouteTuning,
       handledEventsOnly: false,
     });
-    expect(config.projectionInlineApplyEnabled).toBe(false);
     expect(loadConfig().ucpSignatureCreatedFreshnessWindowMs).toBe(DEFAULT_UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS);
   });
 
@@ -1356,13 +1354,6 @@ describe("platform api config", () => {
     process.env.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED = "true";
 
     expect(loadConfig().readConsistency?.handledEventsOnly).toBe(true);
-  });
-
-  it("enables projection inline apply from its environment kill switch", () => {
-    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
-    process.env.PROJECTION_INLINE_APPLY_ENABLED = "true";
-
-    expect(loadConfig().projectionInlineApplyEnabled).toBe(true);
   });
 
   it("keeps environment read consistency route tuning after critical defaults so operators can override", () => {

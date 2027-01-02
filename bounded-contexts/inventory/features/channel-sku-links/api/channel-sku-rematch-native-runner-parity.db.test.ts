@@ -1007,6 +1007,99 @@ it.skipIf(!config)(
           for (const { product, outcome } of rows)
             note(`k-${account} ${prints[Number(product) - 8001]!.number}`, String(outcome));
         }
+
+        // Such a card settles nothing once its seller has another printing of it, and then the SKU is
+        // asked about. TCGplayer's other names of an edition are the same printing.
+        const tin = "cat_MP18-EN131";
+        const tinSku = (account: string, sku: string, printing: string, number = "MP18-EN131") => {
+          const made = link(account, sku, factsOf(sku, "8001", { printing }));
+          return { ...made, listing: { ...made.listing, number } };
+        };
+        /** What a seller has of the card already. */
+        const settledAs = {
+          matched: "state='matched', product_id='cat_MP18-EN131::'",
+          ignored: "state='matched', product_id='cat_MP18-EN131::', ignored=true",
+          ready: `state='needs-you', reason='confirm-raw-listings', dimension_id='dim_form', question_options='["x"]',
+            raw_candidate='{"productId":"cat_MP18-EN131::","selectedOptions":[]}'`,
+          confirmed: `state='needs-you', reason='choose-condition', dimension_id='dim_condition', question_options='["x"]',
+            seller_selection='[{"dimensionId":"channel-sku:printing","optionId":"printing:x"}]'`,
+          moved: `state='needs-you', reason='choose-printing', dimension_id='channel-sku:printing', question_options='["x"]',
+            seller_selection='[{"dimensionId":"channel-sku:printing","optionId":"printing:x"}]'`,
+          asked: `state='needs-you', reason='choose-printing', dimension_id='channel-sku:printing', question_options='["x"]'`,
+        } as const;
+        const sellersOf = [
+          ["matched", "Unlimited"],
+          ["ignored", "Unlimited"],
+          ["ready", "Unlimited"],
+          ["confirmed", "Unlimited"],
+          ["moved", "Unlimited"],
+          ["asked", "Unlimited"],
+          ["matched", "First Edition"],
+          ["matched", "1st"],
+          ["matched", "1st Edition Holofoil"],
+        ] as const satisfies readonly (readonly [keyof typeof settledAs, string])[];
+        const sellerOf = (at: number) => `acc_tin_${at}`;
+        await plantBoth({
+          statements: sellersOf.map((_, at) => ({ account_id: sellerOf(at), assertion: "all-raw" })),
+          links: sellersOf.flatMap(([, printing], at) => [
+            tinSku(sellerOf(at), String(84001 + at), printing),
+            tinSku(sellerOf(at), String(84101 + at), "1st Edition"),
+          ]),
+        });
+        for (const [at, [has]] of sellersOf.entries())
+          await onBoth(
+            `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs[has]} WHERE sku_id='${84001 + at}'`,
+          );
+        const outcomeOf = async (sku: number) =>
+          String(
+            (
+              await all(
+                native,
+                "SELECT state || coalesce(' ' || reason, '') || ' ' || question_options::text AS outcome FROM inventory_channel_sku_links WHERE sku_id=$1",
+                [String(sku)],
+              )
+            )[0]!.outcome,
+          );
+        await both("l-settled");
+        for (const [at, [has, printing]] of sellersOf.entries())
+          note(`l-beside ${has} ${printing}`, await outcomeOf(84101 + at));
+
+        // Whoever answers about the card's printing is waited for, and only for a SKU the card may settle.
+        await plantBoth({
+          statements: [{ account_id: "acc_tin", assertion: "all-raw" }],
+          links: [tinSku("acc_tin", "84201", "Unlimited")],
+        });
+        await onBoth(
+          `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs.asked} WHERE sku_id='84201'`,
+        );
+        // Both sides are in one database here, so one answer holds the card for both of them.
+        const answering = await native.connect();
+        try {
+          await answering.query("BEGIN");
+          await answering.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            `inventory.channel-sku-printing:acc_tin:${tin}`,
+          ]);
+          for (const schema of [schemas[0], schemas[2]])
+            await answering.query(
+              `UPDATE ${schema}.inventory_channel_sku_links
+                SET ${settledAs.matched}, reason=NULL, dimension_id=NULL, question_options='[]' WHERE sku_id='84201'`,
+            );
+          await plantBoth({ links: [tinSku("acc_tin", "84203", "Unlimited")] });
+          await both("l-waits-for-none");
+          await plantBoth({ links: [tinSku("acc_tin", "84202", "1st Edition")] });
+          const runs = Promise.all([probe(), ts()]);
+          await until(
+            async () =>
+              (await all(native, "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted")).length === 2,
+          );
+          await answering.query("COMMIT");
+          note("l-waits", (await runs).join(" | "));
+        } finally {
+          await answering.query("ROLLBACK");
+          answering.release();
+        }
+        await parity();
+        note("l-waits-kept", await outcomeOf(84202));
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -1070,4 +1163,17 @@ const RECEIPTS = [
   "k-acc_silent MP18-EN133=needs-you confirm-raw-listings",
   "k-acc_silent MRD-EN041=needs-you confirm-raw-listings",
   "k-acc_silent CRMS-EN024=needs-you confirm-raw-listings ready",
+  "l-settled=ran 9 9 4 | processed 9",
+  'l-beside matched Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ignored Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ready Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside confirmed Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  "l-beside moved Unlimited=matched []",
+  "l-beside asked Unlimited=matched []",
+  "l-beside matched First Edition=matched []",
+  "l-beside matched 1st=matched []",
+  'l-beside matched 1st Edition Holofoil=needs-you choose-printing ["printing:1stedition"]',
+  "l-waits-for-none=ran 1 1 0 | processed 1",
+  "l-waits=ran 1 1 0 | processed 1",
+  'l-waits-kept=needs-you choose-printing ["printing:1stedition"]',
 ];

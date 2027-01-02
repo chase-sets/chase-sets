@@ -721,6 +721,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
+  // those leaves the tool to the TypeScript API too.
+  "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
   // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
   authenticity: [],
@@ -810,8 +813,6 @@ export function nativeApiReads(contexts, except = []) {
 
 // Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
-  // Each tool also needs the routes that it does the same as.
-  "agent-tools": [],
   // What tells an open page that something it shows has changed.
   realtime: [],
   ...nativeApiContexts,
@@ -891,6 +892,8 @@ export const nativeApiStagingExcept = [
   ...socialSignInRoutes,
   // Only who registers asks this, and registering stays with the TypeScript API.
   "GET /api/auth/registration-consent",
+  // The calls of agents' tools are counted here, and with them streams would be answered here too.
+  ...nativeApiStreamRoutes,
   "auth:writes",
 ];
 
@@ -1178,7 +1181,6 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     ...stagingWakeNotifications,
-    PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
@@ -1510,11 +1512,23 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
-// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
-// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
-// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+// In previews and staging the Job does without TypeScript all that it did with it
+// (deployables/platform-api/native/README.md, "All that a release does in the databases"). The time to end covers the
+// tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
+// Taking `...nativeBootstrap.job` out gives staging's Job back to TypeScript. The settings are for that day alone: the
+// native schema bootstrap goes first then
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first), and the native seed goes after
+// the TypeScript seeds and tells what they missed.
 const nativeStagingBootstrap = {
-  ...nativeSchemaLookBootstrap,
+  ...nativeBootstrap,
+  job: { ...nativeSchemaLookBootstrap.job, ...nativeBootstrap.job },
   envOverrides: {
     CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
     ...nativeSchemaLookBootstrap.envOverrides,
@@ -1668,15 +1682,6 @@ const previewApiEnvOverrides = {
   // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
   // the preview read those events.
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-};
-
-// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
-// release does in the databases"). The time to end covers the tries to let the worker come back.
-const nativeBootstrap = {
-  terminationGracePeriodSeconds: 90,
-  job: {
-    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
-  },
 };
 
 export function buildPlatformHelmPreviewValues(options = {}) {
