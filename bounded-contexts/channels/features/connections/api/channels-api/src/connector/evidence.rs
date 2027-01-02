@@ -40,6 +40,9 @@ pub const NEWEST_PAGES: i64 = 1;
 pub const SPACING_MS: i64 = 10_000;
 pub const SHARE: i64 = 2;
 pub const INTERVAL_MS: i64 = 900_000;
+/// How long any answer does so at least on a connection's first day, and how long that day is.
+pub const FIRST_DAY_WAIT_MS: i64 = 90_000;
+pub const FIRST_DAY_MS: i64 = 86_400_000;
 /// How long a card is read by its newest sales alone, and how much older than the last known one a sale may be.
 pub const FULL_MS: i64 = 90 * 86_400_000;
 pub const OVERLAP_MS: i64 = 86_400_000;
@@ -49,6 +52,8 @@ pub const ASKED: &str =
     "SELECT pairing_id,grant_id,request,catalog_items,currency_code,listings_only,expires_at,admitted_digest
        FROM channel_seller_market_evidence_requests
        WHERE request_id=$1::uuid AND connection_id=$2 AND account_id=$3 FOR UPDATE";
+/// Whether a connection was first asked for prices less than a day ago. Requests are kept longer than that.
+pub const BEGAN: &str = "SELECT min(issued_at) > $2 AS first_day FROM channel_seller_market_evidence_requests WHERE connection_id=$1";
 pub const ANSWERED: &str = "UPDATE channel_seller_market_evidence_requests
      SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5,five_sales_products=$6::text[]
      WHERE request_id=$1::uuid";
@@ -195,10 +200,11 @@ fn checks(products: &[Product], now: i64) -> Result<Value, Failed> {
 }
 
 /// `nextMarketRequestAt`, counted from the answer.
-fn rests(products: &[Product]) -> i64 {
+fn rests(products: &[Product], is_first_day: bool) -> i64 {
     let pages: i64 = products.iter().map(|product| product.sales.pages).sum();
+    let least = if is_first_day { FIRST_DAY_WAIT_MS } else { 0 };
     match products.iter().all(Product::is_read) {
-        true => pages.max(1) * SPACING_MS * SHARE,
+        true => least.max(pages.max(1) * SPACING_MS * SHARE),
         false => INTERVAL_MS,
     }
 }
@@ -286,9 +292,18 @@ async fn admit(db: &mut Session, of: Scope<'_>, sent: &Evidence) -> Result<bool,
     if !binds(db, of, &sent.seller, &at).await? {
         return Ok(false);
     }
+    let day = iso(time - FIRST_DAY_MS)?;
+    let began = read_on(
+        db,
+        BEGAN,
+        &Said::all(&[of.connection, &day].map(Said::from)),
+    )
+    .await?;
+    let began = began.first().ok_or_else(rows::unread)?;
+    let is_first_day = crate::column(began, "first_day")?.as_bool() == Some(true);
     let (seen_whole, next) = (
         js::stringify(&checks(&products, time)?),
-        iso(time + rests(&products))?,
+        iso(time + rests(&products, is_first_day))?,
     );
     let five = with_five_sales(&products);
     let set = [&*sent.request, &digest, &at, &seen_whole, &next, &five].map(Said::from);

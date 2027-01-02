@@ -110,7 +110,7 @@ fn the_typescript_is_the_one_this_follows() {
             MATCHED,
             "export async function readMatchedSkus(",
             whole,
-            0x8af7_db40_a61d_26ef,
+            0xcc61_f7c2_0cb0_402c,
         ),
         (
             MATCHED,
@@ -140,7 +140,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRICES,
             "async function readDueProducts(",
             whole,
-            0x8010_69b3_228a_6a38,
+            0xf193_6aca_fdeb_cc78,
         ),
         (
             EVIDENCE,
@@ -152,7 +152,7 @@ fn the_typescript_is_the_one_this_follows() {
             PACE,
             "export const sellerMarketEvidencePosture:",
             "\n});\n",
-            0x08cb_1f8e_9362_8ad6,
+            0x12ab_19e3_7440_6301,
         ),
         (
             PACE,
@@ -321,7 +321,7 @@ fn a_card_is_due_when_the_typescript_says_so() {
     for (is_first, order, limit, read) in [
         (
             true,
-            "unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id",
+            "unanswered, price_minor DESC, listed DESC, changed_at DESC, product_id, catalog_item_id",
             "$6",
             "read_at IS NULL",
         ),

@@ -48,8 +48,8 @@ pub const DUE: &str = "WITH stock AS (
        SELECT DISTINCT catalog_item_id FROM channels_listing_publication_facts
        WHERE account_id=$2 AND listing_status='active'
      ), matched AS (
-  SELECT catalog_item_id, array_agg(sku_id ORDER BY sku_id) AS sku_ids, sum(value_minor) AS value_minor
-  FROM unnest($9::text[],$10::bigint[],$11::numeric[]) AS sku(catalog_item_id,sku_id,value_minor)
+  SELECT catalog_item_id, array_agg(sku_id ORDER BY sku_id) AS sku_ids, max(price_minor) AS price_minor
+  FROM unnest($9::text[],$10::bigint[],$11::numeric[]) AS sku(catalog_item_id,sku_id,price_minor)
   GROUP BY catalog_item_id
      ), products AS (
        -- Keep the product link check in step with market-coverage.ts.
@@ -66,7 +66,7 @@ pub const DUE: &str = "WITH stock AS (
        -- Which cards are due is left to the turns: filtered here, the planner expects a single card
        -- and joins a large store row by row.
        SELECT products.catalog_item_id, products.product_id, products.changed_at, card.read_at,
-         matched.sku_ids AS matched_skus, COALESCE(matched.value_minor, 0) AS value_minor,
+         matched.sku_ids AS matched_skus, COALESCE(matched.price_minor, 0) AS price_minor,
          products.changed_at > card.read_at AS changed,
          listed.catalog_item_id IS NOT NULL AS listed,
          COALESCE(card.full_read_after <= $3, true) AS full_read,
@@ -81,7 +81,7 @@ pub const DUE: &str = "WITH stock AS (
      ), due AS (
        (
   SELECT true AS first, products.* FROM (
-    SELECT * FROM cards WHERE read_at IS NULL ORDER BY unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id OFFSET 0
+    SELECT * FROM cards WHERE read_at IS NULL ORDER BY unanswered, price_minor DESC, listed DESC, changed_at DESC, product_id, catalog_item_id OFFSET 0
   ) AS products
   WHERE product_id <= 2147483647 AND length(catalog_item_id) <= 128 AND catalog_item_id ~ '^[A-Za-z0-9_:-]+$'
     AND (matched_skus IS NOT NULL OR EXISTS (
@@ -93,7 +93,7 @@ pub const DUE: &str = "WITH stock AS (
   JOIN channels_channel_listing_links link ON link.connection_id=$1 AND link.listing_id=listing.listing_id
   WHERE listing.account_id=$2 AND listing.catalog_item_id=products.catalog_item_id
     AND channel_tcgplayer_listing_sku(link.external_listing_id) ~ '^[1-9][0-9]{0,14}$'))
-  ORDER BY unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
+  ORDER BY unanswered, price_minor DESC, listed DESC, changed_at DESC, product_id, catalog_item_id LIMIT $6)
        UNION ALL
        (
   SELECT false AS first, products.* FROM (
@@ -228,7 +228,7 @@ impl Turn {
                 "salesLanguages": [],
                 "salesVariants": [],
                 "salesListingType": "ListingWithoutPhotos",
-                "listingsVerifiedOnly": false,
+                "listingsVerifiedOnly": true,
                 "listingsPageSize": 50,
                 "listingsPageBudget": 2,
                 "listingsDeliveredCeiling": "10000.00",
@@ -275,7 +275,7 @@ async fn cards(
     let now = millis(at)?;
     let (read, asked) = (iso(now - AGAIN_MS)?, iso(now - UNANSWERED_MS)?);
     let most = [FULL.0, NEWEST.0, SKUS].map(|most| most.to_string());
-    let [items, skus, values] = stock.columns();
+    let [items, skus, prices] = stock.columns();
     let params = [
         of.connection,
         of.account,
@@ -287,7 +287,7 @@ async fn cards(
         &most[2],
         &items,
         &skus,
-        &values,
+        &prices,
     ]
     .map(Said::from);
     let (mut first, mut later) = (Vec::new(), Vec::new());

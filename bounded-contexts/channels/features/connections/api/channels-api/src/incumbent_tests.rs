@@ -2015,7 +2015,7 @@ fn a_statement_is_the_typescript_ones() {
         (
             matched::STOCKED,
             MATCHED,
-            "await db.query<{ sku_id: string; value_minor: string }>(",
+            "await db.query<{ sku_id: string; price_minor: string }>(",
         ),
         (
             publication::CONNECTIONS,

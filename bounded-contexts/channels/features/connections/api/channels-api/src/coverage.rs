@@ -14,8 +14,8 @@ pub const COVERAGE: &str = "WITH stock AS (
        SELECT DISTINCT catalog_item_id FROM channels_inventory_item_facts
        WHERE account_id=$1 AND total_quantity > 0
      ), sku_matches AS (
-  SELECT catalog_item_id, array_agg(sku_id ORDER BY sku_id) AS sku_ids, sum(value_minor) AS value_minor
-  FROM unnest($5::text[],$6::bigint[],$7::numeric[]) AS sku(catalog_item_id,sku_id,value_minor)
+  SELECT catalog_item_id, array_agg(sku_id ORDER BY sku_id) AS sku_ids, max(price_minor) AS price_minor
+  FROM unnest($5::text[],$6::bigint[],$7::numeric[]) AS sku(catalog_item_id,sku_id,price_minor)
   GROUP BY catalog_item_id
      ), eligible AS (
        -- Keep the product link check in step with readDueProducts in seller-market-evidence.ts.
@@ -102,7 +102,7 @@ async fn read(
 ) -> Result<Option<Value>, Failed> {
     let kept = iso(now - KEPT_DAYS * 24 * HOUR)?;
     let since = iso(now - HOURS * HOUR)?;
-    let [items, skus, values] = stock.columns();
+    let [items, skus, prices] = stock.columns();
     let binds = [
         which.account,
         which.id,
@@ -110,7 +110,7 @@ async fn read(
         &since,
         &items,
         &skus,
-        &values,
+        &prices,
     ]
     .map(Bind::Text);
     let found = rows::all(db, COVERAGE, &binds).await?;

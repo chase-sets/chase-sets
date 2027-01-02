@@ -367,7 +367,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIM_ROUTES,
             "function claimResponse(",
             "  // Serialize each",
-            0x98dd_93ab_3ad1_220d,
+            0xf871_2f2e_2e3f_b407,
         ),
         (
             CLAIMS,
@@ -746,13 +746,13 @@ fn the_typescript_is_the_one_this_follows() {
             PRICE_PACES,
             "export function nextMarketRequestAt(",
             whole,
-            0x5fcb_eb88_db15_32a5,
+            0x7b76_3188_10bf_e253,
         ),
         (
             PRICES,
             "export async function admitSellerMarketEvidence(",
             whole,
-            0x67e4_6ed5_f171_3c68,
+            0x86e5_f555_d741_aeff,
         ),
         (
             PRICES,
@@ -1050,6 +1050,7 @@ fn a_statement_is_the_typescript_ones() {
         (history::KEEP, ABSORPTIONS),
         (history::SOLD, HANDOVER),
         (evidence::ASKED, PRICES),
+        (evidence::BEGAN, PRICES),
         (evidence::ANSWERED, PRICES),
         (evidence::SUBJECT, PRICES),
         (evidence::KNOWN, PRICES),
@@ -1188,6 +1189,16 @@ fn a_bound_is_the_typescript_ones() {
             PRICE_PACES,
             "marketRequestIntervalMs",
             format!("{} * 60000", evidence::INTERVAL_MS / 60_000),
+        ),
+        (
+            PRICE_PACES,
+            "marketFirstDayWaitMs",
+            evidence::FIRST_DAY_WAIT_MS.to_string(),
+        ),
+        (
+            PRICE_PACES,
+            "marketFirstDayMs",
+            evidence::FIRST_DAY_MS.to_string(),
         ),
         (
             PRICE_PACES,

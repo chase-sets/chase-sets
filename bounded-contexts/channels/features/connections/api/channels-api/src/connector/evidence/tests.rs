@@ -34,7 +34,7 @@ fn asked(pages: i64) -> Value {
             "salesLanguages": [],
             "salesVariants": [],
             "salesListingType": "ListingWithoutPhotos",
-            "listingsVerifiedOnly": false,
+            "listingsVerifiedOnly": true,
             "listingsPageSize": 50,
             "listingsPageBudget": 2,
             "listingsDeliveredCeiling": "10000.00",
@@ -339,7 +339,8 @@ fn a_card_may_not_have_been_answered() {
     let half = with(batch(), "/products/0", sales.clone());
     let (products, _) = read(&half).unwrap();
     assert!(!products[0].is_read() && products[1].is_read());
-    assert_eq!(rests(&products), INTERVAL_MS);
+    assert_eq!(rests(&products, false), INTERVAL_MS);
+    assert_eq!(rests(&products, true), INTERVAL_MS);
     let named = checks(&products, at(SEEN)).unwrap();
     assert_eq!(named, json!({ "202": SEEN }));
     let more = with(half, "/products/0/sales/pagesFetched", json!(1));
@@ -475,7 +476,7 @@ fn five_sales_may_not_be_all() {
     assert_eq!(with_five_sales(&products), "{101}");
     assert_eq!(checks(&products, at(SEEN)).unwrap(), json!({ "202": SEEN }));
     // It was an answer all the same, so the next request need not wait longer.
-    assert_eq!(rests(&products), 2 * SPACING_MS * SHARE);
+    assert_eq!(rests(&products, false), 2 * SPACING_MS * SHARE);
     let reading = Reading {
         is_full: false,
         seen: at(SEEN),
@@ -665,7 +666,7 @@ fn a_read_goes_on_from_the_last_one() {
 #[test]
 fn a_check_is_of_what_was_seen_whole() {
     let (mut products, _) = read(&batch()).unwrap();
-    assert_eq!(rests(&products), 2 * SPACING_MS * SHARE);
+    assert_eq!(rests(&products, false), 2 * SPACING_MS * SHARE);
     // A browser's clock that is ahead keeps nothing fresh for longer.
     let named = checks(&products, at(ISSUED)).unwrap();
     assert_eq!(named, json!({ "101": ISSUED, "202": ISSUED }));
@@ -676,7 +677,8 @@ fn a_check_is_of_what_was_seen_whole() {
     for product in &mut products {
         product.sales.pages = 0;
     }
-    assert_eq!(rests(&products), SPACING_MS * SHARE);
+    assert_eq!(rests(&products, false), SPACING_MS * SHARE);
+    assert_eq!(rests(&products, true), FIRST_DAY_WAIT_MS);
 }
 
 #[test]

@@ -16,11 +16,11 @@ use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-/// The SKUs of the export, and what the copies of each are worth at the seller's own price.
-pub const STOCKED: &str = "SELECT sku_id, sum(total_quantity::numeric * COALESCE(price_amount_minor, 0))::text AS value_minor
+/// The SKUs of the export, and the seller's own price of each, highest first.
+pub const STOCKED: &str = "SELECT sku_id, max(COALESCE(price_amount_minor, 0))::text AS price_minor
      FROM (
        SELECT substring(stored.external_key FROM '^(?:product:)?([1-9][0-9]{0,14})$') AS sku_id,
-         stored.total_quantity, stored.price_amount_minor
+         stored.price_amount_minor
        FROM channel_inventory_snapshot_rows AS stored
        WHERE stored.total_quantity > 0 AND stored.snapshot_id = (
          SELECT snapshot.snapshot_id FROM channel_inventory_snapshots AS snapshot
@@ -29,7 +29,7 @@ pub const STOCKED: &str = "SELECT sku_id, sum(total_quantity::numeric * COALESCE
          ORDER BY snapshot.snapshot_generation DESC LIMIT 1)
      ) AS exported
      WHERE sku_id IS NOT NULL GROUP BY sku_id
-     ORDER BY sum(total_quantity::numeric * COALESCE(price_amount_minor, 0)) DESC, sku_id";
+     ORDER BY max(COALESCE(price_amount_minor, 0)) DESC, sku_id";
 /// How many Inventory is asked for at once. The TypeScript asks for more, and both are told the same.
 const AT_ONCE: usize = 1_000;
 /// What one SKU comes to here, in bytes.
@@ -40,7 +40,7 @@ const SKU: usize = 320;
 struct Matched {
     item: String,
     sku: String,
-    value: String,
+    price: String,
     printing: Option<String>,
     language: Option<String>,
 }
@@ -54,15 +54,15 @@ impl Stock {
     pub async fn of(db: &Pool, inventory: &Pool, which: Which<'_>) -> Result<Self, Failed> {
         // As one text, since a store has many.
         let sql = format!(
-            "SELECT COALESCE(string_agg(sku_id || ' ' || value_minor, ' '), '') AS skus FROM ({STOCKED}) AS stocked"
+            "SELECT COALESCE(string_agg(sku_id || ' ' || price_minor, ' '), '') AS skus FROM ({STOCKED}) AS stocked"
         );
         let binds = [Bind::Text(which.id), Bind::Text(which.account)];
         let found = rows::all(db, &sql, &binds).await?;
         let said = text(found.first().ok_or_else(rows::unread)?, "skus")?;
         let mut words = said.split_whitespace().map(str::to_owned);
         let mut skus = Vec::new();
-        while let (Some(sku), Some(value)) = (words.next(), words.next()) {
-            skus.push((sku, value));
+        while let (Some(sku), Some(price)) = (words.next(), words.next()) {
+            skus.push((sku, price));
         }
         if skus.is_empty() {
             return Ok(Self::default());
@@ -73,16 +73,16 @@ impl Stock {
             let mut matched = Vec::with_capacity(skus.len());
             for part in skus.chunks(AT_ONCE) {
                 let names: Vec<&str> = part.iter().map(|(sku, _)| &**sku).collect();
-                let values: HashMap<&str, &str> =
-                    part.iter().map(|(sku, value)| (&**sku, &**value)).collect();
+                let prices: HashMap<&str, &str> =
+                    part.iter().map(|(sku, price)| (&**sku, &**price)).collect();
                 for decided in decided(handler, &account, &names).await? {
                     let Some(product) = decided.product else {
                         continue;
                     };
-                    let value = *values.get(&*decided.sku).ok_or(Error::State)?;
+                    let price = *prices.get(&*decided.sku).ok_or(Error::State)?;
                     matched.push(Matched {
                         item: product.item,
-                        value: value.to_owned(),
+                        price: price.to_owned(),
                         sku: decided.sku,
                         printing: decided.printing,
                         language: decided.language,
@@ -96,7 +96,7 @@ impl Stock {
 
     /// `matchedSkuColumns`, each as the server writes an array.
     pub fn columns(&self) -> [String; 3] {
-        let of: [fn(&Matched) -> &str; 3] = [|one| &one.item, |one| &one.sku, |one| &one.value];
+        let of: [fn(&Matched) -> &str; 3] = [|one| &one.item, |one| &one.sku, |one| &one.price];
         of.map(|of| Said::list(self.0.iter().map(of).collect()))
     }
 
@@ -129,7 +129,7 @@ mod tests {
         Matched {
             item: item.into(),
             sku: sku.into(),
-            value: "100".into(),
+            price: "100".into(),
             printing: printing.map(str::to_owned),
             language: language.map(str::to_owned),
         }
