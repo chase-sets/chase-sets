@@ -383,7 +383,8 @@ it.skipIf(!config)(
         incumbent: fixture.inc,
       });
       const inc = recorded.pool;
-      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
+      // After every acquisition but q3's, since none may be later than the command that tells of it.
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity(Date.UTC(2026, 11, 1)) });
       const audit = (forAccountId: string) =>
         ({
           tenantId: "tnt_pricing_inventory_input_fixture",

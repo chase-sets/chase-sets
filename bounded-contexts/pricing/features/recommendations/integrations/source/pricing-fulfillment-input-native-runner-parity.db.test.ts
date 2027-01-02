@@ -497,14 +497,14 @@ it.skipIf(!config)(
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
-        const delivered = await rows(native);
+        const applied = await rows(native);
         for (const db of [native, inc])
           for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
             await db.query(`UPDATE ${table} SET last_global_position=0`);
         note("r", await probe());
         await ts("r");
         await parity();
-        expect(await rows(native)).toEqual(delivered);
+        expect(await rows(native)).toEqual(applied);
         console.info("r: facts delivered again are not applied again");
 
         // A lost recovery marker makes the native step replay over the kept

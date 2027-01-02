@@ -576,6 +576,7 @@ it.skipIf(!config)(
         // A field of a card Pricing never saw.
         await item("ci_unseen", "field-value-set", { fieldId: "set", value: { referenceId: "ref_set" } });
         await reference("ref_set", "deprecated");
+        await reference("ref_y", "archived");
         note("a", await probe());
         await ts("a");
         await parity();
@@ -709,19 +710,19 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 41 40",
+        "a=applied 42 41",
         ...(recorded.alone ? [] : ["b-incumbent=1"]),
-        "b-native=applied 43 1",
-        "r=applied 43 42",
+        "b-native=applied 44 1",
+        "r=applied 44 43",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 43 0",
+        "f-after=applied 44 0",
         "g-steps=reset,completed",
-        "g-after=applied 43 0",
+        "g-after=applied 44 0",
         // Six throws and rejections, the fact q1 defers and ci_a's category.
-        "d=applied 51 8",
+        "d=applied 52 8",
         'd-blocked=[["catalog.category-q5",0],["catalog.cat-q1",1],["catalog.item-q2",0],["catalog.item-q3",0],["catalog.item-q4",0],["catalog.reference-record-q6",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
