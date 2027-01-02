@@ -1,5 +1,4 @@
 export * from "./api-mounts";
-export * from "./inline-apply";
 export {
   createProjectionAwarePool,
   runInProjectionDbContext,
@@ -91,6 +90,7 @@ export {
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpoint,
   loadSubscriptionWriterReceipt,
+  readLastCommittedGlobalPosition,
   restoreZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 export type {

@@ -29,6 +29,7 @@ import {
   asked,
   channels,
   configuration,
+  counts,
   disturbances,
   drained,
   heads,
@@ -44,7 +45,6 @@ import {
   servicesOf,
   setup,
   told,
-  under,
   UNITS,
   units,
   until,
@@ -52,7 +52,6 @@ import {
   withProbe,
   worked as passes,
   type ProbeInput,
-  type Services,
 } from "./bulk-review-jobs-native-runner-parity.test-support";
 import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "./source-observation-stream-identity";
 
@@ -61,9 +60,6 @@ const RETIRED = "merge-candidate-promote";
 const DEFER = "merge-candidate-defer";
 const SCOPE = "scope_reviewed";
 
-/** The services of a worker that may be given a provider send window. */
-const windowedServicesOf = (target: PgTransactionalPool) =>
-  under({ CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" }, () => servicesOf(target));
 // Every column of the events but the ids and times of the lane's own, and the
 // order it appended those in. A deferral says twice when it was decided.
 const events = (db: PgQueryable) =>
@@ -194,7 +190,6 @@ it.skipIf(!config)(
         [native, servicesOf(native)],
         [inc, servicesOf(inc)],
       ]);
-      const windowed = windowedServicesOf(inc);
 
       // Everything is made on the incumbent's side, and then copied.
       // What a deployment itself leaves, its ledger of migrations for one, stays.
@@ -350,14 +345,9 @@ it.skipIf(!config)(
         return ids;
       };
 
-      const review = async (
-        action: "reject" | "defer",
-        ids: readonly string[],
-        reason?: string,
-        by = services.get(inc)!,
-      ) =>
+      const review = async (action: "reject" | "defer", ids: readonly string[], reason?: string) =>
         (
-          await by.sourceObservations.enqueueBulkReviewJob({
+          await services.get(inc)!.sourceObservations.enqueueBulkReviewJob({
             action,
             observationIds: ids,
             reason: reason ?? null,
@@ -365,8 +355,8 @@ it.skipIf(!config)(
           })
         ).jobId;
       /** A job over these candidates, whichever of them its scope would have listed. */
-      const setAside = async (ids: readonly string[], reason?: string, kind = DEFER, by = services.get(inc)!) => {
-        const { jobId } = await by.sourceObservations.enqueueCatalogMergeCandidateBulkJob({
+      const setAside = async (ids: readonly string[], reason?: string, kind = DEFER) => {
+        const { jobId } = await services.get(inc)!.sourceObservations.enqueueCatalogMergeCandidateBulkJob({
           kind: DEFER,
           scopeRecordId: SCOPE,
           reason: reason ?? null,
@@ -395,9 +385,9 @@ it.skipIf(!config)(
       const ts = async (
         db = inc,
         plane = otherControl,
-        { worker = WORKER, signal, by }: { worker?: string; signal?: AbortSignal; by?: Services } = {},
+        { worker = WORKER, signal }: { worker?: string; signal?: AbortSignal } = {},
       ) => {
-        return drained(by ?? services.get(db)!, plane, { worker, signal });
+        return drained(services.get(db)!, plane, { worker, signal });
       };
 
       const line = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
@@ -492,8 +482,11 @@ it.skipIf(!config)(
         const worked = (input?: ProbeInput) => passes(() => probe(input));
         /** Both lanes until they are idle, and what each left. */
         const both = async (tag: string) => {
+          counts.taken();
           note(tag, await worked(), await ts(), await news());
           await parity();
+          const { ours, theirs } = counts.taken();
+          expect(ours, tag).toEqual(theirs);
         };
 
         await copy();
@@ -843,32 +836,6 @@ it.skipIf(!config)(
         await gone();
         console.info("e: refusals");
 
-        // Where provider send windows may be armed, a job that is not bound to the one
-        // it was asked in, or to none, is not worked on.
-        const bound = await batch(3);
-        await conflicting("mrg_f", "mrg_unbound");
-        const inWindows = [
-          await review("reject", [bound[0]!], undefined, windowed),
-          await review("defer", [bound[1]!], undefined, windowed),
-          await review("defer", [bound[2]!], undefined, windowed),
-          await setAside(["mrg_f"], undefined, DEFER, windowed),
-          await setAside(["mrg_unbound"], undefined, DEFER, windowed),
-          await setAside(["mrg_unbound"], undefined, RETIRED, windowed),
-        ];
-        await plainly("DELETE FROM catalog_provider_send_job_bindings WHERE job_id=ANY($1)", [
-          [inWindows[1], inWindows[4], inWindows[5]],
-        ]);
-        await plainly(
-          "UPDATE catalog_provider_send_job_bindings SET window_id='window_armed',phase='pass',pass=1 WHERE job_id=$1",
-          [inWindows[2]],
-        );
-        await copy();
-        note("f-windows", await worked({ windows: true }), await ts(inc, otherControl, { by: windowed }), await news());
-        await parity();
-        for (const job of inWindows) note("f-windows-says", await state(native, job), await outcomes(native, job));
-        await gone();
-        console.info("f: provider send windows");
-
         // Jobs that no unit is left to end: at once, once they are five minutes old, or
         // not while their units may still be on their way.
         const reconciled: Record<string, string> = {};
@@ -880,6 +847,7 @@ it.skipIf(!config)(
           reconciled[age + "-ended"] = await review("defer", left);
           reconciled[age + "-more"] = await review("defer", left);
           reconciled[age + "-reapplied"] = await review("defer", left);
+          reconciled[age + "-promoted-none"] = await review("reject", left);
           reconciled[age + "-set-aside-none"] = await setAside(["mrg_g"]);
           reconciled[age + "-set-aside-empty"] = await setAside([]);
           reconciled[age + "-set-aside-ended"] = await setAside(["mrg_g"]);
@@ -890,7 +858,7 @@ it.skipIf(!config)(
           whats.flatMap((what) => [reconciled["young-" + what], reconciled["old-" + what]]);
         await inc.query(`UPDATE ${JOBS} SET progress=progress||'{"total":0}' WHERE job_id=ANY($1)`, [those("empty")]);
         await inc.query(`DELETE FROM ${UNITS} WHERE job_id=ANY($1)`, [
-          those("none", "empty", "carried", "set-aside-none"),
+          those("none", "empty", "carried", "promoted-none", "set-aside-none"),
         ]);
         await inc.query(
           `UPDATE ${UNITS} SET state='completed',attempt_count=1,completed_at=created_at,result=jsonb_build_object(
@@ -901,6 +869,10 @@ it.skipIf(!config)(
         await inc.query(
           `UPDATE ${JOBS} SET job_kind='reapply',payload=payload||'{"action":"reapply"}' WHERE job_id=ANY($1)`,
           [those("reapplied")],
+        );
+        await inc.query(
+          `UPDATE ${JOBS} SET job_kind='promote',payload=payload||'{"action":"promote"}' WHERE job_id=ANY($1)`,
+          [those("promoted-none")],
         );
         await inc.query(
           `UPDATE ${UNITS} SET unit_kind='reapply',result=result||'{"status":"reapplied"}' WHERE job_id=ANY($1)`,
@@ -1324,20 +1296,14 @@ const RECEIPTS: readonly string[] = [
   "e-unread-says=obs_ahead failed Rejection failed.; obs_disordered failed Source Observation normalized evidence chunks must replay in order.; obs_earlier failed Source Observation normalized evidence chunk targets the active source revision.; obs_elsewhere failed Source Observation normalized evidence chunk targets the active observation.; obs_gap failed Rejection failed.; obs_legacy failed Source observation source profile version cannot use the retired legacy marker.; obs_miscounted failed Source Observation normalized evidence chunk count must match its header.; obs_observed_1 rejected; obs_partial rejected; obs_repainted failed Rejection failed.; obs_unasked failed Source Observation payload chunk requires an active assembly.; obs_unasked_facts failed Source Observation normalized evidence chunk requires an active assembly.; obs_unmarked failed Source observation source mapping fingerprint is required.; obs_unplanned failed Promotion profile key is required.",
   "e-unread-says=mrg_early deferred; mrg_gap failed Catalog Merge Candidate bulk review failed.; mrg_repainted failed Catalog Merge Candidate bulk review failed.; mrg_uncreated failed Catalog Merge Candidate must be created first.",
   "e-unread-says=mrg_early deferred; mrg_gap failed Event stream 'catalog.merge-candidate-mrg_gap' returned stream version 2; inclusive read expected 1.; mrg_repainted failed Unhandled variant: catalog.merge-candidate.repainted; mrg_uncreated failed Catalog Merge Candidate must be created first.",
-  "f-windows=ran 6 6 6 0 | processed 6 | merge-candidate.deferred 1, source-observation.deferred 1, source-observation.rejected 1",
-  "f-windows-says=completed completed 1/1 rejected rejected 1 requested 1 | obs_observed_1 rejected",
-  "f-windows-says=completed completed 1/1 failed failed 1 requested 1 | obs_observed_2 failed Catalog provider-send window stopped (stale-binding).",
-  "f-windows-says=completed completed 1/1 deferred deferred 1 requested 1 | obs_observed_3 deferred",
-  "f-windows-says=completed completed 1/1 deferred deferred 1 requested 1 | mrg_f deferred",
-  "f-windows-says=completed completed 1/1 failed failed 1 requested 1 | mrg_unbound failed Catalog provider-send window stopped (stale-binding).",
-  "f-windows-says=completed completed 1/1 failed failed 1 requested 1 | mrg_unbound failed Catalog provider-send window stopped (stale-binding).",
-  "g-reconciled=ran 19 19 19 0 | processed 19 | ",
+  "g-reconciled=ran 20 20 20 0 | processed 20 | ",
   "g-young-none=queued queued 0/1",
   "g-young-empty=completed completed 0/0",
   "g-young-carried=completed completed 2/2 reapplied requested 2 skipped 1",
   "g-young-ended=completed completed 1/1 deferred deferred 1 requested 1",
   "g-young-more=completed completed 1/1 deferred deferred 1 requested 1",
   "g-young-reapplied=completed completed 1/1 reapplied reapplied 1 requested 1",
+  "g-young-promoted-none=queued queued 0/1",
   "g-young-set-aside-none=queued queued 0/1",
   "g-young-set-aside-empty=completed completed 0/0",
   "g-young-set-aside-ended=completed completed 1/1 deferred deferred 1 requested 1",
@@ -1349,6 +1315,7 @@ const RECEIPTS: readonly string[] = [
   "g-old-ended=completed completed 1/1 deferred deferred 1 requested 1",
   "g-old-more=completed completed 3/3 deferred deferred 1 requested 3 skipped 1",
   "g-old-reapplied=completed completed 1/1 reapplied reapplied 1 requested 1",
+  "g-old-promoted-none=failed failed 0/1 Source Observation bulk job is missing enumerated work units.",
   "g-old-set-aside-none=failed failed 0/1 Catalog Merge Candidate bulk job is missing enumerated work units.",
   "g-old-set-aside-empty=completed completed 0/0",
   "g-old-set-aside-ended=completed completed 1/1 deferred deferred 1 requested 1",

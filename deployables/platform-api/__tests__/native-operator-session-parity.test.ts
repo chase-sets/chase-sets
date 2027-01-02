@@ -33,7 +33,6 @@ describeParity(
     "which Items take a set's cards": async () => (await setProducts()).links,
     "which Items take cards with a rarity": async () => (await setProducts()).rarities,
     "cards that cannot be kept": async () => (await setProducts()).unlinked,
-    "what is left to the TypeScript API": async () => (await session()).relayed,
     logs: async () => (await session()).logs,
   },
 );

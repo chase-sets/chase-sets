@@ -659,17 +659,29 @@ export async function repeated(bench: Bench) {
 const locked = (made: Made) => (client: PgPoolClient) =>
   client.query("SELECT FROM inventory_import_batch_rows WHERE row_id = $1 FOR UPDATE", [made.row]);
 
+/** Nothing writes such a file or row. */
+async function misstored(bench: Bench) {
+  for (const [name, status, source, row] of [
+    ["a file of no known source", 500, "another-shop", {}],
+    ["a row whose values are a text", 400, "native-csv", { raw_row: '"text"' }],
+  ] as const) {
+    const made = await filed(bench, { source, row });
+    const ask = fix(bench, made, { with: { expectedRowFingerprint: `${source}|1` } });
+    await bench.compare.same(`a fix in ${name}`, status, ask);
+  }
+}
+
 export async function heldUp(bench: Bench) {
   const { compare } = bench;
+  await misstored(bench);
   const made = await filed(bench);
   const attempt = next();
-  // Only the native host says that another was first, and that the fix can be sent again.
   await blocking(
     bench,
     locked(made),
     async () => {
-      const answer = await compare.alone("a row held for long", "native", fix(bench, made, { attempt }), "front", 409);
-      compare.note("a row held for long", answer.text.includes('"code":"conflict"') ? null : `says ${answer.text}`);
+      const { native } = await compare.same("a row held for long", 409, fix(bench, made, { attempt }));
+      compare.note("a row held for long", native.text.includes('"code":"conflict"') ? null : `says ${native.text}`);
     },
     "inventory",
   );
@@ -726,7 +738,7 @@ export async function failures(bench: Bench) {
     const ask = fix(bench, made);
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", "inventory"), true, write));
-    await compare.alone(`a fix cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 200 : 400);
+    await compare.alone(`a fix cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 200 : 500);
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, ask).then(
         ({ status }) => `answered ${status}`,

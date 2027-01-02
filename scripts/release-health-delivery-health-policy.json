@@ -9,6 +9,8 @@
     "maxPages": 20,
     "concurrency": 6,
     "retries": 3,
+    "requestLimit": 2000,
+    "allowanceReserve": 1500,
     "generatedPaths": ["pnpm-lock.yaml", "*.snap", "**/generated/**", "**/*.generated.*"],
     "workflowSources": {
       "platformPr": "platform-pr.yml",

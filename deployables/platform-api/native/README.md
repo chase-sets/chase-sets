@@ -78,7 +78,10 @@ only a write that has to wait may take some of those. A small answer therefore d
    `platform-api.native.no-room` is logged.
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
-   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB, and then for what it
+   needs beyond those. Each of these waits has the whole time of point 2, and the write keeps its connection and its locks meanwhile. Who waits for the second part and has none of it, a read or a write, takes nothing before all it
+   waits for is free. So the room a large request still needs is not held by others that wait and have none.
+   A body that counts for more than 24 MiB can be kept out by writes that grow until its time ends, and so can those behind it. What an append
    itself is told is not counted, so nobody waits for room with the lock of the event store unless the
    handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
    of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
@@ -103,12 +106,12 @@ only a write that has to wait may take some of those. A small answer therefore d
    while the host looks up who asks or waits for a projection, that goes for any request.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
-   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
+   the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
    databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
-   A body over 10 MiB never has room. A route that takes larger ones either stays with the TypeScript API, as Pricing's
-   `POST /api/marketplace/account/bulk-reprice` of up to 34 MiB does, or leaves only those to it (`Asked::Larger`), as
-   Inventory's `POST /api/inventory/import-batches` does above 8 MiB.
+   A body of more than 10.6 MiB never has room. A route of the TypeScript API that takes larger ones leaves those to it
+   before anything of the request is looked at (`Asked::Larger`): Inventory's `POST /api/inventory/import-batches`
+   above 8 MiB, and Pricing's `POST /api/marketplace/account/bulk-reprice` above 10 MiB.
    Files a handler looks at where they are, such as photos, have 64 MiB of their own (`Body::read_files`). They come on
    top of the container's half, and so do the pictures made of them: the program that makes them took up to 387 MiB for
    one photo of 24 megapixels. So a host of 128 MiB must not be given the settings of listing photos. Without them it
@@ -118,6 +121,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
    one large row of many holds it for a moment without room. What a context keeps from one request to the next is
    not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
+   What a route asks of another one in this process counts while that one works, and then only for what it
+   answered (`room::aside`). Checkout's `POST /account/checkout-sessions/{sessionId}/confirm` goes through a whole
+   checkout in many steps. So it takes room for the checkout itself, several times over, before it stores anything, and
+   each step counts only until it is done. A checkout there is no room for is left to the TypeScript API at that point,
+   and not halfway.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
@@ -138,8 +146,10 @@ only a write that has to wait may take some of those. A small answer therefore d
 The sizes are constants for the memory the chart gives the host. A host with more memory is told so with
 `PLATFORM_API_NATIVE_ANSWERS_MIB`: how much answers may hold in all, in MiB. 64 is the default and the least. The three parts and
 the most a read may hold grow with it in the proportions above (16, 32, 16 and 24 of 64); what a small request holds, what is left to
-others, and the room of files and streams stay as they are. The container has to have at least as much again. Sizes that a
-route states itself don't change with it, such as the 8 MiB from which Inventory leaves a file to the TypeScript API.
+others, and the room of files and streams stay as they are. The container has to have at least as much again. So do
+the limits of routes that leave what is larger to the TypeScript API (`room::Most`), up to what that API takes. With 256
+this host takes the largest files of Inventory, of Catalog's sets and of Pricing's lists itself, and those of Channels' sync by hand
+up to 32 MiB, the largest of them one at a time. Other sizes a route states stay as they are.
 
 ## How a route moves
 
@@ -188,6 +198,42 @@ There is no data to convert. A name that is not known stops the process at its s
 misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
 a context taken out takes its exceptions with it.
 
+### What is left to the TypeScript API
+
+`chase_sets_api_relayed_requests_total` counts every request that goes on to the TypeScript API, with `method`, `route`
+and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
+all requests but those for its own health. The list `api-relays` of the
+[Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
+route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for.
+
+| `reason`       | Why                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `no-rule`      | No context of this build has a rule for it                                               |
+| `not-enabled`  | Its context is not in `PLATFORM_API_NATIVE_CONTEXTS`                                     |
+| `excepted`     | `PLATFORM_API_NATIVE_EXCEPT` names the route, or all writes of its context               |
+| `setting`      | Another setting, or the lack of one, leaves the route there                              |
+| `asked`        | The context answers the route, but not what this request asks (`Mount::relayed`)         |
+| `handler`      | The handler left it (`Answer::relayed`)                                                  |
+| `no-room`      | It needs more memory than one request may have here                                      |
+| `unclear-path` | Its path could be read in two ways                                                       |
+
+`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
+are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
+for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
+
+The two counts differ from what callers saw in three ways:
+
+1. A request too large to answer here that waits in vain for its turn to be relayed is answered 503, and counts as
+   answered here. With `PLATFORM_API_RELAYS=refused` it waits for that turn too, so it may get 503 and not 501.
+2. A relayed request counts when it begins, one answered here when it ends, so a caller who leaves early is counted only
+   in the first case.
+3. A build from before this count tells its answers and not what it relays. For an hour after the release that brings it,
+   the share answered here reads too high.
+
+With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
+`not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
+that is to show what is still missing. No environment sets it.
+
 ## Configuration
 
 1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
@@ -204,7 +250,10 @@ a context taken out takes its exceptions with it.
    `agent-authorizations`, which has the platform's besides those of Auth, Identity, Marketplace and
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
-   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
+   those of Channels, Inventory and Marketplace. `authenticity` needs none of its own: no role grants the permissions of its
+   cases, so the host refuses whoever asks and reads nothing of Authenticity's (`src/authenticity_cases.rs`). It would leave
+   a caller who had one to the TypeScript API. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -221,8 +270,6 @@ a context taken out takes its exceptions with it.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-   `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
-   queue a review of many Source Observations or merge candidates stay with the TypeScript API.
    `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
    who tells how the connections to providers stand
    ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).
@@ -231,7 +278,9 @@ a context taken out takes its exceptions with it.
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
-   contexts too, unless it sets the second to something else, for example `local`.
+   contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
+   is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
+   `PLATFORM_API_NATIVE_EXCEPT`. `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` lists them.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -269,7 +318,7 @@ a context taken out takes its exceptions with it.
     turned off and there is no key, or a number that cannot be read, and so do an agent's search and `/ucp/mcp`. The TypeScript API without a key only
     compares words.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
-    settings of the same names, for `agent-authorizations`. Its
+    settings of the same names, for `agent-authorizations`. An agent's read of a payment uses the first too. Its
     [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
     `channel-connector`, which pairs a seller's extension, reads the three of `UCP_OAUTH_*_TTL_MS` too:
     [README](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#pairing-the-sellers-extension).
@@ -298,10 +347,20 @@ a context taken out takes its exceptions with it.
    API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
-   `fulfillment` is, unless they are handed back.
-19. The settings of the mount `ebay-account-deletion`, three of them secrets:
-   [README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings).
-20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+   `fulfillment` is, unless they are handed back. With the bucket and the program a new listing that comes with its
+   photos is answered here wherever `marketplace`'s writes are, also where the photo routes are left to the TypeScript
+   API by name.
+19. The settings of the mounts `ebay-account-deletion`
+   ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
+   and `ebay-sellers`
+   ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
+20. `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256`, a secret: with it the host does not start where
+   `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
+   of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
+   ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
+21. `PLATFORM_API_RELAYS`: `refused`, or not set ([above](#what-is-left-to-the-typescript-api)). `PLATFORM_API_UPSTREAM`
+   is required with it too.
+22. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -323,7 +382,7 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+answers some of them. Staging and previews name it. In production the TypeScript API goes on answering all of `/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -334,12 +393,25 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `discovery.enqueue-google-shopping-dry-run-full-sync`, `discovery.enqueue-google-shopping-dry-run-maintenance-sync` and `discovery.enqueue-google-shopping-diagnostics-refresh` | The job that was added |
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
+| `POST /mcp`: `tools/call` of `checkout.select-saved-address` and `checkout.cancel-session` | What came of the change of a checkout |
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
 | `POST /mcp`: `tools/call` of 21 tools of Identity that change something, for operators | What came of the change |
+| `POST /mcp`: `tools/call` of the four tools of [Auth](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#what-agents-read-and-change) on sign-ins, for operators | What the routes for them tell, or the sign-in as it is after the change |
+| `POST /mcp`: `tools/call` of `identity.create-and-send-invitation` and `identity.resend-and-send-invitation`, for operators, where the routes of Auth and of Identity are both native | The invitation, once its link was sent |
 | `POST /mcp`: `tools/call` of the 24 tools of the Catalog that need `catalog.view`, for operators | What the Catalog's routes for them tell |
 | `POST /mcp`: `tools/call` of 35 tools of the Catalog that change one Category, Blueprint, Reference Record or item, for operators | The record as it is after the change |
 | `POST /mcp`: `tools/call` of ten tools of the Catalog that preview or confirm a change of many Categories, Blueprints or items, for operators | What would come of it, or the job that was added |
+| `POST /mcp`: `tools/call` of `catalog.detach-promotion-target-reference`, for operators, where `catalog-promotions` is named | [Which references an item no longer has](../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api/README.md) |
+| `POST /mcp`: `tools/call` of `catalog.create-scopes-from-proposals`, for operators, where `catalog-providers` is named | [Scope Records of proposed sets](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md) |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of [three tools of the Catalog](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#what-agents-take-from-it) that preview or confirm a batch of syncs and refresh a provider, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of `settlement.get-wallet`, `settlement.list-ledger-entries`, `settlement.list-payouts` and `settlement.get-payout` | The account's wallet and payouts |
+| `POST /mcp`: `tools/call` of `settlement.list-prepaid-attention` and `settlement.list-support-holds` | What the operators' routes for them tell |
+| `POST /mcp`: `tools/call` of `settlement.set-aside-kept-funding-fact`, `settlement.return-kept-funding-facts` and `settlement.release-support-hold` | What became of it |
+| `POST /mcp`: `tools/call` of `settlement.request-payout`, `settlement.refresh-readiness` and `settlement.create-payout-onboarding-link` | The payout, how the payout account is, or Stripe's page for it |
+| `POST /mcp`: `tools/call` of `payments.get-payment` and `payments.get-refund-status` | A payment of the account, and what happened to it |
+| `POST /mcp`: `tools/call` of `payments.start-payment-method-setup` and `payments.confirm-payment-method-setup` | Stripe's page for another way to pay, and what came of it |
+| `POST /mcp`: `resources/read` of a wallet, a payout and a payment | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
 | `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
@@ -367,7 +439,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    is taken for it, and the context that offers the tool runs it. Contexts offer theirs as `Tools`, and `OFFERED`
    lists them. A tool is answered here only while each route that it tells of is,
    and each whose change it may make (`PLATFORM_API_NATIVE_CONTEXTS`, `PLATFORM_API_NATIVE_EXCEPT`), so `<context>:writes` leaves a context's changes to the
-   TypeScript API here too. Every other tool is sent on before it is counted or kept.
+   TypeScript API here too. A context can also lack what a tool needs (`Runs::makes_too`). Every other tool is sent on
+   before it is counted or kept.
 5. **Who may call it** (`src/agent_tools/admission.rs`). What is not public needs a caller: without one the answer is
    401 with `WWW-Authenticate`, which names where to learn how to sign in. An agent whose scopes are too few, while the
    member it acts for may do it, gets 401 too, with the scopes to ask for. Anybody else who may not is told which
@@ -388,8 +461,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
-   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used. That a
-   provider failed is kept and told again like any other answer.
+   here may have come after the change, and a provider that gave no clear answer may have made it. So the caller is told
+   that the outcome is unknown, and the key stays used. That a provider clearly refused is kept and told again like any
+   other answer.
    An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
    runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
@@ -403,20 +477,26 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    until its last request has ended. Of a provider that fails the caller is told only that it did
    (`Stopped::Provider`), and the log has none of the provider's own words. A tool that changes nothing may find that
    only the TypeScript API can answer (`Stopped::Relayed`): its place is given back, nothing is kept here, and the call
-   is sent on with its body. After something was sent that may be stored, it has failed here instead.
+   is sent on with its body. After something was sent that may be stored, it has failed here instead. A change can find
+   the same before its key is used (`Runs::admit`), and is sent on then too. It has then counted toward the changes that
+   this host allows its grant, and the TypeScript API counts it toward its own.
 10. **What stays there.** Every other tool, resource and method; what is not JSON or a batch; an id
    that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
    rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
    `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
    before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
    twice, once in each server.
+11. **Time.** `POST /mcp` has 60 seconds instead of 30 where a tool is offered that waits for a provider
+   (`Runs::is_slow`).
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
+`native-agent-checkout-sessions-parity.test.ts`,
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
-`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`,
+`native-agent-catalog-providers-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-ordering-changes-parity.test.ts`,
@@ -424,7 +504,10 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-fulfillment-parity.test.ts`, `native-agent-fulfillment-changes-parity.test.ts`,
 `native-agent-shipment-changes-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts`,
-`native-agent-economics-parity.test.ts` and `native-agent-seller-attention-parity.test.ts` compare both hosts.
+`native-agent-economics-parity.test.ts`, `native-agent-seller-attention-parity.test.ts`,
+`native-agent-wallets-parity.test.ts`, `native-agent-money-changes-parity.test.ts`,
+`native-agent-money-at-stripe-parity.test.ts`, `native-agent-payments-parity.test.ts` and
+`native-agent-payment-methods-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
@@ -476,7 +559,7 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
 pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace,
-Pricing, Fulfillment, Settlement and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
+Pricing, Fulfillment, Settlement, Channels and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
 `AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 
@@ -563,32 +646,37 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it only where a setting asks for it, and no environment does. See
+TypeScript bootstrap runs it where a setting asks for it. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of
 
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
-ends, with 1 when a step fails. Nothing runs it yet.
+ends, with 1 when a step fails.
+
+Where `CHASE_SETS_NATIVE_SEED` is `true`, the TypeScript bootstrap runs it after its own seeds, under the same lock.
+Then nothing should be missing, and its last line says so; anything else means that the two
+disagree, and the deploy step warns. What every run stores again (the provider profile versions, the content types, the
+inclusion policies and the password) does not count as missing. Whatever becomes of it, the bootstrap goes on.
 
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
    force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
-   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
-   are: the TypeScript bootstrap takes them out of force.
+   leaves the policies out of some environments.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
-   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
-   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
-   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
-   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
-   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
-   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
-   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+   of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
+   was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It
+   stops at a record that is out of use, that differs from what it begins with while it is a draft, or whose key
+   another record has, and names it. It makes the profiles of product measures that were never made, and writes the
+   row of each anew from its events. Each record is one append at the version that was read, where the TypeScript
+   bootstrap makes one for each event. It leaves the read models to the worker: it neither runs the projections nor
+   tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.
@@ -599,14 +687,13 @@ ends, with 1 when a step fails. Nothing runs it yet.
 
 It needs the `DATABASE_URL_` of Identity, Auth, Marketplace, Commercial Terms, Settlement, Public Presence and the Catalog, and
 changes nothing when one is missing. A run that is cut off is finished by the next one. Its lines never tell what a setting says.
-Of the Catalog, the TypeScript bootstrap alone fills in the measures of items that an earlier release wrote without them.
 `native-seed-parity.test.ts` compares it with TypeScript, each going on with what the other made.
 
 ## Running a command while no worker does
 
 `chase-sets-platform-api workers-stopped -- <command>` is no host. It does for the Job that prepares a
 release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
-`helm-hook`, with the same settings. The chart still runs the script.
+`helm-hook`, with the same settings. The chart runs it in previews, and the script elsewhere.
 
 1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
    unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
@@ -635,14 +722,14 @@ It differs from the script in these points:
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
 staging runs the script, in a mode that this refuses.
 
-Before the chart runs it, the Job has to give a pod more time to end than the usual 30 seconds: the tries to let the worker
-come back can take longer where Kubernetes is slow to answer.
+The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
+Kubernetes is slow to answer.
 
 ## What a release does first
 
 `chase-sets-platform-api release-start` is no host. It works in the platform's own database, at
 `PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
-is there, and ends, with 1 when a step fails. Nothing runs it yet.
+is there, and ends, with 1 when a step fails. [`bootstrap`](#all-that-a-release-does-in-the-databases) does it too.
 
 1. A projection operation that a worker had in hand waits again once that worker's claim has run out, and one that was to be
    cancelled is. One whose worker stopped a moment ago still has its claim and is left alone: the next worker takes it up. The
@@ -660,11 +747,45 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
 start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
-spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a
-preview that is the authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart does not give this Job yet.
-The other commands that open a database need it there too.
+spec. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a preview that is the
+authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart gives the Job with its native command.
 
 `native-preview-databases-parity.test.ts` compares it with TypeScript.
+
+## All that a release does in the databases
+
+`chase-sets-platform-api bootstrap <file>` is no host. It does these in one process, one after another, and ends, with 1 when
+one is not done. What was done stays, and a further run does the rest. The file is the one `schema-apply` takes.
+
+1. [The databases of a preview](#the-databases-of-a-preview), where the settings name its PostgreSQL.
+2. Every database's [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md), with the time the
+   TypeScript bootstrap gives it, and under the same lock. It keeps that lock until the end.
+3. [What a release does first](#what-a-release-does-first).
+4. [What every bootstrap makes sure of](#what-every-bootstrap-makes-sure-of).
+
+From step 2 on it takes `BOOTSTRAP_<name of the setting>` before the setting itself, as the TypeScript does: the lock belongs to
+a session, which a transaction pool does not keep. It refuses port 25061, and in staging and production every port but 25060.
+
+It is not all that `bootstrap.ts` does:
+
+1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
+   the TypeScript bootstrap.
+2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
+   to wait for it, and where registration is by invitation so can the first registration. A page of Auth or Identity
+   that read its events again could keep people out for that time. Three of Settlement's pages (payouts, payout readiness
+   and protection coverage) are emptied before they are read again. Without the payouts a request could be let through
+   that a recent failure stops, without the readiness every request is refused, and without the coverage a refund can
+   miss what was reserved for it. So `native-projection-groups.test.ts` refuses a raised revision of any of these and
+   says what to do instead. Any other page whose revision a release raises is late until the worker has read its events
+   again. That is so for most pages with the TypeScript bootstrap too. In production it brings forward those
+   of Auth and Identity (where the administrator's settings are given), those that Settlement and Commercial Terms build
+   from their own events, and those the Catalog's seed reads.
+3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
+
+The chart runs it where `job.nativeCommand` is set, behind
+[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews and staging. Without the value
+the Job runs the TypeScript bootstrap again, and a release with a migration that runs TypeScript takes it out for that
+time. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to the TypeScript.
 
 ## What a release asks of agents' revocations
 
@@ -682,16 +803,40 @@ runs it yet.
 A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
 differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
 of its SQLSTATE, also where the TypeScript command calls it a failed read.
-`native-grant-revocation-parity.test.ts` compares both.
+
+`chase-sets-platform-api report-session-generation-capability <file>` tells what the script's receipt for sign-ins that end
+together asks of every pod: the version this build keeps to, its commit and release, and Auth's migrations in their order.
+The line is the TypeScript command's. It asks no database and takes the migrations from the schema file of the image
+(`/usr/local/share/chase-sets/schema.json`), which the TypeScript command doesn't need to be told. Nothing runs it yet.
+`native-grant-revocation-parity.test.ts` compares both commands with TypeScript's.
 
 ## Before the TypeScript API goes
 
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. The fill of item measures (`fillItemProductMeasuresAtBootstrap`), as long as an environment can have items that
-   a release before the item rows wrote.
-3. The turning on of agents' revocations, which a release does with the TypeScript command.
+2. The turning on of agents' revocations, which a release does with the TypeScript command.
+
+## In the development stack
+
+`CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
+contexts it names; `preview` stands for all that a preview's host answers, and `all` for all that this build
+can. Unset, the stack has the TypeScript API alone. Build the host first with `cargo build` here, or name
+another build with `PLATFORM_API_NATIVE_BINARY`. Streams of events are counted where the TypeScript API counts
+them, so the host answers those of the contexts it has too.
+
+`PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers `platform-health`: the browser tests
+wait until the API says that it is ready. With `all` it asks stand-ins for Stripe, EasyPost, the Catalog's
+providers and the social sign-ins (`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse
+everything and say in their log what they were asked. Voyage and eBay have none, and are asked with a developer's
+own keys. With both, the TypeScript API is not started at all. Without keys for Voyage and Scrydex it is told
+that there are none, and asks neither.
+
+The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
+through this host each day on main, and by hand
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f contexts=all -f relays=refused`). Its
+summary tells the share of requests this host answered itself, the routes it left to the TypeScript API or
+refused, how long the suite took and the most memory the host had.
 
 ## Database access
 
@@ -741,7 +886,8 @@ One test needs a database and is ignored without being asked for:
 
 ## Streams
 
-Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`). Previews answer all of them here. In staging
+and in production they stay with the TypeScript API.
 
 1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
    ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same

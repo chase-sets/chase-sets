@@ -4,8 +4,8 @@
 use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
     files, holds, import_commits, import_creates, import_rows, imports, items, listing_stock,
-    location_changes, locations, new_items, offline_sales, recovered, recovered_changes, restock,
-    returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
+    location_changes, locations, new_items, offline_sales, printings, recovered, recovered_changes,
+    restock, returned, seller_skus, stock_intake, switching, switching_changes, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
@@ -23,6 +23,7 @@ const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
 const HOLDS: &str = "/api/inventory/items/{id}/holds";
 const RELEASE: &str = "/api/inventory/holds/{id}/release";
 const CHECKOUTS: &str = "/api/inventory/checkout-reservations";
+const CHECKOUT_BATCH: &str = "/api/inventory/checkout-reservations/batch";
 const CHECKOUT_MORE: &str = "/api/inventory/checkout-reservations/{id}/extend";
 pub(crate) const CHECKOUT_RELEASE: &str = "/api/inventory/checkout-reservations/{id}/release";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
@@ -56,6 +57,7 @@ const SELLER_SKUS: &str =
 const SKUS: &str = "/api/inventory/channel-skus";
 const SKU_ITEMS: &str = "/api/inventory/channel-skus/items";
 const SKU_FORM: &str = "/api/inventory/channel-skus/tcgplayer/form";
+const SKU_PRINTINGS: &str = "/api/inventory/channel-skus/tcgplayer/confirm-printings";
 const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
 const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const TURNAROUND: &str = "/api/inventory/turnaround";
@@ -171,12 +173,14 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, HOLDS, STOCK_CHANGES),
             change(Method::POST, RELEASE, STOCK_CHANGES),
             change(Method::POST, CHECKOUTS, BUYING),
+            change(Method::POST, CHECKOUT_BATCH, BUYING),
             change(Method::POST, CHECKOUT_MORE, BUYING),
             change(Method::POST, CHECKOUT_RELEASE, BUYING),
             change(Method::PUT, ALLOCATION, STOCK_CHANGES),
             change(Method::POST, RESTOCK_DECISION, STOCK_CHANGES),
             change(Method::POST, RECOVERED_ACTIONS, RETURN_CHANGES),
             change(Method::POST, SKU_FORM, STOCK_CHANGES),
+            change(Method::POST, SKU_PRINTINGS, STOCK_CHANGES),
             change(Method::POST, SKU_ANSWER, STOCK_CHANGES),
             change(Method::POST, SKU_IGNORE, STOCK_CHANGES),
             change(Method::POST, IMPORTS, STOCK_CHANGES),
@@ -321,6 +325,9 @@ impl Routes {
             (&Method::POST, HOLDS) => holds::place(dbs, call, &id).await,
             (&Method::POST, RELEASE) => holds::release(dbs, call, &id).await,
             (&Method::POST, CHECKOUTS) => checkouts::reserve(dbs, &self.checkout, call).await,
+            (&Method::POST, CHECKOUT_BATCH) => {
+                checkouts::reserve_all(dbs, &self.checkout, call).await
+            }
             (&Method::POST, CHECKOUT_MORE) => {
                 checkouts::extend(dbs, &self.checkout, call, &id).await
             }
@@ -334,6 +341,7 @@ impl Routes {
                 allocations::set(dbs, call, &item).await
             }
             (&Method::POST, SKU_FORM) => channel_sku_changes::say(&self.db, call).await,
+            (&Method::POST, SKU_PRINTINGS) => printings::confirm(&self.db, call).await,
             (&Method::POST, SKU_ANSWER) => channel_sku_changes::answer(&self.db, call, &sku).await,
             (&Method::POST, SKU_IGNORE) => channel_sku_changes::ignore(&self.db, call, &sku).await,
             (&Method::POST, IMPORTS) => import_creates::create(dbs, call).await,
@@ -425,6 +433,7 @@ mod tests {
             ALLOCATION,
             RECOVERED_ACTIONS,
             SKU_FORM,
+            SKU_PRINTINGS,
             SKU_ANSWER,
             SKU_IGNORE,
             IMPORTS,
@@ -435,6 +444,8 @@ mod tests {
             SELLER_SKUS,
             INTAKE_COST,
             CHECKOUT_MORE,
+            // Each of its lines has a name.
+            CHECKOUT_BATCH,
         ];
         let has_name = move |rule: &&Rule| !unnamed.contains(&rule.path);
         rules.filter(move |rule| rule.method != Method::GET && has_name(rule))
@@ -487,6 +498,38 @@ mod tests {
             );
         }
         assert_eq!(changes().count(), 11);
+    }
+
+    #[tokio::test]
+    async fn a_batch_tells_of_every_line_once_it_is_whole() {
+        let line = format!(
+            r#"{{"mutationAttemptId":"{ID}","inventoryItemId":"inv_1","sellerAccountId":"acc_1"}}"#
+        );
+        let ask = async |body: String| {
+            let body = Body::new(async move { Ok(body.into()) });
+            sent(rule(CHECKOUT_BATCH), "", body, None).await.unwrap()
+        };
+        for body in [
+            "{".to_owned(),
+            "{}".to_owned(),
+            r#"{"checkoutSessionId":"chk_1","lines":[]}"#.to_owned(),
+            format!(r#"{{"checkoutSessionId":"chk_1","lines":[{line}],"lineKey":"1"}}"#),
+        ] {
+            let refused = ask(body.clone()).await;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            let code = &refused.body["error"]["code"];
+            assert_eq!(code, "inventory_mutation_refused", "{body}");
+        }
+        let unnamed = ask(format!(r#"{{"lines":[{line}]}}"#)).await;
+        assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+        // Without a database nobody can say what became of the first, and the second is not tried.
+        let told = ask(format!(
+            r#"{{"checkoutSessionId":"chk_1","lines":[{line},{line}]}}"#
+        ));
+        let results = serde_json::json!([{ "outcome": "unconfirmed" }, { "outcome": "not-tried" }]);
+        let told = told.await;
+        assert_eq!(told.status, StatusCode::OK);
+        assert_eq!(told.body["results"], results);
     }
 
     #[tokio::test]
@@ -562,6 +605,8 @@ mod tests {
                 400,
                 Some("invalid"),
             ),
+            (SKU_PRINTINGS, r#"{"skus":"77"}"#, 400, None),
+            (SKU_PRINTINGS, r#"{"skus":[]}"#, 400, Some("invalid")),
             (SKU_ANSWER, "null", 400, None),
             (SKU_ANSWER, r#"{"optionId":1,"revision":1}"#, 400, None),
             (SKU_ANSWER, r#"{"optionId":"opt_1"}"#, 400, None),
@@ -580,7 +625,13 @@ mod tests {
             assert_eq!(refused.body["error"]["code"], channel_skus::REFUSED);
             assert_eq!(refused.body["reason"].as_str(), reason, "{path} {body}");
         }
-        for (path, body) in [(SKU_FORM, form), (SKU_ANSWER, answer), (SKU_IGNORE, ignore)] {
+        let printings = r#"{"skus":[{"skuId":"77","revision":1}]}"#;
+        for (path, body) in [
+            (SKU_FORM, form),
+            (SKU_PRINTINGS, printings),
+            (SKU_ANSWER, answer),
+            (SKU_IGNORE, ignore),
+        ] {
             let made = sent(rule(path), "", holding(body), None).await;
             assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");
         }

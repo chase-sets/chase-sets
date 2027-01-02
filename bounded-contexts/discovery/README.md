@@ -131,6 +131,60 @@ and `20261226_discovery_search_facet_token_statistics`, and run the schema boots
 the serving table and then analyzes it. With only the first row deleted the indexes come back without statistics, until
 `ANALYZE discovery_search_items` runs.
 
+## Search Filter Counts
+
+The filter and category counts of a search are shared between the requests of one API process for a minute, and an
+older count is still answered for ten minutes while one request's replacement is counted
+(`features/search/read-model/search-facet-cache.ts`). The items, the total and the page of an answer are always read
+anew.
+
+A field's values and the categories are counted one for each stored element: the count does not check whether the
+item has been counted already, which took most of the time of counting a large catalog. That is right because an item
+lists a field that is not a reference, and a category, once. The Search Index projection is the only writer of
+`field_filter_values` and `category_slugs`: Catalog keeps one value for each field of an item, the projection's
+copy of the item replaces a field's entry when the field is set, each entry becomes at most one element, repeated
+category ids are dropped, and a slug that is not blank belongs to one category: the unique index
+`discovery_search_catalog_categories_slug_idx` holds the categories to that, so the category counts depend on it.
+Categories from before slugs existed
+share the blank slug, so an item in two of them lists it twice; the blank slug names no category to choose, and the
+count leaves it out. `tests/projection-row-identity.db.test.ts` holds the projection to that, and the native search
+route counts the same way. A writer that repeated a field or a category in an item would make search count that item
+once for each repeat. An item does repeat a reference type and a dimension, so those counts still take only an item's
+first element of a group or value.
+
+A search with no words, no filter and no price order counts every active item. On a full catalog that takes longer
+than a page waits for its answer, and it holds one of the context's few database connections meanwhile. Its counts are
+therefore kept in the one-row table `discovery_search_unfiltered_counts`, and requests answer from that row
+(`features/search/read-model/search-facet-store.ts`). `support/item-support/runtime.ts` sends a search there when
+`isUnfilteredSearch` says so; every other search counts as described above and never touches the row.
+
+1. A process reads the row at most once a minute, and answers from it when its count was under 24 hours old at that
+   read. So an answer can show counts up to a minute over 24 hours old.
+2. When the row it read is over ten minutes old, the process counts again behind that answer, in one transaction. The
+   transaction asks for the advisory lock `hashtextextended('discovery_search_unfiltered_counts', 0)` without waiting
+   and ends if another transaction holds it. It reads the row again and ends if that is now under ten minutes old.
+   Otherwise it counts and writes the row, with the time the transaction began as the time of the count. So one count
+   runs in the database at a time, on one connection, however many processes there are, and a count never replaces
+   one that began later.
+3. Without a row under 24 hours old a request waits for a count, as it did before the table existed: in that
+   transaction, or on an ordinary connection when another process holds the lock. That is the one case in which two
+   counts can run at once.
+
+So with steady traffic these counts are up to about twelve minutes old. With unfiltered searches more than ten minutes
+apart, an answer shows the counts made behind the search before it, up to a day old.
+
+The row is keyed by `UNFILTERED_COUNTING_RULE`. A test pins the statements that count an unfiltered search: a change
+to them, or to the shape of the counts, takes a new rule name, so counts from the old statements are not read. Rows of
+earlier rules stay and are ignored. The native search route counts in its own process and does not read the row.
+
+Nothing replays the row and no projection owns it. The table is unlogged, so a restored or failed-over database starts
+without it, and a Search Index rebuild leaves it alone: the recount behind the next answer from a row over ten minutes
+old replaces it. To drop stored counts at once, `DELETE FROM discovery_search_unfiltered_counts`; the next unfiltered
+search then counts before it answers.
+
+Reading or writing the row never fails a search. A failed read of the row and a failed recount are each logged as
+`Discovery search retrieval failed.`, with the error class and SQLSTATE category. That record without a failed search
+request points here.
 ## Search Index Rebuild
 
 Projection Operations invokes the Search Index rebuild through Discovery's projection-group reset adapter. Discovery

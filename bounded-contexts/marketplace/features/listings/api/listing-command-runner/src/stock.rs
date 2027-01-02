@@ -1,6 +1,6 @@
 //! What puts an item on sale that no listing offers (`createListingForUnlistedStock`
 //! and the publish after it), and what its job records of the item.
-use crate::{Decision, create, engine, price};
+use crate::{Decision, create, engine, outside, price};
 use chase_sets_projection_runner::Fact;
 
 /// An item to list at a price, all of it that is in stock. The amount has two
@@ -62,6 +62,7 @@ impl From<Decision> for Outcome {
             create::NO_ITEM => Self::Refused("inventory-item-not-found"),
             create::UNMEASURED => Self::Refused("shipping-measure-missing"),
             engine::SOLD_OUT => Self::Refused("quantity-sold"),
+            outside::ELSEWHERE => Self::Refused("listed-elsewhere"),
             engine::UNCERTIFIED => Self::Refused("certification-number-required"),
             create::CONTROL | create::UNNUMBERED => Self::Refused("certification-number-invalid"),
             other if other.contains(create::DIGITS) => {

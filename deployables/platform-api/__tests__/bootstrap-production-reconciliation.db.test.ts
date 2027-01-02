@@ -300,7 +300,7 @@ async function ensureRepresentativeProductContentsTestMeasureProfile(
     [
       {
         profileId: "pmp_representative_commerce_resume_test_card",
-        // The key is written into every Product's measureVersion. The 85-Product publication case needs that length to
+        // The key is written into every Product's measureVersion. The 154-Product publication case needs that length to
         // stay larger than one event.
         key: "representative-commerce-resume-test-card-profile",
         name: "Representative commerce resume test card",
@@ -1700,7 +1700,7 @@ describe("platform api bootstrap production reconciliation", () => {
     };
     const expectPublishedMeasures = async (catalogItemId: string) => {
       const resolved = await pools.catalog.query<Readonly<{ product_id: string }>>(
-        "SELECT product_id FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+        "SELECT jsonb_object_keys(products) AS product_id FROM catalog_item_product_measures WHERE catalog_item_id = $1",
         [catalogItemId],
       );
       const supply = await pools.marketplace.query<Readonly<{ product_measure_snapshots: ProductMeasureSnapshot[] }>>(
@@ -1735,7 +1735,7 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(await measureStreamEvents()).toEqual(settled);
   }
 
-  it("publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables", async () => {
+  it("publishes the existing 154-Product bootstrap profile atomically through context and replaces all six consumer tables", async () => {
     const runtime = createPlatformApiHost({
       runtimeProfile: "public",
       pools,
@@ -1776,28 +1776,29 @@ describe("platform api bootstrap production reconciliation", () => {
     const payload = publication[0]!.payload;
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeGreaterThan(65_536);
     const products = payload.products as unknown as ProductMeasureSnapshot[];
-    expect(products).toHaveLength(85);
+    expect(products).toHaveLength(154);
     await drainWithoutNativeHost(runtime);
     const catalog = await pools.catalog.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
-      [catalogItemId],
-    );
-    const discovery = await pools.discovery.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM discovery_market_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+      `SELECT (item.measures->(product.value->>0)::int)
+         || jsonb_build_object('productId', product.key, 'selectedOptions', product.value->1) AS measure_snapshot
+       FROM catalog_item_product_measures item CROSS JOIN LATERAL jsonb_each(item.products) product
+       WHERE item.catalog_item_id = $1`,
       [catalogItemId],
     );
     const supply = await pools.marketplace.query<{ product_measure_snapshots: ProductMeasureSnapshot[] }>(
       "SELECT product_measure_snapshots FROM marketplace_catalog_items WHERE catalog_item_id = $1",
       [catalogItemId],
     );
-    const ordered = [...products].sort((left, right) => left.productId.localeCompare(right.productId));
-    expect(catalog.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
-    expect(discovery.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
+    // Sorted here on both sides: the database's collation can order product ids otherwise.
+    const byProduct = (measures: readonly ProductMeasureSnapshot[]) =>
+      [...measures].sort((left, right) => left.productId.localeCompare(right.productId));
+    expect(byProduct(catalog.rows.map(({ measure_snapshot }) => measure_snapshot))).toEqual(byProduct(products));
     expect(supply.rows).toHaveLength(1);
     expect(supply.rows[0]!.product_measure_snapshots).toEqual(products);
     const measures = new Map(products.map((product) => [product.productId, product]));
     for (const [pool, table] of [
       [pools.checkout, "checkout_marketplace_seller_options"],
+      [pools.discovery, "discovery_market_listings"],
       [pools.marketplace, "marketplace_listing_pages"],
       [pools.ordering, "ordering_market_listing_inputs"],
     ] as const) {

@@ -256,6 +256,11 @@
   "scope": {
     "refused": "The Catalog API refused the change.",
     "propose_needs": "Enter the provider, the unit, and a set id or set name.",
+    "mapping_replaced": "Mapping replaced.",
+    "mapping_replaced_ids": "Items in this set that keep the product id they already have from this provider: {count}.",
+    "mapping_replaced_next": "If the old mapping named the wrong set, some of those ids are wrong, and syncing doesn't change them. Open each of those items, choose Unlink and release for the wrong id, then sync this set again.",
+    "mapping_unchanged": "Nothing was changed. The mapping already says this.",
+    "mapping_decided": "Nothing was accepted. This was decided after you opened the page.",
     "workspace_title": "Import to promotion",
     "workspace_unread": "The import-to-promotion workspace could not be read. Try again in a moment.",
     "workspace_open": "Read the workspace again",
@@ -288,7 +293,13 @@
   },
   "evidence": {
     "show_values": "Show values",
-    "show_values_hint": "Show the values for the selector chosen"
+    "show_values_hint": "Show the values for the selector chosen",
+    "search": "Find a card or product",
+    "search_hint": "Title, set or number, for example Electrode Jungle #2. This narrows the lists of every rule below.",
+    "search_apply": "Search",
+    "more_found": "These are the first 50. Search above to find others.",
+    "none_found": "Nothing matches. Search above for a card's title, set or number.",
+    "unchosen": "Choose a value for every rule that needs one. Without it, the rule would apply to every listing."
   },
   "proposed": {
     "title": "Proposed sets",
@@ -414,6 +425,8 @@
     "cards_number_missing_next": "The card can't be matched without its number.",
     "cards_version_unknown": "The rarity or art is not one we can read",
     "cards_version_unknown_next": "TCGplayer's words for this version don't name a rarity or art the Catalog knows.",
+    "cards_name_differs": "The Catalog Item with this number has another name",
+    "cards_name_differs_next": "Compare the two names. If the card is right, link the id on the Item by hand.",
     "cards_item_missing": "No Catalog Item has this number and version",
     "cards_item_missing_next": "Import and promote the card, then sync this set again.",
     "cards_item_ambiguous": "More than one Catalog Item has this number and version",

@@ -14,23 +14,41 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{
     Pool, now,
-    room::{self, changes_only_databases},
+    room::{self, Most, changes_only_databases},
 };
 use chase_sets_projection_runner::js;
 use http::{HeaderMap, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// How large a file this host takes. A larger one is left to the TypeScript API.
-pub const LARGEST: usize = 8 << 20;
+/// How large a body this host takes. A larger one is left to the TypeScript API, which takes at most this
+/// much of any list.
+pub const LARGEST: Most = Most {
+    usual: 8 << 20,
+    ever: 34 << 20,
+};
+
+/// How large a file of a list may be, and a form with it.
+const fn most_of(surface: Surface) -> [usize; 2] {
+    match surface {
+        Surface::Live => [16 << 20, 18 << 20],
+        Surface::Staged => [32 << 20, 34 << 20],
+    }
+}
 
 const NAME: &str = "x-channel-export-file-name";
 const CAPTURED: &str = "x-channel-export-captured-at";
 
 /// `readUpload`: a file and its name.
-fn uploaded(headers: &HeaderMap, body: &Bytes) -> Result<(String, Bytes), Stop> {
+fn uploaded(headers: &HeaderMap, body: &Bytes, surface: Surface) -> Result<(String, Bytes), Stop> {
     let kind = text_of(headers, header::CONTENT_TYPE.as_str()).unwrap_or_default();
-    if !kind.to_lowercase().starts_with("multipart/form-data") {
+    let is_form = kind.to_lowercase().starts_with("multipart/form-data");
+    let [file_most, form_most] = most_of(surface);
+    let most = if is_form { form_most } else { file_most };
+    if body.len() > most {
+        return Err(LARGE);
+    }
+    if !is_form {
         let name = text_of(headers, NAME);
         return Ok((required(name.as_deref())?.to_owned(), body.clone()));
     }
@@ -40,7 +58,9 @@ fn uploaded(headers: &HeaderMap, body: &Bytes) -> Result<(String, Bytes), Stop> 
         return Err(INVALID);
     }
     match form.get("export") {
-        Some(Entry::File(file)) => Ok((file.name.to_owned(), body.slice_ref(file.bytes))),
+        Some(Entry::File(file)) if file.bytes.len() <= file_most => {
+            Ok((file.name.to_owned(), body.slice_ref(file.bytes)))
+        }
         _ => Err(LARGE),
     }
 }
@@ -69,7 +89,7 @@ pub async fn ingest(
         return INVALID.answer();
     };
     changes_only_databases();
-    let body = match body.read_up_to(LARGEST).await {
+    let body = match body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -86,7 +106,7 @@ async fn taken(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Result<Value, Stop> {
-    let (name, file) = uploaded(headers, &body)?;
+    let (name, file) = uploaded(headers, &body, surface)?;
     authorized(db, which).await?;
     let looked = file.clone();
     let looked = apart(move || {
@@ -156,7 +176,11 @@ mod tests {
 
     fn form(parts: &str) -> Result<(String, Bytes), Stop> {
         let headers = headers(&[("content-type", "Multipart/Form-Data; boundary=x")]);
-        uploaded(&headers, &Bytes::from(format!("{parts}--x--\r\n")))
+        uploaded(
+            &headers,
+            &Bytes::from(format!("{parts}--x--\r\n")),
+            Surface::Live,
+        )
     }
 
     fn part(name: &str, rest: &str) -> String {
@@ -166,10 +190,13 @@ mod tests {
     #[test]
     fn a_file_comes_as_it_is_with_its_name_beside_it() {
         let body = Bytes::from_static(b"a,b");
-        let told = uploaded(&headers(&[(NAME, "list.csv")]), &body).unwrap();
+        let told = uploaded(&headers(&[(NAME, "list.csv")]), &body, Surface::Live).unwrap();
         assert_eq!(told, ("list.csv".to_owned(), body.clone()));
-        assert_eq!(uploaded(&headers(&[]), &body), Err(INVALID));
-        assert_eq!(uploaded(&headers(&[(NAME, "")]), &body), Err(INVALID));
+        assert_eq!(uploaded(&headers(&[]), &body, Surface::Live), Err(INVALID));
+        assert_eq!(
+            uploaded(&headers(&[(NAME, "")]), &body, Surface::Live),
+            Err(INVALID)
+        );
     }
 
     #[test]
@@ -187,7 +214,7 @@ mod tests {
         }
         assert_eq!(form(""), Err(INVALID));
         let headers = headers(&[("content-type", "multipart/form-data; boundary=x")]);
-        let none = uploaded(&headers, &Bytes::from_static(b"a"));
+        let none = uploaded(&headers, &Bytes::from_static(b"a"), Surface::Live);
         assert!(matches!(none, Err(Stop::Failed(_))));
     }
 

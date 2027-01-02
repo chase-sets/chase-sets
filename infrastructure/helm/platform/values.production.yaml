@@ -25,6 +25,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-admin"
     env:
@@ -70,6 +72,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-marketplace"
     env:
@@ -135,6 +139,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-public"
     env:
@@ -198,14 +204,13 @@ components:
     resources:
       requests:
         cpu: "250m"
-        memory: "512Mi"
+        memory: "768Mi"
       limits:
         cpu: "1"
         memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      near:
+        - "platform-api"
     env:
       - name: "MALLOC_ARENA_MAX"
         value: "2"
@@ -220,6 +225,8 @@ components:
       - name: "CHASE_SETS_CHECKOUT_CLOSED"
         value: "false"
       - name: "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
+        value: "false"
+      - name: "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         value: "false"
       - name: "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS"
         value: ""
@@ -269,8 +276,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
         value: "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
       - name: "CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"
@@ -466,14 +471,8 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PROJECTION_INLINE_APPLY_ENABLED"
-        value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"
@@ -542,8 +541,17 @@ components:
         value: "true"
       - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "false"
+      - name: "PRODUCTION_WALLET_FUNDING_APPROVED"
+        value: "false"
+      - name: "PRODUCTION_WALLET_FUNDING_REFERENCE"
+        value: ""
+      - name: "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
+        value: ""
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true"
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
@@ -560,8 +568,8 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,notifications,ordering,payments,platform-operations,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,commercial-terms,customer-feedback,identity,inventory,notifications,ordering,payments,platform-operations,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,commercial-terms:writes,customer-feedback:writes,identity:writes,inventory:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
         DATABASE_POOL_MAX: "3"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
@@ -577,10 +585,19 @@ components:
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_DEPLOYMENT_INSTANCE"
+        - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_MARKETPLACE_ORIGIN"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
+        - "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
+        - "PRODUCTION_WALLET_FUNDING_APPROVED"
+        - "PRODUCTION_WALLET_FUNDING_REFERENCE"
         - "SES_EVENT_TOPIC_ARN"
+        - "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         - "STRIPE_PUBLISHABLE_KEY"
+        - "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON"
         - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "DATABASE_URL_AUTH"
         - "DATABASE_URL_CATALOG"
@@ -603,19 +620,26 @@ components:
     resources:
       requests:
         cpu: "200m"
-        memory: "512Mi"
+        memory: "1Gi"
       limits:
         cpu: "1500m"
         memory: "1536Mi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      neverBeside:
+        - "platform-api"
+    priorityClass:
+      value: -10
+      preemptionPolicy: "Never"
+      description: "Gives way to the platform's pods that answer requests."
+    strategy:
+      type: "Recreate"
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""
       - name: "CHASE_SETS_IMPLEMENTATION_SHA"
+        value: ""
+      - name: "CHASE_SETS_PUBLIC_ORIGIN"
         value: ""
       - name: "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON"
         value: ""
@@ -676,8 +700,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"
@@ -1019,6 +1041,8 @@ components:
         value: "true"
       - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "false"
     envOverrides:
       WORKER_JOB_MAX_CONCURRENT_RUNNERS: "3"
       SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2"

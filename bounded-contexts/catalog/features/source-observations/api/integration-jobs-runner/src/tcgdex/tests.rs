@@ -41,8 +41,13 @@ fn profile() -> Value {
                     &["1st-edition", "firstEdition", "1st-edition-holofoil"]),
                 rule("reverse-holo", &["reverse", "reverseholo"], "Reverse Foil", 30,
                     &["reverse-holofoil", "reverse-holo", "reverse"]),
+                rule("parallel-set", &["parallel-set"], "Parallel Set", 30, &[]),
+                rule("energy-foil", &["energy", "energy-foil"], "Energy Foil", 31, &[]),
+                rule("firework-foil", &["firework", "firework-foil"], "Firework Foil", 32, &[]),
+                rule("set-logo", &["set-logo"], "Set Logo Stamp", 33, &[]),
                 rule("poke-ball", &["pokeball", "poke-ball"], "Poke Ball", 40, &[]),
                 rule("master-ball", &["masterball", "master-ball"], "Master Ball", 50, &[]),
+                rule("dusk-ball", &["duskball", "dusk-ball"], "Dusk Ball", 60, &[]),
             ],
             "unknownVariantLabelPrefix": "Unclassified Variant",
         },
@@ -145,6 +150,7 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
     assert!(beside.contains(&"tcgdex_en_a_1_poke_ball".to_owned()));
+    assert!(beside.contains(&"tcgdex_en_a_1_1st_edition".to_owned()));
     assert!(!beside.contains(&"tcgdex_en_a_1_holofoil".to_owned()));
 }
 
@@ -192,6 +198,80 @@ fn the_prints_of_a_card_are_told_apart() {
 }
 
 #[test]
+fn a_first_edition_stamp_is_a_print_of_its_own_without_its_mark() {
+    const ORDINARY: &[&str] = &["Standard Set*"];
+    const BOTH: &[&str] = &["Standard Set*", "1st Edition"];
+    let plain = json!({ "type": "normal", "size": "standard" });
+    let with = |members: Value| {
+        let mut detail = plain.clone();
+        detail
+            .as_object_mut()
+            .unwrap()
+            .extend(members.as_object().unwrap().clone());
+        detail
+    };
+    for (said, printed) in [
+        (json!({ "stamp": ["1st-edition"] }), BOTH),
+        (json!({ "stamp": ["1st edition"] }), BOTH),
+        (json!({ "stamp": [" 1st Edition "] }), BOTH),
+        (
+            json!({ "stamp": "1ST-EDITION", "subtype": "unlimited" }),
+            BOTH,
+        ),
+        (json!({ "stamp": ["1st-edition-error"] }), ORDINARY),
+        (json!({ "stamp": ["1st-movie"] }), ORDINARY),
+        (json!({ "stamp": ["1st  edition"] }), ORDINARY),
+        (json!({ "stamp": ["1st edition", "staff"] }), ORDINARY),
+        (
+            json!({ "stamp": ["1st edition"], "foil": "cosmos" }),
+            ORDINARY,
+        ),
+        (
+            json!({ "stamp": ["1st edition"], "size": "jumbo" }),
+            ORDINARY,
+        ),
+    ] {
+        let card = json!({
+            "variants": { "firstEdition": false, "normal": true },
+            "variants_detailed": [plain, with(said.clone()), with(said.clone())],
+        });
+        assert_eq!(read_in("E2", "ja", &card), printed, "{said}");
+    }
+
+    // It never takes the card's own key, whatever else TCGdex leaves out, and the ordinary print that is
+    // marked but not listed stays.
+    let stamped = json!([with(json!({ "stamp": ["1st Edition"] }))]);
+    for marks in [
+        json!({ "firstEdition": false, "normal": true }),
+        json!({ "firstEdition": true, "normal": true }),
+        Value::Null,
+    ] {
+        let card = json!({ "variants": marks, "variants_detailed": stamped });
+        assert_eq!(read_in("BW8a", "ja", &card), BOTH, "{marks}");
+    }
+    // Where it is all a card is marked as, it is the card.
+    let alone = json!({ "variants": { "firstEdition": true }, "variants_detailed": stamped });
+    assert_eq!(read_in("E1", "ja", &alone), ["1st Edition*"]);
+
+    // The editions share the card's products the same way with the mark and without it.
+    let of_both = json!({ "cardmarket": 784485, "tcgplayer": 613042 });
+    for mark in [true, false] {
+        let card = json!({
+            "variants": { "firstEdition": mark, "normal": true },
+            "variants_detailed": [
+                with(json!({ "stamp": ["1st-edition"], "thirdParty": of_both })),
+                with(json!({ "subtype": "unlimited", "thirdParty": of_both })),
+            ],
+        });
+        let prints = [
+            "Standard Set* tcgplayer product:613042",
+            "1st Edition tcgplayer product:613042:1st-edition",
+        ];
+        assert_eq!(read_in("ADV1", "ja", &card), prints, "{mark}");
+    }
+}
+
+#[test]
 fn ball_patterns_are_not_the_plain_reverse_foil() {
     let of = |foil: &str| json!({ "type": "reverse", "foil": foil });
     let (poke, master, plain) = (of("pokeball"), of("masterball"), of(""));
@@ -212,7 +292,7 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
     assert!(!listed(&[&poke], sold(7, &["normal"])));
     assert!(listed(&[], none.clone()));
     assert!(listed(&[&jumbo], none.clone()));
-    for other in [&plain, &of("energy"), &stamped] {
+    for other in [&plain, &stamped] {
         assert!(listed(&[&poke, other], none.clone()), "{other}");
     }
     assert!(listed(&[&poke], sold(7, &["normal", "reverse-holofoil"])));
@@ -220,6 +300,131 @@ fn ball_patterns_are_not_the_plain_reverse_foil() {
     // The mark that is left out was the card's own, and no other variant takes its key.
     let alone = json!({ "variants": { "reverse": true }, "variants_detailed": [master] });
     assert_eq!(read("SV2a", &alone), ["Master Ball"]);
+}
+
+#[test]
+fn a_reverse_foil_is_named_by_its_look() {
+    let sold_as = self::sold;
+    let of = |foil: &str| json!({ "type": "reverse", "foil": foil });
+    let named = |set: &str, reverses: &[Value]| {
+        let mut details = vec![json!({ "type": "normal" })];
+        details.extend(reverses.iter().cloned());
+        let marks = json!({ "normal": true, "reverse": true });
+        let names = read(
+            set,
+            &json!({ "variants": marks, "variants_detailed": details }),
+        );
+        names[1..].join(", ")
+    };
+    let logo = json!({ "type": "reverse", "stamp": ["set-logo"] });
+    for (set, reverses, names) in [
+        ("sv1", vec![of("")], "Reverse Foil"),
+        ("me02.5", vec![of("energy")], "Energy Foil"),
+        (
+            "me02.5",
+            vec![of("duskball"), of("energy")],
+            "Energy Foil, Dusk Ball",
+        ),
+        (
+            "M2a",
+            vec![of(""), of("energy")],
+            "Reverse Foil, Energy Foil",
+        ),
+        ("dp5", vec![of(""), of("league")], "Reverse Foil"),
+        ("sve", vec![of("tinsel")], "Parallel Set"),
+        ("sve", vec![of("energy"), of("tinsel")], "Energy Foil"),
+        ("sve", vec![of("energy"), of("firework")], "Parallel Set"),
+        ("lc", vec![of("")], "Firework Foil"),
+        ("ex7", vec![logo.clone()], "Set Logo Stamp"),
+        ("ex15", vec![of("")], "Set Logo Stamp"),
+        ("bw1", vec![logo], "Reverse Foil"),
+    ] {
+        assert_eq!(named(set, &reverses), names, "{set} {reverses:?}");
+    }
+
+    // The look moves neither the card's own print nor its product, and a jumbo has none.
+    let holo = json!({
+        "variants": { "normal": true, "reverse": true },
+        "variants_detailed": [{ "type": "normal" }, { "type": "reverse" }],
+        "pricing": sold_as(12, &["holofoil", "reverse-holofoil"]),
+    });
+    for (set, name) in [("ex7", "Set Logo Stamp"), ("lc", "Firework Foil")] {
+        let reverse = format!("{name} tcgplayer product:12:reverse-holofoil");
+        let prints = ["Standard Set Foil* tcgplayer product:12", &reverse];
+        assert_eq!(read(set, &holo), prints);
+    }
+    let jumbo = json!({ "variants": { "normal": true }, "variants_detailed": [
+        { "type": "normal" }, { "type": "reverse", "size": "jumbo" },
+    ] });
+    assert_eq!(read("ex7", &jumbo), ["Standard Set*"]);
+    assert_eq!(named("swsh1", &[of("quickball")]), "Reverse Foil");
+
+    // A stored profile version can have no rule for a name.
+    let mut older = profile();
+    let rules = older["normalizedObservationMapping"]["variantRules"].as_array_mut();
+    let known = ["standard", "holofoil", "reverse-holo", "poke-ball"];
+    rules
+        .unwrap()
+        .retain(|rule| known.contains(&rule["variantKey"].as_str().unwrap()));
+    for foil in ["duskball", "energy", "tinsel"] {
+        let card = json!({ "variants": { "normal": true, "reverse": true },
+            "variants_detailed": [{ "type": "normal" }, of(foil), of("pokeball")] });
+        let printed = variants::printed(&older, &card).into_iter();
+        let names: Vec<_> = printed.map(|variant| variant.name).collect();
+        assert_eq!(names, ["Standard Set", "Reverse Foil", "Poke Ball"]);
+    }
+
+    // A look beside a plain one has its own product, and the card's reverse foil keeps its key.
+    let sold = |foil: &str, product: u32| json!({ "type": "reverse", "foil": foil, "thirdParty": { "tcgplayer": product } });
+    let card = json!({
+        "variants": { "normal": true, "reverse": true },
+        "variants_detailed": [
+            { "type": "normal", "thirdParty": { "tcgplayer": 1 } }, sold("duskball", 2), sold("energy", 3),
+        ],
+    });
+    let prints = [
+        "Standard Set* tcgplayer product:1",
+        "Energy Foil tcgplayer product:3",
+        "Dusk Ball tcgplayer product:2",
+    ];
+    assert_eq!(read("me02.5", &card), prints);
+    let keys = variants::printed(&profile(), &card).into_iter();
+    let keys: Vec<_> = keys.map(|variant| variant.key).collect();
+    assert_eq!(keys, ["standard", "reverse-holo", "dusk-ball"]);
+}
+
+#[test]
+fn the_cards_of_a_gallery_have_its_rarities() {
+    let rarity = |set: &str, number: &str, language: &str| {
+        let place = Place {
+            language,
+            ..of(set)
+        };
+        let card = json!({ "localId": number, "rarity": "Rare" });
+        variants::corrected(&card, place).unwrap()["rarity"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (set, number, expected) in [
+        ("swsh9tg", "TG12", "Trainer Gallery Holo Rare"),
+        ("swsh9tg", "TG13", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh10tg", "TG23", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh11tg", "TG12", "Trainer Gallery Holo Rare V or VMAX"),
+        ("swsh12tg", "TG23", "Trainer Gallery Ultra Rare"),
+        ("swsh12tg", "TG30", "Trainer Gallery Secret Rare"),
+        ("swsh12.5gg", "GG34", "Galarian Gallery Holo Rare"),
+        ("swsh12.5gg", "GG35", "Galarian Gallery Ultra Rare"),
+        ("swsh12.5gg", "GG67", "Galarian Gallery Secret Rare"),
+        ("swsh12.5gg", "GG71", "Rare"),
+        ("swsh12.5gg", "GG0", "Rare"),
+        ("swsh12.5gg", "GG", "Rare"),
+        ("swsh12.5gg", "GG+1", "Rare"),
+        ("swsh12.5", "GG01", "Rare"),
+    ] {
+        assert_eq!(rarity(set, number, "en"), expected, "{set} {number}");
+        assert_eq!(rarity(set, number, "fr"), "Rare");
+    }
 }
 
 #[test]
@@ -369,7 +574,7 @@ fn what_tcgdex_records_wrongly_is_put_right() {
     let logo = json!({ "variants": ordinary, "variants_detailed": [
         { "type": "normal" }, { "type": "normal", "stamp": ["set-logo"] },
     ] });
-    assert_eq!(read("ex13", &logo), ["Standard Set*", "Reverse Foil"]);
+    assert_eq!(read("ex13", &logo), ["Standard Set*", "Set Logo Stamp"]);
     assert_eq!(read("ex5", &logo), ["Standard Set*"]);
     let reverse = json!({ "variants": { "reverse": true } });
     assert_eq!(read("base1", &reverse), ["Standard Set*"]);
@@ -459,8 +664,6 @@ fn a_japanese_holo_that_tcgdex_marks_as_ordinary_is_a_foil() {
         ("S8b", "ja", "003", 184, FOIL),
         ("S8b", "ja", "154", 184, FOIL),
         ("S8b", "ja", "001", 184, STANDARD),
-        ("SM12a", "ja", "006", 173, FOIL),
-        ("SM8b", "ja", "110", 150, FOIL),
         ("SV8a", "ja", "100", 187, FOIL),
         ("M2a", "ja", "010", 193, FOIL),
         ("E1", "ja", "103", 128, FOIL),
@@ -499,6 +702,101 @@ fn a_japanese_holo_that_tcgdex_marks_as_ordinary_is_a_foil() {
     holo["variants"]["holo"] = true.into();
     let read = variants::corrected(&holo, place).unwrap();
     assert_eq!(read["variants"], holo["variants"]);
+}
+
+#[test]
+fn a_card_without_a_rarity_mark_has_its_mirror_in_two_japanese_sets() {
+    const STANDARD: &[&str] = &["Standard Set*"];
+    const FOIL: &[&str] = &["Standard Set Foil*"];
+    const MIRRORED: &[&str] = &["Standard Set*", "Reverse Foil"];
+    const FOIL_MIRRORED: &[&str] = &["Standard Set Foil*", "Reverse Foil"];
+    let card = |set: &str, number: &str, rarity: &str, kind: &str| {
+        let count = if set == "SM8b" { 150 } else { 173 };
+        json!({
+            "localId": number, "name": "A card", "rarity": rarity,
+            "set": { "cardCount": { "official": count } },
+            "variants": { "normal": kind == "normal", "holo": kind == "holo", "reverse": false },
+            "variants_detailed": [{ "type": kind }],
+        })
+    };
+    for (set, number, language, rarity, kind, printed) in [
+        ("SM12a", "135", "ja", "None", "normal", MIRRORED),
+        ("SM12a", "135", "JA", "None", "normal", MIRRORED),
+        ("SM12a", "006", "ja", "None", "normal", FOIL_MIRRORED),
+        ("SM8b", "001", "ja", "None", "normal", MIRRORED),
+        ("SM8b", "110", "ja", "None", "normal", FOIL_MIRRORED),
+        ("SM12a", "021", "ja", "Rare Holo", "holo", FOIL),
+        ("SM12a", "001", "ja", "Double rare", "holo", FOIL),
+        ("SM12a", "174", "ja", "Ultra Rare", "holo", FOIL),
+        ("SM12a", "011", "ja", "None", "normal", FOIL),
+        ("SM12a", "012", "ja", "Rare Holo", "holo", MIRRORED),
+        ("SM12a", "135", "th", "None", "normal", STANDARD),
+        ("SM12", "001", "ja", "None", "normal", STANDARD),
+    ] {
+        let read = read_in(set, language, &card(set, number, rarity, kind));
+        assert_eq!(read, printed, "{set}-{number} in {language}");
+    }
+
+    // Whatever TCGdex marks or TCGplayer sells, the ordinary print is the card itself.
+    let filled = json!([{ "type": "normal", "size": "standard", "variantId": "generated" }]);
+    let ordinary = json!({ "normal": true, "holo": false, "reverse": false });
+    let none = json!({ "normal": false, "holo": false, "reverse": false });
+    for (number, rarity, about, printed) in [
+        ("135", "None", json!({}), MIRRORED),
+        ("135", "None", json!({ "variants": none }), MIRRORED),
+        (
+            "135",
+            "None",
+            json!({ "variants": ordinary, "variants_detailed": filled }),
+            MIRRORED,
+        ),
+        (
+            "006",
+            "None",
+            json!({ "variants": ordinary, "variants_detailed": filled }),
+            FOIL_MIRRORED,
+        ),
+        (
+            "012",
+            "Rare Holo",
+            json!({ "variants": { "holo": true }, "variants_detailed": filled }),
+            MIRRORED,
+        ),
+        (
+            "012",
+            "Rare Holo",
+            json!({ "variants": { "holo": true }, "pricing": sold(7, &["holofoil"]) }),
+            MIRRORED,
+        ),
+    ] {
+        let mut card = card("SM12a", number, rarity, "normal");
+        let members = card.as_object_mut().unwrap();
+        members.shift_remove("variants");
+        members.shift_remove("variants_detailed");
+        members.extend(about.as_object().unwrap().clone());
+        let read = read_in("SM12a", "ja", &card);
+        // Without what it is sold as, which is told beside each.
+        let names: Vec<_> = read
+            .iter()
+            .map(|of| of.split(" tcgplayer").next().unwrap())
+            .collect();
+        assert_eq!(names, printed, "{number} {about}");
+    }
+
+    // Two cards of SM12a have each other's rarity at TCGdex.
+    for (number, rarity, language, told) in [
+        ("011", "None", "ja", "Rare Holo"),
+        ("012", "Rare Holo", "ja", "No rarity mark"),
+        ("012", "Rare Holo", "th", "Rare Holo"),
+    ] {
+        let place = Place {
+            language,
+            ..of("SM12a")
+        };
+        let card = card("SM12a", number, rarity, "normal");
+        let read = variants::corrected(&card, place).unwrap();
+        assert_eq!(read["rarity"], told, "{number} in {language}");
+    }
 }
 
 #[test]
@@ -812,6 +1110,35 @@ fn a_gallery_card_has_its_picture_under_the_main_set() {
     assert_eq!(
         told,
         (named.into(), json!([format!("{named}/high.webp")]), true)
+    );
+}
+
+#[test]
+fn a_card_that_tcgdex_has_no_picture_of_has_that_of_pokemon_tcg_data() {
+    let pictured = |image: Value| {
+        let about = json!({ "id": "ecard2", "name": "Aquapolis", "cards": [] }).to_string();
+        let card = json!({
+            "id": "ecard2-H01", "localId": "H01", "name": "Ampharos", "image": image,
+            "variants": { "normal": true, "reverse": true },
+        });
+        let set = Set::read(&about).unwrap();
+        let payloads = plan().payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+        let [first, second] = payloads.unwrap().try_into().unwrap();
+        assert!(first["imageDisclaimer"].is_null());
+        let said = second["imageDisclaimer"].as_str().unwrap();
+        let of = said.split_once(" provides one image for this").unwrap().0;
+        let [base, urls] = ["imageBaseUrl", "sourceImageUrls"].map(|of| first[of].clone());
+        (base, urls, of.to_owned())
+    };
+    // The address is that of the file itself.
+    let there = json!("https://images.pokemontcg.io/ecard2/H1_hires.png");
+    let told = (there.clone(), json!([there]), "Pokemon TCG Data".into());
+    assert_eq!(pictured(Value::Null), told);
+    let named = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
+    let urls = json!([format!("{named}/high.webp")]);
+    assert_eq!(
+        pictured(named.into()),
+        (named.into(), urls, "TCGDex".into())
     );
 }
 

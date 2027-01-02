@@ -385,6 +385,44 @@ async function limits({ native, ask, both, note, state }: Jobs) {
   for (const [how, which] of came) note(`e-${how}`, which.join(", "));
 }
 
+/** What an amount is read as in each column that takes one, and a file of them that is sent again. */
+async function cents({ native, ask, both, note, state }: Jobs) {
+  const amounts = [
+    ...["0.3500", "0.3501", "12.500", "4.5000000", "0.0000", "0.0049", "0.0100", "10.505", "5.", ".5000"],
+    ...["1,050.0000", "$1,050.5000", "9999999999.9900", "10000000000.0000"],
+  ];
+  const told = async ({ batch }: Asked) =>
+    (
+      await all(
+        native,
+        `SELECT status,acquisition_cost_amount::text AS cost,source_price_amount::text AS source,listing_price_amount::text AS price
+           FROM inventory_import_batch_rows WHERE batch_id=$1 ORDER BY row_number`,
+        [batch],
+      )
+    ).map(({ status, cost, source, price }) => (status === "accepted" ? (price ?? source ?? cost) : status));
+  const mine = await ask(
+    own(
+      ...amounts.flatMap((amount): Values[] => [
+        { ...good, acquisitionCostAmount: amount, acquisitionCostCurrencyCode: "USD" },
+        { ...good, sourcePriceAmount: amount },
+        { ...good, listingPriceAmount: amount, listingPriceCurrencyCode: "USD", listingQuantityCap: "1" },
+      ]),
+    ),
+  );
+  await both("e-cents");
+  const read = await told(mine);
+  for (const [n, amount] of amounts.entries()) note(`e-cents-${amount}`, read.slice(n * 3, n * 3 + 3).join(", "));
+  const listed = file(
+    "tcgplayer-csv",
+    amounts.map((Price) => ({ SKU: "5001", ...priced, Price })),
+  );
+  for (const tag of ["e-cents-listed", "e-cents-listed-again"]) {
+    const asked = await ask(listed);
+    await both(tag);
+    note(`${tag}-says`, await state(native, asked), (await told(asked)).join(", "));
+  }
+}
+
 const none = "repeat('0',64)";
 const input = (set: string) =>
   [`UPDATE inventory_import_batch_job_inputs SET ${set} WHERE input_id=$1`, "input"] as const;
@@ -933,7 +971,7 @@ async function cutover(jobs: Jobs) {
 }
 
 const cases: Readonly<Record<string, (jobs: Jobs) => Promise<void>>> = {
-  ...{ schedule, sources, links, values, limits, changed, attempts, claims, leftovers },
+  ...{ schedule, sources, links, values, limits, cents, changed, attempts, claims, leftovers },
   ...{ interrupted, interruptedUnits, handover, refused, heard, cutover },
 };
 
@@ -1008,6 +1046,25 @@ const RECEIPTS: string[] = [
   "e-limits=ran 73 73 20 0 | processed 73",
   "e-accepted=2026-02-28T10:00:00Z, 2026-04-30T10:00:00Z, 2025-12-31T10:00:00Z, 1900-01-01T10:00:00Z, 2024-02-29T10:00:00Z, 2000-02-29T10:00:00Z, 1900-02-28T10:00:00Z, 2026-11-30T24:00:00Z, 2026-11-30T24:00:00.000Z, 2026-11-30T23:59:59Z, 2026-11-30T10:00:00+15:59, 2026-11-30T10:00:00-15:59, 2026-11-30T10:00:00-00:00, 2026-11-30T10:00:00.1Z, 2026-11-30T10:00:00.123456789Z, 2026-11-30T10:00:00.9999999Z, 2147483647, 9999999999.99, 9999999999.99, 9999999999.99",
   "e-rejected=2026-02-29T10:00:00Z, 2026-02-30T10:00:00Z, 2026-02-31T10:00:00Z, 2026-02-32T10:00:00Z, 2026-04-31T10:00:00Z, 2025-12-32T10:00:00Z, 1899-12-31T10:00:00Z, 2026-13-01T10:00:00Z, 2026-00-10T10:00:00Z, 2026-01-00T10:00:00Z, 2024-02-30T10:00:00Z, 1900-02-29T10:00:00Z, 0000-01-01T10:00:00Z, 0001-01-01T10:00:00Z, 9999-12-31T10:00:00Z, +02026-11-30T10:00:00Z, 2026-11-30T24:00:00.001Z, 2026-11-30T24:00:01Z, 2026-11-30T24:01:00Z, 2026-11-30T25:00:00Z, 2026-11-30T23:60:00Z, 2026-11-30T23:59:60Z, 2026-11-30T10:00Z, 2026-11-30T10:00:00, 2026-11-30T10:00:00z, 2026-11-30T10:00:00 Z, 2026-11-30T10:00:00+16:00, 2026-11-30T10:00:00-16:00, 2026-11-30T10:00:00+23:59, 2026-11-30T10:00:00-23:59, 2026-11-30T10:00:00+24:00, 2026-11-30T10:00:00-24:00, 2026-11-30T10:00:00+05:60, 2026-11-30T10:00:00-05:60, 2026-11-30T10:00:00+0900, 2026-11-30T10:00:00+09, 2026-11-30T10:00:00.1234567891Z, 2026-11-30T10:00:00.Z, 2026-11-30t10:00:00Z, 2026-11-30 10:00:00Z, 2147483648, -2147483648, -2147483649, 1e300, 1e400, 10000000000, 10000000000, 10000000000, 010000000000.00, 010000000000.00, 010000000000.00, 2147483647, 2147483648",
+  "e-cents=ran 42 42 17 0 | processed 42",
+  "e-cents-0.3500=0.35, 0.35, 0.35",
+  "e-cents-0.3501=rejected, rejected, rejected",
+  "e-cents-12.500=12.50, 12.50, 12.50",
+  "e-cents-4.5000000=4.50, 4.50, 4.50",
+  "e-cents-0.0000=0.00, 0.00, rejected",
+  "e-cents-0.0049=rejected, rejected, rejected",
+  "e-cents-0.0100=0.01, 0.01, 0.01",
+  "e-cents-10.505=rejected, rejected, rejected",
+  "e-cents-5.=rejected, rejected, rejected",
+  "e-cents-.5000=rejected, rejected, rejected",
+  "e-cents-1,050.0000=rejected, rejected, rejected",
+  "e-cents-$1,050.5000=rejected, rejected, rejected",
+  "e-cents-9999999999.9900=9999999999.99, 9999999999.99, 9999999999.99",
+  "e-cents-10000000000.0000=rejected, rejected, rejected",
+  "e-cents-listed=ran 14 14 7 0 | processed 14",
+  "e-cents-listed-says=completed completed 14/14 attempt 0 Import validation completed. | 0.35, rejected, 12.50, 4.50, rejected, rejected, 0.01, rejected, rejected, rejected, 1050.00, 1050.50, 9999999999.99, rejected",
+  "e-cents-listed-again=ran 14 14 7 0 | processed 14",
+  "e-cents-listed-again-says=completed completed 14/14 attempt 0 Import validation completed. | 0.35, rejected, 12.50, 4.50, rejected, rejected, 0.01, rejected, rejected, rejected, 1050.00, 1050.50, 9999999999.99, rejected",
   "f-changed=ran 88 33 33 55 | processed 88",
   "f-by its units=failed processing 2/3 attempt 0 Validated row. import_validation_failed_reconciliation_required (1 completed attempt 1 accepted; 1 failed attempt 1 rejected import_validation_failed_reconciliation_required; 1 queued attempt 0) | the row is gone, a value of the row, the row's other values, the row's number, a name in the row, the row's hash, the row's place, the row's proof, the side of the row's proof, the row's proof is short",
   "f-by its units=failed processing 1/3 attempt 0 Validated row. import_validation_failed_reconciliation_required (1 failed attempt 1 rejected import_validation_failed_reconciliation_required; 2 queued attempt 0) | the source is gone, the source's hash, the source's count, the source's kind, the source's kind is unknown, the source's mode, the source's location, the source's adapter, the source's version, the source has no version, the source's account, the job's hash, the job's count, the job's version, the job's source is none, the job's account is none",
@@ -1178,19 +1235,19 @@ const REFUSALS: string[] = [
   "This language isn'...'t stocked.",
   "This price needs a currency. Put a code such as USD in the file's Currency column.",
   "This printing isn'...'t stocked.",
-  "We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.",
+  "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00.",
   "We couldn'...'s details from TCGplayer yet, so it isn't stocked. We keep trying.",
   "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
   "You chose to ignore this item, so it isn't stocked.",
   "acquisitionCostAmount and acquisitionCostCurrencyCode must be supplied together.",
   "acquisitionCostAmount is too large.",
-  "acquisitionCostAmount must be a zero-or-greater decimal amount.",
+  "acquisitionCostAmount must be a zero-or-greater amount with at most two decimals.",
   "acquisitionCostCurrencyCode must be an uppercase three-letter ISO-4217 code.",
   "acquisitionOccurredAt must be a valid timezone-bearing RFC3339 instant.",
   "add imports require totalQuantity to be a non-zero whole number.",
   "listingPriceAmount is required when listingQuantityCap is set.",
   "listingPriceAmount is too large.",
-  "listingPriceAmount must be a positive decimal amount.",
+  "listingPriceAmount must be a positive amount with at most two decimals.",
   "listingPriceCurrencyCode is required when listingPriceAmount is set.",
   "listingPriceCurrencyCode must be a three-letter ISO-4217 code.",
   "listingQuantityCap cannot exceed totalQuantity.",
@@ -1199,7 +1256,7 @@ const REFUSALS: string[] = [
   "listingQuantityCap must be a positive whole number.",
   "replace imports require totalQuantity to be zero or greater.",
   "sourcePriceAmount is too large.",
-  "sourcePriceAmount must be a zero-or-greater decimal amount.",
+  "sourcePriceAmount must be a zero-or-greater amount with at most two decimals.",
   "storageLocationId or defaultStorageLocationId is required.",
   "totalQuantity is required.",
   "totalQuantity is too large.",

@@ -1,0 +1,252 @@
+name: Native Browser
+
+# Runs a required browser suite with the API's native host in front of the TypeScript API, as every deployed
+# environment has it. It tells how much of the API the host answered itself and lists the routes it left to the
+# TypeScript API, by their patterns. With relays refused the host answers alone: what it would have handed over fails
+# there, and is listed too. A refusal alone does not fail the run, only a spec that needed the answer does. With all
+# contexts besides, the TypeScript API is not even started.
+# Everything here is synthetic: the sandbox's database ends with the job, and there is no secret and no environment.
+# With all contexts the host asks stand-ins for the providers. Logs of this repository are public, so a branch that must stay private is
+# tried elsewhere.
+#
+# The required jobs still have the TypeScript API alone. Once this has passed for some days they are to run this way
+# themselves, and this workflow ends. It is not meant to stand beside them for good.
+on:
+  schedule:
+    - cron: "3 3 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: The required browser job whose specs are run.
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - marketplace
+          - admin
+          - public
+      contexts:
+        description: What the host answers, by comma. "preview" stands for all that a preview's host answers, "all" for all that it can.
+        required: true
+        default: preview
+        type: string
+      relays:
+        description: Whether requests the host does not answer go on to the TypeScript API or are refused.
+        required: true
+        default: counted
+        type: choice
+        options:
+          - counted
+          - refused
+
+permissions: {}
+
+# One run at a time in the whole repository. The next one waits; GitHub keeps only the latest waiting.
+concurrency:
+  group: native-browser
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: Look For Something New
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      # A day without a change of main has nothing to find. What is asked for by hand always runs.
+      - name: Compare main with the last scheduled run that passed
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          due=true
+          if [ "$EVENT" = schedule ]; then
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/native-browser.yml/runs?branch=main&event=schedule&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')"
+            if [ "$passed" = "$GITHUB_SHA" ]; then
+              due=false
+              echo "Main is still $GITHUB_SHA, which passed." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
+  host:
+    name: Build The Native Host
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Build the host
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path deployables/platform-api/native/Cargo.toml \
+            --target-dir "$RUNNER_TEMP/native-host" --bin chase-sets-platform-api
+
+      - name: Hand the host to the suites
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-browser-host
+          path: ${{ runner.temp }}/native-host/debug/chase-sets-platform-api
+          if-no-files-found: error
+          retention-days: 1
+
+  # The steps of the required jobs (platform-pr.yml, corten-*-browser) with the same caches, which this job only reads.
+  browser:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    needs: host
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON((inputs.suite || 'all') == 'all' && '["marketplace","admin","public"]' || format('["{0}"]', inputs.suite || 'all')) }}
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The sandbox Postgres starts from its digest-pinned mirror with Docker Hub unreachable.
+      - uses: ./.github/actions/block-docker-hub
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Export the pilot's text, tokens and nav
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/corten
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            deployables/corten-pilot/target
+          key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
+
+      - name: Rust version for the host cache key
+        id: rust
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: deployables/platform-worker/native/target
+          key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # Cargo compares only file times. A build saved after this job's checkout would pass for a build of its files.
+      - name: Make the checked-out files newer than the restored build
+        run: git ls-files -z | xargs -0 touch -c -h
+
+      - name: Build the Corten app
+        timeout-minutes: 25
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p "corten-pilot-$SUITE"
+
+      - name: Build the native Discovery host
+        timeout-minutes: 25
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+        working-directory: deployables/platform-worker/native
+        run: cargo build --locked --features discovery-projections --bin discovery-projections
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: native-browser-host
+          path: ${{ runner.temp }}/native-host
+
+      - name: Resolve Playwright Chromium cache
+        id: browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
+
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.browser-cache.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.key }}
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_SITE: native-browser
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Run the suite through the native host
+        id: specs
+        timeout-minutes: 40
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CHASE_SETS_DEV_NATIVE_API: ${{ inputs.contexts || 'preview' }}
+          RELAYS: ${{ inputs.relays || 'counted' }}
+        run: |
+          set -euo pipefail
+          export PLATFORM_API_NATIVE_BINARY="$RUNNER_TEMP/native-host/chase-sets-platform-api"
+          chmod +x "$PLATFORM_API_NATIVE_BINARY"
+          if [ "$RELAYS" = refused ]; then export PLATFORM_API_RELAYS=refused; fi
+          node scripts/native-browser.mjs "$SUITE"
+
+      # As in the required jobs: no raw Playwright artifact leaves the job.
+      - name: Print the failed tests' page snapshots
+        if: failure() && steps.specs.outcome == 'failure'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
+            while IFS= read -r -d '' file; do
+              echo "::group::${file#artifacts/playwright/test-results/}"
+              head -c 16000 "$file"
+              echo
+              echo "::endgroup::"
+            done
+
+  # As every scheduled workflow: one issue while it fails, closed by the run that passes again. First attempts only, since
+  # a run that is repeated can end after a newer one.
+  report:
+    name: Report The Scheduled Run
+    needs: [due, host, browser]
+    if: always() && github.event_name == 'schedule' && github.run_attempt == 1 && needs.due.outputs.due != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/report-scheduled-workflow-alert
+        with:
+          github-token: ${{ github.token }}
+          workflow-name: Native Browser
+          alert-status: ${{ needs.browser.result == 'success' && 'success' || 'failure' }}
+          alert-summary: The browser suites with the API's native host in front. See this run's jobs and their summaries.

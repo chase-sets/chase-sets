@@ -866,6 +866,17 @@ describe("TCGdex client", () => {
     });
 
     it.each([
+      ["sm3.5", "1", "sm/sm35"],
+      ["sm7.5", "78", "sm/sm75"],
+    ])("finds the picture of a card from %s in the folder without the dot", async (setId, localId, folder) => {
+      const [observation] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/${folder}/${localId}`;
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it.each([
       ["S8b", "242", "S/S8b"],
       ["S12a", "258", "S/S12a"],
       ["SM8b", "120", "SM/SM8b"],
@@ -878,6 +889,42 @@ describe("TCGdex client", () => {
       const imageBaseUrl = `https://assets.tcgdex.net/ja/${folder}/${localId}`;
       expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
       expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    describe("a card TCGdex has no picture of and pokemon-tcg-data has", () => {
+      const listed = { setId: "ecard2", localId: "H01", name: "Ampharos", variants: { holo: true } };
+      const imageUrl = "https://images.pokemontcg.io/ecard2/H1_hires.png";
+
+      it("gets that picture, by its address as it is", async () => {
+        const [observation] = await importCard(listed);
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: imageUrl, imageUrls: [imageUrl] });
+        expect(observation?.sourcePayload).not.toHaveProperty("image");
+      });
+
+      it("keeps the picture TCGdex names", async () => {
+        const image = "https://assets.tcgdex.net/en/ecard/ecard2/H01";
+        const [observation] = await importCard({ ...listed, image });
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+      });
+
+      it.each([
+        ["another name", { name: "Arcanine" }],
+        ["another number", { localId: "H99" }],
+        ["another set", { setId: "ecard1" }],
+        ["another language", { languageCode: "de" }],
+      ])("gets none with %s", async (_what, changed) => {
+        const [observation] = await importCard({ ...listed, ...changed });
+
+        expect(observation?.normalized).toMatchObject({ imageBaseUrl: null, imageUrls: [] });
+      });
+
+      it("says whose picture another finish shows", async () => {
+        const observations = await importCard({ ...listed, variants: { holo: true, reverse: true } });
+
+        expect(observations[1]?.normalized.imageDisclaimer).toMatch(/^Pokemon TCG Data provides one image/);
+      });
     });
 
     it("guesses no picture for a Japanese set TCGdex has none of", async () => {

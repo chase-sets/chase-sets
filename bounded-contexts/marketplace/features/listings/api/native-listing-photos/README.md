@@ -7,6 +7,8 @@ It selects nothing and has no route or job of its own.
 
 - `photos` folds the photos a listing was ever given from its events, `hydrated` reads one that was
   stored without the newer members, and `recorded` is a new one as an upload records it.
+- `elsewhere` reads the addresses at which a marketplace can fetch the photos of a seller's listings that are on sale.
+- `sides` tells a seller the photos of a draft, and takes their word on which show the front and the back.
 - `draft` says whether a draft is open, how many more photos it takes, and whether it has a photo
   already, by the hash of its bytes.
 - `limits` reads the `marketplace.listing-gate` policy document in force, or the launch values
@@ -16,11 +18,13 @@ It selects nothing and has no route or job of its own.
   in the bucket. After a failure it removes what was kept. It also makes a kept copy into a JPEG. The feature
   `studio` is for a user that needs no `postgres`.
 - `postgres::read` reads a seller's drafts. `postgres::add` puts a photo into one, in the last place
-  and without saying which side it shows, and is safe to repeat.
+  and without saying which side it shows, and is safe to repeat. Its caller can name the graded card
+  the photo shows (`is_card`), and a draft that is of another one then takes no photo.
 
 Account, listing, bytes, content type and the context to record under are the caller's. A photo is
 recorded under the version of the draft that was judged, and judged again up to five times when the
-draft changed meanwhile. When it is not known whether a photo was recorded, its files stay.
+draft changed meanwhile. When it is not known whether a photo was recorded, its files stay. A photo that
+a try before recorded counts as added, also where the listing was put on sale or the photo taken out since.
 
 The sizes, keys, addresses and events are those of the TypeScript for the same photo, which the
 parity spec of the eBay listing photos job shows with every stored file compared by its hash. It

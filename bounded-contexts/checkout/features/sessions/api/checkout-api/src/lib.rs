@@ -10,6 +10,7 @@ mod cart_attempt;
 mod cart_commands;
 mod cart_merge;
 mod cart_state;
+mod confirm;
 mod delivered_quote;
 #[cfg(test)]
 mod incumbent_tests;
@@ -31,6 +32,7 @@ mod offer_match;
 mod others;
 mod payments;
 mod readiness;
+mod receipts;
 mod routes;
 mod sell_list;
 mod session_address;
@@ -44,7 +46,7 @@ mod sessions;
 mod signals;
 mod support;
 
-pub use routes::{CONTEXT, READ_BY_CHANGES};
+pub use routes::{ASKING_STRIPE, CONTEXT, READ_BY_CHANGES};
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use http::StatusCode;

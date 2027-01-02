@@ -24,8 +24,9 @@ const account = (credits: Readonly<Record<string, unknown>>): Reply => ({
 export const well = account({ credits_remaining: 900, total_credits_consumed: 100 });
 
 /** The body, with the host that the native side has for the address of a sample product of TCGplayer. */
-export const sameHost = ({ text }: Answer) =>
-  readable(text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/"));
+export const neutralHost = (text: string) =>
+  text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/");
+export const sameHost = ({ text }: Answer) => readable(neutralHost(text));
 
 /** Both sides with a stand-in for Scrydex, and what one of the two pages is asked with. */
 export const providers = (bench: Bench, scrydex: Scrydex, page = path) => {
@@ -242,7 +243,6 @@ export const leftAlone = withScrydex(async (bench, scrydex) => {
     "no team": { SCRYDEX_TEAM_ID: "" },
     "another environment": { DEPLOYMENT_ENVIRONMENT: "test" },
     production: { DEPLOYMENT_ENVIRONMENT: "production" },
-    "a window for requests": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
     "a setting that means nothing": { CATALOG_INTEGRATION_WORKER_MODE: "sometimes" },
     "another address": { NATIVE_SCRYDEX_ACCOUNT_BASE_URL: "http://example.test" },
   } as Readonly<Record<string, Settings>>)) {

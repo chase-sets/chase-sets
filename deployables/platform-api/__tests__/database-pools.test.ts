@@ -10,7 +10,6 @@ import type { InventoryServices } from "@chase-sets/inventory/server";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createRealtimeOutboxWakeSignal } from "@chase-sets/platform-runtime/realtime";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
-import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import type { PricingServices } from "@chase-sets/pricing/server";
 import { createPlatformApiHost } from "../src/app";
 import type { PlatformApiBaseConfig } from "../src/config";
@@ -191,6 +190,9 @@ describe("platform api listener connections", () => {
   });
 
   it("has exactly one connection for every listener the process can hold at once", async () => {
+    // The projection-operation waiter is the work-signal pool's only listener; its cap still allows two.
+    const WORK_SIGNAL_LISTENERS = 1;
+    expect(WORK_SIGNAL_LISTENER_POOL_MAX).toBeGreaterThanOrEqual(WORK_SIGNAL_LISTENERS);
     const pools = createPlatformApiPools(hosted);
     const lifecycle = createRuntimeLifecycleRegistry();
     const listenerPools = { control: pools.workSignal, ...pools.contextWaiters };
@@ -216,10 +218,6 @@ describe("platform api listener connections", () => {
       lifecycle,
       notificationWaiterPool: pools.workSignal,
     });
-    const workSignalStore = createPostgresWorkSignalStore(
-      { query: async () => ({ rows: [], rowCount: 0 }) },
-      { readConsistencyGateway: { waitForReadinessNotifications: true, readinessListenerPool: pools.workSignal } },
-    );
     const liveStores = bindRealtimeLiveStores(runtime.mountedContexts);
     const realtimeWakes = selectRealtimeWakeListenerPools(liveStores).listenerPools.map((pool) =>
       createRealtimeOutboxWakeSignal(pool),
@@ -231,31 +229,20 @@ describe("platform api listener connections", () => {
         catalog.sourceObservations.waitForIntegrationJobEvents("job", aborted.signal),
         inventory.importBatches.waitForImportBatchJobEvents("job", aborted.signal),
         controlPlane.waitForProjectionOperationEvents({ operationId: "operation", signal: aborted.signal }),
-        workSignalStore.readConsistencyGateway!.waitForReadiness!({
-          requests: [
-            {
-              sourceContextName: "marketplace",
-              targetContextName: "checkout",
-              projectionName: "checkout-session-pages",
-              checkpointKey: "checkout-session-pages:marketplace:v1",
-              requiredPosition: "42",
-            },
-          ],
-          timeoutMs: 300,
-        }),
         ...realtimeWakes.map((wake) => wake.wait(300, ["probe"])),
       ];
 
       // Each listener reaches LISTEN while all the others hold their sessions, and none queues.
       await vi.waitFor(() => {
-        expect(listened.get("control")).toHaveLength(WORK_SIGNAL_LISTENER_POOL_MAX);
+        expect(listened.get("control")).toHaveLength(WORK_SIGNAL_LISTENERS);
         for (const name of waiterContexts) {
           expect(listened.get(name), name).toHaveLength(CONTEXT_WAITER_POOL_MAX[name]);
         }
       });
       for (const name of listened.keys()) {
         const pool = internals(listenerPools[name as keyof typeof listenerPools]);
-        expect([pool.totalCount, pool.waitingCount], name).toEqual([pool.options.max, 0]);
+        const held = name === "control" ? WORK_SIGNAL_LISTENERS : pool.options.max;
+        expect([pool.totalCount, pool.waitingCount], name).toEqual([held, 0]);
       }
       aborted.abort();
       await Promise.all(waits);
@@ -263,10 +250,6 @@ describe("platform api listener connections", () => {
       aborted.abort();
       await Promise.all(realtimeWakes.map((wake) => wake.stop?.()));
       await lifecycle.stopAll();
-      // The readiness listener has no stop hook, so end its session the way a lost connection would.
-      for (const client of (pools.workSignal as unknown as { _clients: EventEmitter[] })._clients) {
-        client.emit("error", new Error("synthetic connection loss"));
-      }
       await closePlatformApiPools(pools);
     }
   });
@@ -298,10 +281,7 @@ describe("platform api listener connections", () => {
 
     expect(firstArguments.get("createPostgresWorkSignalStore")).toEqual(["pools.control"]);
     expect(firstArguments.get("createPostgresPlatformControlPlane")).toEqual(["pools.control"]);
-    expect(workSignalPoolUses).toEqual([
-      "notificationWaiterPool: pools.workSignal",
-      "readinessListenerPool: pools.workSignal",
-    ]);
+    expect(workSignalPoolUses).toEqual(["notificationWaiterPool: pools.workSignal"]);
     // Waiter pools reach listeners only through the host and the realtime composition.
     expect(waiterPoolUses).toEqual([]);
   });

@@ -6,7 +6,15 @@ import {
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
-import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
+import {
+  channelSkuPrintingConfirmationDimensionId,
+  isSamePrinting,
+  provesOnlyEdition,
+  sameCardNumber,
+  type ChannelSkuFormAssertion,
+  type ChannelSkuFormEvidence,
+  type ChannelSkuRawCandidate,
+} from "../domain/resolution";
 import {
   completesChannelSkuReviewLook,
   partitionHeldChannelSkus,
@@ -205,7 +213,7 @@ export async function openChannelSkuLinks(
   input: Readonly<{
     accountId: string;
     connectionId: string;
-    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>[];
+    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing; inStock: boolean }>[];
     /**
      * The channel's admission order of the export these rows came from. An export older than one
      * already noted for the connection opens nothing (null is returned), so a late delivery can
@@ -236,11 +244,14 @@ export async function openChannelSkuLinks(
       input.accountId,
       skus.map((sku) => sku.skuId),
     );
+    // A SKU in stock is due 100 years early. That is longer than any SKU waits, and the claims take the
+    // earliest due SKU, so every SKU in stock is read before a sold-out one.
     const result = await db.query<{ sku_id: string }>(
       `INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
-       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
-       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
+       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
          evidence_digest = EXCLUDED.evidence_digest,
@@ -257,11 +268,28 @@ export async function openChannelSkuLinks(
         input.accountId,
         input.connectionId,
         JSON.stringify(
-          skus.map((sku) => ({ sku_id: sku.skuId, evidence_digest: sku.evidenceDigest, listing: sku.listing })),
+          skus.map((sku) => ({
+            sku_id: sku.skuId,
+            evidence_digest: sku.evidenceDigest,
+            listing: sku.listing,
+            in_stock: sku.inStock,
+          })),
         ),
         input.now,
       ],
     );
+    // One that waits unread from an earlier export moves ahead too, with its evidence, revision and claim
+    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays. So
+    // does one tried so often that it counts as held: moved at every export, it could keep the rest waiting.
+    const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
+    if (inStock.length > 0)
+      await db.query(
+        `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'`,
+        [input.accountId, inStock, input.now, channelSkuTriesBeforeHeld],
+      );
     return result.rows.length;
   });
 }
@@ -710,9 +738,101 @@ export async function holdsGradedChannelSkuUnit(
 /** The Catalog Item evidence a resolution was computed from, beyond its product schema. */
 export type ChannelSkuCatalogEvidence = Readonly<{
   catalogItemId: string;
+  languageCode: string;
   cardVariant: string | null;
   cardNumber: string | null;
 }>;
+
+/**
+ * Whether a link's printing is settled on the card it names: it is matched, or will be once the seller
+ * says their listings are raw, or the seller confirmed it. One that asks about its printing again
+ * confirmed it for another card. `selection` and `dimension` are the bound values of
+ * `printingConfirmationValues`.
+ */
+const settledPrintingSql = (link: string, selection: string, dimension: string) =>
+  `(${link}.state = 'matched' OR ${link}.raw_candidate IS NOT NULL
+      OR (${link}.seller_selection @> ${selection}::jsonb AND ${link}.dimension_id IS DISTINCT FROM ${dimension}))`;
+const printingConfirmationValues = [
+  JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }]),
+  channelSkuPrintingConfirmationDimensionId,
+] as const;
+
+/** Why a card cannot take the printing of the SKU being confirmed. */
+export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | "other-stock";
+
+/**
+ * A card without a printing of its own can stand for one printing only, so the seller's first SKU
+ * that is settled on it, by them or by the card itself, settles it for their other SKUs of the card:
+ * one of another printing is refused, also once the first is set aside, since its stock can be on the
+ * card already. `alone` is asked of
+ * an answer given for many SKUs at once. It also refuses a card with an open SKU of another printing
+ * or one not read yet, and a card with stock that no matched SKU accounts for, whose printing nobody
+ * knows. The caller holds the card's printing lock, so two printings are never confirmed together.
+ */
+async function printingRefusal(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    catalogItemId: string;
+    cardNumber: string | null;
+    skuId: string;
+    printing: string;
+    alone: boolean;
+  }>,
+): Promise<ChannelSkuPrintingRefusal | null> {
+  const sku = [input.accountId, input.catalogItemId, input.skuId] as const;
+  const confirmed = settledPrintingSql("link", "$4", "$5");
+  const placed = await db.query<{ printing: string | null; confirmed: boolean }>(
+    `SELECT link.facts->>'printing' AS printing,
+       ${confirmed} AS confirmed
+     FROM inventory_channel_sku_links AS link
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.catalog_item_id = $2
+       AND link.sku_id <> $3 AND link.state IN ('matched', 'needs-you')
+       AND (NOT link.ignored OR ${confirmed})`,
+    [...sku, ...printingConfirmationValues],
+  );
+  const differs = (row: Readonly<{ printing: string | null }>) =>
+    row.printing !== null && !isSamePrinting(row.printing, input.printing);
+  if (placed.rows.some((row) => differs(row) && (row.confirmed || input.alone))) return "another-printing";
+  if (!input.alone) return null;
+  // The SKUs still being matched that may be this card: Catalog, their own facts or the product being
+  // read for them says so, or their name does and their number could be the card's. What names the card
+  // is read once, not for each of what can be thousands of links.
+  const open = await db.query<{ printing: string | null; named: boolean; number: string | null }>(
+    `WITH product AS MATERIALIZED (
+       SELECT split_part(external_key, ':', 2) AS id FROM inventory_catalog_external_catalog_item_references
+       WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2 AND external_key LIKE 'product:%'
+     ), open AS (
+       SELECT link.*, ('sku:' || link.sku_id IN (SELECT external_key FROM inventory_catalog_external_product_references
+             WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2)
+           OR coalesce(link.facts->>'productId', link.candidate_product_id, '') IN (SELECT id FROM product)) AS named
+       FROM inventory_channel_sku_links AS link
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching'
+         AND link.sku_id <> $3 AND NOT link.ignored
+     )
+     SELECT DISTINCT link.facts->>'printing' AS printing, link.named, link.listing->>'number' AS number
+     FROM open AS link
+     WHERE link.named OR (link.facts IS NULL
+       AND link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
+         WHERE item.catalog_item_id = $2)
+       AND EXISTS (SELECT 1 ${candidatesSql("link")} AND card.catalog_item_id = $2))`,
+    [...sku],
+  );
+  const matching = open.rows.filter((row) => row.named || sameCardNumber(row.number, input.cardNumber));
+  if (matching.some(differs)) return "another-printing";
+  if (matching.some((row) => row.printing === null)) return "still-matching";
+  const stock = await db.query<{ held: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM inventory_items AS item
+       WHERE item.account_id = $1 AND item.catalog_catalog_item_id = $2 AND item.total_quantity > 0
+         AND NOT EXISTS (SELECT 1 FROM inventory_channel_sku_links AS link
+           WHERE link.account_id = item.account_id AND link.provider_key = 'tcgplayer'
+             AND link.catalog_item_id = item.catalog_catalog_item_id AND link.state = 'matched'
+             AND link.product_id = item.product_id)) AS held`,
+    [input.accountId, input.catalogItemId],
+  );
+  return stock.rows[0]?.held === true ? "other-stock" : null;
+}
 
 /**
  * Writes a resolution that was computed against the given form statement, holding that statement
@@ -722,23 +842,51 @@ export type ChannelSkuCatalogEvidence = Readonly<{
  * caller read it refuses the write too, and the caller resolves again with it. The Catalog Item's
  * card evidence is held the same way (statement first, then the item): Catalog changing it since
  * the caller read it refuses the write, and a change that commits after this write reopens the link.
+ * A confirmed printing, and one only its card settles, is checked against the card's other SKUs
+ * (`printingRefusal`) under the card's printing lock, which is taken between the statement and the item.
  */
 export async function writeChannelSkuResolutionUnderAssertion(
   pool: PgTransactionalPool,
   input: Parameters<typeof writeChannelSkuResolution>[1] &
-    Readonly<{ assertionRevision: number; catalogEvidence?: ChannelSkuCatalogEvidence | null }>,
-): Promise<"written" | "stale" | "assertion-changed" | "graded-stock-changed" | "catalog-changed"> {
+    Readonly<{
+      assertionRevision: number;
+      catalogEvidence?: ChannelSkuCatalogEvidence | null;
+      /**
+       * The printing the seller confirms with this write or did before, or that the card settles, and
+       * whether the card may have no other at all.
+       */
+      printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
+    }>,
+): Promise<
+  "written" | "stale" | "assertion-changed" | "graded-stock-changed" | "catalog-changed" | ChannelSkuPrintingRefusal
+> {
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
+    const confirmation = input.printingConfirmation;
+    if (confirmation && input.catalogEvidence) {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `inventory.channel-sku-printing:${input.accountId}:${input.catalogEvidence.catalogItemId}`,
+      ]);
+    }
     if (input.catalogEvidence) {
       const evidence = input.catalogEvidence;
-      const item = await db.query<{ card_variant: string | null; card_number: string | null }>(
-        `SELECT card_variant, card_number FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE`,
+      const item = await db.query<{
+        language_code: string;
+        card_variant: string | null;
+        card_number: string | null;
+      }>(
+        `SELECT language_code, card_variant, card_number FROM inventory_catalog_items
+         WHERE catalog_item_id = $1 FOR SHARE`,
         [evidence.catalogItemId],
       );
       const row = item.rows[0];
-      if (!row || row.card_variant !== evidence.cardVariant || row.card_number !== evidence.cardNumber) {
+      if (
+        !row ||
+        row.language_code !== evidence.languageCode ||
+        row.card_variant !== evidence.cardVariant ||
+        row.card_number !== evidence.cardNumber
+      ) {
         return "catalog-changed";
       }
     }
@@ -749,6 +897,16 @@ export async function writeChannelSkuResolutionUnderAssertion(
       (await holdsGradedChannelSkuUnit(db, { accountId: input.accountId, catalogItemId: write.catalogItemId }))
     ) {
       return "graded-stock-changed";
+    }
+    if (confirmation && write.state !== "excluded") {
+      const refusal = await printingRefusal(db, {
+        accountId: input.accountId,
+        catalogItemId: write.catalogItemId,
+        cardNumber: input.catalogEvidence?.cardNumber ?? null,
+        skuId: input.skuId,
+        ...confirmation,
+      });
+      if (refusal) return refusal;
     }
     return (await writeChannelSkuResolution(db, input)) ? "written" : "stale";
   });
@@ -1052,6 +1210,69 @@ export async function reopenHeldOutChannelSkuPrintings(
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL`,
       [input.accountId, skuIds, input.now],
+    );
+    return result.rowCount ?? 0;
+  });
+}
+
+/**
+ * Reopens the account's SKUs whose printing was asked about and whose card settles the question now
+ * (`provesOnlyEdition`), to match from the facts already read. Only an open question is taken back:
+ * an ignored SKU, or one the seller answered anything about, stays as it is, and so does one whose card
+ * holds another printing of the seller's.
+ */
+export async function reopenSettledChannelSkuPrintingQuestions(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; now: string }>,
+): Promise<number> {
+  const asked = await pool.query<{
+    sku_id: string;
+    printing: string;
+    listing_number: string;
+    blueprint_id: string | null;
+    language_code: string;
+    card_number: string | null;
+    settled: readonly (string | null)[];
+  }>(
+    `SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
+       card.blueprint_id, card.language_code, card.card_number,
+       ARRAY(SELECT DISTINCT other.facts->>'printing' FROM inventory_channel_sku_links AS other
+         WHERE other.account_id = link.account_id AND other.provider_key = link.provider_key
+           AND other.catalog_item_id = link.catalog_item_id AND other.sku_id <> link.sku_id
+           AND other.state IN ('matched', 'needs-you') AND ${settledPrintingSql("other", "$3", "$2")}) AS settled
+     FROM inventory_channel_sku_links AS link
+     JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
+       AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
+       AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL`,
+    [input.accountId, channelSkuPrintingConfirmationDimensionId, printingConfirmationValues[0]],
+  );
+  const skuIds = sortedSkuIds(
+    asked.rows
+      .filter(
+        (row) =>
+          provesOnlyEdition(
+            { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
+            row.listing_number,
+            row.printing,
+          ) && !row.settled.some((printing) => printing !== null && !isSamePrinting(printing, row.printing)),
+      )
+      .map((row) => row.sku_id),
+  );
+  if (skuIds.length === 0) return 0;
+  return withPgTransaction(pool, async (db) => {
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    const result = await db.query(
+      `UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+         question_options = '[]'::jsonb, selected_options = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
+         AND seller_selection = '[]'::jsonb AND facts IS NOT NULL`,
+      [input.accountId, skuIds, input.now, channelSkuPrintingConfirmationDimensionId],
     );
     return result.rowCount ?? 0;
   });

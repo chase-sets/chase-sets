@@ -45,6 +45,8 @@ const CONTROL_ROLE = "native_census_control";
 const REPORT_LIMIT = 1 << 20;
 /** Longer than the slowest group's pass and the counts that follow it. */
 const FINAL_STEP_MS = 5 * 60_000;
+/** When the binary is killed, unless a caller says otherwise. */
+const BINARY_LIMIT_MS = 75 * 60_000;
 const OUTCOMES = new Set(["completed", "failed", "contended", "step-limit", "time-limit", "indexing-required"]);
 const ERRORS = new Set([
   "identity",
@@ -429,7 +431,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       }).toString();
       return tls.href;
     };
-    const timeoutMs = options.timeoutMs ?? 75 * 60_000;
+    const timeoutMs = options.timeoutMs ?? BINARY_LIMIT_MS;
     const input = {
       groups: plan.groups,
       // The last step still ends, and the report is written, before the binary would be killed.
@@ -483,6 +485,15 @@ export async function runNativeGroupCensus(options: CensusOptions) {
   }
 }
 
+/** `--minutes`: after how many seconds the binary starts no further step. */
+export function censusSeconds(minutes: string | undefined) {
+  if (minutes === undefined) return undefined;
+  const most = (BINARY_LIMIT_MS - FINAL_STEP_MS) / 60_000;
+  if (!/^[1-9]\d?$/u.test(minutes) || Number(minutes) > most)
+    throw new Error(`The minutes must be a whole number from 1 to ${most}.`);
+  return Number(minutes) * 60;
+}
+
 function splitGroups(list: string) {
   return list.split(",").map((name) => name.trim());
 }
@@ -494,6 +505,7 @@ async function main() {
       groups: { type: "string" },
       indexing: { type: "string" },
       prepaid: { type: "string" },
+      minutes: { type: "string" },
       binary: { type: "string" },
       out: { type: "string" },
       plan: { type: "boolean" },
@@ -509,13 +521,14 @@ async function main() {
   }
   if (!values.environment || !values.groups || !values.binary || !values.out)
     throw new Error(
-      "Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off] [--prepaid on|off]",
+      "Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off] [--prepaid on|off] [--minutes n]",
     );
   const record = await runNativeGroupCensus({
     environment: values.environment,
     groups: splitGroups(values.groups),
     indexing: values.indexing,
     prepaid: values.prepaid,
+    timeLimitSeconds: censusSeconds(values.minutes),
     binary: values.binary,
     out: values.out,
     env: process.env,

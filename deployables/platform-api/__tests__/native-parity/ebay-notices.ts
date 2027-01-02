@@ -1,14 +1,18 @@
 import { createECDH, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   parseChannelCredentialKeyring,
   parseEbayAccountDeletionConfiguration,
   parseEbayApplicationKeyAuthorityConfiguration,
+  parseEbayOAuthConfiguration,
 } from "@chase-sets/channels/server";
+import type { Side } from "./databases";
+import { sellerTokens, signingIn } from "./ebay-grants";
+import { shelved, type Told } from "./ebay-shelf";
 
 /** What eBay has of us in a test. Nothing here is a secret of anybody, and eBay itself is never asked. */
-const application = { id: "parity-application", secret: "parity-application-secret" };
+const application = { id: "parity-application", secret: "parity-application-secret", ruName: "parity-runame" };
 export const proof = "parity_verification_token_0123456789";
 export const endpoint = "https://parity.example/api/channels-webhooks/ebay/account-deletion";
 const accessToken = "parity-access-token";
@@ -32,6 +36,10 @@ export const ebaySettings = {
   EBAY_APPLICATION_CLIENT_ID: application.id,
   EBAY_APPLICATION_CLIENT_SECRET: application.secret,
   CHANNELS_CREDENTIAL_KEYRING_JSON: keyringOf("old"),
+  EBAY_OAUTH_RUNAME: application.ruName,
+  EBAY_LISTING_LABELS_ENABLED: "true",
+  EBAY_LISTING_STOCK_ENABLED: "true",
+  EBAY_LISTING_PHOTOS_ENABLED: "true",
 } as const satisfies EbaySettings;
 
 /** As `config.ts` reads them where it is not production. */
@@ -46,6 +54,15 @@ export const ebayPorts = (settings: EbaySettings) => ({
       "sandbox",
     ),
   ),
+  ebayOAuthConfiguration: parseEbayOAuthConfiguration(
+    "sandbox",
+    settings.EBAY_APPLICATION_CLIENT_ID,
+    settings.EBAY_APPLICATION_CLIENT_SECRET,
+    settings.EBAY_OAUTH_RUNAME,
+  ),
+  ebayListingLabelsEnabled: settings.EBAY_LISTING_LABELS_ENABLED === "true",
+  ebayListingStockEnabled: settings.EBAY_LISTING_STOCK_ENABLED === "true",
+  ebayListingPhotosEnabled: settings.EBAY_LISTING_PHOTOS_ENABLED === "true",
 });
 export type EbayPorts = ReturnType<typeof ebayPorts>;
 
@@ -72,7 +89,6 @@ const own = keyOf(1);
 const other = keyOf(2);
 const longer = keyOf(3, "P-384");
 
-type Told = Readonly<{ status?: number; body?: unknown; after?: number }>;
 const key = (more: Readonly<Record<string, unknown>> = {}) => ({
   body: { algorithm: "ECDSA", digest: "SHA1", key: own.pem, ...more },
 });
@@ -108,6 +124,9 @@ type Ebay = Readonly<{
   /** What is said in place of a token, until it is taken away again. */
   say: (token: Told | undefined) => void;
 }>;
+/** Says which side asks, since the TypeScript API's requests all come this way. */
+const incumbent = "x-parity-incumbent";
+
 let started: Promise<Ebay> | undefined;
 
 /**
@@ -134,22 +153,33 @@ async function start(): Promise<Ebay> {
     if (method !== "GET" || !name || authorization !== `Bearer ${accessToken}`) return { status: 401, body: {} };
     return keys[decodeURIComponent(name)] ?? key();
   };
+  const answered = async (request: IncomingMessage, response: ServerResponse, chunks: readonly Buffer[]) => {
+    const path = request.url ?? "";
+    asked.set(path, (asked.get(path) ?? 0) + 1);
+    const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
+    const sent = Buffer.concat(chunks).toString("utf8");
+    const side: Side = request.headers[incumbent] ? "typescript" : "native";
+    // The one API's fetch names every language where it is told of none, and the other names none.
+    const named = language === "*" ? undefined : language;
+    const said = [named, request.headers["content-language"], type].join();
+    const isSeller = authorization.startsWith(`Bearer ${sellerTokens.access}`);
+    const told =
+      (await signingIn(side, request.method ?? "", path, authorization, said, sent)) ??
+      (isSeller ? await shelved(side, request.method ?? "", path, said, sent) : undefined) ??
+      (language === "en-US"
+        ? answer(request.method ?? "", path, authorization, type, sent)
+        : { status: 400, body: { errors: [{ errorId: 25709 }] } });
+    const { status = 200, body = "", after = 0 } = told;
+    setTimeout(() => {
+      response.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: "/" }) });
+      response.end(typeof body === "string" ? body : JSON.stringify(body));
+    }, after);
+  };
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
-      const path = request.url ?? "";
-      asked.set(path, (asked.get(path) ?? 0) + 1);
-      const { authorization = "", "content-type": type = "", "accept-language": language } = request.headers;
-      const told =
-        language === "en-US"
-          ? answer(request.method ?? "", path, authorization, type, Buffer.concat(chunks).toString("utf8"))
-          : { status: 400, body: { errors: [{ errorId: 25709 }] } };
-      const { status = 200, body = "", after = 0 } = told;
-      setTimeout(() => {
-        response.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: "/" }) });
-        response.end(typeof body === "string" ? body : JSON.stringify(body));
-      }, after);
+      answered(request, response, chunks).catch((error: unknown) => response.destroy(error as Error));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -159,7 +189,9 @@ async function start(): Promise<Ebay> {
   globalThis.fetch = (input, init) => {
     const wanted = new URL(input instanceof Request ? input.url : input);
     if (!wanted.hostname.endsWith(".ebay.com")) return outside(input, init);
-    return outside(`${url}${wanted.pathname}${wanted.search}`, init);
+    const headers = new Headers(init?.headers);
+    headers.set(incumbent, "1");
+    return outside(`${url}${wanted.pathname}${wanted.search}`, { ...init, headers });
   };
   return { url, asked, say: (token) => void (said = token) };
 }

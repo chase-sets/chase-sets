@@ -153,6 +153,8 @@ export const marketplaceEnglishTranslations = {
     "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.quantitySold":
     "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
+  "marketplace.features.listings.api.route.error.listedElsewhere":
+    "This card came from one of your eBay listings, and it could sell there too. Move that listing to Chase Sets first. If the listing has ended or eBay isn't connected, open Channels and check your cards.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
@@ -164,6 +166,8 @@ export const marketplaceEnglishTranslations = {
     "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.",
   "marketplace.features.listings.api.route.error.photoViewSamePicture":
     "This is the same picture as another photo, and one picture can't show two views. Nothing was saved. Add another photo.",
+  "marketplace.features.listings.api.route.error.outsideListingUnavailable":
+    "We couldn't check whether this card can still sell on eBay, so it wasn't published. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.photosBusy":
     "Too many photos are being processed right now. Try again in a minute.",
   "marketplace.features.listings.api.route.error.photosTooSlow":

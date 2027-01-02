@@ -29,15 +29,18 @@ const FIELD: usize = 256;
 pub struct Listed {
     sku: String,
     fields: [String; 5],
+    in_stock: bool,
 }
 
 impl Listed {
-    /// None is a SKU or a field the incumbent refuses.
-    pub fn new(sku: &str, fields: [&str; 5]) -> Option<Self> {
+    /// One in_stock is read before those that are sold out. None is a SKU or a
+    /// field the incumbent refuses.
+    pub fn new(sku: &str, fields: [&str; 5], in_stock: bool) -> Option<Self> {
         let sound = is_sku(sku) && fields.iter().all(|field| js::length(field) <= FIELD);
         sound.then(|| Self {
             sku: sku.to_owned(),
             fields: fields.map(|field| js::trim(field).to_owned()),
+            in_stock,
         })
     }
 
@@ -45,7 +48,7 @@ impl Listed {
         &self.sku
     }
 
-    /// `channelSkuEvidenceDigest`.
+    /// `channelSkuEvidenceDigest`. Stock is no evidence, so a sale opens no SKU again.
     fn digest(&self) -> String {
         let fields = Value::from(self.fields.as_slice());
         let digest = Sha256::digest(js::stringify(&fields));
@@ -58,7 +61,10 @@ impl Listed {
         let listing: serde_json::Map<String, Value> = named
             .map(|(name, field)| ((*name).to_owned(), field.as_str().into()))
             .collect();
-        json!({ "sku_id": self.sku, "evidence_digest": self.digest(), "listing": listing })
+        json!({
+            "sku_id": self.sku, "evidence_digest": self.digest(), "listing": listing,
+            "in_stock": self.in_stock,
+        })
     }
 }
 
@@ -109,18 +115,37 @@ const SHARED: [Names; 3] = [
 ];
 
 /// The printings a Card Variant label proves (`catalogCardVariantPrintings`).
-const PROVEN: [Names; 11] = [
+const PROVEN: [Names; 20] = [
     ("standardset", NORMAL),
     ("standardsetfoil", HOLO),
     ("shadowless", UNLIMITED),
     ("shadowlessredcheeks", UNLIMITED),
     ("1stedition", SHARED[1].1),
     ("parallelsetreversefoil", SHARED[2].1),
-    ("premiumparallelsetpokeball", &["holofoil", "holo", "foil"]),
+    ("parallelset", SHARED[2].1),
+    ("parallelsetenergyfoil", SHARED[2].1),
+    ("parallelsetfireworkfoil", SHARED[2].1),
+    ("parallelsetsetlogostamp", SHARED[2].1),
+    (
+        "premiumparallelsetpokeball",
+        &[
+            "holofoil",
+            "holo",
+            "foil",
+            "reverseholofoil",
+            "reverseholo",
+            "reverse",
+        ],
+    ),
     (
         "premiumparallelsetmasterball",
         &["holofoil", "holo", "foil"],
     ),
+    ("premiumparallelsetduskball", SHARED[2].1),
+    ("premiumparallelsetfriendball", SHARED[2].1),
+    ("premiumparallelsetloveball", SHARED[2].1),
+    ("premiumparallelsetquickball", SHARED[2].1),
+    ("premiumparallelsetteamrocket", SHARED[2].1),
     ("nonfoil", &["normal", "standard", "nonfoil"]),
     ("foil", &["foil", "holofoil", "coldfoil"]),
     ("etchedfoil", &["foil", "holofoil", "coldfoil"]),

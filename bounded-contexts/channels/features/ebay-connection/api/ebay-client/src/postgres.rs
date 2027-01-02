@@ -1,6 +1,9 @@
 //! A seller's binding and its current credential, read as the incumbent's
 //! `current` reads them and rewritten as its `credentials.replace` does.
-use crate::{Custody, Envelope, Keyring, PROVIDER, Sealed, TokenSet};
+use crate::{
+    Custody, Envelope, Environment, Keyring, PROVIDER, Sealed, TokenSet,
+    credential::{FORMAT, KIND, VERSION},
+};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +23,10 @@ const CREDENTIAL: &str = "SELECT provider_key, environment, account_id, connecti
 pub(crate) const REWRITE: &str = "UPDATE channels_connection_credentials
       SET token_generation = $1, envelope_revision = $2, key_id = $3, iv = $4, ciphertext = $5, tag = $6, updated_at = $7
       WHERE row_id = $8 AND token_generation = $9 AND envelope_revision = $10";
+pub(crate) const CREATE: &str = "INSERT INTO channels_connection_credentials
+          (row_id,version,kind,provider_key,environment,account_id,connection_id,payload_format,token_generation,envelope_revision,key_id,created_at,updated_at,iv,ciphertext,tag)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (row_id) DO NOTHING RETURNING row_id";
+const NAME: &str = "SELECT gen_random_uuid()::text";
 
 /// The credential a binding's current Connection uses.
 pub struct Credential {
@@ -35,6 +42,24 @@ impl Credential {
         let allowed = self.capabilities.as_array();
         allowed.is_some_and(|allowed| allowed.iter().any(|name| name == capability))
     }
+}
+
+/// Whose a Connection of eBay's is, one that ended too.
+pub struct Owner {
+    pub account: Option<String>,
+    pub environment: String,
+}
+
+/// `lockEbayConnectionBinding`: it stays locked until the transaction ends.
+pub async fn owner(handler: &Handler<'_>, connection: &str) -> Result<Option<Owner>, Error> {
+    let rows = handler.rows(BINDING, &[&connection]).await?;
+    let Some(binding) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Owner {
+        account: binding.try_get(1).map_err(|_| Error::State)?,
+        environment: binding.try_get(2).map_err(|_| Error::State)?,
+    }))
 }
 
 /// The credential of `connection`, whose binding stays locked. None where the
@@ -109,38 +134,65 @@ pub struct Grant {
     pub access_token: Zeroizing<String>,
 }
 
+/// Why eBay cannot be asked about a seller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ungranted {
+    /// This deployment has no eBay application or no key that opens the credential.
+    Here,
+    /// `current` finds no credential.
+    Missing,
+    /// eBay's other environment issued it, it does not allow `sellerSetup`, or its access token
+    /// is past its time.
+    NotCurrent,
+}
+
 /// The grant of `connection`, whose binding stays locked until the caller's transaction
-/// ends (`withSellerSetupCredential`). eBay is asked after that, never within it.
-///
-/// None where the incumbent refuses: without an eBay application or a keyring here, where
-/// `current` finds no credential, for one that eBay's other environment issued, that does
-/// not allow `sellerSetup` or does not open, and once the access token is past its time.
+/// ends (`withSellerSetupCredential`). eBay is asked after that, never within it. None where
+/// the incumbent refuses.
 pub async fn grant(
     handler: &Handler<'_>,
     custody: &Custody,
     account: &str,
     connection: &str,
 ) -> Result<Option<Grant>, Error> {
-    let credential = current(handler, account, connection).await?;
-    let (Some(_), Some(keyring), Some(credential)) = (&custody.ebay, &custody.keyring, credential)
-    else {
-        return Ok(None);
+    let granted = granted(handler, custody, account, connection).await?;
+    Ok(granted.ok())
+}
+
+/// `grant`, and why there is none.
+pub async fn granted(
+    handler: &Handler<'_>,
+    custody: &Custody,
+    account: &str,
+    connection: &str,
+) -> Result<Result<Grant, Ungranted>, Error> {
+    if custody.ebay.is_none() {
+        return Ok(Err(Ungranted::Here));
+    }
+    let Some(credential) = current(handler, account, connection).await? else {
+        return Ok(Err(Ungranted::Missing));
     };
     if !custody.issued(&credential.envelope) || !credential.allows(SELLER_SETUP) {
-        return Ok(None);
+        return Ok(Err(Ungranted::NotCurrent));
     }
-    let Ok(tokens) = keyring.open(&credential.envelope, &credential.sealed) else {
-        return Ok(None);
+    let keyring = custody.keyring.as_ref();
+    let opened = keyring.map(|keyring| keyring.open(&credential.envelope, &credential.sealed));
+    let Some(Ok(tokens)) = opened else {
+        return Ok(Err(Ungranted::Here));
     };
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = since.map_err(|_| Error::State)?.as_millis();
     let good = tokens
         .access()
         .is_some_and(|(_, ends)| u128::try_from(ends).is_ok_and(|ends| ends > now));
-    Ok(good.then_some(Grant {
-        credential,
-        access_token: tokens.access_token,
-    }))
+    Ok(if good {
+        Ok(Grant {
+            credential,
+            access_token: tokens.access_token,
+        })
+    } else {
+        Err(Ungranted::NotCurrent)
+    })
 }
 
 /// Stores `tokens` in a credential whose binding is locked and that held `before`, and
@@ -153,9 +205,83 @@ pub async fn replace(
     tokens: &TokenSet,
     at: &str,
 ) -> Result<Envelope, Error> {
-    let (after, sealed) = keyring
-        .reseal(envelope, before, tokens, at)
-        .ok_or(Error::State)?;
+    let resealed = keyring.reseal(envelope, before, tokens, at);
+    rewrite(handler, envelope, resealed.ok_or(Error::State)?).await
+}
+
+/// Stores `tokens` that their seller has just given anew, whatever the credential held
+/// (`supersede`). Its binding is locked.
+pub async fn supersede(
+    handler: &Handler<'_>,
+    keyring: &Keyring,
+    envelope: &Envelope,
+    tokens: &TokenSet,
+    at: &str,
+) -> Result<Envelope, Error> {
+    let resealed = keyring.supersede(envelope, tokens, at, true);
+    rewrite(handler, envelope, resealed.ok_or(Error::State)?).await
+}
+
+/// Stores the first tokens of a Connection whose binding is locked and names it (`create`).
+pub async fn create(
+    handler: &Handler<'_>,
+    keyring: &Keyring,
+    (account, connection, environment): (&str, &str, Environment),
+    tokens: &TokenSet,
+    at: &str,
+) -> Result<Envelope, Error> {
+    let envelope = Envelope {
+        row_id: format!("credential-{}", name(handler).await?),
+        provider: PROVIDER.to_owned(),
+        environment: environment.as_str().to_owned(),
+        account: account.to_owned(),
+        connection: connection.to_owned(),
+        generation: 1,
+        revision: 1,
+        key_id: keyring.active.clone(),
+        created_at: at.to_owned(),
+        updated_at: at.to_owned(),
+    };
+    let sealed = keyring.seal_tokens(&envelope, tokens);
+    let sealed = sealed.ok_or(Error::State)?;
+    let created = handler
+        .rows(
+            CREATE,
+            &[
+                &envelope.row_id,
+                &VERSION,
+                &KIND,
+                &envelope.provider,
+                &envelope.environment,
+                &envelope.account,
+                &envelope.connection,
+                &FORMAT,
+                &envelope.generation,
+                &envelope.revision,
+                &envelope.key_id,
+                &envelope.created_at,
+                &envelope.updated_at,
+                &sealed.iv,
+                &sealed.ciphertext,
+                &sealed.tag,
+            ],
+        )
+        .await?;
+    (created.len() == 1).then_some(envelope).ok_or(Error::State)
+}
+
+/// A name nothing else has (`randomUUID`).
+pub async fn name(handler: &Handler<'_>) -> Result<String, Error> {
+    let rows = handler.rows(NAME, &[]).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    row.try_get(0).map_err(|_| Error::State)
+}
+
+async fn rewrite(
+    handler: &Handler<'_>,
+    envelope: &Envelope,
+    (after, sealed): (Envelope, Sealed),
+) -> Result<Envelope, Error> {
     let rewrite = handler.prepare(REWRITE).await?;
     let rewritten = handler
         .execute(

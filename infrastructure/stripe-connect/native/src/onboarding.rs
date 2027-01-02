@@ -52,6 +52,14 @@ pub struct Owned {
     pub is_whole: bool,
 }
 
+/// Stripe's own page with the form, which anybody who knows the address can fill in once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub url: Hidden,
+    /// Until when, as Stripe wrote it.
+    pub expires_at: Value,
+}
+
 /// What lets a page show Stripe's form for a while.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
@@ -238,6 +246,29 @@ impl Stripe {
             // Its space stays, if it ever has any.
             client_secret: Hidden(session["client_secret"].as_str().unwrap_or_default().into()),
             expires_at: session["expires_at"].clone(),
+        })
+    }
+
+    /// Opens Stripe's page that sets the account `reference` up. It goes on to `back` when the seller is done, and to
+    /// `again` when it is opened too late.
+    pub async fn link(
+        &self,
+        reference: &str,
+        back: &str,
+        again: &str,
+        key: &str,
+    ) -> Result<Link, Error> {
+        let form = [
+            ("account", reference),
+            ("type", "account_onboarding"),
+            ("return_url", back),
+            ("refresh_url", again),
+        ];
+        let request = self.telling(&["v1", "account_links"], &form)?;
+        let link = self.send(request.header("Idempotency-Key", key)).await?;
+        Ok(Link {
+            url: Hidden(text(&link, "url")?.ok_or(Error::Unreadable)?.into()),
+            expires_at: link["expires_at"].clone(),
         })
     }
 

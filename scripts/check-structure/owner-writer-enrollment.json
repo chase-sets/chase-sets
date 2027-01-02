@@ -406,17 +406,6 @@
     },
     {
       "file": "bounded-contexts/identity/api.ts",
-      "symbol": "buildIdentityApi",
-      "sink": "services.apiKeys.commandHandler",
-      "ordinal": 1,
-      "keys": [],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::buildIdentityApi",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::excludes non-owner streams including AccountCapabilityAssignment without consuming them",
-      "reason": "Writes another stream family, not an Account/User/Membership consumed field. AccountCapabilityAssignment grants no listing permission."
-    },
-    {
-      "file": "bounded-contexts/identity/api.ts",
       "symbol": "createGuestAccountForAuth",
       "sink": "services.accounts.commandHandler",
       "ordinal": 1,
@@ -840,12 +829,12 @@
     },
     {
       "file": "bounded-contexts/identity/features/consents/api/runtime.ts",
-      "symbol": "createConsentRuntime > recordTermsConsent",
+      "symbol": "createConsentRuntime > recordConsentAgreement",
       "sink": "deps.eventStore.appendToStreams",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/features/consents/api/runtime.ts::createConsentRuntime > recordTermsConsent",
+      "sourceSymbol": "bounded-contexts/identity/features/consents/api/runtime.ts::createConsentRuntime > recordConsentAgreement",
       "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::excludes non-owner streams including AccountCapabilityAssignment without consuming them",
       "reason": "Writes another stream family, not an Account/User/Membership consumed field. AccountCapabilityAssignment grants no listing permission."
     },

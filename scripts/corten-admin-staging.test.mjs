@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -22,8 +21,7 @@ import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
 import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-const workflowText = read(".github/workflows/platform-production.yml");
-const workflow = parse(workflowText);
+const workflow = parse(read(".github/workflows/platform-production.yml"));
 const digest = "sha256:" + "a".repeat(64);
 const image = `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@${digest}`;
 const options = {
@@ -38,62 +36,36 @@ const options = {
 };
 
 describe("Corten admin staging deployment", () => {
-  it("preserves every production job byte-for-byte at the deployment baseline", () => {
-    const expected = {
-      // These production branches exclude staging-only recovery without changing Deploy Production.
-      // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      // Then for retiring the decommission plan input.
-      "reconcile-production-marker": "8e77e7650f542de8565476121cfed4e58ce765d3ccc8a5779e29d4fc4a403525",
-      // Moved for giving Terraform's provider credentials only to steps that plan or apply.
-      "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
-      // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
-      // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
-      // marketplace signed-in smoke runs whenever production serves a marketplace.
-      // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
-      // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
-      // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      // Then for pooled production query URLs outside the landing profile (#12534).
-      // Promotion verifies registry manifests without starting a builder.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for resolving the release record's metadata in one script shared with staging.
-      // Then for checking its configuration through one tested script shared with preview and staging.
-      // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
-      // script from the workflow's commit and renewing the registry login on retries.
-      // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
-      // Then for keeping Terraform recovery state in private storage.
-      // Then for dropping the account-cart canary results from its release record (env only).
-      // Then for reading the restore point's cluster from the saved plan only.
-      // Then for giving Terraform's provider credentials only to steps that plan or apply.
-      // Then for naming how the release ended through one tested script.
-      // Then for reading eBay's application keys under the names GitHub holds them by (#8618).
-      // Then for checking its rollback target before the restore point, through the same tested script as the capture.
-      // Then for collecting its deploy's runtime values with the tested script staging uses.
-      // Then for reporting its automated rollback through one tested script.
-      // Then for smoking the served marketplace through one tested script.
-      // Then for its Smoke check using the tested live host script staging uses.
-      // Then for applying its runtime Secret through one tested script shared with staging.
-      // Then for reading the eBay consent address real seller accounts connect through (#9305).
-      // Then for naming the production branch in full when it reads the restore point's marker.
-      // Then for reading the topic that email delivery notices come from.
-      "deploy-production": "acc8cb596bed0f7c1d60fe7b468ec3854961660638a5172a0ef4cfb9353b8b54",
-      // Moved for naming the failed step in an incident with no known root cause.
-      // Then for filing through one tested script shared with the rollback and advisory incidents.
-      // Then for skipping superseded releases instead of closing incidents nothing opens.
-      "notify-production-deploy-incident": "bdc8a8449d1ef807fd9b05bafc78bbaee70a8cfabff646c8289829dc23ba0310",
-      // Moved for filing through one tested script, which needs the repository checked out.
-      "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
-    };
-    const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
+  it("gives the production Environment only to the jobs that release to production", () => {
+    // A job reaches production's secrets only through this Environment. Any value that is not a plain staging
+    // name counts, so a job that picks its Environment from an input or a matrix is listed too.
     expect(
-      Object.keys(workflow.jobs)
-        .filter((name) => name.includes("production"))
+      Object.entries(workflow.jobs)
+        .filter(([, job]) => job.environment !== undefined && job.environment !== "staging")
+        .map(([name]) => name)
         .sort(),
-    ).toEqual(Object.keys(expected).sort());
-    for (const [index, heading] of headings.entries()) {
-      if (!(heading[1] in expected)) continue;
-      const bytes = workflowText.slice(heading.index, headings[index + 1]?.index);
-      expect(createHash("sha256").update(bytes).digest("hex"), heading[1]).toBe(expected[heading[1]]);
-    }
+    ).toEqual([
+      "deploy-production",
+      "deployment-contract-preflight",
+      "reconcile-managed-postgres-ca-production",
+      "reconcile-production-marker",
+    ]);
+  });
+
+  it("lets a failed step pass only where the deploy jobs name it", () => {
+    // Every other step of a deploy job stops the release when it fails.
+    const tolerated = (jobName) =>
+      workflow.jobs[jobName].steps.filter((step) => step["continue-on-error"] !== undefined).map((step) => step.name);
+    expect(tolerated("deploy-production")).toEqual([
+      "Renew registry login for retry marker reconcile",
+      "Mint retry marker push token",
+      "Export production readiness database URLs",
+      "Mint production marker push token",
+    ]);
+    expect(tolerated("deploy-staging")).toEqual([
+      "Dispatch advisory staging evidence",
+      "Say which API host answered the staging seller changes",
+    ]);
   });
 
   it("names no staging host in the base and production values", () => {

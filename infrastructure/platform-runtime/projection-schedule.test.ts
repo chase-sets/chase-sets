@@ -97,7 +97,8 @@ describe("the schedule", () => {
   function scheduling(
     hold: SchedulePort["hold"] = async () => () => {},
     attest: SchedulePort["attest"] = async () => LINE,
-    turns?: "small",
+    turns?: "small" | "any",
+    wakes?: "told",
   ) {
     vi.useFakeTimers({ now: 0 });
     const connections: {
@@ -122,7 +123,12 @@ describe("the schedule", () => {
           end,
           told,
         });
-        return { ended, stop: () => void told.push("stop"), kill: () => (told.push("kill"), end()) };
+        return {
+          ended,
+          look: (source) => void told.push(`look ${source}`),
+          stop: () => void told.push("stop"),
+          kill: () => (told.push("kill"), end()),
+        };
       },
     };
     const input = {
@@ -131,16 +137,24 @@ describe("the schedule", () => {
       onUnread: vi.fn(),
       onLooked: vi.fn(),
       onConnection: vi.fn(),
+      onEventToTurn: vi.fn(),
     };
     const schedule = createNativeProjectionSchedule({
       port,
       fingerprint: LINE,
       pollIntervalMs: 250,
       ...(turns ? { turns } : {}),
+      ...(wakes ? { wakes } : {}),
       now: () => Date.now(),
       ...input,
     });
-    const reports = () => ({ onFailure: vi.fn(), onRecovery: vi.fn(), onPass: vi.fn(), onStatus: vi.fn() });
+    const reports = () => ({
+      onFailure: vi.fn(),
+      onRecovery: vi.fn(),
+      onPass: vi.fn(),
+      onServed: vi.fn(),
+      onStatus: vi.fn(),
+    });
     return { schedule, connections, reports, ...input };
   }
 
@@ -222,6 +236,72 @@ describe("the schedule", () => {
     expect((failed as Error).message).toBe("It stopped.");
   });
 
+  it("tells of a group that its own host has served, and not of what another worker did", async () => {
+    const { one, two, say } = await started();
+    say({ event: "completed", group: "one" });
+    for (const outcome of ["contended", "failed"]) say({ event: "ran", group: "one", outcome, runMs: 1, processed: 0 });
+    for (const outcome of ["contended", "recovered", "failed"])
+      say({ event: "recovery", group: "one", outcome, reason: null });
+    expect(one.onServed).not.toHaveBeenCalled();
+    say({ event: "ran", group: "one", outcome: "applied", runMs: 1, processed: 0 });
+    expect(one.onServed).toHaveBeenCalledTimes(1);
+    // A rebuild that goes on, and one that a blocked stream holds open.
+    say({ event: "recovering", group: "two" });
+    expect(two.onServed).toHaveBeenCalledTimes(1);
+    say({ event: "recovery", group: "two", outcome: "blocked", reason: null });
+    expect(two.onServed).toHaveBeenCalledTimes(2);
+    expect(one.onServed).toHaveBeenCalledTimes(1);
+  });
+
+  const late = async (attest: () => Promise<boolean | undefined>) => {
+    const all = scheduling();
+    const [one, two] = [all.reports(), all.reports()];
+    all.schedule.pump("one", { dispatch: dispatch("p"), ...one });
+    all.schedule.pump("two", { dispatch: dispatch("q"), ...two, attest });
+    all.schedule.start();
+    all.connections[0]!.say("started");
+    const named = (i: number) => all.connections[i]!.lines.map((line) => JSON.parse(line).group).filter(Boolean);
+    return { ...all, one, two, named };
+  };
+
+  it("takes a group the host has not attested once it has, and keeps the others running until then", async () => {
+    const attest = vi.fn<() => Promise<boolean | undefined>>();
+    attest.mockRejectedValueOnce(new Error("no answer")).mockResolvedValueOnce(undefined).mockResolvedValue(true);
+    const { connections, one, two, named, onConnection, schedule } = await late(attest);
+    expect(named(0)).toEqual(["one"]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(attest).toHaveBeenCalledTimes(2);
+    expect(two.onFailure.mock.calls).toEqual(Array(2).fill([{ stage: "attest", cause: "host" }]));
+    expect(connections[0]!.told).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    // The turn under way ends before the schedule begins again, which is no loss to report.
+    expect(connections[0]!.told).toEqual(["stop"]);
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(named(1)).toEqual(["one", "two"]);
+    connections[1]!.say("started");
+    expect(onConnection.mock.calls).toEqual([["started"], ["started"]]);
+    expect(one.onFailure).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(attest).toHaveBeenCalledTimes(3);
+    void schedule.stop();
+  });
+
+  it("leaves a group of another contract standing, and counts it as failed from then on", async () => {
+    const attest = vi.fn(async () => false);
+    const { connections, two, named } = await late(attest);
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      connections[0]!.say({ event: "looked", waitedMs: 0 });
+    }
+    expect(attest).toHaveBeenCalledTimes(1);
+    expect(two.onFailure.mock.calls).toEqual([[{ stage: "attest", cause: "refused" }]]);
+    expect(two.onPass.mock.calls.length).toBeGreaterThan(4);
+    expect(new Set(two.onPass.mock.calls.map(([step]) => step))).toEqual(new Set(["failed"]));
+    expect(connections).toHaveLength(1);
+    expect(named(0)).toEqual(["one"]);
+  });
+
   it("repeats a status while the host still looks at the group, and no longer", async () => {
     const { one, two, say } = await started();
     say({ event: "status", group: "one", status: status("p") });
@@ -283,11 +363,24 @@ describe("the schedule", () => {
     expect(one.onFailure).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the host give a second turn only when told to", () => {
-    const { schedule, connections, reports } = scheduling(undefined, undefined, "small");
+  it.each(["small", "any"] as const)("lets the host give a second turn only when told to: %s", (turns) => {
+    const { schedule, connections, reports } = scheduling(undefined, undefined, turns);
     schedule.pump("one", { dispatch: dispatch("p"), ...reports() });
     schedule.start();
-    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns: "small" } });
+    expect(JSON.parse(connections[0]!.lines.at(-1)!)).toEqual({ start: { pollMs: 250, turns } });
+  });
+
+  it("names the groups whose turns are under way", async () => {
+    const { schedule, connections, say } = await started();
+    expect(schedule.turning()).toEqual([]);
+    say({ event: "turn", group: "two", over: false });
+    say({ event: "turn", group: "one", over: false });
+    expect(schedule.turning()).toEqual(["two", "one"]);
+    say({ event: "turn", group: "two", over: true });
+    expect(schedule.turning()).toEqual(["one"]);
+    connections[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(schedule.turning()).toEqual([]);
   });
 
   it("connects ever less often to a host that does not answer, then at once again", async () => {
@@ -360,6 +453,70 @@ describe("the schedule", () => {
     const { connections, say } = await started();
     say(line);
     expect(connections[0]!.told).toEqual(["kill"]);
+  });
+
+  it("tells the host of events only while it looks at its groups, and the relay whenever it stops", async () => {
+    const { schedule, connections, reports, onEventToTurn } = scheduling(undefined, undefined, undefined, "told");
+    const down = vi.fn();
+    const ignore = schedule.wakes.onDown(down);
+    const one = dispatch("p");
+    schedule.pump("one", { dispatch: one, ...reports() });
+    expect([schedule.wakes.has("p:catalog:v1"), schedule.wakes.has("q:catalog:v1")]).toEqual([true, false]);
+    schedule.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = connections[0]!;
+    first.say("started");
+    // It has not looked at any source yet, so the relay still stores the wakes.
+    schedule.wakes.look("catalog");
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown(), first.told]).toEqual([false, false, []]);
+    first.say({ event: "looked", waitedMs: 0 });
+    schedule.wakes.look("catalog");
+    expect([schedule.wakes.isLooking(), first.told]).toEqual([true, ["look catalog"]]);
+
+    schedule.wakes.expect("p:catalog:v1", "7", new Date(0).toISOString());
+    await vi.advanceTimersByTimeAsync(40);
+    const told = status("p");
+    first.say({
+      event: "status",
+      group: "one",
+      status: { ...told, subscriptions: told.subscriptions.map((member) => ({ ...member, lastGlobalPosition: "7" })) },
+    });
+    expect(onEventToTurn.mock.calls).toEqual([[{ wake: "told", durationMs: 40 }]]);
+
+    first.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(down).toHaveBeenCalledTimes(1);
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown()]).toEqual([false, true]);
+    // Neither an attempt that the host still keeps waiting nor one that only started ends that.
+    await vi.advanceTimersByTimeAsync(1_000);
+    connections.at(-1)!.say("busy");
+    await vi.advanceTimersByTimeAsync(1_000);
+    connections.at(-1)!.say("started");
+    expect([schedule.wakes.isDown(), down.mock.calls.length]).toEqual([true, 1]);
+    connections.at(-1)!.say({ event: "looked", waitedMs: 0 });
+    expect([schedule.wakes.isLooking(), schedule.wakes.isDown()]).toEqual([true, false]);
+
+    // A pass that this worker asked for itself is not told of over the connection.
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    const release = await schedule.hold("one")(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(30);
+    const passed = {
+      ...told,
+      subscriptions: told.subscriptions.map((member) => ({ ...member, lastGlobalPosition: "9" })),
+    };
+    vi.spyOn(one.group, "getStatus").mockReturnValue(passed as never);
+    release!();
+    expect(onEventToTurn.mock.calls.slice(1)).toEqual([[{ wake: "told", durationMs: 30 }]]);
+    // One that failed before it read them says nothing newer, and takes nothing back.
+    vi.spyOn(one.group, "getStatus").mockReturnValue(told as never);
+    (await schedule.hold("one")(new AbortController().signal))!();
+    schedule.wakes.expect("p:catalog:v1", "9", new Date(Date.now()).toISOString());
+    expect(onEventToTurn.mock.calls.length).toBe(3);
+
+    ignore();
+    connections.at(-1)!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([schedule.wakes.isDown(), down.mock.calls.length]).toEqual([true, 1]);
   });
 
   it("goes on when a report throws", async () => {

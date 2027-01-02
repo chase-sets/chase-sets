@@ -23,7 +23,13 @@ export const payments: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     "commercial-terms": ["SELECT ON platform_policy_documents"],
-    identity: ["SELECT ON identity_accounts, event_store_events"],
+    identity: [
+      "SELECT ON identity_accounts, identity_consents, identity_consent_current_states, event_store_events",
+      // What was agreed to is waited for there.
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_subscription_applications, event_subscription_checkpoints`,
+    ],
     settlement: ["SELECT ON settlement_wallet_pages, settlement_wallet_spend_holds, event_store_events"],
   },
   seed: seedPayments,

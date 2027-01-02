@@ -48,6 +48,7 @@ mod checkout_page;
 mod checkout_start_page;
 mod command_center_page;
 mod consents_page;
+mod correct_card_page;
 mod decision_card;
 mod desk_page;
 mod form_fields;
@@ -134,22 +135,23 @@ pub use cart_item::{
 pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbayPhotosPage, EbaySalesId,
-    EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId,
-    OrdersToCheckPanel,
+    ChannelsPending, EbayCheckPanel, EbayGonePage, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage,
+    EbayPhotosPage, EbaySalesId, EbaySalesPanel, EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel,
+    OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
 pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
+pub use correct_card_page::CorrectCardPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
 pub use form_fields::FormFields;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
-pub use inventory_item_page::{InventoryItemPage, refused_stock};
+pub use inventory_item_page::{InventoryItemPage, ItemSaleId, refused_stock};
 pub use inventory_page::{CreateItemForm, InventoryPage, SaleForm, refused_item};
 pub use item_detail::{
     ItemDetail, breadcrumb_json_ld, item_live_parts, item_page, item_picture, product_json_ld, purchase_limit,
@@ -199,7 +201,7 @@ pub(crate) use sell_list_page::status as sell_list_status;
 pub use seller_listing_page::{ListingPreparing, SellerListingPage};
 pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
-pub use set_page::SetPage;
+pub use set_page::{SetPage, name as set_name};
 pub use ship_to_page::ShipToPage;
 pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
@@ -342,7 +344,7 @@ pub const SEARCH: &[Component] = &[
 ];
 
 /// A set's page (`/sets`). Its items are search's tiles (`ItemCards`), in `App::components`.
-pub const SET: &[Component] = &[SetPage];
+pub const SET: &[Component] = &[platform::ui::segmented::Segmented, SetPage];
 
 /// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and
 /// corten-ui's handler that makes a refused Report review's dialog modal.
@@ -389,7 +391,7 @@ pub const SECURITY: &[Component] =
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
 pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, Fold, TeamPage];
 /// The user's agreements (`/account/consents`), a card each.
-pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, RecordCard];
+pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, platform::ui::checkbox::Checkbox, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
 /// review's dialog modal.

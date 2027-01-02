@@ -114,7 +114,10 @@ TCGdex variant expansion, corrections to facts TCGdex records wrongly for whole 
 TCGdex records some printings wrongly for whole sets. The corrections, in `card-corrections.ts`, are:
 
 - Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
-- EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
+- EX Team Rocket Returns to EX Power Keepers (`ex7` to `ex16`): every reverse foil carries the set's logo, also where TCGdex lists it as a stamped ordinary version or says nothing of the logo. In `ex11` to `ex16` TCGdex can leave the reverse foil unmarked, and then the version stamped with the logo is it.
+- Legendary Collection (`lc`): every reverse foil has the firework pattern, which TCGdex's API does not name.
+- Two Quick Ball cards of Sword & Shield (`swsh1`): TCGdex names a Quick Ball pattern, which is the card's own artwork and no parallel, so their reverse foil stays a plain one.
+- English cards of the Trainer Galleries (`swsh9tg` to `swsh12tg`) and the Galarian Gallery (`swsh12.5gg`) get their gallery's rarity by number, such as `Galarian Gallery Secret Rare`. TCGdex has the main set's words for them.
 - A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name. Without such prices the finish comes from what is known of the card:
   - Pokemon-EX, Pokemon-GX and Prism Star cards, and `Ultra Rare`, `Secret Rare` and `Shiny rare` cards, are foils.
   - `Common` and `Uncommon` cards outside promo sets are ordinary prints.
@@ -138,14 +141,22 @@ TCGdex writes the rarity `None` both for a card printed without a rarity symbol 
 
 TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
 
-- Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.
+- Every version TCGdex details of that finish carries a stamp other than the 1st Edition one. Jumbo versions do not count.
 - The card has a version without such a stamp in another finish. A card that is stamped in every finish keeps them all, because the stamped print is the card.
 - TCGplayer's prices do not name that finish.
 - It is not a reverse foil stamped with the set's logo, which is how EX Team Rocket Returns to EX Unseen Forces (`ex7` to `ex10`) print their reverse foils.
 
 The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
 
-TCGdex marks a card as reverse foil when its only reverse foils are Poke Ball or Master Ball patterns, as in the Japanese sets `SV2a`, `S11a` and `S9a`. Those patterns are variants of their own, so the mark creates no plain reverse foil beside them. The plain reverse foil stays when TCGdex details none, when it also lists one that is plain or has another pattern, and when TCGplayer's prices name one.
+A 1st Edition print is a variant of its own beside the ordinary one. TCGdex writes its stamp `1st-edition`, `1st edition` or `1st Edition`, and in most Japanese sets leaves the card's `firstEdition` mark false although it lists the stamped print. So the variant exists when the card is marked, or when TCGdex details a print of ordinary size and foil with that stamp and no other. A variant known only from that print never takes the card's own external key, and a card without the mark and the stamp gets none.
+
+TCGdex marks a card as reverse foil when its only reverse foils are ball patterns, as in the Japanese sets `SV2a`, `S11a` and `S9a`. The ball and Team Rocket patterns are variants of their own, so the mark creates no plain reverse foil beside them. The plain reverse foil stays when TCGdex details none, when it also lists one that is plain or has another look, and when TCGplayer's prices name one.
+
+A card's reverse foil is named by what TCGdex details of it:
+
+- A plain one is `Parallel Set - Reverse Foil`, and so is one TCGdex marks without detailing it.
+- Energy symbols, fireworks or the set's logo name it: `Parallel Set - Energy Foil`, `Parallel Set - Firework Foil`, `Parallel Set - Set Logo Stamp`. The card has no plain one then, so the named one keeps the variant key `reverse-holo` and with it the observation and Item of the card's reverse foil. Beside a plain one, as in the Japanese `M2a`, it is a variant with a key of its own.
+- Any other foil is called `Parallel Set` and nothing more. Look up what it is and name it in `profiles.ts`; do not guess. Beside a plain reverse foil it is no variant: it is a league's or a program's copy.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

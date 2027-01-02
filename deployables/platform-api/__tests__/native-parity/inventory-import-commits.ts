@@ -184,11 +184,8 @@ export async function asked(bench: Bench) {
     await compare.same(`a file with ${JSON.stringify(body)}`, 202, commit(bench, batch, { body }));
   }
 
-  // The native host has no room for the last, and leaves it to the TypeScript API.
-  for (const [many, relayed] of [
-    [1_100, false],
-    [8_000, true],
-  ] as const) {
+  // The rows of the last are more than the native host may hold.
+  for (const many of [1_100, 8_000]) {
     const name = `a file of ${many} rows`;
     const { batch, row } = await ready(bench, [full], { batch: { accepted_count: many, total_count: many } });
     await everywhere(
@@ -199,7 +196,7 @@ export async function asked(bench: Bench) {
         FROM inventory_import_batch_rows row, generate_series(2, ${many}) n WHERE row.row_id = $1`,
       [row],
     );
-    const { native } = await compare.same(name, 202, commit(bench, batch), { relayed });
+    const { native } = await compare.same(name, 202, commit(bench, batch));
     const { jobId, progress } = native.json<Readonly<{ jobId: string; progress: Readonly<{ total: number }> }>>();
     compare.note(name, progress.total === many ? null : `counts ${progress.total}`);
     const { rows } = await databases.on("native", "inventory").query<{
@@ -314,13 +311,12 @@ const locked = ({ batch }: Made) => {
 export async function heldUp(bench: Bench) {
   const { compare } = bench;
   const [made, attempt] = [await plain(bench), next()];
-  // Only the native host says that another was first, and that the file can be asked for again.
   await blocking(
     bench,
     locked(made),
     async () => {
       const ask = commit(bench, made.batch, { attempt });
-      const { text } = await compare.alone("a file held for long", "native", ask, "front", 409);
+      const { text } = (await compare.same("a file held for long", 409, ask)).native;
       compare.note("a file held for long", text.includes('"code":"conflict"') ? null : `says ${text}`);
     },
     "inventory",
@@ -359,20 +355,10 @@ export async function failures(bench: Bench) {
   const { compare, databases } = bench;
   const native = databases.on("native", "inventory");
   const broken = await plain(bench);
-  for (const [side, status] of [
-    ["typescript", 400],
-    ["native", 500],
-  ] as const) {
-    const undo = await trap(databases.on(side, "inventory"), true, atItsUnits);
-    await compare.alone(
-      `a file whose work cannot be stored, ${side}`,
-      side,
-      commit(bench, broken.batch),
-      "front",
-      status,
-    );
-    await undo();
-  }
+  const undo = [];
+  for (const side of sides) undo.push(await trap(databases.on(side, "inventory"), true, atItsUnits));
+  await compare.same("a file whose work cannot be stored", 500, commit(bench, broken.batch));
+  for (const drop of undo) await drop();
   await compare.same("a file whose work can be stored again", 202, commit(bench, broken.batch));
 
   for (const [word, write, isStored] of [
@@ -385,7 +371,7 @@ export async function failures(bench: Bench) {
     const ask = commit(bench, batch);
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", "inventory"), true, write));
-    await compare.alone(`a file cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 202 : 400);
+    await compare.alone(`a file cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 202 : 500);
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, ask).then(
         ({ status }) => `answered ${status}`,

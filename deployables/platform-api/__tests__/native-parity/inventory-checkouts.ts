@@ -10,31 +10,32 @@ import { sides, type Side } from "./databases";
 import { align, blocking, committing, inserted, waiting } from "./identity-attempts";
 import { again, shown } from "./inventory-adjustments";
 import { count, finished, says } from "./inventory-locations";
-import { apart, everywhere } from "./inventory-new-items";
+import { everywhere } from "./inventory-new-items";
 import { stockEvents } from "./inventory-receipts";
 import { cutOff } from "./inventory-returns";
 import { contextOf, decide, event, holdId, stock, stockUp } from "./inventory-stock";
 import { item } from "./inventory-words";
+import { slowly } from "./slow-commits";
 
-const reservations = "/checkout-reservations";
+export const reservations = "/checkout-reservations";
 const claimed = "inventory.item.stock-authority-claimed";
-const placed = "inventory.hold.placed";
+export const placed = "inventory.hold.placed";
 const prolonged = "inventory.hold.extended";
 const released = "inventory.hold.released";
 const expired = "inventory.hold.expired";
 
 /** How a buyer's cart names its lines. None of it may be logged. */
 export const unlogged = ["Maren's \u2702 line", "beside Tidewell"] as const;
-const [lineKey, beside] = unlogged;
+export const [lineKey, beside] = unlogged;
 
 const named = (n: number) => `5c1d7e92-3b6a-4d8f-9e14-${String(n).padStart(12, "0")}`;
 let last = 0;
-const next = () => named((last += 1));
+export const next = () => named((last += 1));
 
 type Body = Readonly<Record<string, unknown>>;
-type Line = Readonly<{ lineKey: string; sellerAccountId: string; inventoryItemId: string; quantity: number }>;
+export type Line = Readonly<{ lineKey: string; sellerAccountId: string; inventoryItemId: string; quantity: number }>;
 type Wish = Line & Readonly<{ checkoutSessionId: string }>;
-type Buyer = "stranger" | "checkout guest" | "owner";
+export type Buyer = "stranger" | "checkout guest" | "owner";
 type Sent = Readonly<{ attempt?: string; caller?: CallerName }>;
 
 const accountOf: Readonly<Record<Buyer, string>> = {
@@ -42,7 +43,7 @@ const accountOf: Readonly<Record<Buyer, string>> = {
   "checkout guest": id("acc", 90),
   owner: accounts.owner,
 };
-const wants = (n: number, quantity: number, rest: Partial<Line> = {}): Line => ({
+export const wants = (n: number, quantity: number, rest: Partial<Line> = {}): Line => ({
   lineKey,
   sellerAccountId: accounts.owner,
   inventoryItemId: item(n),
@@ -82,7 +83,7 @@ const recorded = (lines: readonly Line[]) =>
     fulfillmentPreviewSnapshot: preview(lines),
     recordedAt: at,
   });
-const cancelled = event("checkout.session.cancelled", { cancelledAt: at, releasedReservationIds: [] });
+export const cancelled = event("checkout.session.cancelled", { cancelledAt: at, releasedReservationIds: [] });
 const ordered = event("checkout.session.orders-created", { orderIds: ["ord_1"], recordedAt: at });
 
 /** What a checkout says next, as Checkout stores it. */
@@ -99,7 +100,7 @@ async function goesOn(
 }
 
 /** A checkout whose buyer was shown these lines. */
-async function opened(
+export async function opened(
   bench: Bench,
   lines: readonly Line[],
   { caller = "stranger", tenant }: Readonly<{ caller?: Buyer; tenant?: string }> = {},
@@ -132,7 +133,7 @@ const wished = async (
 
 const hashed = (text: string) => createHash("sha256").update(text).digest("hex");
 /** The id a line's hold has. */
-const heldAs = ({ checkoutSessionId, lineKey, inventoryItemId }: Wish, reservationAttempt = 1) => {
+export const heldAs = ({ checkoutSessionId, lineKey, inventoryItemId }: Wish, reservationAttempt = 1) => {
   const of = { schema: "inventory.checkout-reservation.v1", checkoutSessionId, lineKey, inventoryItemId };
   const text = JSON.stringify(reservationAttempt > 1 ? { ...of, reservationAttempt } : of);
   return `hld_checkout_${hashed(text).slice(0, 32)}`;
@@ -165,23 +166,27 @@ async function heldSince(
 }
 
 const withName = (attempt: string) => ({ "Inventory-Mutation-Attempt": attempt });
-const reserve = (bench: Bench, body: unknown, { attempt = next(), caller = "stranger" }: Sent = {}) =>
+export const reserve = (bench: Bench, body: unknown, { attempt = next(), caller = "stranger" }: Sent = {}) =>
   bench.at(reservations, caller, { method: "POST", body, headers: withName(attempt) });
 const extend = (bench: Bench, hold: string, body: unknown, caller: CallerName = "stranger") =>
   bench.at(`${reservations}/${hold}/extend`, caller, { method: "POST", body });
-const letGo = (bench: Bench, hold: string, body: unknown, { attempt = next(), caller = "stranger" }: Sent = {}) =>
-  bench.at(`${reservations}/${hold}/release`, caller, { method: "POST", body, headers: withName(attempt) });
-const of = ({ checkoutSessionId }: Wish): Body => ({ checkoutSessionId });
+export const letGo = (
+  bench: Bench,
+  hold: string,
+  body: unknown,
+  { attempt = next(), caller = "stranger" }: Sent = {},
+) => bench.at(`${reservations}/${hold}/release`, caller, { method: "POST", body, headers: withName(attempt) });
+export const of = ({ checkoutSessionId }: Wish): Body => ({ checkoutSessionId });
 
-const notAccepted = "inventory_mutation_refused";
+export const notAccepted = "inventory_mutation_refused";
 const notKept = "Checkout reservation is unavailable.";
-const failed = `"code":"validation_failed"`;
-const unavailable = `"code":"checkout_reservation_unavailable"`;
+export const failed = `"code":"validation_failed"`;
+export const unavailable = `"code":"checkout_reservation_unavailable"`;
 const noMoreTime = "Checkout reservation extension is unavailable.";
 const notReleased = "Checkout reservation release is unavailable.";
 const unknown = `{"error":{"code":"checkout_reservation_not_found"}}`;
 
-async function told(bench: Bench, name: string, status: number, ask: AskOf, word: string, door: Door = "front") {
+export async function told(bench: Bench, name: string, status: number, ask: AskOf, word: string, door: Door = "front") {
   const answers = await bench.compare.same(name, status, ask, { door });
   says(bench, name, answers, word);
   return answers;
@@ -197,9 +202,9 @@ async function keep(
   if (as) says(bench, name, answers, `"holdId":"${as}"`);
   return answers;
 }
-const must = ({ compare }: Bench, name: string, found: number, expected: number) =>
+export const must = ({ compare }: Bench, name: string, found: number, expected: number) =>
   compare.note(name, found === expected ? null : `${found}, not ${expected}`);
-const eventsOf = (bench: Bench, hold: string, kind = "%") =>
+export const eventsOf = (bench: Bench, hold: string, kind = "%") =>
   count(bench, `event_store_events WHERE stream_id = '${holdStream(hold)}' AND event_type LIKE '${kind}'`);
 
 /** `inventoryMutationFingerprint` */
@@ -246,7 +251,7 @@ async function receiptsOf({ compare, databases }: Bench, side: Side) {
 }
 
 /** What is hashed names times, which each side has its own of. So one side's hash is the other's twin. */
-async function alike(bench: Bench) {
+export async function alike(bench: Bench) {
   const { compare } = bench;
   const [typescript, native] = [await receiptsOf(bench, "typescript"), await receiptsOf(bench, "native")];
   must(bench, "receipts of checkouts", native.length, typescript.length);
@@ -363,6 +368,7 @@ export async function callers(bench: Bench) {
     const turned = refusal(caller, ["orders.manage", "guest-checkout.manage"]);
     for (const [what, status, ask] of [
       ["stock for a checkout", 400, reserve(bench, {}, who)],
+      ["several lines", 400, bench.at(`${reservations}/batch`, who.caller, { method: "POST", body: {} })],
       ["more time", 404, extend(bench, "hld_nobody", {}, who.caller)],
       ["a release of a checkout's", 404, letGo(bench, "hld_nobody", {}, who)],
     ] as const)
@@ -427,31 +433,6 @@ export async function kept(bench: Bench) {
   );
   await bench.sync();
   await keep(bench, "fewer once more was let go", reserve(bench, fewer), { as: heldAs(wish, 2) });
-
-  // Several lines in one request. The native host hands it on, and either goes on with what the other kept.
-  const several = [wants(n, 1), wants(n, 1, { lineKey: beside, inventoryItemId: item(stock.wantedBefore) })] as const;
-  const shared = { checkoutSessionId: await opened(bench, several) };
-  const [ours, handedOn] = [next(), next()];
-  const first = { ...shared, ...several[0] };
-  await keep(bench, "the first of several", reserve(bench, first, { attempt: ours }), { as: heldAs(first) });
-  const batch = bench.at(`${reservations}/batch`, "stranger", {
-    method: "POST",
-    body: {
-      ...shared,
-      lines: several.map((line, index) => ({ ...line, mutationAttemptId: index ? handedOn : ours })),
-    },
-  });
-  const second = { ...shared, ...several[1] };
-  const all = await compare.same("several at a time", 200, batch, { relayed: true });
-  for (const line of [first, second]) says(bench, "several at a time", all, heldAs(line));
-  const before = await count(bench);
-  for (const door of ["back", "front"] as const)
-    await compare.same(`several again at the ${door}`, 200, batch, { door, relayed: true });
-  must(bench, "several again, what is stored", await count(bench), before);
-  await keep(bench, "the second of several", reserve(bench, second, { attempt: handedOn }), { as: heldAs(second) });
-  await bench.sync();
-  const released = `"status":"released"`;
-  await told(bench, "the second of several, let go", 200, letGo(bench, heldAs(second), of(second)), released);
 
   // Which of its holds for the line it is may be said.
   const nth = await wished(bench, wants(n, 1));
@@ -628,8 +609,8 @@ export async function decided(bench: Bench) {
   const opening = await both(lost);
   const asks = [
     ["a checkout", 201, reserve(bench, await wished(bench, wants(n, 1))), 500, "internal_error"],
-    ["more time", 200, extend(bench, hold, of(holding)), 409, noMoreTime],
-    ["a release", 200, letGo(bench, hold, of(holding)), 409, notReleased],
+    ["more time", 200, extend(bench, hold, of(holding)), 500, "internal_error"],
+    ["a release", 200, letGo(bench, hold, of(holding)), 500, "internal_error"],
   ] as const;
   for (const [what, , ask, status, word] of asks) await told(bench, `${what} after ${lost}`, status, ask, word);
   await align(bench, "inventory");
@@ -696,18 +677,18 @@ export async function heldUp(bench: Bench) {
     ["a receipt that is held", receipts],
   ] as const) {
     const [longer, done] = [await before(), await before()];
-    // Whether stock was kept is not known then, so the checkout has to look.
-    const asks: (readonly [string, Ask, number, readonly [number, string]])[] = [
-      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201, [500, "internal_error"]],
-      ["a release", letGo(bench, done.hold, of(done.wish)), 200, [409, notReleased]],
+    // Whether it was done is not known then, so the checkout has to look.
+    const asks: (readonly [string, Ask, number])[] = [
+      ["a checkout", reserve(bench, await wished(bench, wants(n, 1))), 201],
+      ["a release", letGo(bench, done.hold, of(done.wish)), 200],
     ];
     // More time has no receipt.
-    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200, [409, noMoreTime]]);
-    for (const [what, ask, status, [late, word]] of asks) {
+    if (hold === settled) asks.push(["more time", extend(bench, longer.hold, of(longer.wish)), 200]);
+    for (const [what, ask, status] of asks) {
       const title = `${what} with ${name}`;
       const forLong = async () => {
-        const { text } = await compare.alone(title, "native", ask, "front", late);
-        compare.note(`${title}, for long`, text.includes(word) ? null : `says ${text}`);
+        const { text } = await compare.alone(title, "native", ask, "front", 500);
+        compare.note(`${title}, for long`, text.includes("internal_error") ? null : `says ${text}`);
       };
       const forAMoment = async (free: () => Promise<void>) => {
         const asked = compare.same(`${title}, for a moment`, status, ask);
@@ -754,17 +735,33 @@ export async function heldUp(bench: Bench) {
     stockEvents(n),
     event("inventory.item.adjusted", { itemId: item(n), quantityDelta: 1, reason: "Counted" }),
   );
+  // A COMMIT that gets no answer in time: it is done, so nobody is told that it was refused.
+  const unanswered = reserve(bench, await wished(bench, wants(n, 1)));
+  const [extended, freed] = [await before(), await before()];
+  for (const [title, kind, ask] of [
+    ["more time without an answer", prolonged, extend(bench, extended.hold, of(extended.wish))],
+    ["a release without an answer", released, letGo(bench, freed.hold, of(freed.wish))],
+    ["a checkout without an answer", placed, unanswered],
+  ] as const) {
+    await slowly(bench, "inventory", kind, async () => {
+      await told(bench, title, 500, ask, "internal_error");
+    });
+    await align(bench, "inventory");
+  }
+  const stored = await count(bench);
+  await keep(bench, "a checkout without an answer, again", unanswered);
+  compare.note("a checkout without an answer, again", (await count(bench)) === stored ? null : "was kept twice");
   const [longer, gone] = [await before(), await before()];
   await overtaken(
     "more time that somebody else asks for first",
-    [409, noMoreTime],
+    [500, "internal_error"],
     extend(bench, longer.hold, of(longer.wish)),
     holdStream(longer.hold),
     event(prolonged, { holdId: longer.hold, extendedAt: at, expiresAt: later, extensionCount: 1 }),
   );
   await overtaken(
     "the release of a hold that ends first",
-    [409, notReleased],
+    [500, "internal_error"],
     letGo(bench, gone.hold, of(gone.wish)),
     holdStream(gone.hold),
     over(gone.hold, later),
@@ -813,11 +810,9 @@ export async function failures(bench: Bench) {
     const ask = await asked();
     const native = databases.on("native", "inventory");
     if (!isStored) {
-      // Whether anything was kept is not known where a database fails, so the checkout has to look.
+      // Whether anything was done is not known where a database fails, so the checkout has to look.
       const undo = [await trap(native, true, write), await trap(databases.on("typescript", "inventory"), true, write)];
-      const title = `what a database refuses ${word}`;
-      if (status === 201) await told(bench, title, 500, ask, "internal_error");
-      else await apart(bench, title, ask, 409, [500, "internal_error"]);
+      await told(bench, `what a database refuses ${word}`, 500, ask, "internal_error");
       for (const drop of undo) await drop();
     } else await compare.alone(`what is cut off ${word}, on the other side`, "typescript", ask, "front", status);
     const drop = await trap(native, false, write);
@@ -887,7 +882,7 @@ export async function races(bench: Bench) {
   const away = await all(
     go,
     many(() => letGo(bench, heldAs(wish), of(wish))),
-    [200, 409],
+    [200, 409, 500],
   );
   compare.note(go, away.some(({ status }) => status === 200) ? null : "nobody could");
   must(bench, go, await eventsOf(bench, heldAs(wish)), 2);

@@ -3156,6 +3156,9 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::STRIPE_KEY {
         return Some("fixture-key".into());
     }
+    if jobs::CLAIMS.contains(&s) {
+        return Some("2".into());
+    }
     if s == jobs::PREPAID_BALANCE {
         return Some("off".into());
     }
@@ -3187,10 +3190,16 @@ fn job_setting(s: &str) -> Option<String> {
         return Some(String::new());
     }
     if jobs::catalog_providers().any(|name| name == s) {
-        let windows = s.ends_with("_WINDOW_ENABLED");
-        return Some(if windows { "false" } else { "" }.into());
+        return Some(String::new());
     }
-    if jobs::promotion_stops().any(|name| name == s) {
+    let mut stops = jobs::promotion_stops().chain(catalog_imports::settings());
+    if stops.any(|name| name == s) {
+        return Some(String::new());
+    }
+    if s == jobs::IMPORTS_FOR {
+        return Some("staging".into());
+    }
+    if jobs::SCRYDEX.contains(&s) {
         return Some(String::new());
     }
     if s == jobs::PROMOTES_IN_PRODUCTION {
@@ -3325,6 +3334,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
+    use chase_sets_channels_ebay_card_origins_runner::postgres as ebay_origins;
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
@@ -3652,6 +3662,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "channels.ebay-listing-comparison.run"
             ),
             (
+                ebay_origins::CardOrigins::SCHEDULE.name,
+                "channels.ebay-card-origins.run"
+            ),
+            (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
                 "inventory.channel-sku-rematch.run"
             ),
@@ -3682,6 +3696,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <catalog_reviews::BulkReviews as Lane>::SCHEDULE.name,
                 "job:catalog.source-observation-bulk-jobs.lane-1.run"
+            ),
+            (
+                <catalog_reviews::SecondBulkReviews as Lane>::SCHEDULE.name,
+                "job:catalog.source-observation-bulk-jobs.lane-2.run"
+            ),
+            (
+                <catalog_imports::Imports as Lane>::SCHEDULE.name,
+                "job:catalog.source-observation-integration-jobs.lane-1.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
@@ -4487,12 +4509,89 @@ fn only_the_lanes_that_ask_google_come_with_a_merchant_account_the_incumbent_tak
     }
 }
 
+/// Leaves out the lane that imports, and what no other job is given.
+fn without_imports() -> Vec<(&'static str, Option<&'static str>)> {
+    let lane = ["SOCKET", "INTERVAL_MS", "WAKES"]
+        .map(|s| &*String::leak(jobs::variable(jobs::IMPORTING, s)));
+    let is_its_own = |name: &&str| {
+        let mut others = jobs::catalog_providers().chain(jobs::promotion_stops());
+        others.all(|other| other != *name)
+    };
+    let alone = catalog_imports::settings().filter(is_its_own);
+    let names = lane.into_iter().chain(alone).chain([jobs::IMPORTS_FOR]);
+    let names = names.chain(jobs::SCRYDEX);
+    names.map(|name| (name, None)).collect()
+}
+
+#[test]
+fn only_the_lane_that_imports_comes_with_what_stops_it_and_whose_account_it_asks_for() {
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::IMPORTING));
+    assert!(job_config(&[]).unwrap().catalog_imports.is_some());
+    // One that is missing may have stopped an import.
+    assert_eq!(catalog_imports::settings().count(), 15);
+    let its_own = [jobs::IMPORTS_FOR].into_iter().chain(jobs::SCRYDEX);
+    for name in catalog_imports::settings().chain(its_own) {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let accepts = |name, value| job_config(&[(name, Some(value))]).is_some();
+    let mode = "CATALOG_INTEGRATION_WORKER_MODE";
+    let stop = "CATALOG_INTEGRATION_IMPORTS_DISABLED";
+    assert!(accepts(mode, "disabled") && accepts(stop, "tcgdex"));
+    assert!(!accepts(mode, "perhaps") && !accepts(stop, "nobody"));
+    assert!(!accepts(jobs::IMPORTS_FOR, " "));
+
+    // An account at Scrydex is a key and a team, and is asked with in staging alone.
+    let [key, team] = jobs::SCRYDEX;
+    let asks = |environment, key_is, team_is| {
+        let given = [
+            (jobs::IMPORTS_FOR, environment),
+            (key, key_is),
+            (team, team_is),
+        ];
+        job_config(&given.map(|(name, value)| (name, Some(value)))).is_some()
+    };
+    assert!(asks("staging", "fixture", "fixture"));
+    assert!(!asks("staging", "fixture", " ") && !asks("staging", "", "fixture"));
+    assert!(!asks("production", "fixture", "fixture") && asks("production", "", ""));
+
+    // The other two keep what they share with it.
+    let without = without_imports();
+    let others = job_config(&without).unwrap();
+    assert!(others.catalog_imports.is_none());
+    assert!(others.catalog_providers.is_some() && others.catalog_reviews.is_some());
+    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 1);
+    assert_eq!(without.len(), 9);
+    for (name, _) in &without {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| edited != name);
+        assert!(job_config(&edits).is_none(), "{name}");
+    }
+    // And it keeps what it shares with them.
+    let off = [jobs::LISTING, jobs::PROMOTING, jobs::PROMOTING_TOO]
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)));
+    let mut alone: Vec<_> = off.iter().flatten().map(|s| (s.as_str(), None)).collect();
+    let is_shared = |name: &str| catalog_imports::settings().any(|known| known == name);
+    let stops = jobs::catalog_providers().chain(jobs::promotion_stops());
+    alone.extend(
+        stops
+            .filter(|name| !is_shared(name))
+            .map(|name| (name, None)),
+    );
+    assert_eq!(alone.len(), 9 + 5 + 2);
+    assert!(job_config(&alone).is_none());
+    // It brings promoted records up to date, so it is told what stops a promotion too.
+    alone.retain(|(name, _)| !jobs::promotion_stops().any(|stop| stop == *name));
+    let alone = job_config(&alone).unwrap();
+    assert!(alone.catalog_providers.is_none() && alone.catalog_reviews.is_none());
+    assert!(alone.catalog_imports.is_some());
+}
+
 #[test]
 fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
-    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{STOPS, WINDOWS};
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres::STOPS;
     assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::LISTING));
     assert!(job_config(&[]).unwrap().catalog_providers.is_some());
-    assert_eq!(jobs::catalog_providers().count(), 10);
+    assert_eq!(jobs::catalog_providers().count(), 9);
     // One that is missing may have stopped a provider.
     for name in jobs::catalog_providers() {
         assert!(job_config(&[(name, None)]).is_none(), "{name}");
@@ -4501,15 +4600,10 @@ fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
     let (adapters, queries) = (STOPS[0], STOPS[4]);
     assert!(accepts(adapters, "mtgjson") && accepts(queries, "disabled"));
     assert!(!accepts(adapters, "nobody") && !accepts(queries, "perhaps"));
-    // A send window may be armed on staging alone.
-    for bad in ["", "TRUE", "true"] {
-        assert!(!accepts(WINDOWS, bad), "{bad:?}");
-    }
-    let staging = ("DEPLOYMENT_ENVIRONMENT", Some("staging"));
-    assert!(job_config(&[(WINDOWS, Some("true")), staging]).is_some());
-    // None of it comes without the job.
+    // None of it comes without the job, but for what the lane that imports is given too.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LISTING, s));
     let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    edits.extend(without_imports());
     assert!(job_config(&edits).is_none());
     edits.extend(jobs::catalog_providers().map(|name| (name, None)));
     assert!(job_config(&edits).unwrap().catalog_providers.is_none());
@@ -4521,12 +4615,14 @@ fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
 }
 
 #[test]
-fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_go() {
+fn only_the_lanes_that_promote_come_with_what_stops_them_and_where_their_pictures_go() {
     use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Rollout, Work};
-    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::PROMOTING));
+    let first = jobs::JOBS.iter().position(|j| j.name() == jobs::PROMOTING);
+    let lanes = &jobs::JOBS[first.unwrap()..][..2];
+    assert_eq!([lanes[0].name(), lanes[1].name()], jobs::PROMOTIONS);
     let settings = |edits: &[(&str, Option<&str>)]| job_config(edits)?.catalog_reviews;
     let read = settings(&[]).unwrap();
-    assert!(!read.windows && read.pictures.is_some());
+    assert!(read.pictures.is_some());
     assert_eq!(read.promotions, Rollout::default());
     // One that is missing may have stopped a promotion.
     assert_eq!(jobs::promotion_stops().count(), 10);
@@ -4565,18 +4661,38 @@ fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_g
     assert!(endpoint("https://objects.example.test").is_some());
     assert!(endpoint("http://objects.example.test").is_none());
 
-    // None of it comes without the lane.
-    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PROMOTING, s));
+    // The lanes of every runtime keep to these together, so one that is missing is no lane's own guess.
+    let [of_all, of_one] = jobs::CLAIMS;
+    let both = [(of_all, Some("3")), (of_one, Some("2"))];
+    let claims = settings(&both).unwrap().claims.unwrap();
+    assert_eq!((claims.workflow, claims.job), (3, 2));
+    for name in jobs::CLAIMS {
+        for bad in [None, Some(""), Some("1.5"), Some("2147483648")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+
+    // None of it comes without one of them, but for the lane that imports, which promotes too.
+    let off = jobs::PROMOTIONS
+        .map(|lane| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(lane, s)));
     let given = || {
         let alone = [jobs::PROMOTES_IN_PRODUCTION, jobs::PICTURES_ENDPOINT];
-        let pictures = jobs::PICTURES.into_iter();
-        jobs::promotion_stops().chain(alone).chain(pictures)
+        let rest = alone.into_iter().chain(jobs::PICTURES).chain(jobs::CLAIMS);
+        jobs::promotion_stops().chain(rest)
     };
-    let mut without: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    for lane in &off {
+        let one: Vec<_> = lane.iter().map(|name| (name.as_str(), None)).collect();
+        assert!(settings(&one).is_some());
+    }
+    let mut without: Vec<_> = off.iter().flatten().map(|s| (s.as_str(), None)).collect();
+    let with_imports = job_config(&without).unwrap();
+    assert!(with_imports.catalog_reviews.is_none() && with_imports.catalog_imports.is_some());
+    without.extend(without_imports());
+    assert!(job_config(&without).is_none());
     without.extend(given().map(|name| (name, None)));
     let others = job_config(&without).unwrap();
     assert!(others.catalog_reviews.is_none());
-    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 1);
+    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 3);
     for name in given() {
         let mut edits = without.clone();
         edits.retain(|(edited, _)| *edited != name);

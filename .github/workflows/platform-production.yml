@@ -58,11 +58,6 @@ on:
           - none
           - staging
           - production
-      catalog_provider_send_window_enabled:
-        description: Opt staging API and worker into the supervised Catalog provider-send window. Requires force_deploy.
-        required: false
-        default: false
-        type: boolean
       force_restore_point:
         description: Force a precreated production database restore-point fork for this release.
         required: false
@@ -117,7 +112,8 @@ jobs:
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Two steps wait up to 30 minutes each for GitHub's API limit, and one of them 30 for the release checks.
+    timeout-minutes: 100
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
@@ -152,7 +148,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -170,17 +166,6 @@ jobs:
           IFS=, read -r platform admin marketplace public <<< "$RECOVERY_DIGESTS"
           printf 'platform_digest=%s\nadmin_digest=%s\nmarketplace_digest=%s\npublic_digest=%s\n' \
             "$platform" "$admin" "$marketplace" "$public" >> "$GITHUB_OUTPUT"
-
-      - name: Validate Catalog provider-send window opt-in
-        env:
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
-          FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          if [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = "true" ] && [ "$FORCE_DEPLOY" != "true" ]; then
-            echo "Catalog provider-send window opt-in requires force_deploy=true." >&2
-            exit 1
-          fi
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -215,7 +200,7 @@ jobs:
       - name: Validate release checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"
+        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}" --wait-for-api-limit
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -308,7 +293,6 @@ jobs:
           DISPATCH_ATTEMPT: ${{ inputs.dispatch_attempt }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
           FORCE_RESTORE_POINT: ${{ inputs.force_restore_point == true && 'true' || 'false' }}
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
@@ -320,7 +304,7 @@ jobs:
           [ "$DISPATCH_SOURCE" = recovery ] || { echo "marker-only recovery requires dispatch_source=recovery" >&2; exit 1; }
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
-          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
+          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
           [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -474,8 +458,8 @@ jobs:
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for a native host, and 30 for the build.
-    timeout-minutes: 40
+    # Up to 15 minutes of waiting for a native host, and 30 for the build.
+    timeout-minutes: 45
     # Runs beside the deployment contract preflight, which Deploy Staging waits for.
     needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
@@ -510,11 +494,11 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
-        # accepts is final: the build and its boot smoke do not fall back to compiling. While main still compiles a
-        # host with these inputs, the script waits for it, for up to 10 minutes.
+        # accepts is final: the build and its boot smoke do not fall back to compiling. While a host with these inputs
+        # still compiles, the script waits for it, for up to 15 minutes.
         if: inputs.staging_recovery_only != true
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -1277,7 +1261,6 @@ jobs:
           fi
 
       - name: Validate staging configuration
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -1292,27 +1275,22 @@ jobs:
           node scripts/deployment-configuration.mjs --environment staging
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        if: env.SHOULD_DEPLOY != 'false'
         with:
           terraform_wrapper: false
         env:
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           mkdir -p "$RUNNER_TEMP/terraform-providers"
           echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
 
       - name: Restore locked Terraform providers
-        if: env.SHOULD_DEPLOY != 'false'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/terraform-providers
@@ -1321,7 +1299,6 @@ jobs:
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           NODE_OPTIONS: --no-deprecation
         with:
@@ -1329,7 +1306,6 @@ jobs:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Package staged doctl binary
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           doctl_path="$(command -v doctl)"
@@ -1339,7 +1315,6 @@ jobs:
           ./artifacts/deploy-tools/doctl/doctl version
 
       - name: Upload staged doctl binary
-        if: env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: staged-doctl-linux-amd64
@@ -1348,7 +1323,6 @@ jobs:
           retention-days: 1
 
       - name: Terraform init staging environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -1367,12 +1341,10 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format staging environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform fmt -check -recursive
 
       - name: Terraform validate staging environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform validate
 
@@ -1580,7 +1552,7 @@ jobs:
           set -euo pipefail
           helm get metadata ingress-nginx --namespace ingress-nginx || echo "ingress-nginx release metadata unavailable before upgrade"
           helm get values ingress-nginx --namespace ingress-nginx --output yaml || echo "ingress-nginx release values unavailable before upgrade"
-          node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
 
       # #9268: the staging preview wildcard certificate's DNS-01 solver reads
       # cert-manager/digitalocean-dns-token. Re-apply it from the current
@@ -1764,7 +1736,6 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
             "${runtime_env[@]}" \
@@ -1825,6 +1796,23 @@ jobs:
             --field platform_image="$PLATFORM_IMAGE" \
             --field platform_image_digest="$PLATFORM_IMAGE_DIGEST"
           echo "Dispatched advisory staging evidence for ${RELEASE_COMMIT}@${PLATFORM_IMAGE_DIGEST}."
+
+      - name: Check the staging groups only the native host runs
+        timeout-minutes: 8
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
 
       - name: Smoke check
         timeout-minutes: 12
@@ -2019,6 +2007,11 @@ jobs:
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           SMOKE_SELLER_CHANGES: warn
+          # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
+          SMOKE_SELLER_CHANGES_STOP: "true"
+          SMOKE_ACCOUNT_CHANGES: warn
+          SMOKE_LISTING_CHANGES: warn
+          SMOKE_MARKETPLACE_READS: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2039,7 +2032,10 @@ jobs:
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
-      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it once.
+      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
+      # scripts/smoke-listing-changes.mjs make the other changes counted here. scripts/smoke-marketplace-reads.mjs only
+      # reads, and the smoke can't tell which host answered it, so the routes are told here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2048,17 +2044,62 @@ jobs:
           SMOKE_STARTED_AT: ${{ steps.staging_money_smoke.outputs.started_at }}
         run: |
           set -euo pipefail
-          answered() {
-            kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
-              -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
-              { grep -F 'http.request.completed' || true; } |
-              { grep -F '/api/marketplace/account/order-capacity' || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+          # Each pod and its containers. Pods with and without one stand side by side while a release replaces them.
+          pods="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            -l app.kubernetes.io/component=platform-api \
+            -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].name}{"\n"}{end}')"
+          having() {
+            awk -v container="$1" '{ for (i = 2; i <= NF; i++) if ($i == container) print $1 }' <<< "$pods"
           }
-          native="$(answered platform-api-native)"
-          typescript="$(answered platform-api)"
-          echo "Changes of the open order limit since the money smoke began (2 expected): $native answered by the native host, $typescript by the TypeScript API." |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          for container in platform-api-native platform-api; do
+            if [ -z "$(having "$container")" ]; then
+              echo "No API pod has the container $container, so it answered none of these." |
+                tee -a "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          completed() {
+            for pod in $(having "$1"); do
+              kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
+                -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 || exit 1
+            done |
+              { grep -F 'http.request.completed' || true; }
+          }
+          answered() {
+            completed "$1" |
+              { grep -F "$2" || true; } |
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
+          }
+          tell() {
+            native="$(answered platform-api-native "$3")"
+            typescript="$(answered platform-api "$3")"
+            echo "Changes of $1 since the money smoke began ($2 expected): $native answered by the native host, $typescript by the TypeScript API." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
+          tell "notification settings" 3 /api/notifications/preferences/
+          tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
+          tell "saved lists" 6 /api/collections/
+          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
+          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
+          tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
+
+          routes_read() {
+            completed "$1" |
+              { grep -E 'method=GET|"method":"GET"' || true; } |
+              sed -nE 's#.*route(="|":")(/api/marketplace/[^"]*)".*#\2#p' | sort -u
+          }
+          native="$(routes_read platform-api-native)"
+          typescript="$(routes_read platform-api)"
+          printf 'Marketplace reads answered by the native host:\n%s\n' "${native:-none}"
+          {
+            echo "Marketplace reads since the money smoke began: $(grep -c . <<< "$native" || true) routes answered by the native host. Answered by the TypeScript API:"
+            echo
+            while IFS= read -r route; do echo "- $route"; done <<< "${typescript:-none}"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
@@ -2514,7 +2555,6 @@ jobs:
 
       - name: Record production start
         id: production_started
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -2531,7 +2571,6 @@ jobs:
 
       - name: Evaluate production release lock
         id: release_lock
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -2542,7 +2581,6 @@ jobs:
         run: node ./scripts/release-lock.mjs --out artifacts/release-health/production-release-lock.json
 
       - name: Validate production configuration
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           CORTEN_ADMIN_IMAGE: ${{ needs.deploy-staging.outputs.corten_admin_image }}
           CORTEN_MARKETPLACE_IMAGE: ${{ needs.deploy-staging.outputs.corten_marketplace_image }}
@@ -2564,27 +2602,22 @@ jobs:
           node scripts/deployment-configuration.mjs --environment production --release "$GITHUB_WORKSPACE"
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        if: env.SHOULD_DEPLOY != 'false'
         with:
           terraform_wrapper: false
         env:
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           mkdir -p "$RUNNER_TEMP/terraform-providers"
           echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
 
       - name: Restore locked Terraform providers
-        if: env.SHOULD_DEPLOY != 'false'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/terraform-providers
@@ -2593,14 +2626,12 @@ jobs:
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Download staged doctl binary
-        if: env.SHOULD_DEPLOY != 'false'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: staged-doctl-linux-amd64
           path: artifacts/deploy-tools/doctl
 
       - name: Install staged doctl binary
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
@@ -2611,7 +2642,6 @@ jobs:
           "$RUNNER_TEMP/doctl" auth init --access-token "$DIGITALOCEAN_ACCESS_TOKEN"
 
       - name: Verify promoted platform runtime image
-        if: env.SHOULD_DEPLOY != 'false'
         id: image
         run: |
           set -euo pipefail
@@ -2644,7 +2674,6 @@ jobs:
           echo "Promoting ${image}@${digest}"
 
       - name: Initialize production environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -2663,14 +2692,12 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Validate production environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: |
           terraform fmt -check -recursive
           terraform validate
 
       - name: Plan production environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2695,7 +2722,6 @@ jobs:
             --title="Production environment DNS plan" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Apply production environment DNS
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2706,7 +2732,6 @@ jobs:
         run: terraform apply -auto-approve production-environment-dns.tfplan
 
       - name: Terraform init
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -2725,12 +2750,10 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
 
       - name: Terraform plan
-        if: env.SHOULD_DEPLOY != 'false'
         id: terraform_plan
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -2754,7 +2777,7 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload production Terraform plan
-        if: always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'
+        if: always() && steps.terraform_plan.outputs.plan_written == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: production-terraform-plan
@@ -2766,7 +2789,6 @@ jobs:
         # The restore-point preflight fails closed on any fork older than the
         # 6-hour guard; busy deploy days outpace the scheduled cleanup cron, so
         # deploys sweep their own expired forks before creating a new one.
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES: ${{ vars.PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES || '' }}
@@ -2780,7 +2802,6 @@ jobs:
 
       # Configured before the restore point, whose state key includes the live Helm revision.
       - name: Configure production marker recovery context
-        if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/production-marker-recovery-context
         with:
           digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2790,7 +2811,7 @@ jobs:
       # Refuses here, before the restore point and the add-ons, what the capture below would refuse minutes later. A
       # retry may have to repair the marker first, so on a retry only the capture decides.
       - name: Check production rollback target
-        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'
+        if: env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
@@ -2803,7 +2824,6 @@ jobs:
           node scripts/production-rollback-target.mjs check "$GITHUB_WORKSPACE"
 
       - name: Create production database restore point
-        if: env.SHOULD_DEPLOY != 'false'
         id: production_restore_point
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -2844,7 +2864,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Install Argo Rollouts kubectl plugin for production
-        if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        if: env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
           binary="${RUNNER_TEMP}/kubectl-argo-rollouts"
@@ -2857,12 +2877,11 @@ jobs:
           "$binary" version >/dev/null 2>&1 || "$binary" --help >/dev/null
 
       - name: Install production DOKS ingress and certificate add-ons
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          node ./scripts/doks-cluster-addons.mjs --environment production
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
             keda_manifest="${RUNNER_TEMP}/keda-install.yaml"
@@ -2879,7 +2898,7 @@ jobs:
       # Support step: the restore-point wait can outlast the one-hour registry login that reconcile reads with. If this
       # login fails, the earlier one still applies, and reconcile refuses if that has expired.
       - name: Renew registry login for retry marker reconcile
-        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
+        if: env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
         continue-on-error: true
         run: doctl registry login --expiry-seconds 3600
 
@@ -2887,7 +2906,7 @@ jobs:
       # push, so the capture step stays the attempt's only failure for later retry admission.
       - name: Mint retry marker push token
         id: retry_marker_push_token
-        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
+        if: env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -2899,7 +2918,6 @@ jobs:
           permission-workflows: write
 
       - name: Capture production rollback target
-        if: env.SHOULD_DEPLOY != 'false'
         id: rollback_target
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2922,7 +2940,6 @@ jobs:
           node scripts/production-rollback-target.mjs capture "$GITHUB_WORKSPACE"
 
       - name: Terraform apply
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2938,7 +2955,7 @@ jobs:
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/production-terraform-diagnostics.txt" >&2)
 
       - name: Store production Terraform errored state
-        if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
+        if: failure() || cancelled()
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -2952,7 +2969,6 @@ jobs:
         run: rm -f -- infrastructure/digitalocean/platform/errored.tfstate
 
       - name: Export production Kubernetes database URLs
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -2988,7 +3004,6 @@ jobs:
           EBAY_PRODUCTION_RUNAME: ${{ secrets.EBAY_PRODUCTION_RUNAME || '' }}
           CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           # The release can be older than this script, so it comes from the workflow's commit.
@@ -3000,7 +3015,6 @@ jobs:
 
       - name: Reconcile production managed Postgres CA trust
         id: production_managed_postgres_ca
-        if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/export-managed-postgres-authority
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -3012,7 +3026,6 @@ jobs:
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
 
       - name: Evaluate production rollback readiness
-        if: env.SHOULD_DEPLOY != 'false'
         id: rollback_readiness
         env:
           ROLLBACK_READINESS_OUT: artifacts/release-health/production-rollback-readiness.json
@@ -3033,7 +3046,6 @@ jobs:
 
       - name: Deploy production Kubernetes release
         id: production_kubernetes_deploy
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           PRODUCTION_RUNTIME_SECRET_REVISION: ${{ github.run_id }}-${{ github.run_attempt }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
@@ -3095,7 +3107,7 @@ jobs:
             "${admission_retry_args[@]}"
 
       - name: Capture production Kubernetes deploy diagnostics
-        if: failure() && env.SHOULD_DEPLOY != 'false'
+        if: failure()
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
@@ -3105,7 +3117,7 @@ jobs:
             --out artifacts/release-health/production-kubernetes-deploy-diagnostics.json || true
 
       - name: Upload production Kubernetes deploy diagnostics
-        if: always() && env.SHOULD_DEPLOY != 'false'
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: production-kubernetes-deploy-diagnostics
@@ -3117,7 +3129,7 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_DOKS_INGRESS_TARGET != ''
+        if: env.PRODUCTION_DOKS_INGRESS_TARGET != ''
         run: |
           set -euo pipefail
           certificate_name="chase-sets-platform-doks-tls"
@@ -3150,7 +3162,6 @@ jobs:
           fi
 
       - name: Wait for production domains
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -3164,10 +3175,16 @@ jobs:
             echo "Required production domains were not present in Terraform outputs." >&2
             exit 1
           fi
+          # One host often answers 502 once just after the rollout, so the pause is short. The limit for each domain is
+          # an hour.
           wait_for_domain() {
-            local hostname="$1"
-            local url="https://${hostname}"
-            curl --fail --silent --show-error --head --retry 120 --retry-delay 30 --retry-all-errors --max-time 15 "$url" >/dev/null
+            local url="https://$1"
+            echo "Waiting for ${url}."
+            curl --fail --silent --show-error --head --retry 720 --retry-delay 5 --retry-max-time 3600 \
+              --retry-all-errors --max-time 15 "$url" >/dev/null || {
+              echo "${url} did not answer without an error within an hour." >&2
+              return 1
+            }
           }
 
           for hostname in "${public_domains[@]}" "${marketplace_domains[@]}" "$admin_domain"; do
@@ -3175,7 +3192,7 @@ jobs:
           done
 
       - name: Smoke served marketplace invitation gate
-        if: env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
+        if: env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
         run: |
           set -euo pipefail
           smoke="${RUNNER_TEMP}/served-marketplace-smoke"
@@ -3191,7 +3208,6 @@ jobs:
       # so the readiness gate below can compare projection checkpoints against
       # the event-store head before projection-dependent smoke assertions run.
       - name: Export production readiness database URLs
-        if: env.SHOULD_DEPLOY != 'false'
         # Support step: an export failure leaves the gate without database
         # URLs, which it reports as a config error and fails closed before
         # production smoke runs.
@@ -3214,7 +3230,6 @@ jobs:
       - name: Production post-deploy readiness gate
         timeout-minutes: 20
         id: readiness_gate
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           READINESS_GATE_SOURCE_CONTEXTS: ${{ vars.PRODUCTION_READINESS_GATE_SOURCE_CONTEXTS || 'checkout,public-presence' }}
           READINESS_GATE_BUDGET_MS: ${{ vars.PRODUCTION_READINESS_GATE_BUDGET_MS || '300000' }}
@@ -3237,14 +3252,29 @@ jobs:
           fi
 
       - name: Remove managed Postgres CA
-        if: always() && env.SHOULD_DEPLOY != 'false'
+        if: always()
         env:
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
 
+      - name: Check the production groups only the native host runs
+        timeout-minutes: 8
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
+
       - name: Smoke check
         timeout-minutes: 15
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -3270,7 +3300,6 @@ jobs:
 
       - name: Stage 1 production canary
         id: stage1_canary
-        if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -3297,7 +3326,7 @@ jobs:
           echo "Stage 1 production canary verified ${#canary_urls[@]} synthetic/operator-safe endpoints."
 
       - name: Promote production Argo Rollouts
-        if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        if: env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
           pnpm run platform:kubernetes-deployment -- promote \
@@ -3307,7 +3336,6 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Verify production Kubernetes deployment transition
-        if: env.SHOULD_DEPLOY != 'false'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -3324,7 +3352,6 @@ jobs:
           node ./scripts/production-release-marker.mjs retain-identity
 
       - name: Upload production Kubernetes deployment transition
-        if: env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: production-kubernetes-deployment-transition
@@ -3333,7 +3360,7 @@ jobs:
           retention-days: 30
 
       - name: Abort production Argo Rollouts
-        if: failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        if: failure() && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
@@ -3344,7 +3371,7 @@ jobs:
             --rollouts-enabled true || true
 
       - name: Capture post-cutover production Kubernetes diagnostics
-        if: failure() && env.SHOULD_DEPLOY != 'false'
+        if: failure()
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
@@ -3355,7 +3382,7 @@ jobs:
 
       - name: Roll back production Kubernetes release
         id: production_rollback
-        if: failure() && env.SHOULD_DEPLOY != 'false' && steps.rollback_readiness.outputs.result == 'success'
+        if: failure() && steps.rollback_readiness.outputs.result == 'success'
         env:
           ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
           ROLLBACK_RELEASE_TAG: ${{ steps.rollback_target.outputs.rollback_release_tag }}
@@ -3397,7 +3424,6 @@ jobs:
       # so the marker step stays the job's only failure for retry and marker-only admission.
       - name: Mint production marker push token
         id: production_marker_push_token
-        if: env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -3418,43 +3444,12 @@ jobs:
           RELEASE_IMAGE: ${{ steps.image.outputs.image }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         id: production_marker
-        if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
-          node ./scripts/production-release-marker.mjs publish
+          node ./scripts/production-release-marker.mjs publish --wait-for-api-limit
 
-      - name: Write promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE: ${{ steps.image.outputs.image }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          tree_hash="$(git rev-parse "${RELEASE_COMMIT}^{tree}")"
-          node ./scripts/promoted-release.mjs create \
-            --out artifacts/release-health/promoted-release.json \
-            --producer-run-id "${{ github.run_id }}" \
-            --producer-run-attempt "${{ github.run_attempt }}" \
-            --environment production \
-            --release-commit "$RELEASE_COMMIT" \
-            --tree-hash "$tree_hash" \
-            --image-repository "$RELEASE_IMAGE" \
-            --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --promotion-result promoted \
-            --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-
-      - name: Upload promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: promoted-release
-          path: artifacts/release-health/promoted-release.json
-          if-no-files-found: error
-          retention-days: 30
-
-      # Activation follows abort, rollback, marker and handoff, so its refusal fails
+      # Activation follows abort, rollback and marker, so its refusal fails
       # the run without aborting or rolling back the promoted release.
       - name: Activate Agent Grant revocation in production
         id: agent_grant_revocation_activation
@@ -3671,39 +3666,13 @@ jobs:
           retention-days: 30
 
       - name: Upload served marketplace smoke evidence
-        if: always() && env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
+        if: always() && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: served-marketplace-smoke
           path: artifacts/release-health/served-marketplace-smoke.json
           if-no-files-found: error
           retention-days: 30
-
-  dispatch-ephemeral-verification:
-    name: Dispatch Ephemeral Verification
-    needs: deploy-production
-    if: >
-      always() &&
-      inputs.staging_recovery_only != true &&
-      needs.deploy-production.result == 'success' &&
-      vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Dispatch automatic ephemeral verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run platform-ephemeral-verification.yml \
-            --ref "${{ github.event.repository.default_branch }}" \
-            -f producer_run_id="${{ github.run_id }}" \
-            -f producer_run_attempt="${{ github.run_attempt }}" \
-            -f dispatch_source=automatic
 
   notify-production-deploy-incident:
     name: Notify Production Deploy Incident

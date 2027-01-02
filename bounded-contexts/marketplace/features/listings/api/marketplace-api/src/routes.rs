@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
+    CHANNELS, CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
     consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
@@ -9,7 +9,9 @@ use crate::{
     listing_photo_files::{self, LARGEST_FORM, Photos},
     listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
-    offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
+    offer_payment, offer_policies, offers,
+    outside::Outside,
+    payment_changes, policy_changes, previews, public,
     recovery::{self, Sent, Whose},
     reports::{self, Reporter},
     reviews,
@@ -21,7 +23,10 @@ use chase_sets_api_mounts::{
     Limit, Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription,
     Waits,
 };
-use chase_sets_event_store::{Pool, room};
+use chase_sets_event_store::{
+    Pool,
+    room::{self, Most},
+};
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
@@ -349,7 +354,7 @@ const fn too_large(path: &'static str) -> Relayed {
     Relayed {
         method: Method::POST,
         path,
-        asked: Some(Asked::Larger(LARGEST_FORM)),
+        asked: Some(Asked::Larger(Most::fixed(LARGEST_FORM))),
     }
 }
 
@@ -487,12 +492,6 @@ pub static CONTEXT: Context = Context {
             ACTIVATING,
         ],
         relayed: &[
-            // A listing that comes with its photos.
-            Relayed {
-                method: Method::POST,
-                path: LISTINGS,
-                asked: Some(Asked::Multipart),
-            },
             // Photos this host never has room for.
             too_large(PHOTOS),
             too_large(PHOTO_REPLACED),
@@ -533,7 +532,9 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL],
+    reads: &[
+        TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CHANNELS, CONTROL,
+    ],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -572,6 +573,11 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+/// Of `reads`, the databases that no read and no wait asks. Only who puts a listing on sale or accepts an offer
+/// asks what may sell elsewhere. No test sees a read that does: whoever adds one takes its database out of this
+/// list.
+pub const READ_BY_CHANGES: &[&str] = &["channels"];
+
 struct Routes {
     db: Pool,
     /// What products are worth.
@@ -580,6 +586,8 @@ struct Routes {
     stock: Pool,
     /// Where the orders of accepted offers take their places.
     orders: Pool,
+    /// What may sell in a listing elsewhere.
+    outside: Outside,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What makes and keeps the photos sellers send.
@@ -646,6 +654,7 @@ impl Routes {
             market: hosted.database(PRICING),
             stock: hosted.database(INVENTORY),
             orders: hosted.database(ORDERING),
+            outside: Outside::new(hosted),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -662,9 +671,10 @@ impl Answers for Routes {
         rule.path == PHOTO_JPEG
     }
 
-    /// Pictures are made one after the other.
+    /// Pictures are made one after the other. A new listing can come with some.
     fn is_slow(&self, rule: &Rule) -> bool {
-        matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
+        let is_new = rule.path == LISTINGS && rule.method == Method::POST;
+        is_new || matches!(rule.path, PHOTOS | PHOTO_REPLACED | PHOTO_JPEG)
     }
 
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -713,8 +723,12 @@ impl Routes {
         if let Some(step) = stock_step(rule) {
             let caller = call.signed_in()?;
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
-            let (id, headers, terms) = (named("id"), &call.headers, &self.terms);
-            return listing_stock::change(db, terms, &maker, step, id, headers, call.body).await;
+            let (id, headers) = (named("id"), &call.headers);
+            let of = listing_stock::Sources {
+                terms: &self.terms,
+                outside: &self.outside,
+            };
+            return listing_stock::change(db, of, &maker, step, id, headers, call.body).await;
         }
         match rule.path {
             LISTINGS if rule.method != Method::GET => {
@@ -724,7 +738,14 @@ impl Routes {
                     terms: &self.terms,
                     stock: &self.stock,
                 };
-                return listing_create::create(db, of, &maker, &call.headers, call.body).await;
+                let (headers, body) = (&call.headers, call.body);
+                return match listing_photo_files::form_kind(headers) {
+                    None => listing_create::create(db, of, &maker, headers, body).await,
+                    Some(kind) => {
+                        let photos = &self.studio;
+                        listing_create::sent(db, of, &maker, photos, headers, &kind, body).await
+                    }
+                };
             }
             PRICES | BATCHED | PREPARE | RETRY => {
                 let caller = call.signed_in()?;
@@ -835,7 +856,7 @@ impl Routes {
             GATE => gate::in_force(db).await,
             GATE_ONE => gate::single(db, named("id")).await,
             EVIDENCE => evidence_policy::overview(db).await,
-            SELECTORS => evidence_policy::selectors(db).await,
+            SELECTORS => evidence_policy::selectors(db, &evidence_policy::Search::of(query)).await,
             _ => Err(unhandled()),
         }
     }
@@ -883,6 +904,7 @@ impl Routes {
                     prices: &self.market,
                     terms: &self.terms,
                     orders: &self.orders,
+                    outside: &self.outside,
                 };
                 return offer_acceptance::accept(market, &maker, id, call.body).await;
             }
@@ -1158,8 +1180,10 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from(
-                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL]
-                    .map(|name| (name, pool.clone())),
+                [
+                    NAME, TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CHANNELS, CONTROL,
+                ]
+                .map(|name| (name, pool.clone())),
             ),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))

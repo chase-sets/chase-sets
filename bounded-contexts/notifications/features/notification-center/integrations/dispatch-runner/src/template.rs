@@ -55,9 +55,13 @@ const FOOT: &str = concat!(
 pub struct Rendered {
     pub html: String,
     pub text: String,
+    /// Where a mail program can stop this kind of email. Only commercial email has it.
+    pub unsubscribe_url: Option<String>,
 }
 
-/// None for data holding a list or an object, which no template writes.
+/// None for data holding a list or an object, which no template writes, and for a
+/// commercial email without a way to stop it or our postal address, where the
+/// incumbent throws.
 pub fn render(mail: &Mail) -> Option<Rendered> {
     if mail
         .data
@@ -66,12 +70,36 @@ pub fn render(mail: &Mail) -> Option<Rendered> {
     {
         return None;
     }
+    let unsubscribe_url = if commercial(&mail.template_id) {
+        let [link, _] = footer(&mail.data)?;
+        Some(link)
+    } else {
+        None
+    };
     let lines = lines(&mail.template_id, &mail.data);
     let text = format!("{}\n\n{}", mail.subject, lines.join("\n"));
     let subject = escaped(&mail.subject);
     let paragraphs = paragraphs(&lines);
     let html = [HEAD, &subject, TITLE, &subject, OPENING, &paragraphs, FOOT].concat();
-    Some(Rendered { html, text })
+    Some(Rendered {
+        html,
+        text,
+        unsubscribe_url,
+    })
+}
+
+/// `isCommercialWaitlistEmail`.
+pub(crate) fn commercial(template: &str) -> bool {
+    template.starts_with("waitlist_nurture_") || template == "waitlist_beta_invitation"
+}
+
+/// `commercialFooter`: the unsubscribe link and our postal address.
+fn footer(data: &Map<String, Value>) -> Option<[String; 2]> {
+    let of = |name: &str| {
+        let value = data.get(name).filter(|value| !value.is_null());
+        value.map(string).filter(|text| !text.is_empty())
+    };
+    Some([of("unsubscribeLink")?, of("postalAddress")?])
 }
 
 fn paragraphs(lines: &[String]) -> String {
@@ -97,7 +125,7 @@ fn lines(template: &str, data: &Map<String, Value>) -> Vec<String> {
     let of = |name: &str| or(name, "");
     let line = str::to_owned;
     let mut lines = match template {
-        _ if template.starts_with("waitlist_nurture_") => nurture(value),
+        _ if commercial(template) => nurture(value),
         "auth_magic_link" => vec![
             line("Use this secure link to sign in to Chase Sets:"),
             of("magicLink"),
@@ -223,6 +251,8 @@ fn nurture(value: impl Fn(&str) -> Option<String>) -> Vec<String> {
         lines.push("Manage early-access email preferences:".into());
         lines.push(preferences);
     }
+    lines.push("Stop news and invitations from the waitlist:".into());
+    lines.extend(["unsubscribeLink", "postalAddress"].map(of));
     lines
 }
 

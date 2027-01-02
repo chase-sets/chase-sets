@@ -1,3 +1,5 @@
+import pokemonTcgDataCards from "./pokemon-tcg-data-pictures.json" with { type: "json" };
+
 // Facts TCGdex records wrongly for whole sets, corrected before a card becomes an Observation.
 // The Observation's source payload keeps what TCGdex sent.
 
@@ -119,13 +121,62 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "neo4",
 ]);
 
-/** Expansions whose reverse foil carries the expansion's logo. TCGdex lists it as a stamped version and marks none. */
+/** Expansions whose reverse foil TCGdex lists as a stamped version and marks nowhere. */
 const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
 
 /**
+ * Expansions whose reverse foils all look the same way, where TCGdex's API says so as a stamp or not at all:
+ * the set's logo in EX Team Rocket Returns to EX Power Keepers, fireworks in Legendary Collection. In `swsh1` it
+ * names a Quick Ball pattern of two Quick Ball cards, which is no parallel of its own.
+ */
+const reverseFoilLookBySet: ReadonlyMap<string, "set-logo" | "firework" | null> = new Map([
+  ...["ex7", "ex8", "ex9", "ex10", "ex11", "ex12", "ex13", "ex14", "ex15", "ex16"].map(
+    (setId) => [setId, "set-logo"] as const,
+  ),
+  ["lc", "firework"] as const,
+  ["swsh1", null] as const,
+]);
+
+type GalleryRarities = readonly (readonly [lastNumber: number, rarity: string])[];
+
+const trainerGalleryRarities = (lastHolo: number, lastV: number): GalleryRarities => [
+  [lastHolo, "Trainer Gallery Holo Rare"],
+  [lastV, "Trainer Gallery Holo Rare V or VMAX"],
+  [28, "Trainer Gallery Ultra Rare"],
+  [30, "Trainer Gallery Secret Rare"],
+];
+
+/**
+ * The rarities of the galleries' own cards, by the last number of each. TCGdex has the main set's words for
+ * them. The Galarian Gallery's names are those of the legend in the player's guide of the Crown Zenith Elite
+ * Trainer Box. The Trainer Galleries' names and all numbers are those of the sets' lists on Bulbapedia, such as
+ * https://bulbapedia.bulbagarden.net/wiki/Crown_Zenith_(TCG), but for `swsh10tg`, whose numbers follow from the
+ * cards: V and VMAX, then Supporters, then the two golden ones. Only English names are known.
+ */
+const galleryRarities = new Map<string, GalleryRarities>([
+  ["swsh9tg", trainerGalleryRarities(12, 23)],
+  ["swsh10tg", trainerGalleryRarities(12, 23)],
+  ["swsh11tg", trainerGalleryRarities(11, 22)],
+  ["swsh12tg", trainerGalleryRarities(11, 22)],
+  [
+    "swsh12.5gg",
+    [
+      [34, "Galarian Gallery Holo Rare"],
+      [66, "Galarian Gallery Ultra Rare"],
+      [70, "Galarian Gallery Secret Rare"],
+    ],
+  ],
+]);
+
+function galleryRarity(card: CorrectableCard, setId: string): string | undefined {
+  const number = Number(/^(?:TG|GG)(\d+)$/.exec(String(card.localId ?? ""))?.[1] ?? 0);
+  return number > 0 ? galleryRarities.get(setId)?.find(([last]) => number <= last)?.[1] : undefined;
+}
+
+/**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
- * under the main set it was packed with. Those of the promos and of the Japanese sets are in the set's own folder,
- * for some numbers only: TCGdex answers 404 for the others, and such a card is promoted without a picture. The
+ * under the main set it was packed with. Those of `sm3.5` and `sm7.5` are in a folder named without the dot.
+ * Those of the promos and of the Japanese sets are in the set's own folder. Some numbers have none: TCGdex answers 404 for the others, and such a card is promoted without a picture. The
  * address has the card's own language, so a set that also exists in Chinese never shows a Japanese card.
  */
 const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
@@ -135,6 +186,8 @@ const unnamedPictureFolders: ReadonlyMap<string, string> = new Map([
   ["swsh11tg", "swsh/swsh11"],
   ["swsh12tg", "swsh/swsh12"],
   ["swsh12.5gg", "swsh/swsh12.5"],
+  ["sm3.5", "sm/sm35"],
+  ["sm7.5", "sm/sm75"],
   ["svp", "sv/svp"],
   ["mep", "me/mep"],
   ["S8b", "S/S8b"],
@@ -205,6 +258,20 @@ const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorre
   ],
 ]);
 
+/**
+ * Japanese sets that printed each card without a rarity symbol also as a mirror, which is a reverse foil.
+ * TCGdex marks none there. Sources: https://bulbapedia.bulbagarden.net/wiki/Tag_All_Stars_(TCG) and
+ * https://bulbapedia.bulbagarden.net/wiki/GX_Ultra_Shiny_(TCG), and the shop https://yuyu-tei.jp, which
+ * lists a mirror of exactly those cards.
+ */
+const japaneseMirrorSetIds: ReadonlySet<string> = new Set(["SM8b", "SM12a"]);
+
+/** TCGdex has the rarity and the finish of these two neighbours in `SM12a` the wrong way round. */
+const japaneseCardCorrections: ReadonlyMap<string, Readonly<{ rarity: string; finish: "normal" | "holo" }>> = new Map([
+  ["SM12a-11", { rarity: "Rare Holo", finish: "holo" }],
+  ["SM12a-12", { rarity: "None", finish: "normal" }],
+]);
+
 /** `setPrintedCount` is the printed count the set's own record states, for a card whose record leaves it out. */
 export function correctTcgdexCard<Card extends CorrectableCard>(
   card: Card,
@@ -212,12 +279,17 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   languageCode: string,
   setPrintedCount?: number,
 ): Card {
+  const language = languageCode.toLowerCase();
   const corrected = {
     ...card,
-    ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
-  const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
+  if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
+  const printed = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
+  if (ofGallery) return { ...printed, rarity: ofGallery };
   if (printed.rarity && printed.rarity !== "None") return printed;
   const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
   if (listed) return { ...printed, rarity: listed };
@@ -225,6 +297,37 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
   const { rarity: _unknown, ...unrated } = printed;
   return unrated as Card;
+}
+
+function isMirrored(card: CorrectableCard, setId: string): boolean {
+  return japaneseMirrorSetIds.has(setId) && card.rarity === "None" && isPrintedWithoutRarityMark(card, setId);
+}
+
+/**
+ * The card in its ordinary print and its mirror. Both are known, so TCGdex's marks don't count: without an
+ * ordinary one the mirror would become the card itself.
+ */
+function withMirror<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const holo = japaneseHoloNumbers.get(setId)?.has(cardNumber(card)) === true;
+  return {
+    ...card,
+    rarity: noRarityMark,
+    variants: { ...card.variants, normal: !holo, holo, reverse: true },
+    variants_detailed: card.variants_detailed?.map((detail) =>
+      holo && detail.type === "normal" ? { ...detail, type: "holo" } : detail,
+    ),
+  };
+}
+
+function correctJapaneseCard(card: CorrectableCard, setId: string): Partial<CorrectableCard> {
+  const correction = japaneseCardCorrections.get(`${setId}-${cardNumber(card)}`);
+  if (!correction) return {};
+  const { rarity, finish } = correction;
+  return {
+    rarity,
+    variants: { ...card.variants, normal: finish === "normal", holo: finish === "holo" },
+    variants_detailed: card.variants_detailed?.map((detail) => ({ ...detail, type: finish })),
+  };
 }
 
 /**
@@ -440,20 +543,54 @@ function asianPrintMarkedOrdinary(
   return /ex$/.test(card.name ?? "") ? unknownPrint : null;
 }
 
-/** Where TCGdex has the card's picture, but for its size. The one it names itself always comes first. */
+const pokemonTcgDataPictures = "https://images.pokemontcg.io/";
+const pokemonTcgDataSets = new Map<string, readonly Readonly<{ number: string; name: string; file: string }>[]>(
+  Object.entries(pokemonTcgDataCards),
+);
+
+/**
+ * The picture of an English card TCGdex has none of and pokemon-tcg-data has. Each card of the list was matched by
+ * set and number on 2027-01-01 and its name compared. Under another name it is not the card that was compared.
+ */
+function pokemonTcgDataPicture(
+  card: Readonly<{ localId: string | number; name?: string }>,
+  setId: string,
+  languageCode: string,
+): string | null {
+  if (languageCode.toLowerCase() !== "en") return null;
+  const listed = pokemonTcgDataSets.get(setId)?.find(({ number }) => number === String(card.localId));
+  return listed && listed.name === card.name ? `${pokemonTcgDataPictures}${listed.file}` : null;
+}
+
+/** Whether the picture is pokemon-tcg-data's. That project has ended, so its host may stop answering. */
+export function isPokemonTcgDataPicture(imageBaseUrl: string | null | undefined): boolean {
+  return imageBaseUrl?.startsWith(pokemonTcgDataPictures) === true;
+}
+
+/** The address of the file: TCGdex has each picture in several sizes, pokemon-tcg-data's address is the file's own. */
+export function tcgdexPictureFile(imageBaseUrl: string, sizeAtTcgdex: string): string {
+  return isPokemonTcgDataPicture(imageBaseUrl) ? imageBaseUrl : `${imageBaseUrl}/${sizeAtTcgdex}`;
+}
+
+/** Where the card's picture is, but for its size at TCGdex. The one TCGdex names itself always comes first. */
 export function tcgdexCardPicture(
-  card: Readonly<{ localId: string | number; image?: string }>,
+  card: Readonly<{ localId: string | number; name?: string; image?: string }>,
   setId: string,
   languageCode: string,
 ): string | null {
   if (card.image) return card.image;
+  const elsewhere = pokemonTcgDataPicture(card, setId, languageCode);
+  if (elsewhere) return elsewhere;
   const folder = unnamedPictureFolders.get(setId);
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
 }
 
 /** Whether `tcgdexCardPicture` may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
 export function mayBeUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined): boolean {
-  return [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`));
+  return (
+    isPokemonTcgDataPicture(imageBaseUrl) ||
+    [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`))
+  );
 }
 
 /** Whether Catalog worked this address out because the record names no picture. Then there may be none. */
@@ -489,7 +626,7 @@ export function specialCopyFinishes(
     .map((detail) => ({ detail, finish: variantKeyOf(String(detail.type ?? "")) }));
   const isSpecialCopy = ({ detail, finish }: (typeof versions)[number]) =>
     !(finish === variantKeyOf("reverse") && isLogoReverseFoil(detail)) &&
-    [detail.stamp ?? []].flat().some((stamp) => stamp !== "1st-edition");
+    [detail.stamp ?? []].flat().some((stamp) => !isFirstEditionStamp(stamp));
   const ordinary = new Set(versions.filter((version) => !isSpecialCopy(version)).map((version) => version.finish));
   if (ordinary.size === 0) return new Set();
   const sold = soldPrintings(card.pricing);
@@ -499,6 +636,29 @@ export function specialCopyFinishes(
       .map(variantKeyOf)
       .filter((finish) => !ordinary.has(finish) && versions.some((version) => version.finish === finish)),
   );
+}
+
+/** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
+export function isFirstEditionStamp(stamp: unknown): boolean {
+  return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
+}
+
+/** The card with the look of its set's reverse foils. It changes what they are called and not which there are. */
+function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const look = reverseFoilLookBySet.get(setId);
+  if (look === undefined || !card.variants_detailed) return card;
+  return {
+    ...card,
+    variants_detailed: card.variants_detailed.map((detail) => {
+      const isOrdinary = detail.type === "reverse" && !detail.subtype && (!detail.size || detail.size === "standard");
+      if (!isOrdinary) return detail;
+      if (look === null) return detail.foil === "quickball" ? { ...detail, foil: "" } : detail;
+      const isPlain = [detail.stamp ?? []].flat().length === 0 || (look === "set-logo" && isLogoReverseFoil(detail));
+      if (detail.foil || !isPlain) return detail;
+      const { stamp: _stamp, ...version } = detail;
+      return { ...version, foil: look };
+    }),
+  };
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

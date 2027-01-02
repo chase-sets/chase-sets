@@ -102,6 +102,11 @@ export const listingErrorContract = {
     code: "listing_quantity_sold",
     copy: "marketplace.features.listings.api.route.error.quantitySold",
   },
+  "listed-elsewhere": {
+    status: 409,
+    code: "listing_listed_elsewhere",
+    copy: "marketplace.features.listings.api.route.error.listedElsewhere",
+  },
   "command-rejected": {
     status: 400,
     code: "listing_command_rejected",
@@ -131,6 +136,11 @@ export const listingErrorContract = {
     status: 400,
     code: "listing_photo_view_same_picture",
     copy: "marketplace.features.listings.api.route.error.photoViewSamePicture",
+  },
+  "outside-listing-unavailable": {
+    status: 503,
+    code: "listing_outside_check_unavailable",
+    copy: "marketplace.features.listings.api.route.error.outsideListingUnavailable",
   },
   "photos-busy": {
     status: 503,

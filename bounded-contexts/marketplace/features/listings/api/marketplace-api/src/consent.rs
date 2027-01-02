@@ -146,7 +146,12 @@ fn read(body: &Value) -> Option<(Asked<'_>, &str)> {
     let version = text("version").filter(|version| is_version(version))?;
     let document = text("documentId").filter(|id| is_document(id))?;
     let fingerprint = text("contentFingerprint").filter(|text| is_fingerprint(text))?;
-    Some((Asked { version, document }, fingerprint))
+    let asked = Asked {
+        version,
+        document,
+        is_next: true,
+    };
+    Some((asked, fingerprint))
 }
 
 /// `isOfferPaymentConsentVersion`

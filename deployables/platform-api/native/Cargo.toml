@@ -23,6 +23,7 @@ chase-sets-commercial-terms-api = { path = "../../../bounded-contexts/commercial
 chase-sets-customer-feedback-api = { path = "../../../bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api" }
 chase-sets-discovery-api = { path = "../../../bounded-contexts/discovery/features/item-detail/api/discovery-api" }
 chase-sets-ebay-deletion-api = { path = "../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api" }
+chase-sets-ebay-seller-api = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api" }
 chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-fulfillment-api = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api" }
 chase-sets-identity-api = { path = "../../../bounded-contexts/identity/features/accounts/api/identity-api" }
@@ -47,7 +48,7 @@ chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/featu
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
-corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
+corten = { git = "https://github.com/corten-run/corten", rev = "60ecb29397a446f84837365905506401400633c6", package = "corten-run", features = ["json"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }

@@ -12,7 +12,12 @@ import {
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createJobSocket, createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import {
+  createJobSocket,
+  createWorkerRunnerLoop,
+  idleHostFingerprint,
+  jobHostFingerprint,
+} from "@chase-sets/platform-runtime/worker";
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
@@ -43,7 +48,7 @@ import {
 import {
   CATALOG_PICTURE_LIBRARY,
   CATALOG_PICTURE_MAKER,
-  nativeCatalogPictures,
+  nativeHostImportsCatalog,
   nativeCatalogPromotionEnvironment,
   nativeListingPictureEnvironment,
   nativePictures,
@@ -70,6 +75,7 @@ import {
   nativeJobStandsAlone,
   nativeJobVariable,
   nativeJobRunsApart,
+  nativeJobWaitsForReaders,
   placeNativeJobs,
   validNativeEasyPostAccount,
   validNativeEbay,
@@ -135,6 +141,8 @@ const GOOGLE_LANES = [
 const SCOPES = "catalog.provider-scope-refresh";
 const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
 const REVIEWS = "job:catalog.source-observation-bulk-jobs.lane-1";
+const MORE_REVIEWS = "job:catalog.source-observation-bulk-jobs.lane-2";
+const OBSERVATIONS = "job:catalog.source-observation-integration-jobs.lane-1";
 const RECOVERY = "auth.agent-grant-revocation-recovery";
 const WEBHOOKS = "auth.agent-webhook-dispatcher";
 const CLEANUP = "support-evidence-operation-cleanup";
@@ -145,6 +153,7 @@ const LISTING_STOCK = "job:channels.ebay-listing-stock.lane-1";
 const LISTING_PHOTOS = "job:channels.ebay-listing-photos.lane-1";
 const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
 const COMPARISON = "channels.ebay-listing-comparison";
+const ORIGINS = "channels.ebay-card-origins";
 // These find their work in Channels' own tables, which know of no parked job.
 const QUESTIONS = new Map<string, string>([
   [OUTBOUND, outboundWorkWaitingSql],
@@ -164,6 +173,7 @@ const EBAY_JOBS = [
   LISTING_STOCK,
   LISTING_PHOTOS,
   COMPARISON,
+  ORIGINS,
 ] as const;
 /** The jobs that work with the listings a seller has only as far as sellers may ask for it. */
 const ON_REQUEST = [
@@ -794,32 +804,27 @@ describe("native scheduled jobs", () => {
       );
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("CATALOG_")));
     };
-    const windows = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
     // The names the host reads them by.
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     const runner =
       "../../../bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src";
     const settings = /pub const SETTINGS: \[&str; 9\] = \[([^\]]*)\];/u.exec(read(`${runner}/rollout.rs`))![1]!;
     const stops = [...settings.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
-    expect(read(`${runner}/postgres.rs`)).toContain(`pub const WINDOWS: &str = "${windows}";`);
     // One that is not set is given as empty, since the host refuses to start without it.
-    const unset = { ...Object.fromEntries(stops.map((name) => [name, ""])), [windows]: "false" };
+    const unset = Object.fromEntries(stops.map((name) => [name, ""]));
     expect(stops).toHaveLength(9);
     expect(environment(SCOPES)).toEqual(unset);
     // One that is set is given as it is written, and nothing beside them.
     const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
     expect(environment(SCOPES, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
-    const armed = { [windows]: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-    expect(environment(SCOPES, armed)).toEqual({ ...unset, [windows]: "true" });
-    expect(() => environment(SCOPES, { ...armed, DEPLOYMENT_ENVIRONMENT: "production" })).toThrow("requires staging");
-    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, { ...set, ...armed })).toEqual({});
+    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, set)).toEqual({});
     expect(read("../native/src/projections/jobs.rs")).toContain(`pub const LISTING: &str = "${SCOPES}";`);
     expect(Object.keys(NATIVE_JOBS).filter((name) => nativeJobAsksCatalogProviders(name as NativeJobName))).toEqual([
       SCOPES,
     ]);
   });
 
-  it("gives the lane that promotes each stop on that and where its pictures go, and no other job", () => {
+  it("gives the lanes that promote each stop on that, how much they may claim and where their pictures go, and no other job", () => {
     const environment = (
       name: NativeJobName,
       inherited: Readonly<Record<string, string>> = {},
@@ -867,10 +872,7 @@ describe("native scheduled jobs", () => {
     // The names in the crate's own list of what stops a promotion. The file knows the stops of imports too.
     const listed = (name: string) => new RegExp(`const ${name}: [^=]+= \\[([\\s\\S]*?)\\n\\];`, "u").exec(rollout)![1]!;
     const games = [...listed("GAMES").matchAll(/"(CATALOG_INTEGRATION_[A-Z_]+)"/gu)].map((match) => match[1]!);
-    const entries = listed("SETTINGS")
-      .split(",")
-      .map((entry) => entry.trim());
-    const stops = entries.filter(Boolean).map((entry) => {
+    const named = (entry: string) => {
       const game = /^GAMES\[(\d)\]\.1$/u.exec(entry);
       if (game) return games[Number(game[1])]!;
       const pair = /^([A-Z_]+)\[(\d)\]$/u.exec(entry);
@@ -881,15 +883,24 @@ describe("native scheduled jobs", () => {
       return (
         /^"/u.test(entry) ? entry : new RegExp(`const ${entry}: &str =\\s*("[^"]+")`, "u").exec(rollout)![1]!
       ).slice(1, -1);
-    });
+    };
+    const stopsOf = (list: string) =>
+      listed(list)
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map(named);
+    const stops = stopsOf("SETTINGS");
     expect(new Set(stops).size).toBe(10);
     // One that is not set is given as empty, since the host refuses to start without it.
     const unset = {
       ...Object.fromEntries(stops.map((name) => [name, ""])),
       ...where,
       NATIVE_CATALOG_PRODUCTION: "off",
+      NATIVE_CATALOG_CLAIMS: "1",
+      NATIVE_CATALOG_CLAIMS_PER_JOB: "1",
     };
-    expect(environment(REVIEWS)).toEqual(unset);
+    for (const name of [REVIEWS, MORE_REVIEWS] as const) expect(environment(name)).toEqual(unset);
     const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
     expect(environment(REVIEWS, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
     // Production is what Catalog itself takes for it.
@@ -900,6 +911,21 @@ describe("native scheduled jobs", () => {
       [{ DEPLOYMENT_ENVIRONMENT: "staging", NODE_ENV: "production" }, "off"],
     ] as const)
       expect(environment(REVIEWS, deployed)).toEqual({ ...unset, NATIVE_CATALOG_PRODUCTION: production });
+    // What this worker's own lanes may claim counts the host's cards too, so both keep to the same numbers.
+    for (const [given, claims] of [
+      ["2", "2"],
+      ["2.9", "2"],
+      ["0.5", "1"],
+      ["0", "1"],
+      ["", "1"],
+      ["many", "1"],
+    ] as const) {
+      const claimed = (name: string) => ({ [`SOURCE_OBSERVATION_BULK_JOB_${name}`]: given });
+      const two = environment(REVIEWS, claimed("WORKFLOW_MAX_ACTIVE_CLAIMS"));
+      expect(two, given).toEqual({ ...unset, NATIVE_CATALOG_CLAIMS: claims });
+      const ofOne = environment(REVIEWS, claimed("MAX_ACTIVE_CLAIMS_PER_JOB"));
+      expect(ofOne, given).toEqual({ ...unset, NATIVE_CATALOG_CLAIMS_PER_JOB: claims });
+    }
     const endpoint = "https://objects.example.test";
     expect(environment(REVIEWS, {}, { ...PICTURES, endpoint, pathStyle: true })).toEqual({
       ...unset,
@@ -908,39 +934,104 @@ describe("native scheduled jobs", () => {
     });
     expect(registry).toContain('pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";');
     expect(registry).toContain('pub const PROMOTES_IN_PRODUCTION: &str = "NATIVE_CATALOG_PRODUCTION";');
+    expect(registry).toContain(
+      'pub const CLAIMS: [&str; 2] = ["NATIVE_CATALOG_CLAIMS", "NATIVE_CATALOG_CLAIMS_PER_JOB"];',
+    );
     expect(registry).toContain(`pub const PROMOTING: &str = "${REVIEWS}";`);
+    expect(registry).toContain(`pub const PROMOTING_TOO: &str = "${MORE_REVIEWS}";`);
     expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("promotesCatalog" in job ? [name] : []))).toEqual([
       REVIEWS,
+      MORE_REVIEWS,
+      OBSERVATIONS,
+    ]);
+    expect((Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaitsForReaders)).toEqual([
+      REVIEWS,
+      MORE_REVIEWS,
     ]);
     for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, set)).toEqual({});
     expect(() => environment(REVIEWS, {}, { ...PICTURES, bucket: "" })).toThrow("refused");
+
+    // The lane that imports is given all that, each stop on an import, and whose account it asks for.
+    const more = [...new Set([...stopsOf("IMPORT_SETTINGS"), named("WORKER_MODE")])].filter(
+      (name) => !stops.includes(name),
+    );
+    expect(more).toHaveLength(7);
+    const ofImports = {
+      ...unset,
+      ...Object.fromEntries(more.map((name) => [name, ""])),
+      NATIVE_CATALOG_ENVIRONMENT: "runtime",
+      NATIVE_CATALOG_SCRYDEX_KEY: "",
+      NATIVE_CATALOG_SCRYDEX_TEAM: "",
+    };
+    expect(environment(OBSERVATIONS)).toEqual(ofImports);
+    const further = { ...set, ...Object.fromEntries(more.map((name, at) => [name, ` Stop 1${at} `])) };
+    expect(environment(OBSERVATIONS, further)).toEqual({ ...ofImports, ...further });
+    for (const [deployed, name, production] of [
+      [{ DEPLOYMENT_ENVIRONMENT: " staging ", NODE_ENV: "production" }, "staging", "off"],
+      [{ DEPLOYMENT_ENVIRONMENT: " ", NODE_ENV: "production" }, "production", "on"],
+    ] as const)
+      expect(environment(OBSERVATIONS, deployed)).toEqual({
+        ...ofImports,
+        NATIVE_CATALOG_ENVIRONMENT: name,
+        NATIVE_CATALOG_PRODUCTION: production,
+      });
+    expect(registry).toContain('pub const IMPORTS_FOR: &str = "NATIVE_CATALOG_ENVIRONMENT";');
+    expect(registry).toContain(`pub const IMPORTING: &str = "${OBSERVATIONS}";`);
+    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("importsCatalog" in job ? [name] : []))).toEqual([
+      OBSERVATIONS,
+    ]);
+    const account = { SCRYDEX_API_KEY: " key ", SCRYDEX_TEAM_ID: "team" };
+    expect(() => environment(OBSERVATIONS, account)).toThrow("refused");
+    expect(environment(OBSERVATIONS, { SCRYDEX_API_KEY: "key" })).toEqual(ofImports);
+    expect(environment(OBSERVATIONS, { ...account, DEPLOYMENT_ENVIRONMENT: "staging" })).toEqual({
+      ...ofImports,
+      NATIVE_CATALOG_ENVIRONMENT: "staging",
+      NATIVE_CATALOG_SCRYDEX_KEY: "key",
+      NATIVE_CATALOG_SCRYDEX_TEAM: "team",
+    });
+    for (const name of ["NATIVE_CATALOG_SCRYDEX_KEY", "NATIVE_CATALOG_SCRYDEX_TEAM"])
+      expect(registry).toContain(`"${name}"`);
+  });
+
+  it("hands over the lane that imports only where the host serves all that this worker's does", () => {
+    const serves = (name: string, value: string) =>
+      nativeHostImportsCatalog({ [name]: value, DEPLOYMENT_ENVIRONMENT: "staging" });
+    expect(nativeHostImportsCatalog({})).toBe(true);
+    // It asks Scrydex in staging alone. A key without a team is no account.
+    const account = { SCRYDEX_API_KEY: "key", SCRYDEX_TEAM_ID: "team" };
+    const inPlace = (name: string, given = account) =>
+      nativeHostImportsCatalog({ ...given, DEPLOYMENT_ENVIRONMENT: name });
+    expect(["staging", " staging ", "production", "preview", ""].map((name) => inPlace(name))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(inPlace("production", { ...account, SCRYDEX_TEAM_ID: " " })).toBe(true);
+    // Each lane sees to the batches before its own jobs, and only one runtime may.
+    const lanes = (count: string) => serves("SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT", count);
+    for (const one of ["1", "", "0", "-2", "none"]) expect(lanes(one), one).toBe(true);
+    for (const other of ["2", "0.5"]) expect(lanes(other), other).toBe(false);
   });
 
   it("hands over the lane that promotes only where the host keeps pictures as this worker does", () => {
     const { pathStyle: _, ...bucket } = PICTURES;
     const s3 = { kind: "s3", ...bucket } as const;
     const all = () => true;
-    expect(nativeCatalogPictures(s3, {}, all)).toEqual(PICTURES);
+    expect(nativePictures(s3, all)).toEqual(PICTURES);
     const endpoint = "https://objects.example.test";
-    expect(nativeCatalogPictures({ ...s3, endpoint, forcePathStyle: true }, {}, all)).toEqual({
+    expect(nativePictures({ ...s3, endpoint, forcePathStyle: true }, all)).toEqual({
       ...PICTURES,
       endpoint,
       pathStyle: true,
     });
-    expect(
-      nativeCatalogPictures({ ...s3, accessKeyId: undefined, secretAccessKey: undefined }, {}, all),
-    ).toBeUndefined();
+    expect(nativePictures({ ...s3, accessKeyId: undefined, secretAccessKey: undefined }, all)).toBeUndefined();
     const files = { kind: "filesystem", rootDir: "assets", publicBaseUrl: PICTURES.publicBaseUrl } as const;
-    expect(nativeCatalogPictures(files, {}, all)).toBeUndefined();
-    // The host counts no picture against a send window.
-    const armed = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-    expect(nativeCatalogPictures(s3, armed, all)).toBeUndefined();
-    // That is about Catalog's providers. The photos of listings come from elsewhere.
-    expect(nativePictures(s3, all)).toEqual(PICTURES);
     expect(nativePictures(files, all)).toBeUndefined();
     // An image without the program or the library, as a development stack's.
     for (const missing of [CATALOG_PICTURE_MAKER, CATALOG_PICTURE_LIBRARY])
-      expect(nativeCatalogPictures(s3, {}, (path) => path !== missing)).toBeUndefined();
+      expect(nativePictures(s3, (path) => path !== missing)).toBeUndefined();
     const valid = (changes: Partial<NativePictures>) => validNativePictures({ ...PICTURES, ...changes });
     expect([valid({}), valid({ publicBaseUrl: "http://localhost:9000/catalog" })]).toEqual([true, true]);
     for (const publicBaseUrl of ["", "assets.example.test", "ftp://assets.example.test", "https://a.test/?x"])
@@ -1506,6 +1597,9 @@ describe("native scheduled jobs", () => {
       AUTHORING,
       // Likewise, and it asks providers for pictures.
       REVIEWS,
+      MORE_REVIEWS,
+      // As many of an import's records as fit in its seconds, for each of which a provider is asked.
+      OBSERVATIONS,
       // Up to ten seconds of what the outbox no longer keeps.
       "catalog.realtime-outbox-cleanup",
       "discovery.realtime-outbox-cleanup",
@@ -1771,6 +1865,23 @@ describe("native scheduled jobs", () => {
     // The proof keeps a copy, since a bounded context imports nothing of a deployable.
     const proof = read("bulk-review-jobs-native-runner-parity.test-support.ts");
     expect(names(/const PENDING =([^;]*);/u.exec(proof)![1]!).join("")).toBe(pendingSql);
+    // Each lane asks for its own parked work, and both for the same of all else.
+    expect(NATIVE_JOBS[MORE_REVIEWS].pendingSql).toBe(pendingSql.replaceAll(REVIEWS, MORE_REVIEWS));
+  });
+
+  it("asks for the observations' jobs of every kind the TypeScript lane claims, in the question its parity proofs ask", () => {
+    const api = new URL("../../../bounded-contexts/catalog/features/source-observations/api/", import.meta.url);
+    const read = (file: string) => readFileSync(new URL(file, api), "utf8");
+    const claimed = [...read("source-observation-integration-job-runtime.ts").matchAll(/ jobKinds: \["([^"]+)"\]/gu)];
+    expect(claimed.map((match) => match[1])).toEqual(["import", "reapply", "reapply"]);
+    const { pendingSql } = NATIVE_JOBS[OBSERVATIONS];
+    const jobs = "catalog_source_observation_integration_durable_jobs";
+    expect(pendingSql).toContain(`FROM ${jobs} WHERE job_kind IN ('import') AND `);
+    expect(pendingSql.split("job.job_kind IN ('reapply') AND ")).toHaveLength(3);
+    // The proofs keep a copy, since a bounded context imports nothing of a deployable.
+    const proof = read("integration-jobs-native-runner-parity.test-support.ts");
+    const asked = /const PENDING =([^;]*);/u.exec(proof)![1]!;
+    expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
   });
 
   it("asks for import work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
@@ -2024,7 +2135,7 @@ describe("a native job's runner", () => {
     ]);
     // Every code the provider scope refresh has.
     const refused = { mtgjson: "refresh-failed", tcgdex: "out-of-time", lorcast: "record-refused" };
-    const named = { ...refused, scryfall: "record-unavailable", "provider-send-window": "in-force" };
+    const named = { ...refused, scryfall: "record-unavailable" };
     const listed = Object.entries(named);
     const refresh = await setup(() => `ran 7 0 0 ${listed.map((pair) => pair.join("=")).join(" ")}\n`, {
       name: SCOPES,
@@ -2336,6 +2447,8 @@ describe("a job on the native host at boot", () => {
       email?: NativeEmail;
       evidence?: NativeEvidence;
       catalogPictures?: NativePictures;
+      /** Whether caught-up groups rest on the host's idle check. */
+      idle?: boolean;
       listingPictures?: NativePictures;
       ebay?: NativeEbay;
       prepaidBalance?: boolean;
@@ -2381,6 +2494,7 @@ describe("a job on the native host at boot", () => {
       ...(options.email ? { email: options.email } : {}),
       ...(options.evidence ? { evidence: options.evidence } : {}),
       ...(options.catalogPictures ? { catalogPictures: options.catalogPictures } : {}),
+      ...(options.idle ? { idle: bindings } : {}),
       ...(options.listingPictures ? { listingPictures: options.listingPictures } : {}),
       ...(options.ebay ? { ebay: options.ebay } : {}),
       ...(options.prepaidBalance === undefined ? {} : { prepaidBalance: options.prepaidBalance }),
@@ -2421,6 +2535,12 @@ describe("a job on the native host at boot", () => {
         });
     }
     await listen(env.DISCOVERY_CATEGORY_SOCKET!, () => undefined);
+    if (env.DISCOVERY_IDLE_SOCKET) {
+      const hosted = databasesOf(listed.filter((job) => env[nativeJobVariable(job.name, "SOCKET")]));
+      const pool = ({ server, database }: (typeof hosted)["control"]) => ({ server, pool: database });
+      const pools = { catalog: pool(hosted.catalog!), discovery: pool(hosted.discovery!) };
+      await listen(env.DISCOVERY_IDLE_SOCKET, () => idleHostFingerprint({ build, pools, databases: hosted }));
+    }
     const started = await starting;
     if (started.state !== "native") throw new Error("expected native");
     cleanups.push(() => started.host.stop());
@@ -2725,23 +2845,61 @@ describe("a job on the native host at boot", () => {
     }
   });
 
-  it("takes over the lane that promotes only beside a bucket for its pictures that the host accepts", async () => {
+  it("takes over the lanes that promote only beside a bucket for their pictures that the host accepts", async () => {
     if (process.platform === "win32") return;
     vi.stubEnv("CATALOG_INTEGRATION_PROMOTION_DISABLED", "scrydex");
     cleanups.push(async () => vi.unstubAllEnvs());
-    const both = [...jobs, { name: REVIEWS, intervalMs: 1_000 }] as const;
-    const served = await start({ jobs: both, catalogPictures: PICTURES });
+    const lanes = [REVIEWS, MORE_REVIEWS] as const;
+    const listed = [...jobs, ...lanes.map((name) => ({ name, intervalMs: 1_000 }))];
+    const served = await start({ jobs: listed, catalogPictures: PICTURES, idle: true });
     expect(served.errors).toEqual([]);
-    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, REVIEWS]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, ...lanes]);
     expect(served.env).toMatchObject(nativeCatalogPromotionEnvironment(PICTURES, process.env));
     expect(served.env.CATALOG_INTEGRATION_PROMOTION_DISABLED).toBe("scrydex");
     for (const refused of [undefined, { ...PICTURES, endpoint: "http://objects.example.test" }]) {
-      const { started, env, errors } = await start({ jobs: both, ...(refused ? { catalogPictures: refused } : {}) });
+      const { started, env, errors } = await start({
+        jobs: listed,
+        idle: true,
+        ...(refused ? { catalogPictures: refused } : {}),
+      });
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
       expect(Object.keys(env).filter((name) => /PICTURE|CATALOG_INTEGRATION/u.test(name))).toEqual([]);
-      expect(errors).toEqual(refusal("host", "catalog-pictures", REVIEWS));
+      expect(errors).toEqual(lanes.flatMap((name) => refusal("host", "catalog-pictures", name)));
       expect(JSON.stringify(errors)).not.toContain("fixture");
     }
+  });
+
+  it("takes over the lanes that promote only beside the idle check, by whose URLs they read how far behind the pages are", async () => {
+    if (process.platform === "win32") return;
+    const lanes = [REVIEWS, MORE_REVIEWS] as const;
+    const listed = [...jobs, ...lanes.map((name) => ({ name, intervalMs: 1_000 }))];
+    const { started, env, errors } = await start({ jobs: listed, catalogPictures: PICTURES });
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+    expect(Object.keys(env).filter((name) => /CATALOG_INTEGRATION|NATIVE_CATALOG/u.test(name))).toEqual([]);
+    expect(errors).toEqual(lanes.flatMap((name) => refusal("host", "idle-check", name)));
+  });
+
+  it("takes over the lane that imports only where it may ask Scrydex or has no account there", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("SCRYDEX_API_KEY", "");
+    vi.stubEnv("CATALOG_INTEGRATION_WORKER_MODE", "disabled");
+    cleanups.push(async () => vi.unstubAllEnvs());
+    const both = [...jobs, { name: OBSERVATIONS, intervalMs: 1_000 }] as const;
+    const served = await start({ jobs: both, catalogPictures: PICTURES });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, OBSERVATIONS]);
+    expect(served.env.CATALOG_INTEGRATION_WORKER_MODE).toBe("disabled");
+    const without = await start({ jobs: both });
+    expect(Object.keys(without.started.jobRunners)).toEqual([RESTORES]);
+    expect(without.errors).toEqual(refusal("host", "catalog-pictures", OBSERVATIONS));
+    vi.stubEnv("SCRYDEX_API_KEY", "fixture");
+    vi.stubEnv("SCRYDEX_TEAM_ID", "fixture");
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const { started, env, errors } = await start({ jobs: both, catalogPictures: PICTURES });
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+    expect(Object.keys(env).filter((name) => /PICTURE|CATALOG_INTEGRATION|SCRYDEX/u.test(name))).toEqual([]);
+    expect(errors).toEqual(refusal("host", "catalog-imports", OBSERVATIONS));
+    expect(JSON.stringify(errors)).not.toContain("fixture");
   });
 
   it("takes over the evidence cleanup only beside what allows it and a bucket the host accepts", async () => {
@@ -2778,7 +2936,7 @@ describe("a job on the native host at boot", () => {
       expect(errors).toEqual([]);
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES, ...EBAY_JOBS]);
       expect(env).toMatchObject(nativeEbayEnvironment(ebay));
-      // A pass that waits on eBay holds back no pass of another job.
+      // A pass that waits on eBay holds back no projection.
       for (const name of EBAY_JOBS) {
         await started.jobRunners[name]!.runOnce().catch(() => undefined);
         expect(acquired.at(-1), name).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);

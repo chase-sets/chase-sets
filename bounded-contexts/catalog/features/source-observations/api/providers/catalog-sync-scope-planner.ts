@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { ProviderSendStoppedError } from "./provider-send-admission";
 import { t } from "../../ui/localization/translator";
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import type { ProviderAdapterRegistry } from "../provider-adapters/registry";
@@ -241,7 +240,8 @@ export type CatalogSyncProviderParticipationUnit = Readonly<{
   }>;
   estimate: Readonly<{
     countSource?: ProviderUsageEstimate["countSource"];
-    enforcedAdmissionMaximum?: ProviderUsageEstimate["enforcedAdmissionMaximum"];
+    /** Says nothing. It stays so that a plan that did not change keeps its fingerprint. */
+    enforcedAdmissionMaximum?: null;
     targetCount: number | null;
     requestStrategy: ProviderUsageEstimate["requestStrategy"] | null;
     estimatedRequestCount: number | null;
@@ -285,6 +285,8 @@ export async function previewCatalogSyncProviderParticipation(input: {
   providerAdapterRegistry: ProviderAdapterRegistry;
   rolloutControlPolicy?: CatalogIntegrationRolloutControlPolicy;
   includeOperationalGates?: boolean;
+  /** Also names, as optional, the unit that asks the paired extension for a mapped set's cards. */
+  offerExtensionCards?: boolean;
 }): Promise<CatalogSyncProviderParticipationPreview> {
   const scope = normalizeCatalogSyncScope(input.scope);
   // Only mappings resolved for THIS scope record supply provider coordinates.
@@ -307,6 +309,12 @@ export async function previewCatalogSyncProviderParticipation(input: {
   // SetNames units have a separate browser path and never call the adapter.
   const candidates = catalogSyncProviderProfileUnits(input.providerProfileVersions, input.providerAdapterRegistry);
   // An inactive version is only a blocker when its unit has no active version to plan with.
+  const isOffered = (unitKey: string) =>
+    input.offerExtensionCards === true &&
+    restrictToExplicitParticipation &&
+    !selectedUnitKeys.has(unitKey) &&
+    !requiredUnitKeys.has(unitKey) &&
+    cardRequestProductLine(unitKey) !== null;
   const matchingCandidates = candidates.filter(({ version, unitKey }) => {
     if (excludedUnitKeys.has(unitKey)) {
       return false;
@@ -314,7 +322,7 @@ export async function previewCatalogSyncProviderParticipation(input: {
     if (requiredUnitKeys.has(unitKey) || selectedUnitKeys.has(unitKey)) {
       return true;
     }
-    if (restrictToExplicitParticipation) {
+    if (restrictToExplicitParticipation && !(isOffered(unitKey) && namesSetScope(scope.reference.kind))) {
       return false;
     }
     if (requestsSetProducts(unitKey, scope.reference.kind))
@@ -322,7 +330,11 @@ export async function previewCatalogSyncProviderParticipation(input: {
         namesSetScope(scope.reference.kind) &&
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
-        acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates)
+        // A mapping of another language than the page's names no set for it.
+        Boolean(
+          acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
+            ?.sealedCoordinates,
+        )
       );
     if (catalogSetNamesProductLineId(unitKey) !== null)
       return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
@@ -343,6 +355,7 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }));
   if (requiredDefaults.size === 0) {
     for (const candidate of matchingCandidates) {
+      if (isOffered(candidate.unitKey)) continue;
       if (!selectedUnitKeys.has(candidate.unitKey) && !isActiveProviderProfileVersion(candidate.version)) {
         continue;
       }
@@ -351,9 +364,11 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }
   }
 
+  const round = {};
   const units = await Promise.all(
     matchingCandidates.map(({ version, unitKey }) =>
       planProviderUnit({
+        round,
         scope,
         version,
         unitKey,
@@ -523,6 +538,7 @@ export function normalizeCatalogSyncScope(scope: CatalogSyncScope): CatalogSyncS
 }
 
 async function planProviderUnit(input: {
+  round: object;
   scope: CatalogSyncScope;
   version: CatalogProviderIntegrationProfileVersionRecord;
   unitKey: CatalogIntegrationUnitKey;
@@ -655,7 +671,7 @@ async function planProviderUnit(input: {
           transportSteps: [],
         }
       : childExecutionScope && !sealed && adapter
-        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers)
+        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers, input.round)
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
   // A card request only names marketplace products for Items another provider supplies.
@@ -703,19 +719,23 @@ async function planEstimate(
   unitKey: CatalogIntegrationUnitKey,
   childScope: SourceObservationIntegrationJobScope,
   blockers: CatalogSyncProviderParticipationBlocker[],
+  round: object,
 ): Promise<CatalogSyncProviderParticipationUnit["estimate"] | null> {
   try {
-    const plan = await adapter.planImport({
-      unitKey,
-      scopeKey: providerImportScopeKey(childScope),
-      values: providerImportScopeValues(childScope),
-    });
+    const plan = await adapter.planImport(
+      {
+        unitKey,
+        scopeKey: providerImportScopeKey(childScope),
+        values: providerImportScopeValues(childScope),
+      },
+      round,
+    );
     return {
       targetCount: plan.estimatedPayloads ?? null,
       requestStrategy: plan.usageEstimate?.requestStrategy ?? null,
       estimatedRequestCount: plan.usageEstimate?.estimatedRequestCount ?? null,
       countSource: plan.usageEstimate?.countSource ?? null,
-      enforcedAdmissionMaximum: plan.usageEstimate?.enforcedAdmissionMaximum ?? null,
+      enforcedAdmissionMaximum: null,
       estimateState: plan.usageEstimate?.estimateState ?? "unavailable",
       estimateReason: plan.usageEstimate?.estimateReason ?? null,
       usageCheckState: plan.usageEstimate?.usageCheckState ?? null,
@@ -724,7 +744,6 @@ async function planEstimate(
       transportSteps: plan.transportSteps,
     };
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     blockers.push({
       code: "provider-plan-unavailable",
       severity: "error",
@@ -766,7 +785,6 @@ async function appendProviderReadinessBlockers(
       }
     }
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     credentials.push({
       unitKey,
       requirement: "unknown",
@@ -801,7 +819,6 @@ async function appendProviderReadinessBlockers(
       });
     }
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     transport.push({
       unitKey,
       code: "transport-diagnostics-unavailable",

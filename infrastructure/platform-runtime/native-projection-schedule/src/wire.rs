@@ -3,7 +3,7 @@
 use crate::Cause;
 use crate::decide::{Group, Ran, RanMember, Reset};
 use crate::recovery::Step;
-use crate::schedule::{Event, Recovery, RunReply, Scheduled, StepReply};
+use crate::schedule::{Beside, Event, Recovery, RunReply, Scheduled, StepReply};
 use crate::status::Template;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -17,8 +17,8 @@ pub enum Asked {
         cascade_budgets: Vec<u64>,
         status: Value,
     },
-    /// Every group has been named. `beside`: a small one may have its turn beside another.
-    Start { poll: Duration, beside: bool },
+    /// Every group has been named. `beside`: which may have their turns beside another.
+    Start { poll: Duration, beside: Beside },
 }
 
 /// None: not a line this build knows.
@@ -29,8 +29,9 @@ pub fn asked(line: &str) -> Option<Asked> {
         return Some(Asked::Start {
             poll: Duration::from_millis(poll),
             beside: match start.get("turns")?.as_str()? {
-                "one" => false,
-                "small" => true,
+                "one" => Beside::None,
+                "small" => Beside::Small,
+                "any" => Beside::Any,
                 _ => return None,
             },
         });
@@ -99,6 +100,7 @@ pub fn told(event: &Event, names: &[String]) -> String {
                 "outcome": outcome, "reason": reason,
             })
         }
+        Event::Recovering { group } => json!({ "event": "recovering", "group": names[*group] }),
         Event::Unread { contexts } => json!({ "event": "unread", "contexts": contexts }),
         Event::Looked { waited } => {
             let waited = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);

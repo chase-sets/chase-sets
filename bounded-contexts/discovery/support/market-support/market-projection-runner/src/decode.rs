@@ -1,9 +1,9 @@
 //! The payload reads that can stop a market member, without a database. Each
 //! handler takes its payload-derived values from these functions; a handler
 //! payload read that can stop belongs here.
-use crate::listing_json::{listing_json_object, listing_json_object_parameter};
+use crate::listing_json::listing_json_object_parameter;
 use chase_sets_discovery_projection_slugs::create_marketplace_slug;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 pub const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 pub const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
@@ -161,9 +161,9 @@ pub struct ListingCreated<'v> {
     pub product_id: &'v str,
     pub listing_slug: String,
     pub product_slug: String,
-    /// `listingJsonObject(productMeasureSnapshot)`: the payload's object (or
-    /// its legacy JSON text); `None` loads the stored measure instead.
-    pub measures: Option<Map<String, Value>>,
+    /// `listingJsonObjectParameter(productMeasureSnapshot)`: the JSON text of
+    /// the payload's object (or of its legacy JSON text), or SQL NULL.
+    pub measures: Option<String>,
 }
 
 pub fn listing_created(data: &Value) -> Result<ListingCreated<'_>, Stop> {
@@ -176,7 +176,7 @@ pub fn listing_created(data: &Value) -> Result<ListingCreated<'_>, Stop> {
         part(field(data, "itemSubtitle")?, "itemSubtitle")?,
         part(field(data, "productSummary")?, "productSummary")?,
     ];
-    let measures = listing_json_object(field(data, "productMeasureSnapshot")?)
+    let measures = listing_json_object_parameter(field(data, "productMeasureSnapshot")?)
         .map_err(|_| Stop::Stall("productMeasureSnapshot"))?;
     Ok(ListingCreated {
         listing_id,
@@ -187,8 +187,8 @@ pub fn listing_created(data: &Value) -> Result<ListingCreated<'_>, Stop> {
     })
 }
 
-/// `listingJsonObjectParameter(gradedCard)`, read after the listing's stored
-/// measure and current slugs.
+/// `listingJsonObjectParameter(gradedCard)`, read after the listing's current
+/// slugs.
 pub fn graded_card(data: &Value) -> Result<Option<String>, Stop> {
     listing_json_object_parameter(field(data, "gradedCard")?).map_err(|_| Stop::Stall("gradedCard"))
 }

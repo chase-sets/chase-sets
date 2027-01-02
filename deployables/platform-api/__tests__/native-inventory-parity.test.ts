@@ -14,9 +14,11 @@ const added = () => import("./native-parity/inventory-new-items");
 const counted = () => import("./native-parity/inventory-stock-intake");
 const holds = () => import("./native-parity/inventory-holds");
 const buyers = () => import("./native-parity/inventory-checkouts");
+const baskets = () => import("./native-parity/inventory-checkout-batches");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
+const printings = () => import("./native-parity/inventory-sku-printings");
 const switched = () => import("./native-parity/inventory-switching");
 const handled = () => import("./native-parity/inventory-handled");
 
@@ -48,6 +50,7 @@ describeParity(
     "changes of stock nobody may make": async () => (await adjustments()).refused,
     "a change of stock by every caller": async () => (await adjustments()).callers,
     "more, less and what it cost": async () => (await adjustments()).changed,
+    "what a card cost whose details were corrected": async () => (await adjustments()).correctedCards,
     "less than orders need": async () => (await adjustments()).kept,
     "stock others decide on": async () => (await adjustments()).decided,
     "a certified card on one item": async () => (await adjustments()).certified,
@@ -96,6 +99,10 @@ describeParity(
     "receipts of checkouts that are damaged": async () => (await buyers()).damaged,
     "checkouts that wait for each other": async () => (await buyers()).heldUp,
     "checkouts that are cut off": async () => (await buyers()).failures,
+    "lines no checkout may have": async () => (await baskets()).refused,
+    "several lines of a checkout": async () => (await baskets()).kept,
+    "lines that wait for each other": async () => (await baskets()).heldUp,
+    "lines that are cut off": async () => (await baskets()).failures,
     "decisions nobody may make": async () => (await returned()).refused,
     "a decision by every caller": async () => (await returned()).callers,
     "what becomes of what came back": async () => (await returned()).recordedOnce,
@@ -108,6 +115,14 @@ describeParity(
     "a card from the facility to its end": async () => (await recovered()).followed,
     "actions that wait for each other": async () => (await recovered()).heldUp,
     "actions that are cut off": async () => (await recovered()).failures,
+    "printings nobody may confirm": async () => (await printings()).refused,
+    "a page of printings by every caller": async () => (await printings()).callers,
+    "printings of one card": async () => (await printings()).confirmed,
+    "cards that may have another printing": async () => (await printings()).doubtful,
+    "printings that wait for each other": async () => (await printings()).heldUp,
+    "printings a card settles itself": async () => (await printings()).settled,
+    "printings a card settles while another is confirmed": async () => (await printings()).settledAtOnce,
+    "printings that are cut off": async () => (await printings()).failures,
     "answers about listings nobody may give": async () => (await channel()).refused,
     "an answer about a listing by every caller": async () => (await channel()).callers,
     "listings that are answered about": async () => (await channel()).answered,
@@ -151,6 +166,7 @@ describeParity(
     "cards at one time": async () => (await counted()).races,
     "holds at one time": async () => (await holds()).races,
     "checkouts at one time": async () => (await buyers()).races,
+    "lines at one time": async () => (await baskets()).races,
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,

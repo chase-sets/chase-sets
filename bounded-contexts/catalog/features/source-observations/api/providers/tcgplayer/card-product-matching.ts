@@ -12,6 +12,7 @@ export type CatalogCardPrinting = Readonly<{
 export type CardProductExclusionCode =
   | "card-number-missing"
   | "card-version-unknown"
+  | "card-name-differs"
   | "catalog-item-missing"
   | "catalog-item-ambiguous"
   | "marketplace-product-ambiguous"
@@ -28,7 +29,8 @@ type CardVersion = Readonly<{ variantKey: string | null; name: string }>;
 
 // Marketplace names carry marks in parentheses: "Yamato (121) (Alternate Art)". Case and punctuation differ by source.
 const parenthesized = /\(([^()]*)\)/g;
-const plain = (value: string) =>
+/** A card name without case, accents or punctuation. */
+export const plainCardName = (value: string) =>
   value
     .normalize("NFKD")
     .toLowerCase()
@@ -36,7 +38,7 @@ const plain = (value: string) =>
 const squeeze = (value: string) => value.replace(/\s+/g, " ").trim();
 const printedNumber = (value: string) => value.trim().toUpperCase();
 
-function groupBy<T>(values: readonly T[], keyOf: (value: T) => string): ReadonlyMap<string, readonly T[]> {
+export function groupBy<T>(values: readonly T[], keyOf: (value: T) => string): ReadonlyMap<string, readonly T[]> {
   const groups = new Map<string, T[]>();
   for (const value of values) {
     const group = groups.get(keyOf(value));
@@ -76,8 +78,8 @@ function onePieceVersion(product: TcgplayerCardProduct, itemNames: ReadonlySet<s
       return "";
     });
   // An unknown mark may be part of the card's own name, as in "Mr.2.Bon.Kurei(Bentham)".
-  if (unknown && !itemNames.has(plain(name))) return null;
-  return { variantKey: art, name: plain(name) };
+  if (unknown && !itemNames.has(plainCardName(name))) return null;
+  return { variantKey: art, name: plainCardName(name) };
 }
 
 /** Yu-Gi-Oh! prints one card in several rarities under one number, so the rarity names the printing. */
@@ -89,9 +91,9 @@ function yugiohVersion(product: TcgplayerCardProduct): CardVersion | null {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
   const name = product.productName.replace(parenthesized, (mark, text: string) =>
-    plain(text) === plain(product.rarityName!) ? "" : mark,
+    plainCardName(text) === plainCardName(product.rarityName!) ? "" : mark,
   );
-  return { variantKey: rarity === "common-short-print" ? "common" : rarity, name: plain(name) };
+  return { variantKey: rarity === "common-short-print" ? "common" : rarity, name: plainCardName(name) };
 }
 
 /**
@@ -124,7 +126,7 @@ export function matchCardProducts(
       input.game === "one-piece"
         ? onePieceVersion(
             product,
-            new Set((byNumber.get(printedNumber(product.number)) ?? []).map(({ name }) => plain(name))),
+            new Set((byNumber.get(printedNumber(product.number)) ?? []).map(({ name }) => plainCardName(name))),
           )
         : yugiohVersion(product);
     if (!version) {
@@ -145,7 +147,7 @@ export function matchCardProducts(
     }
     const linked = input.linkedProducts.get(printing.catalogItemId) ?? new Set<number>();
     const already = group.filter(({ product }) => linked.has(product.productId));
-    const named = group.filter(({ name }) => name === plain(printing.name));
+    const named = group.filter(({ name }) => name === plainCardName(printing.name));
     const chosen = already[0] ?? (group.length === 1 ? group[0] : named.length === 1 ? named[0] : undefined);
     if (!chosen) {
       exclude(group, "marketplace-product-ambiguous");

@@ -585,7 +585,8 @@ deletes the seller's setup and listing checks and empties the seller identity,
 also for connections that were already disconnected. The custom labels a seller
 asked for, the lists of graded cards they could add and the requests for photos go with the next clean-up of
 `channels.ebay-listing-labels`, `channels.ebay-listing-stock` and
-`channels.ebay-listing-photos`, about ten minutes later. Workers write only against a current binding or a lease they still
+`channels.ebay-listing-photos`, about ten minutes later. So do the cards that were added from eBay listings,
+with `channels.ebay-card-origins`. Workers write only against a current binding or a lease they still
 hold, so late work changes nothing.
 
 Any eBay disconnect, by the seller or by closure, also forgets orders that are not
@@ -616,6 +617,7 @@ These eBay records stay:
 | `channels_connection_shipped_message_settings` | The seller's message wording for TCGplayer orders, so an eBay connection normally has no row; projected from the same events |
 | Accepted orders, recorded sales, listing links and event history | Orders, stock and the audit trail still depend on them |
 | `channels_ebay_account_deletion_receipts` and completions | eBay's own notices, on their own 30-day expiry |
+| `channels_ebay_notification_key_names` | The names of eBay's own signing keys, of which a process reads the newest eight per environment; nothing about a seller or buyer |
 
 #### TCGplayer
 

@@ -9,8 +9,10 @@ const known: readonly (readonly [string, string])[] = [
   ["scrydex", "https://cdn.scrydex.com/lorcana/synthetic/large"],
   ["scryfall", "https://cards.scryfall.io/normal/front/synthetic.jpg?1790000000"],
   ["tcgdex", "https://assets.tcgdex.net/en/base/base1/43/high.webp"],
+  ["tcgdex", "https://images.pokemontcg.io/smp/SM170_hires.png"],
   ["ygojson", "https://ms.yugipedia.com//placeholder/synthetic.png"],
   ["ygoprodeck", "https://images.ygoprodeck.com/images/cards/1.jpg"],
+  ["ygoprodeck", "https://ms.yugipedia.com//7/7a/synthetic.png"],
 ];
 const providers = [...new Set(known.map(([providerKey]) => providerKey)), "tcgplayer", "unheard-of"];
 
@@ -51,7 +53,7 @@ describe("known picture hosts", () => {
   const ask = (answer: (url: string) => Response, url = picture, providerKey = "lorcanajson") => {
     const fetcher = vi.fn<typeof fetch>(async (input) => answer(String(input)));
     const asked = () => fetcher.mock.calls.map(([input]) => String(input));
-    const result = fetchKnownPicture({ provider: "catalog-mirror", providerKey, url, fetcher });
+    const result = fetchKnownPicture({ providerKey, url, fetcher });
     return { fetcher, asked, result };
   };
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
@@ -72,6 +74,31 @@ describe("known picture hosts", () => {
     );
     await expect((await result).text()).resolves.toBe("picture");
     expect(asked()).toEqual([first, target]);
+  });
+
+  it.each(["ygojson", "ygoprodeck"])(
+    "asks Yugipedia's second host for %s only when the first leads there",
+    async (key) => {
+      const first = "https://ms.yugipedia.com//7/7a/synthetic.png";
+      const second = "https://img.yugipedia.com/7/7a/synthetic.png";
+      expect(isKnownPictureUrl(key, second)).toBe(false);
+      await expect(ask(() => new Response("picture"), second, key).result).rejects.toBeInstanceOf(
+        PictureHostRefusedError,
+      );
+      const { asked, result } = ask(
+        (url) => (url === first ? redirect(second, 301) : new Response("picture")),
+        first,
+        key,
+      );
+      await expect((await result).text()).resolves.toBe("picture");
+      expect(asked()).toEqual([first, second]);
+    },
+  );
+
+  it("does not follow another provider to Yugipedia's second host", async () => {
+    const { asked, result } = ask(() => redirect("https://img.yugipedia.com/7/7a/synthetic.png"));
+    await expect(result).rejects.toBeInstanceOf(PictureHostRefusedError);
+    expect(asked()).toEqual([picture]);
   });
 
   it("follows a redirect given without its host", async () => {

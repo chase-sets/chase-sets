@@ -12,7 +12,10 @@ use chase_sets_api_mounts::{
     form::{Entry, Form},
     rows,
 };
-use chase_sets_event_store::{Pool, Session, Trace, Type, create_id, room};
+use chase_sets_event_store::{
+    Pool, Session, Trace, Type, create_id,
+    room::{self, Most},
+};
 use chase_sets_inventory_import_batch_jobs_runner::{
     conflicts::{Conflict, Conflicts},
     csv::{Sheet, Unread},
@@ -27,7 +30,10 @@ use tokio::{sync::mpsc, task};
 
 /// A larger file is left to the TypeScript API, which takes up to 18 MiB. This much leaves room for the
 /// hashes of its rows in what one request may hold.
-pub const LARGEST: usize = 8 * 1024 * 1024;
+pub const LARGEST: Most = Most {
+    usual: 8 * 1024 * 1024,
+    ever: 18 * 1024 * 1024,
+};
 
 pub const KIND: &str = "create-snapshot-v1";
 pub const QUEUED: &str = "Import validation queued.";
@@ -64,7 +70,7 @@ pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
     let caller = call.signed_in()?.clone();
     let attempt = mutations::attempt(call.header(mutations::NAMED));
     let content_type = call.header("content-type").unwrap_or_default();
-    let body = match call.body.read_up_to(LARGEST).await {
+    let body = match call.body.read_up_to(LARGEST.here()).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -191,9 +197,8 @@ fn told(why: Refused, is_blank: bool) -> Answer {
 
 pub fn unread(why: Unread) -> Cow<'static, str> {
     match why {
-        // It is left to the TypeScript API before.
-        Unread::Large => UNREAD.into(),
         Unread::Encoding => ENCODING.into(),
+        Unread::Large(row) => format!("Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.").into(),
         Unread::Headers(row) => format!("The column names in row {row} need fixing. Give every column a name, and use each name only once.").into(),
         Unread::Columns(row) => format!("Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.").into(),
         Unread::Quotes(row, _) => format!("The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.").into(),

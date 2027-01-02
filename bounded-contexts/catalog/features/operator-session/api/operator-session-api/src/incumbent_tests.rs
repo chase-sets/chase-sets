@@ -41,12 +41,6 @@ const PERMISSIONS: &str =
     include_str!("../../../../../support/request-support/permission-middleware.ts");
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 
-/// What the extension sends with its grant, which the TypeScript API still answers.
-const LEFT: [&str; 2] = [
-    "PUT /api/public/catalog/operator-session/observation-batches/{batchId}/parts/{partIndex}",
-    "POST /api/public/catalog/operator-session/observation-batches/{batchId}/complete",
-];
-
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
@@ -443,7 +437,6 @@ fn every_route_is_here_but_the_ones_that_are_left() {
     let rules = CONTEXT.mount.rules.iter();
     let mut ours: Vec<String> = rules
         .map(|rule| format!("{} {}", rule.method, rule.path))
-        .chain(LEFT.map(str::to_owned))
         .collect();
     ours.sort_unstable();
     theirs.sort_unstable();

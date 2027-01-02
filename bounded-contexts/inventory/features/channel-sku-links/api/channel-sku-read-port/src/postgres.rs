@@ -1,4 +1,9 @@
 use crate::{Listed, keys, order, proves};
+use chase_sets_inventory_channel_sku_rematch_runner::{
+    editions::{Printed, proves_only_edition},
+    links::confirmed_printing,
+    resolution::{PRINTING_CONFIRMATION, is_same_printing},
+};
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, steps::Steps},
@@ -19,6 +24,8 @@ const INVENTORY: &str = "inventory";
 const LISTED: usize = 100_000;
 /// `OPEN_CHUNK`: how many links one transaction opens.
 const CHUNK: usize = 5_000;
+/// `channelSkuTriesBeforeHeld`.
+pub(crate) const TRIES: i32 = 8;
 
 // The statements keep the incumbent's text; the tests compare them with it.
 pub(crate) const MARK: &str = "INSERT INTO inventory_channel_sku_listing_marks AS mark (account_id, provider_key, connection_id, export_sequence, updated_at)
@@ -37,8 +44,9 @@ pub(crate) const LOCK: &str = "SELECT sku_id FROM inventory_channel_sku_fences
      FOR UPDATE";
 pub(crate) const OPEN: &str = "INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
-       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
-       FROM jsonb_to_recordset($3::text::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
+       FROM jsonb_to_recordset($3::text::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
          evidence_digest = EXCLUDED.evidence_digest,
@@ -51,6 +59,10 @@ pub(crate) const OPEN: &str = "INSERT INTO inventory_channel_sku_links AS link
          next_attempt_at = EXCLUDED.next_attempt_at, revision = link.revision + 1, updated_at = EXCLUDED.updated_at
        WHERE link.evidence_digest <> EXCLUDED.evidence_digest
        RETURNING sku_id";
+pub(crate) const AHEAD: &str = "UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'";
 pub(crate) const HELD: &str = "SELECT link.sku_id, link.facts, link.catalog_item_id,
        CASE WHEN NOT EXISTS (
          SELECT 1 FROM jsonb_path_query(card.product_schema, '$.dimensions[*]') AS dimension,
@@ -72,6 +84,27 @@ pub(crate) const REOPEN: &str = "UPDATE inventory_channel_sku_links SET
          revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL";
+pub(crate) const ASKED: &str = "SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
+       card.blueprint_id, card.language_code, card.card_number,
+       ARRAY(SELECT DISTINCT other.facts->>'printing' FROM inventory_channel_sku_links AS other
+         WHERE other.account_id = link.account_id AND other.provider_key = link.provider_key
+           AND other.catalog_item_id = link.catalog_item_id AND other.sku_id <> link.sku_id
+           AND other.state IN ('matched', 'needs-you') AND (other.state = 'matched' OR other.raw_candidate IS NOT NULL
+      OR (other.seller_selection @> $3::text::jsonb AND other.dimension_id IS DISTINCT FROM $2))) AS settled
+     FROM inventory_channel_sku_links AS link
+     JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
+       AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
+       AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL";
+pub(crate) const SETTLED: &str = "UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+         question_options = '[]'::jsonb, selected_options = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
+         AND seller_selection = '[]'::jsonb AND facts IS NOT NULL";
 pub(crate) const DECIDED: &str =
     "SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
@@ -94,8 +127,9 @@ pub struct Product {
 }
 
 /// `noteListedSkus`: opens a link for each SKU an export lists that is new, or
-/// that the export says something else of, and returns how many. Then it opens
-/// again those held out for their printing that Catalog can place now.
+/// that the export says something else of, and returns how many. Those in stock are
+/// due before every sold-out one. Then it opens again those held out for their
+/// printing that Catalog can place now, and those asked about it whose card settles it.
 ///
 /// `sequence` is the export's place in its connection's admissions. Once a newer
 /// export was noted this one opens nothing more. Each part commits by itself, and
@@ -136,6 +170,11 @@ pub async fn note(
             reopen_printings(handler, account, at).await
         })
         .await?;
+    steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            reopen_settled(handler, account, at).await
+        })
+        .await?;
     Ok(opened)
 }
 
@@ -160,6 +199,12 @@ async fn open(
     let entries = js::stringify(&entries.collect::<Vec<_>>().into());
     let values: [&(dyn ToSql + Sync); 4] = [&account, &connection, &entries, &at];
     let links = rows(handler, OPEN, &values).await?;
+    // One that waits unread from an earlier export moves ahead too.
+    let in_stock = listed.iter().filter(|listed| listed.in_stock);
+    let in_stock: Vec<&str> = in_stock.map(|listed| listed.sku()).collect();
+    if !in_stock.is_empty() {
+        execute(handler, AHEAD, &[&account, &in_stock, &at, &TRIES]).await?;
+    }
     Ok(Some(links.len() as u64))
 }
 
@@ -211,6 +256,47 @@ async fn reopen_printings(
     skus.sort_unstable_by_key(|sku| order(sku));
     fence(handler, account, &skus).await?;
     execute(handler, REOPEN, &[&account, &skus, &at]).await
+}
+
+/// `reopenSettledChannelSkuPrintingQuestions`. One that is ignored, or that the seller answered
+/// anything about, stays as it is, and so does one whose card holds another printing of the seller's.
+async fn reopen_settled(
+    handler: &Handler<'_>,
+    account: &str,
+    at: DateTime<Utc>,
+) -> Result<u64, Error> {
+    let confirmed = confirmed_printing();
+    let asked = rows(
+        handler,
+        ASKED,
+        &[&account, &PRINTING_CONFIRMATION, &confirmed],
+    )
+    .await?;
+    let mut skus: Vec<&str> = Vec::new();
+    for row in &asked {
+        let card = Printed {
+            blueprint: get(row, 3)?,
+            language: get(row, 4)?,
+            number: get(row, 5)?,
+        };
+        let (printing, listing): (Option<&str>, Option<&str>) = (get(row, 1)?, get(row, 2)?);
+        let settled: Vec<Option<&str>> = get(row, 6)?;
+        let is_settled = |printing: &str| {
+            let mut others = settled.iter().flatten();
+            proves_only_edition(card, listing, printing)
+                && others.all(|other| is_same_printing(other, printing))
+        };
+        if printing.is_some_and(is_settled) {
+            skus.push(get(row, 0)?);
+        }
+    }
+    if skus.is_empty() {
+        return Ok(0);
+    }
+    skus.sort_unstable_by_key(|sku| order(sku));
+    fence(handler, account, &skus).await?;
+    let values: [&(dyn ToSql + Sync); 4] = [&account, &skus, &at, &PRINTING_CONFIRMATION];
+    execute(handler, SETTLED, &values).await
 }
 
 /// `readDecidedChannelSkuProducts`. A SKU that is still open, or that Catalog

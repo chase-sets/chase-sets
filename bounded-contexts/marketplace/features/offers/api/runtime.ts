@@ -7,8 +7,11 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AccountId, CatalogItemId, OfferId } from "@chase-sets/primitives/typed-ids";
+import { isListedElsewhere, OutsideListingUnavailableError } from "../../../support/request-support/outside-listing";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
 import { quoteMarketplaceTerms } from "../../../support/runtime-support/fee-quotes";
 import type { MarketplaceListingTermsPreview } from "../../listings/ui/contracts";
@@ -453,11 +456,12 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         version: result.version,
       };
     } catch (error) {
+      // What the Offer reads as now says nothing about a change that may still be stored.
+      if (isCommitOutcomeUnknown(error)) throw error;
       // A concurrent change can land between the check above and the decision or append.
       const latest = classify((await repository.load(streamId)).state);
       if (latest) throw latest;
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict")
-        throw new MarketplaceOfferLifecycleError("offer_conflict");
+      if (isStoreConflict(error)) throw new MarketplaceOfferLifecycleError("offer_conflict");
       throw error;
     }
   }
@@ -570,8 +574,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         ...(workGuard ? [workGuard] : []),
       ]);
     } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict")
-        throw new ManagedOfferConflictError("managed_offer_conflict");
+      if (isStoreConflict(error)) throw new ManagedOfferConflictError("managed_offer_conflict");
       throw error;
     }
     return { status: target.status === "target" ? "applied" : "held", version: current.version + events.length };
@@ -794,8 +797,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
             context,
           );
         } catch (error) {
-          if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict")
-            throw new ManagedOfferConflictError("managed_offer_conflict");
+          if (isStoreConflict(error)) throw new ManagedOfferConflictError("managed_offer_conflict");
           throw error;
         }
       }
@@ -1017,6 +1019,14 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferDomainError("Seller does not have enough active supply to accept this offer.");
       }
       const inventoryItemId = exactListing.inventoryItemId;
+      const elsewhere = await isListedElsewhere(deps, params.sellerAccountId, inventoryItemId).catch(
+        (cause: unknown) => {
+          if (!(cause instanceof OutsideListingUnavailableError)) throw cause;
+          throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
+        },
+      );
+      if (elsewhere)
+        throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
       const acceptedAt = new Date().toISOString();
       let evidenceRequirements;
       try {
@@ -1233,7 +1243,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
           context,
         );
       } catch (error) {
-        if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
+        if (isStoreConflict(error)) {
           // Nothing committed, so the place is free again. After any other error it may have: Ordering then uses
           // the place or lets it expire.
           await orderAdmission.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);

@@ -21,6 +21,7 @@ fn stock(item: &str, product: Option<&str>, change: impl FnOnce(&mut Stock)) -> 
         price_usd: Some("14.00".into()),
         title: format!("Card {item}"),
         subtitle: None,
+        unnamed_grader: None,
         condition: Some("LIKE_NEW".into()),
         publish_quantity: 1,
     };
@@ -39,7 +40,7 @@ fn graded(item: &str, product: Option<&str>, certificate: &str) -> Stock {
     })
 }
 
-fn listing(id: &str, change: impl FnOnce(&mut Listing)) -> Listing {
+pub fn listing(id: &str, change: impl FnOnce(&mut Listing)) -> Listing {
     let mut listing = Listing {
         listing_id: id.into(),
         title: Some(format!("Seller Hub {id}")),
@@ -248,6 +249,25 @@ fn a_listing_never_moves_onto_a_copy_in_another_condition() {
     assert_eq!(blocker(&raw("400010"), Some(raw("400015"))), Some("stock"));
     assert_eq!(blocker(&raw("400010"), None), Some("stock"));
     assert_eq!(blocker("NEW", None), None);
+}
+
+#[test]
+fn a_listing_moves_onto_a_slab_only_where_its_title_names_the_grader() {
+    let copy = Stock {
+        unnamed_grader: Some("chc_seed_grading_company_ags"),
+        ..graded("ags", None, "777")
+    };
+    for (title, blocker) in [
+        ("Dragonite AGS 9", None),
+        ("Dragonite FCG 9", Some("stock")),
+        ("Dragonite 9", Some("stock")),
+    ] {
+        let mut listed = slab("other", "777");
+        listed.title = Some(title.into());
+        listed.items[0].condition = Some("LIKE_NEW".into());
+        let found = scan(&[], std::slice::from_ref(&copy), &[listed]);
+        assert_eq!(blockers(&found), [blocker], "{title}");
+    }
 }
 
 #[test]

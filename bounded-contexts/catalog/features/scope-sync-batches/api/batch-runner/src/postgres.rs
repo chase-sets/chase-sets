@@ -8,7 +8,7 @@ use catalog_source_observation_run_status::{
     },
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{self, Rollout, Work};
-use chase_sets_catalog_integration_jobs_runner::postgres::WINDOWS;
+use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
@@ -20,8 +20,9 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, sync::OnceLock, time::Duration};
 
+pub mod counts;
 mod paid;
 pub mod planned;
 mod requests;
@@ -35,12 +36,14 @@ pub use requests::{
     current::{Current, current},
     products,
 };
-use start::{Start, Started, at, start};
+use start::at;
+pub use start::{Start, Started, start};
 
 const CATALOG: &str = "catalog";
 const TCGPLAYER: &str = "tcgplayer";
-/// No scope is taken later in a pass than this.
-const STARTING: Duration = Duration::from_secs(10);
+/// No scope is taken later in a pass than this. The import lane, which has its pass begin with this,
+/// takes no job after 5 seconds.
+const STARTING: Duration = Duration::from_secs(3);
 /// On this attempt and any later one a scope that the database did not let start has failed.
 const ATTEMPTS: i32 = 5;
 
@@ -158,14 +161,9 @@ const UNREADABLE: &str = "Scope Sync Run could not be read.";
 pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 
 /// Every variable that `Settings::read` asks for.
-pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 4] = {
-    let own = [
-        rollout::WORKER_MODE,
-        rollout::ENVIRONMENT,
-        "NODE_ENV",
-        WINDOWS,
-    ];
-    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 4];
+pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 3] = {
+    let own = [rollout::WORKER_MODE, rollout::ENVIRONMENT, "NODE_ENV"];
+    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 3];
     let mut at = 0;
     while at < all.len() {
         all[at] = if at < own.len() {
@@ -189,12 +187,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the variables the incumbent reads. An error names one that cannot be read, or the one
-    /// that says a provider send window may be armed: an import asked for here belongs to none.
+    /// Reads the variables the incumbent reads. An error names one that cannot be read.
     pub fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let may_advance = rollout::may_work(&variable)?;
         let environment = paid::environment(&variable);
         let imports = Rollout::read(Work::Import, variable)?;
@@ -206,11 +200,25 @@ impl Settings {
     }
 }
 
-/// Public so the host's registry reads its schedule.
-pub struct Batches;
+static SET_UP: OnceLock<Settings> = OnceLock::new();
+
+/// Names the settings once, before the first pass. False if they were named already.
+pub fn set_up(settings: Settings) -> bool {
+    SET_UP.set(settings).is_ok()
+}
+
+/// What the import lane sees to before its jobs, in its own pass, after the host has named the
+/// settings.
+pub async fn see_to(steps: &mut Steps<'_>, owner: &str) -> Result<Done, Error> {
+    let settings = SET_UP.get().ok_or(Error::Session)?;
+    pass(steps, owner, settings).await
+}
+
+/// A pass of its own, for the parity fixture.
+struct Batches;
 
 impl Batches {
-    pub const SCHEDULE: Schedule = Schedule {
+    const SCHEDULE: Schedule = Schedule {
         name: "catalog.scope-sync-batches",
         target: CATALOG,
         statement_seconds: NonZeroU32::new(15).unwrap(),
@@ -219,8 +227,7 @@ impl Batches {
     };
 }
 
-/// One leased pass for the parity fixture. No host has the job before the import lane serves what
-/// it asks for.
+/// One leased pass without the import lane, for the parity fixture.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -467,12 +474,12 @@ async fn begin(
         scope: &scope.scope,
         context: &scope.context,
         since: scope.since.as_deref(),
-        dispatch: &js::stringify(&json!([scope.batch, scope.id, attempt])),
-        purse: Purse {
+        dispatch: Some(&js::stringify(&json!([scope.batch, scope.id, attempt]))),
+        purse: Some(Purse {
             batch: &scope.batch,
             budget: &scope.budget,
             confirmed: &scope.confirmed,
-        },
+        }),
     };
     match start(handler, settings, &asked).await? {
         Started::Run(run) => {
@@ -499,6 +506,8 @@ async fn begin(
                 .await?;
             Ok(Begun::Left)
         }
+        // A batch has a limit, if only of none, and tells nothing of the account.
+        Started::NeedsLimit | Started::Elsewhere => Err(Error::State),
     }
 }
 
@@ -568,7 +577,7 @@ enum Observed {
 }
 
 /// `getCatalogSyncRun`, and what the worker makes of its status.
-async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<Observed, Error> {
+async fn observed(db: &impl Reads, run: &str, context: &Value) -> Result<Observed, Error> {
     let of = |at: &str| {
         context
             .pointer(at)
@@ -580,12 +589,10 @@ async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<O
         of("/audit/forAccountId"),
         of("/audit/performedByUserId"),
     );
-    let read = handler.prepare(LINKED_RUN_SQL).await?;
     let keys = [run, tenant, account, user, CANCELLED];
     let [run_, tenant_, account_, user_, cancelled_] = &keys;
-    let rows = handler
-        .query(&read, &[run_, tenant_, account_, user_, cancelled_])
-        .await?;
+    let binds = texts([run_, tenant_, account_, user_, cancelled_]);
+    let rows = db.read(LINKED_RUN_SQL, &binds).await?;
     let row = match rows.first() {
         Some(row) => match linked(row) {
             Some(row) => Some(row),

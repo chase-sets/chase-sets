@@ -154,7 +154,7 @@ const fn larger(method: Method, path: &'static str) -> Relayed {
     Relayed {
         method,
         path,
-        asked: Some(Asked::Larger(LONGEST)),
+        asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
     }
 }
 
@@ -266,6 +266,7 @@ pub static CONTEXT: Context = Context {
         "pricing",
         "fulfillment",
         "settlement",
+        "channels",
         IDENTITY,
         PLATFORM_CONTROL,
     ],

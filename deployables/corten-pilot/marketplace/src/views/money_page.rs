@@ -341,6 +341,12 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 </p>
             }
             if let Some(funding) = &screen.funding {
+                if funding.reason.as_deref() == Some("funding_payments_terms_required") {
+                    <p>
+                        {p.add_funds_terms()} " "
+                        <a class={outline()} href={crate::consents::review("funds")}>{p.account_pages_agreements_link()}</a>
+                    </p>
+                }
                 <super::add_funds_page::FundingLimits p={p} clock={clock} standing={funding} />
             }
             if screen.bank_payments.iter().any(|payment| payment.bank_failure.is_none()) {
@@ -786,7 +792,12 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, may
                     <span class={Strong}>{activity(p, entry)}</span>
                     if entry.funds_status == "pending" {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                            {p.money_activity_pending()}
+                            // A refund taken from pending money is paid: only the sale it came out of still waits.
+                            if (entry.kind.as_str(), entry.direction.as_str()) == ("refund", "debit") {
+                                {p.money_activity_from_pending()}
+                            } else {
+                                {p.money_activity_pending()}
+                            }
                         </span>
                     }
                 </p>

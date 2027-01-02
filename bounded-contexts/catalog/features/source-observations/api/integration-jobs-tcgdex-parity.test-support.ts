@@ -7,6 +7,7 @@ import {
   wait,
   type ProbeInput,
   type Reply,
+  type Settings,
   type World,
 } from "./integration-jobs-native-runner-parity.test-support";
 
@@ -141,7 +142,47 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
     { image: null, localId: "GG01", variants: marks("holo", "reverse") },
     { image: "", localId: 2 },
     { localId: "GG03" },
+    { localId: "GG35", rarity: "Ultra Rare" },
+    { localId: "GG67", rarity: "Secret Rare" },
   ],
+  ex7: [
+    {
+      variants: marks("holo", "reverse"),
+      variants_detailed: [version("holo", 83682), version("reverse", 83682, { stamp: ["set-logo"] })],
+    },
+    { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 83700), version("reverse", 83700)] },
+  ],
+  swsh1: [
+    { variants: marks("holo", "reverse"), variants_detailed: [version("reverse", 208512, { foil: "quickball" })] },
+  ],
+  lc: [
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [version("normal", null), version("reverse", null)],
+      pricing: sold(86002, "holofoil", "reverse-holofoil"),
+    },
+    { variants: marks("normal", "reverse"), variants_detailed: [version("normal", 86001), version("reverse", 86001)] },
+  ],
+  "me02.5": [
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [
+        version("normal", 675813),
+        version("reverse", 676852, { foil: "pokeball" }),
+        version("reverse", 676992, { foil: "energy" }),
+      ],
+    },
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [
+        version("normal", 675856),
+        version("reverse", 676888, { foil: "duskball" }),
+        version("reverse", 677028, { foil: "team-rocket" }),
+        version("reverse", 677029, { foil: "tinsel" }),
+      ],
+    },
+  ],
+  // The last, which is imported again below.
   ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
 };
 
@@ -163,6 +204,7 @@ const corrected: Readonly<Record<string, readonly JsonObject[]>> = {
     reversed([ball("pokeball"), ball("masterball")]),
     reversed([ball("pokeball"), ball("masterball"), version("reverse", null)]),
     reversed([ball("pokeball"), ball("energy")]),
+    reversed([version("reverse", null), ball("energy"), ball("quickball")]),
     reversed([ball("pokeball")], { pricing: sold(610, "normal", "reverse-holofoil") }),
     reversed([ball("pokeball")], { pricing: sold(611, "normal") }),
     { variants: marks("reverse"), variants_detailed: [ball("masterball")] },
@@ -205,6 +247,38 @@ const holos = [
   },
   { ...unrated("49", 172), id: "priced", pricing: sold(630, "normal") },
 ];
+const mirrored = [
+  ...[unrated("135", 173), unrated("006", 173), unrated("011", 173)],
+  { ...unrated("012", 173), rarity: "Rare Holo", variants: marks("holo") },
+  { ...unrated("021", 173), rarity: "Rare Holo", variants: marks("holo") },
+  { ...unrated("135", 173), id: "none", variants: marks() },
+  { ...unrated("014", 173), id: "priced", pricing: sold(640, "normal") },
+];
+/** A print with this stamp, beside the ordinary one. */
+const stamped = (stamp: string, more: JsonObject = {}) => version("normal", null, { stamp: [stamp], ...more });
+const editions = [
+  { variants_detailed: [stamped("1st edition"), version("normal", null, { subtype: "unlimited" })] },
+  { variants_detailed: [version("normal", null), stamped("1st Edition")] },
+  {
+    variants: marks("normal", "firstEdition"),
+    variants_detailed: [
+      version("normal", 650, { stamp: ["1st-edition"] }, 950),
+      version("normal", 650, { subtype: "unlimited" }, 950),
+    ],
+  },
+  { variants_detailed: [version("normal", 651, { stamp: ["1st edition"] }, 951), version("normal", 651, {}, 951)] },
+  // Both prints are listed twice.
+  {
+    variants_detailed: [
+      ...[version("normal", null), version("normal", null)],
+      ...[stamped("1st edition"), stamped("1st edition")],
+    ],
+  },
+  { variants_detailed: [version("normal", null)] },
+  { variants_detailed: [version("normal", null), stamped("1st-edition-error")] },
+  { variants_detailed: [version("normal", null), stamped("1st edition", { size: "jumbo" })] },
+  { variants_detailed: [stamped("1st-edition")] },
+].map((given) => ({ variants: marks("normal"), rarity: "Common", ...given }));
 const marked: readonly (readonly [set: string, language: string, cards: readonly JsonObject[]])[] = [
   ["dp1", "en", sinnoh],
   ["dp1", "fr", sinnoh],
@@ -214,7 +288,16 @@ const marked: readonly (readonly [set: string, language: string, cards: readonly
   ["MF", "ja", secret],
   ["SV-P", "ja", secret.slice(0, 2)],
   ["S12a", "ja", holos],
+  ["SM12a", "ja", mirrored],
+  ["E1", "ja", editions],
 ];
+/** Cards that TCGdex names no picture of, but for the last one. pokemon-tcg-data has those of two by this number and name. */
+const unpictured = [
+  { localId: "001", name: "Grass Energy", image: null, variants: marks("normal", "reverse") },
+  { localId: "001", name: "Fire Energy", image: null },
+  { localId: "1", name: "Grass Energy", image: null },
+  { localId: "009", name: "Grass Energy" },
+].map((one, i) => card(`sve-${i + 1}`, one));
 
 const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
 
@@ -261,7 +344,7 @@ export type Bench = Readonly<{
   control: PgTransactionalPool;
   provider: { says: (world: World) => void; heard: () => string[] };
   imported: (scope: JsonObject, more?: { run?: string; payload?: JsonObject; row?: string }) => Promise<string>;
-  both: (tag: string, job: string) => Promise<void>;
+  both: (tag: string, job: string, settings?: Settings) => Promise<void>;
   note: (tag: string, ...said: string[]) => void;
   copy: () => Promise<unknown>;
   gone: () => Promise<unknown>;
@@ -500,6 +583,22 @@ export async function setsOfTcgdex(bench: Bench) {
           AND lower(payload->>'languageCode')='${language}' ORDER BY stream_id COLLATE "C"`,
     );
     note(`v2-${set}-${language}-facts`, facts.map((row) => row.facts).join(", "));
+    // The prints that TCGdex gives no mark of are known the next time.
+    if (set === "E1") await abroad(`v2-${set}-again`, { language }, set);
+  }
+  await gone();
+  for (const language of ["en", "fr"]) {
+    provider.says(sets("sve", unpictured, {}, language));
+    if (language === "en") await both("v2-sve-en", await imported("sve"));
+    else await abroad("v2-sve-" + language, { language }, "sve");
+    const pictures = await all(
+      native,
+      `SELECT concat_ws(' ',payload#>>'{normalized,cardNumber}',payload#>>'{normalized,name}',
+          coalesce(payload#>>'{normalized,imageBaseUrl}','none')) AS picture FROM event_store_events
+         WHERE event_type='catalog.source-observation.recorded' AND lower(payload->>'languageCode')='${language}'
+         ORDER BY stream_id COLLATE "C"`,
+    );
+    note(`v2-sve-${language}-pictures`, pictures.map((row) => row.picture).join(", "));
   }
   await gone();
 

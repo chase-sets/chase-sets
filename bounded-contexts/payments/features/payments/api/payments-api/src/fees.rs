@@ -127,34 +127,41 @@ impl<'a> Costs<'a> {
     }
 }
 
-/// `quoteMarketplaceCheckoutFee` for every method, when no part of the amount is paid from a balance.
-pub(crate) fn quotes(policy: &Value, amount: i64) -> Result<Vec<Value>, Failed> {
-    let quote = |method: &&str| quote(policy, method, amount);
+/// `quoteMarketplaceCheckoutFee` for every method, when `credit` of the amount is paid from a balance.
+pub(crate) fn quotes(policy: &Value, amount: i64, credit: i64) -> Result<Vec<Value>, Failed> {
+    let quote = |method: &&str| quote(policy, method, amount, credit);
     METHODS.iter().map(quote).collect()
 }
 
-/// The same for one of them.
-pub(crate) fn quote(policy: &Value, method: &str, amount: i64) -> Result<Value, Failed> {
+/// The same for one of them. The fee is for what is left to pay, and where nothing is, no method takes money.
+pub(crate) fn quote(
+    policy: &Value,
+    method: &str,
+    amount: i64,
+    credit: i64,
+) -> Result<Value, Failed> {
     let beyond = || Failed("a fee is more than money can be".into());
-    let fee = |method: &str| Costs::of(policy, method)?.fee(amount).ok_or_else(beyond);
-    let method = if amount == 0 { CREDIT } else { method };
+    let rest = amount - credit;
+    let fee = |method: &str| Costs::of(policy, method)?.fee(rest).ok_or_else(beyond);
+    let method = if rest == 0 { CREDIT } else { method };
     let charged = fee(method)?;
-    let saved = match amount {
+    let saved = match rest {
         0 => 0,
         _ => (fee(CARD)? - charged).max(0),
     };
-    let total = money::amount(money::within(amount + charged).ok_or_else(beyond)?);
-    let (amount, charged) = (money::amount(amount), money::amount(charged));
+    let told = |cents: i64| money::within(cents).map(money::amount).ok_or_else(beyond);
+    let (total, collected) = (told(amount + charged)?, told(rest + charged)?);
+    let [amount, credit, rest, charged] = [amount, credit, rest, charged].map(money::amount);
     let fingerprint = [
-        VERSION, method, &amount, "0.00", &amount, &charged, &total, &total,
+        VERSION, method, &amount, &credit, &rest, &charged, &total, &collected,
     ];
     Ok(json!({
         "payment_method_category": method,
-        "external_basis_amount": amount,
+        "external_basis_amount": rest,
         "marketplace_checkout_fee_amount": charged,
         "marketplace_checkout_fee_reduction_amount": money::amount(saved),
         "total_amount": total,
-        "processor_amount": total,
+        "processor_amount": collected,
         "policy_version": VERSION,
         "quote_fingerprint": fingerprint.join("|"),
         "quoted_at": now(),
@@ -211,7 +218,7 @@ mod tests {
     }
 
     fn quoted(policy: &Value, amount: i64) -> Vec<Value> {
-        let told = quotes(policy, amount).unwrap();
+        let told = quotes(policy, amount, 0).unwrap();
         let names = [
             "payment_method_category",
             "marketplace_checkout_fee_amount",
@@ -233,7 +240,7 @@ mod tests {
                 json!(["platform-credit", "0.00", "0.85", "17.97"]),
             ]
         );
-        let first = &quotes(&policy, 1_797).unwrap()[0];
+        let first = &quotes(&policy, 1_797, 0).unwrap()[0];
         assert_eq!(
             first["quote_fingerprint"],
             "marketplace-checkout-fee-v1|card|17.97|0.00|17.97|0.85|18.82|18.82"
@@ -250,9 +257,31 @@ mod tests {
     }
 
     #[test]
+    fn the_fee_is_for_what_the_balance_does_not_pay() {
+        let policy = Policy::Checkout.launch();
+        let of = |credit: i64| quotes(&policy, 1_797, credit).unwrap();
+        let fingerprint = |quote: &Value| quote["quote_fingerprint"].as_str().unwrap().to_owned();
+        let some = &of(797)[0];
+        assert_eq!(
+            fingerprint(some),
+            "marketplace-checkout-fee-v1|card|17.97|7.97|10.00|0.61|18.58|10.61"
+        );
+        assert_eq!(some["external_basis_amount"], "10.00");
+        assert_eq!(some["processor_amount"], "10.61");
+        assert_eq!(some["total_amount"], "18.58");
+        for quote in of(1_797) {
+            assert_eq!(
+                fingerprint(&quote),
+                "marketplace-checkout-fee-v1|platform-credit|17.97|17.97|0.00|0.00|17.97|0.00"
+            );
+            assert_eq!(quote["marketplace_checkout_fee_reduction_amount"], "0.00");
+        }
+    }
+
+    #[test]
     fn a_fee_nobody_can_pay_is_not_quoted() {
-        assert!(quotes(&Policy::Checkout.launch(), 999_999_999_999).is_err());
+        assert!(quotes(&Policy::Checkout.launch(), 999_999_999_999, 0).is_err());
         let whole = json!({ "base": { "percentageBps": 10_000, "fixedAmount": "0.00" } });
-        assert!(quotes(&whole, 100).is_err());
+        assert!(quotes(&whole, 100, 0).is_err());
     }
 }

@@ -2,9 +2,11 @@
 //! `domain/resolution.ts`), for a SKU matched again from facts already read and for
 //! one its seller answers about.
 use crate::{
+    editions::{Printed, proves_only_edition},
     selection::{Choice, Dimension, Opt, Product, Schema, choices_json, chosen, product},
     vocabulary::{
-        CONDITIONS, Facts, LANGUAGES, PRINTINGS, key, language_code, option_keys, proven_printings,
+        CONDITIONS, Facts, LANGUAGES, PRINTINGS, YUGIOH_PRINTINGS, key, language_code, option_keys,
+        proven_printings,
     },
 };
 use chase_sets_projection_runner::js;
@@ -23,6 +25,9 @@ pub struct Target {
     pub product_item: Option<String>,
     pub variant: Option<String>,
     pub number: Option<String>,
+    pub blueprint: Option<String>,
+    /// The seller has another printing of this card, so the only edition it came in settles nothing.
+    pub holds_other_printing: bool,
 }
 
 /// The seller's statement that their listings are raw cards.
@@ -46,6 +51,9 @@ pub enum Resolution {
         product: Product,
         /// What proved the item's form, when it has one.
         evidence: Option<Value>,
+        /// Only the edition the card came in names its printing, so it may not join another
+        /// printing of the seller's.
+        settled_by_card: bool,
     },
     NeedsYou {
         question: &'static str,
@@ -64,6 +72,19 @@ const CONFLICT: Resolution = Excluded("catalog-reference-conflict");
 
 /// `channelSkuPrintingConfirmationDimensionId`: no Catalog dimension.
 pub const PRINTING_CONFIRMATION: &str = "channel-sku:printing";
+
+/// `channelSkuPrintingConfirmationOptionId`
+pub fn confirmation(printing: &str) -> String {
+    format!("printing:{}", key(printing))
+}
+
+/// `isSamePrinting`: TCGplayer has more than one name for an edition. Every other name is compared
+/// as it is written.
+pub fn is_same_printing(one: &str, other: &str) -> bool {
+    let editions = option_keys(one, YUGIOH_PRINTINGS);
+    let mut others = option_keys(other, YUGIOH_PRINTINGS).into_iter();
+    key(one) == key(other) || others.any(|edition| editions.contains(&edition))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -214,15 +235,25 @@ pub fn resolve(
     if let Some(unsupported) = unsupported(facts, target) {
         return unsupported;
     }
+    let printed = Printed {
+        blueprint: target.blueprint.as_deref(),
+        language: &target.language,
+        number: target.number.as_deref(),
+    };
+    let proves_edition =
+        !target.holds_other_printing && proves_only_edition(printed, listing, &facts.printing);
+    let mut settled_by_card = false;
     let schema = target.schema.as_ref();
     let mut selected: Vec<Choice> = Vec::new();
     let mut evidence = None;
     for kind in KINDS {
         let dimensions = kind.dimensions(schema);
-        if dimensions.is_empty() && kind.without_dimension(facts, target) == Fit::Ask {
+        let is_open = dimensions.is_empty() && kind.without_dimension(facts, target) == Fit::Ask;
+        settled_by_card |= is_open && proves_edition;
+        if is_open && !proves_edition {
             let confirmation = Choice {
                 dimension: PRINTING_CONFIRMATION.to_owned(),
-                option: format!("printing:{}", key(&facts.printing)),
+                option: confirmation(&facts.printing),
             };
             if !seller.contains(&confirmation) {
                 return NeedsYou {
@@ -275,6 +306,8 @@ pub fn resolve(
                     .iter()
                     .find(|option| key(&option.code) == "raw" && options.contains(&option.id));
                 let Some(statement) = &form.raw else {
+                    // A card that settles its own printing is matched then from what it is then.
+                    let raw = raw.filter(|_| !proves_edition);
                     let raw = raw.and_then(|_| if_raw(facts, target, seller, listing));
                     return ask("confirm-raw-listings", selected, raw);
                 };
@@ -323,7 +356,11 @@ pub fn resolve(
         }
     }
     match product(&target.item, schema, &selected) {
-        Some(product) => Matched { product, evidence },
+        Some(product) => Matched {
+            product,
+            evidence,
+            settled_by_card,
+        },
         None => needs_details(schema, selected),
     }
 }
@@ -372,7 +409,7 @@ fn needs_details(schema: Option<&Schema>, selected: Vec<Choice>) -> Resolution {
 
 /// `sameCardNumber`: a listing with another card number is another card. A side
 /// that is missing or has no digits proves nothing.
-fn same_number(listing: Option<&str>, item: Option<&str>) -> bool {
+pub fn same_number(listing: Option<&str>, item: Option<&str>) -> bool {
     let (Some(listing), Some(item)) = (listing.and_then(number_parts), item.and_then(number_parts))
     else {
         return true;

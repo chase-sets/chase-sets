@@ -18,7 +18,7 @@ use super::Fold;
 use crate::{
     api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
-    sku_review::{Notice, Place, ReviewInput, ReviewScreen},
+    sku_review::{Notice, Place, ReviewInput, ReviewScreen, confirmed},
     text::Pilot,
 };
 
@@ -43,7 +43,8 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let place = &screen.place;
     let at = |place: Place| url::SkuReview { place };
     let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
-    let needs_more = screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), ..place.clone() }));
+    let needs_more =
+        screen.needs.next_cursor.clone().map(|after| at(Place { needs: Some(after), looked: None, ..place.clone() }));
     let slabs_more = screen
         .slabs
         .as_ref()
@@ -55,6 +56,8 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         .as_ref()
         .and_then(|page| page.next_cursor.clone())
         .map(|after| at(Place { held: Some(after), ..place.clone() }));
+    // One filled button: the question about raw cards has it while it is open.
+    let printings_variant = if screen.asks_form() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     html! {
         <section id={SkuReviewId} class={Page}>
             <header class={Heading}>
@@ -63,9 +66,9 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     <h1 class={PageTitle {}}>{t.sku_review_title()}</h1>
                     <p class={Muted}>
                         {status(t, &review.status)}
-                        if review.status == "matching" {
+                        if review.status == "matching" || place.looked.is_some() {
                             {" "}
-                            <a href={at(place.clone())}>{t.sku_review_refresh()}</a>
+                            <a href={at(Place { looked: None, ..place.clone() })}>{t.sku_review_refresh()}</a>
                         }
                     </p>
                 </div>
@@ -92,6 +95,13 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     Some(Notice::Changed) => { <p class={Callout::WARNING}>{t.sku_review_changed()}</p> }
                     Some(Notice::Unseen) => { <p class={Callout::WARNING}>{t.sku_review_unseen()}</p> }
                     Some(Notice::Refused) => { <p class={Callout::WARNING}>{t.sku_review_refused()}</p> }
+                    Some(Notice::AnotherPrinting) => { <p class={Callout::WARNING}>{t.sku_review_another_printing()}</p> }
+                    Some(Notice::Unknown) => { <p class={Callout::WARNING}>{t.sku_review_unknown()}</p> }
+                    Some(Notice::Confirmed(told)) => {
+                        <p class={if told.needs_look + told.changed > 0 { Callout::WARNING } else { Callout::SUCCESS }}>
+                            {confirmed(t, told)}
+                        </p>
+                    }
                     None => {}
                 }
             </div>
@@ -151,6 +161,17 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             if !screen.needs.items.is_empty() {
                 <section id={NEEDS} class={Queue} aria-labelledby="sku-review-needs-you" tabindex="-1">
                     <h2 id="sku-review-needs-you" class={PartTitle {}}>{t.sku_review_needs_you()}</h2>
+                    if let Some((count, skus)) = screen.printings().filter(|_| screen.can_manage) {
+                        <p>{t.sku_review_printings_hint(&t.number(count as u64).to_string())}</p>
+                        <form method="post" action={url::SkuReview::default()} data-patch>
+                            <input type="hidden" name={ReviewInput::FIELDS.intent} value="printings">
+                            <input type="hidden" name={ReviewInput::FIELDS.skus} value={skus}>
+                            <Keep place={place} />
+                            <button type="submit" class={Button {variant:printings_variant,size:ButtonSize::Md}}>
+                                {t.sku_review_printings_confirm()}
+                            </button>
+                        </form>
+                    }
                     <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} target={NEEDS} />
                 </section>
             }
@@ -190,6 +211,7 @@ fn Keep<'a>(place: &'a Place) -> impl Render {
         if let Some(needs) = &place.needs { <input type="hidden" name={f.needs} value={needs}> }
         if let Some(slabs) = &place.slabs { <input type="hidden" name={f.slabs} value={slabs}> }
         if let Some(held) = &place.held { <input type="hidden" name={f.held} value={held}> }
+        if let Some(looked) = &place.looked { <input type="hidden" name={f.looked} value={looked}> }
     }
 }
 

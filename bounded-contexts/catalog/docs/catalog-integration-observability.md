@@ -16,7 +16,7 @@ Catalog Integration metrics use bounded labels only. Never label by account id, 
 
 | Metric | Meaning | Labels |
 | --- | --- | --- |
-| `chase_sets_catalog_integration_option_queries_total` | Provider option query attempts from the Catalog authoring API. | `context`, `provider`, `query_kind`, `cache_status`, `cache_source`, `result`, `degraded`, `cache_only`, `force_refresh` |
+| `chase_sets_catalog_integration_option_queries_total` | Provider option query attempts, from the Catalog authoring API and from the worker's provider scope refresh. | `context`, `provider`, `query_kind`, `cache_status`, `cache_source`, `result`, `degraded`, `cache_only`, `force_refresh` |
 | `chase_sets_catalog_integration_jobs_total` | Catalog integration job and bulk review work-unit outcomes. | `context`, `operation`, `job_kind`, `result` |
 | `chase_sets_catalog_control_plane_events_total` | Import and promotion results that the Catalog workers record. | `context`, `event`, `provider`, `unit`, `scope`, `profile`, `job_ref`, `observation_status`, `observation_count`, `promotion_result`, `promotion_count`, `blocker_category`, `detour_target`, `detour_outcome`, `role_bucket`, `read_model_freshness` |
 

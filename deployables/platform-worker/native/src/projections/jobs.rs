@@ -2,7 +2,10 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, which of its contexts' appends notify the wake relay, and the binding of
 //! every context it reads and writes.
-use crate::{dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals};
+use crate::{
+    catalog_imports, dispatchers, durable_jobs, import_batches, realtime_outbox, retention,
+    work_signals,
+};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
 use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
@@ -14,6 +17,7 @@ use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scope
 use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
+use chase_sets_channels_ebay_card_origins_runner::postgres as ebay_origins;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
@@ -193,6 +197,7 @@ jobs! {
     "job:channels.ebay-listing-stock.lane-1" => ebay_stock::run_listing_stock, ListingStock;
     "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
     "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
+    "channels.ebay-card-origins" => ebay_origins::run_card_origins, CardOrigins, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "inventory.checkout-hold-expiry" => checkout_holds::run_checkout_hold_expiry, CheckoutHoldExpiry, FURTHER;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
@@ -201,6 +206,8 @@ jobs! {
     "catalog.display-identity-recompute" => catalog_recomputes::run_display_identity_recompute, DisplayIdentityRecompute;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
+    "job:catalog.source-observation-bulk-jobs.lane-2" => catalog_reviews::run_second_bulk_reviews, SecondBulkReviews, FURTHER;
+    "job:catalog.source-observation-integration-jobs.lane-1" => catalog_imports::run_imports, Imports, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
@@ -339,7 +346,7 @@ pub const MERCHANT_CREDENTIAL: &str = "NATIVE_GOOGLE_MERCHANT_CREDENTIAL";
 /// A stand-in for Google on this machine, for a live sync. No worker names one.
 pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
 
-/// The jobs that work with sellers' eBay accounts. The worker names with any of them its
+/// The jobs of a worker with sellers' eBay accounts. The worker names with any of them its
 /// application at eBay (`EBAY_ENVIRONMENT` and `EBAY`) and the keys that sellers' credentials
 /// are sealed with (`EBAY_KEYRING`), before their first pass.
 pub const SELLING: &[&str] = &[
@@ -353,6 +360,7 @@ pub const SELLING: &[&str] = &[
     "job:channels.ebay-listing-stock.lane-1",
     "job:channels.ebay-listing-photos.lane-1",
     "channels.ebay-listing-comparison",
+    "channels.ebay-card-origins",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
@@ -411,22 +419,31 @@ pub use ebay_photos::{
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";
-/// Those settings: each that stops a question, and whether a send window may be armed.
+/// Those settings: each that stops a question.
 pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
-    let stops = provider_scopes::STOPS.into_iter();
-    stops.chain([provider_scopes::WINDOWS])
+    provider_scopes::STOPS.into_iter()
 }
 
-/// The lane that promotes what an operator chose of the providers' records. The worker gives it,
-/// before its first pass, each setting that may stop a promotion by its own name
-/// (`promotion_stops`), whether this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`),
-/// and where it makes and keeps the cards' pictures (`PICTURES` and, for another address than
-/// the region's own at AWS, `PICTURES_ENDPOINT`).
+/// The lanes that promote what an operator chose of the providers' records, two at most, and the one
+/// that imports them and brings those promoted earlier up to date. The worker gives each, before its
+/// first pass, every setting that may stop a promotion by its own name (`promotion_stops`), whether
+/// this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`), how many records may be claimed at a
+/// time (`CLAIMS`), and where it makes and keeps the cards' pictures (`PICTURES` and, for another
+/// address than the region's own at AWS, `PICTURES_ENDPOINT`).
 pub const PROMOTING: &str = "job:catalog.source-observation-bulk-jobs.lane-1";
+pub const PROMOTING_TOO: &str = "job:catalog.source-observation-bulk-jobs.lane-2";
+/// Each of them has an admission of its own, so that they work beside each other.
+pub const PROMOTIONS: [&str; 2] = [PROMOTING, PROMOTING_TOO];
+pub const IMPORTING: &str = "job:catalog.source-observation-integration-jobs.lane-1";
+pub fn promotes(name: &str) -> bool {
+    PROMOTIONS.contains(&name) || name == IMPORTING
+}
 pub fn promotion_stops() -> impl Iterator<Item = &'static str> {
     promotion_stops::SETTINGS.into_iter()
 }
 pub const PROMOTES_IN_PRODUCTION: &str = "NATIVE_CATALOG_PRODUCTION";
+/// Whole numbers: of all jobs together and of one, by the lanes of every runtime.
+pub const CLAIMS: [&str; 2] = ["NATIVE_CATALOG_CLAIMS", "NATIVE_CATALOG_CLAIMS_PER_JOB"];
 /// The program that makes a picture's sizes, the libvips it does so with, the address anyone
 /// reads the bucket at, and the bucket, whose last setting is `on` or `off`.
 pub const PICTURES: [&str; 8] = [
@@ -440,6 +457,12 @@ pub const PICTURES: [&str; 8] = [
     "NATIVE_CATALOG_PICTURE_PATH_STYLE",
 ];
 pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";
+/// What the worker gives the lane that imports beside those: each further setting that may stop an
+/// import (`catalog_imports::settings`), and the deployment's name, which says whose account the
+/// usage of a provider belongs to.
+pub const IMPORTS_FOR: &str = "NATIVE_CATALOG_ENVIRONMENT";
+/// The key and the team that lane asks Scrydex with, both empty where the worker has no account there.
+pub const SCRYDEX: [&str; 2] = ["NATIVE_CATALOG_SCRYDEX_KEY", "NATIVE_CATALOG_SCRYDEX_TEAM"];
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of

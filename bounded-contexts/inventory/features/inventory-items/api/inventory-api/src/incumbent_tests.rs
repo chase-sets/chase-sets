@@ -4,12 +4,13 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
-    certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention, holds,
-    import_commits, import_creates, import_rows, import_stock, imports, items, jobs,
-    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
-    restock, returned, stock, stock_intake,
+    certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention,
+    for_ebay, holds, import_commits, import_creates, import_rows, import_stock, imports, items,
+    jobs, location_changes, mutations, offline_sales, printings, receipts, recovered,
+    recovered_changes, reductions, restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_inventory_channel_sku_rematch_runner::links;
 use chase_sets_inventory_import_batch_jobs_runner::{
     commit::EVIDENCE,
     conflicts::Conflict,
@@ -29,6 +30,7 @@ const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
+const CORRECTION_ROUTES: &str = include_str!("../../slab-correction-route.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
 const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
@@ -122,11 +124,15 @@ const COSTS: &str = include_str!("../../../domain/receipt-cost.ts");
 const DATES: &str = include_str!("../../../domain/acquisition-date.ts");
 const ITEMS: &str = include_str!("../../../domain/domain.ts");
 const SLABS: &str = include_str!("../../../read-model/certified-slabs.ts");
+const LISTED_SLABS: &str = include_str!("../../listed-slab-intake.ts");
+const DRAFT_DELIVERY: &str =
+    include_str!("../../../../import-batches/api/draft-listing-delivery.ts");
 const CLAIMS: &str = include_str!("../../certificate-claim.ts");
 const FENCE: &str = include_str!("../../stock-reservations.ts");
 const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
+const BATCHES: &str = include_str!("../../../../holds/api/checkout-reservation-batch.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
 const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
 const BUYERS: &str = include_str!(
@@ -378,7 +384,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function readReceiptHistory(",
             "\n}\n",
-            0xe2f2_51d3_9928_8ad2,
+            0xa2af_0850_d5fe_99f5,
         ),
         (
             INTAKE_ROUTES,
@@ -666,7 +672,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "const RESOLVE_ROW_KEYS = [",
             "\nexport function inventoryImportBatchRoutes(",
-            0x6aa1_6814_2f59_e800,
+            0x65ff_4346_ac01_adf4,
         ),
         (
             IMPORT_ROUTES,
@@ -696,7 +702,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_RUNTIME,
             "  function rowForManualResolution(",
             "\n  }\n",
-            0x455b_869a_a422_118c,
+            0x878c_522e_1c3b_8b15,
         ),
         (
             IMPORT_RUNTIME,
@@ -707,8 +713,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             IMPORT_ROUTES,
             "function ebayProblem(",
-            "\nfunction errorMessage(",
-            0xaed3_6ef4_6937_0490,
+            "\n/** Whether the import itself was refused.",
+            0x2b56_e9e8_9d16_d5f1,
         ),
         (
             IMPORT_ROUTES,
@@ -720,7 +726,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0x1012_5a35_13ad_9e98,
+            0xb877_9621_5524_b44a,
         ),
         (
             IMPORT_RUNTIME,
@@ -768,7 +774,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/:id/commit\"",
             "\n  });\n",
-            0x0848_3583_7f5e_4c68,
+            0x1388_4ad4_ebf5_0e4f,
         ),
         (
             IMPORT_RUNTIME,
@@ -904,9 +910,9 @@ fn the_typescript_is_the_one_this_follows() {
             CSV,
             "export function parseImportCsvWithHeaders(",
             "\nfunction nativeInventoryExportOptionColumns(",
-            0x7fc8_df57_6489_e384,
+            0x0f23_c2ae_e3e5_633a,
         ),
-        (CSV, "function parseRecords(", "", 0x0bc6_a864_dadb_d39a),
+        (CSV, "function parseRecords(", "", 0x524f_9492_abcc_57d7),
         (
             LIVE_EXPORT,
             "export const tcgplayerLiveExportHeader",
@@ -1002,7 +1008,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "  /** The seller's one answer for all their TCGplayer",
             "",
-            0x62a2_75e9_98c6_9ead,
+            0x8f94_0626_ddda_c331,
         ),
         (
             SKU_RUNTIME,
@@ -1021,13 +1027,13 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0x49a5_b1cd_1ee3_cb0e,
+            0xd628_7a79_d3fe_7cf4,
         ),
         (
             SKU_RUNTIME,
             "    async answer(",
             "\n    /** Summary first",
-            0x5a86_e427_b1d4_42c8,
+            0xf31b_e747_d40d_67b8,
         ),
         (
             SKU_RUNTIME,
@@ -1063,7 +1069,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0x8b9d_0599_8991_cd40,
+            0x7fb4_d4db_37c4_a841,
         ),
         (
             SKU_STORE,
@@ -1093,7 +1099,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xab25_a9ad_ff0f_05d6,
+            0xf547_76d5_1f07_9d1c,
         ),
         (
             SKU_KEYS,
@@ -1113,7 +1119,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x36cf_a5e9_f87f_d4a4,
         ),
-        (COMPOSE, "function attributable(", "", 0xac1d_920d_23d1_377d),
+        (COMPOSE, "function attributable(", "", 0x68ca_968d_f829_7a48),
         (PUBLICATION, "function before(", "", 0xe025_e6a8_229e_8431),
         (ATTRIBUTION, "const DAY_MS", "", 0xe557_d1e2_09f1_218c),
         (BOUNDARY, "  location: [", "\n", 0x19e1_c19c_5161_3f5c),
@@ -1279,7 +1285,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function correctReceiptCost(",
             "\n}\n",
-            0x8842_f620_42b7_e62b,
+            0x8ba1_edf3_f7a1_3124,
         ),
         (
             COSTS,
@@ -1315,7 +1321,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x3b5b_afba_c7a5_6af5,
+            0x4535_550b_671d_aa2c,
         ),
         (
             COLLISIONS,
@@ -1583,13 +1589,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALLOCATION_RUNTIME,
             "  async function set(",
             "\n  return {\n",
-            0xc7c1_1111_db0f_146e,
+            0x6f55_2926_e1ee_07f8,
         ),
         (
             ALLOCATION_RUNTIME,
             "async function rehydrate(",
             "",
-            0x34f1_fbdd_9106_61c8,
+            0xcf94_71c3_eb07_c857,
         ),
         (
             ALLOCATION,
@@ -1761,6 +1767,24 @@ fn the_typescript_is_the_one_this_follows() {
             0x95f7_c0a5_9309_6aec,
         ),
         (
+            LISTED_SLABS,
+            "/** Whether the card can be graded, but",
+            "\nexport function createListedSlabServices(",
+            0x2683_acba_9a54_1a01,
+        ),
+        (
+            LISTED_SLABS,
+            "export function createListedSlabServices(",
+            "",
+            0x76f5_360f_8e22_9eb1,
+        ),
+        (
+            DRAFT_DELIVERY,
+            "export async function enqueueInventoryDraftListingMessage(",
+            "\n}\n",
+            0x026a_a365_3363_a4a2,
+        ),
+        (
             ITEMS,
             "    case \"CreateInventoryItem\":",
             "    case \"AdjustInventoryItemQuantity\":",
@@ -1910,13 +1934,13 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "function checkoutReservationHoldId(",
             "export function inventoryHoldRoutes(",
-            0xd7a5_3044_7315_cd06,
+            0x1b7b_0e67_d017_ef7f,
         ),
         (
             HOLD_ROUTES,
             "export function inventoryCheckoutReservationRoutes(",
             "",
-            0x6442_8e98_feba_79af,
+            0x8a48_5ece_ebfd_12c2,
         ),
         (
             HOLD_QUERIES,
@@ -2110,6 +2134,41 @@ fn the_files_that_wait_are_the_typescript_ones() {
     assert_eq!(flat(&asked), flat(for_attention::UNRESOLVED));
 }
 
+/// So are the listings and the stock that a card's printing is held to.
+#[test]
+fn a_printing_is_held_to_what_the_typescript_asks_for() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let refusal = part(SKU_STORE, "async function printingRefusal(", "\n}\n");
+    assert!(refusal.contains("const confirmed = settledPrintingSql(\"link\", \"$4\", \"$5\");"));
+    let confirmed = part(SKU_STORE, "const settledPrintingSql =", "`;\n");
+    let (_, confirmed) = confirmed.split_once('`').unwrap();
+    let confirmed = confirmed
+        .replace("${link}", "link")
+        .replace("${selection}", "$4")
+        .replace("${dimension}", "$5");
+    let key = channel_skus::card_key("item.title", "item.card_number");
+    let statements = refusal.split('`').skip(1).step_by(2).map(|asked| {
+        let asked = asked
+            .replace("${confirmed}", &confirmed)
+            .replace("$4::jsonb", "$4::text::jsonb")
+            .replace("${cardKeySql(\"item.title\", \"item.card_number\")}", &key)
+            .replace(
+                "${candidatesSql(\"link\")}",
+                &channel_skus::candidates("link"),
+            );
+        flat(&asked)
+    });
+    let here = [links::PLACED, &**printings::OPEN, printings::STOCKED];
+    assert_eq!(statements.collect::<Vec<_>>(), here.map(flat));
+    let lock = links::printing_lock(
+        "${input.accountId}",
+        "${input.catalogEvidence.catalogItemId}",
+    );
+    assert_eq!(SKU_STORE.matches(&format!("`{lock}`")).count(), 1);
+    let most = format!("const MAX_PAGE = {};", printings::MOST);
+    assert_eq!(SKU_RUNTIME.matches(&most).count(), 1);
+}
+
 /// What a returned card is, may be and becomes, and every word an operator is told about it.
 #[test]
 fn a_returned_card_is_spoken_of_in_the_same_words() {
@@ -2165,13 +2224,14 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 const BASE: &str = "/api/inventory";
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 14] = [
+const PARTS: [(&str, &str); 15] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
     ("inventoryMutationReadRoutes", ATTEMPT_ROUTES),
     ("inventoryStorageLocationRoutes", LOCATION_ROUTES),
     ("inventoryImportBatchRoutes", IMPORT_ROUTES),
     ("ledgerRoutes", LEDGER_ROUTES),
     ("inventoryItemRoutes", ROUTES),
+    ("inventorySlabCorrectionRoutes", CORRECTION_ROUTES),
     ("inventoryStockIntakeRoutes", INTAKE_ROUTES),
     ("inventoryChannelStockAllocationRoutes", ALLOCATION_ROUTES),
     ("inventoryChannelSkuLinkRoutes", SKU_ROUTES),
@@ -2180,6 +2240,14 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryHoldRoutes", HOLD_ROUTES),
     ("inventoryTurnaroundRoutes", TURNAROUND_ROUTES),
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
+];
+
+/// The routes the TypeScript API keeps: correcting a card asks Channels where it is for sale, ends its
+/// listings and makes a new draft, all in that process.
+const LEFT: [&str; 3] = [
+    "GET /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -2232,17 +2300,28 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here.
+/// The same without those it keeps, each of which has to be one of them.
+fn expected(methods: &[&str]) -> Vec<String> {
+    let mut offered = offered(methods);
+    for left in LEFT {
+        let (method, _) = left.split_once(' ').unwrap();
+        if !methods.contains(&method.to_lowercase().as_str()) {
+            continue;
+        }
+        let at = offered.iter().position(|route| route == left);
+        offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
+    }
+    offered
+}
+
+/// A read the TypeScript gains must be moved here, or named as one it keeps.
 #[test]
 fn every_read_is_here() {
     let paths = here(true).map(|rule| format!("GET {}", rule.path));
     let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
-    assert_eq!(paths, offered(&["get"]));
+    assert_eq!(paths, expected(&["get"]));
 }
-
-/// What the host relays.
-const LEFT: [&str; 1] = ["POST /api/inventory/checkout-reservations/batch"];
 
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
@@ -2260,9 +2339,27 @@ fn every_change_is_here() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.chain(LEFT.map(str::to_owned)).collect();
+    let mut named: Vec<String> = named.collect();
     named.sort_unstable();
-    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+    assert_eq!(named, expected(&["post", "put", "patch", "delete"]));
+}
+
+#[test]
+fn a_batch_has_as_many_lines_and_as_long_as_there() {
+    let digits = |name: &str| {
+        let line = part(BATCHES, &format!("export const {name} = "), ";");
+        line.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    let lines = digits("CHECKOUT_RESERVATIONS_PER_REQUEST");
+    assert_eq!(lines, checkouts::MOST_LINES.to_string());
+    let long = digits("CHECKOUT_RESERVATION_BATCH_BUDGET_MS");
+    assert_eq!(long, checkouts::LONGEST.as_millis().to_string());
+    for outcome in ["held", "refused", "unconfirmed", "not-tried"] {
+        let told = format!("| {{ outcome: \"{outcome}\"");
+        assert_eq!(BATCHES.matches(&told).count(), 1, "{outcome}");
+    }
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2395,6 +2492,7 @@ fn an_agent_is_told_the_same_of_a_file() {
         (ADAPTERS, agent_changes::NO_SOURCE),
         (EBAY_CONFLICTS, agent_changes::CONFLICTS),
         (IMPORT_CSV, agent_changes::ENCODING),
+        (IMPORT_CSV, agent_changes::LARGE),
         (IMPORT_CSV, agent_changes::HEADERS),
         (IMPORT_CSV, agent_changes::COLUMNS),
         (IMPORT_CSV, agent_changes::WITHIN),
@@ -2536,6 +2634,7 @@ fn a_caller_reads_the_same_words() {
         (RUNTIME, adjustments::NO_CORRECTION),
         (RUNTIME, adjustments::ONLY_RECEIPTS),
         (RECEIPTS, adjustments::NOT_CURRENT),
+        (RECEIPTS, adjustments::CARD_CORRECTED),
         (COSTS, adjustments::NO_LOT),
         (ITEMS, adjustments::NO_CHANGE),
         (COLLISIONS, reductions::TOO_FEW),
@@ -2544,6 +2643,7 @@ fn a_caller_reads_the_same_words() {
         (COLLISION, collisions::NOT_ORDERS),
         (RESERVATIONS, reductions::NOT_CONFIRMED),
         (CLAIMS, certificates::UNREADABLE),
+        (LISTED_SLABS, for_ebay::NO_NUMBER),
         (ROUTES, offline_sales::NO_OBJECT),
         (ROUTES, offline_sales::NOT_WHOLE),
         (ROUTES, offline_sales::NO_PRICE),
@@ -2553,6 +2653,7 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NOT_SURE),
         (IMPORT_ROUTES, import_rows::NOT_A_FIX),
         (IMPORT_RUNTIME, import_rows::CUSTOM),
+        (IMPORT_RUNTIME, import_rows::LEFT_OUT),
         (IMPORT_RUNTIME, imports::NOT_FOUND),
         (IMPORT_RUNTIME, import_commits::EXPIRED),
         (IMPORT_RUNTIME, import_commits::UNCHECKED),
@@ -2642,7 +2743,9 @@ fn work_is_left_as_the_typescript_leaves_it() {
     assert_eq!(flat(columns), flat(listed));
     assert!(jobs.contains(&flat(jobs::SAY)));
     assert!(units.contains(&flat(jobs::SHARE)));
-    assert!(flat(IMPORT_RUNTIME).contains(&flat(import_commits::KEEP)));
+    // The database copies the rows itself. What is stored beside them, and where, is the same.
+    let (table, _) = import_commits::KEEP.split_once(" SELECT ").unwrap();
+    assert!(flat(IMPORT_RUNTIME).contains(&flat(&format!("{table} VALUES ($1, $2"))));
     let shadow = "CASE WHEN ${isConnectorShadowSql(\"$1\")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END";
     let runtime = flat(IMPORT_RUNTIME).replace(&flat(shadow), "'uploaded'");
     assert!(runtime.contains(&flat(import_creates::OPEN)));
@@ -2695,6 +2798,7 @@ fn a_file_is_refused_in_the_incumbent_words() {
     for (name, told) in [
         ("import.source.not.accepted", import_creates::UNREAD.into()),
         ("csv.encoding", unread(Unread::Encoding)),
+        ("csv.size", unread(Unread::Large(7))),
         ("csv.headers", unread(Unread::Headers(7))),
         ("csv.columns", unread(Unread::Columns(7))),
         ("csv.quotes", unread(Unread::Quotes(7, Quote::Open))),

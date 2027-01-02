@@ -56,8 +56,9 @@ export async function printsAsInLight(browser, origin, name, session, open) {
     ]);
     const page = await context.newPage();
     await open(page);
-    // The last press leaves the pointer over a row, whose hover color may still be fading in.
-    await page.mouse.move(0, 0);
+    // The last press leaves the pointer over a row, whose hover color may still be fading in. It goes off the page:
+    // laid out for paper, the page has a link in its corner, which would be underlined.
+    await page.mouse.move(-1, -1);
     await page.evaluate(() =>
       Promise.all(
         document

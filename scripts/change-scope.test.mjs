@@ -24,7 +24,7 @@ import {
   e2eSuites,
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
-import { dbTestsOfHelper } from "./lib/db-test-helper-scope.mjs";
+import { dbTestsOfHelper, unitTestsOfScript } from "./lib/db-test-helper-scope.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { rustSourceInputs, testOnlyCrateFile } from "./lib/native-crate-test-scope.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
@@ -1137,6 +1137,15 @@ describe("change-scope", () => {
     expect(dbTestsOfHelper("a/tests/unused.ts", importers)).toEqual([]);
   });
 
+  it("does not let a unit test behind a script outvote a helper's DB test", () => {
+    const importers = new Map([
+      ["a/tests/helper", new Set(["a/one.db.test.ts", "scripts/again.mjs"])],
+      ["scripts/again", new Set(["a/one.test.ts"])],
+    ]);
+    expect(dbTestsOfHelper("a/tests/helper.ts", importers)).toEqual(["a/one.db.test.ts"]);
+    expect(unitTestsOfScript("scripts/again.mjs", importers)).toEqual(["a/one.test.ts"]);
+  });
+
   describe("with the test helpers of another checkout", () => {
     const helper = "bounded-contexts/alpha/tests/rows.ts";
     const directories = [];
@@ -1194,13 +1203,13 @@ describe("change-scope", () => {
       expect(scope.affectedWorkspaces).toEqual(["@test/alpha"]);
     });
 
-    it("runs the DB tests of every workspace when the search fails", () => {
+    it("runs the tests of every workspace when the search fails", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const scope = checkout({ [helper]: "export const rows = [];\n" }, { repository: false })();
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("every DB test runs"));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("every workspace's tests run"));
       error.mockRestore();
       expect(scope.dbTestsRequired).toBe(true);
-      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta"]);
+      expect(scope.affectedWorkspaces).toEqual(["@test/alpha", "@test/beta", "@test/gamma"]);
       expect(scope.runtimeAffectedWorkspaces).toEqual([]);
     });
 
@@ -1214,6 +1223,75 @@ describe("change-scope", () => {
       expect(classify()).toEqual(first);
       expect(first.dbTestsRequired).toBe(true);
     });
+  });
+
+  it.each([
+    // Platform API reaches it through the Secret script and the development system. So do two DB tests, which do not run.
+    ["scripts/render-platform-helm-values.mjs", ["@chase-sets/app-platform-api"]],
+    // The renderer reads this file when it loads.
+    ["infrastructure/helm/platform/runtime-values.json", ["@chase-sets/app-platform-api"]],
+    // Only a DB test imports it.
+    ["scripts/apply-digitalocean-database-grant.mjs", []],
+    ["scripts/stripe-key-mode.mjs", ["@chase-sets/platform-runtime"]],
+    ["scripts/clean-logs.mjs", []],
+  ])("runs the unit tests that import %s", (changedFile, testedWorkspaces) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces.toSorted()).toEqual([...testedWorkspaces, publicPresenceWorkspaceName].sort());
+    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
+  it("runs the tests of a script's importers beside another change", () => {
+    // The files of the change that broke main: it changed the API setting Platform API's pool test reads.
+    const scope = classifyChanges({
+      changedFiles: [
+        "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/src/tests.rs",
+        "bounded-contexts/payments/features/payments/api/payments-api/README.md",
+        "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-release-runner/src/tests.rs",
+        "docs/adr/0035-prepaid-balance.md",
+        "docs/runbooks/money-operations.md",
+        "infrastructure/helm/platform/runtime-values.json",
+        "infrastructure/helm/platform/values.production.yaml",
+        "scripts/deploy-runtime-env.test.mjs",
+        "scripts/platform-helm-native-api-host.test.mjs",
+        "scripts/render-platform-helm-values.mjs",
+        "scripts/render-platform-helm-values.test.mjs",
+      ],
+    });
+    expect(scope.affectedWorkspaces).toContain("@chase-sets/app-platform-api");
+    expect(scope.unitTestsRequired).toBe(true);
+  });
+
+  it.each([
+    ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],
+    // Through vitest.shared.mjs, to a tests/vitest.config.mjs.
+    ["scripts/lib/same-pool-reentry-vitest-setup.mjs", "@chase-sets/marketplace"],
+  ])("runs the workspaces whose Vitest configuration imports %s", (changedFile, workspaceName) => {
+    expect(existsSync(changedFile)).toBe(true);
+    expect(classifyChanges({ changedFiles: [changedFile] }).affectedWorkspaces).toContain(workspaceName);
+  });
+
+  it.each([
+    "scripts/lib/heavy-slot.mjs",
+    "scripts/lib/same-pool-reentry-vitest-setup.mjs",
+    "scripts/workspace-source-aliases.mjs",
+    "scripts/render-platform-helm-values.mjs",
+  ])("adds unit tests and no DB tests for %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces.length).toBeGreaterThan(1);
+    expect(scope.unitTestsRequired).toBe(true);
+    expect(scope.dbTestsRequired).toBe(false);
+  });
+
+  it("still runs every DB test for a change of their workflow with a script", () => {
+    const all = listWorkspacePackages({ repoRoot }).filter(({ packageJson }) => packageJson.scripts?.["test:db"]);
+    for (const script of ["scripts/render-platform-helm-values.mjs", "scripts/stripe-key-mode.mjs"]) {
+      const scope = classifyChanges({ changedFiles: [".github/workflows/platform-pr.yml", script] });
+      expect(scope.dbTestsRequired).toBe(true);
+      expect(scope.affectedWorkspaces).toEqual(expect.arrayContaining(all.map(({ name }) => name)));
+    }
   });
 
   it.each([
@@ -1318,7 +1396,7 @@ describe("change-scope", () => {
       expect(scope.directlyAffectedWorkspaces).toEqual([]);
       expect(scope.unitTestsRequired).toBe(false);
     }
-    const baseDir = path.join(process.cwd(), "repo");
+    const baseDir = repoRoot;
     const changedFiles = ["README.md", "scripts/clean-logs.mjs", "bounded-contexts/identity/api.ts"];
     for (const [workspaces, expectedAffected] of [
       [[], []],
@@ -1383,6 +1461,8 @@ describe("change-scope", () => {
     "scripts/lib/sandbox.mjs",
     "scripts/dev-system.mjs",
     "scripts/dev-system-config.mjs",
+    "scripts/dev-native-api.mjs",
+    "scripts/dev-provider-stand-ins.mjs",
   ])("selects hosted browser coverage for shared sandbox runtime %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
     const output = toOutputMap(scope);
@@ -1555,6 +1635,7 @@ describe("change-scope", () => {
     ["scripts/provider-object-disposition/provider-object-disposition-option-b.fixture.json", "@chase-sets/payments"],
     ["deployables/platform-worker/src/context-registry.ts", "@chase-sets/app-platform-api"],
     ["bounded-contexts/inventory/tests/worker-graph.contract.json", "@chase-sets/app-platform-api"],
+    ["infrastructure/helm/platform/runtime-values.json", "@chase-sets/app-platform-api"],
     ["bounded-contexts/authenticity/context.json", "@chase-sets/app-platform-worker"],
     ["bounded-contexts/checkout/tests/worker-graph.contract.json", "@chase-sets/app-platform-worker"],
     [
@@ -1563,6 +1644,22 @@ describe("change-scope", () => {
     ],
     [
       "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/src/apply.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/src/lib.rs",
       "@chase-sets/app-platform-worker",
     ],
     ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],

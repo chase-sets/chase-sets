@@ -16,8 +16,7 @@ the same lock, so requests may be split between them.
 | `POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names` | whoever brings the grant as a bearer token | keeps the sets of a product line that the extension saw |
 | `POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products` | whoever brings the grant as a bearer token | keeps the products of a set that the extension saw, in parts |
 
-The host relays everything else under `/api/public/catalog/operator-session`: what the extension sends of prices. It
-also relays the end of an answer with sealed products (see [below](#the-products-of-a-set)).
+The host relays one thing: the end of an answer with sealed products (see [below](#the-products-of-a-set)).
 
 None of these routes, native or not, asks another server for anything. What the extension reads of a provider's
 pages it reads in the operator's own browser.
@@ -78,9 +77,8 @@ sections after it.
 7. Each request that was closed without an answer is logged as `catalog.extension-child.failed` once that is stored.
 
 The rules are those of the [worker's runner](../../../scope-sync-batches/api/batch-runner/README.md), which this
-crate calls. Where the host cannot read a setting of theirs, or `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` says that a
-provider send window may be armed, it relays the question, and whatever sets and products the extension sends, before
-anything is stored.
+crate calls. Where the host cannot read a setting of theirs, it relays the question, and whatever sets and products
+the extension sends, before anything is stored.
 
 ## The names of sets
 
@@ -147,8 +145,8 @@ Unpair the real extension once on staging while this host answers there. The gra
 403: only that shows what the browser says of where the extension's request comes from.
 
 Give the host the settings that stop imports as the TypeScript API and the worker have them:
-`CATALOG_INTEGRATION_WORKER_MODE`, `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` and those of
-`promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for what the others have stopped.
+`CATALOG_INTEGRATION_WORKER_MODE` and those of `promotion::rollout::IMPORT_SETTINGS`. Without them it would ask for
+what the others have stopped.
 
 ## Database access
 

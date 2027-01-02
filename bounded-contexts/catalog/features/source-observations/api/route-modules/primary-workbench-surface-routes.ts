@@ -208,15 +208,13 @@ function surfaceSources(
       const items = profileVersions ? await listCatalogProviderProfileVersionReviews(profileVersions) : [];
       return wireShape({ items, total: items.length, count: items.length });
     },
-    getControlPlaneOverview: async (audience) => {
-      const providerSendWindow = (await services.getProviderSendWindow?.()) ?? { state: "unavailable" as const };
-      return wireShape(
+    getControlPlaneOverview: async (audience) =>
+      wireShape(
         await loadCatalogIntegrationControlPlaneOverview(
           { services, profileVersions, readCountSpend },
-          { context, audience, providerSendWindow },
+          { context, audience },
         ),
-      );
-    },
+      ),
     listSourceObservations: async (query) => {
       const result = await services.listSourceObservations(sourceObservationListParamsFromRecord(queryRecord(query)));
       return wireShape({ items: result.items, total: result.total, count: result.items.length });
@@ -293,7 +291,14 @@ function surfaceSources(
       }
     },
     previewCatalogSyncScope: async (scope) =>
-      wireShape(await services.previewCatalogSyncScope({ scope: parseCatalogSyncScope(scope), context })),
+      wireShape(
+        await services.previewCatalogSyncScope({
+          scope: parseCatalogSyncScope(scope),
+          context,
+          // The page selects units before it knows a set's mappings, so it cannot name this one itself.
+          offerExtensionCards: true,
+        }),
+      ),
     listCatalogSyncUnitsNeedingCreditLimit: (preview) => services.listCatalogSyncUnitsNeedingCreditLimit(preview),
   };
 }

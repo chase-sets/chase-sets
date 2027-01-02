@@ -32,6 +32,7 @@ import { stockEvents } from "./inventory-receipts";
 import { arrive, cardId, streamOf, unlogged as ofCards } from "./inventory-recovered";
 import { contextOf, event, stock, stockUp } from "./inventory-stock";
 import { card, cards, item, product, raw, type Row } from "./inventory-words";
+import { slowly } from "./slow-commits";
 import { context as by } from "./user-history";
 
 type Headers = Readonly<Record<string, string>>;
@@ -565,6 +566,8 @@ const isNative = { sourceKey: "native-csv", quantityMode: "add" };
 const aFile: Row = { ...isNative, csvText: csv };
 const row = (rowNumber: number, values: Row = { sellerSku: "A-1", totalQuantity: "1" }) => ({ rowNumber, values });
 const notRead = "Import source snapshot is invalid; reselect the source or reconcile this attempt.";
+/** More columns than a row may have. */
+const wide = Array.from({ length: 2_001 }, (_, n) => `c${n}`);
 const noRow = "Import CSV must include at least one row.";
 const live = "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity\n5001,Pikachu,Near Mint,3,0";
 const ofLive = { sourceKey: "tcgplayer-csv", quantityMode: "replace" };
@@ -603,6 +606,10 @@ export async function sentIn(bench: Bench) {
       "in rows",
       { ...isNative, parsedRows: [row(9), row(2, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] },
     ],
+    [
+      "in rows, one with too many columns",
+      { ...isNative, parsedRows: [row(2, Object.fromEntries(wide.map((it) => [it, ""])))] },
+    ],
     ["in rows beside a text", { ...isNative, csvText: "a,b\n1", parsedRows: [row(1)] }],
     ["for a place", { ...aFile, defaultStorageLocationId: ` ${id("loc", locations.side)} ` }],
     ["for a place nobody has", { ...aFile, defaultStorageLocationId: id("loc", 999) }],
@@ -634,6 +641,11 @@ export async function sentIn(bench: Bench) {
     ],
     ["with a torn text", { ...isNative, csvText: "a,b\n1,\u0000x" }, "Import CSV contains invalid text encoding."],
     [
+      "with too many columns",
+      { ...isNative, csvText: `${wide.join()}\n1` },
+      "Import CSV has too many or too long headers.",
+    ],
+    [
       "with a column without a name",
       { ...isNative, csvText: "a,,b\n1,2,3" },
       "Import CSV headers must be nonempty and unique.",
@@ -659,6 +671,7 @@ export async function sentIn(bench: Bench) {
     ["with a link", { ...isNative, csvText: "sellerSku,b\nhttps://example.test,2" }, notRead],
     ["with a long text", { ...isNative, csvText: `sellerSku,b\n${"x".repeat(1025)},2` }, notRead],
     ["with two rows of one number", { ...isNative, parsedRows: [row(2), row(2)] }, notRead],
+    ["with a row beyond what is kept", { ...isNative, parsedRows: [row(2_147_483_648)] }, notRead],
     ["with a torn cell", { ...isNative, parsedRows: [row(2, { a: "\u0000" })] }, notRead],
     ["with a row numbered zero", { ...isNative, parsedRows: [row(0, { a: 1 })] }, "Invalid parsed import row."],
     ["with a row beyond counting", { ...isNative, parsedRows: [row(1e300)] }, "Invalid parsed import row."],
@@ -726,7 +739,7 @@ export async function sentIn(bench: Bench) {
   );
   await renamed("bare");
   is(bench, "the work of files that are not taken", (await jobs()) - before, 0);
-  await kept(bench, "new files", 90, 0);
+  await kept(bench, "new files", 92, 0);
 }
 
 export async function committed(bench: Bench) {
@@ -950,6 +963,35 @@ export async function heldUp(bench: Bench) {
   await kept(bench, "who was not first", 6, 2);
 }
 
+/** A change whose COMMIT takes longer than a host waits for it. It is stored, and nobody is told that it was refused. */
+export async function unanswered(bench: Bench) {
+  await arrive(bench);
+  const { compare, databases } = bench;
+  const tell = async (name: string, ask: Ask, words: string | null, door: Door = "front") =>
+    expected(bench, name, await same(compare, name, 200, ask, { door }), words);
+
+  const found = asks(bench, identify, about(identify, 10));
+  await slowly(bench, context, "inventory.recovered-item.identified.v1", () =>
+    tell("a card without an answer", found, `${internal} ${unknown}`),
+  );
+  const moved = asks(bench, adjust, of(stock.receipted, 1));
+  await slowly(bench, context, "inventory.item.adjusted", () => tell("a change without an answer", moved, internal));
+  const after = await count(bench);
+  for (const wanted of [inProgress, unknown]) {
+    for (const door of doors) await tell(`a card without an answer, again, ${door}`, found, wanted, door);
+    for (const side of sides)
+      await databases
+        .control()
+        .query(`UPDATE ${keysOf(side)} SET updated_at = updated_at - interval '2 minutes' WHERE status = 'pending'`);
+  }
+  // Inventory itself knows what it made under this key.
+  for (const door of doors) await tell(`a change without an answer, again, ${door}`, moved, null, door);
+  is(bench, "the events of both, again", await count(bench), after);
+  await held.align(bench, context);
+  // Who meets a call that is under way is turned away before anything is kept.
+  await kept(bench, "what had no answer", 6, 1);
+}
+
 /** Both sides have stored the same, in every column. */
 export async function stored(bench: Bench) {
   const { compare, databases, sync } = bench;
@@ -1078,18 +1120,6 @@ export async function crowds(bench: Bench) {
   );
   is(bench, "what is told of one file", new Set(uploads.filter((it) => words(it) === null).map(told)).size, 1);
   is(bench, "the files of one name", await count(bench, "inventory_import_batches"), before + 1);
-  // What no list of cards has is refused here before it is kept.
-  const columns = Array.from({ length: 2_001 }, (_, n) => `c${n}`).join();
-  for (const [name, given] of [
-    ["a file with too many columns", { ...isNative, csvText: `${columns}\n${columns}` }],
-    [
-      "a row with too many columns",
-      { ...isNative, parsedRows: [row(2, Object.fromEntries(columns.split(",").map((it) => [it, ""])))] },
-    ],
-    ["a row beyond what is kept", { ...isNative, parsedRows: [row(3e9)] }],
-  ] as const)
-    expected(bench, name, await alone(bench, name, asks(bench, create, given)), notRead);
-  is(bench, "the files of none of them", await count(bench, "inventory_import_batches"), before + 1);
 
   before = await count(bench);
   const ends = await crowd("one card that many give up", () => asks(bench, decide, about(decide, 13)));

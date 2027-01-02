@@ -38,13 +38,12 @@ The reset is the group's `truncate-owned-tables` over both tables, through
 the shared runner's `truncate_owned_tables`; a foreign key into either from
 outside the group refuses it.
 
-## Inline application
+## Facts already applied
 
-The incumbent API also applies this group inline after a cart command
-commits, claiming the fact in the application ledger. That stays with the API.
-The native runner passes over a fact the API already applied, as the
-incumbent runner does; the parity test checks this. Wiring the runner keeps
-the API's inline apply and its ledger claim unchanged.
+A run that stops between applying a fact and moving its checkpoint leaves the
+fact in the application ledger. The next run passes over it, as the incumbent
+runner does; the parity test checks this. The group declares `inlineApply`, so
+a read counts such a fact as seen before the checkpoint has passed it.
 
 ## Differences from the incumbent
 
@@ -62,7 +61,7 @@ the API's inline apply and its ledger claim unchanged.
 incumbent on separate databases over the same stored facts. It compares line
 pages, claims, the ledger and quarantine through full and minimal lines,
 snapshots, removal, claims, checkout, the stream and type filters, handback in
-both directions, an inline application, truncate and replay, operator rebuild,
+both directions, a fact already applied, truncate and replay, operator rebuild,
 the foreign-key refusal, the incumbent's throws, PostgreSQL rejections and
 retries, and the stalls. Before wiring, census the stored cart facts for the
 stalling shapes above: one such fact stalls the group until a handback.

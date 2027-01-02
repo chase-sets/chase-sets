@@ -195,6 +195,8 @@ fn an_interval_the_host_cannot_hold_is_refused() {
 fn pictures_need_the_program_that_makes_them() {
     let expected = [
         (jobs::PROMOTING, "catalog-pictures"),
+        (jobs::PROMOTING_TOO, "catalog-pictures"),
+        (jobs::IMPORTING, "catalog-pictures"),
         (jobs::PHOTOGRAPHING, "listing-pictures"),
     ];
     let expected = expected.map(|(part, reason)| (part.to_owned(), reason.to_owned()));
@@ -222,8 +224,42 @@ fn only_a_development_stack_names_a_ca() {
 #[test]
 fn a_stop_nobody_can_read_is_refused_for_each_job_that_heeds_it() {
     let env = with(&[("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", Some("a"))]);
-    let refused = [(jobs::PROMOTING.to_owned(), "catalog-promotions".to_owned())];
+    let refused = [jobs::PROMOTING, jobs::PROMOTING_TOO, jobs::IMPORTING];
+    let refused = refused.map(|name| (name.to_owned(), "catalog-promotions".to_owned()));
     assert_eq!(refusals(&env, true), refused.into());
+    // The lane that imports has some of its own.
+    let env = with(&[("CATALOG_INTEGRATION_WORKER_MODE", Some("a"))]);
+    let refused = [(jobs::IMPORTING.to_owned(), "catalog-imports".to_owned())];
+    assert_eq!(refusals(&env, true), refused.into());
+}
+
+#[test]
+fn a_second_lane_that_promotes_runs_only_where_the_worker_has_two() {
+    let socket = jobs::variable(jobs::PROMOTING_TOO, "SOCKET");
+    let hosts_it = |count| {
+        let env = with(&[("SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT", count)]);
+        started(&env, true).unwrap().given.contains_key(&socket)
+    };
+    assert!(hosts_it(Some("2")) && hosts_it(Some("3")));
+    assert!(!hosts_it(Some("1")) && !hosts_it(Some("1.5")) && !hosts_it(None));
+}
+
+/// The lanes of the TypeScript worker count the same claims.
+#[test]
+fn the_lanes_that_promote_are_told_how_many_records_may_be_claimed() {
+    let claims = |value| {
+        let env = with(&PROMOTION_CLAIMS.map(|name| (name, value)));
+        let given = started(&env, true).unwrap().given;
+        jobs::CLAIMS.map(|name| given[name].clone())
+    };
+    for (value, told) in [
+        (Some("2"), "2"),
+        (Some("2.9"), "2"),
+        (Some("0.5"), "1"),
+        (None, "1"),
+    ] {
+        assert_eq!(claims(value), [told, told], "{value:?}");
+    }
 }
 
 /// The rest of its settings has to be right for a landing worker to come so far.

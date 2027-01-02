@@ -1,4 +1,3 @@
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import {
@@ -8,6 +7,7 @@ import {
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { refusePromotionDuringSetImport } from "./source-observation-set-imports";
 import { isPassingConflict } from "./bulk-review-retry";
 import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
 import { isSetReferenceSourceObservationNormalized } from "../domain/domain";
@@ -272,6 +272,9 @@ export function createSourceObservationBulkReviewJobRuntime({
       selectionMode === "ids"
         ? observationIds
         : await listSourceObservationIdsForBulkAction(writer.db, input.action, scope);
+    if (input.action === "promote") {
+      await refusePromotionDuringSetImport(writer.db, { observationIds: unitObservationIds });
+    }
     const unitProfileSnapshots =
       input.action === "reapply" && reapplyProfileMode === "current-active-profile" && selectionMode === "ids"
         ? await snapshotSelectedReapplyProfiles(unitObservationIds)
@@ -295,7 +298,6 @@ export function createSourceObservationBulkReviewJobRuntime({
     const promoteAsDraft = input.action === "promote" && input.promoteAsDraft === true;
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
     const write = async ({ db, jobStore, workUnitStore }: BulkReviewWriter) => {
-      await retainProviderSendJobBinding(db === deps.db ? deps : { ...deps, db }, jobId);
       const job = await jobStore.enqueue({
         jobId,
         jobKind: input.action,
@@ -512,15 +514,11 @@ export function createSourceObservationBulkReviewJobRuntime({
       const [observationId] = uniqueObservationIds([claim.unit.payload.observationId]);
       let outcome: SourceObservationBulkWorkUnitResult;
       if (isReviewAction(action) && observationId) {
-        outcome = await runProviderSendJob(deps, claimed.jobId, () =>
-          reviewObservation(action, claimed, observationId),
-        );
+        outcome = await reviewObservation(action, claimed, observationId);
       } else {
         outcome = isReviewAction(action)
           ? failedBulkWorkUnitOutcome(action, claim.unit.payload.observationId, "No outcome.")
-          : await runProviderSendJob(deps, claimed.jobId, () =>
-              promoteOrReapplyObservation(claimed, claim.unit.payload.observationId),
-            );
+          : await promoteOrReapplyObservation(claimed, claim.unit.payload.observationId);
         throwIfJobRunCancelled(input);
         await recordOutcome(bulkReviewWorkUnitStore, workUnitTerminalState(outcome), outcome);
       }

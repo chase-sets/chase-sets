@@ -16,7 +16,6 @@ import {
   getPlatformWorkerContextsForRuntimeProfile,
   loadConfig,
 } from "../../deployables/platform-worker/src/config.ts";
-import { loadCatalogProviderSendWindowEnabled } from "../../infrastructure/platform-runtime/config-schema.ts";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "../../infrastructure/platform-runtime/source-context-wake-registry.ts";
 import { repoRoot } from "../lib/repo.mjs";
 import {
@@ -34,6 +33,8 @@ const pools = "Node's own pools; the native host has its own limits";
 const host = "how the Node process starts the native host, which is the worker itself without Node";
 const messages = "sending text messages, which no native part does yet";
 const queries = "embedding a search query, which only the API does";
+const stored =
+  "wakes that Node's relay stores for groups of the host's schedule, which a worker without Node never needs";
 const received = "checking what Stripe sends, which only the API does";
 
 /** What only the TypeScript worker reads, and why the native one needs none of it. */
@@ -51,7 +52,6 @@ const nodeOnly = {
   WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS: loops,
   ...Object.fromEntries(
     [
-      "SOURCE_OBSERVATION_BULK_JOB",
       "CATALOG_AUTHORING_BULK_JOB",
       "SOURCE_OBSERVATION_INTEGRATION_JOB",
       "INVENTORY_IMPORT_BATCH_JOB",
@@ -70,6 +70,7 @@ const nodeOnly = {
   WORKER_NATIVE_SCHEDULER: host,
   WORKER_NATIVE_JOB_SCHEDULE: host,
   WORKER_NATIVE_TELEMETRY: host,
+  WORKER_NATIVE_WAKE: stored,
   WORKER_DISCOVERY_HOST_BINARY: host,
   CHASE_SETS_DEV_POSTGRES_CA: host,
   STRIPE_WEBHOOK_SECRET_PREVIOUS: received,
@@ -85,7 +86,7 @@ const nodeOnly = {
 const elsewhere = [
   /^ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS$/,
   /^CATALOG_INTEGRATION_/,
-  /^CHASE_SETS_(CHECKOUT_CLOSED|PUBLIC_INDEXING)$/,
+  /^CHASE_SETS_(CHECKOUT_CLOSED|PUBLIC_INDEXING|PUBLIC_ORIGIN)$/,
   /^EBAY_ACCOUNT_DELETION_/,
   /^(FACEBOOK|GOOGLE)_SOCIAL_LOGIN_/,
   /^MALLOC_ARENA_MAX$/,
@@ -185,7 +186,6 @@ function named(config, env, { embeds, ...decisions }) {
     attentionRecipients: [...config.customerFeedbackAttentionTeamRecipientUserIds].sort(byBytes),
     recomputesDisplayIdentities: config.catalogDisplayIdentityRecomputeEnabled,
     quotesTaxesWithAProvider: config.taxProviderBackedQuotesRequired,
-    asksCatalogProvidersInWindows: loadCatalogProviderSendWindowEnabled(env),
     rechecksChannelListings: config.channelListingRecheckEnabled,
     hasChannelKeyring: config.channelCredentialKeyring !== null,
     decisions,
@@ -323,6 +323,8 @@ const intervals = (config) => ({
 const laneCounts = (config) => ({
   CHANNELS_OUTBOUND_OPERATION_LANE_COUNT: config.channelsOutboundOperationLaneCount,
   SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: config.sourceObservationBulkJobLaneCount,
+  SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: config.sourceObservationBulkJobWorkflowMaxActiveClaims,
+  SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: config.sourceObservationBulkJobMaxActiveClaimsPerJob,
   CATALOG_AUTHORING_BULK_JOB_LANE_COUNT: config.catalogAuthoringBulkJobLaneCount,
   SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: config.sourceObservationIntegrationJobLaneCount,
   INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT: config.inventoryImportBatchJobLaneCount,
@@ -415,14 +417,6 @@ const written = {
   "local development": { ...dev, DEPLOYMENT_ENVIRONMENT: "local" },
   "Node's test environment": { ...dev, NODE_ENV: "test" },
   "Node's production environment": { ...without(live, "DEPLOYMENT_ENVIRONMENT"), NODE_ENV: "production" },
-  "send windows on staging": {
-    ...dev,
-    DEPLOYMENT_ENVIRONMENT: "staging",
-    STRIPE_CONNECT_WEBHOOK_SECRET: "b",
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true",
-  },
-  "send windows elsewhere": { ...dev, CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
-  "send windows in other words": { ...dev, CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "yes" },
   "wakes that are ignored": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: " ordering:b, catalog:a:c,,ordering:b" },
   "an ignored wake without its context": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: "ordering:b,:a" },
   "an ignored wake without its name": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: "ordering:" },
@@ -432,6 +426,7 @@ const written = {
   "a group twice": { ...dev, WORKER_NATIVE_PROJECTION_GROUPS: "policy-pricing, policy-pricing" },
   "a job twice": { ...dev, WORKER_NATIVE_JOBS: "catalog.product-measure-sweep,catalog.product-measure-sweep" },
   "two turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "small" },
+  "two long turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "any" },
   "other turns": { ...dev, ...scheduled, WORKER_NATIVE_TURNS: "Small" },
   "disputes from a time on": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: " 2028-02-29T23:59:59.999Z " },
   "disputes from a day": { ...dev, LOST_DISPUTE_CANCELLATION_FROM: "2027-01-15" },
@@ -653,7 +648,7 @@ const FLAG = /_(ENABLED|REQUIRED|DRY_RUN)$/;
 /** Each number in each way of writing it, and each switch the other way round. */
 function generated(names) {
   const numbers = names.filter((name) => NUMBER.test(name));
-  const flags = names.filter((name) => FLAG.test(name) && name !== "CATALOG_PROVIDER_SEND_WINDOW_ENABLED");
+  const flags = names.filter((name) => FLAG.test(name));
   const all = (value) => ({ ...dev, ...Object.fromEntries(numbers.map((name, i) => [name, value(i)])) });
   const defaults = flat(run(dev));
   return {

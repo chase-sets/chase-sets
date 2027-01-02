@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
+  nativeCatalogImportEnvironment,
   nativeCatalogPromotionEnvironment,
+  nativeHostImportsCatalog,
   nativeListingPictureEnvironment,
   nativeCatalogProviderEnvironment,
   validNativePictures,
@@ -34,6 +36,7 @@ import {
   nativeJobEbayListingSetting,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
+  nativeJobImportsCatalog,
   nativeJobPromotesCatalog,
   nativeJobSends,
   nativeJobReadsPrepaidSetting,
@@ -43,6 +46,7 @@ import {
   nativeJobDelivers,
   nativeJobRunsApart,
   nativeJobStandsAlone,
+  nativeJobWaitsForReaders,
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
   validNativeEbay,
@@ -71,6 +75,7 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupCascadesNatively,
   sharedGroupFurtherContexts,
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
@@ -98,6 +103,7 @@ import {
   createProjectionReceiptPublisher,
   createScheduledRunnerDueProbe,
 } from "@chase-sets/platform-runtime/control-plane";
+import { isDeclaredNativeHostGroup } from "@chase-sets/platform-runtime/native-host-projections";
 import { isLoggableFailureCode } from "@chase-sets/platform-runtime/retention-sweep";
 import {
   createCategoryProjectionSocket,
@@ -126,6 +132,7 @@ import {
   type HostProjection,
   type HostSetting,
   type JobReply,
+  type LateAttestation,
   type NativeProjectionSchedule,
   type ProjectionBinding,
   type ProjectionDispatch,
@@ -277,6 +284,7 @@ export function sharedGroupBinding(
   const sources = sharedGroupSources(name);
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
+  const cascadesNatively = sharedGroupCascadesNatively(name);
   const reacts = sharedGroupReacts(name);
   const further = sharedGroupFurtherContexts(name);
   const inline = sharedGroupAppliesInline(name);
@@ -296,7 +304,7 @@ export function sharedGroupBinding(
     subscription.sourceContextName !== source ||
     subscription.targetContextName !== registered.targetContextName ||
     subscription.projectionName !== registered.projectionName ||
-    subscription.projectionCascadeChunkSize !== cascadeBudget ||
+    subscription.projectionCascadeChunkSize !== (cascadesNatively ? undefined : cascadeBudget) ||
     subscription.handlerKind !== (reacts ? "reaction" : "projection") ||
     (subscription.inlineApply === true) !== inline ||
     !subscription.eventTypes?.length
@@ -312,6 +320,7 @@ export function sharedGroupBinding(
     checkpointKey: subscription.checkpointKey,
     order: subscription.order,
     ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
+    ...(cascadesNatively ? { cascadesNatively: true as const } : {}),
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(unhandled.length ? { unhandledEventTypes: unhandled } : {}),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
@@ -750,6 +759,9 @@ export function categoryHostEnvironment(
       env[sharedGroupWakesVariable(name)] = commitWakes(NATIVE_SHARED_GROUPS[name].targetContextName) ? "on" : "off";
     }
   }
+  // The public site waitlist emails link to, as the group here reads it too.
+  const publicOrigin = inherited.CHASE_SETS_PUBLIC_ORIGIN;
+  if (groups.includes("waitlist-email") && publicOrigin !== undefined) env.CHASE_SETS_PUBLIC_ORIGIN = publicOrigin;
   scheduledJobs(jobs);
   for (const { name, intervalMs, recipients, from, socket: path } of jobs) {
     if (!commitWakes) refused();
@@ -796,6 +808,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
     if (!catalogPictures || !validNativePictures(catalogPictures)) refused();
     Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
+  }
+  // And about importing them, with the lane that does.
+  if (jobs.some(({ name }) => nativeJobImportsCatalog(name))) {
+    if (!nativeHostImportsCatalog(inherited)) refused();
+    Object.assign(env, nativeCatalogImportEnvironment(inherited));
   }
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
@@ -1059,6 +1076,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     !(catalogPictures && validNativePictures(catalogPictures))
   )
     refused();
+  if (!pools && jobs.some(({ name }) => nativeJobWaitsForReaders(name))) refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
@@ -1762,6 +1780,8 @@ export type DiscoveryCategoryNative =
        * in which case its TypeScript runner keeps that group.
        */
       sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
+      /** How to ask again for the contract of a dispatched group that only the host can run and that it did not answer for. */
+      unattested: Readonly<Partial<Record<NativeSharedGroupName, LateAttestation>>>;
       /**
        * Each selected scheduled job's runner, by job: absent when it refused at boot, in which
        * case its TypeScript runner, where it has one, keeps the job.
@@ -2373,10 +2393,12 @@ function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undef
     });
 }
 
+type ScheduleOptions = Parameters<typeof createNativeProjectionSchedule>[0];
+
 /** Logs what only the host's schedule knows; each group's passes and recoveries go through its pump. */
 function scheduleReports(
   logger: HostLogger,
-): Pick<Parameters<typeof createNativeProjectionSchedule>[0], "onRan" | "onRefused" | "onUnread" | "onConnection"> {
+): Pick<ScheduleOptions, "onRan" | "onRefused" | "onUnread" | "onConnection"> {
   const observers = new Map<string, NonNullable<ReturnType<typeof hostPassTimingObserver>>>();
   const contextsChanged = (type: string, failing: string, again: string, report: "warn" | "error") => {
     let known: readonly string[] = [];
@@ -2526,9 +2548,12 @@ export async function startDiscoveryCategoryNative(
      * Also let the host schedule its groups itself, on what the idle check reads, instead of
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
-    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    schedule?: HostSchedule &
+      Readonly<{ pollIntervalMs: number; turns: "one" | "small" | "any"; wakes?: ScheduleOptions["wakes"] }>;
     /** Called once the host has taken the schedule; what it returns is told how long a group has waited. */
     trackWait?: () => (waitedMs: number) => void;
+    /** Takes how long an event took to its group's turn on that schedule. */
+    onEventToTurn?: ScheduleOptions["onEventToTurn"];
     /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
     telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2562,51 +2587,55 @@ export async function startDiscoveryCategoryNative(
     await startup.end();
     throw error;
   }
+  // A group its own declaration leaves to the native host has no TypeScript runner to go back to.
+  const standsAlone = (name: NativeSharedGroupName) => {
+    const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+    return input.projectionGroups.some(
+      (group) =>
+        group.targetContextName === targetContextName &&
+        group.projectionName === projectionName &&
+        isDeclaredNativeHostGroup(group),
+    );
+  };
+  const refuseGroup = (
+    name: NativeSharedGroupName,
+    what: string,
+    why: Readonly<{ stage: "host" | "dispatcher"; reason?: "binding" | "contract" | "unanswered" }>,
+  ) =>
+    input.logger.error(
+      `${what}; ${standsAlone(name) ? "no other runner has the group, and it stands still" : "the TypeScript runner keeps the group"}.`,
+      { type: `discovery-${name}-host.boot_refused`, ...why },
+    );
   // A group that reads the indexing decision is served only with it; without
   // one it stays on TypeScript.
   if (input.indexing === undefined && shared.some(sharedGroupReadsIndexing)) {
     for (const name of shared.filter(sharedGroupReadsIndexing))
-      input.logger.error("Native group indexing decision missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group indexing decision missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
   }
   // So is a group that appends only with the wake decision its appends follow.
   if (!input.commitWakes && shared.some(sharedGroupAppends)) {
     for (const name of shared.filter(sharedGroupAppends))
-      input.logger.error("Native group wake decision missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group wake decision missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupAppends(name));
   }
   // So is the group that turns added funds into Prepaid Balance only with whether this worker holds them.
   if (input.prepaidBalance === undefined && shared.some(sharedGroupReadsPrepaidSetting)) {
     for (const name of shared.filter(sharedGroupReadsPrepaidSetting))
-      input.logger.error("Native group prepaid setting missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group prepaid setting missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupReadsPrepaidSetting(name));
   }
   // A group whose runner creates untaxed orders is served only while this
   // worker's own commands would create them too.
   if (!input.zeroTaxOrders && shared.some(sharedGroupCreatesZeroTaxOrders)) {
     for (const name of shared.filter(sharedGroupCreatesZeroTaxOrders))
-      input.logger.error("Native group creates untaxed orders; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group creates untaxed orders", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
   // And one that asks Stripe, only beside an account the host takes.
   if (!input.stripe || !validNativeStripeAccount(input.stripe)) {
     for (const name of shared.filter(sharedGroupAsksStripe))
-      input.logger.error("Native group's Stripe account missing at boot; the TypeScript runner keeps the group.", {
-        type: `discovery-${name}-host.boot_refused`,
-        stage: "host",
-      });
+      refuseGroup(name, "Native group's Stripe account missing at boot", { stage: "host" });
     shared = shared.filter((name) => !sharedGroupAsksStripe(name));
   }
   const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
@@ -2653,11 +2682,17 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
-  // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
+  // The lanes that promote the providers' records, only where the host keeps their pictures as this worker does.
   if (!input.catalogPictures || !validNativePictures(input.catalogPictures)) {
     for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
       refuseJob(name, "host", "catalog-pictures");
     jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
+  }
+  // And the one that imports them, only where the host serves all that this worker's lane does.
+  if (!nativeHostImportsCatalog(input.launch?.environment ?? process.env)) {
+    for (const { name } of jobs.filter((job) => nativeJobImportsCatalog(job.name)))
+      refuseJob(name, "host", "catalog-imports");
+    jobs = jobs.filter((job) => !nativeJobImportsCatalog(job.name));
   }
   // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
   if (!input.evidence || !validNativeEvidence(input.evidence)) {
@@ -2712,11 +2747,7 @@ export async function startDiscoveryCategoryNative(
     const kept: NativeSharedGroupName[] = [];
     for (const name of shared) {
       if (accepted(picker, [...kept, name]) || !accepted(picker, kept)) kept.push(name);
-      else
-        input.logger.error("Native group binding refused at boot; the TypeScript runner keeps the group.", {
-          type: `discovery-${name}-host.boot_refused`,
-          stage: "host",
-        });
+      else refuseGroup(name, "Native group binding refused at boot", { stage: "host" });
     }
     shared = kept;
     // Then each job, beside the groups and jobs already kept.
@@ -2762,6 +2793,12 @@ export async function startDiscoveryCategoryNative(
   if (schedule && !idle) {
     schedule = undefined;
     refuseSchedule("binding");
+  }
+  // A lane that waits for those who show a set's cards reads how far they are through the idle check's URLs.
+  if (!idle) {
+    for (const { name } of jobs.filter((job) => nativeJobWaitsForReaders(job.name)))
+      refuseJob(name, "host", "idle-check");
+    jobs = jobs.filter((job) => !nativeJobWaitsForReaders(job.name));
   }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
@@ -2855,7 +2892,9 @@ export async function startDiscoveryCategoryNative(
           ...scheduler,
           pollIntervalMs: schedule.pollIntervalMs,
           turns: schedule.turns,
+          wakes: schedule.wakes,
           onLooked: input.trackWait?.(),
+          onEventToTurn: input.onEventToTurn,
           ...scheduleReports(input.logger),
         });
       } else if (input.local) throw new Error("Native schedule attestation refused.");
@@ -2903,8 +2942,9 @@ export async function startDiscoveryCategoryNative(
         });
       }
     }
-    // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
+    // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses, if it has one.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
+    const unattested: Partial<Record<NativeSharedGroupName, LateAttestation>> = {};
     const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
@@ -2931,16 +2971,18 @@ export async function startDiscoveryCategoryNative(
         const attested = await attestSharedGroup(socket, attestDeadline, attestTiming);
         if (attested !== dispatch.fingerprint) {
           reason = attested === undefined ? "unanswered" : "contract";
+          // A group with no other runner begins once its host answers: a dispatch pump attests the contract
+          // with every pass, and the host's schedule takes the group only after `unattested` has.
+          if (reason === "unanswered" && standsAlone(name)) {
+            sharedDispatches[name] = dispatch;
+            unattested[name] = async (signal) => (await socket.attest(signal)) === dispatch.fingerprint;
+          }
           throw new Error("Native group attestation refused.");
         }
         sharedDispatches[name] = dispatch;
       } catch (error) {
         if (input.local) throw error;
-        input.logger.error("Native group dispatcher refused at boot; the TypeScript runner keeps the group.", {
-          type: `discovery-${name}-host.boot_refused`,
-          stage: "dispatcher",
-          reason,
-        });
+        refuseGroup(name, "Native group dispatcher refused at boot", { stage: "dispatcher", reason });
       }
     }
     // So does each job: its host must attest this worker's build, interval and databases now.
@@ -2999,6 +3041,7 @@ export async function startDiscoveryCategoryNative(
       ...(searchDispatch ? { searchDispatch } : {}),
       ...(pickerDispatch ? { pickerDispatch } : {}),
       sharedDispatches: Object.freeze(sharedDispatches),
+      unattested: Object.freeze(unattested),
       jobRunners: Object.freeze(jobRunners),
       ...(idleCheck ? { idleCheck } : {}),
       ...(scheduling ? { schedule: scheduling } : {}),

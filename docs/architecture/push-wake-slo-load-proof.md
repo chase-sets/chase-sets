@@ -37,8 +37,8 @@ Classes: **ratified** (numeric gate enforced today; see Dual-SLO Ratification), 
 | Control-plane store enqueue/claim | instrumented | `chase_sets_projection_wake_intent_enqueue_outcomes_total` by enqueue outcome/lane/origin/routing mode; `chase_sets_projection_wake_intents_total` by scheduler outcome; intent processing p95 |
 | Worker queue age (hot lane) | **alert-gated: hot-lane queue age p95 SLO alert** | `chase_sets_projection_wake_intent_queue_age_ms{priority_lane="hot"}` |
 | Projection execution → checkpoint advance | instrumented + drill-audited | Projection group lag surfaces; reconciliation drill checkpoint gaps |
-| Checkpoint readiness (persistence-to-wake) + waiter registration | instrumented | Wake-status `checkpointSignals` (readiness/waiter counts and ages) |
-| Wake-before-wait enqueue latency | instrumented | `chase_sets_projection_freshness_wake_enqueue_duration_ms` by outcome/lane/route template/context/projection; `chase_sets_projection_freshness_work_signal_errors_total` remains the error-rate alert |
+| Checkpoint readiness (persistence-to-wake) | instrumented | Wake-status `checkpointSignals` (readiness counts and ages) |
+| Wake-before-wait enqueue latency | removed | The API enqueues no wakes, so this segment no longer exists |
 | API wait completion (route-wait) | **ratified per route**: checkout-session route budget 900 ms inside the 2,500 ms global timeout | Route tuning pinned in code; freshness audits |
 | Durable job SSE wake/replay | fallback-classed | Replay from durable job-event rows; composite waiter with bounded polling fallback ([Work-Signal Composite](./work-signal-composite.md)) |
 | Projection operation SSE wake/replay | fallback-classed | Same composite path; operator-class latency |
@@ -86,7 +86,7 @@ Cross-link requirement: this analysis must be referenced from #1123 and #1116 be
 - Provider-outbox load (claim query shape, retry rate, provider latency budget, worker capacity) — excluded from push-first gates (documented exception) but still owed a dispatch-volume proof.
 - Burst scenarios at production scale: background projection backlog, rolling-deploy overlap under load, relay reconnect under high-volume commits.
 - Production proof mode rerun with measured notifications/relay/fan-out/claims/waits (action 2-4 above).
-- CI-safe connection budget evidence for #1363/#1364 now exists (`push-wake-capacity-evidence/v1`), but it is not a production-like volume load proof. It records a current production overlap envelope of `69/94`, below the `75/94` tier trigger; with the native host's 16 sessions counted, the wave-2 direct-listener proposal reaches `91/94`, below the hard limit but above that trigger, so the evidence holds it.
+- CI-safe connection budget evidence for #1363/#1364 now exists (`push-wake-capacity-evidence/v1`), but it is not a production-like volume load proof. It records a current production overlap envelope of `69/94`, below the `75/94` tier trigger; with the native host's 17 sessions counted, the wave-2 direct-listener proposal reaches `92/94`, below the hard limit but above that trigger, so the evidence holds it.
 - CI-safe captured-artifact evaluation now exists (`push-wake-load-evidence/v1`), but it validates only the uploaded artifact against declared budgets. It does not create volume, broaden staging data shape, or prove production steady-state capacity by itself.
 
 Path: extend the drill workflow's load mode (synthetic event generators per source context, off the customer path) or accept a dedicated load environment; either needs an owner decision on staging data hygiene before iterations are raised above the current caps. Until that work lands, "production-like volume" evidence does not exist and this document says so; any future SLO tightening must wait for it.
@@ -126,7 +126,7 @@ Supporting decisions:
 
 - Production-like volume load proof: not done (deferred scope above, with owners/path recorded there). The dual SLOs above are ratified on staging gate evidence plus bounded drills; production-scale distributions may justify revisiting the numbers but do not block the ratified values from gating today.
 - Safe over-wake is measured as a bounded routing-mode classification on enqueue outcomes; per-payload attribution remains intentionally unavailable.
-- Wake-before-wait enqueue latency and interest-index lookup latency now have histograms; the remaining open reporting gap is sustained-window automation and release-health comparison, not raw segment emission.
+- Interest-index lookup latency has a histogram; the remaining open reporting gap is sustained-window automation and release-health comparison, not raw segment emission.
 - Staging wake drill artifacts now include `segmentSlo` summaries for browser-visible canary segments, scoped durable convergence, and metric gaps. Missing checkout-ready observations remain unmeasured rather than zero-latency. Load artifacts that miss per-write readiness must also include `loadReadinessDecision` naming the accepted burst/saturation SLO; server-side notify/relay/store/claim distributions are still joined through Grafana by the drill/canary correlation window rather than embedded in the artifact.
 - Sustained-observation windows (30-day p95 by segment) have no automated reporting; dashboards exist, reporting is manual.
 - Production proof miss root cause is localized to projection execution under polling in the post-deploy window but not split between cold start and capacity without the production telemetry pull named above. The post-deploy readiness gate (delivered, action 2) splits the regimes going forward: a `ready` gate outcome followed by a canary miss is a steady-state capacity signal, not cold start.

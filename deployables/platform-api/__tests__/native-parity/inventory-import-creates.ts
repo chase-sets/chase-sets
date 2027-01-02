@@ -34,6 +34,8 @@ function upload({ at }: Bench, { body, type, attempt = next(), caller = "owner" 
   return at(files, caller, { method: "POST", body, headers });
 }
 
+/** More than one row may have. */
+const long = "x".repeat(256 * 1_024 + 1);
 const csv = "sellerSku,totalQuantity,Condition\nA-1,1,Near Mint\nB-2,2,";
 const plain = { csvText: csv } as const;
 const row = (rowNumber: unknown, values: unknown = { sellerSku: "A-1", totalQuantity: "1" }) => ({ rowNumber, values });
@@ -101,6 +103,15 @@ export async function refused(bench: Bench) {
         { body: { csvText: `a,b\n${"1,2\n".repeat(1_200)}1` } },
         "Row 1202 doesn't have",
       ],
+      [
+        "with too many names",
+        { body: { csvText: `\na${",".repeat(2_000)}\n1` } },
+        "Row 2 names more than 2,000 columns",
+      ],
+      ["with too long a name", { body: { csvText: `${"a".repeat(262_145)}\n1` } }, "Row 1 names more than 2,000"],
+      ["with too long a row that is short", { body: { csvText: `a,b\n${long}` } }, "Row 2 doesn't have"],
+      ["with an open quote in too long a row", { body: { csvText: `a\n"${long}` } }, "The quotes in row 2 don't"],
+      ["with a bell in too long a row", { body: { parsedRows: [row(2, { a: `\u0007${long}` })] } }, unread],
       ["with an open quote", { body: { csvText: 'a,b\n1,"2' } }, "The quotes in row 2 don't"],
       ["with a quote in a value", { body: { csvText: 'a,b\n1,2\n1,x"y"' } }, "The quotes in row 3 don't"],
       ["with a bell", { body: { csvText: "a,b\n1,\u0007" } }, unread],
@@ -119,6 +130,7 @@ export async function refused(bench: Bench) {
       ["with a row numbered in part", { body: { parsedRows: [row(2.5)] } }, unread],
       ["with a row numbered in a text", { body: { parsedRows: [row("2")] } }, unread],
       ["with a row beyond counting", { body: { parsedRows: [row(3e9)] } }, unread],
+      ["with the first row beyond counting", { body: { parsedRows: [row(2_147_483_648)] } }, unread],
       ["with two rows of one number", { body: { parsedRows: [row(2), row(2)] } }, unread],
       ["with a value that is a number", { body: { parsedRows: [row(2, { a: 1 })] } }, unread],
       ["with values that are a list", { body: { parsedRows: [row(2, ["a"])] } }, unread],
@@ -186,8 +198,6 @@ export async function refused(bench: Bench) {
   // What it has no room for is answered by the TypeScript API behind it.
   await untouched(bench, "files that are too large for the native host", async () => {
     for (const [name, text, word] of [
-      ["with a row of 300 KiB", `a\n"${"x".repeat(300 * 1024)}`, "The quotes in row 2"],
-      ["with 2,500 columns", `a${",".repeat(2_499)}\n1`, "The column names in row 1"],
       ["of 9 MiB", `a,b\n${"x".repeat(9 * 1024 * 1024)}`, "Row 2 doesn't have"],
     ] as const) {
       const title = `a file ${name}`;
@@ -198,6 +208,13 @@ export async function refused(bench: Bench) {
     const many = upload(bench, { body: { parsedRows } });
     says(bench, "many given rows", await compare.same("many given rows", 400, many, { relayed: true }), unread);
   });
+  await bench.restart({ PLATFORM_API_NATIVE_ANSWERS_MIB: "256" });
+  await untouched(bench, "a large file where there is more memory", async () => {
+    const text = `a,b\n${`1,${"x".repeat(200 * 1024)}\n`.repeat(46)}1`;
+    const answers = await compare.same("a file of 9 MiB", 400, upload(bench, { body: { csvText: text } }));
+    says(bench, "a file of 9 MiB", answers, "Row 48 doesn't have");
+  });
+  await bench.restart();
 }
 
 export async function callers(bench: Bench) {
@@ -264,6 +281,7 @@ export async function taken(bench: Bench) {
       "in rows",
       { body: { parsedRows: [row(9), row(2.0, { a: "1", condition: "Played", "Seller SKU": "x" }), row(4, {})] } },
     ],
+    ["in the last row that counts", { body: { parsedRows: [row(2_147_483_647)] } }],
     ["in rows beside a text", { body: { csvText: "a,b\n1", parsedRows: [row(1)] } }],
     [
       "in a form",
@@ -320,6 +338,46 @@ export async function taken(bench: Bench) {
       "with much to keep",
       { body: { csvText: `sellerSku,option:finish\n${`A-1,${"x".repeat(1_000)}\n`.repeat(1_200)}` } },
     ],
+    [
+      "with rows that are too long",
+      {
+        body: {
+          csvText: [
+            "sellerSku,totalQuantity,note",
+            `A-1,1,${"x".repeat(256 * 1_024 - 6)}`,
+            `A-2,1,${"x".repeat(256 * 1_024 - 5)}`,
+            "",
+            `A-3,1,"${"\u00e9".repeat(131_068)}"`,
+            `A-4,1,"${'""'.repeat(131_068)}"`,
+            `A-5,1,"${'""'.repeat(131_069)}"`,
+            `,,"${" ".repeat(300_000)}"`,
+            "A-6,2,",
+          ].join("\r\n"),
+        },
+      },
+    ],
+    [
+      "of a Live export with a row that is too long",
+      { body: { csvText: `${live}\n5003,${long},Base,Mew,Near Mint,,1,0,2`, sourceKey: "tcgplayer-csv" } },
+    ],
+    [
+      "of eBay with a row that is too long",
+      { body: { csvText: `${graded}\n101,${long},,1,1,USD,PSA,0012`, sourceKey: "ebay-csv" } },
+    ],
+    [
+      "in rows that are too large",
+      {
+        body: {
+          parsedRows: [
+            row(2, Object.fromEntries(Array.from({ length: 2_000 }, (_, at) => [`c${at}`, ""]))),
+            row(3, Object.fromEntries(Array.from({ length: 2_001 }, (_, at) => [`c${at}`, ""]))),
+            row(4, { sellerSku: "A-1", note: "x".repeat(256 * 1_024 - 16) }),
+            row(5, { sellerSku: "A-1", note: "x".repeat(256 * 1_024 - 15) }),
+            row(6),
+          ],
+        },
+      },
+    ],
     ["of 2 MiB", { body: { csvText: `sellerSku,note\n${`A-1,"${"\n".repeat(20_000)}"\n`.repeat(105)}` } }],
   ] as const satisfies readonly (readonly [string, Sent])[]) {
     const text = `a file ${name}`;
@@ -370,12 +428,11 @@ export async function heldUp(bench: Bench) {
   const { compare } = bench;
   const attempt = next();
   const ask = upload(bench, { body: plain, attempt });
-  // Only the native host says that another was first, and that the file can be sent again.
   await blocking(
     bench,
     locked,
     async () => {
-      const { text } = await compare.alone("an upload held for long", "native", ask, "front", 409);
+      const { text } = (await compare.same("an upload held for long", 409, ask)).native;
       compare.note("an upload held for long", text.includes('"code":"conflict"') ? null : `says ${text}`);
     },
     "inventory",
@@ -424,7 +481,7 @@ export async function failures(bench: Bench) {
       "typescript",
       ask,
       "front",
-      isStored ? 202 : 400,
+      isStored ? 202 : 500,
     );
     if (!isStored) await compare.alone(`an upload that is refused ${word}`, "native", ask, "front", 500);
     await holding(native, async (caught) => {

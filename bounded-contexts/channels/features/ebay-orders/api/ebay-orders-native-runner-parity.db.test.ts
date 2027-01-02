@@ -182,9 +182,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.channels
     .query(`GRANT SELECT ON channel_connections,channels_connection_credentials,channels_ebay_disconnect_records,channels_channel_listing_links,
           channels_listing_publication_facts,channels_inventory_item_facts,channels_inventory_hold_facts,channel_fulfillment_item_facts,
-          channel_order_observations,
+          channel_order_observations,channels_ebay_listing_stock,
           channel_fulfillment_observations TO ebay_orders_target_writer;
-        GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channels_ebay_sale_links,channels_ebay_order_reads,channels_ebay_shipments TO ebay_orders_target_writer;
+        GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channels_ebay_order_reads,channels_ebay_shipments,channels_ebay_card_origins TO ebay_orders_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON channels_ebay_sale_links TO ebay_orders_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON channels_ebay_order_lines TO ebay_orders_target_writer;
         GRANT SELECT,INSERT,UPDATE ON channel_order_attention,channel_fulfillment_orders,channel_outbound_lanes,channel_outbound_operations,
           event_store_streams TO ebay_orders_target_writer;
@@ -2427,6 +2428,159 @@ it.skipIf(!config)(
         expect(theirs.filter(of("channels"))).toEqual([]);
         await rest();
         console.info("n: commit wakes");
+
+        // A card that was added from its eBay listing sells through that listing, which nobody manages here.
+        await connected("p");
+        type Known = Partial<Record<"seen" | "missing" | "confirmed", Date>>;
+        const adds = async (
+          listing: string,
+          total: number,
+          minutes: number,
+          { known = {}, ...given }: Sells & { known?: Known } = {},
+        ) => {
+          const item = "item-p" + listing;
+          const link = await sells("p", { listing, item, total, ...given });
+          const { channels: db } = inc;
+          await db.query("DELETE FROM channels_ebay_sale_links WHERE inventory_item_id=$1", [item]);
+          await db.query(
+            `INSERT INTO channels_ebay_listing_stock (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
+                storage_location_id,status,item_id,draft_id,position,asked_at,updated_at)
+              VALUES ($1,$2,$3,'{}','catalog-1','grade','storage-1','added',$4,$5,1,$6,$6)`,
+            [link.connectionId, listing, link.accountId, item, "draft-" + listing, ago(minutes)],
+          );
+          await db.query(
+            `INSERT INTO channels_ebay_card_origins
+                (account_id,item_id,binding_id,external_listing_id,added_at,seen_at,missing_at,confirmed_at,attempts)
+              SELECT $2,$3,binding_id,$4,$5,$6,$7,$8,3 FROM channels_ebay_seller_bindings WHERE current_connection_id=$1`,
+            [
+              ...[link.connectionId, link.accountId, item, listing, ago(minutes)],
+              ...[known.seen, known.missing, known.confirmed].map((at) => at ?? null),
+            ],
+          );
+          return link;
+        };
+        const at = (legacyItemId: string, more: Record<string, unknown> = {}) => ({ line: { legacyItemId, ...more } });
+        const unnamed = { sku: undefined };
+        // All that is left has sold, some of it has, and it sold before or long before it was added.
+        // The seller answered about one since it sold, one was missing already and a check saw one for sale since.
+        await adds("1", 1, 60);
+        const some = await adds("2", 3, 60, { known: { confirmed: ago(20) } });
+        await adds("3", 1, 20, { known: { missing: ago(25) } });
+        await adds("4", 1, 20, { known: { seen: ago(18) } });
+        // Two orders sold both there were. One has no readable count, one is cancelled, and one card is not known yet.
+        await adds("5", 2, 60);
+        await adds("6", 1, 60, { known: { seen: ago(18) } });
+        await adds("7", 1, 300);
+        await adds("8", 1, 60, { heard: false });
+        const ninth = await adds("9", 5, 60);
+        // Two listings here sell the same item, so the link names the draft the card came with.
+        await inc.channels.query(
+          `INSERT INTO channels_listing_publication_facts
+              (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+                selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+            SELECT 'listing-of-two',account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+                selected_options,selected_option_key,'draft',item_title,updated_at,listing_stream_version
+              FROM channels_listing_publication_facts WHERE inventory_item_id=$1`,
+          [some.inventoryItemId],
+        );
+        await copy();
+        const cards = [
+          sold("p-all", 30, at("1", unnamed)),
+          sold("p-some", 30, at("2")),
+          sold("p-before", 30, at("3")),
+          sold("p-long-before", 20 + 1500, at("4")),
+          sold("p-both-1", 30, at("5", unnamed)),
+          sold("p-both-2", 25, at("5")),
+          sold("p-uncounted", 30, at("6", { quantity: 0 })),
+          sold("p-cancelled", 30, { ...at("7"), cancelStatus: { cancelState: "CANCELED" } }),
+          sold("p-unheard", 30, at("8")),
+          sold("p-managed-1", 30, at("9")),
+        ];
+        ebay.sells("p", ...cards);
+        await pass("p-added", "p");
+        const names = async (tag: string) =>
+          note(
+            tag,
+            ...(await told(
+              native.channels,
+              `SELECT concat_ws(' ',external_listing_id,CASE WHEN variation='added' THEN 'added' END,
+                  CASE WHEN listing_id LIKE 'draft-%' THEN 'by its draft' END,CASE WHEN ended_at='epoch' THEN 'over' END) AS is
+                FROM channels_ebay_sale_links WHERE connection_id=$1 ORDER BY 1`,
+              [targetOf("p").connectionId],
+            )),
+          );
+        const origins = async (tag: string) =>
+          note(
+            tag,
+            ...(await told(
+              native.channels,
+              `SELECT concat_ws(' ',external_listing_id,CASE WHEN seen_at IS NOT NULL THEN 'seen' END,
+                  CASE WHEN sold_at IS NOT NULL THEN 'sold' END,
+                  CASE WHEN missing_at<sold_at+interval '6 minutes' THEN 'missing before' WHEN missing_at IS NOT NULL THEN 'missing' END,
+                  CASE WHEN confirmed_at IS NOT NULL THEN 'confirmed' END,CASE WHEN attempts=0 THEN 'due' END) AS is
+                FROM channels_ebay_card_origins WHERE account_id='acc_p' ORDER BY 1`,
+              [],
+            )),
+          );
+        await names("p-links");
+        await origins("p-origins");
+        // While a question is open the rest is asked about too. Then the seller answers, and another sells.
+        await inc.channels.query(
+          `INSERT INTO channels_inventory_item_facts
+              (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+            VALUES ('item-p8','acc_p','catalog-1','storage-1',1,$1,1)`,
+          [ago(200)],
+        );
+        // One of the listings is managed here from now on. What sold before is in the count the seller confirmed.
+        const managed = { ...ninth, countedFrom: ago(15), salesFrom: ago(14) };
+        await withPgTransaction(inc.channels, (tx) => startEbayListingSales(tx, managed, ago(0).toISOString()));
+        await copy();
+        ebay.sells(
+          "p",
+          ...cards,
+          sold("p-rest", 12, at("2", { quantity: 2 })),
+          sold("p-managed-2", 12, at("9")),
+          sold("p-managed-3", 11, at("9", unnamed)),
+          sold("p-managed-4", 16, at("9", unnamed)),
+        );
+        await later("p");
+        await pass("p-more", "p");
+        await names("p-links-later");
+        await origins("p-origins-later");
+        await onBoth(
+          "UPDATE channels_ebay_card_origins SET confirmed_at=missing_at,attempts=3 WHERE item_id='item-p2'",
+        );
+        await answered("p", "p-some", "handled");
+        await answered("p", "p-rest", "handled");
+        await answered("p", "p-before", "record");
+        await onBoth("UPDATE channels_inventory_item_facts SET total_quantity=1 WHERE item_id='item-p2'");
+        ebay.sells("p", ...cards, sold("p-last", 10, at("2")));
+        await later("p");
+        await pass("p-answered", "p");
+        await origins("p-origins-answered");
+        await rest();
+        // The read of the last month finds an order by both its dates, and it is one sale.
+        await connected("p-twice");
+        const twice = await sells("p-twice", { listing: "1", item: "item-twice", total: 1 });
+        await inc.channels.query("DELETE FROM channels_ebay_sale_links WHERE connection_id=$1", [twice.connectionId]);
+        await inc.channels.query(
+          `INSERT INTO channels_ebay_listing_stock (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
+              storage_location_id,status,item_id,draft_id,position,asked_at,updated_at)
+            VALUES ($1,'1',$2,'{}','catalog-1','grade','storage-1','added','item-twice','draft-twice',1,$3,$3)`,
+          [twice.connectionId, twice.accountId, ago(days(2.8))],
+        );
+        await inc.channels.query(
+          "UPDATE channels_ebay_order_reads SET read_through=$2,recheck_through=$3,recheck_started_at=$4 WHERE connection_id=$1",
+          [twice.connectionId, lately(1), lately(days(3)), lately(180)],
+        );
+        await copy();
+        ebay.sells(
+          "p-twice",
+          sold("p-once", days(2.5), { ...at("1"), lastModifiedDate: ago(days(2.4)).toISOString() }),
+        );
+        await pass("p-twice", "p-twice");
+        await rest();
+        console.info("p: cards added from their listings");
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -2576,4 +2730,13 @@ const RECEIPTS: readonly string[] = [
   "n-woke=ran 2 2 2 | interval completed | n created 0.1..0.0, n open, known n-shipped, tell n-shipped | processed 2 | due in 5 min | n-1 recorded | n-1 ready accepted | item-n -1, n-1 sold 1 of 1 at 15.00 | accepted n-1 15.00+0.00 standard tracked, told of n-shipped applied",
   "n-wakes=channels channels.order-fulfillment-observation.accepted | channels channels.tracking-writeback.reported | inventory inventory.external-channel-sale.recorded | inventory inventory.item.adjusted",
   "n-incumbent-wakes=inventory inventory.external-channel-sale.recorded | inventory inventory.item.adjusted",
+  "p-added=ran 2 2 2 | interval completed | p created 1.2..0.0, p open, p created 1.2..1.0, p changed 1.2..1.0 | processed 2 | due in 5 min | p-all recorded, p-before in-check, p-both-1 recorded, p-both-2 recorded, p-managed-1 in-check, p-some in-check, p-uncounted in-check | p-all ready accepted, p-before check-sale, p-both-1 ready accepted, p-both-2 ready accepted, p-managed-1 check-sale, p-some check-sale, p-uncounted check-sale | asks: p-before ebay-order-in-check-interval, p-managed-1 ebay-order-in-check-interval, p-some ebay-order-in-check-interval, p-uncounted ebay-order-in-check-interval | item-p1 -1, p-all sold 1 of 1 at 15.00, item-p5 -1, p-both-1 sold 1 of 1 at 15.00, item-p5 -1, p-both-2 sold 1 of 1 at 15.00 | accepted p-all 15.00+0.00 standard tracked, accepted p-both-1 15.00+0.00 standard tracked, accepted p-both-2 15.00+0.00 standard tracked",
+  "p-links=1 added over | 2 added by its draft over | 3 added over | 5 added over | 6 added over | 9 added over",
+  "p-origins=1 sold missing due | 2 sold confirmed due | 3 sold missing before due | 4 seen | 5 sold missing due | 6 seen sold missing due | 7 | 8 sold missing due | 9 sold missing due",
+  "p-more=ran 1 1 1 | interval completed | p created 1.0..0.0, p open | processed 1 | due in 5 min | p-all recorded, p-before in-check, p-both-1 recorded, p-both-2 recorded, p-managed-2 recorded, p-managed-3 unmapped sku-missing, p-rest in-check, p-some in-check, p-uncounted in-check, p-unheard recorded | p-all ready accepted, p-before check-sale, p-both-1 ready accepted, p-both-2 ready accepted, p-managed-1 on-ebay, p-managed-2 ready accepted, p-managed-3 check-sale, p-rest check-sale, p-some check-sale, p-uncounted check-sale, p-unheard ready accepted | asks: p-before ebay-order-in-check-interval, p-managed-3 channel-order-unmapped, p-rest ebay-order-in-check-interval, p-some ebay-order-in-check-interval, p-uncounted ebay-order-in-check-interval | item-p8 -1, p-unheard sold 1 of 1 at 15.00, item-p9 -1, p-managed-2 sold 1 of 1 at 15.00 | accepted p-managed-2 15.00+0.00 standard tracked, accepted p-unheard 15.00+0.00 standard tracked",
+  "p-links-later=1 added over | 2 added by its draft over | 3 added over | 5 added over | 6 added over | 8 added over | 9 | 9 added over",
+  "p-origins-later=1 sold missing due | 2 sold missing due | 3 sold missing before due | 4 seen | 5 sold missing due | 6 seen sold missing due | 7 | 8 sold missing due | 9 sold missing due",
+  "p-answered=ran 1 1 1 | interval completed | p created 1.0..0.0, p open | processed 1 | due in 5 min | p-all recorded, p-before recorded, p-both-1 recorded, p-both-2 recorded, p-last recorded, p-managed-2 recorded, p-managed-3 unmapped sku-missing, p-rest in-check answered, p-some in-check answered, p-uncounted in-check, p-unheard recorded | p-all ready accepted, p-before ready accepted, p-both-1 ready accepted, p-both-2 ready accepted, p-last ready accepted, p-managed-1 on-ebay, p-managed-2 closed accepted, p-managed-3 closed, p-rest closed, p-some on-ebay, p-uncounted check-sale, p-unheard ready accepted | asks: p-managed-3 channel-order-unmapped, p-uncounted ebay-order-in-check-interval | item-p3 -1, p-before sold 1 of 1 at 15.00, item-p2 -1, p-last sold 1 of 1 at 15.00 | accepted p-before 15.00+0.00 standard tracked, accepted p-last 15.00+0.00 standard tracked",
+  "p-origins-answered=1 sold missing due | 2 sold missing confirmed due | 3 sold missing before due | 4 seen | 5 sold missing due | 6 seen sold missing due | 7 | 8 sold missing due | 9 sold missing due",
+  "p-twice=ran 1 1 1 | interval completed | p-twice created 3.0..1.0, p-twice changed 3.0..1.0 | processed 1 | due in 4 min | p-once recorded | item-twice -1, p-once sold 1 of 1 at 15.00",
 ];

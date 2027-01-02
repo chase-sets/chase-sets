@@ -240,6 +240,46 @@ topologySpreadConstraints:
 {{- end }}
 {{- end -}}
 
+{{- /*
+  Where a component runs beside others: it prefers the nodes of the components in `near`, and never runs on a node of
+  the ones in `neverBeside`. Kubernetes holds the second rule in both directions, so a component that has it needs a
+  lower priority than the ones it names, or it could keep them from starting.
+*/ -}}
+{{- define "chase-sets-platform.nodePlacement" -}}
+{{- $root := .root -}}
+{{- with .component.nodePlacement }}
+{{- if or $root.Values.global.previewStackColocation (not (empty $root.Values.global.affinity)) }}
+{{- fail "nodePlacement cannot be combined with global.affinity or global.previewStackColocation" }}
+{{- end }}
+affinity:
+{{- with .near }}
+  podAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+{{- range . }}
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+{{ include "chase-sets-platform.selectorLabels" (dict "root" $root "name" .) | nindent 14 }}
+{{- end }}
+{{- end }}
+{{- with .neverBeside }}
+{{- if ge (int (dig "value" 0 ($.component.priorityClass | default dict))) 0 }}
+{{- fail "nodePlacement.neverBeside needs a priorityClass with a value below 0" }}
+{{- end }}
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+{{- range . }}
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+{{ include "chase-sets-platform.selectorLabels" (dict "root" $root "name" .) | nindent 12 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "chase-sets-platform.previewStackAffinity" -}}
 {{- if .Values.global.previewStackColocation }}
 {{- if not (empty .Values.global.affinity) }}
@@ -266,10 +306,22 @@ affinity:
 {{- /*
   A preview release's worker runs the native Discovery host, which connects only
   verified: it trusts the CA preview-postgres.yaml issues for this release, for
-  this release's preview Postgres host only. So does a service's native host that opens databases.
+  this release's preview Postgres host only. So does a service's native host that opens databases, and a
+  Job's native command.
 */ -}}
-{{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (eq .name "platform-worker") -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
+{{- /*
+  job.nativeCommand runs in place of the component's command, without Node. It gets the signal of a pod that has
+  to end, and needs the time to let the worker come back.
+*/ -}}
+{{- $nativeCommand := "" -}}
+{{- if eq $component.kind "job" -}}
+{{- $nativeCommand = default "" $component.job.nativeCommand -}}
+{{- end -}}
+{{- if and $nativeCommand (not (hasKey $component "terminationGracePeriodSeconds")) -}}
+{{- fail "job.nativeCommand requires terminationGracePeriodSeconds, which must cover letting the worker come back" -}}
+{{- end -}}
+{{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (or (eq .name "platform-worker") (ne $nativeCommand "")) -}}
 {{- /*
   With nativeHost.enabled, a service's pod also runs that service's Rust host. It takes the
   component's port, answers what it owns and relays the rest over loopback to the component's
@@ -286,6 +338,14 @@ affinity:
 {{- end -}}
 {{- if le (int $nativeHost.upstreamDrainDelaySeconds) (int $nativeHost.drainDelaySeconds) -}}
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $component "preStopSleepSeconds" -}}
+{{- if or $nativeHost.enabled (lt (int $component.preStopSleepSeconds) 1) (not (hasKey $component "terminationGracePeriodSeconds")) -}}
+{{- fail "preStopSleepSeconds needs at least a second and a terminationGracePeriodSeconds, and no nativeHost" -}}
+{{- end -}}
+{{- if le (int $component.terminationGracePeriodSeconds) (int $component.preStopSleepSeconds) -}}
+{{- fail "terminationGracePeriodSeconds must be longer than preStopSleepSeconds" -}}
 {{- end -}}
 {{- end -}}
 {{- $nativeHostPreviewCa := and $nativeHost.enabled $nativeHost.componentEnv $root.Values.previewPostgres.enabled -}}
@@ -315,6 +375,10 @@ affinity:
 {{ toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
+{{- include "chase-sets-platform.nodePlacement" . }}
+{{- if $component.priorityClass }}
+priorityClassName: {{ include "chase-sets-platform.componentName" (dict "root" $root "name" .name) | quote }}
+{{- end }}
 {{- with $root.Values.global.tolerations }}
 tolerations:
 {{ toYaml . | nindent 2 }}
@@ -332,7 +396,11 @@ containers:
       - "sh"
       - "-lc"
     args:
-      {{- if $isQuiesceJob }}
+      {{- if and $isQuiesceJob $nativeCommand }}
+      - {{ printf "exec /usr/local/bin/chase-sets-platform-api workers-stopped -- %s" $nativeCommand | quote }}
+      {{- else if $nativeCommand }}
+      - {{ printf "exec %s" $nativeCommand | quote }}
+      {{- else if $isQuiesceJob }}
       - {{ printf "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- %s" $component.command | quote }}
       {{- else }}
       - {{ $component.command | quote }}
@@ -408,6 +476,15 @@ containers:
       preStop:
         exec:
           command: ["sleep", {{ int $nativeHost.upstreamDrainDelaySeconds | quote }}]
+    {{- else if hasKey $component "preStopSleepSeconds" }}
+    {{- /*
+      The ingress still sends requests here until it has heard that the pod is going. The kubelet
+      does the waiting, so the image needs no sleep program.
+    */}}
+    lifecycle:
+      preStop:
+        sleep:
+          seconds: {{ int $component.preStopSleepSeconds }}
     {{- end }}
     {{- with $component.resources }}
     resources:

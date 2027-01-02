@@ -5,7 +5,9 @@ pub mod changes;
 mod issues;
 
 use crate::{
-    NAME, account, evidence_policy, listing, listings, offers, reviews,
+    NAME, account,
+    evidence_policy::{self, Search},
+    listing, listings, offers, reviews,
     routes::{
         AVAILABILITY, EVIDENCE, FEE_LOCKS, LISTING, LISTINGS, LISTINGS_VIEW, MATCH, MATCHES, RATED,
         RECEIVED, REVIEW, REVIEWS, SELECTORS, STOCK, SUBMITTED, SUBMITTED_ONE, UNLISTED,
@@ -133,7 +135,14 @@ impl Agents {
             }
             GET_UNLISTED => self.unlisted(call).await,
             GET_POLICY => Stopped::of(evidence_policy::overview(db).await?),
-            GET_SELECTORS => Stopped::of(evidence_policy::selectors(db).await?),
+            GET_SELECTORS => {
+                let words = call.text("search").unwrap_or_default();
+                let search = Search {
+                    words: &words,
+                    ..Search::default()
+                };
+                Stopped::of(evidence_policy::selectors(db, &search).await?)
+            }
             _ => Err(Failed("a tool nobody runs".into()).into()),
         }
     }
@@ -335,6 +344,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

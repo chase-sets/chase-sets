@@ -977,7 +977,7 @@ fn the_typescript_is_the_one_this_follows() {
             OVERRIDE_RUNTIME,
             "    execute: async ({ key, command, context }) => {",
             "\n    loadAt: ",
-            0x74da_1016_b42b_47cb,
+            0x29ef_e564_e541_4840,
         ),
         (
             OVERRIDE_RUNTIME,
@@ -1260,7 +1260,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_CSV,
             "function validateRow(",
             "\nfunction csvCell(",
-            0x027d_6364_e6a3_68a4,
+            0x4305_0d82_8393_f050,
         ),
         (
             BULK_CSV,

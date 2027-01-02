@@ -347,6 +347,67 @@ describe("static worker job registry", () => {
     await expect(runner.runOnce()).rejects.toThrow("1 interrupted order creation(s)");
   });
 
+  it("tells Catalog's bulk promotion how far the admin item list, search and the item pages are behind", async () => {
+    const input = censusInput("proof");
+    const reader = (targetContextName: string, projectionName: string, checkpoint: string) => ({
+      targetContextName,
+      projectionName,
+      subscriptionRunners: [
+        { sourceContextName: "marketplace", refreshStatus: vi.fn(), getSourcePool: vi.fn() },
+        {
+          sourceContextName: "catalog",
+          refreshStatus: vi.fn(async () => ({ lastGlobalPosition: checkpoint })),
+          getSourcePool: () => ({ query: async () => ({ rows: [{ last: "9000" }] }) }),
+        },
+      ],
+    });
+    const readers = [
+      reader("catalog", "catalog-admin-catalog-item-projection", "9000"),
+      reader("discovery", "discovery-search-item-projection", "7500"),
+      reader("discovery", "discovery-item-detail-projection", "8900"),
+    ];
+    const held: boolean[] = [];
+    const processNextBulkReviewJob = vi.fn(
+      async ({ promotionReaderWait }: { promotionReaderWait: { claimed(): void; holds(): Promise<boolean> } }) => {
+        promotionReaderWait.claimed();
+        held.push(await promotionReaderWait.holds());
+        return 0;
+      },
+    );
+    const lanes = Object.values(
+      createPlatformWorkerJobComposition(
+        {
+          ...input,
+          services: { ...input.services, catalog: { sourceObservations: { processNextBulkReviewJob } } },
+          runtime: { ...input.runtime, projectionGroups: readers as never },
+        },
+        censusRetention,
+      ),
+    )
+      .flat()
+      .filter(({ name }) => name.startsWith("job:catalog.source-observation-bulk-jobs.lane-"));
+    expect(lanes).toHaveLength(2);
+
+    for (const lane of lanes) await lane.runOnce();
+
+    // Both lanes share one wait, and so one read.
+    expect(held).toEqual([true, true]);
+    for (const { subscriptionRunners } of readers) {
+      expect(subscriptionRunners[0]!.refreshStatus).not.toHaveBeenCalled();
+      expect(subscriptionRunners[1]!.refreshStatus).toHaveBeenCalledExactlyOnceWith({ sourceHead: false });
+    }
+    expect(input.logger.info).toHaveBeenCalledWith(
+      "Catalog bulk promotion is waiting for search and item pages to catch up.",
+      expect.objectContaining({
+        readers: [
+          { reader: "catalog.catalog-admin-catalog-item-projection", eventsBehind: "0" },
+          { reader: "discovery.discovery-search-item-projection", eventsBehind: "1500" },
+          { reader: "discovery.discovery-item-detail-projection", eventsBehind: "100" },
+        ],
+      }),
+    );
+  });
+
   it("worker factory and scheduled job ownership is complete", async () => {
     expect(baseline.head).toBe("7102e3d56ac12516cde7ee3ef8638c4afd38bfa5");
     for (const { contextName, manifest, module } of registry) {

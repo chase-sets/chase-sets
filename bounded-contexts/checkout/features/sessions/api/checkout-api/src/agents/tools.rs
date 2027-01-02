@@ -151,7 +151,7 @@ impl AgentCart {
             Stop::Refused(_, words) => Stopped::Told(words),
             Stop::Failed(failed) => Stopped::Failed(failed),
         })?;
-        let done = done(&result)?;
+        let done = done(&result.result)?;
         // A new line has its id from the cart, and what was changed is told by what was asked.
         let (line, status) = match call.tool.name {
             ADD => (&done["lineId"], done["status"].clone()),
@@ -175,7 +175,7 @@ impl AgentCart {
     }
 }
 
-fn told(words: &str) -> Stopped {
+pub(super) fn told(words: &str) -> Stopped {
     Stopped::Told(words.to_owned())
 }
 
@@ -326,6 +326,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
@@ -333,7 +334,7 @@ mod tests {
     fn refusal<T: std::fmt::Debug>(told: Result<T, Stopped>) -> String {
         match told.unwrap_err() {
             Stopped::Told(words) => words,
-            Stopped::Failed(failed) | Stopped::Provider(_, failed) => failed.0,
+            Stopped::Failed(failed) | Stopped::Provider { why: failed, .. } => failed.0,
             Stopped::Relayed => "relayed".into(),
         }
     }

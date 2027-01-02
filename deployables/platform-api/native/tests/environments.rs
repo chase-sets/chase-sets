@@ -3,13 +3,17 @@
 //! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
-use chase_sets_platform_api::{CONTEXTS, config::Config};
+use chase_sets_auth_api::persona::VERIFIER;
+use chase_sets_platform_api::{CONTEXTS, called, config::Config, streams::ROUTES};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
+use serde_json::Value;
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
 const PRODUCTION: &str =
     include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
+/// Every tool as the TypeScript catalog has it.
+const TOOLS: &str = include_str!("../src/agent_tools/services.json");
 /// What the chart gives every environment that says nothing else.
 const CHART: &str = include_str!("../../../../infrastructure/helm/platform/values.yaml");
 
@@ -36,9 +40,17 @@ const CHANGES: &[&str] = &[
     "DELETE /api/marketplace/account/order-capacity",
     "DELETE /api/public-presence/admin/promo-bar-messages/{messageId}",
     "DELETE /api/public/catalog/operator-session/grant",
+    "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
+    "POST /api/authenticity/cases",
+    "POST /api/authenticity/cases/{id}/forward",
+    "POST /api/authenticity/cases/{id}/inbound-tracking",
+    "POST /api/authenticity/cases/{id}/inspection/start",
+    "POST /api/authenticity/cases/{id}/receive",
+    "POST /api/authenticity/cases/{id}/return",
+    "POST /api/authenticity/cases/{id}/verdict",
     "POST /api/catalog/alias-review/commands",
     "POST /api/catalog/attention-queue/commands",
     "POST /api/catalog/blueprints",
@@ -202,6 +214,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/{id}/revoke",
     "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/agreements/accept",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/consents/{id}/withdraw",
     "POST /api/identity/invitations",
@@ -217,6 +230,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/users/{id}/contact-methods/{contactMethodId}/verify",
     "POST /api/identity/users/{id}/reactivate",
     "POST /api/identity/users/{id}/suspend",
+    "POST /api/inventory/channel-skus/tcgplayer/confirm-printings",
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
@@ -241,6 +255,20 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/switching-tools/activate",
     "POST /api/marketplace/account/bulk-reprice",
     "POST /api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel",
+    "POST /api/marketplace/account/cart",
+    "POST /api/marketplace/account/cart/bulk",
+    "POST /api/marketplace/account/cart/commands",
+    "POST /api/marketplace/account/cart/readiness",
+    "POST /api/marketplace/account/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/account/cart/{lineId}/quantity",
+    "POST /api/marketplace/account/cart/{lineId}/remove",
+    "POST /api/marketplace/account/checkout-sessions",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-option",
     "POST /api/marketplace/account/economics/overrides/clear",
     "POST /api/marketplace/account/economics/overrides/clear-all",
     "POST /api/marketplace/account/economics/overrides/set",
@@ -274,6 +302,7 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/account/offers/submitted/{id}/resume",
     "POST /api/marketplace/account/offers/submitted/{id}/withdraw",
     "POST /api/marketplace/account/order-capacity",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/pricing-health/{policyId}/apply-goal",
     "POST /api/marketplace/account/pricing-health/{policyId}/compare",
     "POST /api/marketplace/account/pricing-health/{policyId}/compute",
@@ -333,6 +362,11 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/account/sales/shipments/{id}/packing/start",
     "POST /api/marketplace/account/sales/shipments/{id}/return",
     "POST /api/marketplace/account/sales/{id}/cancel",
+    "POST /api/marketplace/account/sell-list",
+    "POST /api/marketplace/account/sell-list/commands",
+    "POST /api/marketplace/account/sell-list/confirm",
+    "POST /api/marketplace/account/sell-list/readiness",
+    "POST /api/marketplace/account/sell-list/{lineId}/remove",
     "POST /api/marketplace/account/unlisted-stock",
     "POST /api/marketplace/account/unlisted-stock/confirm",
     "POST /api/marketplace/account/unlisted-stock/prices",
@@ -344,8 +378,21 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
     "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
     "POST /api/marketplace/google-shopping/sync-jobs",
+    "POST /api/marketplace/guest/cart",
+    "POST /api/marketplace/guest/cart/bulk",
+    "POST /api/marketplace/guest/cart/commands",
+    "POST /api/marketplace/guest/cart/merge-to-account",
+    "POST /api/marketplace/guest/cart/readiness",
+    "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/guest/cart/{lineId}/quantity",
+    "POST /api/marketplace/guest/cart/{lineId}/remove",
     "POST /api/marketplace/guest/listing-draft-intents",
     "POST /api/marketplace/guest/product-alert-intents",
+    "POST /api/marketplace/guest/sell-list",
+    "POST /api/marketplace/guest/sell-list/commands",
+    "POST /api/marketplace/guest/sell-list/merge-to-account",
+    "POST /api/marketplace/guest/sell-list/readiness",
+    "POST /api/marketplace/guest/sell-list/{lineId}/remove",
     "POST /api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft",
     "POST /api/marketplace/listing-evidence-policy/drafts",
     "POST /api/marketplace/listing-evidence-policy/drafts/{id}/activate",
@@ -411,9 +458,25 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",
+    "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
     "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
+    "POST /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release",
+    "POST /api/settlement/clearance-policy",
+    "POST /api/settlement/payout-bounds-policy",
+    "POST /api/settlement/payouts/reconciliation/run",
+    "POST /api/settlement/wallet-adjustments",
+    "POST /api/settlement/wallet-adjustments/preview",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reject",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
+    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
+    "POST /api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
+    "POST /mcp",
     "PUT /api/catalog/blueprints/{id}",
     "PUT /api/catalog/blueprints/{id}/dimensions",
     "PUT /api/catalog/blueprints/{id}/fields",
@@ -458,12 +521,16 @@ const CHANGES: &[&str] = &[
     "PUT /api/platform/rate-limit-policy/{id}",
     "PUT /api/platform/support-deadline-policy/{id}",
     "PUT /api/public-presence/admin/promo-bar-messages/{messageId}",
+    "PUT /api/settlement/clearance-policy/{id}",
+    "PUT /api/settlement/payout-bounds-policy/{id}",
 ];
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key.
+    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
+    // staging alone.
+    "POST /api/auth/staging-persona-sign-in",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -487,6 +554,177 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    // And this starts a payment after it has made the orders.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
+];
+
+/// The tools of agents that previews leave to the TypeScript API although they are written here. A tool whose route
+/// is not answered goes here with it.
+const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
+    // Without `catalog-providers`.
+    "catalog.confirm-scope-sync-batch",
+    "catalog.create-scopes-from-proposals",
+    "catalog.preview-scope-sync-batch",
+    "catalog.run-provider-refresh",
+    // Without the account at the carrier.
+    "checkout.select-saved-address",
+    "fulfillment.advance-shipment",
+    "fulfillment.purchase-label",
+    "fulfillment.void-label",
+    // Without `seller-desk`.
+    "marketplace.get-seller-attention-queue",
+    // Without a key of this host's own at Stripe.
+    "payments.confirm-payment-method-setup",
+    "payments.start-payment-method-setup",
+    "settlement.create-payout-onboarding-link",
+    "settlement.refresh-readiness",
+    "settlement.request-payout",
+];
+
+/// Those that staging leaves besides.
+const TOOLS_NOT_IN_STAGING: &[&str] = &[
+    // With `auth:writes`.
+    "auth.revoke-session",
+    "auth.switch-session-account",
+    // With the item search, which asks Voyage.
+    "discovery.get-chatgpt-product-feed",
+    "discovery.search-market",
+    // With `auth:writes`, which sends the link.
+    "identity.create-and-send-invitation",
+    "identity.resend-and-send-invitation",
+];
+
+/// The tools staging answers natively that change something or tell what not everybody may know. A tool whose route is
+/// native already would be answered with its release, so it goes here, or its route into the exceptions, when that was
+/// decided.
+const RISKY_TOOLS_IN_STAGING: &[&str] = &[
+    "catalog.archive-blueprint",
+    "catalog.archive-category",
+    "catalog.archive-item",
+    "catalog.archive-product-measure-profile",
+    "catalog.assign-blueprint",
+    "catalog.assign-category",
+    "catalog.attach-component",
+    "catalog.cancel-merge-candidate-bulk-job",
+    "catalog.cancel-scope-sync-batch",
+    "catalog.clear-field-value",
+    "catalog.clear-image-fallback",
+    "catalog.confirm-bulk-blueprint-lifecycle",
+    "catalog.confirm-bulk-catalog-item-edit",
+    "catalog.confirm-bulk-catalog-item-lifecycle",
+    "catalog.confirm-bulk-category-lifecycle",
+    "catalog.confirm-bulk-publish-catalog-items",
+    "catalog.create-blueprint",
+    "catalog.create-category",
+    "catalog.create-item",
+    "catalog.create-product-measure-profile",
+    "catalog.create-reference-record",
+    "catalog.deprecate-blueprint",
+    "catalog.deprecate-category",
+    "catalog.detach-component",
+    "catalog.detach-promotion-target-reference",
+    "catalog.link-external-catalog-item-reference",
+    "catalog.link-external-product-reference",
+    "catalog.pause-provider-refresh",
+    "catalog.propose-scope-mapping",
+    "catalog.publish-blueprint",
+    "catalog.publish-category",
+    "catalog.publish-item",
+    "catalog.publish-reference-record",
+    "catalog.remove-category",
+    "catalog.remove-draft-item",
+    "catalog.replace-product-contents",
+    "catalog.resume-provider-refresh",
+    "catalog.resume-scope-sync-batch",
+    "catalog.retry-scope-sync-unit",
+    "catalog.review-scope-mappings",
+    "catalog.revise-blueprint",
+    "catalog.revise-category",
+    "catalog.revise-item-metadata",
+    "catalog.revise-product-measure-profile",
+    "catalog.set-blueprint-dimensions",
+    "catalog.set-blueprint-fields",
+    "catalog.set-blueprint-product-resolution-rules",
+    "catalog.set-field-value",
+    "catalog.set-image-fallback",
+    "catalog.set-image-urls",
+    "catalog.set-tags",
+    "catalog.unlink-external-catalog-item-reference",
+    "catalog.unlink-external-product-reference",
+    "checkout.add-cart-line",
+    "checkout.cancel-session",
+    "checkout.remove-cart-line",
+    "checkout.update-cart-line",
+    "discovery.enqueue-google-shopping-diagnostics-refresh",
+    "discovery.enqueue-google-shopping-dry-run-full-sync",
+    "discovery.enqueue-google-shopping-dry-run-maintenance-sync",
+    "fulfillment.cancel-shipment",
+    "fulfillment.complete-return-intake",
+    "fulfillment.correct-return-intake",
+    "fulfillment.dispatch-shipment",
+    "fulfillment.raise-shipment-exception",
+    "fulfillment.reconcile-unidentified-return-package",
+    "fulfillment.record-unidentified-return-package",
+    "fulfillment.update-channel-shipping-preferences",
+    "identity.add-user-contact-method",
+    "identity.assign-account-badge",
+    "identity.cancel-invitation",
+    "identity.change-membership-role",
+    "identity.close-account",
+    "identity.create-invitation",
+    "identity.decline-invitation",
+    "identity.disable-user-auth-method",
+    "identity.enable-user-auth-method",
+    "identity.reactivate-account",
+    "identity.reactivate-user",
+    "identity.reinstate-membership",
+    "identity.remove-account-badge",
+    "identity.resend-invitation",
+    "identity.revoke-api-key",
+    "identity.revoke-membership",
+    "identity.suspend-account",
+    "identity.suspend-user",
+    "identity.update-account-profile",
+    "identity.update-user-profile",
+    "identity.verify-user-contact-method",
+    "inventory.add-stock",
+    "inventory.adjust-item",
+    "inventory.commit-import-batch",
+    "inventory.complete-recovered-item-authenticity-review",
+    "inventory.correct-recovered-item-source",
+    "inventory.create-import-batch",
+    "inventory.decide-recovered-item-disposition",
+    "inventory.identify-recovered-item",
+    "inventory.inspect-recovered-item",
+    "inventory.merge-recovered-item",
+    "inventory.record-recovered-item-disposition-authority",
+    "inventory.record-recovered-item-value",
+    "inventory.require-recovered-item-authenticity-review",
+    "marketplace.accept-offer",
+    "marketplace.activate-listing-evidence-policy-draft",
+    "marketplace.confirm-unlisted-stock-listings",
+    "marketplace.counter-offer",
+    "marketplace.create-listing",
+    "marketplace.create-listing-evidence-policy-draft",
+    "marketplace.create-listing-evidence-policy-rollback-draft",
+    "marketplace.decline-offer",
+    "marketplace.publish-listing",
+    "marketplace.reject-listing-evidence-policy-draft",
+    "marketplace.set-unlisted-stock-prices",
+    "marketplace.start-unlisted-stock-review",
+    "marketplace.submit-offer",
+    "marketplace.unpublish-listing",
+    "marketplace.update-listing-price",
+    "marketplace.update-offer-price",
+    "marketplace.validate-listing-evidence-policy-draft",
+    "ordering.activate-postage-policy",
+    "ordering.clone-postage-policy",
+    "ordering.create-postage-policy",
+    "ordering.retire-postage-policy",
+    "ordering.revise-postage-policy",
+    "settlement.release-support-hold",
+    "settlement.return-kept-funding-facts",
+    "settlement.set-aside-kept-funding-fact",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -526,6 +764,88 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/collections/saved-lists",
             "/api/collections/saved-lists/{listId}",
             "/api/collections/saved-lists/{listId}/valuation",
+        ],
+    ),
+    (
+        "commercial-terms",
+        &[
+            "/api/commercial-terms/agreements",
+            "/api/commercial-terms/agreements/account-options",
+            "/api/commercial-terms/agreements/{id}",
+            "/api/commercial-terms/authenticity-fee",
+            "/api/commercial-terms/authenticity-fee/{id}",
+            "/api/commercial-terms/checkout-processing-fee",
+            "/api/commercial-terms/checkout-processing-fee/{id}",
+            "/api/commercial-terms/home",
+            "/api/commercial-terms/schedules",
+            "/api/commercial-terms/schedules/{id}",
+            "/api/public/commercial-terms/marketplace-sales-fee-schedule",
+        ],
+    ),
+    (
+        "customer-feedback",
+        &[
+            "/api/customer-feedback",
+            "/api/customer-feedback/attention",
+            "/api/customer-feedback/attention/export",
+            "/api/customer-feedback/export",
+            "/api/customer-feedback/export/{exportId}",
+            "/api/customer-feedback/privacy/audit",
+            "/api/customer-feedback/privacy/responses/{invitationId}",
+        ],
+    ),
+    (
+        "identity",
+        &[
+            "/api/identity/access-hub",
+            "/api/identity/access-hub/accounts/{accountId}",
+            "/api/identity/access-hub/users/{userId}/account",
+            "/api/identity/account-capabilities/{accountId}/{capabilityKey}",
+            "/api/identity/account-management/attempts",
+            "/api/identity/accounts",
+            "/api/identity/accounts/{accountId}/shipping-addresses",
+            "/api/identity/accounts/{id}",
+            "/api/identity/api-keys",
+            "/api/identity/api-keys/{id}",
+            "/api/identity/consents",
+            "/api/identity/consents/agreements",
+            "/api/identity/consents/terms-of-service",
+            "/api/identity/current-actor-display",
+            "/api/identity/invitations",
+            "/api/identity/invitations/{id}",
+            "/api/identity/memberships",
+            "/api/identity/memberships/{id}",
+            "/api/identity/preferences",
+            "/api/identity/users",
+            "/api/identity/users/{id}",
+            "/api/public/identity/founders-cohort",
+        ],
+    ),
+    (
+        "inventory",
+        &[
+            "/api/inventory/catalog-items/{id}",
+            "/api/inventory/channel-skus",
+            "/api/inventory/channel-skus/items",
+            "/api/inventory/import-batches",
+            "/api/inventory/import-batches/exports/native-csv",
+            "/api/inventory/import-batches/jobs/{jobId}",
+            "/api/inventory/import-batches/sources",
+            "/api/inventory/import-batches/templates/native-csv",
+            "/api/inventory/import-batches/{id}",
+            "/api/inventory/items",
+            "/api/inventory/items/{id}",
+            "/api/inventory/items/{itemId}/channel-stock-allocation",
+            "/api/inventory/mutation-attempts/{id}",
+            "/api/inventory/recovered-items",
+            "/api/inventory/recovered-items/metrics",
+            "/api/inventory/recovered-items/{id}",
+            "/api/inventory/restock-decisions",
+            "/api/inventory/stock-intake/cards",
+            "/api/inventory/storage-locations",
+            "/api/inventory/switching-tools",
+            "/api/inventory/switching-tools/template.csv",
+            "/api/inventory/turnaround",
         ],
     ),
     (
@@ -651,6 +971,14 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// The platform's own database, which also turns open streams on where the limiter does not keep them away.
+const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
+fn is_given_control(values: &str) -> bool {
+    let named = format!("- \"{CONTROL}\"");
+    values.lines().any(|line| line.trim() == named)
+}
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -671,21 +999,50 @@ fn charted(values: &str, name: &str) -> Option<String> {
     setting(values, name).or_else(given)
 }
 
-/// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
+/// Whether the chart gives this host a setting of the TypeScript API.
+fn is_given(values: &str, name: &str) -> bool {
+    let (_, named) = values.split_once("componentEnv:\n").unwrap();
+    let mut names = named
+        .lines()
+        .map_while(|line| line.trim().strip_prefix("- \"")?.strip_suffix('"'));
+    names.any(|given| given == name)
+}
+
+/// How a host with these values starts. Every context's database has one address here, whether or not the chart gives
+/// it one, and the platform's own only where the chart does.
 fn configured(values: &str) -> Config {
+    lacking(values, "")
+}
+
+/// The same where somebody has not given the environment one of its settings.
+fn lacking(values: &str, absent: &str) -> Config {
+    // The chart tells it to a host that makes Auth's changes.
+    let is_named = |list: &str, one: &str| {
+        setting(values, list).is_some_and(|said| said.split(',').any(|it| it.trim() == one))
+    };
+    let has_drill = values.contains(VERIFIER)
+        && is_named("PLATFORM_API_NATIVE_CONTEXTS", "auth")
+        && !is_named("PLATFORM_API_NATIVE_EXCEPT", "auth:writes");
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
+        CONTROL if is_given_control(values) => {
+            Some("postgresql://nobody@localhost:1/control".into())
+        }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
-        // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
-        _ if is_control(name) => charted(values, name),
+        "REALTIME_STREAM_LIMITER" => charted(values, name),
+        // Set where the connector's drill signs in, and no host starts with it that is not staging's.
+        VERIFIER => has_drill.then(|| "0".repeat(64)),
+        "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        // The host leaves the search to the TypeScript API over a number that it cannot read.
+        _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
+        let is_one = is_one && name != VERIFIER && name != absent && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -742,6 +1099,12 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[test]
+fn the_connectors_drill_signs_in_in_staging_alone() {
+    let told = [STAGING, PREVIEW, PRODUCTION].map(|values| values.contains(VERIFIER));
+    assert_eq!(told, [true, false, false]);
+}
+
+#[test]
 fn a_change_is_native_in_staging_only_where_that_was_decided() {
     assert_eq!(changes(STAGING), CHANGES);
 }
@@ -761,7 +1124,9 @@ fn a_preview_makes_every_change_of_the_contexts_it_answers() {
         .filter(|change| !made.contains(change))
         .collect();
     left.sort();
-    assert_eq!(left, NOT_IN_PREVIEWS);
+    let mut kept = NOT_IN_PREVIEWS.to_vec();
+    kept.sort_unstable();
+    assert_eq!(left, kept);
 }
 
 #[test]
@@ -771,6 +1136,27 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
         .map(|&(name, paths)| (name, paths.to_vec()))
         .collect();
     assert_eq!(reads(PRODUCTION), decided);
+}
+
+/// Staging signs nobody in here. Signing in with another company begins and ends with a `GET`, so what leaves the
+/// changes to the TypeScript API does not cover it.
+#[test]
+fn staging_reads_who_somebody_is_and_signs_nobody_in() {
+    let all = reads(STAGING);
+    let (_, auth) = all.iter().find(|(name, _)| *name == "auth").unwrap();
+    assert_eq!(
+        auth,
+        &[
+            "/api/auth/admin/session",
+            "/api/auth/guest-checkout/contact",
+            "/api/auth/passkeys",
+            "/api/auth/password",
+            "/api/auth/session",
+            "/api/auth/sessions",
+            "/api/auth/sessions/{id}",
+            "/api/auth/social/providers",
+        ],
+    );
 }
 
 /// A read that follows a change waits for the events of it that a projection handles, and only the database of the
@@ -794,9 +1180,39 @@ fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
     }
 }
 
+/// So that a context this host gains is tried in the browser suites that it answers alone.
+#[test]
+fn the_development_stack_knows_every_context() {
+    let listed = include_str!("../../../../scripts/dev-native-api.mjs")
+        .split_once("export const contextsInNoPreview = [")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .expect("the list")
+        .0
+        .replace("healthContext", "\"platform-health\"");
+    let mut known: Vec<_> = listed.split('"').skip(1).step_by(2).collect();
+    let previews = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").expect("previews name some");
+    known.extend(previews.split(','));
+    known.sort_unstable();
+    let mut all: Vec<_> = CONTEXTS.iter().map(|one| one.mount.name).collect();
+    all.sort_unstable();
+    assert_eq!(known, all);
+}
+
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
+}
+
+/// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
+/// Staging and previews count the calls of agents' tools there, and previews their open streams.
+#[test]
+fn production_counts_nothing_natively() {
+    for values in [STAGING, PREVIEW] {
+        assert!(configured(values).streams.is_some());
+    }
+    assert!(configured(PRODUCTION).streams.is_none());
+    // Only changes read it, and production makes none.
+    assert!(!is_given_control(PRODUCTION));
 }
 
 /// It tells how this process is, and whoever asks means the TypeScript API behind it.
@@ -810,4 +1226,58 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
                 .any(|name| name.trim() == "platform-health")
         );
     }
+}
+
+/// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
+#[test]
+fn only_previews_answer_with_streams() {
+    for (values, all) in [(STAGING, 0), (PREVIEW, ROUTES.len()), (PRODUCTION, 0)] {
+        let config = configured(values);
+        let rules = config.ownership.answered();
+        let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
+        assert_eq!(streams.count(), all);
+    }
+}
+
+/// The tools that do more than read what is harmless, by what their contexts say.
+fn risky() -> Vec<String> {
+    let catalog: Value = serde_json::from_str(TOOLS).unwrap();
+    let services = catalog["services"].as_array().unwrap().iter();
+    let tools = services.flat_map(|service| service["tools"].as_array().unwrap());
+    let risky = tools.filter(|tool| tool["risk"] != "read");
+    let names = risky.map(|tool| tool["name"].as_str().unwrap().to_owned());
+    names.collect()
+}
+
+/// What a tool needs and a host lacks leaves the tool to the TypeScript API without a word, so it is said here.
+#[tokio::test]
+async fn agents_are_answered_by_every_tool_but_these() {
+    let [answered, left] = called(&configured(PREVIEW)).unwrap();
+    assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
+    assert!(answered.len() > 200, "{}", answered.len());
+
+    // Without the key of who knows what words mean, each tool that searches goes where the item search goes.
+    let [fewer, left] = called(&lacking(PREVIEW, "VOYAGE_API_KEY")).unwrap();
+    let went = left
+        .iter()
+        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(*name));
+    assert!(
+        went.eq([
+            "discovery.get-chatgpt-product-feed",
+            "discovery.search-market"
+        ]
+        .iter())
+    );
+    assert_eq!(fewer.len() + 2, answered.len());
+
+    let [answered, left] = called(&configured(STAGING)).unwrap();
+    let mut both = [TOOLS_NOT_IN_PREVIEWS, TOOLS_NOT_IN_STAGING].concat();
+    both.sort_unstable();
+    assert_eq!(left, both);
+    let risky = risky();
+    let careful = answered
+        .into_iter()
+        .filter(|name| risky.iter().any(|one| one == name));
+    assert_eq!(careful.collect::<Vec<_>>(), RISKY_TOOLS_IN_STAGING);
+    assert_eq!(called(&configured(PRODUCTION)), None);
 }

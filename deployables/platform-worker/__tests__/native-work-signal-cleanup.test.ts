@@ -23,7 +23,7 @@ describe("native work signal cleanup", () => {
     const store = createPostgresWorkSignalStore({ query } as unknown as PgTransactionalPool, { now: () => now });
     await store.cleanupExpiredWorkSignals();
 
-    const order = ["RECLAIM", "EXPIRE", "PINNED", "PRUNE", "READINESS", "WAITERS"];
+    const order = ["RECLAIM", "EXPIRE", "PINNED", "PRUNE", "READINESS"];
     expect(sent.map(({ sql }) => sql)).toEqual(order.map(statement));
     const limit = number("LIMIT");
     const orphaned = new Date(now.getTime() - number("ORPHAN_AGE_MS")).toISOString();
@@ -32,7 +32,6 @@ describe("native work signal cleanup", () => {
       [at, orphaned, number("ORPHANS"), number("TERMINATION_MS")],
       [at, limit],
       [at],
-      [at, limit],
       [at, limit],
       [at, limit],
     ]);

@@ -56,6 +56,9 @@ pub struct ToolCall {
     pub is_repeat: bool,
     /// The origin the caller used.
     pub origin: String,
+    /// Where the caller is, if the proxy in front says so, for a limit that counts by it. It is not to be logged or
+    /// told.
+    pub address: Option<String>,
     pub trace: Option<Trace>,
 }
 
@@ -158,12 +161,17 @@ pub enum Stopped {
     Told(String),
     /// The caller is told that something failed here, and only the log says what.
     Failed(Failed),
-    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing: a change,
-    /// or a call that sent something that may be stored, has failed here.
+    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing, and for
+    /// [`Runs::admit`]: a change that has begun, or a call that sent something that may be stored, has failed here.
     Relayed,
     /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
     /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
-    Provider(Option<&'static str>, Failed),
+    Provider {
+        words: Option<&'static str>,
+        /// Whether it may have done what it was asked, since it did not clearly refuse: `isProviderOutcomeUnknown`.
+        is_unclear: bool,
+        why: Failed,
+    },
 }
 
 impl Stopped {
@@ -171,10 +179,26 @@ impl Stopped {
         Self::Told(words.to_owned())
     }
 
-    /// What a route answers, for an agent, who is refused in the same words. What failed there failed here.
+    /// Whether nobody knows if the call changed something. Then its key never runs it again.
+    pub fn is_unknown(&self) -> bool {
+        match self {
+            Self::Told(_) => false,
+            Self::Failed(_) | Self::Relayed => true,
+            Self::Provider { is_unclear, .. } => *is_unclear,
+        }
+    }
+
+    /// What a route answers, for an agent, who is refused in the same words. What failed there failed here, and so did
+    /// what may be stored although it was refused: a refusal is kept under the key of its call.
     pub fn of(answer: Answer) -> Result<Value, Self> {
+        if answer.is_relayed() {
+            return Err(Self::Relayed);
+        }
         if answer.status.is_success() {
             return Ok(answer.body);
+        }
+        if answer.is_unconfirmed() {
+            return Err(Failed("nobody knows whether a change was stored".into()).into());
         }
         let words = answer.body["error"]["message"].as_str();
         let words = words.filter(|_| answer.status.is_client_error());
@@ -207,7 +231,13 @@ pub trait Runs: Send + Sync {
         Some(&[])
     }
 
-    /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
+    /// Whether these tools may take longer than others, as [`crate::Answers::is_slow`] says it of routes.
+    fn is_slow(&self) -> bool {
+        false
+    }
+
+    /// Refuses a call before its key counts as used, or leaves it to the TypeScript API. It stores nothing and asks
+    /// nobody but the databases.
     fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
         Box::pin(std::future::ready(Ok(())))
     }
@@ -240,6 +270,7 @@ mod tests {
             is_operators: false,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }
@@ -328,7 +359,16 @@ mod tests {
     fn a_refusal_has_the_words_of_its_route() {
         assert_eq!(Stopped::of(Answer::ok(json!([1]))), Ok(json!([1])));
         let refused = Answer::error(StatusCode::NOT_FOUND, "not_found", "Not here.");
-        assert_eq!(Stopped::of(refused), Err(Stopped::told("Not here.")));
+        assert_eq!(
+            Stopped::of(refused.clone()),
+            Err(Stopped::told("Not here."))
+        );
+        let unconfirmed = refused.clone().unconfirmed();
+        assert_eq!(
+            (unconfirmed.status, &unconfirmed.body),
+            (refused.status, &refused.body)
+        );
+        assert!(matches!(Stopped::of(unconfirmed), Err(Stopped::Failed(_))));
         for (status, body) in [
             (StatusCode::CONFLICT, Value::Null),
             (

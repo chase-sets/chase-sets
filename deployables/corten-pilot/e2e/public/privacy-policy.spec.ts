@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// Real-browser proof of /privacy while its text is approved by the owner and not in effect.
+// Real-browser proof of the published Privacy Policy and its effective date.
 //
 // `/privacy` is a Public Presence route contributed to the public-web deployable
 // only, so this spec lives beside that deployable and runs on the public-web
@@ -61,22 +61,26 @@ test.describe("public-presence/public-web privacy policy route", () => {
     const policyPage = page.locator('[data-policy-key="privacy-policy"]');
     await expect(policyPage).toBeVisible();
 
-    // Machine metadata and visible body must agree that it is not in effect.
-    await expect(policyPage).toHaveAttribute("data-policy-publication-status", "not-in-effect");
-    await expect(policyPage).toHaveAttribute("data-policy-version", "v2");
-    await expect(policyPage).toHaveAttribute("data-policy-effective-at", "");
-    await expect(page.getByText("This version isn't in effect yet")).toBeVisible();
-    await expect(page.getByText("Not in effect yet", { exact: true })).toBeVisible();
+    const effectiveAt = "2027-01-03T06:00:00.000Z";
+    await expect(policyPage).toHaveAttribute("data-policy-publication-status", "published");
+    await expect(policyPage).toHaveAttribute("data-policy-version", "v3");
+    await expect(policyPage).toHaveAttribute("data-policy-effective-at", effectiveAt);
+    const date = policyPage.locator(`time[datetime="${effectiveAt}"]`);
+    await expect(date).toBeVisible();
+    await expect(date).toHaveText("January 3, 2027");
+    await expect(policyPage.locator("p").filter({ has: page.locator("time") })).toHaveText(
+      /^(Takes effect on|In effect since) January 3, 2027\.$/,
+    );
 
     await expect(page.locator('meta[name="chase-sets:policy-publication-status"]').first()).toHaveAttribute(
       "content",
-      "not-in-effect",
+      "published",
     );
     await expect(page.locator('meta[name="chase-sets:policy-key"]').first()).toHaveAttribute(
       "content",
       "privacy-policy",
     );
-    await expect(page.locator('meta[name="chase-sets:policy-effective-at"]')).toHaveCount(0);
+    await expect(page.locator('meta[name="chase-sets:policy-effective-at"]')).toHaveAttribute("content", effectiveAt);
 
     // Every section renders with an addressable heading.
     for (const sectionId of privacySectionIds) {
@@ -87,9 +91,11 @@ test.describe("public-presence/public-web privacy policy route", () => {
     // The notice tells the reader what is stored on their device, in words.
     const cookiesSection = page.locator('section[aria-labelledby="cookies-and-analytics"]');
     await expect(cookiesSection.getByRole("rowheader", { name: "Signing in" })).toBeVisible();
+    await expect(cookiesSection.getByRole("rowheader", { name: "Signing up" })).toBeVisible();
     const cookiesText = (await cookiesSection.innerText()).replace(/\s+/g, " ");
     for (const subject of [
       "Your session, the account you are using, and a guest checkout session.",
+      "The terms you agreed to, for up to 30 minutes while you finish signing up through Google, Facebook or an emailed link.",
       "Your cart, sell list, saved lists, product alerts, listing drafts and reports",
       "Light or dark mode, and your time zone for up to a year",
       "Recent searches, an unfinished review, a chosen sign-up method",
@@ -104,13 +110,9 @@ test.describe("public-presence/public-web privacy policy route", () => {
     expect(bodyText).not.toContain("catalog.primaryWorkbench.observationSelection.");
     expect(bodyText).not.toContain("chase-sets-admin-pwa-v1");
 
-    // Packet-only review-manifest content never renders.
     for (const marker of packetOnlyMarkers) {
       expect(bodyText.toLowerCase(), marker).not.toContain(marker);
     }
-
-    // It has no effective date to show.
-    expect(bodyText).not.toContain("Effective date:");
   });
 
   test("keeps the words in its tables whole at every width @public-web-public-presence", async ({ page }) => {

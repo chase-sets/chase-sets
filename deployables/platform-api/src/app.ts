@@ -63,8 +63,10 @@ import {
 } from "@chase-sets/catalog/server";
 import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
+  createEbayCardOriginAuthority,
   isChannelsServices,
   connectorAuditMiddleware,
+  createSlabCorrectionChannelPort,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   listUnshippedChannelOrders,
@@ -106,6 +108,7 @@ import {
   createInventoryCurrentItemAuthority,
   createInventoryCutoverAuthorityForPool,
   readSoldStockCosts,
+  type SlabCorrectionPorts,
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
@@ -210,7 +213,6 @@ import {
   getObservabilityRuntime,
   lazyCounter,
   recordProjectionFreshnessAudit,
-  recordProjectionInlineApplyOutcome,
 } from "@chase-sets/observability";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
@@ -272,6 +274,7 @@ import {
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
   createMarketplaceDraftPhotoPort,
+  createMarketplaceReplacementDraftPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
@@ -312,9 +315,8 @@ export type BuildPlatformApiOptions = Readonly<{
   }>;
   readConsistency?: Pick<
     ReadConsistencyMiddlewareOptions,
-    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly" | "workSignalGateway"
+    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly"
   >;
-  projectionInlineApplyEnabled?: boolean;
 }>;
 
 export function createPlatformApiHost(
@@ -758,6 +760,14 @@ export function createPlatformApiHost(
             ),
           }
         : {}),
+      ...(marketplacePool && channelsPool
+        ? {
+            slabCorrection: {
+              listings: createMarketplaceReplacementDraftPort(() => runtime?.services.marketplace),
+              channels: createSlabCorrectionChannelPort(channelsPool),
+            } satisfies SlabCorrectionPorts,
+          }
+        : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
       ...(inventoryPool
         ? {
@@ -772,6 +782,7 @@ export function createPlatformApiHost(
           }
         : {}),
       inventorySavedListImportBatchCreator,
+      ...(channelsPool ? { outsideListingAuthority: createEbayCardOriginAuthority(channelsPool) } : {}),
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
@@ -1035,17 +1046,13 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     catalogApiPermissionMiddleware,
   );
 
-  attachWriteConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
-    enabled: options.projectionInlineApplyEnabled ?? false,
-    recordInlineApplyOutcome: recordProjectionInlineApplyOutcome,
-  });
+  attachWriteConsistencyMiddleware(app, apiMounts);
   attachReadConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
     timeoutMs: options.readConsistency?.timeoutMs,
     pollIntervalMs: options.readConsistency?.pollIntervalMs,
     exactDependencyMode: options.readConsistency?.exactDependencyMode,
     routeTuning: options.readConsistency?.routeTuning,
     handledEventsOnly: options.readConsistency?.handledEventsOnly,
-    workSignalGateway: options.readConsistency?.workSignalGateway,
     recordReadConsistencyAudit: (record: ReadConsistencyAuditRecord) => {
       recordProjectionFreshnessAudit(record);
       options.readConsistencyAuditLogger?.info("Read-after-write freshness evaluated.", record);

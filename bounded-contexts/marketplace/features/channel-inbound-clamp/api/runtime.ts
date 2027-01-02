@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { chunkItems } from "@chase-sets/platform-runtime/bulk-append-lane";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import type { MarketplaceListingServices } from "../../listings/api/runtime";
 import {
   MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS,
@@ -220,7 +221,7 @@ async function pausePending(
       try {
         return await listings.pauseListing({ ...params, idempotencyKey }, eventContext);
       } catch (error) {
-        conflicted = (error as { code?: unknown } | null)?.code === "concurrency_conflict";
+        conflicted = isStoreConflict(error);
         throw error;
       }
     },
@@ -295,7 +296,7 @@ async function pauseOnce(
 function definiteRefusal(error: unknown): boolean {
   const failure = error as { code?: unknown; historyDisposition?: unknown } | null;
   return (
-    failure?.code === "concurrency_conflict" ||
+    isStoreConflict(error) ||
     failure?.code === "attempt_conflict" ||
     failure?.code === "invalid_attempt" ||
     failure?.historyDisposition === "unsafe"

@@ -92,20 +92,6 @@ const intent = (n: number, state: string, more: Readonly<Record<string, unknown>
   ...more,
 });
 
-const waiter = (n: number, more: Readonly<Record<string, unknown>> = {}) => ({
-  waiter_id: `waiter-${n}`,
-  checkpoint_key: "discovery-search-item-projection:catalog:v5",
-  source_context_name: "catalog",
-  target_context_name: "discovery",
-  projection_name: "discovery-search-item-projection",
-  required_position: n,
-  origin: "api-wait",
-  metadata: { note: unsaid },
-  created_at: day(n),
-  expires_at: "2036-01-01T00:00:00Z",
-  ...more,
-});
-
 const cursor = (source: string, position: string, metadata: unknown) => ({
   source_context_name: source,
   last_fanout_position: position,
@@ -126,16 +112,23 @@ export async function seen(db: PgQueryable, at: number) {
     note: unsaid,
     runnerGroups: { wakes: { runnerCount, ...more } },
   });
+  const consumedEventTypes = Array.from({ length: 600 }, (_, n) => `some-context.some-aggregate.changed-${n}`);
   const workers: readonly (readonly [name: string, ago: number, metadata: unknown])[] = [
     ["active", 5 * second, wakes(4, { maxConcurrentRunners: 2 })],
     ["active-without-wakes", 6 * second, { runnerGroups: { polls: { runnerCount: 1 } } }],
     ["active-with-a-list", 7 * second, { runnerGroups: [] }],
     ["stale", 4 * minute, wakes(1.5)],
     ["stale-with-a-text", 5 * minute, wakes("4", { maxConcurrentRunners: null })],
+    // Said as no object, so there is no member to leave out.
+    ["stale-with-a-list", 6 * minute, ["consumedEventTypes"]],
+    ["stale-with-only-a-text", 7 * minute, JSON.stringify("consumedEventTypes")],
     ["expired", 20 * minute, wakes(3)],
     ["long-gone", 8 * 24 * 60 * minute, wakes(3)],
-    // More than the hundred that are told of.
-    ...Array.from({ length: 110 }, (_, n) => [`gone-${n}`, (60 + n) * minute, wakes(n)] as const),
+    // More than the hundred that are told of, each with as much as a real one says.
+    ...Array.from(
+      { length: 110 },
+      (_, n) => [`gone-${n}`, (60 + n) * minute, { ...wakes(n), consumedEventTypes }] as const,
+    ),
     // Seen at one moment, so only their names order them.
     ["same-a", 30 * minute, wakes(1)],
     ["same-b", 30 * minute, wakes(2)],
@@ -173,13 +166,6 @@ export async function seedPlatformControl(urls: ContextUrls): Promise<Fixture> {
       intent(9, "completed"),
     ])
       await insert(db, "platform_projection_wake_intents", row);
-    for (const row of [
-      waiter(1),
-      waiter(2, { origin: "operator" }),
-      waiter(3, { expires_at: day(3, "09:00:00") }),
-      waiter(4, { satisfied_at: day(4) }),
-    ])
-      await insert(db, "platform_projection_checkpoint_waiters", row);
     for (const [n, expires_at] of [[1, day(2)] as const, [2, "2036-01-01T00:00:00Z"] as const])
       await insert(db, "platform_projection_checkpoint_readiness", {
         checkpoint_key: `ready-${n}`,

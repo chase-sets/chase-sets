@@ -64,6 +64,7 @@ import {
   isInventoryImportCreateJobKind,
 } from "../domain/job-kinds";
 import {
+  customTcgplayerListingReason,
   getInventoryImportSourceAdapter,
   importAdjustmentReasons,
   type InventoryImportExternalReference,
@@ -322,7 +323,11 @@ type ValidatedImportRow = Readonly<{
   heldReason: InventoryImportRowHeldReason | null;
 }>;
 
-const MONEY_PATTERN = /^\d+(\.\d{1,2})?$/;
+/**
+ * An amount in whole cents. TCGplayer writes four decimals (`0.3500`), so zeros after the cents are
+ * read; any other digit there is refused, never rounded.
+ */
+const MONEY_PATTERN = /^\d+(\.\d{1,2}0*)?$/;
 /** The largest amount and count an import row's columns hold. A larger one would fail the whole file. */
 const MAX_MONEY_AMOUNT = 9_999_999_999.99;
 const MAX_QUANTITY = 2_147_483_647;
@@ -506,7 +511,7 @@ function moneyAmount(value: string | null, fieldName: string, errors: string[]) 
   }
 
   if (!MONEY_PATTERN.test(value) || Number(value) <= 0) {
-    errors.push(`${fieldName} must be a positive decimal amount.`);
+    errors.push(`${fieldName} must be a positive amount with at most two decimals.`);
     return null;
   }
   if (Number(value) > MAX_MONEY_AMOUNT) {
@@ -523,7 +528,7 @@ function optionalMoneyAmount(value: string | null, fieldName: string, errors: st
   }
 
   if (!MONEY_PATTERN.test(value) || Number(value) < 0) {
-    errors.push(`${fieldName} must be a zero-or-greater decimal amount.`);
+    errors.push(`${fieldName} must be a zero-or-greater amount with at most two decimals.`);
     return null;
   }
   if (Number(value) > MAX_MONEY_AMOUNT) {
@@ -1322,7 +1327,9 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     const isStockOnly = isMarketplaceFile && (!givenPrice || hasUnusablePrice || (imported.displayQuantity ?? 0) <= 0);
     // A sold-out row needs no price, so what its price column says doesn't matter.
     if (hasUnusablePrice && (imported.displayQuantity ?? 1) > 0) {
-      errors.push("We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.");
+      errors.push(
+        "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00.",
+      );
     }
     const listingPriceValue = isStockOnly ? null : givenPrice;
     const listingCurrencyValue = isStockOnly ? "" : (clean(values.listingPriceCurrencyCode) ?? "");
@@ -1558,7 +1565,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   ): NormalizedInventoryImportRow {
     if (row.raw_row.importSkipReason) {
       throw new InventoryDomainError(
-        "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.",
+        row.raw_row.importSkipReason === customTcgplayerListingReason
+          ? "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved."
+          : "This row was not imported and cannot be manually resolved. Correct it in the file, then import it again.",
       );
     }
     const [normalizedRow] = getInventoryImportSourceAdapter(batch.source_key).normalize({

@@ -61,6 +61,7 @@ pub(crate) const EMPTY: &str = "Import CSV must include at least one row.";
 pub(crate) const LIVE: &str = "TCGplayer Live snapshots require a separate replace import.";
 pub(crate) const CONFLICTS: &str = "Conflicting eBay import rows.";
 pub(crate) const ENCODING: &str = "Import CSV contains invalid text encoding.";
+pub(crate) const LARGE: &str = "Import CSV has too many or too long headers.";
 pub(crate) const HEADERS: &str = "Import CSV headers must be nonempty and unique.";
 pub(crate) const COLUMNS: &str = "Import CSV row does not match its headers.";
 pub(crate) const WITHIN: &str = "Import CSV has a quote outside a quoted cell.";
@@ -203,10 +204,6 @@ impl Changes {
             }
             CREATE => {
                 let (attempt, sent) = self.file(call).await?;
-                // A row that is larger than is read here is none of a list of cards.
-                if sent.is_large() {
-                    return Err(Stopped::told(INVALID));
-                }
                 let read = import_creates::read(sent).await?;
                 let rows = read.map_err(|why| Stopped::Told(why_not(why)))?;
                 let named = Some(&attempt);
@@ -279,12 +276,13 @@ fn why_not(why: Refused) -> String {
         Refused::Conflicts(_) => CONFLICTS,
         Refused::Live => LIVE,
         Refused::Unread(Unread::Encoding) => ENCODING,
+        Refused::Unread(Unread::Large(_)) => LARGE,
         Refused::Unread(Unread::Headers(_)) => HEADERS,
         Refused::Unread(Unread::Columns(_)) => COLUMNS,
         Refused::Unread(Unread::Quotes(_, Quote::Within)) => WITHIN,
         Refused::Unread(Unread::Quotes(_, Quote::Before)) => BEFORE,
         Refused::Unread(Unread::Quotes(_, Quote::Open)) => OPEN,
-        Refused::Unread(Unread::Large) | Refused::Invalid => INVALID,
+        Refused::Invalid => INVALID,
     };
     words.to_owned()
 }
@@ -485,6 +483,7 @@ mod tests {
             acting: Some(acting),
             is_operators: false,
             is_repeat: false,
+            address: None,
             origin: String::new(),
             trace: None,
         }

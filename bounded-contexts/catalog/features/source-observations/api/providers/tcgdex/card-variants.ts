@@ -9,7 +9,7 @@ import {
   extractCatalogProviderExternalReferences,
 } from "../../promotion/provider-external-reference-extractor";
 import type { CatalogProviderIntegrationProfile, CatalogProviderVariantRule } from "../profile-types";
-import { soldPrintings, specialCopyFinishes } from "./card-corrections";
+import { isFirstEditionStamp, soldPrintings, specialCopyFinishes } from "./card-corrections";
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -38,11 +38,61 @@ type CardVersion = Readonly<{ variantKey: string; rank: number; sourceKey: strin
 
 /** Versions TCGdex names only in the detailed list, by the words it uses there. */
 const detailedOnlySubtypes: ReadonlySet<string> = new Set(["shadowless", "shadowless-red-cheek"]);
-const detailedOnlyReverseFoils: ReadonlySet<string> = new Set(["pokeball", "masterball"]);
+const detailedOnlyReverseFoils: ReadonlySet<string> = new Set([
+  "pokeball",
+  "masterball",
+  "duskball",
+  "friendball",
+  "loveball",
+  "quickball",
+  "team-rocket",
+]);
+/**
+ * What a whole set's reverse foils can look like. A card with such a one and no plain one has it as its
+ * reverse foil, under that variant's key, so an Item made before the look had a name stays the same Item.
+ * Beside a plain one it is a variant of its own.
+ */
+const reverseFoilLooks: ReadonlySet<string> = new Set(["energy", "firework", "set-logo"]);
+const unnamedReverseFoil = "parallel-set";
+/** Also TCGdex's mark for the 1st Edition, which it leaves out for most Japanese sets that have one. */
+const firstEditionSourceKey = "firstEdition";
 /** The subtypes a first print carries. The red-cheeked Pikachu is a card of its own beside it. */
 const firstEditionSubtypes: ReadonlySet<string> = new Set(["", "unlimited", "shadowless"]);
 
-function cardVersion(profile: CatalogProviderIntegrationProfile, detail: JsonRecord): CardVersion | null {
+function isOrdinaryReverseFoil(detail: JsonRecord): boolean {
+  return (
+    text(detail.type) === "reverse" &&
+    !text(detail.subtype) &&
+    ["", "standard"].includes(text(detail.size)) &&
+    [detail.stamp ?? []].flat().map(text).filter(Boolean).length === 0
+  );
+}
+
+function hasPlainReverseFoil(card: TcgdexCardVariants): boolean {
+  return (card.variants_detailed ?? []).some((detail) => isOrdinaryReverseFoil(detail) && !text(detail.foil));
+}
+
+/**
+ * The source key whose label a card's reverse foil gets, or null for an ordinary one. Ball patterns are
+ * variants of their own. A foil without a name here is called a parallel set and nothing more.
+ */
+function reverseFoilLook(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): string | null {
+  const names = (foil: string) => variantRuleBySourceKey(profile, foil) !== null;
+  if (!names(unnamedReverseFoil)) return null;
+  const foils = (card.variants_detailed ?? [])
+    .filter(isOrdinaryReverseFoil)
+    .map((detail) => text(detail.foil))
+    .filter((foil) => !detailedOnlyReverseFoils.has(foil) || !names(foil));
+  if (foils.length === 0 || foils.includes("")) return null;
+  const [look, ...others] = new Set(foils.filter((foil) => reverseFoilLooks.has(foil) && names(foil)));
+  return look && others.length === 0 ? look : unnamedReverseFoil;
+}
+
+function cardVersion(
+  profile: CatalogProviderIntegrationProfile,
+  detail: JsonRecord,
+  hasPlainReverse: boolean,
+): CardVersion | null {
   const type = text(detail.type);
   if (!type) return null;
   const subtype = text(detail.subtype);
@@ -56,25 +106,35 @@ function cardVersion(profile: CatalogProviderIntegrationProfile, detail: JsonRec
     detail,
   });
 
-  if (stamps.length === 1 && stamps[0] === "1st-edition") {
+  if (stamps.length === 1 && isFirstEditionStamp(stamps[0])) {
     const plain = firstEditionSubtypes.has(subtype) && !foil;
-    return version("firstEdition", plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
+    return version(firstEditionSourceKey, plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
   }
   if (stamps.length === 0 && detailedOnlySubtypes.has(subtype)) return version(subtype, versionRank.ordinary);
-  if (stamps.length === 0 && !subtype && type === "reverse" && detailedOnlyReverseFoils.has(foil)) {
-    return version(foil, versionRank.ordinary);
-  }
+  // A stored profile version can be older than a name. Its reverse foil stays the card's ordinary one.
+  const isNamed = stamps.length === 0 && !subtype && type === "reverse" && variantRuleBySourceKey(profile, foil);
+  if (isNamed && detailedOnlyReverseFoils.has(foil)) return version(foil, versionRank.ordinary);
+  if (isNamed && reverseFoilLooks.has(foil)) return version(hasPlainReverse ? foil : type, versionRank.ordinary);
   if (stamps.length > 0 || !["", "unlimited"].includes(subtype)) return version(type, versionRank.stampedOrMisprinted);
   return version(type, foil ? versionRank.otherFoil : versionRank.ordinary);
 }
 
 function cardVersions(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): readonly CardVersion[] {
-  return (card.variants_detailed ?? []).flatMap((detail) => cardVersion(profile, detail) ?? []);
+  const hasPlainReverse = hasPlainReverseFoil(card);
+  return (card.variants_detailed ?? []).flatMap((detail) => cardVersion(profile, detail, hasPlainReverse) ?? []);
 }
 
 /** Whether a variant is known from the detailed list alone, so nothing recorded for the whole card is about it. */
 function detailedOnly(sourceKey: string | null): boolean {
-  return sourceKey !== null && (detailedOnlySubtypes.has(sourceKey) || detailedOnlyReverseFoils.has(sourceKey));
+  return (
+    sourceKey !== null &&
+    (detailedOnlySubtypes.has(sourceKey) || detailedOnlyReverseFoils.has(sourceKey) || reverseFoilLooks.has(sourceKey))
+  );
+}
+
+/** Whether a version in the detailed list makes its variant exist without a mark for it. */
+function isVariantByDetail(sourceKey: string): boolean {
+  return sourceKey === firstEditionSourceKey || detailedOnly(sourceKey);
 }
 
 /**
@@ -95,7 +155,9 @@ function hasOnlyBallReverseFoils(card: TcgdexCardVariants, versions: readonly Ca
 
 /**
  * The variants a card was printed in, each its own Catalog Item, in the profile's order. The primary
- * one keeps the card's own source key; a variant only the detailed list names never takes it.
+ * one keeps the card's own source key; a variant only the detailed list names never takes it. That can
+ * be the 1st Edition too: a card that details an ordinary print with the stamp was printed in it,
+ * whatever its mark says.
  *
  * A finish printed only as a special copy is no variant, nor is a plain reverse foil when the card has
  * only ball patterns. If it would have been the primary one, no other variant takes its place: the
@@ -116,14 +178,16 @@ export function tcgdexCardVariants(
   const detailed = distinctSourceKeys(
     profile,
     versions
-      .filter((version) => version.rank === versionRank.ordinary && detailedOnly(version.sourceKey))
+      .filter(({ rank, sourceKey }) => rank === versionRank.ordinary && isVariantByDetail(sourceKey))
       .map((version) => version.sourceKey),
   ).filter((key) => !marked.some((other) => normalizeVariantKey(profile, other) === normalizeVariantKey(profile, key)));
+  const reverseKey = normalizeVariantKey(profile, "reverse");
+  const look = reverseFoilLook(profile, card);
   const variant = (sourceKey: string, isPrimaryImage: boolean): PokemonCardVariant => {
     const key = normalizeVariantKey(profile, sourceKey);
     return {
       key,
-      displayName: variantLabel(profile, sourceKey),
+      displayName: variantLabel(profile, key === reverseKey && look ? look : sourceKey),
       sourceKey,
       isPrimaryImage,
       parallelSet: variantRuleByVariantKey(profile, key)?.parallelSet ?? false,

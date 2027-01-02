@@ -771,6 +771,20 @@ describe("native projection transport", () => {
 });
 
 describe("projection dispatch selection", () => {
+  it("gives a group only the native host can apply no polling runner, dispatched or not", () => {
+    const hosted = {
+      ...createProjectionGroup({ subscriptionRunners: [{ nativeHost: true }] }),
+      projectionName: "hosted",
+    };
+    const polled = createProjectionGroup({});
+    const runtime = { projectionGroups: [hosted, polled], subscriptionRunners: [] };
+    expect(collectWorkerRunners(runtime as never).map((runner) => runner.name)).toEqual([
+      `${polled.targetContextName}.${polled.projectionName}`,
+      "projection-ledger-compaction",
+      "projection-generation-retention",
+    ]);
+  });
+
   it.each(["rebuild-context", "rebuild-projection-group", "retry-blocked-stream"] as const)(
     "refuses %s after claim and before the first sibling mutation",
     async (operationKind) => {
