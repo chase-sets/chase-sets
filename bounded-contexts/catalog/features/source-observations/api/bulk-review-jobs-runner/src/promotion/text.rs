@@ -146,14 +146,14 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "providers/",
             "bounded-http-object.ts",
-            0x73b7_7c32_9b4c_ccc0
+            0x41c0_012f_a99a_629a
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0x059e_cf77_4e49_0e97),
+        whole!("providers/", "picture-hosts.ts", 0x374a_02e0_c91b_3ecf),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x225d_34da_f0d4_4308
+            0xdd95_5bfd_813f_ddca
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -206,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0x46d7_6b6f_c4ef_b684,
+            0x00ec_5831_0266_df5a,
         ),
         (
             READINESS,
@@ -224,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x6a9e_e45b_eb93_63cf,
+            0x5c2e_3d52_ad26_c5c1,
         ),
         (
             DOMAIN,
@@ -476,7 +476,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x76cb_cc03_b9de_d9da,
+            0xde5c_48bd_e3f3_736e,
         ),
         (
             REGISTRY,

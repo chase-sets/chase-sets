@@ -14,13 +14,9 @@ const PROPOSAL: &str = include_str!("../../../scope-record-proposal-store.ts");
 const MATCHER: &str = include_str!("../../../scope-observation-matcher.ts");
 const CACHE: &str =
     include_str!("../../../../../source-observations/api/providers/provider-option-query-cache.ts");
-const LEDGER: &str =
-    include_str!("../../../../../source-observations/api/providers/provider-send-ledger.ts");
 const PROFILE: &str = include_str!(
     "../../../../../source-observations/api/providers/provider-integration-profile-store.ts"
 );
-const CONFIG: &str =
-    include_str!("../../../../../../../../infrastructure/platform-runtime/config-schema.ts");
 
 fn words(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -44,7 +40,7 @@ fn the_job_is_the_incumbents_and_leaves_time_to_record() {
     assert!(schedule.valid());
     assert_eq!(schedule.lease(), "job:catalog.provider-scope-refresh");
     assert!(JOBS.contains(&format!("\"{}\"", schedule.name)));
-    assert!(STARTING + READING < KEEPING);
+    assert!(READING < KEEPING);
     assert!(KEEPING < schedule.pass_timeout);
 }
 
@@ -95,7 +91,9 @@ fn every_provider_keeps_the_incumbents_cadence() {
 fn turns_are_taken_and_recorded_with_the_incumbents_statements() {
     let due = "WHERE schedule_enabled = true AND manual_only = false AND paused = false
         AND (next_run_at IS NULL OR next_run_at <= $1::timestamptz)";
-    share(DUE, SCHEDULE, &[due]);
+    let longest = "ORDER BY next_run_at NULLS FIRST, provider_key LIMIT 1";
+    let one = format!("SELECT provider_key FROM catalog_provider_refresh_schedule {due} {longest}");
+    share(DUE, SCHEDULE, &[&one]);
     share(
         CLAIM,
         SCHEDULE,
@@ -169,25 +167,6 @@ fn options_and_proposals_are_stored_with_the_incumbents_statements() {
     );
 }
 
-/// The ledger answers `unarmed` where its one authority row names no window and none was
-/// ever armed.
-#[test]
-fn a_send_window_holds_the_job_wherever_the_ledger_counts() {
-    share(
-        UNARMED,
-        LEDGER,
-        &["FROM catalog_provider_send_authority WHERE singleton = true"],
-    );
-    for rule in [
-        "if (authority.rows.length !== 1) invalid();",
-        "SELECT window_id FROM catalog_provider_send_windows LIMIT 1",
-        "if (history.rows.length !== 0) invalid();",
-        "if (!row) return { state: \"unarmed\" };",
-    ] {
-        assert!(words(LEDGER).contains(rule), "{rule}");
-    }
-}
-
 #[test]
 fn the_settings_are_the_incumbents_and_a_mistake_in_one_is_refused() {
     let read = |set: &[(&str, &str)], stand_in: Option<&str>| {
@@ -195,32 +174,13 @@ fn the_settings_are_the_incumbents_and_a_mistake_in_one_is_refused() {
             let (_, value) = set.iter().find(|(set, _)| *set == name)?;
             Some((*value).to_owned())
         };
-        Settings::read(value, stand_in).map(|settings| settings.windows)
+        Settings::read(value, stand_in).map(drop)
     };
-    assert_eq!(read(&[], None), Ok(false));
-    assert_eq!(read(&[(WINDOWS, "false")], None), Ok(false));
-    let staging = (ENVIRONMENT, "staging");
-    assert_eq!(read(&[(WINDOWS, "true"), staging], None), Ok(true));
-    for refused in [
-        &[(WINDOWS, "true")][..],
-        &[(WINDOWS, "true"), (ENVIRONMENT, "production")],
-        &[(WINDOWS, "yes"), staging],
-        &[(WINDOWS, ""), staging],
-    ] {
-        assert_eq!(read(refused, None), Err(WINDOWS), "{refused:?}");
-    }
+    assert_eq!(read(&[], None), Ok(()));
     let stop = STOPS[4];
     assert_eq!(read(&[(stop, "perhaps")], None), Err(stop));
-    assert_eq!(read(&[], Some("http://127.0.0.1:9")), Ok(false));
+    assert_eq!(read(&[], Some("http://127.0.0.1:9")), Ok(()));
     assert_eq!(read(&[], Some("http://example.com")), Err("stand-in"));
-
-    let config = words(CONFIG);
-    for rule in [
-        "const enabled = env.CATALOG_PROVIDER_SEND_WINDOW_ENABLED; if (enabled === undefined || enabled === \"false\") return false;",
-        "if (env.DEPLOYMENT_ENVIRONMENT !== \"staging\") {",
-    ] {
-        assert!(config.contains(rule), "{rule}");
-    }
 }
 
 #[test]

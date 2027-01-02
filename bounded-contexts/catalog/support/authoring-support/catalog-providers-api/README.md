@@ -57,8 +57,6 @@ Catalog's paid requests are admitted, once for each request that was made.
 3. What became of the profile versions and the imports, newest first.
 
 `audience=daily` leaves out the third, for which nothing is read then, and tells ten imports of each unit.
-`provider-send-window=true` asks only whether requests to a provider need a window. Where these routes are
-native they do not, so that is `disabled`, and nobody is asked for it.
 
 **What waits for an operator.** The attention queue counts and lists seven kinds of work:
 
@@ -269,6 +267,21 @@ is asked first for what the proposals lack.
 with the character NUL is refused. The host keeps the keys, so the same key is told the same answer, and what was not
 started is asked for with another one.
 
+What the other three call is in `src/agents/syncs.rs`. Each ends in what its route does, and shares the check of Scrydex's
+account with the routes.
+
+1. `catalog.preview-scope-sync-batch` stores nothing of a batch and needs no key.
+2. `catalog.confirm-scope-sync-batch` is confirmed with the plan's own fingerprint. Where the plan has changed or is held
+   back, the refusal is JSON as text, with the plan as it is now. The same plan under another key is told the batch that is
+   under way.
+3. `catalog.run-provider-refresh` tells a provider that did not answer in the same way as one that did, with `failed` as
+   its status.
+
+A call that its route would hand over goes to the TypeScript API before its key is used. To know that of a
+confirmation, its sets are read twice. If they change in between so that only the TypeScript API can plan them, nothing is
+stored, and the call ends like one whose outcome is unknown. Where the routes are handed over whole, as below, these three
+are not offered here.
+
 ## When the TypeScript API answers
 
 The route of proposed sets, and its tool, are handed over unless the last two of these hold when the host starts.
@@ -276,8 +289,7 @@ Every other route is handed over whole, and nothing is asked here, unless all of
 
 1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent.
 2. `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger takes no other environment.
-3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
-4. Every setting of the rollout controls means something.
+3. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
 `NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex, where proposed sets are looked up. For a refresh it is
@@ -415,5 +427,5 @@ These answers differ from those of the TypeScript API:
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
 TypeScript API and to the native host, which both ask the stand-ins of `native-parity/scrydex.ts`, and compares the
 answers, what was asked and what was kept. `native-parity/agent-catalog-scopes.ts` does so for proposed sets, by the
-route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-provider-connections-parity.test.ts`
-does the same for the connections to providers.
+route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-agent-catalog-providers-parity.test.ts` does the same for
+the other three tools, and `native-provider-connections-parity.test.ts` for the connections to providers.

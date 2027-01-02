@@ -458,7 +458,6 @@
       "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED": "",
       "CATALOG_INTEGRATION_WORKER_MODE": "",
       "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE": "",
-      "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
       "DISCOVERY_CATEGORY_AUTHENTICITY_DATABASE": "authenticity",
       "DISCOVERY_CATEGORY_AUTHENTICITY_POOLED_URL": "postgresql://authenticity_app:a@pool.example:25061/authenticity-pool?sslmode=verify-full",
       "DISCOVERY_CATEGORY_AUTHENTICITY_ROLE": "authenticity_app",
@@ -1268,7 +1267,6 @@
         "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED": null,
         "CATALOG_INTEGRATION_WORKER_MODE": null,
         "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE": null,
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": null,
         "DISCOVERY_CATEGORY_AUTHENTICITY_DATABASE": null,
         "DISCOVERY_CATEGORY_AUTHENTICITY_POOLED_URL": null,
         "DISCOVERY_CATEGORY_AUTHENTICITY_ROLE": null,
@@ -2851,20 +2849,6 @@
       "ends": [],
       "leftOut": [],
       "given": {}
-    },
-    {
-      "name": "send windows",
-      "env": {
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
-      },
-      "begins": [],
-      "ends": [],
-      "leftOut": [],
-      "refused": [
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"]
-      ]
     },
     {
       "name": "services at other addresses",

@@ -1,5 +1,4 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
-import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { magicCardFinishes, type MagicCardFinish } from "../magic-finishes";
 import { createHash } from "node:crypto";
 
@@ -444,7 +443,7 @@ async function fetchJson<T>(url: string, options: MtgjsonProviderAdapterOptions)
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), timeoutMs);
   try {
-    const response = await sendCatalogProviderRequest("mtgjson", options.fetch ?? globalThis.fetch, url, {
+    const response = await (options.fetch ?? globalThis.fetch)(url, {
       signal: abortController.signal,
     });
     if (!response.ok) {

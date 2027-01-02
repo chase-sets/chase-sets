@@ -379,6 +379,11 @@ pub(crate) fn echoed(id: &Value) -> Option<Value> {
 }
 
 impl Answers for AgentTools {
+    /// What is called is only known once the body is read.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == TALK && self.calls.as_ref().is_some_and(Calls::is_slow)
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }

@@ -19,9 +19,16 @@ pub(crate) enum Standing {
 
 type Shared = OnceLock<Option<Standing>>;
 
-pub(crate) fn share(hosted: &Hosted, standing: Option<Standing>) {
-    // A host builds each of its mounts once.
-    _ = hosted.shared(Shared::default).set(standing);
+/// The first of this crate's parts that a host builds says it for all. What asks the providers, where there is a key.
+pub(crate) fn share(
+    hosted: &Hosted,
+    standing: impl FnOnce() -> Option<Standing>,
+) -> Option<Arc<Asking>> {
+    let shared = hosted.shared(Shared::default);
+    match shared.get_or_init(standing) {
+        Some(Standing::Asking(asking)) => Some(Arc::clone(asking)),
+        Some(Standing::NoKey(_)) | None => None,
+    }
 }
 
 /// What this host says of the providers. It says nothing unless it has this crate's own routes too.
