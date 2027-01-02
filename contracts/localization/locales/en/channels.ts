@@ -474,7 +474,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.nothing.alreadyThere":
     "The Staged file you sent already has these prices and quantities. You don't need to upload anything.",
   "channels.manualSync.nothing.leftOut":
-    "We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, or already has a quantity change waiting there. Any other change is in that file already.",
+    "We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, has a quantity change waiting there, or has a price we can't use. Any other change is in that file already.",
   "channels.manualSync.receipt.ingested.live": "Live export received",
   "channels.manualSync.receipt.ingested.staged": "Staged export received",
   "channels.manualSync.receipt.ingested.description": "Rows read: {parsedRowCount}",

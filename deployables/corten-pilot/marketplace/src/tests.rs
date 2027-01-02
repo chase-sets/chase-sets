@@ -42658,7 +42658,7 @@ async fn listings_a_manual_sync_left_paused_go_back_on_sale_from_the_connection(
 async fn a_manual_sync_with_nothing_to_send_says_why() {
     let pilot = Pilot::new().await;
     let there = "There's nothing to upload The Staged file you sent already has these prices and quantities. You don't need to upload anything.";
-    let left_out = "There's nothing to upload We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, or already has a quantity change waiting there. Any other change is in that file already.";
+    let left_out = "There's nothing to upload We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, has a quantity change waiting there, or has a price we can't use. Any other change is in that file already.";
     for (id, said, other) in [("conn_nothing", there, left_out), ("conn_left_out", left_out, there)] {
         let connection = format!("/account/channels/{id}");
         let compose = post(&format!("{connection}/manual-sync"), "channeler", "intent=compose", false);

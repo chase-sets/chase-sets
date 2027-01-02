@@ -369,7 +369,7 @@
   "manual_sync.compose.staged_basis.description": "We need a complete Staged export from after your last confirmed sync. Export Staged inventory from TCGplayer, send it here, then prepare the file again.",
   "manual_sync.nothing.title": "There's nothing to upload",
   "manual_sync.nothing.already_there": "The Staged file you sent already has these prices and quantities. You don't need to upload anything.",
-  "manual_sync.nothing.left_out": "We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, or already has a quantity change waiting there. Any other change is in that file already.",
+  "manual_sync.nothing.left_out": "We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, has a quantity change waiting there, or has a price we can't use. Any other change is in that file already.",
   "manual_sync.receipt.ingested.live": "Live export received",
   "manual_sync.receipt.ingested.staged": "Staged export received",
   "manual_sync.receipt.ingested.description": "Rows read: {parsedRowCount}",
