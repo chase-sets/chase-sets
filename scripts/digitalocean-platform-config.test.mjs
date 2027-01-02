@@ -8150,35 +8150,32 @@ cat "$GITHUB_OUTPUT"`,
     expect(playwrightConfig).not.toContain("deployables/**/e2e");
   });
 
-  it("scopes every staging Buy Now convergence gate to checkout.session-projection and publishes its evidence", () => {
+  it("holds a release for every staging projection and scopes the route matrix wait to checkout.session-projection", () => {
     const deployGateStep = workflowStep(platformProductionWorkflow, "Await staging projection convergence");
     const routeMatrixGateStep = workflowStep(
       platformStagingRouteMatrixEvidenceWorkflow,
       "Await staging projection convergence",
     );
     const evidenceUploadStep = workflowStep(platformProductionWorkflow, "Upload staging Buy Now probe evidence");
-    const scopedDefault =
-      "PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'checkout.session-projection' }}";
+    const names = (fallback) =>
+      `PROJECTION_CONVERGENCE_PROJECTION_NAMES: \${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || '${fallback}' }}`;
 
-    expect(deployGateStep).toContain(scopedDefault);
-    expect(routeMatrixGateStep).toContain(scopedDefault);
-    expect(deployGateStep).toContain('--convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}"');
+    // staging-readers-gate.test.mjs covers what the release's gate does with these values.
+    expect(deployGateStep).toContain(names("all"));
+    expect(deployGateStep).toContain('node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"');
+    expect(deployGateStep).not.toContain("guest-buy-now:freshness-probe");
+    // The route matrix only waits before its probes and never stops anything, so it keeps the one group.
+    expect(routeMatrixGateStep).toContain(names("checkout.session-projection"));
+    expect(routeMatrixGateStep).not.toContain(names("all"));
     expect(routeMatrixGateStep).toContain(
       '--convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}"',
     );
-    // guest-buy-now-freshness-probe.test.mjs covers the summary the gate writes.
-    expect(deployGateStep).toContain('--summary-title "Staging projection convergence gate"');
+    // guest-buy-now-freshness-probe.test.mjs covers the summary that wait writes.
     expect(routeMatrixGateStep).toContain('--summary-title "Route-matrix projection convergence gate"');
     for (const step of [deployGateStep, routeMatrixGateStep]) {
       expect(step).toContain("set -euo pipefail");
       expect(step).not.toMatch(/set \+e|\|\| true|continue-on-error/);
     }
-    expect(deployGateStep).not.toContain(
-      "PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}",
-    );
-    expect(routeMatrixGateStep).not.toContain(
-      "PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}",
-    );
     expect(evidenceUploadStep).toContain("artifacts/release-health/staging-projection-convergence-gate.json");
     expect(platformProductionWorkflow.indexOf("- name: Await staging projection convergence")).toBeLessThan(
       platformProductionWorkflow.indexOf("- name: Staging Buy Now freshness probes"),

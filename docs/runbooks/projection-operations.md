@@ -68,15 +68,44 @@ Do not ask publishers to re-run the command as the first response. Publishers al
 - Fix a handler bug or missing reference data, then retry the blocked stream from the blocked-stream detail panel. Retry must preserve stream order — apply the first blocked event before later deferred events from the same stream.
 - Rebuild the projection group when the projection definition changed or when many blocked streams indicate replay is safer than individual repair.
 - A rebuild never completes while a stream is blocked. For a replay-only or truncate-owned-tables group the generation stays `rebuilding`, and every later sync of the group, including the deploy bootstrap's `platform-admin-identity` and `auth-projection-sync` phases and the scenario seed, drains and then refuses with "cannot complete rebuild with blocked streams" until a drain leaves no stream blocked. Fix the handler or data and retry the blocked streams; the next sync then completes the rebuild. (A generation-cutover group, such as Discovery search, instead marks the refused rebuild `failed`; its later syncs refuse with "rejected stale rebuild token or revision sync capture" until an operator rebuild succeeds.)
-- A release's staging step `Await staging projection convergence` waits for Discovery's search and item detail groups on the native host. It refuses the release at once when one of them holds a blocked stream and no rebuild is due, and names up to five streams with the event each stopped at; the stored error is only in Projection Operations. Repair and retry the stream; the next release then passes the step.
+- A blocked stream does not stop a release by itself: the staging step `Await staging projection convergence` compares positions only. See [Release Stopped On Staging](#release-stopped-on-staging).
 - `ordering-unfinished-offer-batch` never blocks because an accepted Offer has not reached Ordering; the batch is ordered when its last Offer arrives. It blocks a seller's stream with "Committed Listing ... is not available in Ordering" when a Listing or its stock is still missing, or a hold on that stock is still pending, 15 minutes after the Offer was accepted. Repair the Ordering supply input group that is behind, then retry the stream; the retry creates the order. When a batch stays without an order and this group is healthy, look for a blocked `marketplace.offer-` stream in `ordering-marketplace-offer-acceptance`: the other Offers of the batch wait for it, and its retry orders them together.
 - Settlement's `settlement-payment-input-projection`, `settlement-inventory-recovery-workflow` and Platform Operations' `support-inventory-hold-collision` briefly wait when a recent source event arrives before the fact they need. The wait is at most 15 minutes from the event's recorded time; after that, the existing quarantine or error is retained. This is a subscription-level wait: later events in that subscription, for every seller, wait behind it until the fact arrives or the window expires. A normal delay is seconds, but an absent fact can therefore hold the subscription for the full window; repair the source writer or retry the stream after it is healthy.
 - `ordering-marketplace-offer-acceptance` and `ordering-unfinished-offer-batch` give every accepted Offer its order, also when the seller is over their open order limit. Earlier releases ([#14358 [marketplace] Refuse an Offer acceptance when the seller is at their open order limit, instead of leaving it without an Order](https://github.com/chase-sets/chase-sets/issues/14358)) blocked such an Offer's stream with "Committed Listing ... is not available in Ordering" or "Seller has reached their Order Capacity limit." Before retrying anything, count the blocked streams of both groups and read each error. Retry the `marketplace.offer-` streams of the first group one at a time from the blocked-stream detail panel, then what is still blocked in the second. A retry creates the order at once. Offers sold together are ordered together, for all their buyers, by the retry that completes the batch; a retry that fails creates none of them. A stream that stays blocked names what is really missing: "is not available in Ordering" means that the Listing or its stock never reached Ordering. Repair that first. A Listing without quantity or stock no longer blocks its Offer: the order is created, and Inventory cancels it as unavailable when it can't reserve the stock. Earlier releases blocked such a stream with "has no stock left" or "has no quantity left to sell"; a retry orders it now. Never empty `ordering_offer_acceptance_inputs` or `ordering_ended_offer_batches` by hand while `ordering-order-projection` is behind: their rows are what stops a replay from ordering an Offer, or a batch whose sale ended early, twice. A rebuild of either group keeps them.
 - `marketplace-channel-sale-quantity-reaction` gives units back when a channel cancels a sale, and only after it has counted that sale. If the item's stream is blocked at or before the sale's stock change, the cancellation's `inventory.external-channel-sale-cancellation-v1-` stream blocks too. Retry the item's stream first, then the cancellation; the other order repeats the block and changes nothing.
 - `inventory-order-dispatch-workflow` takes a shipped order's units out of the seller's stock. It takes all of an order's units or none, so one hold it cannot consume blocks that shipment's `fulfillment.shipment-` stream, and the units stay counted as in stock and held. What is for sale does not change meanwhile, unless the order is cancelled before the stream is retried: the cancellation then releases the hold and puts the shipped units back on sale. The poison event names the shipment, not the hold: find the order's holds from the shipment, repair the item or hold history the error describes, then retry the stream. A shipment time that cannot be read, or a shipment with no creation event, needs a handler fix before the retry. The group's first run after its release corrects every order that has already shipped, so check it for blocked streams once that run has finished.
 
-## Permissions
+## Release Stopped On Staging
 
+A release's bootstrap can store events that make projections rebuild what they hold for every item, and production receives the same events a few minutes after staging. So the staging step `Await staging projection convergence` of Platform Deploy stops a release, and with it the production deployment, unless every projection on staging has applied what staging held once the release was deployed there.
+
+What the step does:
+
+1. It reads the live projection status once and keeps, for every subscription, the position where its source ended. Events stored after that do not count.
+2. It reads the status again every 5 seconds, for up to 5 minutes, and passes as soon as every subscription has reached the position kept for it. On a level staging that can take up to about a minute: a group run by the TypeScript worker stores a checkpoint that only passed events it does not read at most once a minute.
+3. It compares positions only. A group with a blocked stream or a poison event passes once its checkpoint is there, and it makes no difference whether the native host or the TypeScript worker runs a group. A group without subscriptions, and a subscription whose source holds no event, have nothing to reach.
+4. A subscription that never started, that lost its checkpoint and needs recovery, or that is missing from a later status holds the release. So does a group that no worker runs, as soon as its source holds an event.
+5. A status that cannot be read, or that is not a live reading, is read again until the time is up. The step then fails. It never passes on a status it could not read.
+
+When the step stops a release, its error and its summary name each projection that is behind, by how many events, and whether it moved during the wait. The file `staging-projection-convergence-gate.json` in the run's `staging-buy-now-freshness-probes` artifact lists all of them. Production was not deployed, and the run is filed as a refused staging verification.
+
+1. If the projections moved and are a few events behind, staging is slow but working, for example during a large import or a rebuild. Watch them in Projection Operations on staging until they are level, then dispatch Platform Deploy for main or wait for the next merge.
+2. If a projection did not move, or moves far too slowly to finish, find out why before anything else is released. When the events came from the release's own bootstrap, production's projections would have to do the same work. Correct the change or the projection first.
+
+The release that repairs a slow projection may itself be unable to pass, because staging is still behind on the earlier events. For that one release, set one of two variables in the `staging` environment:
+
+1. `STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES`: the projection groups to wait for, by the names the step prints, separated by commas. Only these can then stop the release. A name staging does not have fails the step.
+2. `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS`: a longer wait in milliseconds, when the projections move and only need more than 5 minutes.
+
+```sh
+gh variable set STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging --body "checkout.session-projection"
+# As soon as that release has passed staging:
+gh variable delete STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging
+```
+
+While either variable is set, every release prints the warning **Staging readers gate overridden** and lists the projections that are behind but were not waited for. Delete the variable as soon as the repairing release has passed staging: until then no other projection can stop a release. The route matrix evidence workflow reads the same variables for its own wait, which never stops anything.
+
+## Permissions
 Projection Operations uses incident-focused permissions instead of the broader Access security gate:
 
 - `projection-operations.view` can inspect projection, wake, worker, blocked-stream, and durable operation state.
@@ -173,11 +202,12 @@ Commit or attach the benchmark artifact with the runbook note that cites the mea
 
 An online managed-Postgres resize or failover can truncate Catalog's `UNLOGGED`
 projection tables while leaving the logged checkpoints intact. The next status
-refresh marks those groups `recoveryRequired` and the workers rebuild them. No
-release step waits for that rebuild. While it runs, the staging Buy Now probe can
-stop a release because it finds no item to buy. Wait for the worker recovery to
-catch up, then let the normal automatic main-to-production path run again. Do not
-raise the general release timeout.
+refresh marks those groups `recoveryRequired` and the workers rebuild them. A
+group that needs recovery holds a release in the staging step
+`Await staging projection convergence`, which stops it after five minutes (see
+[Release Stopped On Staging](#release-stopped-on-staging)). Wait for the worker
+recovery to catch up, then let the normal automatic main-to-production path run
+again. Do not raise the general release timeout.
 
 ## Native Discovery Category Host
 

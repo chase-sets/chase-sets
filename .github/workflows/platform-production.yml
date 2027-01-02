@@ -1925,32 +1925,24 @@ jobs:
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
           PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
           PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
-          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'checkout.session-projection' }}
+          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
         run: |
           set -euo pipefail
-          admin_domain="$(terraform output -raw admin_domain)"
-          if [ -z "$admin_domain" ]; then
-            echo "Required staging admin domain was not present in Terraform outputs." >&2
-            exit 1
-          fi
+          ADMIN_DOMAIN="$(terraform output -raw admin_domain)"
+          export ADMIN_DOMAIN
           cd ../../..
-          # Bounded convergence gate (issue #4709): every deploy rolls the fleet, so the
-          # Buy Now freshness probes race post-rollout projection replay. Wait for the
-          # staging projection-status surface to report the Buy Now route's exact durable
-          # dependency caught-up (or spend the budget) before probing. Do not default to
-          # all groups: unrelated degraded projections and the status collector's own auth
-          # session event are valid lag elsewhere but do not gate checkout.session-projection.
-          # This never blocks promotion on its own; the probe step that follows still fails
-          # loudly on steady-state SLO breaches.
-          pnpm run guest-buy-now:freshness-probe -- \
-            --convergence-gate \
-            --environment staging \
-            --admin-base-url "https://${admin_domain}" \
-            --convergence-budget-ms "${PROJECTION_CONVERGENCE_BUDGET_MS}" \
-            --convergence-poll-interval-ms "${PROJECTION_CONVERGENCE_POLL_INTERVAL_MS}" \
-            --convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}" \
-            --summary-title "Staging projection convergence gate" \
-            --out artifacts/release-health/staging-projection-convergence-gate.json
+          # A release's bootstrap can store events that make every projection rebuild what it holds, and
+          # production gets the same events a few minutes later. So this stops the release unless every
+          # projection has applied what staging held once the release was deployed. It compares positions
+          # with the source heads it reads first: a blocked stream, or an event stored during the wait,
+          # holds nothing up. Setting the names or the budget variable narrows it for one release, and the
+          # step says so in a warning.
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          gate="$RUNNER_TEMP/staging-readers-gate"
+          mkdir -p "$gate"
+          git archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate"
+          cd "$gate"
+          node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
 
       - name: Staging Buy Now freshness probes
         id: buy_now_probes
