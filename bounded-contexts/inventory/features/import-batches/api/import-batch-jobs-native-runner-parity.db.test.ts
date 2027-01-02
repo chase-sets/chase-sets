@@ -385,6 +385,44 @@ async function limits({ native, ask, both, note, state }: Jobs) {
   for (const [how, which] of came) note(`e-${how}`, which.join(", "));
 }
 
+/** What an amount is read as in each column that takes one, and a file of them that is sent again. */
+async function cents({ native, ask, both, note, state }: Jobs) {
+  const amounts = [
+    ...["0.3500", "0.3501", "12.500", "4.5000000", "0.0000", "0.0049", "0.0100", "10.505", "5.", ".5000"],
+    ...["1,050.0000", "$1,050.5000", "9999999999.9900", "10000000000.0000"],
+  ];
+  const told = async ({ batch }: Asked) =>
+    (
+      await all(
+        native,
+        `SELECT status,acquisition_cost_amount::text AS cost,source_price_amount::text AS source,listing_price_amount::text AS price
+           FROM inventory_import_batch_rows WHERE batch_id=$1 ORDER BY row_number`,
+        [batch],
+      )
+    ).map(({ status, cost, source, price }) => (status === "accepted" ? (price ?? source ?? cost) : status));
+  const mine = await ask(
+    own(
+      ...amounts.flatMap((amount): Values[] => [
+        { ...good, acquisitionCostAmount: amount, acquisitionCostCurrencyCode: "USD" },
+        { ...good, sourcePriceAmount: amount },
+        { ...good, listingPriceAmount: amount, listingPriceCurrencyCode: "USD", listingQuantityCap: "1" },
+      ]),
+    ),
+  );
+  await both("e-cents");
+  const read = await told(mine);
+  for (const [n, amount] of amounts.entries()) note(`e-cents-${amount}`, read.slice(n * 3, n * 3 + 3).join(", "));
+  const listed = file(
+    "tcgplayer-csv",
+    amounts.map((Price) => ({ SKU: "5001", ...priced, Price })),
+  );
+  for (const tag of ["e-cents-listed", "e-cents-listed-again"]) {
+    const asked = await ask(listed);
+    await both(tag);
+    note(`${tag}-says`, await state(native, asked), (await told(asked)).join(", "));
+  }
+}
+
 const none = "repeat('0',64)";
 const input = (set: string) =>
   [`UPDATE inventory_import_batch_job_inputs SET ${set} WHERE input_id=$1`, "input"] as const;
@@ -933,7 +971,7 @@ async function cutover(jobs: Jobs) {
 }
 
 const cases: Readonly<Record<string, (jobs: Jobs) => Promise<void>>> = {
-  ...{ schedule, sources, links, values, limits, changed, attempts, claims, leftovers },
+  ...{ schedule, sources, links, values, limits, cents, changed, attempts, claims, leftovers },
   ...{ interrupted, interruptedUnits, handover, refused, heard, cutover },
 };
 
