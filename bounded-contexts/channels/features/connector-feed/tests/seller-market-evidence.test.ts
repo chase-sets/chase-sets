@@ -109,13 +109,17 @@ describe("what a card's read adds", () => {
   const known = { latestSaleAt: new Date(ago(20)), fullReadAfter: new Date(ago(-1_000)) };
   function settle(
     hours: readonly number[],
-    read: Partial<Parameters<typeof settleMarketRead>[1]> & { coverage?: string; listings?: object } = {},
+    read: Partial<Parameters<typeof settleMarketRead>[1]> & {
+      coverage?: string;
+      listings?: object;
+      rejectedRows?: number;
+    } = {},
   ) {
-    const { coverage, listings, ...rest } = read;
+    const { coverage, listings, rejectedRows = 0, ...rest } = read;
     const batch = JSON.parse(
       evidenceBatch(request, {
         posture: sellerMarketEvidencePosture,
-        override: () => ({ sales: evidenceSales(hours.map(ago), coverage), listings }),
+        override: () => ({ sales: { ...evidenceSales(hours.map(ago), coverage), rejectedRows }, listings }),
       }),
     );
     const { product, state } = settleMarketRead(batch.products[0], { full: false, known, capturedAt, now, ...rest });
@@ -150,6 +154,11 @@ describe("what a card's read adds", () => {
     const hours = (count: number, step: number) => Array.from({ length: count }, (_, index) => (index + 1) * step);
     expect(settle(hours(40, 0.5), { full: true }).state!.fullReadAfter).toEqual(now);
     expect(settle(hours(40, 2), { full: true }).state!.fullReadAfter).not.toEqual(now);
+  });
+
+  it("reads every sale again after a read with a refused one, whose sales don't count", () => {
+    expect(settle([1, 20], { rejectedRows: 1 }).state!.fullReadAfter).toEqual(now);
+    expect(settle([1, 20], { rejectedRows: 1, full: true }).state!.fullReadAfter).toEqual(now);
   });
 
   it("does not let a sale dated after the read hide later sales", () => {
@@ -217,6 +226,28 @@ describe("seller market evidence admission rules", () => {
       ).toEqual({ 101: issuedAt });
     }
     expect(marketProductChecks([first], new Date(issuedAt))).toEqual({ 101: issuedAt });
+  });
+  it("publishes an endpoint with a refused row as one that sets no price, and leaves the other alone", () => {
+    const parsed = parseSellerMarketEvidenceBatch(evidenceSubmission(request), request, now);
+    const [first, second] = parsed.products as [SecondaryProduct, SecondaryProduct];
+    const items = { "101": "cat_evidence_a", "202": "cat_evidence_b" };
+    const coverage = (sales: number, listings: number) =>
+      sellerMarketEvidencePayload("5d1c3a2b-0e4f-4a6b-8c7d-9e0f1a2b3c4d", request, items, {
+        ...parsed,
+        products: [
+          {
+            ...first,
+            sales: { ...first.sales, rejectedRows: sales },
+            listings: { ...first.listings, rejectedRows: listings },
+          },
+          second,
+        ] as never,
+      }).products.map((product) => [product.sales.coverage, product.listings.coverage]);
+    const whole = [first.sales.coverage, first.listings.coverage];
+    expect(whole).not.toContain("unknown");
+    expect(coverage(0, 0)[0]).toEqual(whole);
+    expect(coverage(1, 0)[0]).toEqual(["unknown", whole[1]]);
+    expect(coverage(0, 1)[0]).toEqual([whole[0], "unknown"]);
   });
   it("counts no check for a product with exactly five sales, and names it", () => {
     const [first, second] = JSON.parse(evidenceBatch(request)).products as [SecondaryProduct, SecondaryProduct];

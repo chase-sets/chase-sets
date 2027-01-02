@@ -254,10 +254,13 @@ export function settleMarketRead(
     .sort((left, right) => right - left);
   const latest = Math.max(latestKnown ?? -Infinity, times[0] ?? -Infinity);
   const pageEnd = times[sellerMarketEvidencePosture.salesPageSize - 1];
-  const gap = full
-    ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
-    : // Only a read that ended before its page budget has seen every sale there is.
-      coverage !== "complete" && (latestKnown === null || !times.some((at) => at <= latestKnown));
+  // With a refused row none of this read's sales count (`publishedCoverage`), so the next one reads them all again.
+  const gap =
+    product.sales.rejectedRows > 0 ||
+    (full
+      ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
+      : // Only a read that ended before its page budget has seen every sale there is.
+        coverage !== "complete" && (latestKnown === null || !times.some((at) => at <= latestKnown)));
   return {
     product: trimmed,
     state: {
@@ -293,6 +296,14 @@ export function marketProductChecks(products: readonly SecondaryProduct[], admit
   return checks;
 }
 
+/**
+ * What Pricing may take from an endpoint's rows. With a refused row, neither the number of sales nor the sellers up to a
+ * price are known, and the rows that are left don't show it, so such a read sets no price.
+ */
+function publishedCoverage({ coverage, rejectedRows }: SecondaryProduct["sales"] | SecondaryProduct["listings"]) {
+  return rejectedRows > 0 && coverage !== "inconsistent" ? "unknown" : coverage;
+}
+
 export function sellerMarketEvidencePayload(
   subject: string,
   request: TcgplayerMarketObservationRequest,
@@ -315,7 +326,7 @@ export function sellerMarketEvidencePayload(
         providerProductId: product.productId,
         sales: {
           status: product.sales.status,
-          coverage: product.sales.coverage,
+          coverage: publishedCoverage(product.sales),
           rows: product.sales.rows.map((sale) => ({
             condition: sale.condition,
             variant: sale.variant,
@@ -329,7 +340,7 @@ export function sellerMarketEvidencePayload(
         },
         listings: {
           status: product.listings.status,
-          coverage: product.listings.coverage,
+          coverage: publishedCoverage(product.listings),
           ...listingsOnly[String(product.productId)],
           rows: product.listings.rows.map((listing) => ({
             sellerOrdinal: listing.sellerOrdinal,
