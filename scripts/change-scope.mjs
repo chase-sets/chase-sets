@@ -555,7 +555,7 @@ export function classifyChanges({
   const testOnlyFilesByWorkspace = new Map();
   const changedTestHelpers = [];
   const changedScripts = [];
-  const selectedByScript = new Set();
+  const scriptTestWorkspaces = new Set();
   let workflowChanged = false;
   let terraformChanged = false;
   let previewDeployTerraformChanged = false;
@@ -704,16 +704,15 @@ export function classifyChanges({
         addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
       }
       for (const test of changedScripts.flatMap((script) => unitTestsOfScript(script, importers))) {
-        const { name } = workspaceForFile(test, workspaces, baseDir) ?? {};
-        addTestOnlyWorkspace(name, test, directlyTestOnlyAffectedWorkspaces, testOnlyFilesByWorkspace);
-        selectedByScript.add(name);
+        const workspace = workspaceForFile(test, workspaces, baseDir);
+        if (workspace) scriptTestWorkspaces.add(workspace.name);
       }
     } catch (error) {
       console.error(
         `Could not read which tests use the changed files, so every workspace's tests run: ${error.message}`,
       );
       helperSearchFailed = changedTestHelpers.length > 0;
-      for (const workspace of workspaces) directlyTestOnlyAffectedWorkspaces.add(workspace.name);
+      for (const workspace of workspaces) scriptTestWorkspaces.add(workspace.name);
     }
   }
 
@@ -759,17 +758,6 @@ export function classifyChanges({
     ...directlyTestOnlyAffectedWorkspaces,
     ...(schedulerOwnedArtifactChanged ? workspaces.map((workspace) => workspace.name) : []),
   ]);
-  // The DB jobs run every workspace for an empty list, which is how a change of their workflow alone runs them all. The
-  // workspaces a script selected must not narrow that.
-  if (
-    discoverySuggestionParityRequired &&
-    selectedByScript.size > 0 &&
-    [...affectedWorkspaceSet].every((name) => selectedByScript.has(name))
-  ) {
-    for (const workspace of workspaces) {
-      if (dbTestScripts(workspace).length > 0) affectedWorkspaceSet.add(workspace.name);
-    }
-  }
   const runtimeAffectedWorkspaces = workspaces
     .map((workspace) => workspace.name)
     .filter((workspaceName) => runtimeAffectedWorkspaceSet.has(workspaceName));
@@ -842,6 +830,17 @@ export function classifyChanges({
     [...directlyTestOnlyAffectedWorkspaces].some(workspaceRequiresDbForTestOnlyChange) ||
     schedulerOwnedChangeRequiresDbTests ||
     helperSearchFailed;
+  // Added after the DB decision, because a script selects unit tests only. An empty list runs every DB workspace, so name
+  // them all before adding to one.
+  if (scriptTestWorkspaces.size > 0 && dbTestsRequired && affectedWorkspaceSet.size === 0) {
+    for (const workspace of workspaces) {
+      if (dbTestScripts(workspace).length > 0) scriptTestWorkspaces.add(workspace.name);
+    }
+  }
+  for (const name of scriptTestWorkspaces) {
+    directlyTestOnlyAffectedWorkspaces.add(name);
+    affectedWorkspaceSet.add(name);
+  }
   // Public Presence source-authority tests read cited line spans and partition
   // tracked source across the whole repository, so no path vocabulary can name
   // every file they read: any nonempty diff enrolls them test-only. Enrolling

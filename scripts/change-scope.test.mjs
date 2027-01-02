@@ -1272,6 +1272,19 @@ describe("change-scope", () => {
     expect(classifyChanges({ changedFiles: [changedFile] }).affectedWorkspaces).toContain(workspaceName);
   });
 
+  it.each([
+    "scripts/lib/heavy-slot.mjs",
+    "scripts/lib/same-pool-reentry-vitest-setup.mjs",
+    "scripts/workspace-source-aliases.mjs",
+    "scripts/render-platform-helm-values.mjs",
+  ])("adds unit tests and no DB tests for %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces.length).toBeGreaterThan(1);
+    expect(scope.unitTestsRequired).toBe(true);
+    expect(scope.dbTestsRequired).toBe(false);
+  });
+
   it("still runs every DB test for a change of their workflow with a script", () => {
     const all = listWorkspacePackages({ repoRoot }).filter(({ packageJson }) => packageJson.scripts?.["test:db"]);
     for (const script of ["scripts/render-platform-helm-values.mjs", "scripts/stripe-key-mode.mjs"]) {
