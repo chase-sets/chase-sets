@@ -1091,7 +1091,7 @@ describe("a release that finds its add-ons as installed", () => {
   });
 
   it("asks to skip in both release steps unless the release is forced, by environment and nowhere else", () => {
-    const asks = "DOKS_ADDONS_SKIP_UNCHANGED: ${{ inputs.force_deploy != true && 'true' || 'false' }}";
+    const asks = "DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }}";
     const workflow = (name) => readFileSync(resolve(".github", "workflows", name), "utf8");
     const invocations = (name) =>
       workflow(name)
@@ -1099,18 +1099,9 @@ describe("a release that finds its add-ons as installed", () => {
         .filter((line) => line.includes("doks-cluster-addons.mjs") && !line.trimStart().startsWith("#"))
         .map((line) => line.trim());
     expect(invocations("platform-production.yml")).toEqual([
-      "node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx",
-      "node ./scripts/doks-cluster-addons.mjs --environment production",
+      `${asks} node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx`,
+      `${asks} node ./scripts/doks-cluster-addons.mjs --environment production`,
     ]);
-    const { jobs } = parseYaml(workflow("platform-production.yml"));
-    const steps = Object.values(jobs)
-      .flatMap((job) => job.steps ?? [])
-      .filter((step) => step.env?.DOKS_ADDONS_SKIP_UNCHANGED !== undefined);
-    expect(steps.map((step) => [step.name, step.env.DOKS_ADDONS_SKIP_UNCHANGED])).toEqual([
-      ["Apply staging ingress-nginx forwarded-header policy", asks.slice(asks.indexOf("${{"))],
-      ["Install production DOKS ingress and certificate add-ons", asks.slice(asks.indexOf("${{"))],
-    ]);
-    for (const step of steps) expect(step.run).toContain("node ./scripts/doks-cluster-addons.mjs");
     expect(workflow("platform-production.yml").split("DOKS_ADDONS_SKIP_UNCHANGED")).toHaveLength(3);
     for (const name of readdirSync(resolve(".github", "workflows"))) {
       if (name !== "platform-production.yml") expect(workflow(name)).not.toContain("DOKS_ADDONS_SKIP_UNCHANGED");
