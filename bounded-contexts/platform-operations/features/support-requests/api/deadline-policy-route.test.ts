@@ -247,7 +247,11 @@ describe("support deadline policy routes", () => {
       const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
       const response = await createApp({ [service]: failing }, ["support.platform.manage"]).request(path, {
         method,
-        body: JSON.stringify({ ...SUPPORT_DEADLINE_LAUNCH_POLICY_VALUE, status: "active", effectiveFrom: "2026-05-03T00:00:00.000Z" }),
+        body: JSON.stringify({
+          ...SUPPORT_DEADLINE_LAUNCH_POLICY_VALUE,
+          status: "active",
+          effectiveFrom: "2026-05-03T00:00:00.000Z",
+        }),
         headers: { "Content-Type": "application/json" },
       });
       expect(failing).toHaveBeenCalledOnce();

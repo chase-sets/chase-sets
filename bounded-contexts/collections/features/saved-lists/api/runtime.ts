@@ -865,8 +865,6 @@ function eventLineId(event: SavedListEvent | undefined): SavedListLineId | null 
   return event && "lineId" in event.data ? (event.data.lineId as SavedListLineId | null) : null;
 }
 
-
-
 function assertNever(value: never): never {
   throw new Error(unhandledVariantMessage(value));
 }
