@@ -1269,19 +1269,11 @@
           "value": "s3"
         },
         {
-          "name": "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
         {
           "name": "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
-          "value": "1"
-        },
-        {
-          "name": "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
           "value": "1"
         },
         {
@@ -1521,10 +1513,6 @@
           "secretKey": "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
         },
         {
-          "name": "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1584,10 +1572,6 @@
           "value": "8080"
         },
         {
-          "name": "PRICING_RECOMMENDATION_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1633,10 +1617,6 @@
           "secretKey": "SES_SOURCE_ARN"
         },
         {
-          "name": "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1654,10 +1634,6 @@
         },
         {
           "name": "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
-          "value": "1"
-        },
-        {
-          "name": "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT",
           "value": "1"
         },
         {

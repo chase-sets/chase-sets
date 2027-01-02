@@ -739,6 +739,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Standard Set Foil", ["Holofoil", "Holo", "Unlimited Holofoil"]],
         ["Shadowless", ["Unlimited", "Unlimited Holofoil"]],
         ["Shadowless - Red Cheeks", ["Unlimited", "Unlimited Holofoil"]],
+        ["1999-2000 Print", ["Unlimited", "Unlimited Holofoil"]],
         ["1st Edition", ["1st Edition", "1st Edition Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
         ["Parallel Set", ["Reverse Holofoil"]],

@@ -14,6 +14,7 @@ mod differences;
 mod drift;
 mod earnings;
 mod ebay;
+mod governed;
 mod history;
 mod holds;
 mod inbound;
@@ -35,6 +36,7 @@ pub mod for_ebay {
 }
 
 pub use attention::of_account as attention_of;
+pub use governed::GOVERNED as POLICIES;
 pub use routes::{CONTEXT, PROJECTIONS};
 
 use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};
