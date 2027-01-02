@@ -180,11 +180,21 @@ pub fn stored_option(fact: &Fact) -> Option<&str> {
     let Refresh::Option(id) = &plan.refresh else {
         return None;
     };
+    let texts = |v: &Value| {
+        v.as_array()
+            .is_some_and(|all| all.iter().all(Value::is_string))
+    };
+    let clause = |v: &Value| {
+        v.get("dimensionId").is_some_and(Value::is_string)
+            && present(v.get("optionIds")).is_none_or(texts)
+    };
+    let are_clauses = |v: &Value| v.as_array().is_some_and(|all| all.iter().all(clause));
     let whole = |v: &Value| v.as_i64().is_some_and(|n| i32::try_from(n).is_ok());
     let data = &fact.payload;
     let is_sound = data.get("code").is_some_and(Value::is_string)
         && present(data.get("displayOrder")).is_none_or(whole)
         && present(data.get("numericValue")).is_none_or(Value::is_number)
+        && present(data.get("appliesWhen")).is_none_or(are_clauses)
         && !js::stringify(data).contains("\\u0000");
     data.get("optionId")?
         .as_str()

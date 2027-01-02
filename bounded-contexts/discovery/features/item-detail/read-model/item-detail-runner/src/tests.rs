@@ -345,7 +345,10 @@ fn only_a_sound_option_event_may_take_over_a_refresh() {
     for change in [
         json!({"optionId": 7}),
         json!({"code": null}),
-        json!({"label": 7}),
+        json!({"appliesWhen": {}}),
+        json!({"appliesWhen": [null]}),
+        json!({"appliesWhen": [{"dimensionId": 7}]}),
+        json!({"appliesWhen": [{"dimensionId": "e", "optionIds": [7]}]}),
         json!({"label": "a\u{0}b"}),
         json!({"displayOrder": 1.5}),
         json!({"displayOrder": "1"}),

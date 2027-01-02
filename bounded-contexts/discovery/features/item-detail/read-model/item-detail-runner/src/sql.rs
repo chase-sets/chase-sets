@@ -201,7 +201,8 @@ pub const ALLOWING: &str = "SELECT blueprint_id
      WHERE dimension_rules @> $1::jsonb
      ORDER BY blueprint_id";
 
-/// Whether one of the options in $2 is allowed by every Blueprint in $1.
+/// Whether one of the options in $2 is allowed by every Blueprint in $1, by its rule of
+/// the options' own Dimension, $3, by which the incumbent finds the items.
 pub const COVERED: &str = "SELECT later.option_id
      FROM unnest($2::text[]) AS later(option_id)
      WHERE NOT EXISTS (
@@ -209,7 +210,7 @@ pub const COVERED: &str = "SELECT later.option_id
        FROM discovery_item_detail_catalog_blueprints AS blueprint
        WHERE blueprint.blueprint_id = ANY($1::text[])
          AND NOT blueprint.dimension_rules
-           @> jsonb_build_array(jsonb_build_object('allowedOptionIds', jsonb_build_array(later.option_id)))
+           @> jsonb_build_array(jsonb_build_object('dimensionId', $3::text, 'allowedOptionIds', jsonb_build_array(later.option_id)))
      )
      LIMIT 1";
 

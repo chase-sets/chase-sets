@@ -1081,11 +1081,27 @@ it.skipIf(!config)(
           [
             7,
             async () => {
-              for (const [db, c] of [
-                [inc, otherControl],
-                [native, control],
-              ] as const)
-                await leased(c, "detail-rebuild", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+              // Neither runtime completes a rebuild over a fact that it refuses.
+              const repair = (stream: string, type: string, change: JsonObject, as = type) =>
+                source.query(
+                  `UPDATE event_store_events SET payload=payload||$3::jsonb,event_type='catalog.'||$4
+                    WHERE stream_id='catalog.'||$1 AND event_type='catalog.'||$2`,
+                  [stream, type, JSON.stringify(change), as],
+                );
+              await repair("dimension-dim_grade", "dimension.options-reordered", {
+                optionIds: ["opt_near", "opt_mint"],
+              });
+              await repair("dimension-dim_bad", "dimension.option-added", { displayOrder: 1 });
+              await repair("dimension-dim_value", "dimension.option-added", { numericValue: 1 });
+              await repair("items-x", "catalog-item.tags-set", {}, "item.unread");
+              await repair("categories-x", "category.revised", {}, "category.unread");
+              await leased(otherControl, "detail-rebuild", (ctx) =>
+                rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+              );
+              await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+              let step = "";
+              for (let i = 0; i < 60 && step !== "completed"; i++) step = await probe({ step: "recover" });
+              expect(step).toBe("completed");
             },
           ],
         ] as const) {

@@ -270,7 +270,10 @@ async fn is_left_to_later(
     if later.is_empty() {
         return Ok(false);
     }
-    let covering = db.query(sql::COVERED, &[&blueprints, &later]).await?;
+    let dimension = row.stream.strip_prefix("catalog.dimension-");
+    let covering = db
+        .query(sql::COVERED, &[&blueprints, &later, &dimension])
+        .await?;
     Ok(!covering.is_empty())
 }
 
