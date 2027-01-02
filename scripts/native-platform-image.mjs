@@ -166,7 +166,7 @@ const STARTS = [
   { args: [API, "report-session-generation-capability", SCHEMA], status: 0, says: /^\{.*\}$/m },
   { args: [API, "bootstrap", SCHEMA], status: 1, says: /DATABASE_URL/ },
   { args: [WORKER], status: 1, says: /^\{"level":"error","type":"native-host\.failed","text":"configuration"/m },
-  { args: ["sh", "-c", `sleep 0 && [ ${API} -ef ${API} ]`], status: 0, says: /^$/ },
+  { args: ["sh", "-lc", `sleep 0 && [ ${API} -ef ${API} ]`], status: 0, says: /^$/ },
 ];
 
 function picturesOf(image) {
