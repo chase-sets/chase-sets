@@ -36,7 +36,7 @@
       "id": "catalog.source-observation-integration-jobs",
       "schedule": {
         "kind": "durable",
-        "laneCount": "sourceObservationIntegrationJobLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createCatalogBulkJobRunners",
       "group": "jobs",

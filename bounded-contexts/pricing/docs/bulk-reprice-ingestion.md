@@ -38,6 +38,8 @@ mechanical:
 
 1. **Ingestion surface**: CSV upload (multipart or raw `csvText`) or JSON row batch via
    `POST /api/marketplace/account/bulk-reprice`. Rows are `(sellerSku or listingId, newPrice)`.
+   A price has at most two decimals. Zeros after them are accepted, so `0.3500`, as TCGplayer writes it, is
+   0.35; `10.505` is refused, because a price is never rounded.
 2. **Diff-first**: every wave resolves rows to a listing and its current price via Pricing's own local
    `pricing_market_listing_inputs` read model (already projected from Marketplace's listing events) before
    ever calling Marketplace -- unchanged rows never leave this feature.
@@ -105,7 +107,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | `contracts/localization/locales/en/pricing.ts` | In the same change as deleting the feature catalog, remove both complete generated compatibility blocks (`BULK REPRICE INGESTION` and `BULK REPRICE ROUTE`, including their begin and end markers). Leave the `PRICING HEALTH` block intact. Remove the separately authored `pricing.features.recommendations.ui.recommendationListPage.bulk.reprice` key when removing its link. |
 | `deployables/platform-worker/src/config.ts` | Remove the three `pricingBulkRepriceJob*` config fields. |
 | `deployables/platform-worker/.env.example` | Remove the three `PRICING_BULK_REPRICE_JOB_*` env lines. |
-| `deployables/platform-worker/__tests__/scheduled-runners-registry.test.ts` | In `expectedCensus`, retire only `job:pricing.bulk-reprice-jobs.lane-1` and `job:pricing.bulk-reprice-jobs.lane-2`. Keep the historical census fixture and exact comparisons for all other runners. |
+| `deployables/platform-worker/__tests__/scheduled-runners-registry.test.ts` | In `expectedCensus`, retire only `job:pricing.bulk-reprice-jobs.lane-1`. Keep the historical census fixture and exact comparisons for all other runners. |
 | `bounded-contexts/inventory/features/import-batches/read-model/account-sku-mappings.ts`, `api/runtime.ts`, `api/route.ts`, `client.ts`, `server.ts`, `support/request-support/api-client.ts` | The batch SKU-resolution endpoint (`resolveAccountSellerSkusToInventoryItems` and its HTTP surface) may be kept -- it is Inventory-owned, general-purpose, and has no dependency back on this feature -- or removed if nothing else has adopted it by then. |
 | `bounded-contexts/pricing/tests/bulk-reprice-ingestion-removability.test.ts` | Delete this guard test along with the feature. |
 | `bounded-contexts/marketplace/features/listings/api/pricing-worker-audit.test.ts` | Remove the `bulk-reprice` case, `bulkRepriceIngestion` test service, `pricingBulkRepriceJob*` test config, and dedicated runner import and selection branch. Keep the recommendation and evaluation cases on `createPricingJobRunners`. |

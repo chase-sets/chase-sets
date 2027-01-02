@@ -207,7 +207,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "const FACET_VALUE_LIMIT = ",
             "",
-            0x2890_8934_e138_f01e,
+            0xb234_0838_9c6e_20fb,
         ),
         (
             RETRIEVAL,
@@ -358,7 +358,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_EDITIONS,
             "export async function readSetEditions(",
             "",
-            0x28f9_6865_45a1_d914,
+            0x9661_2177_0f6a_8cfb,
         ),
         (SET_SECTIONS, "const SECTION_OF", "", 0x1661_334e_8b48_f444),
         (

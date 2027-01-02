@@ -1,0 +1,12 @@
+# On top of docker-compose.pr-smoke.yml: the worker as its native program, without Node, as the chart starts it with
+# `runtime: native`. Its settings come from `scripts/platform-compose-smoke.mjs render-env-all --worker native`.
+services:
+  platform-worker:
+    # As in the other file: each Compose file's images are checked by themselves.
+    image: ${CHASE_SETS_COMPOSE_SMOKE_IMAGE:?CHASE_SETS_COMPOSE_SMOKE_IMAGE is required}
+    command: ["/usr/local/bin/chase-sets-discovery-projections", "--worker"]
+    # It lists every job, with placeholder keys. Only the names of this stack resolve here, so no provider is asked.
+    dns: ["127.0.0.1"]
+    # The other health check is a Node script. scripts/compose-native-discovery-host.mjs asks from outside instead.
+    healthcheck:
+      disable: true

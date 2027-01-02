@@ -61,7 +61,7 @@
       "id": "channels.outbound-operations",
       "schedule": {
         "kind": "durable",
-        "laneCount": "channelsOutboundOperationLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createChannelsOutboundRunners",
       "group": "outbound-jobs",
@@ -1642,6 +1642,7 @@
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
       "expectedConsumers": [
+        "connector-feed",
         "ebay-connection",
         "ebay-orders",
         "ebay-publication",

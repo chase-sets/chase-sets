@@ -59,6 +59,7 @@ describeParity(
     "jobs that are asked for": async () => (await jobs()).requested(heard),
     "everything stored": async () => (await changes()).stored,
     "searches at once": async () => (await items()).crowds,
+    "searches at once over few connections": async () => (await items()).few,
     "alerts at once": async () => (await alerts()).crowds,
     "guests at once": async () => (await guests()).crowds,
     "jobs at once": async () => (await jobs()).crowds,

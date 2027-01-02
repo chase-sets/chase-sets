@@ -380,9 +380,8 @@ READMEs list, even where the environment does not name them:
    Checkout's. A cart and a Sell List wait for those they are made of alone. The TypeScript API waits for the same
    ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
    context's.
-4. Where writes apply the cart inside the request (`PROJECTION_INLINE_APPLY_ENABLED`), a cart event counts
-   as seen once it is applied, before the checkpoint has passed it. This host looks at the same record of
-   it whatever that setting is, as the TypeScript API does.
+4. A cart event counts as seen once the worker has recorded it as applied, before the checkpoint has passed
+   it. Both hosts look at the same record of it.
 5. What a cart comes to is judged anew from its lines and the Listings of the moment. The ids of a
    judgement are hashes of all it was made from, so both hosts give the same cart the same ones, and a
    checkout can tell that something has changed.
@@ -403,13 +402,8 @@ READMEs list, even where the environment does not name them:
     is 500. The TypeScript route answers it without that name. Nothing writes one.
 11. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
     its cart here. Nothing writes one.
-12. A change is not applied to the cart's page inside the request, which the TypeScript API does where
-    `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
-    [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
-    every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
-    can show a native change later: the next read of the cart waits for the worker. An environment that has the
-    setting on and answers Checkout's changes natively, as staging does, should have the time from an addition
-    to the cart that shows it measured. Where that is too long, `checkout:writes` goes back to its exceptions.
+12. A change is not applied to the cart's page inside the request, on either host: the worker applies it, and a
+    read that names it waits for that.
 13. A Sell List whose events cannot be read is not changed, and its sender is told 500. The TypeScript routes
     say 400 of it, and name what they could not read.
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list

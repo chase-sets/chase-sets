@@ -37,7 +37,7 @@ function accountApp(services: Record<string, unknown>, recorder?: SavedListAnaly
     } as CollectionsApiEnv["Variables"]["context"]);
     await next();
   });
-  attachWriteConsistencyMiddleware(app, [{ mountPath: "/account" }], [], { enabled: false });
+  attachWriteConsistencyMiddleware(app, [{ mountPath: "/account" }]);
   app.route("/", createSavedListRoutes(services as never, recorder));
   return app;
 }

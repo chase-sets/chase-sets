@@ -205,6 +205,14 @@ const addSentPayload = `ALTER TABLE channel_outbound_operations
   ADD COLUMN IF NOT EXISTS shown_quantity integer,
   ADD COLUMN IF NOT EXISTS shown_price_amount_minor bigint,
   ADD COLUMN IF NOT EXISTS shown_at timestamptz`;
+// A change that needed no upload because TCGplayer already showed it: the Live export that showed it, when that was
+// taken and the TCGplayer listing it showed.
+const addInPlaceEvidence = `ALTER TABLE channel_outbound_operations
+  ADD COLUMN IF NOT EXISTS in_place_snapshot_id text,
+  ADD COLUMN IF NOT EXISTS in_place_external_listing_id text,
+  ADD COLUMN IF NOT EXISTS in_place_at timestamptz`;
+const inPlaceIndexDefinition = `channel_outbound_operations_in_place_idx
+  ON channel_outbound_operations (connection_id,channel_listing_id,in_place_at DESC) WHERE in_place_at IS NOT NULL`;
 
 export const outboundSyncSchemaSql = `
 ${createOutboundOperationsTable};
@@ -212,6 +220,7 @@ ${addOperationOriginColumn};
 ${addStagedHoldCount};
 ${addStagedHoldAt};
 ${addSentPayload};
+${addInPlaceEvidence};
 ${createReservationSettlementsTable};
 ${createProviderRateStateTable};
 ${createOutboundLanesTable};
@@ -219,6 +228,7 @@ ${createOutboundIndexes.map((statement) => `${statement};`).join("\n")}
 ${createPendingLaneOrderIndex};
 ${createBlockedLaneIndex};
 ${createUnconfirmedOperationIndex};
+CREATE INDEX IF NOT EXISTS ${inPlaceIndexDefinition};
 ${createOrderPullOperationsTable};
 ${createOrderPullSchedulesTable};
 ${createOrderPullIndexes.map((statement) => `${statement};`).join("\n")}
@@ -331,5 +341,15 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261231_channels_outbound_sent_payload",
     description: "Keep what a connector was sent while a listing's higher quantity waits, and what TCGplayer showed.",
     statements: ["SET LOCAL lock_timeout = '5s'", addSentPayload],
+  },
+  {
+    migrationId: "20270102_channels_outbound_in_place",
+    description: "Keep which Live export already showed a change, for a listing that needed no upload.",
+    statements: ["SET LOCAL lock_timeout = '5s'", addInPlaceEvidence],
+  },
+  {
+    migrationId: "20270102_channels_outbound_in_place_index",
+    description: "Index the listings found in place, which every comparison with TCGplayer reads.",
+    statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${inPlaceIndexDefinition}`],
   },
 ];

@@ -58,9 +58,8 @@ export type ProjectionBinding = Readonly<{
    */
   handlerKind?: "projection" | "reaction";
   /**
-   * True when the API also applies this group's facts as it commits them. Each
-   * side claims a fact in the application ledger and passes over one the other
-   * applied, so the two may run at once.
+   * True when a read counts this group's fact as seen once the application
+   * ledger has it as applied, before the checkpoint has passed it.
    */
   inlineApply?: boolean;
   /**
