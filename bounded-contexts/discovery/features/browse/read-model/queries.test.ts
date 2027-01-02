@@ -209,6 +209,47 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     });
   });
 
+  it("names the sections of a release, and on the page of one the release it is part of", async () => {
+    const record = (reference_record_id: string, slug: string, name: string, items: number) => ({
+      reference_record_id,
+      slug,
+      name,
+      items,
+    });
+    const rows = [
+      record("ref_release", "crown-zenith", "Crown Zenith", 0),
+      record("ref_gallery", "gallery", "Crown Zenith Galarian Gallery", 70),
+      record("ref_other", "promos", "Crown Zenithal", 2),
+    ];
+    const sections = [
+      { slug: "gallery", name: "Galarian Gallery", item_count: 70 },
+      { slug: "promos", name: "Crown Zenithal", item_count: 2 },
+    ];
+    const release = { ...baseSet, reference_record_id: "ref_release" };
+    const page = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[release], [], rows]), "crown-zenith");
+    expect([page?.release, page?.sections]).toEqual([null, sections]);
+
+    loadReferenceRecordMap.mockResolvedValueOnce(
+      new Map([
+        [
+          "ref_gallery",
+          {
+            referenceId: "ref_gallery",
+            typeKey: "expansion",
+            relationships: [
+              { relationshipType: "part-of", referenceId: "ref_series" },
+              { relationshipType: "section-of", referenceId: "ref_release" },
+            ],
+          },
+        ],
+      ]),
+    );
+    const db = queryDbSequence([[{ ...baseSet, reference_record_id: "ref_gallery" }], [], rows]);
+    const gallery = await getDiscoveryBrowseSetPageBySlug(db, "gallery");
+    expect(db.queries[2]?.values).toEqual(["ref_release", ["set", "expansion"]]);
+    expect([gallery?.release, gallery?.sections]).toEqual([{ slug: "crown-zenith", name: "Crown Zenith" }, sections]);
+  });
+
   it("has no edition for a release with one alone, and no page for an edition it lacks", async () => {
     const ordinary = printings.slice(3);
     const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], ordinary]), "base-set");

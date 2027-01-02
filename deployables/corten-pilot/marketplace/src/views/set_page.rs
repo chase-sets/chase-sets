@@ -1,6 +1,6 @@
 //! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
-//! code and release date), its editions when it was printed in several, each a page of its own, and
-//! its cataloged items as tiles, with a link to all of them in search
+//! code and release date), its sections when galleries or the like were printed with it and its
+//! editions when it was printed in several, each a page of its own, and its cataloged items as tiles, with a link to all of them in search
 //! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
 use platform::{
@@ -28,6 +28,7 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let more = set.item_count > set.items.len() as u64;
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
     let current = move |edition: Option<&str>| (edition == own).then_some("page");
+    let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
         <div class={Page}>
@@ -38,6 +39,18 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
                 <h1 class={PageTitle {}}>{&name(p, set)}</h1>
                 <p class={Facts}>{&facts}</p>
             </header>
+            if !set.sections.is_empty() {
+                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_sections()}>
+                    <a href={url::Set { slug: release }} aria-current={(release == set.slug).then_some("page")}>
+                        {p.set_whole_set()}
+                    </a>
+                    for section in &set.sections {
+                        <a href={url::Set { slug: &section.slug }} aria-current={(section.slug == set.slug).then_some("page")}>
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &section.name, count: section.item_count }).to_string()}
+                        </a>
+                    }
+                </nav>
+            }
             if !set.editions.is_empty() {
                 <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_editions()}>
                     <a href={url::Set { slug: &set.slug }} aria-current={current(None)}>{p.set_all_editions()}</a>

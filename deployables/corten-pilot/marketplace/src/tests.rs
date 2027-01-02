@@ -3669,7 +3669,7 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 }
 
 /// A set's read, as the stand-in answers it: `base-set` (old slug `base`) with two of its three
-/// items, one listed; `empty-set` with none; `down` failing; any other unknown.
+/// items, one listed; `crown-zenith` and its section `gallery`; `empty-set` with none; `down` failing; any other unknown.
 /// `base-set` was printed in two editions; the stand-in knows no other.
 fn set(slug: &str, edition: Option<&str>) -> Response {
     let card = |n: u32, listed: bool| {
@@ -3703,6 +3703,14 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         }
         "base-set" | "base" | "ref_base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
         "empty-set" => Json(set("empty-set", Vec::new(), 0)).into_response(),
+        "crown-zenith" | "gallery" => {
+            let is_section = slug == "gallery";
+            let mut page = set(slug, vec![card(1, false)], if is_section { 70 } else { 230 });
+            page["name"] = json!(if is_section { "Crown Zenith Galarian Gallery" } else { "Crown Zenith" });
+            page["release"] = json!(is_section.then(|| json!({ "slug": "crown-zenith", "name": "Crown Zenith" })));
+            page["sections"] = json!([{ "slug": "gallery", "name": "Galarian Gallery", "item_count": 70 }]);
+            Json(page).into_response()
+        }
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Set not found."),
     }
@@ -11757,6 +11765,26 @@ async fn each_edition_of_a_set_has_a_page_of_its_own() {
     for path in ["/sets/base-set/4th-print", "/sets/empty-set/unlimited"] {
         assert_eq!(pilot.send(get(path, None)).await.0, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_gallery_is_a_part_of_its_release_with_a_page_of_its_own() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/sets/crown-zenith", None)).await;
+    assert!(html.contains(r#"<a href="/sets/crown-zenith" aria-current="page">Whole set</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/gallery">Galarian Gallery (70)</a>"#), "{html}");
+
+    let (_, _, html) = pilot.send(get("/sets/gallery", None)).await;
+    assert!(html.contains(">Crown Zenith Galarian Gallery</h1>"), "{html}");
+    assert!(html.contains(r#"<a href="/sets/crown-zenith">Whole set</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/gallery" aria-current="page">Galarian Gallery (70)</a>"#), "{html}");
+    assert!(
+        html.contains(r#""item":"http://localhost:7753/sets/crown-zenith","name":"Crown Zenith","position":3"#)
+            && html.contains(r#""name":"Crown Zenith Galarian Gallery","position":4"#),
+        "{html}"
+    );
+    let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
+    assert!(!html.contains("Whole set"), "{html}");
 }
 
 #[tokio::test]
