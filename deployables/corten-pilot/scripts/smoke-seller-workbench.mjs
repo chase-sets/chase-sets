@@ -68,6 +68,7 @@ async function visit(page, path, status = 200) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, path);
   await recordLoadingEvidence(page, path);
+  await page.waitForLoadState("load"); // without a script only this waits for the styles
   await page.evaluate(() => document.fonts.ready);
   if (known) await timesAreTheReaders(page);
 }
@@ -376,6 +377,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   if (js) await capture(page, "batch", theme);
   const resolve = page.getByRole("link", { name: "Fix rows" });
   if (width < 600) {
+    await page.waitForLoadState("load"); // "Open" loaded a page of its own
     const box = await resolve.boundingBox();
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
     assert.ok(box.y >= 0 && box.y + box.height <= dock.y, "the next action should be above the phone dock");
