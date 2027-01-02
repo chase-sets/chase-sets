@@ -722,6 +722,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   auth: ["identity", "marketplace", "public-presence"],
+  // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
+  authenticity: [],
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
@@ -778,7 +780,9 @@ export const nativeApiContexts = {
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
 export const nativeApiMounts = {
+  authenticity: [],
   "catalog-promotions": [],
+  "channel-connector": [],
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
@@ -800,8 +804,12 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers: staging's. One that is to be tried there first is added here.
-export const nativeApiPreviewContexts = { ...nativeApiContexts };
+// Those a preview's host answers: staging's, and what is to be tried there first.
+export const nativeApiPreviewContexts = {
+  ...nativeApiContexts,
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
+};
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does

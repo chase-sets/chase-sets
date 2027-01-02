@@ -28,7 +28,7 @@ components:
           cpu: "1"
           memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "auth,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_CONTEXTS: "auth,authenticity,catalog,catalog-promotions,channel-connector,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
