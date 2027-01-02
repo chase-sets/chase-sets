@@ -1572,6 +1572,7 @@ describe("GitHub event evaluation", () => {
         if (pathname.endsWith("/actions/runs/123")) return Response.json(run);
         if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [run] });
         if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs });
+        if (pathname.endsWith("/actions/jobs/1/logs")) return new Response("");
         throw new Error(`Unexpected request: ${url}`);
       };
       const { record } = await collectMergeGroupFailureSignatures({
