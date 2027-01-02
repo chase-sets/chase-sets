@@ -349,7 +349,7 @@ impl Books<'_> {
                 Signal::DestinationChanged.record(Some(account), None);
             }
             return Ok(Answered {
-                readiness: Readiness::of(told.page(account, &kept, &at)),
+                readiness: Readiness::told(told.page(account, &kept, &at)),
                 told,
                 version: version + 1,
             });

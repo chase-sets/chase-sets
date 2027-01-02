@@ -78,7 +78,7 @@ pub struct Readiness(Value, Clock);
 /// `getPayoutReadiness`: an account that never began has everything to do.
 pub async fn read(db: &mut Session, account: &str) -> Result<Readiness, DbError> {
     let page = one(db, READINESS, &[(&account, Type::TEXT)]).await?;
-    Ok(page.map_or_else(|| Readiness::none(account), Readiness::of))
+    Ok(page.map_or_else(|| Readiness::none(account), Readiness::kept))
 }
 
 /// `getPayoutReadinessByProviderReference`
@@ -87,7 +87,7 @@ pub async fn of_provider_account(
     reference: &str,
 ) -> Result<Option<Readiness>, DbError> {
     let page = one(db, OF_PROVIDER_ACCOUNT, &[(&reference, Type::TEXT)]).await?;
-    Ok(page.map(Readiness::of))
+    Ok(page.map(Readiness::kept))
 }
 
 /// The stream of an account's own setup.
@@ -127,10 +127,20 @@ impl Readiness {
         ] {
             page[name] = fact[of].clone();
         }
-        Self(Self::of(page).0, milliseconds)
+        Self::told(page)
     }
 
-    pub fn of(mut page: Value) -> Self {
+    /// A page as it was read.
+    fn kept(page: Value) -> Self {
+        Self::of(page, seconds)
+    }
+
+    /// The page that follows from what Stripe just said, or from an event.
+    pub fn told(page: Value) -> Self {
+        Self::of(page, milliseconds)
+    }
+
+    fn of(mut page: Value, clock: Clock) -> Self {
         for (name, words) in WORDS {
             let known = page[name]
                 .as_str()
@@ -147,7 +157,7 @@ impl Readiness {
             requirements.retain(Value::is_string);
             page[name] = requirements.into();
         }
-        Self(page, seconds)
+        Self(page, clock)
     }
 
     /// `createEmptyPayoutReadiness`
@@ -183,7 +193,7 @@ impl Readiness {
         for (name, value) in fields(changes) {
             page[name] = value;
         }
-        Self::of(page)
+        Self::kept(page)
     }
 
     pub fn get(&self, name: &str) -> &Value {
@@ -568,17 +578,20 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_ends_a_day_after_the_change_to_the_second_on_a_page_and_exactly_in_an_event() {
+    fn a_wait_ends_to_the_second_on_a_page_and_exactly_where_stripe_was_just_asked() {
         let (changed, at) = ("2026-12-01T10:00:00.900Z", "2026-12-02T10:00:00.500Z");
         let at = milliseconds(at).unwrap();
         let of_page = page(json!({ "payout_destination_changed_at": changed }));
         let of_event = Page::recorded("acc_1", &json!({ "payoutDestinationChangedAt": changed }));
+        let just_told = Page::told(json!({ "payout_destination_changed_at": changed }));
         for (read, now, is_cooling) in [
             (&of_page, at - 501, true),
             (&of_page, at, false),
             (&of_event, at, true),
             (&of_event, at + 399, true),
             (&of_event, at + 400, false),
+            (&just_told, at + 399, true),
+            (&just_told, at + 400, false),
         ] {
             assert_eq!(read.is_cooling(now).ok(), Some(is_cooling), "{now}");
         }
