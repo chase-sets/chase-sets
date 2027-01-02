@@ -80,12 +80,14 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     },
     {
+      localId: "58",
       variants: marks("normal", "firstEdition"),
       variants_detailed: [
         version("normal", 42402, { subtype: "unlimited" }),
         version("normal", 107055, { subtype: "shadowless", ...first }),
         version("normal", 107055, { subtype: "shadowless" }),
         version("normal", 147229, { subtype: "shadowless-red-cheek" }),
+        version("normal", 147229, { subtype: "shadowless-red-cheek", ...first }),
         version("normal", null, { subtype: "1999-2000-copyright" }),
         version("normal", 362859, { size: "jumbo" }),
         version("normal", 275586, { subtype: "unlimited", stamp: ["poketour-99"] }),
@@ -98,6 +100,23 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
       pricing: {
         tcgplayer: { "1st-edition-holofoil": { productId: 45120 }, "unlimited-holofoil": { productId: 45120 } },
       },
+    },
+  ],
+  base2: [
+    {
+      variants: marks("holo", "firstEdition"),
+      variants_detailed: [
+        version("holo", 45129, {}, 273800),
+        version("holo", 45129, { subtype: "missing-expansion-symbol" }, 273800),
+        version("holo", 45129, first, 273800),
+      ],
+    },
+  ],
+  base3: [
+    {
+      localId: "15",
+      variants: marks("holo"),
+      variants_detailed: [version("holo", 44424), version("holo", null, { subtype: "evolution-box-error" })],
     },
   ],
   xy4: [

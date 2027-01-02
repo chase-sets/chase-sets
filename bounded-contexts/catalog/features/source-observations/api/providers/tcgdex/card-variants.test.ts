@@ -294,10 +294,11 @@ describe("the variants of a TCGdex card", () => {
     });
   });
 
-  it("gives the red-cheeked Pikachu its own Item and leaves other special versions out", () => {
+  it("keeps the two Red Cheeks prints separate without assigning either their shared product", () => {
     // TCGdex base1-58.
     const redCheeks = { subtype: "shadowless-red-cheek" };
     const pikachu = {
+      localId: "58",
       variants: { firstEdition: true, normal: true },
       variants_detailed: [
         version("normal", 42402, { subtype: "unlimited" }),
@@ -309,12 +310,80 @@ describe("the variants of a TCGdex card", () => {
         version("normal", 275586, { subtype: "unlimited", stamp: ["poketour-99"] }),
       ],
     };
-    expect(read(pikachu)).toEqual([
+    const card = correctTcgdexCard(pikachu, "base1", "en");
+    expect(read(card)).toEqual([
       ["Unlimited*", "tcgplayer product:42402"],
       ["Shadowless", "tcgplayer product:107055"],
-      ["Shadowless - Red Cheeks", "tcgplayer product:147229"],
+      ["Shadowless - Red Cheeks"],
       ["1st Edition", "tcgplayer product:107055:1st-edition"],
+      ["Error - Red Cheeks (1st Edition)"],
     ]);
+    expect(tcgdexCardVariants(profile, card).map(({ key }) => key)).toEqual([
+      "standard",
+      "shadowless",
+      "shadowless-red-cheeks",
+      "1st-edition",
+      "error-red-cheeks-1st-edition",
+    ]);
+  });
+
+  it("keeps Jungle No Symbol out of the ordinary and first-edition products, including their shared keys", () => {
+    const holo = version("holo", 45129, {}, 273800);
+    const missing = { subtype: "missing-expansion-symbol" };
+    const jungle = (error: typeof holo) =>
+      correctTcgdexCard(
+        {
+          localId: "3",
+          variants: { holo: true, firstEdition: true },
+          variants_detailed: [holo, error, { ...holo, ...firstEdition }],
+        },
+        "base2",
+        "en",
+      );
+    const shared = jungle(version("holo", 45129, missing, 273800));
+    expect(read(shared)).toEqual([["Unlimited Foil*"], ["1st Edition"], ["Error - No Symbol"]]);
+    const own = jungle(version("holo", 9, missing, 10));
+    expect(read(own)).toEqual([
+      ["Unlimited Foil*", "tcgplayer product:45129"],
+      ["1st Edition", "tcgplayer product:45129:1st-edition"],
+      ["Error - No Symbol", "tcgplayer product:9", "cardmarket product:10"],
+    ]);
+    expect(tcgdexCardVariants(profile, own).at(-1)).toMatchObject({
+      key: "error-no-symbol",
+      parallelSet: false,
+      isPrimaryImage: false,
+    });
+  });
+
+  it("does not borrow the whole card's product for a confirmed error without its own", () => {
+    const card = correctTcgdexCard(
+      {
+        localId: "15",
+        variants: { holo: true },
+        variants_detailed: [version("holo", 44424), version("holo", null, { subtype: "evolution-box-error" })],
+        pricing: { cardmarket: { idProduct: 273876 } },
+      },
+      "base3",
+      "en",
+    );
+    expect(read(card)).toEqual([
+      ["Standard Set Foil*", "tcgplayer product:44424", "cardmarket product:273876"],
+      ["Error - Holo Cutout"],
+    ]);
+  });
+
+  it("does not invent an error from the only print, an unverified detail or a different set or language", () => {
+    const plain = version("holo", 1);
+    const error = version("holo", 2, { subtype: "missing-expansion-symbol" });
+    const card = { localId: "1", variants: { holo: true }, variants_detailed: [plain, error] };
+    for (const corrected of [
+      correctTcgdexCard({ ...card, variants_detailed: [error] }, "base2", "en"),
+      correctTcgdexCard({ ...card, variants_detailed: [plain, { ...error, subtype: "unknown" }] }, "base2", "en"),
+      correctTcgdexCard({ ...card, variants_detailed: [plain, { ...error, ...firstEdition }] }, "base2", "en"),
+      correctTcgdexCard(card, "base3", "en"),
+      correctTcgdexCard(card, "base2", "de"),
+    ])
+      expect(read(corrected)).toHaveLength(1);
   });
 
   it("links a Shadowless card without a product of its own to none, not to the Unlimited one", () => {

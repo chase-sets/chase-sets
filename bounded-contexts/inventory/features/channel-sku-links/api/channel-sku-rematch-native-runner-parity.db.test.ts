@@ -296,6 +296,8 @@ const provenPrintings = {
   "Parallel Set - Reverse Foil": "Reverse Holofoil",
   "1st Edition": "1st Edition Holofoil",
   "Shadowless - Red Cheeks": "Unlimited",
+  "Error - Red Cheeks (1st Edition)": "1st Edition",
+  "Error - No Symbol": "Unlimited Holofoil",
   "Premium Parallel Set - Master Ball": "Holofoil",
   Foil: "Foil",
   "Etched Foil": "Foil",

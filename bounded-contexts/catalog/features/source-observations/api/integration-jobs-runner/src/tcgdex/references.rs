@@ -37,7 +37,7 @@ pub fn by_variant(
     let names_of = Rules::of(profile);
     let versions = names_of.versions(card);
     let special_holo = names_of.only_holo(card).map(|_| names_of.key("holo"));
-    let mut taken = HashSet::new();
+    let mut error_products = HashSet::new();
     let mut found: Vec<Vec<Reference>> = Vec::new();
     for variant in printed {
         let names = names(profile, variant);
@@ -72,8 +72,25 @@ pub fn by_variant(
                 references.push(((*provider).to_owned(), key));
             }
         }
-        for (provider, key) in &mut references {
-            if provider == "tcgplayer" && !taken.insert(key.clone()) {
+        if variant.key.starts_with("error-") || variant.key == "shadowless-red-cheeks" {
+            for (provider, key) in &references {
+                if provider == "tcgplayer" {
+                    error_products.insert(key.clone());
+                }
+            }
+        }
+        found.push(references);
+    }
+
+    // An error and its corrected copy can have the same SKU printing. Do not distinguish a shared
+    // product by printing before dropping duplicates if an error also has that product.
+    let mut taken = HashSet::new();
+    for (variant, references) in printed.iter().zip(&mut found) {
+        for (provider, key) in references {
+            if provider == "tcgplayer"
+                && !error_products.contains(key)
+                && !taken.insert(key.clone())
+            {
                 let printing = SHARED.iter().find(|(of, _)| *of == variant.key);
                 if let Some((_, printing)) = printing {
                     let product = key.get(PRODUCT.len()..).unwrap_or_default();
@@ -81,7 +98,6 @@ pub fn by_variant(
                 }
             }
         }
-        found.push(references);
     }
 
     // `dropRepeatedCatalogItemReferencesAcrossVariants`

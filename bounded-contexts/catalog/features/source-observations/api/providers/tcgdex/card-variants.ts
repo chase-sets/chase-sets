@@ -315,8 +315,8 @@ export function tcgdexCardReferencesByVariant(input: {
   );
   const versions = cardVersions(profile, card);
   const specialHoloKey = onlyHolo(profile, card) ? normalizeVariantKey(profile, "holo") : null;
-  const sharedProducts = new Set<string>();
   const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
+  const errorProducts = new Set<string>();
 
   for (const variant of input.cardVariants) {
     const scope = variantRuleByVariantKey(profile, variant.key) ?? {
@@ -346,17 +346,30 @@ export function tcgdexCardReferencesByVariant(input: {
       const [externalKey, ...others] = new Set(used.map((reference) => reference.externalKey));
       return externalKey && others.length === 0 ? [{ providerKey, externalKey }] : [];
     });
+    referencesByVariant.set(variant.key, references);
+    if (variant.key.startsWith("error-") || variant.key === "shadowless-red-cheeks") {
+      for (const reference of references) {
+        if (reference.providerKey === "tcgplayer") errorProducts.add(reference.externalKey);
+      }
+    }
+  }
+
+  // A SKU's printing cannot distinguish an error from its corrected copy. Keep all their keys identical
+  // until duplicate removal, including the 1st Edition's, even when the error comes last in the profile.
+  const sharedProducts = new Set<string>();
+  for (const variant of input.cardVariants) {
+    const references = referencesByVariant.get(variant.key) ?? [];
     referencesByVariant.set(
       variant.key,
-      references.flatMap((reference) => {
-        if (reference.providerKey !== "tcgplayer") return [reference];
+      references.map((reference) => {
+        if (reference.providerKey !== "tcgplayer" || errorProducts.has(reference.externalKey)) return reference;
         if (!sharedProducts.has(reference.externalKey)) {
           sharedProducts.add(reference.externalKey);
-          return [reference];
+          return reference;
         }
         const printing = sharedPrintings[variant.key];
         const productId = reference.externalKey.slice("product:".length);
-        return [printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference];
+        return printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference;
       }),
     );
   }

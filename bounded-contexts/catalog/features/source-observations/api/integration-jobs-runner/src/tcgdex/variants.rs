@@ -749,7 +749,18 @@ fn with_special_prints(card: &mut Value, set: &str) {
             && is_no_subtype(of)
             && (of["type"] == "normal" || of["type"] == "holo")
     });
-    let names: Vec<_> = { details.iter().map(special_print) }
+    let number = number_of(card);
+    let names: Vec<_> = details
+        .iter()
+        .map(|detail| {
+            special_print(detail).or_else(|| {
+                if is_in_packs {
+                    error_print(detail, set, number).map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+        })
         .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
         .collect();
     for (detail, name) in details_of(card).zip(&names) {
@@ -764,6 +775,33 @@ fn with_special_prints(card: &mut Value, set: &str) {
         {
             detail["specialPrint"] = name.into();
         }
+    }
+}
+
+/// `errorPrintName`: the checked English printing, not another card with a similar error.
+fn error_print(detail: &Value, set: &str, number: f64) -> Option<&'static str> {
+    if !is_standard(detail) || is_truthy(&detail["foil"]) {
+        return None;
+    }
+    let stamps = stamps(detail);
+    let subtype = text(detail, "subtype")?;
+    if set == "base1"
+        && number == 58.0
+        && detail["type"] == "normal"
+        && subtype == "shadowless-red-cheek"
+    {
+        return matches!(stamps.as_slice(), [stamp] if stamp.as_str().is_some_and(is_first_edition))
+            .then_some("error-red-cheeks-1st-edition");
+    }
+    if !stamps.is_empty() || detail["type"] != "holo" {
+        return None;
+    }
+    match (set, subtype) {
+        ("base2", "missing-expansion-symbol") if (1.0..=16.0).contains(&number) => {
+            Some("error-no-symbol")
+        }
+        ("base3", "evolution-box-error") if number == 15.0 => Some("error-holo-cutout"),
+        _ => None,
     }
 }
 

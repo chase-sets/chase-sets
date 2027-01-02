@@ -37,6 +37,7 @@ fn profile() -> Value {
                 rule("holofoil", &["holo", "holofoil"], "Standard Set Foil", 10,
                     &["holo", "holofoil", "unlimited-holofoil"]),
                 rule("shadowless", &["shadowless"], "Shadowless", 15, &[]),
+                rule("shadowless-red-cheeks", &["shadowless-red-cheek"], "Shadowless - Red Cheeks", 16, &[]),
                 rule("1999-2000-print", &["1999-2000"], "1999-2000 Print", 17, &[]),
                 rule("1st-edition", &["firstedition", "1st-edition"], "1st Edition", 20,
                     &["1st-edition", "firstEdition", "1st-edition-holofoil"]),
@@ -52,6 +53,9 @@ fn profile() -> Value {
                 rule("special-cosmos", &["special:foil:cosmos"], "Cosmos Foil", 110, &[]),
                 rule("special-pre-release-staff", &["special:pre-release+staff"], "Staff Stamp", 111, &[]),
                 rule("special-snowflake", &["special:snowflake"], "Snowflake Stamp", 112, &[]),
+                rule("error-no-symbol", &["special:error-no-symbol"], "Error - No Symbol", 200, &[]),
+                rule("error-red-cheeks-1st-edition", &["special:error-red-cheeks-1st-edition"], "Error - Red Cheeks (1st Edition)", 201, &[]),
+                rule("error-holo-cutout", &["special:error-holo-cutout"], "Error - Holo Cutout", 202, &[]),
             ],
             "unknownVariantLabelPrefix": "Unclassified Variant",
         },
@@ -149,7 +153,8 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
         "tcgdex_en_sv08_5_001"
     );
     let known = plan.known("a-1", &profile());
-    assert_eq!(known[5], "tcgdex_en_a_1_reverse_holo");
+    assert_eq!(known[6], "tcgdex_en_a_1_reverse_holo");
+    assert!(known.contains(&"tcgdex_en_a_1_error_no_symbol".to_owned()));
     let facts = json!({ "variants": { "normal": true, "wPromo": true, "holo": false } });
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
@@ -265,6 +270,31 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
     // A card without an ordinary print is the print it is.
     let only = json!({ "variants": { "holo": true }, "variants_detailed": [snow("holo")] });
     assert_eq!(read("dp5", &only), ["Standard Set Foil*"]);
+}
+
+#[test]
+fn errors_never_share_a_product_even_through_a_first_edition_sku() {
+    let jungle = json!({"localId": "3", "variants": {"holo": true, "firstEdition": true}, "variants_detailed": [
+        {"type": "holo", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
+        {"type": "holo", "subtype": "missing-expansion-symbol", "thirdParty": {"tcgplayer": 1, "cardmarket": 2}},
+        {"type": "holo", "stamp": ["1st-edition"], "thirdParty": {"tcgplayer": 1, "cardmarket": 2}}
+    ]});
+    assert_eq!(
+        read("base2", &jungle),
+        ["Unlimited Foil*", "1st Edition", "Error - No Symbol"]
+    );
+    assert_eq!(read_in("base2", "fr", &jungle).len(), 2);
+    let zapdos = json!({"localId": "15", "variants": {"holo": true}, "variants_detailed": [
+        {"type": "holo", "thirdParty": {"tcgplayer": 3}},
+        {"type": "holo", "subtype": "evolution-box-error"}
+    ]});
+    assert_eq!(
+        read("base3", &zapdos),
+        [
+            "Standard Set Foil* tcgplayer product:3",
+            "Error - Holo Cutout"
+        ]
+    );
 }
 
 #[test]
