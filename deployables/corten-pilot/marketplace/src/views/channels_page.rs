@@ -4319,6 +4319,18 @@ fn ManualSync<'a>(
                             }
                         }
                     </dl>
+                    if panel.nothing_to_send() {
+                        <div class={Callout::INFO} role="status">
+                            <p class={Strong}>{t.manual_sync_nothing_title()}</p>
+                            <p>
+                                if panel.left_out() {
+                                    {t.manual_sync_nothing_left_out()}
+                                } else {
+                                    {t.manual_sync_nothing_already_there()}
+                                }
+                            </p>
+                        </div>
+                    }
                     match said {
                         ManualSaid::StagedBasis => {
                             <div class={Callout::WARNING} role="alert">
@@ -4345,7 +4357,7 @@ fn ManualSync<'a>(
                             </div>
                         }
                         ManualSaid::Ingested(receipt) => { <Receipt t={t} p={p} receipt={receipt} /> }
-                        ManualSaid::Nothing => {}
+                        ManualSaid::NothingToSend | ManualSaid::Nothing => {}
                     }
                     if manage {
                         <div class={Row}>

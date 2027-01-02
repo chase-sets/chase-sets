@@ -28,19 +28,7 @@ describe("manual-sync runtime binding", () => {
       connections: connections(activeConnection()),
       tcgplayerCsv,
       connectorFeed: { readAuthority },
-      policies: {
-        resolvePolicy: vi.fn(async (definition: { policyKey: string }) => ({
-          value:
-            definition.policyKey === "channels.tcgplayer-manual-claim-lease"
-              ? { leaseMs: 60_000 }
-              : { maxRowsPerBatch: 500 },
-          source: "fallback",
-          documentId: null,
-          effectiveFrom: null,
-          effectiveUntil: null,
-          resolvedAt: "2026-09-10T12:00:00.000Z",
-        })) as never,
-      },
+      policies: fallbackPolicies(),
       marketplaceClamp: {
         kind: "available",
         port: {
@@ -728,7 +716,7 @@ describe("listings a manual sync pauses", () => {
       db: database as never,
       connections: connections(options.connection === undefined ? activeConnection() : options.connection),
       tcgplayerCsv,
-      policies: { resolvePolicy: vi.fn() },
+      policies: fallbackPolicies(),
       marketplaceClamp: { kind: "available", port: { engage, recover } },
       now: () => "2026-09-10T12:00:00.000Z",
     });
@@ -752,6 +740,61 @@ describe("listings a manual sync pauses", () => {
     await h.runtime.retryClamp({ ...input, expectedRevision: 1 }, context);
     expect(h.engage).not.toHaveBeenCalled();
     expect(h.held).toEqual({ "run-genuine": "engaged" });
+  });
+
+  describe.each(["already-satisfied", "refused"] as const)("with nothing to send (%s)", (memberKind) => {
+    const nothing = (base: ChannelSyncRun): ChannelSyncRun => ({
+      ...base,
+      members: [{ ...base.members[0]!, memberKind, csvRow: null } as never],
+    });
+    const waiting = nothing(composed);
+    const over = nothing(ended);
+    const fence = { runId: "run-genuine", expectedRevision: 1 };
+
+    it("ends the run when it is made and pauses nothing", async () => {
+      const h = setup({ runs: [over], authority: darkAuthority });
+      h.tcgplayerCsv.composeTcgplayerSyncRun = vi.fn(async () => ({
+        run: waiting,
+        composition: { members: waiting.members, batch: null },
+      }));
+      h.tcgplayerCsv.endRunWithNothingToSend = vi.fn(async () => over);
+      await expect(h.runtime.compose(input, context)).resolves.toMatchObject({
+        run: { state: "abandoned" },
+        requestedListingCount: 1,
+        composedListingCount: 0,
+        listingsPaused: false,
+        actions: ["ingest-live", "ingest-staged", "compose"],
+      });
+      expect(h.tcgplayerCsv.endRunWithNothingToSend).toHaveBeenCalledExactlyOnceWith(fence, context);
+      expect(h.engage).not.toHaveBeenCalled();
+      expect(h.held).toEqual({});
+    });
+
+    it.each(["claimAndDownload", "retryClamp"] as const)(
+      "ends a run that is still open at %s and puts back what was paused for it",
+      async (action) => {
+        const h = setup({ runs: [waiting, over], held: { "run-genuine": "engaged" }, authority: darkAuthority });
+        h.tcgplayerCsv.endRunWithNothingToSend = vi.fn(async () => over);
+        const answer = expect(h.runtime[action]({ ...input, expectedRevision: 1 }, context));
+        if (action === "claimAndDownload") await answer.rejects.toMatchObject({ code: "nothing-to-send" });
+        else await answer.resolves.toMatchObject({ run: { state: "abandoned" }, listingsPaused: false });
+        expect(h.tcgplayerCsv.endRunWithNothingToSend).toHaveBeenCalledExactlyOnceWith(fence, context);
+        expect(h.engage).not.toHaveBeenCalled();
+        expect(h.tcgplayerCsv.claimRun).not.toHaveBeenCalled();
+        expect(h.recover).toHaveBeenCalledOnce();
+        expect(h.held).toEqual({ "run-genuine": "released" });
+      },
+    );
+  });
+
+  it("pauses nothing when its file cannot be made", async () => {
+    const h = setup({ runs: [composed], authority: darkAuthority });
+    h.database.query.mockResolvedValueOnce({ rows: [] });
+    await expect(h.runtime.claimAndDownload({ ...input, expectedRevision: 1 }, context)).rejects.toMatchObject({
+      code: "invalid-action",
+    });
+    expect(h.engage).not.toHaveBeenCalled();
+    expect(h.held).toEqual({});
   });
 
   it("records that listings are being paused before it pauses them", async () => {
@@ -916,6 +959,22 @@ function connections(connection: ReturnType<typeof activeConnection> | null): Ch
   };
 }
 
+function fallbackPolicies() {
+  return {
+    resolvePolicy: vi.fn(async (definition: { policyKey: string }) => ({
+      value:
+        definition.policyKey === "channels.tcgplayer-manual-claim-lease"
+          ? { leaseMs: 60_000 }
+          : { maxRowsPerBatch: 500 },
+      source: "fallback",
+      documentId: null,
+      effectiveFrom: null,
+      effectiveUntil: null,
+      resolvedAt: "2026-09-10T12:00:00.000Z",
+    })) as never,
+  };
+}
+
 function producer(read: ChannelSyncRun | null = null): TcgplayerCsvServices {
   const notReached = vi.fn(async (): Promise<never> => {
     throw new Error("not reached");
@@ -933,6 +992,7 @@ function producer(read: ChannelSyncRun | null = null): TcgplayerCsvServices {
     supersedeRun: notReached,
     observeNewerBasis: notReached,
     settleReservationLeaseExpiry: notReached,
+    endRunWithNothingToSend: notReached,
     readLatestSnapshotRows: notReached,
     readRun: vi.fn(async () => read),
     projectors: [],

@@ -37887,6 +37887,8 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_idle"
         | "conn_unknown"
         | "conn_recovery"
+        | "conn_nothing"
+        | "conn_left_out"
         | "conn_left_paused"
         | "conn_stuck_paused"
         | "conn_returning"
@@ -38593,7 +38595,7 @@ fn ebay_sales(id: &str) -> Value {
 /// run left listings paused: `conn_left_paused` and `conn_stuck_paused` without inbound sales, `conn_returning`
 /// with them. Each allows Compose and both ingests, as Channels does once a run is over, and Resume listings
 /// while any are paused; `conn_stuck_paused`'s stay paused after it. `conn_recovery`'s composed run could not
-/// pause every listing. Download at revision 2 is Staged CSV, at any
+/// pause every listing. `conn_nothing`'s and `conn_left_out`'s last run had no row to send. Download at revision 2 is Staged CSV, at any
 /// other Channels' 409; Compose needs a newer Staged export; Release applies; an ingest answers a
 /// receipt for the file it was sent.
 fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) -> Response {
@@ -38632,6 +38634,31 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
                 "verificationCandidate": null,
             }))
             .into_response()
+        }
+        // Every change was at TCGplayer already, or one was left out: the run ends when it is made.
+        ("GET", "conn_nothing" | "conn_left_out", "") | ("POST", "conn_nothing" | "conn_left_out", "/compose") => {
+            let (kind, refused) = match id {
+                "conn_left_out" => ("refused", json!("staged-basis-row-absent")),
+                _ => ("already-satisfied", Value::Null),
+            };
+            Json(json!({
+                "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
+                "run": { "runId": "run_1", "revision": 3, "state": "abandoned", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
+                         "uploadAttemptedAt": null,
+                         "members": [{ "memberKind": "already-satisfied", "refusalReason": null },
+                                     { "memberKind": kind, "refusalReason": refused }] },
+                "actions": ["ingest-live", "ingest-staged", "compose"],
+                "listingsPaused": false,
+                "requestedListingCount": 2,
+                "composedListingCount": 0,
+                "attentionReason": null,
+                "stagedStatus": null,
+                "verificationCandidate": null,
+            }))
+            .into_response()
+        }
+        ("POST", "conn_nothing", "/runs/run_1/download") => {
+            refusal(StatusCode::CONFLICT, "nothing-to-send", "nothing-to-send")
         }
         // The steps after the download: the file is with the seller, then uploaded and waiting to be checked.
         ("GET", "conn_uploading" | "conn_confirming", "") => {
@@ -42673,6 +42700,46 @@ async fn listings_a_manual_sync_left_paused_go_back_on_sale_from_the_connection(
     // The steps say the download is held, and no step is marked as the one to do.
     assert!(words.contains("Prepare the file (done) Download it (blocked)"), "{words}");
     assert!(!folded.contains(r#"aria-current="step""#), "{folded}");
+}
+
+/// Without a row there is no file: the page says why instead of offering a download, and nothing was paused.
+#[tokio::test]
+async fn a_manual_sync_with_nothing_to_send_says_why() {
+    let pilot = Pilot::new().await;
+    let there = "There's nothing to upload The Staged file you sent already has these prices and quantities. You don't need to upload anything.";
+    let left_out = "There's nothing to upload We left out changes that can't go in a file: the card isn't in the Staged file you sent, isn't matched to a TCGplayer listing yet, has a quantity change waiting there, or has a price we can't use. Any other change is in that file already.";
+    for (id, said, other) in [("conn_nothing", there, left_out), ("conn_left_out", left_out, there)] {
+        let connection = format!("/account/channels/{id}");
+        let compose = post(&format!("{connection}/manual-sync"), "channeler", "intent=compose", false);
+        let (status, _, html) = pilot.send(compose).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let (head, unfolded, folded, _) = manual_fold(&html);
+        let words = text(folded).replace("&#39;", "'");
+        assert!(unfolded, "the answer is in view: {html}");
+        assert_eq!(text(head), "Manual TCGplayer sync Ended without an upload", "{head}");
+        assert!(words.contains(said) && !words.contains(other), "{words}");
+        assert!(!words.contains("download the file") && words.contains("Listings in the file 0"), "{words}");
+        assert!(!html.contains("data-listings-paused"), "{html}");
+        assert!(folded.contains(r#"name="intent" value="compose""#), "the next one can be prepared: {folded}");
+
+        // Opened again later it is folded, and still says so.
+        let (_, _, html) = pilot.send(get(&connection, Some("channeler"))).await;
+        let (_, unfolded, folded, _) = manual_fold(&html);
+        assert!(!unfolded && text(folded).replace("&#39;", "'").contains(said), "{html}");
+    }
+    // A download asked for from a page that is still open gets the same answer.
+    let (status, _, html) = pilot
+        .send(post(
+            "/account/channels/conn_nothing/manual-sync/download",
+            "channeler",
+            "intent=download&runId=run_1&expectedRevision=2",
+            false,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    let words = text(folded).replace("&#39;", "'");
+    assert!(unfolded && words.contains(there) && !words.contains("We couldn't confirm that step"), "{words}");
 }
 
 #[tokio::test]

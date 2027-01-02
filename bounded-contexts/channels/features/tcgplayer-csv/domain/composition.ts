@@ -7,6 +7,7 @@ import type {
 import { formatTcgplayerMinorUnits, serializeCsv } from "./csv";
 import type {
   ChannelInventorySnapshotRow,
+  ChannelSyncRun,
   ChannelSyncRunMember,
   ChannelSyncRunRefusedMember,
   StagedImportBatch,
@@ -102,6 +103,13 @@ export function composeTcgplayerReservation(input: ComposeTcgplayerReservationIn
             csv: serializeCsv(input.header, rows),
           },
   };
+}
+
+/** Every change is at TCGplayer already or was left out, so the run has no file. */
+export function hasNothingToSend(run: Pick<ChannelSyncRun, "membershipCompleteness" | "members">): boolean {
+  return (
+    run.membershipCompleteness.kind === "complete" && !run.members.some((member) => member.memberKind === "composed")
+  );
 }
 
 export function planStagedImportBatches(

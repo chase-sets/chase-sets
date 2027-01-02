@@ -159,7 +159,8 @@ async function execute(c: Context<ChannelsApiEnv>, action: () => Promise<unknown
     if (error instanceof ManualSyncError) {
       if (error.code === "connection-not-found") return notFound(c);
       if (error.code === "export-too-large") return c.json(errorBody(error.code), 413);
-      return c.json(errorBody(error.code), error.code === "inbound-clamp-recovery" ? 409 : 400);
+      const conflicts = error.code === "inbound-clamp-recovery" || error.code === "nothing-to-send";
+      return c.json(errorBody(error.code), conflicts ? 409 : 400);
     }
     if (error instanceof ChannelSyncRunError) return c.json(errorBody(error.code), 409);
     throw error;

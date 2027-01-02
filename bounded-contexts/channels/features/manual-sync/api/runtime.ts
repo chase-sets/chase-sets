@@ -8,7 +8,7 @@ import type { ChannelConnectionServices, PublicChannelConnection } from "../../c
 import type { TcgplayerCsvServices } from "../../tcgplayer-csv/api/runtime";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import { resolveChannelInboundCoverage } from "../domain/inbound-coverage";
-import { planStagedImportBatches } from "../../tcgplayer-csv/domain/composition";
+import { hasNothingToSend, planStagedImportBatches } from "../../tcgplayer-csv/domain/composition";
 import {
   channelSyncRunTerminalStates,
   type ChannelSyncRun,
@@ -157,12 +157,19 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
         context,
       );
       if (!composed) throw new ManualSyncError("invalid-action", "No claimed publication work is available.");
-      return buildPanel(dependencies, input.accountId, connection, composed.run, now());
+      const run = hasNothingToSend(composed.run)
+        ? await endRunWithNothingToSend(dependencies, input, composed.run, context)
+        : composed.run;
+      return buildPanel(dependencies, input.accountId, connection, run, now());
     },
     claimAndDownload: async (input, context) => {
       const { run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "composed");
-      await pauseRunListings(dependencies, input, run, context);
+      // A run that an earlier release made, or that could not be ended when it was made.
+      if (hasNothingToSend(run)) {
+        await endRunWithNothingToSend(dependencies, input, run, context);
+        throw new ManualSyncError("nothing-to-send");
+      }
       const header = await readRunHeader(dependencies.db, run.runId);
       const batch = planStagedImportBatches({
         runId: run.runId,
@@ -171,6 +178,8 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
         members: run.members,
       })[0];
       if (!batch) throw new ManualSyncError("invalid-action", "The run has no composed Staged rows.");
+      // Only now, so that no listing is paused for a file that cannot be made.
+      await pauseRunListings(dependencies, input, run, context);
       const claimed = await dependencies.tcgplayerCsv
         .claimRun({ runId: run.runId, expectedRevision: input.expectedRevision }, context)
         .catch(async (error: unknown) => {
@@ -183,6 +192,10 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
     retryClamp: async (input, context) => {
       const { connection, run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "composed");
+      if (hasNothingToSend(run)) {
+        const ended = await endRunWithNothingToSend(dependencies, input, run, context);
+        return buildPanel(dependencies, input.accountId, connection, ended, now());
+      }
       await pauseRunListings(dependencies, input, run, context);
       return buildPanel(dependencies, input.accountId, connection, run, now());
     },
@@ -327,6 +340,22 @@ const endedRunsHoldingListingsSql = `FROM channels_manual_sync_clamp_status AS h
            JOIN channel_sync_runs AS run ON run.run_id=held.run_id
           WHERE held.account_id=$1 AND held.connection_id=$2 AND held.state<>'released'
             AND run.state = ANY($3::text[])`;
+
+/** Nothing is paused for such a run. What an earlier release paused for it is offered back; the panel shows what stays. */
+async function endRunWithNothingToSend(
+  dependencies: ManualSyncRuntimeDependencies,
+  input: Readonly<{ accountId: string; connectionId: string }>,
+  run: ChannelSyncRun,
+  context: EventStoreContext,
+): Promise<ChannelSyncRun> {
+  const ended = await dependencies.tcgplayerCsv.endRunWithNothingToSend(
+    { runId: run.runId, expectedRevision: run.revision },
+    context,
+  );
+  const { accountId, connectionId } = input;
+  await offerListingsBack(dependencies, { accountId, connectionId, runId: run.runId }, context);
+  return ended;
+}
 
 function requireClamp(capability: MarketplaceChannelInboundClampCapability) {
   if (capability.kind !== "available") throw new ManualSyncError("inbound-clamp-recovery");
