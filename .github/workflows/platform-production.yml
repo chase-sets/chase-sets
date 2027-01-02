@@ -2077,7 +2077,7 @@ jobs:
           answered() {
             for pod in $(having "$1"); do
               kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
-                -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1
+                -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 || exit 1
             done |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |

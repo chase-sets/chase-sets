@@ -19,7 +19,7 @@ describe("the count of the changes each API host answered", () => {
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
   /** Runs the step where each API pod has the containers listed for it. As kubectl does, one it lacks fails. */
-  function counted(pods) {
+  function run(pods, gone = []) {
     directory = mkdtempSync(join(tmpdir(), "api-host-count-"));
     const native =
       'INFO HTTP request completed. type="http.request.completed" method=PUT route="/api/inventory/items/:id"';
@@ -29,6 +29,7 @@ describe("the count of the changes each API host answered", () => {
       `  if [ "$1" = get ]; then echo '${pods.map((containers, index) => `pod-${index} ${containers.join(" ")}`).join("\n")}'; return; fi`,
       '  local pod="$4"; while [ "$1" != -c ]; do shift; done',
       '  case "$pod $2" in',
+      ...gone.map((pod) => `    "${pod} "*) echo "pod $pod not found" >&2; return 1 ;;`),
       ...pods.flatMap((containers, index) => containers.map((container) => `    "pod-${index} ${container}") ;;`)),
       '    *) echo "container $2 is not valid for pod $pod" >&2; return 1 ;;',
       "  esac",
@@ -46,6 +47,11 @@ describe("the count of the changes each API host answered", () => {
         GITHUB_STEP_SUMMARY: "./summary.md",
       },
     });
+    return result;
+  }
+
+  function counted(pods) {
+    const result = run(pods);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     const summary = readFileSync(join(directory, "summary.md"), "utf8");
@@ -67,6 +73,12 @@ describe("the count of the changes each API host answered", () => {
       lists: [0, 1],
       absent: null,
     });
+  });
+
+  it("counts nothing where a pod can't be read", () => {
+    const result = run([["platform-api-native"], ["platform-api-native"]], ["pod-0"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain("Changes of");
   });
 
   it.each([
