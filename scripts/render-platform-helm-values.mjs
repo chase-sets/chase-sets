@@ -1510,11 +1510,23 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
-// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
-// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
-// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+// In previews and staging the Job does without TypeScript all that it did with it
+// (deployables/platform-api/native/README.md, "All that a release does in the databases"). The time to end covers the
+// tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
+// Taking `...nativeBootstrap.job` out gives staging's Job back to TypeScript. The settings are for that day alone: the
+// native schema bootstrap goes first then
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first), and the native seed goes after
+// the TypeScript seeds and tells what they missed.
 const nativeStagingBootstrap = {
-  ...nativeSchemaLookBootstrap,
+  ...nativeBootstrap,
+  job: { ...nativeSchemaLookBootstrap.job, ...nativeBootstrap.job },
   envOverrides: {
     CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
     ...nativeSchemaLookBootstrap.envOverrides,
@@ -1668,15 +1680,6 @@ const previewApiEnvOverrides = {
   // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
   // the preview read those events.
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-};
-
-// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
-// release does in the databases"). The time to end covers the tries to let the worker come back.
-const nativeBootstrap = {
-  terminationGracePeriodSeconds: 90,
-  job: {
-    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
-  },
 };
 
 export function buildPlatformHelmPreviewValues(options = {}) {
