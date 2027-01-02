@@ -1143,10 +1143,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = sku_review_api(session, &method, &uri, &body) {
         return answer;
     }
-    // Counting a whole game takes `count_slow` far too long; what is for sale of it does not.
     if counts_a_game(&uri.to_string()) {
-        let slow = if session == "count_slow" { std::time::Duration::from_secs(8) } else { stand.counting };
-        tokio::time::sleep(slow).await;
+        tokio::time::sleep(stand.counting).await;
     }
     if session == "unlisted_slow" && uri.path() == UNLISTED_API {
         tokio::time::sleep(std::time::Duration::from_secs(8)).await;
@@ -12004,16 +12002,19 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
 
 #[tokio::test]
 async fn a_games_page_does_not_wait_for_a_slow_count() {
-    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
-    let pilot = Pilot { router: app(config).router(), stand };
-    let begun = std::time::Instant::now();
-    let (status, _, html) = pilot.send(get("/games/pokemon", Some("count_slow"))).await;
-    assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
-    assert_eq!(status, StatusCode::OK, "{html}");
-    let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
-    let kinds = &kinds[..kinds.find("</nav>").unwrap()];
-    assert!(text(kinds).contains("Everything") && !kinds.contains('('), "{kinds}");
-    assert!(html.contains("game-newest") && html.contains("game-for-sale"), "{html}");
+    for session in [None, Some("looker")] {
+        let counting = std::time::Duration::from_secs(8);
+        let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, counting, ..Stand::default() }).await;
+        let pilot = Pilot { router: app(config).router(), stand };
+        let begun = std::time::Instant::now();
+        let (status, _, html) = pilot.send(get("/games/pokemon", session)).await;
+        assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{session:?} {:?}", begun.elapsed());
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
+        let kinds = &kinds[..kinds.find("</nav>").unwrap()];
+        assert!(text(kinds).contains("Everything") && !kinds.contains('('), "{session:?} {kinds}");
+        assert!(html.contains("game-newest") && html.contains("game-for-sale"), "{session:?} {html}");
+    }
 }
 
 #[tokio::test]
