@@ -196,7 +196,7 @@ The staging activation is the live rehearsal. Production activation is a separat
 
 DigitalOcean's DOKS/DOCR integration is the sole owner of platform image-pull credentials. It owns the source Secret in `kube-system`, reconciles a namespace-local Secret named `chase-sets`, and adds that name to each namespace's default ServiceAccount. GitHub Actions and the platform chart select the stable name `chase-sets`; they never generate, refresh, or select a parallel Docker-config Secret. DigitalOcean owns credential refresh and distribution timing. If that contract stops reconciling, fail closed and escalate to DigitalOcean support instead of creating a fallback credential or extending a credential TTL.
 
-Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, every private-image workload, and both quiescing and non-quiescing scenario-seed Jobs therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
+Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, and every private-image workload therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
 
 Disposable preview and ephemeral-verification workflows create their namespace first, then run `scripts/managed-registry-readiness.mjs` with a 120-second deadline. The named checks wait for both `secret/chase-sets` and the default ServiceAccount's `chase-sets` reference. A missing Secret, missing default ServiceAccount, missing reference, or expired deadline stops the deploy; there is no generated credential fallback or unbounded retry.
 
@@ -761,7 +761,7 @@ For an image from `794c7bb787` or later and before `ccd9662f73`:
      );
    ```
 
-Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging an item can lack them in its events too. The worker job `catalog.product-measure-sweep` goes through the active items of each Blueprint once, and again only when its rules, Options or profiles change or an item failed. If an item still has no measures after that, look at the job's errors.
 
 ### Rehearsed Evidence (#4054)
 

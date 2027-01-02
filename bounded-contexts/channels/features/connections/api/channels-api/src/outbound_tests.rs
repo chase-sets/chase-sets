@@ -63,6 +63,8 @@ fn nothing_it_is_built_from_speaks_http() {
             // Threads to read a file on, and how a value is written into a statement.
             "tokio",
             "tokio-postgres",
+            // What went wrong goes to the host's own log.
+            "tracing",
             // How an address to return to is read.
             "url",
         ]
