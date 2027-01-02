@@ -108,6 +108,10 @@
     "SPACES_ACCESS_ID": "terraform-infra",
     "SPACES_SECRET_KEY": "terraform-infra"
   },
+  "name:Check that staging's projections applied the release": {
+    "PLATFORM_ADMIN_EMAIL": "terraform-infra",
+    "PLATFORM_ADMIN_PASSWORD": "terraform-infra"
+  },
   "name:Await staging projection convergence": {
     "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra",
     "PLATFORM_ADMIN_EMAIL": "terraform-infra",
