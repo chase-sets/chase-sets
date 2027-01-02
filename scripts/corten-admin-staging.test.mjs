@@ -504,11 +504,13 @@ describe("Corten admin staging deployment", () => {
       imageRef,
       earlierImage = "",
       buildLog = "",
+      logWritable = true,
       inputsChanged = false,
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
         writeFileSync(join(scratch, legacy ? `Dockerfile.corten-${pilot}` : "Dockerfile.corten-app"), "");
+        if (!logWritable) mkdirSync(join(scratch, `corten-${pilot}-build.log`));
         if (staleRecord) {
           mkdirSync(join(scratch, "artifacts/release-health"), { recursive: true });
           writeFileSync(
@@ -648,11 +650,35 @@ describe("Corten admin staging deployment", () => {
       });
       expect(leg({ buildLog, inputsChanged: true })).toMatchObject({ summary: compiled, warned: false });
       expect(leg({ buildLog, earlierImage: "" })).toMatchObject({ summary: compiled, warned: false });
-      const unchanged = leg({ buildLog });
-      expect(unchanged).toMatchObject({ summary: compiled, warned: true });
-      // The export writes the colors and icons from the design system without committing them.
-      expect(unchanged.calls).toContain(
-        `git diff --quiet ${earlierCommits[1]} HEAD -- Dockerfile.corten-app* deployables/corten-pilot packages/design-system `,
+      expect(leg({ buildLog })).toMatchObject({ summary: compiled, warned: true });
+      const unknown = "Corten public pages: not known whether they were reused, the build log is missing.";
+      expect(leg({ buildLog, logWritable: false })).toMatchObject({ summary: unknown, warned: false });
+      expect(leg({ buildLog: "" })).toMatchObject({ summary: unknown, warned: false });
+    });
+
+    it.each(["admin", "marketplace", "public"])("compares only what the %s compile reads", (pilot) => {
+      const { calls } = runLeg({
+        pilot,
+        earlierImage: image(pilot, earlierCommits[1]),
+        buildLog: `   Compiling corten-pilot-${pilot} v0.1.0`,
+      });
+      const compared = /^git diff --quiet [b-d]{40} HEAD -- (.*)$/m.exec(calls)[1].split(" ");
+      const copied = /^COPY --parents \\\n([\s\S]*?)^ +\/app\/$/m
+        .exec(read("Dockerfile.corten-app"))[1]
+        .split("\n")
+        .map((line) => line.replace(/\/? *\\$/, "").trim())
+        .filter(Boolean);
+      expect(copied.length).toBeGreaterThan(5);
+      // An app whose own inputs did not change must warn when only another app did.
+      expect([...compared].sort()).toEqual(
+        [
+          ...copied,
+          "Dockerfile.corten-app*",
+          `deployables/corten-pilot/${pilot}`,
+          "deployables/corten-pilot/platform",
+          "deployables/corten-pilot/scripts/export.mjs",
+          "packages/design-system",
+        ].sort(),
       );
     });
 
