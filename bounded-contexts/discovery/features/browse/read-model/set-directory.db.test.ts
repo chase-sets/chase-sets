@@ -88,7 +88,7 @@ describeDb("the sets with something to look at", () => {
   it("names each with its game, series and release, and counts what it holds and what is for sale", async () => {
     const sets = await readSetDirectory(pools.discovery);
 
-    const game = { id: "ref_game", name: "A Game" };
+    const game = { id: "ref_game", slug: "game", name: "A Game" };
     expect(sets).toEqual([
       set({
         id: "ref_new",

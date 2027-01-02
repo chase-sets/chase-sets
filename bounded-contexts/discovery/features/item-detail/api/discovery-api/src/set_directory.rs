@@ -38,7 +38,7 @@ fn statement() -> String {
        GROUP BY 1, 2
      )
      SELECT record.reference_record_id, record.type_key, record.slug, record.name, record.attributes,
-       game.reference_record_id AS game_id, game.name AS game_name, series.name AS series,
+       game.reference_record_id AS game_id, game.slug AS game_slug, game.name AS game_name, series.name AS series,
        counted.items, counted.listed,
        jsonb_path_query_first(
          record.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{{}}', true
@@ -61,6 +61,7 @@ struct Row {
     name: String,
     attributes: Value,
     game_id: Option<String>,
+    game_slug: Option<String>,
     game_name: Option<String>,
     series: Option<String>,
     items: u64,
@@ -71,6 +72,7 @@ struct Row {
 #[derive(Debug, PartialEq, Serialize)]
 struct Game {
     id: String,
+    slug: String,
     name: String,
 }
 
@@ -92,7 +94,7 @@ struct Set {
 
 impl From<Row> for Set {
     fn from(row: Row) -> Self {
-        let game = row.game_id.zip(row.game_name);
+        let game = row.game_id.zip(row.game_slug).zip(row.game_name);
         Self {
             code: set_code(&row.attributes).map(str::to_owned),
             release_date: release_date(&row.attributes).map(str::to_owned),
@@ -100,7 +102,7 @@ impl From<Row> for Set {
             type_key: row.type_key,
             slug: row.slug,
             name: row.name,
-            game: game.map(|(id, name)| Game { id, name }),
+            game: game.map(|((id, slug), name)| Game { id, slug, name }),
             series: row.series,
             item_count: row.items,
             for_sale_count: row.listed,

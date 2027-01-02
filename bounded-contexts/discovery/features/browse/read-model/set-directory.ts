@@ -12,7 +12,7 @@ export type DiscoverySetSummary = Readonly<{
   slug: string;
   name: string;
   code: string | null;
-  game: Readonly<{ id: string; name: string }> | null;
+  game: Readonly<{ id: string; slug: string; name: string }> | null;
   series: string | null;
   release_date: string | null;
   item_count: number;
@@ -29,6 +29,7 @@ type SetRow = Readonly<{
   name: string;
   attributes: unknown;
   game_id: string | null;
+  game_slug: string | null;
   game_name: string | null;
   series: string | null;
   items: number;
@@ -59,7 +60,7 @@ const SET_DIRECTORY = `WITH listed AS (
        GROUP BY 1, 2
      )
      SELECT record.reference_record_id, record.type_key, record.slug, record.name, record.attributes,
-       game.reference_record_id AS game_id, game.name AS game_name, series.name AS series,
+       game.reference_record_id AS game_id, game.slug AS game_slug, game.name AS game_name, series.name AS series,
        counted.items, counted.listed,
        jsonb_path_query_first(
          record.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{}', true
@@ -81,7 +82,10 @@ export async function readSetDirectory(db: PgQueryable): Promise<readonly Discov
     slug: row.slug,
     name: row.name,
     code: setCodeFromReferenceAttributes(row.attributes),
-    game: row.game_id !== null && row.game_name !== null ? { id: row.game_id, name: row.game_name } : null,
+    game:
+      row.game_id !== null && row.game_slug !== null && row.game_name !== null
+        ? { id: row.game_id, slug: row.game_slug, name: row.game_name }
+        : null,
     series: row.series,
     release_date: releaseDateFromAttributes(row.attributes),
     item_count: row.items,
