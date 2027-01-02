@@ -81,6 +81,8 @@ as completed.
   from. Everything else about it still has to agree.
 - eBay calls AGS and FCG only "Other". A slab of theirs is linked, moved or labelled only when
   the listing's title names that company and not the other (`condition::title_names_grader`).
+- An ungraded card in Mint or Pristine condition goes to eBay as "Near mint or better", and says its
+  own condition at the end of the title and in the description (`stated.rs`).
 - A listing has moved when it has an offer id beside a success. It was refused when it has
   none beside a status from 400 to 499. What an answer does not settle stays unclear, and what
   it says of the other listings counts. A limit that was reached, with any body or none, moved
