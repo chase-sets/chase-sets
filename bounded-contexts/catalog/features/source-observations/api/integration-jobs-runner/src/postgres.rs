@@ -169,7 +169,7 @@ pub fn settings() -> impl Iterator<Item = &'static str> {
 }
 
 /// Whether a worker of this environment that has an account at Scrydex may ask with it: what was asked has to be
-/// kept, and the ledger takes it in staging alone.
+/// kept, and the ledger takes it in staging and production alone.
 pub fn may_ask_scrydex(environment: &str) -> bool {
     chase_sets_catalog_scrydex::account::slot(environment).is_some()
 }

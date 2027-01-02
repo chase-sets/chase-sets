@@ -695,16 +695,6 @@ export function normalizeOptionalKey(value: string | null | undefined): string |
   return normalized ? normalized : null;
 }
 
-export function normalizeCandidateGenerationScope(
-  scope: SourceObservationFilterScope,
-  syncRunId: string | null,
-): SourceObservationFilterScope {
-  return {
-    ...scope,
-    syncRunId: syncRunId ?? scope.syncRunId,
-  };
-}
-
 export function stableJsonStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableJsonStringify).join(",")}]`;
