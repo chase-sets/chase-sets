@@ -6,6 +6,7 @@ use crate::{
     ALIAS_RESOLVED, Action, CHUNK, Collation, Dependents, ITEM_CHANGED, MAX_REFERENCE_DEPTH,
     OWNED_TABLES, PROJECTION, REPLAY, STREAM_PREFIXES, Stop, TEMPLATE_CHANGED, TRUNCATE,
     invalidation, plan, repeats, unique,
+blueprints,
 };
 use bytes::BytesMut;
 use chase_sets_catalog_reference_data_runner::catalog_topic;
