@@ -481,7 +481,7 @@ export const channelsEnglishTranslations = {
     "Nothing was saved. Send the file exactly as TCGplayer exported it.",
   "channels.manualSync.receipt.refused.empty": "Nothing was saved. The file has no listings in it.",
   "channels.manualSync.receipt.refused.emptyStaged":
-    "Nothing was saved. This Staged export has no cards we can prepare a file from. Manual sync can only update cards that are already in your Staged inventory.",
+    "Nothing was saved. This file has no listings we can update. Manual sync can only update cards that are already in your Staged inventory.",
   "channels.manualSync.receipt.refused.tooLong": "Nothing was saved. The file has more than 100,000 rows.",
   "channels.manualSync.receipt.refused.columns":
     "Nothing was saved. The columns don't match this export. Check that you chose the right one, and send it exactly as TCGplayer made it.",
