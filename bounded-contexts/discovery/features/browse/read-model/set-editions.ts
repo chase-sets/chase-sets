@@ -1,7 +1,7 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-/** One edition of a release, which collectors complete as a set of its own. */
+/** One edition of a release, which collectors complete as a set of its own, or its special prints. */
 export type DiscoverySetEdition = Readonly<{
   key: string;
   name: string;
@@ -19,6 +19,8 @@ const EDITIONS = [
   { key: "1999-2000", name: "1999-2000 Print", printings: ["1999-2000 Print"] },
 ] as const;
 const ONLY_EDITION = "unlimited";
+/** The prints that did not come in a booster pack. Catalog's words for each start the same. */
+const SPECIAL_PRINTS = { key: "special-prints", name: "Special Prints", printing: "Special Print - " } as const;
 
 const SET_PRINTINGS = `SELECT printing ->> 'value' AS value, btrim(printing ->> 'valueLabel') AS label, count(*)::int AS items
      FROM (
@@ -35,7 +37,8 @@ type PrintingRow = Readonly<{ value: string; label: string; items: number }>;
 
 /**
  * The editions a release was printed in. Catalog calls an unlimited card by its finish alone, so a release
- * without another edition has none: nobody tells its cards apart by one.
+ * without another edition has none: nobody tells its cards apart by one. Its special prints come last, with or
+ * without editions before them.
  */
 export async function readSetEditions(
   db: PgQueryable,
@@ -45,18 +48,30 @@ export async function readSetEditions(
   // The index has each record's id in lower case, as a search for it asks.
   const token = `${typeKey.length}:${typeKey}${referenceId.trim().toLowerCase()}`;
   const { rows } = await db.query<PrintingRow>(SET_PRINTINGS, [[token]]);
-  const editions = EDITIONS.flatMap(({ key, name, printings }) => {
-    const own = rows.filter((row) => (printings as readonly string[]).includes(row.label));
-    if (own.length === 0) return [];
-    return [
-      {
-        key,
-        name,
-        item_count: own.reduce((sum, row) => sum + row.items, 0),
-        field_id: catalogSeedIds.fields.cardVariant,
-        field_values: [...new Set(own.map((row) => row.value))],
-      },
-    ];
-  });
-  return editions.some(({ key }) => key !== ONLY_EDITION) ? editions : [];
+  const editions = EDITIONS.flatMap(({ key, name, printings }) =>
+    editionOf(
+      key,
+      name,
+      rows.filter((row) => (printings as readonly string[]).includes(row.label)),
+    ),
+  );
+  const special = editionOf(
+    SPECIAL_PRINTS.key,
+    SPECIAL_PRINTS.name,
+    rows.filter((row) => row.label.startsWith(SPECIAL_PRINTS.printing)),
+  );
+  return [...(editions.some(({ key }) => key !== ONLY_EDITION) ? editions : []), ...special];
+}
+
+function editionOf(key: string, name: string, own: readonly PrintingRow[]): readonly DiscoverySetEdition[] {
+  if (own.length === 0) return [];
+  return [
+    {
+      key,
+      name,
+      item_count: own.reduce((sum, row) => sum + row.items, 0),
+      field_id: catalogSeedIds.fields.cardVariant,
+      field_values: [...new Set(own.map((row) => row.value))],
+    },
+  ];
 }
