@@ -1866,7 +1866,7 @@
       "slug": "condition-and-photo-standards",
       "locale": "en",
       "title": "Condition and photo standards for sellers",
-      "description": "Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
+      "description": "Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
       "audience": "seller",
       "category": "selling",
       "reviewed_at": "2026-12-25",
@@ -1879,8 +1879,8 @@
         },
         {
           "level": 2,
-          "id": "photo-evidence-for-top-conditions",
-          "text": "Photo evidence for top conditions"
+          "id": "photos-by-condition",
+          "text": "Photos by condition"
         },
         {
           "level": 2,
@@ -2073,12 +2073,12 @@
         {
           "type": "heading",
           "level": 2,
-          "id": "photo-evidence-for-top-conditions",
-          "text": "Photo evidence for top conditions",
+          "id": "photos-by-condition",
+          "text": "Photos by condition",
           "content": [
             {
               "type": "text",
-              "value": "Photo evidence for top conditions"
+              "value": "Photos by condition"
             }
           ]
         },
@@ -2103,7 +2103,31 @@
             },
             {
               "type": "text",
-              "value": " needs a clear condition photo of the actual card before it can go live. The "
+              "value": " needs a clear condition photo of the actual card before it can go live. A listing at "
+            },
+            {
+              "type": "strong",
+              "value": "Damaged"
+            },
+            {
+              "type": "text",
+              "value": " needs two photos, the "
+            },
+            {
+              "type": "strong",
+              "value": "front"
+            },
+            {
+              "type": "text",
+              "value": " and the "
+            },
+            {
+              "type": "strong",
+              "value": "back"
+            },
+            {
+              "type": "text",
+              "value": " of the card, so a buyer can see the damage on both sides. The "
             },
             {
               "type": "link",
@@ -2130,7 +2154,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See "
+              "value": "The conditions from Near Mint to Poor do not by themselves require a photo, but a higher-value listing needs at least one photo at any condition. See "
             },
             {
               "type": "link",

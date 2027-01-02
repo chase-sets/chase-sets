@@ -2231,7 +2231,7 @@ export const helpArticles = [
     locale: "en",
     title: "Condition and photo standards for sellers",
     description:
-      "Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
+      "Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
     audience: "seller",
     category: "selling",
     reviewedAt: "2026-12-25",
@@ -2241,7 +2241,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.",
+          "A listing at the top raw conditions requires a condition photo, a Damaged listing requires photos of the front and back of the card, and a graded listing requires photos of the front and back of the slab, before it can go live.",
         issues: ["#4358"],
         tests: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
@@ -2276,8 +2276,8 @@ export const helpArticles = [
       },
       {
         level: 2,
-        id: "photo-evidence-for-top-conditions",
-        text: "Photo evidence for top conditions",
+        id: "photos-by-condition",
+        text: "Photos by condition",
       },
       {
         level: 2,
@@ -2473,12 +2473,12 @@ export const helpArticles = [
       {
         type: "heading",
         level: 2,
-        id: "photo-evidence-for-top-conditions",
-        text: "Photo evidence for top conditions",
+        id: "photos-by-condition",
+        text: "Photos by condition",
         content: [
           {
             type: "text",
-            value: "Photo evidence for top conditions",
+            value: "Photos by condition",
           },
         ],
       },
@@ -2504,7 +2504,31 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " needs a clear condition photo of the actual card before it can go live. The ",
+            value: " needs a clear condition photo of the actual card before it can go live. A listing at ",
+          },
+          {
+            type: "strong",
+            value: "Damaged",
+          },
+          {
+            type: "text",
+            value: " needs two photos, the ",
+          },
+          {
+            type: "strong",
+            value: "front",
+          },
+          {
+            type: "text",
+            value: " and the ",
+          },
+          {
+            type: "strong",
+            value: "back",
+          },
+          {
+            type: "text",
+            value: " of the card, so a buyer can see the damage on both sides. The ",
           },
           {
             type: "link",
@@ -2533,7 +2557,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See ",
+              "The conditions from Near Mint to Poor do not by themselves require a photo, but a higher-value listing needs at least one photo at any condition. See ",
           },
           {
             type: "link",
