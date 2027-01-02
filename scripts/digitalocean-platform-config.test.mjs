@@ -6662,7 +6662,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(exportManagedPostgresAuthorityAction).toContain('--github-env "$GITHUB_ENV"');
     expect(platformRepresentativeWorkflow).toContain("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND: s3");
     expect(platformRepresentativeWorkflow).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
+      'pnpm --dir "$GITHUB_WORKSPACE" --filter @chase-sets/app-platform-api run representative-commerce-state:production',
     );
     expect(workflowJob(platformProductionWorkflow, "deploy-production")).not.toContain(
       "representative-commerce-state:production",
