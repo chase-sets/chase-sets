@@ -163,6 +163,8 @@ export function isCalendarInstant(value) {
 }
 
 export function validateStagingAdvisorySummary(value) {
+  // Runs before v3 also seeded scenario data and recorded how that went; their records are still read.
+  const seeded = value?.schemaVersion === "staging-advisory-evidence/v2";
   const outcome = (record, withError = false) =>
     closed(record, withError ? ["outcome", "error"] : ["outcome"]) &&
     ["success", "failure", "cancelled", "skipped"].includes(record.outcome) &&
@@ -183,11 +185,11 @@ export function validateStagingAdvisorySummary(value) {
       "admission",
       "freshness",
       "postWindow",
-      "scenarioSeed",
+      ...(seeded ? ["scenarioSeed"] : []),
       "marketplaceE2e",
       "failedPhases",
     ]) ||
-    value.schemaVersion !== "staging-advisory-evidence/v2" ||
+    !(seeded || value.schemaVersion === "staging-advisory-evidence/v3") ||
     !isCalendarInstant(value.checkedAt) ||
     !sha(value.releaseCommit) ||
     !text(value.platformImage) ||
@@ -213,12 +215,13 @@ export function validateStagingAdvisorySummary(value) {
     !(value.freshness.publicationAt === "" || isCalendarInstant(value.freshness.publicationAt)) ||
     (value.freshness.publicationAt !== "" && Date.parse(value.freshness.publicationAt) > Date.parse(value.checkedAt)) ||
     !outcome(value.postWindow, true) ||
-    !outcome(value.scenarioSeed) ||
+    (seeded && !outcome(value.scenarioSeed)) ||
     !outcome(value.marketplaceE2e) ||
     !Array.isArray(value.failedPhases) ||
     value.failedPhases.length > 3 ||
     new Set(value.failedPhases).size !== value.failedPhases.length ||
-    value.failedPhases.some((phase) => !["advisory-preflight", "scenario-seed", "marketplace-e2e"].includes(phase))
+    value.failedPhases.some((phase) => !["advisory-preflight", "scenario-seed", "marketplace-e2e"].includes(phase)) ||
+    (!seeded && value.failedPhases.includes("scenario-seed"))
   )
     return ["staging-summary-invalid"];
   const observed = value.freshness.observed;
@@ -282,13 +285,13 @@ export function validateStagingAdvisorySummary(value) {
       !census.overlaps.every(unchanged) ||
       value.postWindow.outcome !== "success" ||
       value.admission.outcome !== "admitted" ||
-      value.scenarioSeed.outcome !== "success" ||
+      (seeded && value.scenarioSeed.outcome !== "success") ||
       observed.supersedingIdentity !== false ||
       ["releaseCommit", "platformImage", "platformImageDigest"].some((key) => observed[key] !== value[key]))
   )
     return ["staging-summary-invalid"];
   if (
-    value.failedPhases.includes("scenario-seed") !== (value.scenarioSeed.outcome !== "success") ||
+    (seeded && value.failedPhases.includes("scenario-seed") !== (value.scenarioSeed.outcome !== "success")) ||
     value.failedPhases.includes("marketplace-e2e") !== (value.marketplaceE2e.outcome !== "success")
   )
     return ["staging-summary-invalid"];
