@@ -162,6 +162,7 @@ async function operator(width, theme, js) {
     /Poison event OrderPlaced/,
     /Support case SR-1042 needs review/,
     /Order ORD-A1B2C3D4 is unpaid/,
+    /was lost in a dispute before it shipped/,
     /Fraud warning on payment pay_2/,
     /A fraud signal could not be read.*evt_9/,
     /Only the newest fraud signals are listed/,

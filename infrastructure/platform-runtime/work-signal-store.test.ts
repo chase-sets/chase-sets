@@ -599,10 +599,9 @@ describe("work signal store", () => {
       }),
     ).rejects.toThrow(/metadata key 'metadata.streamId' is not allowed/);
     await expect(
-      store.addCheckpointWaiter({
+      store.recordCheckpointReady({
         ...target,
-        requiredPosition: 40,
-        origin: "api-wait",
+        readyPosition: 42,
         metadata: { entries: [{ paymentIntentId: "pi_1" }] },
       }),
     ).rejects.toThrow(/metadata key 'metadata.entries.0.payment/);
@@ -793,17 +792,6 @@ describe("work signal store", () => {
               rowCount: 1,
             };
           }
-          if (sql.includes("SELECT") && sql.includes("platform_projection_checkpoint_waiters")) {
-            return {
-              rows: [
-                checkpointWaiterRow({
-                  waiter_id: String(values[0]),
-                  satisfied_at: "2026-06-10T12:00:01.000Z",
-                }),
-              ],
-              rowCount: 1,
-            };
-          }
           return { rows: [], rowCount: 1 };
         },
       },
@@ -821,19 +809,6 @@ describe("work signal store", () => {
       }),
     ).resolves.toMatchObject({ checkpointKey: "checkout.checkout-session-projection:catalog", readyPosition: 42n });
 
-    await expect(
-      store.addCheckpointWaiter({
-        waiterId: "waiter_1",
-        checkpointKey: "checkout.checkout-session-projection:catalog",
-        sourceContextName: "catalog",
-        targetContextName: "checkout",
-        projectionName: "checkout-session-projection",
-        requiredPosition: 40,
-        requiredCursor: "catalog:40",
-        origin: "api-wait",
-      }),
-    ).resolves.toMatchObject({ waiterId: "waiter_1", satisfiedAt: new Date("2026-06-10T12:00:01.000Z") });
-
     expect(calls[2].sql).toContain("SELECT pg_notify($1, $2)");
     expect(calls[2].values[0]).toBe("platform_projection_checkpoint_readiness");
     expect(JSON.parse(String(calls[2].values[1]))).toMatchObject({
@@ -849,7 +824,7 @@ describe("work signal store", () => {
     });
   });
 
-  it("never late-satisfies expired waiters and never satisfies new waiters from expired readiness", async () => {
+  it("never late-satisfies expired waiters and never prunes live ones", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore(
       {
@@ -857,9 +832,6 @@ describe("work signal store", () => {
           calls.push({ sql, values });
           if (sql.includes("INSERT INTO platform_projection_checkpoint_readiness")) {
             return { rows: [checkpointReadinessRow()], rowCount: 1 };
-          }
-          if (sql.includes("SELECT") && sql.includes("platform_projection_checkpoint_waiters")) {
-            return { rows: [checkpointWaiterRow()], rowCount: 1 };
           }
           return { rows: [], rowCount: 0 };
         },
@@ -874,15 +846,6 @@ describe("work signal store", () => {
       projectionName: "checkout-session-projection",
       readyPosition: 42,
     });
-    await store.addCheckpointWaiter({
-      waiterId: "waiter_1",
-      checkpointKey: "checkout.checkout-session-projection:catalog",
-      sourceContextName: "catalog",
-      targetContextName: "checkout",
-      projectionName: "checkout-session-projection",
-      requiredPosition: 40,
-      origin: "api-wait",
-    });
     await store.cleanupExpiredWorkSignals({ before: NOW, limit: 10 });
 
     // Readiness recording must not resurrect waiters that already expired
@@ -895,14 +858,6 @@ describe("work signal store", () => {
     );
     expect(satisfyOnReadiness?.sql).toContain("expires_at > now()");
     expect(satisfyOnReadiness?.sql).toContain("satisfied_at IS NULL");
-
-    // Late waiter registration must not be satisfied by readiness rows that
-    // already expired, so stale readiness can never unblock a fresh wait.
-    const satisfyOnRegistration = calls.find((call) =>
-      call.sql.includes("FROM platform_projection_checkpoint_readiness readiness"),
-    );
-    expect(satisfyOnRegistration?.sql).toContain("readiness.ready_position >= waiters.required_position");
-    expect(satisfyOnRegistration?.sql).toContain("readiness.expires_at > now()");
 
     // Cleanup may only prune waiters that expired or were already satisfied;
     // a live unsatisfied waiter is never deleted out from under its caller.
@@ -1161,25 +1116,6 @@ function checkpointReadinessRow(overrides: Partial<Record<string, unknown>> = {}
     metadata: {},
     recorded_at: "2026-06-10T12:00:00.000Z",
     expires_at: "2026-06-10T12:10:00.000Z",
-    ...overrides,
-  };
-}
-
-function checkpointWaiterRow(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    waiter_id: "waiter_1",
-    checkpoint_key: "checkout.checkout-session-projection:catalog",
-    source_context_name: "catalog",
-    target_context_name: "checkout",
-    projection_name: "checkout-session-projection",
-    required_position: "40",
-    required_cursor: "catalog:40",
-    origin: "api-wait",
-    correlation_id: "corr_1",
-    metadata: {},
-    created_at: "2026-06-10T12:00:00.000Z",
-    expires_at: "2026-06-10T12:05:00.000Z",
-    satisfied_at: null,
     ...overrides,
   };
 }
