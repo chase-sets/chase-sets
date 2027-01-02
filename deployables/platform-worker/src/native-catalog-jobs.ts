@@ -131,11 +131,11 @@ function scrydexAccount(environment: Readonly<Record<string, string | undefined>
 }
 
 /**
- * Whether the host can do the providers' imports as this worker does. It asks Scrydex in staging alone (`may_ask_scrydex`),
- * so a worker elsewhere that has an account there keeps the lane.
+ * Whether the host can do the providers' imports as this worker does. It asks Scrydex in staging and in
+ * production alone (`may_ask_scrydex`), so a worker elsewhere that has an account there keeps the lane.
  */
 export function nativeHostImportsCatalog(environment: Readonly<Record<string, string | undefined>>) {
-  return !scrydexAccount(environment) || importsFor(environment) === "staging";
+  return !scrydexAccount(environment) || ["staging", "production"].includes(importsFor(environment));
 }
 
 /**

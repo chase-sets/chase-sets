@@ -1,7 +1,7 @@
 # Operator session API
 
 The routes that make, show and end the grant an operator pairs the browser extension with, the one that tells the
-extension what to look at next, and the one that takes the names of sets it saw, for the
+extension what to look at next, and those that take the names of sets and the products of a set it saw, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer
 until `PLATFORM_API_NATIVE_CONTEXTS` names `operator-session`, as staging and previews do. Both write the same rows under
 the same lock, so requests may be split between them.
@@ -14,9 +14,9 @@ the same lock, so requests may be split between them.
 | `DELETE /api/public/catalog/operator-session/grant` | whoever brings the grant as a bearer token | ends that grant |
 | `GET /api/public/catalog/operator-session/observation-requests/current` | whoever brings the grant as a bearer token | what the extension is to look at next |
 | `POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names` | whoever brings the grant as a bearer token | keeps the sets of a product line that the extension saw |
+| `POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products` | whoever brings the grant as a bearer token | keeps the products of a set that the extension saw, in parts |
 
-The host relays everything else under `/api/public/catalog/operator-session`: what the extension sends of sealed
-products.
+The host relays one thing: the end of an answer with sealed products (see [below](#the-products-of-a-set)).
 
 None of these routes, native or not, asks another server for anything. What the extension reads of a provider's
 pages it reads in the operator's own browser.
@@ -77,8 +77,8 @@ sections after it.
 7. Each request that was closed without an answer is logged as `catalog.extension-child.failed` once that is stored.
 
 The rules are those of the [worker's runner](../../../scope-sync-batches/api/batch-runner/README.md), which this
-crate calls. Where the host cannot read a setting of theirs, it relays the question, and whatever sets the extension
-sends, before anything is stored.
+crate calls. Where the host cannot read a setting of theirs, it relays the question, and whatever sets and products
+the extension sends, before anything is stored.
 
 ## The names of sets
 
@@ -108,6 +108,43 @@ sends, before anything is stored.
 9. One request at a time keeps what the extension saw, in all processes: lock `84518451`. It does not wait for those
    that ask for or end a grant.
 
+## The products of a set
+
+1. They answer a request for one set, of sealed products or, for three games, of cards. `X-Catalog-Observation-Request-V2`
+   names the request, always. The grant counts and the address is looked at as for the names of sets.
+2. An answer comes in parts, in any order, and then an end that names them all. `X-Catalog-Sealed-Part-Index` says which
+   part it is, from 0 to 499; without it, it is the end. A part is at most 2 MiB and has up to 24 sealed products or 500
+   cards; an end is at most 36,000 bytes. What does not have exactly the members of the contract is 400 `invalid-body`.
+   Numbers and texts are kept as they came, texts without characters that are not shown.
+3. A part is of the set its request asks for, or is 409 `observation-set-mismatch`. The same part again is told the same,
+   also after the end. Another one in its place is 409 `observation-part-conflict`, and one with a product of another
+   part 409 `observation-product-duplicate`. All parts together have at most 12,000 products and 16 MiB, or the next one
+   is 413 `observation-answer-too-large`.
+4. The end has the SHA-256 of each part in their order, and how many products there are. Where the parts are others, or
+   were not all seen at the same time, it is 409 `observation-manifest-mismatch`, and the request stays open. An end may
+   say instead that the set is empty, or why there is nothing, both only without a part. The reason is one of four fixed
+   codes, and where a page was another than expected, its place is one of a fixed list. Both are in the job's result and
+   in the log.
+5. A card becomes the product id of the one Item that is its exact printing: an Item that was promoted from the same
+   set, by the card's number and, in its name or rarity, the art. It is a reference on the Item and nothing else. A card
+   that fits none, or more than one, or whose Item has another product, is named in the answer and in the job's result,
+   with why. So is one whose Item was archived or given another product since, and one whose product is on another Item.
+   Who has a product is asked of the Items' events as well, because the read model may be behind them and shows a
+   product only on the Item that got it last.
+   Each finish of a Pokemon card is an Item of its own, and several can share one product: the first has `product:1`,
+   and another one `product:1:foil`, `product:1:1st-edition` or `product:1:reverse-holofoil`. They are known by the
+   card's number and its name without the marks that only describe it. A finish that waits for its Item keeps its
+   place, and where one is sold by itself the others get nothing.
+6. Whether a request is for sealed products is looked up before anything else is done with its end. Their end is the
+   TypeScript API's: it makes observations and candidates of them. It finds the parts wherever they were kept, because
+   both keep them in the same rows.
+7. All that an end does is one transaction, with the limits and the lock of the names of sets. Where it fails the answer
+   is 503 `custody-unavailable`, or `source-observations-unavailable` where what is stored does not fit together or the
+   links were not written, and the extension may send it again. The parts' products are dropped once the request is
+   closed; their digests stay.
+8. Which characters are not shown, and which are letters in a card's name, is as the Unicode tables this host is built
+   with say. Node has its own, so of a character that is new in one of them the two may think differently.
+
 ## Before an environment names it
 
 Unpair the real extension once on staging while this host answers there. The grant must be ended, not refused with
@@ -135,7 +172,10 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs.
      the sequence of its positions
    - `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule` and `catalog_scope_record_proposals`
    - `SELECT` on `catalog_reference_record_aliases`
-4. The login of Identity needs `SELECT` on `event_store_events`.
+4. To keep the products of a set, besides that:
+   - `INSERT` on `catalog_sealed_request_parts`
+   - `SELECT` on `catalog_merge_candidates`, `catalog_items` and `catalog_external_catalog_item_references`
+5. The login of Identity needs `SELECT` on `event_store_events`.
 
 ## Proof
 
