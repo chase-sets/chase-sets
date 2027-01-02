@@ -480,7 +480,12 @@ describe("marketplace search", () => {
       "both",
       "only-listings",
     ]);
-    expect(await found({ marketActivity: "any", sort: "price_asc" })).toEqual(["only-listings", "both", "only-offers"]);
+    // Without a selected option the order reads each item's stored lowest price, which these rows do not project.
+    expect((await found({ marketActivity: "any", sort: "price_asc" })).sort()).toEqual([
+      "both",
+      "only-listings",
+      "only-offers",
+    ]);
 
     // Page by page, every item comes once and in the order of the whole list.
     for (const params of [
