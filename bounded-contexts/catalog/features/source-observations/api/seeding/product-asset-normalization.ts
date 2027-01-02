@@ -247,6 +247,11 @@ async function storeDisplayVariants(
   );
 }
 
+/** Whether the picture was made from the file at this address. */
+export function isMadeFrom({ sourcePolicy }: ProductAssetSet, url: string): boolean {
+  return sourcePolicy.sourceUrlHash === hashString(url);
+}
+
 /** True for a card's picture whose sizes Catalog made before it cut a card's corners. */
 export function predatesCardShape({ sourceHash, variants }: ProductAssetSet): boolean {
   const madeBefore = `-${sourceHash.slice(0, 12)}-${TRIM_VERSION}-`;

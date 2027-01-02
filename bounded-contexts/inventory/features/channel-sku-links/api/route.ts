@@ -20,7 +20,8 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
 
   app.get("/items", async (c) => {
     const group = c.req.query("group");
-    if (group !== "needs-you" && group !== "awaiting-form" && group !== "excluded") return c.json(refused, 400);
+    if (group !== "needs-you" && group !== "awaiting-form" && group !== "excluded" && group !== "answered")
+      return c.json(refused, 400);
     const limit = c.req.query("limit");
     if (pageNumber(limit, 0) === null) return c.json({ error: { code: "invalid_query" } }, 400);
     return c.json(
@@ -95,6 +96,18 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     // `another-printing`: the card holds the seller's SKUs of another printing, so asking again does not help.
     const code = result.reason === "another-printing" ? "channel_sku_another_printing" : refused.error.code;
     return c.json({ error: { code }, reason: result.reason }, 409);
+  });
+
+  /** Takes back the seller's answers about one listing and decides it afresh. */
+  app.post("/tcgplayer/:skuId/start-over", async (c) => {
+    const input = body(await c.req.json().catch(() => null));
+    if (!input || typeof input.revision !== "number") return c.json(refused, 400);
+    const result = await services.startOver({
+      accountId: c.get("actor").accountId,
+      skuId: c.req.param("skuId"),
+      revision: input.revision,
+    });
+    return result.kind === "answered" ? c.json(result) : c.json({ ...refused, reason: result.reason }, 409);
   });
 
   app.post("/tcgplayer/:skuId/ignore", async (c) => {
