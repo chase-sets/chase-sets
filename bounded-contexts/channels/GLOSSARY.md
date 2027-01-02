@@ -398,7 +398,8 @@ It is not added to a price the Listing names for the channel.
 **Channel Price** is the price a Listing names for one channel, in `channelPrices` on Marketplace's listing events.
 The channel publishes exactly that amount. `channelPrices` names one channel as the `reference`, whose price the seller
 or repricing sets, and always a price for both TCGplayer and eBay. Without it every channel starts from the Chase Sets
-price. Releases read it, but Marketplace does not write it yet.
+price. An amount that can't be read leaves that channel without a price, never with the Chase Sets price. Releases read
+it, but Marketplace does not write it yet. It is not an Accepted Target Price, which belongs to a channel-only Listing.
 
 ## Channel Minimum Price
 

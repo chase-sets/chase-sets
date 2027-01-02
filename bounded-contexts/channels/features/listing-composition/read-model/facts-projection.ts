@@ -218,9 +218,16 @@ async function projectListingCreated(db: PgQueryable, event: Transport): Promise
   );
 }
 
-/** A price change that names no prices per channel clears the ones named before. */
+/**
+ * A price change that names no prices per channel clears the ones named before. Only amounts written like "5.00" are
+ * kept: with an unreadable one the channel has no price, and must not take the Chase Sets price for its own.
+ */
 function channelPrices(value: unknown): string | null {
-  return value && typeof value === "object" ? JSON.stringify(value) : null;
+  if (value === undefined || value === null) return null;
+  const { tcgplayer, ebay } = record(value);
+  const readable = (amount: unknown) =>
+    typeof amount === "string" && /^(?!0\.00$)(0|[1-9][0-9]{0,9})\.[0-9]{2}$/.test(amount);
+  return JSON.stringify({ ...(readable(tcgplayer) && { tcgplayer }), ...(readable(ebay) && { ebay }) });
 }
 
 async function projectListingPrice(db: PgQueryable, event: Transport): Promise<void> {

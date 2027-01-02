@@ -457,6 +457,14 @@ describeDb("channel-projection-concurrent-write", () => {
         named("6.00"),
         { kind: "absent" },
       ],
+      ["price-updated", listed({ channelPrices: { ...prices, ebay: 5.1 } }), named("5.00"), { kind: "absent" }],
+      [
+        "price-updated",
+        listed({ channelPrices: { ...prices, tcgplayer: "0.00", ebay: "1e1" } }),
+        { kind: "absent" },
+        { kind: "absent" },
+      ],
+      ["price-updated", listed({ channelPrices: "5.00" }), { kind: "absent" }, { kind: "absent" }],
       ["price-updated", listed({ priceAmount: "7.00" }), plain("7.00"), plain("7.00")],
     ] as const;
     for (const [index, [type, data, tcgplayer, ebay]] of history.entries()) {
