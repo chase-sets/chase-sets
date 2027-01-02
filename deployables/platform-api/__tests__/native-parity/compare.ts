@@ -431,11 +431,11 @@ export class Comparison {
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= within)) {
         const [one, other] = [left, right].map((value) => {
           // Native did not hear of what was stored in between. It names the first event, which was there before that,
-          // and the last ones.
+          // and the last ones, and never that one alone.
           if (commits === "unheard" && header === "chase-sets-commit-event-ids") {
             const [first, ...others] = value.split(",");
             const last = right.split(",").length - 1;
-            return [first, ...(last > 0 ? others.slice(-last) : [])].join(",");
+            if (last > 0) return [first, ...others.slice(-last)].join(",");
           }
           const text = headerText(header, header === "location" ? place(value) : value);
           if (isCommit && commits === "elsewhere") return text.replace(isPlace, "its place");
