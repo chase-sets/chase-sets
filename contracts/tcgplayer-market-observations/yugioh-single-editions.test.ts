@@ -28,6 +28,10 @@ describe("the only edition a Yu-Gi-Oh! card was printed in", () => {
       expect(yugiohSingleEdition(number)).toBeNull();
   });
 
+  it("reads a long run of digits once", () => {
+    expect(yugiohSingleEdition(`${"0".repeat(200_000)}x`)).toBeNull();
+  });
+
   it("keeps the list as the generator wrote it, in the names TCGplayer's editions have here", () => {
     const { printedNumbers, printedNumbersSha256, source } = singleEditions;
     expect(createHash("sha256").update(JSON.stringify(printedNumbers)).digest("hex")).toBe(printedNumbersSha256);

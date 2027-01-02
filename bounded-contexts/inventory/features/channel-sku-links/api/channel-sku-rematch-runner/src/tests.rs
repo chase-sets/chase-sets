@@ -702,12 +702,13 @@ fn a_number_is_looked_up_as_in_the_contracts() {
     const LOOKUP_TS: &str = include_str!(
         "../../../../../../../contracts/tcgplayer-market-observations/yugioh-single-editions.ts"
     );
-    const LOOKUP: [&str; 9] = [
+    const LOOKUP: [&str; 10] = [
         r#"const byEdition = Object.entries(singleEditions.printedNumbers) as readonly ["#,
         r#"YugiohSingleEdition, Readonly<Record<string, string>>, ][]; export function"#,
-        r#"yugiohSingleEdition(printedNumber: string): YugiohSingleEdition | null { const parts"#,
-        r#"= /^(.*?)([0-9]+)$/.exec(printedNumber); if (!parts) return null; const [, prefix,"#,
-        r#"digits] = parts as unknown as readonly [string, string, string]; const found ="#,
+        r#"yugiohSingleEdition(printedNumber: string): YugiohSingleEdition | null { let start ="#,
+        r#"printedNumber.length; while (start > 0 && /[0-9]/.test(printedNumber[start - 1]!)) start"#,
+        r#"-= 1; const prefix = printedNumber.slice(0, start); const digits ="#,
+        r#"printedNumber.slice(start); if (!digits) return null; const found ="#,
         r#"byEdition.find( ([, prefixes]) => Object.hasOwn(prefixes, prefix) &&"#,
         r#"prefixes[prefix]!.split(",").some((range) => { const [from, to = from] ="#,
         r#"range.split("-") as [string, string?]; return digits.length === from.length && from"#,

@@ -17,9 +17,11 @@ const byEdition = Object.entries(singleEditions.printedNumbers) as readonly [
  * digits, the digits themselves as ranges (`001-233,240`). Digits count with their zeros.
  */
 export function yugiohSingleEdition(printedNumber: string): YugiohSingleEdition | null {
-  const parts = /^(.*?)([0-9]+)$/.exec(printedNumber);
-  if (!parts) return null;
-  const [, prefix, digits] = parts as unknown as readonly [string, string, string];
+  let start = printedNumber.length;
+  while (start > 0 && /[0-9]/.test(printedNumber[start - 1]!)) start -= 1;
+  const prefix = printedNumber.slice(0, start);
+  const digits = printedNumber.slice(start);
+  if (!digits) return null;
   const found = byEdition.find(
     ([, prefixes]) =>
       Object.hasOwn(prefixes, prefix) &&
