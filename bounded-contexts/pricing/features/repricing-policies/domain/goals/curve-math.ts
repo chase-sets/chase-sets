@@ -192,6 +192,25 @@ export function reachesUnreadSupply(curve: GoalCurveViews, price: number): boole
   );
 }
 
+/**
+ * The parts of the curve by price that touch a price whose competitors were not all read, each at the highest Store Win
+ * Share possible there. A position runs from 0 at the lower price to 1 at the higher one. Goals price between two
+ * points, so an unread point that earns too little does not rule out a price beside it.
+ */
+export function unreadStretches(curve: GoalCurveViews): readonly ((position: number) => GoalCurvePoint)[] {
+  const ends = curve.byPrice.flatMap((point) => {
+    const unread = point.medianSellDaysAtLeast !== null;
+    const days = unread ? point.medianSellDaysAtLeast : point.supplyStatus === "observed" ? point.medianSellDays : null;
+    if (!isPositive(days) || !isPositive(point.buyerArrivalIntervalDays)) return [];
+    const storeWinShare = (Math.LN2 * point.buyerArrivalIntervalDays) / days;
+    return [{ unread, point: { ...point, storeWinShare, medianSellDays: days } }];
+  });
+  return ends.slice(1).flatMap((upper, index) => {
+    const lower = ends[index]!;
+    return lower.unread || upper.unread ? [(position: number) => interpolate(lower.point, upper.point, position)] : [];
+  });
+}
+
 /** Requires a nonempty `bySellTime`; horizons beyond either end clamp to that end. */
 export function pointAtSellTime(points: readonly SellTimePoint[], horizonDays: number): GoalCurvePoint {
   if (horizonDays <= points[0]!.medianSellDays) return points[0]!;

@@ -129,6 +129,23 @@ describe("hold-value reproduces the pinned app's value-matched portfolio plan", 
     });
   });
 
+  it("holds a listing whose dearer competitors were not all read, and says it is their number that is missing", () => {
+    const listings = scenarioListings("matched").map((listing) => {
+      if (listing.listingId !== "lst_portfolio_06" || !listing.curve) return listing;
+      const highest = listing.curve.points.at(-1)!;
+      const unread = {
+        competingSellerCount: null,
+        storeWinShare: null,
+        medianSellDays: null,
+        storeWinShareAtMost: 0.1,
+      };
+      const point = { ...highest, ...unread, priceAmount: "99.00", supplyStatus: "truncated" as const };
+      return { ...listing, curve: { ...listing.curve, points: [...listing.curve.points, point] } };
+    });
+    const held = solve(listings).listings.find((listing) => listing.listingId === "lst_portfolio_06")!;
+    expect(held).toMatchObject({ decision: null, heldReason: "curve-feature-missing:storeWinShare" });
+  });
+
   it("identifies the plan by its inputs, never their order", () => {
     const plan = solve();
     const reversed = solve([...scenarioListings("matched")].reverse());
