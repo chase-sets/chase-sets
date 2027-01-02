@@ -512,7 +512,10 @@ describe("seven-root tracked inventory and closed partition", () => {
     },
   ];
   // Placeholders for the development stack's own stand-in, which is asked instead of Stripe.
-  const standIns = ['    NATIVE_STRIPE_SECRET_KEY: "sk_test_stand_in",', '    STRIPE_PUBLISHABLE_KEY: "pk_test_stand_in",'];
+  const standIns = [
+    '    NATIVE_STRIPE_SECRET_KEY: "sk_test_stand_in",',
+    '    STRIPE_PUBLISHABLE_KEY: "pk_test_stand_in",',
+  ];
   const nonPredicates = [
     ...anchorsFrom(baseline, NON_PREDICATE_BASE_ANCHORS),
     ...standIns.map((text) => ({ path: "scripts/dev-provider-stand-ins.mjs", text })),
