@@ -1,4 +1,5 @@
-//! These routes ask nobody but the databases. What reaches further has to be let in here first.
+//! These routes ask nobody but the databases, and eBay to end what a seller allowed. What reaches further has to be let
+//! in here first.
 
 use std::{fs, path::Path};
 
@@ -37,8 +38,10 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
             "chase-sets-channels-drift-runner",
-            // How a connector's pairing ends, without its client, which its `provider` leaves out.
+            // How a connector's pairing and a connection to eBay end, and the client that asks eBay.
             "chase-sets-channels-ebay",
+            // What a seller chose for eBay.
+            "chase-sets-channels-ebay-setup-check-runner",
             // How a link to a TCGplayer listing is read.
             "chase-sets-channels-live-export-snapshot-runner",
             // How an order is read that is to be packed, and what of it is a sale.
@@ -80,19 +83,60 @@ fn nothing_it_is_built_from_speaks_http() {
         "curl",
         "h2",
         "h3",
-        "hyper",
-        "hyper-util",
         "isahc",
         "minreq",
         "native-tls",
-        "quinn",
-        "reqwest",
         "surf",
         "tungstenite",
         "ureq",
     ] {
         assert!(!locked.contains(&client), "{client}");
     }
+    // The one client is that of eBay's crate, and what it is made of is there for it alone.
+    let users = |client: &str| -> Vec<&str> {
+        let is_used = |package: &&str| {
+            let (_, needs) = package.split_once("dependencies = [").unwrap_or_default();
+            let mut needs = needs
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix('"'));
+            needs.any(|need| need.split([' ', '"']).next() == Some(client))
+        };
+        let packages = LOCK.split("[[package]]").filter(is_used);
+        let named = |package: &'static str| package.split('"').nth(1).unwrap();
+        packages.map(named).collect()
+    };
+    assert_eq!(users("reqwest"), ["chase-sets-channels-ebay"]);
+    assert_eq!(users("hyper"), ["hyper-rustls", "hyper-util", "reqwest"]);
+    assert_eq!(users("hyper-util"), ["hyper-rustls", "reqwest"]);
+    assert_eq!(users("quinn"), ["reqwest"]);
+}
+
+/// eBay is asked for one thing, in one place.
+#[test]
+fn ebay_is_asked_to_end_what_a_seller_allowed_and_nothing_else() {
+    let mut found = Vec::new();
+    sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    let having = |text: &str| -> Vec<&str> {
+        let has = |(_, source): &&(String, String)| source.contains(text);
+        let mut names: Vec<_> = found
+            .iter()
+            .filter(has)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    // Which environment it is, and the one request.
+    assert_eq!(having("custody.ebay"), ["ebay.rs", "revoking.rs"]);
+    assert_eq!(having("ebay.revoke("), ["revoking.rs"]);
+    let (_, revoking) = found
+        .iter()
+        .find(|(name, _)| name == "revoking.rs")
+        .unwrap();
+    assert_eq!(revoking.matches("ebay.").count(), 1);
 }
 
 #[test]
@@ -110,6 +154,11 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         let source = source.replace("postgres::row::node_row", "");
         let source = source.replace("connection_health_runner::postgres::{", "");
         let source = source.replace("use tokio_postgres::types::{", "");
+        // How the credential of a connection to eBay and its seller's choice are read.
+        let source = source.replace("    postgres::{Credential, current},\n", "");
+        let source = source.replace("    postgres::Credential,\n", "");
+        let source = source.replace("{Custody, postgres::granted, settings", "");
+        let source = source.replace("setup_check_runner::postgres::selection;", "");
         // What the worker's runners do in a transaction this API lends them.
         let mut source = source;
         for runner in [

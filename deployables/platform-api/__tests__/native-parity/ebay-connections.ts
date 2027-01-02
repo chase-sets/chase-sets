@@ -109,12 +109,19 @@ export async function resumes(bench: Bench) {
     await refuses(bench, `${name} that sells already`, connectionOf(name), "resume", "invalid-transition", 409);
     await compare.same(`${name} as it is read`, 200, at(one(connectionOf(name)), "owner"));
   }
-  // It names the credential of another connection of this seller, which the other side takes for its own.
-  const misnamed = change(bench, connectionOf("misnamed"), "resume");
-  await compare.alone("one that names another's credential", "typescript", misnamed, "front", 200);
-  await compare.alone("one that names another's credential", "native", misnamed, "front", 409);
   await align(bench);
   askedAlike(bench, "one that sells again", 0);
+}
+
+/**
+ * It names the credential of another connection of this seller, which the other side takes for its own. Only that side
+ * has an event of it, so what is stored has been compared before.
+ */
+export async function misnamed(bench: Bench) {
+  const { compare } = bench;
+  const resume = change(bench, connectionOf("misnamed"), "resume");
+  await compare.alone("one that names another's credential", "typescript", resume, "front", 200);
+  await compare.alone("one that names another's credential", "native", resume, "front", 409);
 }
 
 /** One ends with all that was kept for it, once, and what is kept for others stays. */

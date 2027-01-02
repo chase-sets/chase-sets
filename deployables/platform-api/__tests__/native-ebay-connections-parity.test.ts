@@ -16,6 +16,7 @@ describeParity(
     "everything stored": async () => (await cases()).stored,
     "settings that are missing": async () => (await cases()).settings,
     "many at once": async () => (await cases()).races,
+    "a credential that is another's": async () => (await cases()).misnamed,
     logs: async () => (await cases()).logs,
   },
 );
