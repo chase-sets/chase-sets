@@ -1,0 +1,95 @@
+{
+  "answer": "{\"object\":\"list\",\"has_more\":false,\"data\":[{\"object\":\"set\",\"id\":\"51de9a0c-5a8e-4f07-9b7a-000000000097\",\"code\":\"wc97\",\"name\":\"World Championship Decks 1997\",\"set_type\":\"memorabilia\",\"released_at\":\"1997-08-13\",\"card_count\":131,\"digital\":false},{\"object\":\"set\",\"id\":\"c1d109bc-ffd8-428f-8d7d-3f8d7e648046\",\"code\":\"tsp\",\"name\":\"Time Spiral\",\"set_type\":\"expansion\",\"released_at\":\"2006-10-06\",\"card_count\":301,\"digital\":false}]}",
+  "options": [
+    {
+      "providerKey": "scryfall",
+      "queryKind": "sets",
+      "value": "wc97-js",
+      "label": "World Championship Decks 1997: Jakub Šlemr, Prismatic Black Aggro",
+      "description": "1997-08-13",
+      "parentValue": null,
+      "imageUrl": null,
+      "aliases": [],
+      "metadata": {
+        "setId": "wc97-js",
+        "setCode": "wc97-js",
+        "setType": "memorabilia",
+        "cardCount": null,
+        "releasedAt": "1997-08-13",
+        "digital": false
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "queryKind": "sets",
+      "value": "wc97-jk",
+      "label": "World Championship Decks 1997: Janosch Kühn, Red-White-Blue Speed Control",
+      "description": "1997-08-13",
+      "parentValue": null,
+      "imageUrl": null,
+      "aliases": [],
+      "metadata": {
+        "setId": "wc97-jk",
+        "setCode": "wc97-jk",
+        "setType": "memorabilia",
+        "cardCount": null,
+        "releasedAt": "1997-08-13",
+        "digital": false
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "queryKind": "sets",
+      "value": "wc97-pm",
+      "label": "World Championship Decks 1997: Paul McCabe, Red-Blue Aggro Control",
+      "description": "1997-08-13",
+      "parentValue": null,
+      "imageUrl": null,
+      "aliases": [],
+      "metadata": {
+        "setId": "wc97-pm",
+        "setCode": "wc97-pm",
+        "setType": "memorabilia",
+        "cardCount": null,
+        "releasedAt": "1997-08-13",
+        "digital": false
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "queryKind": "sets",
+      "value": "wc97-sg",
+      "label": "World Championship Decks 1997: Svend Geertsen, Green Stompy",
+      "description": "1997-08-13",
+      "parentValue": null,
+      "imageUrl": null,
+      "aliases": [],
+      "metadata": {
+        "setId": "wc97-sg",
+        "setCode": "wc97-sg",
+        "setType": "memorabilia",
+        "cardCount": null,
+        "releasedAt": "1997-08-13",
+        "digital": false
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "queryKind": "sets",
+      "value": "tsp",
+      "label": "Time Spiral",
+      "description": "2006-10-06",
+      "parentValue": null,
+      "imageUrl": null,
+      "aliases": [],
+      "metadata": {
+        "setId": "c1d109bc-ffd8-428f-8d7d-3f8d7e648046",
+        "setCode": "tsp",
+        "setType": "expansion",
+        "cardCount": 301,
+        "releasedAt": "2006-10-06",
+        "digital": false
+      }
+    }
+  ]
+}

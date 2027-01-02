@@ -60,10 +60,55 @@ fn a_page_says_its_cards_and_where_the_next_ones_are() {
 }
 
 fn payloads(unit: &str, card: Value) -> Result<Vec<String>, String> {
+    asked(&Plan::Set("tsp".into()), unit, card)
+}
+
+fn asked(plan: &Plan, unit: &str, card: Value) -> Result<Vec<String>, String> {
     let text = card.to_string();
     let card = serde_json::from_str(&text).unwrap();
-    let payloads = scryfall::payloads(unit, card)?;
+    let payloads = scryfall::payloads(plan, unit, card)?;
     Ok(payloads.iter().map(js::stringify).collect())
+}
+
+#[test]
+fn a_world_championship_deck_is_a_set_of_its_own() {
+    let plan = |member: &'static str, value: &str| {
+        Plan::read(CARDS, &BTreeMap::from([(member, value.to_owned())]))
+    };
+    let deck = plan("setCode", "WC97-JK").unwrap();
+    assert_eq!(
+        (deck.url().as_str(), deck.place(2).as_str()),
+        (
+            "https://api.scryfall.com/cards/search?q=set%3Awc97&unique=prints",
+            "/cards/search page 2"
+        )
+    );
+    let whole = plan("setName", "wc97").unwrap_err();
+    assert!(whole.contains("one deck at a time"), "{whole}");
+
+    let sent = |set: &str, number: &str| {
+        json!({
+            "id": "c1", "set": set, "set_id": "u1", "set_name": "World Championship Decks 1997",
+            "collector_number": number, "tcgplayer_id": 5,
+        })
+    };
+    let of = |plan: &Plan, number: &str| asked(plan, CARDS, sent("wc97", number));
+    let name = "World Championship Decks 1997: Janosch K\u{fc}hn, Red-White-Blue Speed Control";
+    for number in ["jk352", "jk122sb"] {
+        let own = format!(
+            r#"{{"kind":"single-card","card":{{"id":"c1","set":"wc97-jk","set_id":"wc97-jk","set_name":"{name}","collector_number":"{number}","tcgplayer_id":5}}}}"#
+        );
+        assert_eq!(of(&deck, number), Ok(vec![own.clone()]));
+        // By its id alone it is from its deck too.
+        assert_eq!(of(&Plan::Card("c1".into()), number), Ok(vec![own]));
+    }
+    for number in ["js122sb", "jk0a", "jk0b", "00", "0"] {
+        assert_eq!(of(&deck, number), Ok(Vec::new()), "{number}");
+    }
+    let bio = of(&Plan::Card("c1".into()), "jk0a").unwrap_err();
+    assert!(bio.contains("is not imported"), "{bio}");
+    let other = asked(&Plan::Card("c1".into()), CARDS, sent("tsp", "jk352")).unwrap();
+    assert!(other[0].contains(r#""set":"tsp","set_id":"u1""#));
 }
 
 #[test]

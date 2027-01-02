@@ -334,6 +334,44 @@ legality facts from Catalog truth and hash material. Those facts may belong in
 other bounded contexts or later reviewed integrations, but they are not part of
 this Catalog identity proof.
 
+## Scryfall World Championship Decks
+
+Wizards sold the decks of 40 players of the Magic World Championships of 1996
+to 2004, each deck by itself. Scryfall keeps them in nine sets: `ptc` for 1996
+and `wc97` to `wc04`. In the Catalog each deck is a set of its own, so that a
+buyer can complete one player's deck and a card does not mix with the same card
+from another.
+
+- The set options offer the 40 decks in place of the nine sets. A deck's code is
+  Scryfall's set code, a hyphen and the letters its card numbers start with:
+  `wc97-jk`. No Scryfall set code has a hyphen. Its name is the year's name, a
+  colon, the player and the deck: "World Championship Decks 1997: Janosch
+  Kühn, Red-White-Blue Speed Control".
+- An import of a deck asks Scryfall for the year's set and takes the cards whose
+  letters are the deck's. All letters count: in `wc99`, `ml` is Matt Linde and
+  `mlp` is Mark Le Pine. `sb` after the number marks a copy from the sideboard,
+  which belongs to the deck.
+- A card's set code, set id and set name become the deck's. Its number, source
+  key, finishes and TCGplayer product stay as Scryfall gives them.
+- Player bios (`jk0a`), printed deck lists (`jk0b`), blank cards (`00`) and
+  adverts (`0`) are left out.
+- One of the nine sets cannot be imported whole. The refusal lists its decks. A
+  card imported by its id goes to its deck.
+
+The decks are listed in `providers/scryfall/championship-decks.json`, and the
+native import has a copy that a test compares. Players and deck names are those
+of MTGJSON, whose lists come from
+[magic-preconstructed-decks-data](https://github.com/taw/magic-preconstructed-decks-data).
+On 2027-01-02 all 40 lists were compared with Scryfall's 1,320 records: 1,238
+are in a deck, and the other 82 are the extras above. Scryfall numbers six split
+cards without the `a` that the lists give them (`ar128`, `ar293`, `jt128`,
+`bk128`, `bk296` and `shh128`). The decks of 1996 have no names, so their names
+end with how far the player came. Scryfall calls that year "Pro Tour Collector
+Set"; the year in "Pro Tour Collector Set 1996" is ours.
+
+MTGJSON also lists the nine sets, and an import of one from MTGJSON still takes
+the whole year into one set. Do not map them for the MTGJSON card unit.
+
 ## Scrydex One Piece Production Shape
 
 One Piece production sync uses dedicated active Scrydex One Piece profile units

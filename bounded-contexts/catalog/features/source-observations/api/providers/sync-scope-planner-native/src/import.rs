@@ -1,4 +1,5 @@
 //! What an import of a set at a provider would ask for. Nothing is asked here.
+use crate::championship;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -267,7 +268,10 @@ fn scryfall(unit: &str, set: Option<&str>) -> Result<Import, String> {
         ],
         unit,
     )?;
-    set.ok_or("Scryfall import planning requires setCode, cardId, or exactName.")?;
+    let set = set.ok_or("Scryfall import planning requires setCode, cardId, or exactName.")?;
+    if let Some(words) = championship::whole_refused(set) {
+        return Err(words);
+    }
     Ok(import(
         None,
         vec![

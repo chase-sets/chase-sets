@@ -672,7 +672,7 @@ impl Imports {
 
         let mut recording = Recording::new(claim, turn, &contract)?;
         for card in cards {
-            let payloads = crate::scryfall::payloads(&version.unit, &card);
+            let payloads = crate::scryfall::payloads(&plan, &version.unit, &card);
             for payload in recording.or_stop(claim, payloads).await? {
                 let of = contract.observation(&payload);
                 let of = recording.or_stop(claim, of).await?;

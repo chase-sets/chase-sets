@@ -394,6 +394,23 @@ it.skipIf(!config)(
         await both("b-pictures", await imported({ setId: "tsp", ingestionUnitKey: PICTURES }));
         await both("b-named", await imported({ setName: " tsp ", language: "ja" }));
         await gone();
+        // One player's deck of a World Championship, a card of it by its id, what is no card of one, and the whole year.
+        const ofYear = (id: string, collector_number: string) => {
+          const year = { set: "wc97", set_id: "set-wc97", set_name: "World Championship Decks 1997" };
+          return card(id, { ...year, collector_number });
+        };
+        const [main, side, bio] = [ofYear("c60", "jk352"), ofYear("c61", "jk122sb"), ofYear("c62", "jk0a")];
+        provider.says({
+          [SET.replace("tsp", "wc97")]: page([main, ofYear("c63", "js122sb"), bio, ofYear("c64", "00"), side]),
+          [CARD + "c61"]: { body: JSON.stringify(side) },
+          [CARD + "c62"]: { body: JSON.stringify(bio) },
+        });
+        await both("b-deck", await imported({ setId: "wc97-jk" }));
+        const byId = (productId: string) => ({ payload: { scope: { ...one, productId } } });
+        await both("b-deck-card", await imported(undefined, byId("c61")));
+        await both("b-deck-bio", await imported(undefined, byId("c62")));
+        await both("b-deck-year", await imported({ setName: "WC97" }));
+        await gone();
         // Printed names that nobody can read, and days that do not exist.
         const odd = (printed: string, day: string) =>
           page([
@@ -1341,6 +1358,14 @@ const RECEIPTS: readonly string[] = [
   "b-pictures-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
   "b-named=ran 1 1 1 0 | processed 1 | recorded 7 | asked 1",
   "b-named-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "b-deck=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "b-deck-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:wc97-jk imported 2",
+  "b-deck-card=ran 1 1 1 0 | processed 1 | recorded 2; refreshed 1 | asked 1",
+  "b-deck-card-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | card:c61 imported 1",
+  "b-deck-bio=ran 1 1 1 0 | processed 1 | recorded 2; refreshed 1 | asked 1",
+  "b-deck-bio-says=completed attempt 1 completed 1/1 failed 1 requested 1 | card:c62 failed 0 This is a player's bio, a deck list, a blank card or an advert from a World Championship deck, so it is not imported.",
+  "b-deck-year=ran 1 1 1 0 | processed 1 | recorded 2; refreshed 1 | asked 0",
+  "b-deck-year-says=completed attempt 1 completed 1/1 failed 1 requested 1 | set:WC97 failed 0 World Championship Decks 1997 (wc97) is imported one deck at a time, because each deck is a set of its own. Choose one of wc97-js, wc97-jk, wc97-pm, wc97-sg.",
   "b-unreadable=ran 1 1 1 0 | processed 1 | recorded 9 | asked 1",
   "b-unreadable-says=completed attempt 1 completed 1/1 imported 1 observed 9 requested 1 | set:tsp imported 9",
   "b-unreadable-again=ran 1 1 1 0 | processed 1 | recorded 9; refreshed 9 | asked 1",

@@ -13,6 +13,7 @@ native-postgres = [
 ]
 
 [dependencies]
+chase-sets-catalog-sync-scope-planner = { path = "../../../source-observations/api/providers/sync-scope-planner-native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 # `localeCompare`: the data must match the worker's ICU, or every stored hash changes.
 icu_collator = "=2.4.0"

@@ -20,6 +20,12 @@ import type {
   ProviderOptionQueryResult,
   ProviderPayloadEnvelope,
 } from "../../provider-adapters/provider-adapter";
+import {
+  championshipDeck,
+  championshipDeckOfCard,
+  championshipDecksOf,
+  wholeChampionshipRefusal,
+} from "./championship-decks";
 
 export const SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY = defineCatalogIntegrationUnitKey({
   providerKey: "scryfall",
@@ -199,6 +205,8 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
       );
 
       if (setCode) {
+        const refusal = wholeChampionshipRefusal(setCode);
+        if (refusal) throw new Error(refusal);
         return {
           unitKey: scope.unitKey,
           planKey: `scryfall:${scope.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY ? "image" : "card"}:set:${setCode.toLowerCase()}`,
@@ -234,11 +242,11 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
       const fetchedAt = (options.now ?? (() => new Date()))().toISOString();
       const cards =
         plan.scope.scopeKey === "set"
-          ? await fetchAllScryfallSearch(
-              `set:${requireString(plan.scope.values.setCode, "Scryfall set import requires setCode.")}`,
+          ? await fetchScryfallSetCards(
+              requireString(plan.scope.values.setCode, "Scryfall set import requires setCode."),
               options,
             )
-          : [await fetchScryfallCard(plan.scope.values, options)];
+          : [requireDeckCard(await fetchScryfallCard(plan.scope.values, options))];
 
       for (const [index, rawCard] of cards.entries()) {
         const card = sanitizeScryfallCard(rawCard);
@@ -417,14 +425,21 @@ async function listScryfallOptions(
 
   if (optionKind === "cards" || optionKind === "card") {
     const setCode = stringValue(input.parentValues?.setCode ?? input.parentValues?.parentValue);
-    const query =
-      stringValue(input.parentValues?.query ?? input.parentValues?.q) ?? (setCode ? `set:${setCode}` : null);
+    const asked = stringValue(input.parentValues?.query ?? input.parentValues?.q);
+    if (!asked && setCode) {
+      const refusal = wholeChampionshipRefusal(setCode);
+      if (refusal) throw new Error(refusal);
+      if (championshipDeck(setCode)) {
+        return { items: (await fetchScryfallSetCards(setCode, options)).map((card) => cardOptionItem(card)) };
+      }
+    }
+    const query = asked ?? (setCode ? `set:${setCode}` : null);
     if (!query) {
       throw new Error("Scryfall card option queries require a query or setCode parent value.");
     }
     const response = await fetchScryfallSearch(query, options);
     return {
-      items: (response.data ?? []).map((card) => cardOptionItem(card)),
+      items: (response.data ?? []).flatMap((card) => championshipCard(card) ?? []).map((card) => cardOptionItem(card)),
       nextCursor: response.next_page,
     };
   }
@@ -432,18 +447,12 @@ async function listScryfallOptions(
   if (optionKind === "sets" || optionKind === "set") {
     const response = await fetchScryfallSets(options);
     return {
-      items: (response.data ?? []).map((set) => ({
-        value: requireString(set.code, "Scryfall set option is missing code."),
-        label: stringValue(set.name) ?? stringValue(set.code) ?? "",
-        metadata: optionalMetadata({
-          setId: set.id ?? null,
-          setCode: set.code ?? null,
-          setType: set.set_type ?? null,
-          releasedAt: set.released_at ?? null,
-          cardCount: set.card_count === undefined ? null : String(set.card_count),
-          digital: set.digital === undefined ? null : String(set.digital),
-        }),
-      })),
+      items: (response.data ?? []).flatMap((set) => {
+        const decks = championshipDecksOf(set.code);
+        return decks.length > 0
+          ? decks.map(({ code, name }) => setOptionItem({ ...set, id: code, code, name, card_count: undefined }))
+          : [setOptionItem(set)];
+      }),
     };
   }
 
@@ -518,6 +527,17 @@ async function fetchAllScryfallSearch(
   }
 
   return cards;
+}
+
+/** Every card of a set, or of a World Championship deck, whose cards are some of a set's. */
+async function fetchScryfallSetCards(
+  setCode: string,
+  options: ScryfallProviderAdapterOptions,
+): Promise<readonly ScryfallCard[]> {
+  const deck = championshipDeck(setCode);
+  const cards = await fetchAllScryfallSearch(`set:${deck?.scryfallSet ?? setCode}`, options);
+  if (!deck) return cards;
+  return cards.flatMap((card) => championshipCard(card) ?? []).filter((card) => card.set === deck.code);
 }
 
 async function fetchScryfallBulkData(
@@ -596,6 +616,21 @@ function scryfallUrl(path: string, options: ScryfallProviderAdapterOptions): str
   return `${(options.baseUrl ?? "https://api.scryfall.com").replace(/\/$/, "")}/${path}`;
 }
 
+function setOptionItem(set: ScryfallSet): ProviderOptionItem {
+  return {
+    value: requireString(set.code, "Scryfall set option is missing code."),
+    label: stringValue(set.name) ?? stringValue(set.code) ?? "",
+    metadata: optionalMetadata({
+      setId: set.id ?? null,
+      setCode: set.code ?? null,
+      setType: set.set_type ?? null,
+      releasedAt: set.released_at ?? null,
+      cardCount: set.card_count === undefined ? null : String(set.card_count),
+      digital: set.digital === undefined ? null : String(set.digital),
+    }),
+  };
+}
+
 function cardOptionItem(card: ScryfallCard): ProviderOptionItem {
   return {
     value: requireString(card.id, "Scryfall card option is missing id."),
@@ -633,6 +668,23 @@ function scryfallEnvelope(input: {
       contentHash: `sha256:${createHash("sha256").update(JSON.stringify(input.payload)).digest("hex")}`,
     },
   };
+}
+
+/** A card of a World Championship deck as one of that deck's set; null for what is no card of a deck. Others stay as they are. */
+function championshipCard(card: ScryfallCard): ScryfallCard | null {
+  if (championshipDecksOf(card.set).length === 0) return card;
+  const deck = championshipDeckOfCard(card.set, card.collector_number);
+  return deck ? { ...card, set: deck.code, set_id: deck.code, set_name: deck.name } : null;
+}
+
+function requireDeckCard(card: ScryfallCard): ScryfallCard {
+  const deckCard = championshipCard(card);
+  if (!deckCard) {
+    throw new Error(
+      "This is a player's bio, a deck list, a blank card or an advert from a World Championship deck, so it is not imported.",
+    );
+  }
+  return deckCard;
 }
 
 /** The languages Magic sells sets in, by Scryfall's codes: the ones a collector reads and searches a name in. */
