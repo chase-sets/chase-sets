@@ -3,7 +3,7 @@
 //! channel's sale stands where an order does.
 use crate::Stop;
 use chase_sets_marketplace_inventory_supply_runner::{
-    listing::{self, CAPACITY, Listing, PAUSED, SOLD, Status},
+    listing::{self, CAPACITY, Listing, PAUSED, PHOTOS, SOLD, Status},
     truthy,
 };
 use chase_sets_marketplace_listing_stock_runner::{
@@ -153,8 +153,8 @@ impl Offer {
     }
 
     /// `ReturnListingQuantity`: the units the order took come back at the terms
-    /// they had and the price of now, as many as fit beside `others`, the caps on
-    /// sale of the item's other listings. A sold-out listing then goes on with the
+    /// they had and the price of now, as many as fit beside `others`, the caps of the
+    /// item's other listings that are offered. A sold-out listing then goes on with the
     /// pause it had. Nothing where they came back before.
     pub fn give_back(&self, order: &str, others: &[i64], supply: i64) -> Result<Vec<Event>, Stop> {
         let sold = match self.used(order, "sold").map(|used| &used["feeLocks"]) {
@@ -193,9 +193,9 @@ impl Offer {
         Ok(events)
     }
 
-    /// `unitsThatFit`: another listing on sale may offer some of them already.
+    /// `unitsThatFit`: another listing may offer some of them already.
     fn fitting(&self, back: Vec<Value>, others: &[i64], supply: i64) -> Result<Vec<Value>, Stop> {
-        if self.listing.status != Status::Active || others.is_empty() {
+        if !self.listing.offered() || others.is_empty() {
             return Ok(back);
         }
         let units = total(&back)?;
@@ -214,6 +214,13 @@ impl Offer {
             && next.listing.paused_for(CAPACITY)
             && next.listing.native
             && listing::fit(&caps, supply)
+    }
+
+    /// Whether `next`, what this sold-out listing becomes, goes on waiting for photos with
+    /// more units than there are beside `others`.
+    pub fn overfills(&self, next: &Self, others: &[i64], supply: i64) -> bool {
+        let caps = [&[next.listing.cap], others].concat();
+        self.listing.sold_out() && next.listing.paused_for(PHOTOS) && !listing::fit(&caps, supply)
     }
 
     /// `quantity-cap-updated` with `feeLockProjectionFields`. The seller's limits

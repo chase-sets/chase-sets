@@ -931,6 +931,49 @@ it.skipIf(!config)(
         ]);
         console.info("u: listings a reconciliation leaves alone, and one sold on a channel only");
 
+        // A listing that waits for photos offers its units on its seller's channels. It counts beside QB, a
+        // shortage takes it off as it does any other, and it is not held back once it was one that stock kept off.
+        const waits: StoredFact = ["paused", { reason: "photos-missing" }];
+        await listed("QA", "QA", 2, {}, waits);
+        await listed("QB", "QA", 2);
+        await listed("QC", "QA", 1, {}, waits);
+        await listed("QD", "QD", 3, {}, waits);
+        await stocked("QA", 5);
+        await stocked("QD", 3);
+        await moved("QD", -2);
+        note("q", await probe());
+        await ts();
+        await parity();
+        expect(await standing("QA", "QB", "QC", "QD")).toEqual([
+          "photos-missing",
+          "on",
+          "photos-missing",
+          "photos-missing",
+        ]);
+        await moved("QA", -1);
+        note("q-short", await probe());
+        await ts();
+        await parity();
+        expect(await standing("QA", "QB", "QC")).toEqual(["photos-missing", "on", "inventory-capacity"]);
+        await moved("QA", -2);
+        await moved("QD", -1);
+        note("q-shorter", await probe());
+        await ts();
+        await parity();
+        expect(await standing("QA", "QB", "QC", "QD")).toEqual([
+          "photos-missing",
+          "inventory-capacity",
+          "inventory-capacity",
+          "inventory-capacity",
+        ]);
+        await moved("QA", 2);
+        await moved("QD", 1);
+        note("q-back", await probe());
+        await ts();
+        await parity();
+        expect(await standing("QA", "QB", "QC", "QD")).toEqual(["photos-missing", "on", "inventory-capacity", "on"]);
+        console.info("q: listings that wait for photos share the stock");
+
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await listed("V", "V", 1);
         await stocked("V", 0);
@@ -1506,34 +1549,38 @@ it.skipIf(!config)(
         "s=applied 22 4",
         "u=applied 25 3",
         "u-back=applied 26 1",
+        "q=applied 29 3",
+        "q-short=applied 30 1",
+        "q-shorter=applied 32 2",
+        "q-back=applied 34 2",
         "b-incumbent=1",
-        "b-native=applied 28 1",
-        "b-again=applied 29 1",
-        "w=applied 31 2",
-        "c=applied 43 12",
-        "c-again=applied 55 12",
-        "c-ready=applied 67 12",
-        "p=applied 73 6",
-        "k=applied 78 5",
-        "k-rebuilding=applied 82 4",
-        "k-lost=applied 83 1",
-        "k-known=applied 86 3",
-        "l=applied 100 14",
-        "r=applied 102 2",
-        "r-again=applied 102 0",
+        "b-native=applied 36 1",
+        "b-again=applied 37 1",
+        "w=applied 39 2",
+        "c=applied 51 12",
+        "c-again=applied 63 12",
+        "c-ready=applied 75 12",
+        "p=applied 81 6",
+        "k=applied 86 5",
+        "k-rebuilding=applied 90 4",
+        "k-lost=applied 91 1",
+        "k-known=applied 94 3",
+        "l=applied 108 14",
+        "r=applied 110 2",
+        "r-again=applied 110 0",
         "r-pending=page refused",
-        "r-settled=applied 103 1",
-        "r-settled-again=applied 103 0",
+        "r-settled=applied 111 1",
+        "r-settled-again=applied 111 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 103 0",
+        "f-after=applied 111 0",
         "g-steps=reset,completed",
-        "g-after=applied 103 0",
+        "g-after=applied 111 0",
         "t-stalled=page refused",
-        "t-corrected=applied 104 1",
-        "d=applied 113 9",
+        "t-corrected=applied 112 1",
+        "d=applied 121 9",
         'd-blocked=[["2Q",0],["3Q",0],["1Q",1],["4Q",0],["5Q",0],["_3",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

@@ -25,9 +25,11 @@ Each applies one event a transaction.
   `quantity-sold`, with the reason that kept it off sale before.
 - A reservation released because its order was cancelled or not paid in time
   gives them back at the fee terms they were locked under and the listing's price
-  of now, as many as fit beside the item's other listings on sale. A listing that
+  of now, as many as fit beside the item's other listings. Those that wait for
+  photos count as well, because their seller's channels sell them. A listing that
   was sold out goes on sale again where only stock kept it off, or says what it
-  still waits for.
+  still waits for. One that waits for photos is paused as `inventory-capacity`
+  where its units do not fit.
 - A stock change that names a channel's sale and its listing takes the units that
   left stock, unless the seller set the quantity after the channel made the sale.
 - A channel's cancellation of a sale gives those units back in the same way,

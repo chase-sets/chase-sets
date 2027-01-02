@@ -249,6 +249,27 @@ export async function quantitiesSet(bench: Bench) {
 
     const paused = await stocked(bench, 6, [onSale, pausedFor("inventory-capacity")]);
     await changed(bench, by("one more of one paused"), 1, put(paused, of(6, fee)), done(paused, 4, set), here);
+    // One that waits for photos is for sale on its seller's channels, so its units count as those on sale do.
+    const waiting = await stocked(bench, 6, [onSale, pausedFor("photos-missing")]);
+    await changed(
+      bench,
+      by("one more of one without photos"),
+      3,
+      put(waiting, of(6, fee)),
+      done(waiting, 4, set),
+      there,
+    );
+    const next = await listed(bench, [onSale], { ...measured, inventoryItemId: itemOf(waiting) });
+    await storing(bench, by("more than one without photos leaves"), 0, async () => {
+      for (const [one, body] of [
+        [waiting, of(7, fee)],
+        [next, of(null)],
+      ] as const)
+        await refused(bench, by(`${one} takes too many without photos`), tooMany, put(one, body), { door: here });
+    });
+    await align(bench);
+    await changed(bench, by("two fewer of it"), 3, put(waiting, of(4)), done(waiting, 5, set), here);
+    await changed(bench, by("all it leaves"), 2, put(next, of(null)), done(next, 3, set), there);
     // Fewer than were on sale need not all be there.
     const partly = await stocked(bench, 1, [onSale]);
     await changed(bench, by("fewer of one partly sold"), 3, put(partly, of(3)), done(partly, 3, set), there);
@@ -279,6 +300,7 @@ export async function soldAndMore(bench: Bench) {
     [
       ["by orders alone", sold(), {}, 6, 7],
       ["and was paused by its seller", sold({ reasonBeforeSold: "seller" }), {}, 4, 5],
+      ["and waited for photos", sold({ reasonBeforeSold: "photos-missing" }), {}, 4, 5],
       ["and has no currency", sold(), { priceCurrencyCode: null }, 5, 6],
       ["and was never measured", sold(), { productMeasureSnapshot: null }, 5, 6],
       ["and is a slab without its number", sold(), slab, 5, 6],
@@ -296,9 +318,14 @@ export async function soldAndMore(bench: Bench) {
   });
   await changed(bench, "more beside another", 4, post(bench, many, quantity, of(5, fee)), done(many, 5, set));
   const waits = await listed(bench, sold(), { ...measured, inventoryItemId: itemOf(beside) });
-  await storing(bench, "one more beside another", 0, () =>
-    refused(bench, "one more beside another", tooMany, post(bench, waits, quantity, of(1, fee))),
-  );
+  const unseen = await listed(bench, sold({ reasonBeforeSold: "photos-missing" }), {
+    ...measured,
+    inventoryItemId: itemOf(beside),
+  });
+  await storing(bench, "one more beside another", 0, async () => {
+    for (const one of [waits, unseen])
+      await refused(bench, `one more beside another of ${one}`, tooMany, post(bench, one, quantity, of(1, fee)));
+  });
   await align(bench);
   const rest = await stocked(bench, 3, sold(), {}, 1);
   await changed(
@@ -337,11 +364,13 @@ export async function putOnSale(bench: Bench) {
     const short = await stocked(bench, 4);
     const follows = await stocked(bench, 1, [], { followsStock: true });
     const partly = await stocked(bench, 1, [onSale, pausedFor("policy-input-missing")]);
+    const waited = await stocked(bench, 5, [onSale, pausedFor("photos-missing")]);
     const none = await stocked(bench, 1, [onSale, pausedFor("seller")], {}, 1);
     const beside = await listed(bench, [onSale, pausedFor("seller")], { ...measured, inventoryItemId: itemOf(draft) });
     const gone = await listed(bench, [], measured);
     await changed(bench, by("one that offers what there is"), 4, go(follows), done(follows, 3, published), here);
     await changed(bench, by("one that is partly sold"), 4, go(partly), done(partly, 5, published), there);
+    await changed(bench, by("one that waited for photos"), 4, go(waited), done(waited, 5, published), here);
     await storing(bench, by("listings nobody has the stock for"), 4, async () => {
       for (const [one, reason] of [
         [short, tooMany],

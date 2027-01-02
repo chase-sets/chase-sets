@@ -206,8 +206,8 @@ pub struct Shelf {
     unregistered: Vec<String>,
     listings: Vec<Held>,
     supply: i64,
-    /// The caps of the active listings, in id order until one recovers.
-    active: Vec<i64>,
+    /// The caps of the offered listings, in id order until one recovers.
+    offered: Vec<i64>,
 }
 
 impl Shelf {
@@ -240,13 +240,9 @@ impl Shelf {
                 listings.push(Held { listing, history });
             }
         }
-        let on_sale = |held: &&Held| held.listing.status == Status::Active;
+        let offered = listings.iter().filter(|held| held.listing.offered());
         Ok(Some(Self {
-            active: listings
-                .iter()
-                .filter(on_sale)
-                .map(|h| h.listing.cap)
-                .collect(),
+            offered: offered.map(|held| held.listing.cap).collect(),
             item: item.to_owned(),
             stream,
             version: version(&history),
@@ -264,10 +260,10 @@ impl Shelf {
             .filter(|&at| self.listings[at].listing.recovers())
             .collect();
         for at in (0..self.listings.len()).rev() {
-            if listing::fit(&self.active, self.supply) {
+            if listing::fit(&self.offered, self.supply) {
                 break;
             }
-            if self.listings[at].listing.status != Status::Active {
+            if !self.listings[at].listing.offered() {
                 continue;
             }
             let paused = Decided {
@@ -275,20 +271,20 @@ impl Shelf {
                 payload: json!({ "reason": listing::CAPACITY }),
             };
             self.commit(handler, at, &[paused]).await?;
-            // The last one on sale, as this goes backwards.
-            self.active.pop();
+            // The last one offered, as this goes backwards.
+            self.offered.pop();
         }
         for at in waiting {
-            let mut active = self.active.clone();
-            active.push(self.listings[at].listing.cap);
-            if !listing::fit(&active, self.supply) {
+            let mut offered = self.offered.clone();
+            offered.push(self.listings[at].listing.cap);
+            if !listing::fit(&offered, self.supply) {
                 continue;
             }
             let Held { listing, history } = &self.listings[at];
             match recovery(handler, listing, history).await? {
                 Recovers::Publish(events) => {
                     self.commit(handler, at, &events).await?;
-                    self.active = active;
+                    self.offered = offered;
                 }
                 Recovers::Waits(block) => {
                     if let Some(payload) = self.listings[at].listing.blocked(block) {
@@ -304,9 +300,9 @@ impl Shelf {
         Ok(())
     }
 
-    /// Whether `listing` can go on sale again beside those that are.
+    /// Whether `listing` can go on sale again beside the others that are offered.
     pub fn takes(&self, listing: &Listing) -> bool {
-        let mut caps = self.active.clone();
+        let mut caps = self.beside(&listing.id);
         caps.push(listing.cap);
         listing::fit(&caps, self.supply)
     }
@@ -322,9 +318,9 @@ impl Shelf {
         self.listings.iter().any(|held| held.listing.id == listing)
     }
 
-    /// `unofferedQuantity`: how many of the item its listings on sale leave.
+    /// `unofferedQuantity`: how many of the item its offered listings leave.
     pub fn left(&self) -> i64 {
-        self.supply - self.active.iter().sum::<i64>()
+        self.supply - self.offered.iter().sum::<i64>()
     }
 
     /// What the registry is told of the listings it does not know yet, `listing`
@@ -361,11 +357,11 @@ impl Shelf {
         self.supply
     }
 
-    /// The caps on sale of the item's listings but `listing`.
+    /// The caps of the item's offered listings but `listing`.
     pub fn beside(&self, listing: &str) -> Vec<i64> {
         let others = self.listings.iter().map(|held| &held.listing);
         others
-            .filter(|other| other.id != listing && other.status == Status::Active)
+            .filter(|other| other.id != listing && other.offered())
             .map(|other| other.cap)
             .collect()
     }

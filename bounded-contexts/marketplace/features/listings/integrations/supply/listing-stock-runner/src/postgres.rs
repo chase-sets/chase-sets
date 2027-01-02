@@ -2,7 +2,7 @@ use crate::follower::Follower;
 use crate::terms::{Account, Policy, Terms};
 use crate::{LISTINGS, ORDER, STOCK, SUPPLY_KEY, Stop, Subject};
 use chase_sets_marketplace_inventory_supply_runner::{
-    listing::{self, COMMITTED, Listing, REGISTERED, Status},
+    listing::{self, COMMITTED, Listing, REGISTERED},
     postgres::{CREATED, SUPPLY, column, read, system},
 };
 pub use chase_sets_projection_runner::postgres::{
@@ -218,13 +218,9 @@ impl Held {
         }))
     }
 
-    fn on_sale(&self) -> bool {
-        self.listing.status == Status::Active
-    }
-
     /// Whether more stock raises it.
     fn follows(&self) -> bool {
-        self.on_sale() && self.follower.follows
+        self.listing.offered() && self.follower.follows
     }
 }
 
@@ -269,7 +265,7 @@ async fn raise_item(handler: &mut Handler<'_>, item: &str) -> Result<(), Error> 
 
 /// `commitCapacityBoundListingCommand` for the "follow-stock" intent: the listing
 /// `id`, which is among `held` and follows stock, takes what the item's other
-/// listings on sale leave.
+/// offered listings leave.
 async fn raise(
     handler: &mut Handler<'_>,
     registry: Registry,
@@ -297,7 +293,7 @@ async fn raise(
     // The incumbent refuses an item it has no stock of.
     let supply = read(handler, SUPPLY, &item).await?;
     let supply: i64 = column(supply.first().ok_or(Error::Handler)?, 0)?;
-    let offered = held.iter().filter(|held| held.on_sale());
+    let offered = held.iter().filter(|held| held.listing.offered());
     let added = supply - offered.map(|held| held.listing.cap).sum::<i64>();
     if added <= 0 {
         return Ok(());

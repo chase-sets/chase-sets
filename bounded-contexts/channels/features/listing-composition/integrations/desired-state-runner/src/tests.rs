@@ -579,12 +579,17 @@ fn every_reason_a_listing_is_refused_for_is_named_in_order() {
         }),
         ["category-not-allowed"]
     );
-    // Channels' own pause leaves the listing on the channel.
-    let clamped = changed("tcgplayer", |case| {
-        case.listed().status = "paused".into();
-        case.listed().pause = Some("channel-inbound-dark".into());
-    });
-    assert_eq!(clamped.hash().0, "publish");
+    // Channels' own pause leaves the listing on the channel, and so does a wait for photos.
+    for reason in ["channel-inbound-dark", "photos-missing"] {
+        let at = |status: &str| {
+            changed("tcgplayer", |case| {
+                case.listed().status = status.into();
+                case.listed().pause = Some(reason.into());
+            })
+        };
+        assert_eq!(at("paused").hash().0, "publish", "{reason}");
+        assert_eq!(at("withdrawn").reasons(), ["listing-not-active"]);
+    }
     let contracts = include_str!("../../../domain/contracts.ts");
     let list = |name: &str| -> Vec<&str> {
         let after = contracts
@@ -1574,7 +1579,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "compose.ts",
             include_str!("../../../domain/compose.ts"),
-            "866b5aa7d64b0da439dda097de0a7d2c88457bfba20b5aefd6259847e4a17624",
+            "c00704faca7c352fbf49856d7cc9284e552b0c81371e84ce90c10066036eb580",
         ),
         (
             "link.ts",

@@ -824,6 +824,21 @@ it.skipIf(!config)(
         expect(await offers("B", "M", "P")).toEqual(["5=1+1+1+2", "4=1+3", "4=1+3"]);
         console.info("b: other listings of the item, and one that goes on sale");
 
+        // One that waits for photos follows stock for its seller's channels, and QB leaves QC what it offers there.
+        const waits: StoredFact = ["paused", { reason: "photos-missing" }];
+        await alone("QA", 4, {}, 1);
+        await did("QA", waits);
+        await did("QB", created("QB", "QC", 1), published("QB"));
+        await did("QC", created("QC", "QC", 2, { followsStock: false }), published("QC"), waits);
+        await registered("QC", "QB", "QC");
+        await stocked("QC", 5);
+        await both("q");
+        expect(await offers("QA", "QB", "QC")).toEqual(["4=1+3", "3=1+2", "2=2"]);
+        await moved("QA", 2);
+        await both("q-added");
+        expect(await offers("QA")).toEqual(["6=1+3+2"]);
+        console.info("q: listings that wait for photos");
+
         // Each account's own terms: an agreement before the schedule, one value
         // at a time, and a founder's.
         await alone("G", 1, { accountId: "acc_agreed" });
@@ -976,37 +991,41 @@ it.skipIf(!config)(
         "b-fewer-own=applied 25:0:0 1054:0:0",
         "b-withdrawn=applied 25:0:0 1057:3:0",
         "b-withdrawn-own=applied 25:0:0 1063:3:0",
-        "t=applied 27:0:0 1069:2:0",
-        "t-own=applied 27:0:0 1069:0:0",
-        "t-added=applied 29:2:0 1073:2:0",
-        "t-added-own=applied 29:0:0 1073:0:0",
+        "q=applied 27:0:0 1073:3:0",
+        "q-own=applied 27:0:0 1077:2:0",
+        "q-added=applied 28:1:0 1079:1:0",
+        "q-added-own=applied 28:0:0 1079:0:0",
+        "t=applied 30:0:0 1085:2:0",
+        "t-own=applied 30:0:0 1085:0:0",
+        "t-added=applied 32:2:0 1089:2:0",
+        "t-added-own=applied 32:0:0 1089:0:0",
         "w=waiting",
-        "w-supplied=applied 30:1:0 1075:1:0",
-        "w-supplied-own=applied 30:0:0 1075:0:0",
-        "v=applied 31:0:0 1078:1:0",
-        "v-own=applied 31:0:0 1078:0:0",
+        "w-supplied=applied 33:1:0 1091:1:0",
+        "w-supplied-own=applied 33:0:0 1091:0:0",
+        "v=applied 34:0:0 1094:1:0",
+        "v-own=applied 34:0:0 1094:0:0",
         "v-unknown=page refused",
-        "v-known=applied 32:1:0 1080:1:0",
-        "v-known-own=applied 32:0:0 1080:0:0",
-        "i=applied 34:1:0 1084:1:0",
-        "i-own=applied 34:0:0 1084:0:0",
-        "f-steps=reset,completed 34:19:0 1084:37:0",
+        "v-known=applied 35:1:0 1096:1:0",
+        "v-known-own=applied 35:0:0 1096:0:0",
+        "i=applied 37:1:0 1100:1:0",
+        "i-own=applied 37:0:0 1100:0:0",
+        "f-steps=reset,completed 37:20:0 1100:43:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "g-steps=reset,completed 34:19:0 1084:37:0",
-        "g-after=applied 34:0:0 1084:0:0",
+        "g-steps=reset,completed 37:20:0 1100:43:0",
+        "g-after=applied 37:0:0 1100:0:0",
         "s=page refused",
-        "s-corrected=applied 35:1:0 1086:1:0",
-        "s-corrected-own=applied 35:0:0 1086:0:0",
-        "r=applied 39:0:0 1098:4:0",
-        "r-own=applied 39:0:0 1098:0:0",
-        "r-refused=applied 43:4:4 1098:0:0",
-        "r-refused-own=applied 43:0:4 1098:0:0",
-        "r-twice=applied 44:1:5 1098:0:0",
-        "r-twice-own=applied 44:0:5 1098:0:0",
-        "r-deferred=applied 45:1:5 1098:0:0",
-        "r-deferred-own=applied 45:0:5 1098:0:0",
+        "s-corrected=applied 38:1:0 1102:1:0",
+        "s-corrected-own=applied 38:0:0 1102:0:0",
+        "r=applied 42:0:0 1114:4:0",
+        "r-own=applied 42:0:0 1114:0:0",
+        "r-refused=applied 46:4:4 1114:0:0",
+        "r-refused-own=applied 46:0:4 1114:0:0",
+        "r-twice=applied 47:1:5 1114:0:0",
+        "r-twice-own=applied 47:0:5 1114:0:0",
+        "r-deferred=applied 48:1:5 1114:0:0",
+        "r-deferred-own=applied 48:0:5 1114:0:0",
         "r-retry-D=resolved",
         "r-retry-incumbent-D=resolved",
         "r-retry-U=still blocked",

@@ -3039,7 +3039,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"PauseListing\": {",
             "\n    case ",
-            0x24db_3396_e1a2_73f9,
+            0x8fe1_2974_4f47_39ca,
         ),
         (
             DOMAIN,
@@ -3141,7 +3141,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0x5dac_79af_4930_2855,
+            0x00e8_6880_f378_201c,
         ),
         (
             RUNTIME,
@@ -3177,7 +3177,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    updateListingQuantityCap: async (",
             "\n    },\n",
-            0x1b6a_64dc_13d0_7afd,
+            0x625c_6b2b_cd07_acf8,
         ),
         (
             RUNTIME,
@@ -3245,7 +3245,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n});\n",
             0xf77a_5e00_af53_f4e9,
         ),
-        (SHELF, "type ListedQuantity =", "", 0x70ae_80b6_52c9_371e),
+        (SHELF, "type ListedQuantity =", "", 0xc3a6_d522_96de_073a),
         (
             FEE_LOCKS,
             "export function normalizeMarketplaceListingFeeLock(",

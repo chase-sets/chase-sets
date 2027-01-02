@@ -16,11 +16,13 @@ sell then reconciles the item's listings, as `reconcileInventoryCapacity` does:
 - The supply is the item's total less its active holds. Its listings are those
   in the item's capacity registry, or those created for it when it has no
   registry yet.
-- Active listings fit when their caps are all in stock, or when only one is on
-  sale and some stock is left: it sells what there is. While they do not fit,
-  the last one in id order is paused with the reason `inventory-capacity`.
+- A listing offers units while it is active, and also while it is paused with the
+  reason `photos-missing`: its seller's channels still sell it. Offered listings fit
+  when their caps are all in stock, or when only one is offered and some stock is
+  left: it sells what there is. While they do not fit, the last one in id order is
+  paused with the reason `inventory-capacity`.
 - A listing that was paused for that reason is published again once it fits
-  beside those on sale. It must have a price and a shipping measure, its seller must not be
+  beside those offered. It must have a price and a shipping measure, its seller must not be
   away, and its photos and seller must satisfy the Listing Evidence Policy in
   force at that moment. Otherwise the listing records what it waits for, once.
 - A rule of that policy can ask for a Blueprint or a Category. While the item's

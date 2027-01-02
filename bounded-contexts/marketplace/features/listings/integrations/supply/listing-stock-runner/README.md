@@ -17,8 +17,9 @@ such a listing when there is more to offer, as `raiseListingsFollowingStock`,
 - when the listing goes on sale;
 - when another listing of the item is withdrawn or its cap changes.
 
-The listing takes what the item's other listings on sale leave. Of several that
-follow stock, the first in id order takes it all. The added units are locked at
+The listing is raised while it is on sale, and while it waits for photos, because its
+seller's channels still sell it then. It takes what the item's other listings of
+either kind leave. Of several that follow stock, the first in id order takes it all. The added units are locked at
 the fee terms in force at that moment, and the units already listed keep theirs.
 One raise appends to `marketplace.inventory-listing-capacity-<item>` and to the
 listing's stream. Both appends, the ledger row and the checkpoint commit

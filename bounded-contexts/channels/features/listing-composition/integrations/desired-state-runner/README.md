@@ -50,6 +50,9 @@ seller already had, than the newest Live export shows. The rest of what it is se
 stays as it was. A higher quantity or another price waits for the creation, which composes
 the listing with everything.
 
+A listing paused with the reason `channel-inbound-dark` or `photos-missing` composes as an
+active one: both keep it off sale on Chase Sets alone.
+
 A paused connection composes as an active one, so a pause takes nothing down, and what
 changes meanwhile waits for the connection to be resumed. Only one that is not set up yet
 or was disconnected gives `connection-not-active`.

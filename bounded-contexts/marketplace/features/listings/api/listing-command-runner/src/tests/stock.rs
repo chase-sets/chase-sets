@@ -122,7 +122,7 @@ fn the_rules_of_unlisted_stock_are_the_incumbent_text() {
             CAPACITY_TS,
             "export function unofferedQuantity(",
             "\n}\n",
-            0x5f1e_9ae4_75f7_77ea,
+            0x5288_6db5_697a_33cd,
         ),
     ]);
 }

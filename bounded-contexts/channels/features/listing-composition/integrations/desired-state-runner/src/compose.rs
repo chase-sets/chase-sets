@@ -9,6 +9,11 @@ use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+/// `isPausedOnlyOnChaseSets`: the pauses that leave a listing on its channels. Channels makes
+/// the first itself while it cannot hear of sales. The second waits for photos that only
+/// Chase Sets asks for.
+const HERE_ALONE: [&str; 2] = ["channel-inbound-dark", "photos-missing"];
+
 /// `channelPublicationBlockingReasons`: the configuration's, then the listing's.
 pub const REASONS: [&str; 32] = [
     "publication-settings-missing",
@@ -315,11 +320,15 @@ impl Facts<'_> {
             }
         };
         when(!self.connection.connected, "connection-not-active");
-        // A pause Channels made itself, while it cannot hear of sales, does not
-        // take the listing off the channel.
-        let clamped =
-            listing.status == "paused" && listing.pause.as_deref() == Some("channel-inbound-dark");
-        when(listing.status != "active" && !clamped, "listing-not-active");
+        let pause = listing
+            .pause
+            .as_deref()
+            .filter(|_| listing.status == "paused");
+        let here_alone = pause.is_some_and(|reason| HERE_ALONE.contains(&reason));
+        when(
+            listing.status != "active" && !here_alone,
+            "listing-not-active",
+        );
         when(!listing.available, "seller-unavailable");
         match listing.quantity {
             Quantity::Units(units) => {

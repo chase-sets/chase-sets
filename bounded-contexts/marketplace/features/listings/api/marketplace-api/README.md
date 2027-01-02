@@ -280,7 +280,8 @@ in Inventory.
 16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
     what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
     which every such change writes, so of two listings changed at once one is decided again. Units on sale for
-    the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
+    the first time must all be there. A listing that waits for photos counts as one on sale here, because its
+    seller's channels still sell it. A listing that was on sale before may offer what is left, as long as it is
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
     No change of a listing, a new one included, is decided again where the COMMIT got no answer in time, since it
