@@ -52,9 +52,9 @@ export function createListingEvidencePolicyMcpHandlers(
   };
 
   const getSelectors: McpToolHandler = async ({ actor, arguments: args }) => {
-    rejectUnknownArguments(args, []);
+    rejectUnknownArguments(args, ["search"]);
     requireOperatorActor(actor, "listing-evidence-policy.view");
-    return runtime.loadSelectorCatalog();
+    return runtime.loadSelectorCatalog({ search: readMcpStringArgument(args, "search") });
   };
 
   const createDraft: McpToolHandler = async ({ actor, arguments: args }) => {
