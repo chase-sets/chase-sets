@@ -4,7 +4,9 @@ Fifteen reads and twenty-five changes of a seller's sales channels under `/api/c
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
-the same locks, so requests may be split between them. Nothing here asks a channel or reads a credential.
+the same locks, so requests may be split between them. Nothing here asks a channel for anything but this: once a
+connection to eBay has ended, eBay is asked to end what its seller allowed. A seller's credential is read for that,
+and before such a connection sells again.
 
 | Route | Handler |
 | --- | --- |
@@ -24,10 +26,10 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
 | `POST /connections` | `connections.rs` and `closing.rs` |
-| `POST /connections/{id}/activate` | `connections.rs` and `closing.rs` |
-| `POST /connections/{id}/disconnect` | `connections/ending.rs`, `closing.rs` and `inbound.rs` |
+| `POST /connections/{id}/activate` | `connections.rs`, `closing.rs`, and `connections/ebay.rs` for eBay |
+| `POST /connections/{id}/disconnect` | `connections/ending.rs`, `closing.rs`, `inbound.rs`, and `connections/revoking.rs` for eBay |
 | `POST /connections/{id}/pause` | `connections.rs` and `closing.rs` |
-| `POST /connections/{id}/resume` | `connections.rs` and `closing.rs` |
+| `POST /connections/{id}/resume` | `connections.rs`, `closing.rs`, and `connections/ebay.rs` for eBay |
 | `POST /connections/{connectionId}/attention/resolve` | `attention/resolve.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
@@ -59,13 +61,10 @@ context's reads among them, but for how a connector is paired, which is a mount 
 3. The count for staff reads the table that keeps the credentials.
 4. The cards that may have sold on eBay stay beside the answer to them, which is a change.
 
-Every other change stays there too: everything of eBay but a pause and the answer to a
-difference. A connection to eBay that is to sell, to sell again or to end is handed on by the route itself. Only the
-TypeScript API can say whether eBay still takes the seller's credential, and only it asks eBay to end it.
-
-The channels there are to connect are handed on too, until this host is told where sellers sign in at eBay:
-`NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where the TypeScript API offers that sign-in, and `off` where
-it does not. Whoever may not connect a channel is told of none either way.
+Every other change stays there too. Of eBay's these are answered here: the answer to a difference, and a connection
+that pauses, begins to sell, sells again or ends. The last three, and the channels there are to connect, are handed on
+by their routes until `NATIVE_EBAY_ENVIRONMENT` is [set](#the-settings-of-ebay). Whoever may not connect a channel is
+told of none either way.
 
 A read the TypeScript gains fails that test until it is added here or there. What the seller's extension takes, reports
 and sends, and what channels send, have prefixes of their own and stay with the TypeScript API.
@@ -154,7 +153,13 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     of the pairing is revoked in Auth first, once Marketplace has recorded that it takes none of the epoch, and with
     no transaction open here. A host that stops between the two leaves a pairing without a grant, and the same
     request asked again ends both. One that ended before is told as it is and stores no event of its own, but loses a
-    pairing it still has. The receipt names the event of the connection and not that of the pairing.
+    pairing it still has. The receipt names the event of the connection and not that of the pairing. One to eBay also
+    gives up its credential, what was read of its orders and its listings there, and its seller's binding, which the
+    next connection of the same seller takes up again. `channels_ebay_disconnect_records` keeps that it ended and that
+    eBay did not confirm it. After the transaction eBay is asked once to end what the seller allowed. That takes at
+    most 20 seconds, in which nobody can sign in as this seller, and it is finished even if the caller leaves. Where
+    the seller has signed in again before it begins, or no usable token is left, eBay is not asked. The answer is the
+    same whatever came of it, and the log says why it was not asked or not accepted.
 12. A connection is made for TCGplayer alone, and one to eBay by signing in there. It is to the channel's own
     environment that belongs to `DEPLOYMENT_ENVIRONMENT`, and is told with 201. An account that has closed gets
     none.
@@ -164,7 +169,9 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     that ended can only be ended again: the rest is 409 `connection-disconnected`.
 14. One begins to sell from up to 200 storage locations that the seller names, each of them theirs and in use, and
     the event keeps the version of each. One sells again only while none of them has changed since. For both the
-    policy for imports to TCGplayer has to be readable. The rest is 409 and says which.
+    policy for imports to TCGplayer has to be readable. The rest is 409 and says which. One to eBay begins to sell by
+    saving its setup, so this route answers 409 for it. It sells again only where sellers sign in at its environment
+    here, its credential is current and can be opened, and its setup is chosen. eBay is not asked.
 15. An answer to what waits for the seller is two transactions. The first judges the connection's health by the
     policy in force, as every look at it does, and stores what that changes. The second stores the answer, and
     only while the reason is as it was: otherwise it is 409 `stale`. A reason that was answered already is
@@ -474,8 +481,8 @@ Unlike the reads above, this mount does need the hashes in `channel_connector_pa
 ## Database access
 
 The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
-`DATABASE_URL_MARKETPLACE`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
-`SELECT` in Channels on:
+`DATABASE_URL_MARKETPLACE`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs, and
+[what eBay needs](#the-settings-of-ebay). Its login needs `SELECT` in Channels on:
 
 1. The columns `connection_id`, `account_id`, `provider_key`, `environment`, `status`, `created_at`,
    `created_at_instant` and `bindings` of `channel_connections`, and `connection_id`, `pairing_id` and
@@ -538,6 +545,14 @@ The changes need these too:
    `channel_seller_market_evidence_pending_withdrawals`, to end a connection.
 10. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
     on `event_store_events_global_position_seq`.
+11. Where `NATIVE_EBAY_ENVIRONMENT` is set, for a connection to eBay that sells again or ends: `SELECT` on
+    `channels_ebay_seller_bindings`, `channels_ebay_seller_setup`, `channels_connection_credentials`,
+    `channels_ebay_credential_refresh`, `channels_ebay_order_reads`, `channels_ebay_new_listings` and
+    `channels_ebay_listing_stock`, `UPDATE` on `channels_ebay_seller_bindings` and `channel_fulfillment_orders`,
+    `DELETE` on `channels_connection_credentials`, `channels_ebay_credential_refresh`, `channels_ebay_order_reads`,
+    `channels_ebay_order_lines`, `channels_ebay_sale_links`, `channels_ebay_new_listings` and
+    `channel_order_attention`, `SELECT`, `INSERT` and `UPDATE` on `channels_ebay_disconnect_records` and
+    `channels_ebay_card_origins`, and these with `DELETE` on `channels_ebay_account_deletion_leases`.
 
 In the other contexts it needs `SELECT` on:
 
@@ -552,6 +567,17 @@ In the other contexts it needs `SELECT` on:
 In Marketplace it also needs what
 [the inbound clamp releaser](../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser/README.md#grants)
 names.
+
+## The settings of eBay
+
+`NATIVE_EBAY_ENVIRONMENT` is `sandbox` or `production` where sellers sign in at that eBay, and `off` where they sign in
+at none. Without it the TypeScript API answers what rests on it, and the rest is not read. With it the host also reads
+`EBAY_APPLICATION_CLIENT_ID`, `EBAY_APPLICATION_CLIENT_SECRET`, `EBAY_OAUTH_RUNAME`,
+`EBAY_PRODUCTION_CONNECTION_ENABLED`, `DEPLOYMENT_ENVIRONMENT`, `CHANNELS_CREDENTIAL_KEYRING_JSON` and, for tests,
+`EBAY_STAND_IN_ORIGIN`, as
+[`ebay-sellers`](../../../ebay-connection/api/ebay-seller-api/README.md#settings) does. It starts only where they can be
+used and come to the eBay that is named. So real sellers' eBay is asked in production alone, and only by a host that
+was told so by name.
 
 ## What it refuses and what it keeps
 
@@ -616,6 +642,8 @@ names.
     TypeScript says 409 `binding-not-current`.
 21. A connection that is to sell is looked at once. One that somebody else changes meanwhile is 500, and asked again
     the answer is what it is then. One that is to end is looked at up to four times.
+22. A connection to eBay whose events name another credential than the one kept for it does not sell again: 409
+    `credential-not-current`. The TypeScript looks only at the one kept. Nothing stores such events.
 
 ## Proof
 
@@ -624,3 +652,6 @@ TypeScript API and to this host in front of a second one, on two copies of the s
 the status, headers and body of each answer. It is run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof), on a
 cluster of its own.
+
+`native-ebay-connections-parity.test.ts` beside it does the same for connections to eBay, with a stand-in for eBay on
+this machine. It also compares what eBay was asked.

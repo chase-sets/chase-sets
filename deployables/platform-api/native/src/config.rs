@@ -608,6 +608,8 @@ impl Config {
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         chase_sets_ebay_seller_api::Settings::read(|name| settings.get(name).map(String::as_str))
             .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
+        chase_sets_channels_api::read_ebay(|name| settings.get(name).map(String::as_str))
+            .map_err(|(name, why)| ConfigRefused::UnusableSetting(name, why))?;
         Most::read(|name| settings.get(name).map(String::as_str))
             .map_err(ConfigRefused::NotPositive)?;
         grants_rule(|name| settings.get(name).map(String::as_str))
@@ -960,6 +962,47 @@ mod tests {
             let refused = started(more).unwrap_err();
             assert!(matches!(refused, ConfigRefused::UnusableSetting(name, _) if name == wrong));
             assert!(!format!("{refused} {refused:?}").contains("sealed"));
+        }
+    }
+
+    #[test]
+    fn a_host_asks_only_the_ebay_it_was_meant_to() {
+        const NAMED: &str = "NATIVE_EBAY_ENVIRONMENT";
+        // No path of a route holds it, which the configuration shows.
+        const SECRET: &str = "sealedsealed";
+        const URLS: [(&str, &str); 2] = [
+            ("DATABASE_URL", "postgresql://api:secret@shared/all"),
+            ("CHANNELS_CREDENTIAL_KEYRING_JSON", " "),
+        ];
+        let ebay = [
+            ("EBAY_APPLICATION_CLIENT_ID", "client"),
+            ("EBAY_APPLICATION_CLIENT_SECRET", SECRET),
+            ("EBAY_OAUTH_RUNAME", "ru-name"),
+            ("EBAY_PRODUCTION_CONNECTION_ENABLED", "true"),
+        ];
+        let started = |deployment: &str, named: &str| {
+            let name = (CONTEXTS, "channels");
+            let of = [(ENVIRONMENT, deployment), (NAMED, named)];
+            let vars = [&NATIVE[..], &URLS, &ebay, &[name], &of].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        for (deployment, named) in [("production", "production"), ("staging", "sandbox")] {
+            let told = started(deployment, named).unwrap();
+            assert!(!format!("{told:?}").contains(SECRET));
+        }
+        for (deployment, named) in [
+            ("staging", "production"),
+            ("preview", "production"),
+            ("production", "sandbox"),
+            ("staging", "off"),
+        ] {
+            let refused = started(deployment, named).unwrap_err();
+            assert!(matches!(refused, ConfigRefused::UnusableSetting(name, _) if name == NAMED));
+            assert!(!format!("{refused} {refused:?}").contains(SECRET));
         }
     }
 

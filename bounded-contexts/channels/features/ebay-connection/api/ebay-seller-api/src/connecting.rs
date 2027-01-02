@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_channels_api::for_ebay::{Fence, stream};
 use chase_sets_channels_ebay::{
-    CONNECTED, Custody, Envelope, Environment, PROVIDER, Status, TokenSet,
+    CONNECTED, Custody, Envelope, Environment, PROVIDER, Status, TokenSet, lease,
     pairing::LOCK_STREAM,
     postgres::{create, current, name, supersede},
     read_connection,
@@ -198,7 +198,7 @@ impl SignedIn {
         }
         let binding = text("binding_id")?.ok_or(Error::State)?;
         // The lease first: who holds it moves the time of the disconnect before giving it back.
-        let lease = format!("ebay-revocation:{binding}");
+        let lease = lease::revocation(&binding);
         let is_revoking = !handler.rows(REVOKING, &[&lease]).await?.is_empty();
         let ended = handler
             .rows(ENDED_SINCE, &[&binding, &attempt.created_at])

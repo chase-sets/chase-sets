@@ -45,7 +45,7 @@ const event = (kind: string, payload: object) => ({
   payload: JSON.parse(JSON.stringify(payload)),
 });
 
-async function seedPlaces(inventory: PgTransactionalPool) {
+export async function seedPlaces(inventory: PgTransactionalPool) {
   const store = createPostgresEventStore({ pool: inventory });
   const { owner, stranger } = accounts;
   const made = async (

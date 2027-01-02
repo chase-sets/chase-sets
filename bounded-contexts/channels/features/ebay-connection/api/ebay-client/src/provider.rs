@@ -423,22 +423,25 @@ impl Ebay {
         }
     }
 
-    /// Asks eBay to revoke a grant (`revokeCurrentGrant`). No answer of eBay's
-    /// proves that the grant is gone, so none is returned.
-    pub async fn revoke(&self, refresh_token: &str) {
+    /// Asks eBay to revoke a grant (`sendRevocation`). The last status it answered with, or None
+    /// without one. None of them proves that the grant is gone.
+    pub async fn revoke(&self, refresh_token: &str) -> Option<u16> {
         let ask = async {
+            let mut status = None;
             for _ in 0..TRIES {
                 let fields = [
                     ("token", refresh_token),
                     ("token_type_hint", "refresh_token"),
                 ];
-                match self.post("/revoke", &fields).await {
-                    Ok(reply) if again(reply.status()) => {}
-                    _ => break,
+                let reply = self.post("/revoke", &fields).await.ok()?;
+                status = Some(reply.status().as_u16());
+                if !again(reply.status()) {
+                    break;
                 }
             }
+            status
         };
-        let _ = tokio::time::timeout(REVOCATION, ask).await;
+        tokio::time::timeout(REVOCATION, ask).await.ok().flatten()
     }
 
     async fn post(

@@ -13,6 +13,8 @@ mod credential;
 mod keyring;
 #[cfg(feature = "provider")]
 mod provider;
+#[cfg(feature = "provider")]
+pub mod settings;
 mod subject;
 #[cfg(test)]
 #[cfg(feature = "provider")]
@@ -26,6 +28,8 @@ pub mod closure;
 pub mod disconnect;
 #[cfg(feature = "native-postgres")]
 pub mod evidence;
+#[cfg(feature = "native-postgres")]
+pub mod lease;
 #[cfg(feature = "native-postgres")]
 pub mod pairing;
 #[cfg(all(feature = "native-postgres", feature = "provider"))]

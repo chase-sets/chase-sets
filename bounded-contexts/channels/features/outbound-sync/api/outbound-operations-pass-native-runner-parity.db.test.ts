@@ -72,6 +72,8 @@ const schemas = [
   "incumbent_inventory",
 ] as const;
 type Side = Readonly<Record<"channels" | "stock", PgTransactionalPool>>;
+/** A pool for each database a deployment has. Their schemas share one here, and Channels reads the stock inside a transaction. */
+type Pools = Readonly<Record<"admin" | "control" | "stock", PgTransactionalPool>>;
 
 // Made for this run and thrown away with it.
 const application = { id: "throwaway-app", secret: randomBytes(24).toString("hex"), ruName: "throwaway-runame" };
@@ -135,9 +137,9 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -157,7 +159,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [target, control, stock, incumbentTarget, incumbentStock] = schemas.map((schema) => schemaPool(raw, schema));
+  const raw = [pools.admin, pools.control, pools.stock, pools.admin, pools.stock];
+  const [target, control, stock, incumbentTarget, incumbentStock] = schemas.map((schema, n) =>
+    schemaPool(raw[n]!, schema),
+  );
   const native: Side = { channels: target!, stock: stock! };
   const inc: Side = { channels: incumbentTarget!, stock: incumbentStock! };
   for (const side of [native, inc]) {
@@ -653,11 +658,15 @@ it.skipIf(!config)(
   "keeps a seller's eBay listings as wanted natively with the incumbent's requests, claims, outcomes, holds and recovery",
   async () => {
     if (!config) throw new Error("missing channels outbound pass fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      control: config.url.href,
+      stock: config.url.href,
+    });
     const ebay = await startEbay();
     vi.stubGlobal("fetch", ebay.fetch);
     try {
-      const { native, inc, control, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { native, inc, control, passwords } = await setup(pools, config.marker, config.major);
       const sides = [native, inc] as const;
       const passes = new Map<Side, readonly Pass[]>(sides.map((side) => [side, []]));
       const timed = async <T>(side: Side, work: () => Promise<T>) => {

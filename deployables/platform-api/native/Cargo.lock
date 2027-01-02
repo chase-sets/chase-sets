@@ -670,6 +670,7 @@ dependencies = [
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-drift-runner",
  "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-check-runner",
  "chase-sets-channels-live-export-snapshot-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-outbound-operations-runner",

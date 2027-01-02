@@ -114,8 +114,9 @@ pub async fn disconnect(
         .await
 }
 
-/// `disconnectEffect` with `"unconfirmed"`.
-async fn forget_ebay(
+/// Forgets what was kept for an eBay Connection, its credential first (`disconnectEffect`). Who ends the
+/// grant at eBay as well does so after this is committed.
+pub async fn forget_ebay(
     handler: &Handler<'_>,
     account: &str,
     connection: &str,
