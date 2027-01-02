@@ -1509,6 +1509,15 @@ async fn a_recovery_takes_its_steps_between_the_others_passes() {
     assert_eq!(log.iter().filter(|l| *l == "clear a").count(), 1);
     assert_eq!(log.iter().filter(|l| *l == "ready a 5").count(), 1);
     assert_eq!(world.recoveries(), [Recovery::Recovered]);
+    // The worker is told once that it goes on, before it is told of the end.
+    let events = world.events.borrow();
+    let all: Vec<usize> = (0..events.len())
+        .filter(|at| events[*at] == Event::Recovering { group: 0 })
+        .collect();
+    let end = events
+        .iter()
+        .position(|e| matches!(e, Event::Recovery { .. }));
+    assert!(all.len() == 1 && Some(all[0]) < end, "{events:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1527,6 +1536,13 @@ async fn a_recovery_that_fails_is_tried_again_later_and_later() {
                 .recoveries()
                 .iter()
                 .all(|o| *o == Recovery::Failed(STEP_FAILED))
+        );
+        // No step was done here.
+        assert!(
+            !world
+                .events
+                .borrow()
+                .contains(&Event::Recovering { group: 0 })
         );
     })
     .await;

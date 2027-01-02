@@ -501,8 +501,17 @@ export const doksProductionNativeProjectionGroups = [
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
 ];
+// The groups without TypeScript handlers (`standalone` in native-shared-groups.ts). Nothing but the host runs them,
+// so a list that leaves one out is refused here, and a release waits until its new worker runs each of them
+// (native-only-groups-check.mjs).
+export const doksStandaloneNativeProjectionGroups = [];
+export function listedNativeGroups(groups, standalone = doksStandaloneNativeProjectionGroups) {
+  const missing = standalone.filter((name) => !groups.includes(name));
+  if (missing.length > 0) throw new Error(`Only the native host runs ${missing.join(", ")}: list them for it.`);
+  return groups.join(",");
+}
 export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: listedNativeGroups(doksProductionNativeProjectionGroups) },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
   // notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes` work on. The host opens only what is listed.
   ...[
@@ -645,7 +654,7 @@ export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEM
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      ? { ...entry, value: listedNativeGroups(doksStagingNativeProjectionGroups) }
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
@@ -1609,6 +1618,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
       "platform-worker"
     ].env,
   };
+  // A preview's worker would refuse to start without them too.
+  const previewGroups = previewWorker.env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "";
+  listedNativeGroups(previewGroups.split(",").filter(Boolean));
   return {
     global: {
       previewStackColocation: true,
