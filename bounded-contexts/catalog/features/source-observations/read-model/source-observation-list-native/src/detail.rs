@@ -158,7 +158,10 @@ mod tests {
     fn requires_both_groups_and_a_supported_nonempty_pattern_in_each() {
         assert!(parse_redaction_policy(REDACTION_POLICY).is_some());
         let incumbent = include_str!("../../../domain/provider-data-redaction-patterns.json");
-        assert_eq!(REDACTION_POLICY, incumbent, "copy the TypeScript's list again");
+        assert_eq!(
+            REDACTION_POLICY, incumbent,
+            "copy the TypeScript's list again"
+        );
         for invalid in [
             r#"{"sharedSensitivePathPatterns":["token"]}"#,
             r#"{"sharedSensitivePathPatterns":["token"],"providerControlledCommercePatterns":[]}"#,
