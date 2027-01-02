@@ -258,7 +258,7 @@ async function deleteFrom(repository, { plan, tools, record, save }) {
       const current = live.get(planned.digest);
       const isUnchanged =
         current?.updatedAt === planned.updatedAt &&
-        true &&
+        current.tags.join() === planned.tags.join() &&
         current.parents.every((parent) => gone.has(parent));
       if (!isUnchanged) {
         record.skipped.push(summaryOf(planned));
