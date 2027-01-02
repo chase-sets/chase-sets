@@ -28,7 +28,8 @@ export type TurnaroundSaleFact = Readonly<{
 
 /**
  * One cost entry for a receipt lot. The stock event's own entry carries the acquisition time;
- * a cost correction is a later entry that names the entry it replaces and carries no time.
+ * a cost correction is a later entry that names the entry it replaces and carries no time. So is the
+ * receipt a graded card takes along when its details are corrected and it becomes another item.
  */
 export type TurnaroundReceiptEntryFact = Readonly<{
   entryId: string;
@@ -126,14 +127,16 @@ export function turnaroundReceiptEntryFact(
   event: InventoryEvent<"inventory.item.created"> | InventoryEvent<"inventory.item.adjusted">,
 ): TurnaroundReceiptEntryFact | null {
   const { receipt, acquisitionOccurrence } = event.data;
-  // A corrected card was bought once, and the item it was before has that receipt.
-  if ("correctedFromItemId" in event.data && event.data.correctedFromItemId !== undefined) return null;
+  // A corrected card was bought once, and the item it was before has that purchase. Its own receipt continues it.
+  const corrected = "correctedFromItemId" in event.data && event.data.correctedFromItemId !== undefined;
+  const from = "correctedFromReceipt" in event.data ? event.data.correctedFromReceipt : undefined;
+  if (corrected && from === undefined) return null;
   if (receipt === undefined || receipt.quantity <= 0) return null;
-  const occurred = acquisitionOccurrence?.kind === "occurred" ? acquisitionOccurrence : null;
+  const occurred = !corrected && acquisitionOccurrence?.kind === "occurred" ? acquisitionOccurrence : null;
   return {
     entryId: event.id,
-    receiptId: event.id,
-    correctsEntryId: null,
+    receiptId: corrected ? from!.receiptId : event.id,
+    correctsEntryId: corrected ? from!.entryId : null,
     itemId: event.data.itemId,
     quantity: receipt.quantity,
     costStatus: receipt.status,

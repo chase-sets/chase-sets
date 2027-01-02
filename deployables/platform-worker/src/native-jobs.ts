@@ -161,6 +161,30 @@ function googleShoppingLane(kind: string, workflow: string, also: readonly strin
   });
 }
 
+/** One lane of the jobs operators queue to reject, defer or promote many of the providers' records. */
+const catalogReviews = (name: string) =>
+  Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork(name, {
+      jobs: "catalog_source_observation_bulk_review_jobs",
+      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
+    waitsForReaders: true,
+  } as const);
+
 export const NATIVE_JOBS = Object.freeze({
   // Marketplace: ends an away window or a pause whose resume time has passed.
   "marketplace.seller-availability-restore-sweep": Object.freeze({
@@ -768,27 +792,9 @@ export const NATIVE_JOBS = Object.freeze({
     }),
     long: true,
   }),
-  // Catalog: works through the jobs operators queue to reject, defer or promote many of the providers' records.
-  "job:catalog.source-observation-bulk-jobs.lane-1": Object.freeze({
-    targetContextName: "catalog",
-    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
-    furtherContextNames: Object.freeze(["marketplace"] as const),
-    intervalMs: 1_000,
-    pendingSql: durableLaneWork("job:catalog.source-observation-bulk-jobs.lane-1", {
-      jobs: "catalog_source_observation_bulk_review_jobs",
-      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
-      also: [
-        // A job no unit is left to end, once it is old enough for a pass to end it.
-        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
-          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
-          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
-          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
-          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
-      ],
-    }),
-    long: true,
-    promotesCatalog: true,
-  }),
+  // Catalog: work through the jobs operators queue to reject, defer or promote many of the providers' records.
+  "job:catalog.source-observation-bulk-jobs.lane-1": catalogReviews("job:catalog.source-observation-bulk-jobs.lane-1"),
+  "job:catalog.source-observation-bulk-jobs.lane-2": catalogReviews("job:catalog.source-observation-bulk-jobs.lane-2"),
   // Catalog: imports the providers' records and brings promoted ones up to date. Before its jobs it sees to
   // the scopes of the batches that ask for imports, and to the requests for the operator's browser extension.
   "job:catalog.source-observation-integration-jobs.lane-1": Object.freeze({
@@ -1076,6 +1082,11 @@ export function nativeJobAsksCatalogProviders(name: NativeJobName) {
 
 export function nativeJobPromotesCatalog(name: NativeJobName) {
   return "promotesCatalog" in NATIVE_JOBS[name];
+}
+
+/** Whether it holds back a set's promotion while those who show its cards are far behind, which the host reads through the pools. */
+export function nativeJobWaitsForReaders(name: NativeJobName) {
+  return "waitsForReaders" in NATIVE_JOBS[name];
 }
 
 export function nativeJobImportsCatalog(name: NativeJobName) {

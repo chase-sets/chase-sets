@@ -72,7 +72,7 @@ export type ListedSlabPort = Readonly<{
     context: EventStoreContext,
   ) => Promise<
     | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
-    | Readonly<{ outcome: "refused"; reason: "certificate" | "location" | "card" }>
+    | Readonly<{ outcome: "refused"; reason: "certificate" | "location" | "card" | "grade" }>
     | Readonly<{ outcome: "refused"; reason: "sold-out"; itemId: string }>
   >;
 }>;

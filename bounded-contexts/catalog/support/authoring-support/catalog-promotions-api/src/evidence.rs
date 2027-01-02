@@ -5,6 +5,7 @@ use chase_sets_api_mounts::{Answer, Failed, Hosted, Setting};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{
     Controls, EVIDENCE_SETTINGS, evidence,
 };
+use chase_sets_catalog_scope_sync_batch_runner::postgres::Settings as Starts;
 use chase_sets_projection_runner::postgres::append::now;
 use http::{HeaderValue, header::CACHE_CONTROL};
 use serde_json::Value;
@@ -32,6 +33,11 @@ pub fn of(hosted: &Hosted) -> Option<Value> {
 /// The same settings, for a route that goes by them.
 pub fn controls(hosted: &Hosted) -> Option<Controls> {
     Controls::read(|name| hosted.setting(name).map(str::to_owned)).ok()
+}
+
+/// The same settings, for what starts imports.
+pub fn imports(hosted: &Hosted) -> Option<Starts> {
+    Starts::read(|name| hosted.setting(name).map(str::to_owned)).ok()
 }
 
 pub fn answer(evidence: Option<&Value>) -> Result<Answer, Failed> {

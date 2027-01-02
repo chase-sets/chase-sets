@@ -1,6 +1,6 @@
 # Catalog bulk review jobs
 
-The opt-in `native-postgres` feature runs one leased pass of Catalog's durable job lane
+The opt-in `native-postgres` feature runs one leased pass of a lane of Catalog's durable jobs
 `catalog.source-observation-bulk-jobs`, on the shared runner's `postgres::lane`. An
 operator queues a job for the many Source Observations or Catalog Merge Candidates they
 chose, and each record is one work unit of it.
@@ -17,14 +17,33 @@ It serves these kinds:
 - `merge-candidate-promote`, which nobody can queue any more: each unit fails and asks for
   a new scope promotion job.
 
-These are all the kinds of the lane. This crate selects nothing. The platform worker's native host
-knows the lane, and no environment lists it. It takes the incumbent's lease, so the two
-never work at once. The lane's name is `job:catalog.source-observation-bulk-jobs.lane-1`, and
-the worker leases a runner under `job:` and its name, so the lease is
-`job:job:catalog.source-observation-bulk-jobs.lane-1`. It stands in for the first lane alone: with
-`SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT` above 1 the others stay on TypeScript. It works on one unit
-at a time whatever `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
-`SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB` say.
+These are all the kinds of the lanes. This crate selects nothing. The platform worker's native host
+knows two lanes, and no environment lists either.
+
+### Two lanes
+
+`job:catalog.source-observation-bulk-jobs.lane-1` and `.lane-2` (`BulkReviews<1>` and `<2>`) do the
+same work, one unit at a time each. The worker leases a runner under `job:` and its name, so a lane
+takes the lease of the incumbent's lane of the same number, as
+`job:job:catalog.source-observation-bulk-jobs.lane-1`, and the two never work at once. Lanes of
+different numbers do, whichever runtime has them:
+
+- A unit is claimed in one statement that skips those others hold, so no two lanes have the same
+  one. `Settings::claims` says how many units all lanes of both runtimes may have claimed, of all
+  jobs and of one, and is the worker's own `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
+  `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB`. With 1 a lane takes nothing while another has
+  a unit.
+- Two cards of one set, one Item or one new record meet as two workers always could: one of them
+  plans anew on what the other stored.
+- A job's progress is counted in the transaction that ends a unit, which has the job's row. The lane
+  that ends the last one completes the job. A cancelled job and a stop hold for both.
+- While those who show a set's cards are far behind, neither takes another card (`src/wait.rs`, after
+  [`promotion-reader-wait.ts`](../promotion/promotion-reader-wait.ts)). The host says how to read how
+  far they are (`Settings::brake`), and both lanes of a process share one read and one decision.
+- Both lanes of a process share one `Studio`, which makes one picture at a time. A lane that waits for
+  it goes on with the picture once the other's is made. That counts as part of its picture's 45 seconds.
+- The worker asks whether a unit waits, not whether a lane may take it. While the limits are reached or
+  the readers are waited for, each lane makes a pass a second that claims nothing.
 
 The [provider imports](../integration-jobs-runner/README.md) use two parts of it by themselves:
 `postgres::provide` finds or writes the reference data an observation belongs to, and
@@ -245,15 +264,20 @@ others. Three things differ:
 
 A process of its own, `chase-sets-catalog-picture-maker` in
 [`seeding/picture-maker`](../seeding/picture-maker), makes a picture's sizes with the libvips that
-sharp ships with, so the bytes and their names are those the incumbent stores. A picture that ends
-the process or exhausts its memory is one that could not be made, and the worker goes on. The host names the program, the
-library and an S3 bucket in `StudioSettings`. Without them a card that needs a picture fails with
-the incumbent's "Catalog asset storage is required to promote source observation image assets."
+sharp ships with, so the bytes and their names are those the incumbent stores. The process has 384
+MiB for everything, its program and the library included, and makes one picture. The largest
+pictures providers send, Lorcana's of 1468 by 2048 pixels, took at most 156 MiB, and pictures of 8
+megapixels at most 323 MiB, in eleven formats and several shapes. A picture with more pixels is
+refused before it is decoded, and its card fails with "The picture has more than 8 million pixels,
+the most Catalog makes." One that ends the process or exhausts its memory all the same could not be
+made either: its card fails, and the worker goes on. The host names the program, the library and an
+S3 bucket in `StudioSettings`. Without them a card that needs a picture fails with the incumbent's
+"Catalog asset storage is required to promote source observation image assets."
 
 A picture and its six sizes are uploaded together, and so are the six where only they are made again.
-Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most. The first upload that
-fails fails the picture, once the others have ended. What they stored stays: its names come from its
-bytes, so a later attempt stores the same again.
+Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most, and the process that
+made it has ended. The first upload that fails fails the picture, once the others have ended. What
+they stored stays: its names come from its bytes, so a later attempt stores the same again.
 
 A picture that the Item has already, or that a plan which was begun gives it, is not made or uploaded
 again. What the Item has is read from its stream, as its row may be behind. Such a picture is known by
@@ -262,9 +286,15 @@ TCGdex is not looked for. TCGdex's own is kept as it came, and one of pokemon-tc
 
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
-asked, also those that a host sends the worker on to, which are three at most. A card whose picture
-is refused is promoted without one, and an Item that has one keeps it. The log then has the code
-`picture-host-refused`.
+asked, also those that a host sends the worker on to, which are three at most. Yugipedia keeps its
+files at `img.yugipedia.com`, which is asked only when `ms.yugipedia.com` leads there: a record that
+names it is refused. A card whose picture is refused is promoted without one, and an Item that has one
+keeps it. The log then has the code `picture-host-refused`.
+
+Where a host leads to an address that is not followed, or leads on a fourth time, the picture fails with
+the code `redirect-refused`, except for TCGdex's cards and Lorcana: there the first is a refused picture too.
+A card that is complete but for its picture tells the operator why there is still none, in the words
+of `Why` in `src/promotion/pictures.rs`, which name no address.
 
 One observation by itself that names no picture is promoted without one if there is none at the address
 that was worked out for it. A new Item then shows no address, and one that has a picture keeps it. A
@@ -310,11 +340,13 @@ begun is finished with the picture it has.
 - An Item with contents to promote is refused before anything is written. No import records any.
 - A card whose picture at pokemon-tcg-data is over 10 MiB, or too small to be cut (less than 3 by 3 pixels), goes
   without one.
-- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
-  take 15 seconds and a picture have 10 MiB. For TCGdex's cards and Lorcana the 15 seconds hold for the whole
+- A picture is asked for over HTTPS only and as `ChaseSets/1.0`, and may have 10 MiB. The
+  operator of a TCGdex card with a larger one is told that its file is too large. The 15 seconds hold for the whole
   picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
-  picture that takes over 45 seconds or 1 GiB to make fails, and is not tried again. In a comparison of 114 pictures in
-  four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.
+  picture that has over 8 megapixels, or that takes over 45 seconds or 384 MiB to make, fails and is
+  not tried again. The 45 seconds are from the first request to the last upload, and the wait while
+  another lane's picture is made is among them. In a comparison of 114 pictures in four shapes each,
+  the only one that differed was of 49 megapixels and made to exhaust memory.
 
 ## Evidence and cutover
 
@@ -374,5 +406,14 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Raise the memory limit of production's worker above its 1.5 GiB before the lane is listed there. A
-  picture of a card takes about 70 MB, and the picture maker may take up to 1 GiB before it ends.
+- No environment may list a lane before both of these hold there: the host it runs in reads how far
+  behind the pages are, and where another lane works beside it, in either runtime, the two limits of
+  claims are 2.
+- By its limits the worker needs up to 448 MiB for one lane beside what it uses already: 384 for the
+  process that makes a picture, 32 for a kept picture whose sizes it makes again (10 for a new one),
+  and 32 for what comes back. A second lane adds up to 96 while it uploads what it made: the picture,
+  its sizes, and a copy of what is on its way. So both need up to 544 MiB. Production's worker may use
+  1.5 GiB in all, so it has to stay below 0.96 GiB without the two lanes. It was at most at 884 MiB
+  (0.86 GiB) on 2027-01-01.
+- The import lane adds another 96 MiB where it is listed too. All three leave 896 MiB for the rest of
+  production's worker, hardly more than it has used, so measure before listing them together.

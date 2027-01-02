@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { initialPolicyDocumentState } from "@chase-sets/platform-policy/domain";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import {
   buildCommercialTermsPolicyProjectionHandlers,
   createCommercialTermsPolicyRuntime,
@@ -91,6 +93,46 @@ const legacyAgreementRevised: LegacyAgreementRevisedEvent = {
 };
 
 describe("commercial terms policy command consistency", () => {
+  it("stores a schedule and its revision once when nobody knows if the first try was stored", async () => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const losing = storeThatLosesAnswers(eventStore);
+    const runtime = createCommercialTermsPolicyRuntime({
+      eventStore: losing.eventStore,
+      db: { query: async () => ({ rows: [] }) } as never,
+    });
+    const policy = commercialTermsSchedulePolicy("business");
+    const params = {
+      value: {
+        label: "Business",
+        accountType: "business" as const,
+        marketplaceSalesFeePercentageBps: 850,
+        marketplaceSalesFeeFixedAmount: "0.10",
+        shippingAllowancePercentageBps: 500,
+      },
+      status: "active" as const,
+      effectiveFrom: "2027-01-01T00:00:00.000Z",
+      effectiveUntil: null,
+      actorUserId: "usr_admin",
+    };
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_admin" as never, forAccountId: "acc_admin" as never },
+    };
+    const stored = (eventType: string) => allEvents.filter((event) => event.eventType === eventType).length;
+
+    // The new schedule has an id of its own, so the second try finds it.
+    losing.loseNextAnswer("stored");
+    const { scheduleId } = await runtime.createScheduleDocument(policy, params, context);
+    expect(stored("platform-policy.document.created")).toBe(1);
+
+    losing.loseNextAnswer("stored");
+    const outcome = await runtime
+      .reviseScheduleDocument(policy, scheduleId, params, context)
+      .catch((error: unknown) => error);
+    expect(isCommitOutcomeUnknown(outcome)).toBe(true);
+    expect(stored("platform-policy.document.revised")).toBe(1);
+  });
+
   it("records atomic policy-window and document commits for post-write freshness", async () => {
     const { allEvents, eventStore } = createInMemoryEventStore();
     const runtime = createCommercialTermsPolicyRuntime({

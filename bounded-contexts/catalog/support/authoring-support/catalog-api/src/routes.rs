@@ -9,7 +9,7 @@ use crate::{
     imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
     queue,
     references::{self, ReferenceRecord, ReferenceType},
-    review_jobs, reviewing, reviews, schedule, scope_states, scopes, sent,
+    review_jobs, reviewing, reviews, schedule, scope_promotion, scope_states, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
@@ -343,6 +343,7 @@ pub static CONTEXT: Context = Context {
             // or `integration-jobs`.
             read(observations::JOB),
             read(observations::JOB_EVENTS),
+            read(scope_promotion::ONE),
             read(imports::ACTIVE),
             read(imports::ONE),
             read(imports::EVENTS),

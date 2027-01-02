@@ -1,19 +1,12 @@
 import { expect, it } from "vitest";
-import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
-import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { buildCatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
 import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import type { CatalogItemCommand } from "../../catalog-items/domain/domain";
-import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import {
-  decideCatalogMergeCandidate,
-  evolveCatalogMergeCandidate,
-  initialCatalogMergeCandidateState,
   type CatalogMergeCandidateCommand,
-  type CatalogMergeCandidateEvent,
   type CatalogMergeCandidateReviewSnapshot,
 } from "../domain/catalog-merge-candidate";
 import { getSourceObservationDetail } from "../read-model/queries";
@@ -36,7 +29,6 @@ import {
 } from "./bulk-review-jobs-native-runner-parity.test-support";
 import { unitKeyForCatalogProviderProfileVersion } from "./governance/catalog-integration-impact-analysis";
 import { catalogMergeCandidateTargetId } from "./promotion/catalog-merge-candidate-application";
-import { buildCatalogMergeCandidatesFromObservations } from "./promotion/catalog-merge-candidate-matcher";
 import { sourceObservationTargetId } from "./promotion/promotion-target-identity";
 import { type CatalogProviderSourceObservationInput } from "./promotion/provider-source-observation-normalizer";
 import {
@@ -48,6 +40,7 @@ import {
   promoting,
   type Identity,
 } from "./promotion-jobs-native-runner-parity.test-support";
+import { scenesOf } from "./merge-candidate-promotion-scenes.test-support";
 import { scrydexLorcanaCardPrintSourceObservationMappingContract } from "./providers/scrydex/lorcana-executable-mapping-contract";
 import { catalogMergeCandidateStreamId } from "./source-observation-stream-identity";
 import { tcgdexPokemonCardSourceObservationMappingContract } from "./tcgdex-executable-mapping-contract";
@@ -110,18 +103,14 @@ it.skipIf(!config)(
         ask,
         reserve,
       }) => {
-        const merging = createAggregateCommandHandler({
-          eventStore: store,
-          codec: createPassthroughDomainEventCodec<CatalogMergeCandidateEvent>(),
-          initialState: () => initialCatalogMergeCandidateState,
-          evolve: evolveCatalogMergeCandidate,
-          decide: decideCatalogMergeCandidate,
+        const { merging, onCandidate, scene, scope, rowsOf, created, matched, idOf, submit } = scenesOf({
+          inc,
+          store,
+          services,
+          labels,
+          version,
+          project,
         });
-        const onCandidate = async (id: string, ...commands: CatalogMergeCandidateCommand[]) => {
-          const streamId = catalogMergeCandidateStreamId(id);
-          for (const command of commands) await merging.commandHandler({ streamId, command, context: others });
-          return (await merging.repository.load(streamId)).state;
-        };
         /** An approval that no job gave. */
         const approve = async (candidateId: string) => {
           const { version } = await merging.repository.load(catalogMergeCandidateStreamId(candidateId));
@@ -133,65 +122,6 @@ it.skipIf(!config)(
           });
         };
 
-        // Each case has a scope of its own, so that its job is over its own candidates.
-        let scope = "";
-        const scene = async (tag: string) => {
-          scope = "scope_" + tag;
-          await inc.query(
-            `INSERT INTO catalog_scope_records (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,reference_record_key,name)
-            VALUES ($1,'pokemon','expansion','expansion',$2,$1,$1)`,
-            [scope, "ref_" + scope],
-          );
-        };
-        const rowsOf = async (ids: readonly string[]) =>
-          Promise.all(ids.map(async (id) => (await getSourceObservationDetail(inc, id))!));
-        const created = async (label: string, id: string, snapshot: CatalogMergeCandidateReviewSnapshot) => {
-          await onCandidate(id, { type: "CreateCatalogMergeCandidate", candidateId: id, snapshot, createdAt: AT });
-          labels.set(id, label);
-          return id;
-        };
-        /** The candidate the matcher makes of these observations. */
-        const matched = async (
-          label: string,
-          ids: readonly string[],
-          change: (snapshot: CatalogMergeCandidateReviewSnapshot) => CatalogMergeCandidateReviewSnapshot = (same) =>
-            same,
-          identity: Identity = tcgdexPokemonCardSourceObservationMappingContract,
-        ) => {
-          const rows = await rowsOf(ids);
-          const profile = await version(identity);
-          const unitKey = unitKeyForCatalogProviderProfileVersion(profile);
-          const normalized = rows[0]!.normalized as Readonly<Record<string, unknown>>;
-          const mapping = {
-            mapping_id: "map_" + scope,
-            scope_record_id: scope,
-            provider_key: profile.providerKey,
-            unit_key: unitKey,
-            product_line_id: null,
-            series_id: null,
-            set_id: null,
-            set_name: String(normalized.expansionName ?? normalized.setName),
-            language_coordinates: null,
-            confidence: "exact",
-            review_status: "accepted",
-            provenance: {},
-            evidence: {},
-            last_actor: null,
-            last_reason: null,
-            policy_version: "synthetic",
-            proposed_at: AT,
-            reviewed_at: AT,
-            updated_at: AT,
-          } as unknown as ProviderScopeMappingRow;
-          const { candidates, exclusions } = buildCatalogMergeCandidatesFromObservations(rows, {
-            addedAt: AT,
-            acceptedScopeMappings: [mapping],
-            providerUnitKeyByObservationId: Object.fromEntries(rows.map((row) => [row.observation_id, unitKey])),
-          });
-          if (exclusions.length > 0 || candidates.length !== 1) throw new Error("the matcher made no single candidate");
-          return created(label, candidates[0]!.candidateId, change(candidates[0]!.snapshot));
-        };
-        const idOf = (label: string) => [...labels].filter(([, said]) => said === label).at(-1)![0];
         /**
          * A candidate over one card. To refresh is what becomes of one whose card was promoted since;
          * to link is what was reviewed for a card that was promoted before. Gives the Item it is to have.
@@ -220,24 +150,12 @@ it.skipIf(!config)(
         const magic = async (label: string, ...observations: CatalogProviderSourceObservationInput[]) => {
           const ids = [];
           for (const observation of observations) ids.push(await keep(observation));
-          const { candidateId, snapshot } = magicCandidate(await rowsOf(ids), scope);
+          const { candidateId, snapshot } = magicCandidate(await rowsOf(ids), scope());
           return created(label, candidateId, snapshot);
         };
         const pokemonUnit = unitKeyForCatalogProviderProfileVersion(
           await version(tcgdexPokemonCardSourceObservationMappingContract),
         );
-        /** A job over the candidates of the case. */
-        const submit = async (by = services) => {
-          await project();
-          const { jobId } = await by.sourceObservations.enqueueCatalogMergeCandidateBulkJob({
-            kind: "merge-candidate-promote",
-            scopeRecordId: scope,
-            reason: null,
-            context: asked,
-          });
-          return jobId;
-        };
-
         await scene("created");
         await matched("plain", [await pokemon("obs_plain", "10")]);
         await matched("other", [await pokemon("obs_other", "11")]);
@@ -780,6 +698,8 @@ it.skipIf(!config)(
           empty: png,
           moved: { status: 302, to: front },
           large: { ...png, body: Buffer.alloc((10 << 20) + 1) },
+          away: { status: 302, to: "https://images.fixture.invalid/away.png" },
+          around: { status: 302, to: "https://cards.scryfall.io/around.png" },
         }).entries())
           await magicCard(label, `21${at}`, scryfall(label + ".png", given));
         await magic("reference", magicObservation("mtgjson-card", { collectorNumber: "202" }));
@@ -1694,7 +1614,7 @@ it.skipIf(!config)(
         type Phyrexian = keyof typeof phyrexian;
         for (const [label, number] of Object.entries(phyrexian)) {
           const id = await keep(ofPhyrexian(number, label === "english" ? aside : { printed_name: printed }));
-          const { candidateId, snapshot } = magicCandidate(await rowsOf([id]), scope);
+          const { candidateId, snapshot } = magicCandidate(await rowsOf([id]), scope());
           const { observationId, providerKey, sourceProfileKey, sourceProfileVersion } = snapshot.membership[0]!;
           const chosen: CatalogMergeCandidateReviewSnapshot["fieldProvenance"][number] = {
             fieldPath: "catalogItem.name",
@@ -2166,12 +2086,12 @@ const RECEIPTS: readonly string[] = [
   "n-replaced-says=replaced: promoted create",
   "n-replaced_begun=ran 1 1 1 0 | processed 1",
   "n-replaced_begun-says=replaced_begun: promoted create",
-  "o-magic=ran 10 10 9 0 | processed 10",
-  "o-magic-says=absent: promoted create asset-processing-failed; broken: promoted create asset-processing-failed; drawn: promoted create; empty: promoted create asset-processing-failed; jpeg: promoted create; large: promoted create asset-processing-failed; moved: promoted create asset-processing-failed; reference: skipped-not-eligible reference-only Catalog Merge Candidate has no item-producing member; its members supply provenance and references only.; text: promoted create asset-processing-failed; unavailable: promoted create asset-processing-failed",
-  "o-magic-kept=9 asked, 14 kept",
-  "o-magic-again=ran 10 10 0 0 | processed 10",
-  "o-magic-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; broken: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; empty: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; jpeg: skipped-not-eligible Catalog Merge Candidate application is already complete.; large: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; moved: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; reference: skipped-not-eligible reference-only Catalog Merge Candidate has no item-producing member; its members supply provenance and references only.; text: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
-  "o-magic-again-kept=7 asked, 0 kept",
+  "o-magic=ran 12 12 11 0 | processed 12",
+  "o-magic-says=absent: promoted create asset-processing-failed; around: promoted create asset-processing-failed; away: promoted create asset-processing-failed; broken: promoted create asset-processing-failed; drawn: promoted create; empty: promoted create asset-processing-failed; jpeg: promoted create; large: promoted create asset-processing-failed; moved: promoted create; reference: skipped-not-eligible reference-only Catalog Merge Candidate has no item-producing member; its members supply provenance and references only.; text: promoted create asset-processing-failed; unavailable: promoted create asset-processing-failed",
+  "o-magic-kept=15 asked, 21 kept",
+  "o-magic-again=ran 12 12 0 0 | processed 12",
+  "o-magic-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host has no file at the address.; around: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host redirects to an address Catalog does not follow.; away: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host redirects to an address Catalog does not follow.; broken: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file could not be read as a picture, or not be stored.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; empty: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file could not be read as a picture, or not be stored.; jpeg: skipped-not-eligible Catalog Merge Candidate application is already complete.; large: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file is too large.; moved: skipped-not-eligible Catalog Merge Candidate application is already complete.; reference: skipped-not-eligible reference-only Catalog Merge Candidate has no item-producing member; its members supply provenance and references only.; text: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file could not be read as a picture, or not be stored.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host answered with HTTP 503 instead of a picture.",
+  "o-magic-again-kept=11 asked, 0 kept",
   "o-redrawn=ran 2 2 2 0 | processed 2",
   "o-redrawn-says=repainted: promoted refresh; same: promoted refresh",
   "o-redrawn-kept=2 asked, 7 kept",
@@ -2196,19 +2116,19 @@ const RECEIPTS: readonly string[] = [
   "p-stalled-says=stalled: failed asset-processing-failed asset-processing-failed: The operation was aborted due to timeout",
   "p-stalled-kept=1 asked, 0 kept",
   "p-later=ran 4 4 2 0 | processed 4",
-  "p-later-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: promoted create asset-processing-failed; drawn: promoted create; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
+  "p-later-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host has no file at the address.; corrected: promoted create asset-processing-failed; drawn: promoted create; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host could not be reached.",
   "p-later-kept=4 asked, 7 kept",
   "p-later-again=ran 4 4 0 0 | processed 4",
-  "p-later-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
+  "p-later-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host has no file at the address.; corrected: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host could not be reached.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host could not be reached.",
   "p-later-again-kept=3 asked, 0 kept",
   "p-promo=ran 6 6 6 0 | processed 6",
   "p-promo-says=arrived: promoted create asset-processing-failed; corrected: promoted create asset-processing-failed; denied: promoted create asset-processing-failed; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: promoted create asset-processing-failed",
   "p-promo-kept=6 asked, 0 kept",
   "p-promo-later=ran 6 6 5 0 | processed 6",
-  "p-promo-later-says=arrived: promoted create; corrected: promoted create; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: promoted create",
+  "p-promo-later-says=arrived: promoted create; corrected: promoted create; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host answered with HTTP 403 instead of a picture.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: promoted create",
   "p-promo-later-kept=6 asked, 21 kept",
   "p-promo-again=ran 6 6 2 0 | processed 6",
-  "p-promo-again-says=arrived: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-promo-again-says=arrived: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; denied: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its host answered with HTTP 403 instead of a picture.; named: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/me/mep/named/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/me/mep/unavailable/high.webp.; unsaid: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-promo-again-kept=3 asked, 0 kept",
   "p-elsewhere=ran 3 3 3 0 | processed 3",
   "p-elsewhere-says=drawn: promoted create; page: promoted create asset-processing-failed; unavailable: promoted create asset-processing-failed",
@@ -2269,7 +2189,7 @@ const RECEIPTS: readonly string[] = [
   "q-tcgplayer-says=barred: promoted create",
   "q-tcgplayer-kept=0 asked, 0 kept",
   "r-uncut=ran 3 3 1 0 | processed 3",
-  "r-uncut-says=sourceless: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; swapped: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; uncut: promoted create",
+  "r-uncut-says=sourceless: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file could not be read as a picture, or not be stored.; swapped: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared: its file could not be read as a picture, or not be stored.; uncut: promoted create",
   "r-uncut-kept=0 asked, 0 kept",
   "s-killed-meanwhile=killed | killed running 1",
   "s-killed=ran 1 1 1 0 | processed 1",

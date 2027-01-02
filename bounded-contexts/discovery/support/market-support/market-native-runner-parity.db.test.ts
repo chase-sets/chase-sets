@@ -63,7 +63,6 @@ const schemas = ["market_events", "market_native", "market_control", "market_inc
 const written = [
   "discovery_market_accounts",
   "discovery_market_listings",
-  "discovery_market_product_measures",
   "discovery_market_supply_locations",
   "discovery_market_supply_items",
   "discovery_market_supply_holds",
@@ -563,9 +562,40 @@ it.skipIf(!config)(
         };
         await compare("empty");
 
+        // The booster box's measures, published in two parts.
+        const publishBooster = async () => {
+          const parts = [
+            [measure("cat_b", "prd_b2")],
+            [measure("cat_b", "prd_b1", { physicalFlags: ["slab", "metal"] })],
+          ];
+          for (const [partIndex, products] of parts.entries())
+            await append(
+              "catalog.product-measures-cat_b",
+              "catalog.catalog-item.product-measures-publication-part-recorded",
+              { catalogItemId: "cat_b", partIndex, products },
+            );
+          await append(
+            "catalog.product-measures-cat_b",
+            "catalog.catalog-item.product-measures-publication-completed",
+            {
+              catalogItemId: "cat_b",
+              partCount: 2,
+              productCount: 2,
+              productsDigest: await digestProductMeasures(parts.flat()),
+            },
+          );
+        };
+        const measureOf = async (listing: string) => {
+          const listings = (await rows(native)).discovery_market_listings as {
+            listing_id: string;
+            product_measure_snapshot: unknown;
+          }[];
+          return listings.find((r) => r.listing_id === listing)?.product_measure_snapshot;
+        };
+
         // Every member in manifest order in one pass: accounts and a slug
         // change, measures resolved and published in parts, supply, a sell
-        // list, listings that read the published measures, an offer, a review
+        // list, listings with and without a measure, an offer, a review
         // and its scoring fact, seller availability and capacity.
         await append("identity.account-acc_s", "identity.account.created", {
           accountId: "acc_s",
@@ -586,26 +616,7 @@ it.skipIf(!config)(
           catalogItemId: "cat_a",
           products: [measure("cat_a", "prd_1"), measure("cat_a", "prd_2", { unitWeightOunces: 1e21 })],
         });
-        const parts = [
-          [measure("cat_b", "prd_b2")],
-          [measure("cat_b", "prd_b1", { physicalFlags: ["slab", "metal"] })],
-        ];
-        for (const [partIndex, products] of parts.entries())
-          await append(
-            "catalog.product-measures-cat_b",
-            "catalog.catalog-item.product-measures-publication-part-recorded",
-            {
-              catalogItemId: "cat_b",
-              partIndex,
-              products,
-            },
-          );
-        await append("catalog.product-measures-cat_b", "catalog.catalog-item.product-measures-publication-completed", {
-          catalogItemId: "cat_b",
-          partCount: 2,
-          productCount: 2,
-          productsDigest: await digestProductMeasures(parts.flat()),
-        });
+        await publishBooster();
         await append("inventory.storage-location-loc_1", "inventory.storage-location.created", {
           storageLocationId: "loc_1",
           accountId: "acc_s",
@@ -651,7 +662,11 @@ it.skipIf(!config)(
           lineId: "line_1",
           quantity: 3,
         });
-        await append("marketplace.listing-lst_1", "marketplace.listing.created", listingCreated("lst_1"));
+        await append(
+          "marketplace.listing-lst_1",
+          "marketplace.listing.created",
+          listingCreated("lst_1", { productMeasureSnapshot: measure("cat_a", "prd_1") }),
+        );
         await append(
           "marketplace.listing-lst_2",
           "marketplace.listing.created",
@@ -713,23 +728,19 @@ it.skipIf(!config)(
         );
         await append("ordering.seller-capacity-acc_s", "ordering.seller-capacity.reached", { accountId: "acc_s" });
         await compare("a");
-        const listing = (await rows(native)).discovery_market_listings.find(
-          (r) => (r as { listing_id: string }).listing_id === "lst_2",
-        ) as { product_measure_snapshot: unknown };
-        // The stored measure is kept as a jsonb object (#12748).
-        expect(listing.product_measure_snapshot).toMatchObject({
-          productId: "prd_b1",
-          physicalFlags: ["slab", "metal"],
-        });
-        console.info("a: every member in order, measures published in parts and read by new listings");
+        // A listing's measure is the one in its own event, even when its item's were published before.
+        expect(await measureOf("lst_1")).toMatchObject({ productId: "prd_1", unitWeightOunces: 0.0625 });
+        expect(await measureOf("lst_2")).toBeNull();
+        console.info("a: every member in order, measures published in parts, a listing without a measure");
 
-        // Measures re-resolved after listings exist, a hold released, the
+        // Measures re-resolved and published in parts after listings exist, a hold released, the
         // sell list checked out, a withdrawn listing, and availability and
         // capacity restored, with indexing off.
         await append("catalog.product-measures-cat_a", "catalog.catalog-item.product-measures-resolved", {
           catalogItemId: "cat_a",
           products: [measure("cat_a", "prd_1", { unitWeightOunces: 0.5 })],
         });
+        await publishBooster();
         await append("inventory.hold-hold_1", "inventory.hold.released", {
           holdId: "hold_1",
           releasedAt: "2026-03-03T00:00:00.000Z",
@@ -747,6 +758,8 @@ it.skipIf(!config)(
         );
         await append("ordering.seller-capacity-acc_s", "ordering.seller-capacity.cleared", { accountId: "acc_s" });
         await compare("b", false);
+        expect(await measureOf("lst_1")).toMatchObject({ productId: "prd_1", unitWeightOunces: 0.5 });
+        expect(await measureOf("lst_2")).toMatchObject({ productId: "prd_b1", physicalFlags: ["slab", "metal"] });
         console.info("b: re-resolved measures update listings; indexing off");
 
         // Every remaining handled type, with listings made active so the
@@ -1098,34 +1111,34 @@ it.skipIf(!config)(
         "empty-wakes=0",
         "a=applied 23:4:0 23:4:0 23:5:0 23:2:0 23:7:0 23:1:0",
         "a-wakes=5",
-        "b=applied 29:0:0 29:1:0 29:1:0 29:1:0 29:2:0 29:1:0",
+        "b=applied 32:0:0 32:4:0 32:1:0 32:1:0 32:2:0 32:1:0",
         "b-wakes=2",
-        "b2=applied 77:3:0 77:0:0 77:11:0 77:3:0 77:31:0 77:0:0",
+        "b2=applied 80:3:0 80:0:0 80:11:0 80:3:0 80:31:0 80:0:0",
         "b2-wakes=6",
         "c-incumbent=1",
-        "c-native=applied 79:1:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
+        "c-native=applied 82:1:0 82:0:0 82:0:0 82:0:0 82:0:0 82:0:0",
         "c-native-wakes=1",
         // A lost marker replays all six members in one step and settles, with the
         // incumbent's wake hints, as its sync does; an operator rebuild does the same.
-        "x-steps=reset,completed 79:9:0 79:5:0 79:17:0 79:6:0 79:40:0 79:2:0",
+        "x-steps=reset,completed 82:9:0 82:8:0 82:17:0 82:6:0 82:40:0 82:2:0",
         "x-incumbent=completed",
         "x-wakes=7",
         'x-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "x-current=current",
-        "x-after=applied 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
+        "x-after=applied 82:0:0 82:0:0 82:0:0 82:0:0 82:0:0 82:0:0",
         "x-after-wakes=0",
-        "y-steps=reset,completed 79:9:0 79:5:0 79:17:0 79:6:0 79:40:0 79:2:0",
-        "y-after=applied 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
+        "y-steps=reset,completed 82:9:0 82:8:0 82:17:0 82:6:0 82:40:0 82:2:0",
+        "y-after=applied 82:0:0 82:0:0 82:0:0 82:0:0 82:0:0 82:0:0",
         "y-after-wakes=0",
         // The blocked Catalog order stops every later order.
-        "d=applied 82:0:0 82:2:1",
+        "d=applied 85:0:0 85:2:1",
         "d-wakes=0",
         'd-blocked=[["discovery-market-projection:catalog:v2","catalog.product-measures-cat_c"]]',
         // Identity's refused page rolls back the pass; the incumbent applies the
         // fact and the native pass resumes behind the still-blocked Catalog order.
         "e-native=page refused",
         "e-incumbent=1",
-        "e-resume=applied 83:0:0 83:0:1",
+        "e-resume=applied 86:0:0 86:0:1",
         // Retrying the blocked Catalog stream re-applies its fact, which still fails.
         "r-retry=still blocked",
         "r-retry-none=already resolved",

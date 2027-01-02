@@ -338,6 +338,16 @@ pub async fn product(
     options: &[Value],
     not_active: &'static str,
 ) -> Result<(Product, Kind), Stop> {
+    let schema = schema(work, card, not_active).await?;
+    product_of(card, schema.as_ref(), options)
+}
+
+/// What Catalog says there is to choose of an active card.
+pub async fn schema(
+    work: &mut Work<'_>,
+    card: &str,
+    not_active: &'static str,
+) -> Result<Option<Value>, Stop> {
     let cards = work.session().query(CARD, &[text(&card)]).await?;
     let row = cards.first().ok_or(Stop::refused(NO_CARD))?;
     let status: String = column(row, 0)?;
@@ -345,7 +355,15 @@ pub async fn product(
         return Err(Stop::refused(not_active));
     }
     let schema: Option<Value> = column(row, 1)?;
-    let schema = schema.as_ref().filter(|schema| is_object(schema));
+    Ok(schema.filter(is_object))
+}
+
+/// As [`product`], of a card with this schema.
+pub fn product_of(
+    card: &str,
+    schema: Option<&Value>,
+    options: &[Value],
+) -> Result<(Product, Kind), Stop> {
     let unread = |_| rows::unread();
     let product = selection::product(card, schema, options).map_err(unread)?;
     let product = product.map_err(Stop::refused)?;

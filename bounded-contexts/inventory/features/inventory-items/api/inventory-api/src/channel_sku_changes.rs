@@ -425,6 +425,7 @@ async fn choose(
                     schema: column(row, "product_schema")?,
                     variant: column(row, "card_variant")?,
                     number: column(row, "card_number")?,
+                    blueprint: column(row, "blueprint_id")?,
                 };
                 card.target(options.as_deref(), mapped)
                     .map_err(|_| rows::unread())

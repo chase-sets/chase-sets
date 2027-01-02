@@ -49,8 +49,8 @@ names each part with the reason. A list with a group or job that it does not kno
   of sales channels, and what allows evidence files to be deleted. Who uses it refuses it, and the worker's host refuses
   a keyring that it cannot read even when none of its jobs needs one.
 - Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its loops, what its lanes claim
-  at once, the time limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value
-  there stops only the Node worker.
+  at once (but for the two limits of the promotion lanes, which are read), the time limit of a query's embedding, and how
+  it starts the native host. They are not read, so a wrong value there stops only the Node worker.
 - `WORKER_NATIVE_WAKE` is not read. Without Node every group is on the host's schedule, so its relay has only the
   schedule to tell.
 - `WORKER_NATIVE_TELEMETRY` only says whether the host that Node starts sends its own log lines. A worker without Node is

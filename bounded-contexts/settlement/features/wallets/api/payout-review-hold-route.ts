@@ -1,9 +1,11 @@
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
 import type { SettlementServices } from "../../../support/runtime-support/services";
 import { OperatorAccountRefusal } from "./operator-accounts";
 
 function refusal(error: unknown) {
+  if (isCommitOutcomeUnknown(error)) throw error;
   const message = error instanceof Error ? error.message : String(error);
   if (!(error instanceof OperatorAccountRefusal)) {
     return { body: { error: { code: "validation_failed", message } }, status: 400 } as const;

@@ -697,7 +697,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0x4680_f51e_b6c6_6915,
+            0x79b7_5d1e_b333_74a5,
         ),
         (
             SESSION_ROUTES,
