@@ -183,7 +183,12 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
     let corrected = variants::corrected(&glaceon, of("dp5")).unwrap();
     let printed = variants::printed(&profile(), &corrected);
     let keys: Vec<_> = printed.iter().map(|of| of.key.as_str()).collect();
-    let known = ["standard", "holofoil", "reverse-holo", "special-pre-release-staff"];
+    let known = [
+        "standard",
+        "holofoil",
+        "reverse-holo",
+        "special-pre-release-staff",
+    ];
     assert_eq!(keys, known);
     // Beside a plain holo it has one of its own.
     let holo = json!({ "type": "holo", "thirdParty": { "tcgplayer": 2 } });
@@ -193,7 +198,10 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
 
     let marks = json!({ "normal": true, "reverse": true });
     let snow = |finish: &str| json!({ "type": finish, "stamp": "snowflake" });
-    assert_eq!(read("dp5", &card(marks.clone(), &[snow("normal")])).len(), 3);
+    assert_eq!(
+        read("dp5", &card(marks.clone(), &[snow("normal")])).len(),
+        3
+    );
     for (set, language) in [("svp", "en"), ("pop7", "en"), ("dp5", "de")] {
         let printed = read_in(set, language, &card(marks.clone(), &[snow("normal")]));
         assert_eq!(printed.len(), 2, "{set} {language}");

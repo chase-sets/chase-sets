@@ -182,7 +182,10 @@ fn keys(product: &str, printing: &str) -> Vec<String> {
 /// `catalogCardVariantProvesPrinting`.
 fn proves(variant: Option<&str>, printing: &str) -> bool {
     let (variant, printing) = (variant.map(plain), plain(printing));
-    if variant.as_ref().is_some_and(|label| label.starts_with(SPECIAL_PRINT)) {
+    if variant
+        .as_ref()
+        .is_some_and(|label| label.starts_with(SPECIAL_PRINT))
+    {
         let mut names = OF_SPECIAL_PRINTS.iter();
         return names.any(|names| names.contains(&printing.as_str()));
     }

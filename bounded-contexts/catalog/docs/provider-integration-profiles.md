@@ -157,7 +157,19 @@ A card's reverse foil is named by what TCGdex details of it:
 
 - A plain one is `Parallel Set - Reverse Foil`, and so is one TCGdex marks without detailing it.
 - Energy symbols, fireworks or the set's logo name it: `Parallel Set - Energy Foil`, `Parallel Set - Firework Foil`, `Parallel Set - Set Logo Stamp`. The card has no plain one then, so the named one keeps the variant key `reverse-holo` and with it the observation and Item of the card's reverse foil. Beside a plain one, as in the Japanese `M2a`, it is a variant with a key of its own.
-- Any other foil is called `Parallel Set` and nothing more. Look up what it is and name it in `profiles.ts`; do not guess. Beside a plain reverse foil it is no variant: it is a league's or a program's copy.
+- Any other reverse foil is called `Parallel Set` and nothing more. Look up what it is and name it in `profiles.ts`; do not guess. Beside a plain reverse foil it is no variant: it is a league's or a program's copy.
+
+English cards were also printed for events, shops, decks and blister packs, with a stamp or a foil that no booster pack has. `special-prints.ts` names those that are an Item of the release they were printed in, as `Special Print - Prerelease Stamp`:
+
+- The name comes from all the stamps of a version and its foil, such as `pre-release+staff` or `player-rewards-program+cosmos`. A combination that is not listed stays as it was: it is no variant, and waits until someone adds its name.
+- Left out on purpose are World Championship decks, oversized cards, misprints and prizes for a single place.
+- The card must have an ordinary print. In a Black Star Promos set or a POP series each card is the print it is.
+- Two finishes of one card under the same name are not told apart by it, so neither becomes a variant.
+- A foil without a stamp, such as Cosmos Foil, can be the card's only holo. Then it is the card's holo: it keeps the variant key `holofoil` and with it the observation and Item it had as `Standard Set Foil`, and only its name changes. Beside a plain holo it is a variant with a key of its own.
+- A stamp names the event, shop or product a print is from. A foil alone does not, so its origin is not confirmed.
+- Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish.
+
+Discovery counts them as `Special Prints` beside a release's editions and not as part of its checklist.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

@@ -725,7 +725,12 @@ fn with_special_prints(card: &mut Value, set: &str) {
         let Some(name) = name.as_deref().filter(|name| !name.is_empty()) else {
             continue;
         };
-        if names.iter().filter(|of| of.as_deref() == Some(name)).count() == 1 {
+        if names
+            .iter()
+            .filter(|of| of.as_deref() == Some(name))
+            .count()
+            == 1
+        {
             detail["specialPrint"] = name.into();
         }
     }
