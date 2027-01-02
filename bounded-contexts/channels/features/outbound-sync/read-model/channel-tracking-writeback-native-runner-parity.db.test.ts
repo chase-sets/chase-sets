@@ -26,6 +26,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -223,6 +227,14 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return { checkpoints: rows, generation: await generation(db) };
+}
 // Every column but the two eBay clocks, which default to the insert's own now().
 async function rows(db: PgQueryable) {
   return {
@@ -369,8 +381,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_channel_tracking_writeback_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -425,22 +445,36 @@ it.skipIf(!config)(
         appendTo(streamId, dispatched, { ...box(id), providerMode: "production", members, ...data });
       const retry = (id: string, data: Record<string, unknown>) =>
         appendTo(stream(id), retryQueued, { ...box(id), occurredAt: "2026-12-05T10:00:00.000Z", ...data });
-      const ts = (db = inc, c = otherControl, owner = "channel-tracking-writeback-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "channel-tracking-writeback-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
       const both = async (sql: string, values: unknown[] = []) => {
         for (const db of [native, inc]) await db.query(sql, values);
       };
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "channel-tracking-writeback-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source).group, ctx),
-        );
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "channel-tracking-writeback-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
+      const synced = (label: string) =>
+        recorded
+          .ran(label, () =>
+            leased(otherControl, "channel-tracking-writeback-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(inc, source).group, ctx);
+              return "completed";
+            }),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
@@ -456,6 +490,7 @@ it.skipIf(!config)(
         return steps.join(",");
       };
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone) expect(await recoverUntilSettled(probe)).toMatch(/completed$/u);
         note("empty", await probe());
         for (const [connection, enabled, template] of [
           ["con_own", true, " Sent: {trackingLink} \u00e9 "],
@@ -510,7 +545,7 @@ it.skipIf(!config)(
         await ship("p12", [letter("l8")], { publicTrackingUrl: undefined });
         await appendTo(stream("p1"), "fulfillment.channel-package.created", { packageId: "p1" });
         note("a", await probe());
-        await ts();
+        await ts("a");
         await parity();
         expect(await told(native)).toEqual({
           writeBacks: [
@@ -570,7 +605,7 @@ it.skipIf(!config)(
         await retry("p10", letter("r7", { externalOrderReference: "ORD-l4" }));
         await retry("p1", order("n9", { providerKey: "shopify" }));
         note("r", await probe());
-        await ts();
+        await ts("r");
         await parity();
         const retried = await told(native);
         expect(retried.writeBacks.filter((line) => /^(?:a1|a3|r)/u.test(line))).toEqual([
@@ -595,17 +630,31 @@ it.skipIf(!config)(
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await ship("p8", [order("c1"), ebay("c2")]);
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control, "channel-tracking-writeback-incumbent")).processed));
+        if (recorded.alone) await probe();
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await checkpoint(native)).toMatchObject({ owner: "channel-tracking-writeback-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ owner: "channel-tracking-writeback-incumbent" });
         await ship("p9", [order("c3"), ebay("c4")]);
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ owner: "channel-tracking-writeback-native" });
-        await ts();
+        await ts("b");
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = await rows(native);
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        note("again", await probe());
+        await ts("again");
+        await parity();
+        expect(await rows(native)).toEqual(delivered);
+        console.info("again: facts delivered again are not applied again");
 
         // A member JavaScript would coerce stalls the native group with nothing
         // written; the incumbent reads the text as a number.
@@ -639,17 +688,10 @@ it.skipIf(!config)(
         await both("DELETE FROM channel_tracking_writeback_operations WHERE payload->>'attemptKey'='c3'");
         await both("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("f-steps", await recoverUntilSettled(probe));
-        let settled = "completed";
-        await leased(otherControl, "channel-tracking-writeback-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
-        note("f-incumbent", settled);
+        note("f-incumbent", await synced("f"));
         await parity();
         expect(await rows(native)).toEqual(whole);
         note("f-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: replay in place settles revision 1 over the kept rows");
@@ -673,7 +715,7 @@ it.skipIf(!config)(
         await ship("q6", [letter("q6")], { publicTrackingUrl: "https://example.com/abc" });
         await ship("d1", [order("d1")]);
         note("d", await probe());
-        await ts();
+        await ts("d");
         await parity();
         expect((await told(native)).writeBacks.filter((line) => /^[dq]/u.test(line))).toHaveLength(1);
         note(
@@ -684,10 +726,14 @@ it.skipIf(!config)(
         // still fails; retry counts match too.
         note("d-retry", await probe({ retry: stream("q2") }));
         note("d-retry-none", await probe({ retry: stream("none_blocked") }));
-        const retriedOnIncumbent = await leased(otherControl, "channel-tracking-writeback-incumbent", (ctx) =>
-          incumbent(inc, source).runner.retryBlockedStream(stream("q2"), ctx),
+        note(
+          "d-retry-incumbent",
+          await recorded.ran("d-retry", () =>
+            leased(otherControl, "channel-tracking-writeback-incumbent", async (ctx) =>
+              String((await incumbent(inc, source).runner.retryBlockedStream(stream("q2"), ctx)).state),
+            ),
+          ),
         );
-        note("d-retry-incumbent", String(retriedOnIncumbent.state));
         await parity();
         console.info("d: what the handler or the table refuses quarantines the same streams; retries match");
 
@@ -695,15 +741,8 @@ it.skipIf(!config)(
         // complete no rebuild.
         await both("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
-        let incumbentRebuild = "completed";
-        await leased(otherControl, "channel-tracking-writeback-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          incumbentRebuild = error instanceof Error ? error.message : "rejected";
-        });
-        note("e-incumbent", incumbentRebuild);
+        note("e-incumbent", await synced("e"));
         note("e-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("e: replay with blocked streams settles the same on both");
       });
@@ -714,8 +753,9 @@ it.skipIf(!config)(
         // The type filter passes over one fact.
         "a=applied 11 10",
         "r=applied 19 8",
-        "b-incumbent=1",
+        ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 21 1",
+        "again=applied 21 20",
         "s=page refused",
         // The stalled fact is gone, so the checkpoint is the last position read.
         "s-after=applied 22 0",
@@ -737,6 +777,7 @@ it.skipIf(!config)(
         "e-incumbent=Projection group 'channels.channel-tracking-writeback' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
       ]);
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }
