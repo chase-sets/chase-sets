@@ -63,6 +63,7 @@ discovery-projections = [
     "dep:chase-sets-channels-desired-state-runner",
     "dep:chase-sets-channels-drift-runner",
     "dep:chase-sets-channels-ebay",
+    "dep:chase-sets-channels-ebay-card-origins-runner",
     "dep:chase-sets-channels-ebay-credential-refresh-runner",
     "dep:chase-sets-channels-ebay-deletion-consumer-runner",
     "dep:chase-sets-channels-ebay-listing-check-runner",
@@ -375,6 +376,7 @@ chase-sets-channels-connection-runner = { path = "../../../bounded-contexts/chan
 chase-sets-channels-desired-state-runner = { path = "../../../bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-drift-runner = { path = "../../../bounded-contexts/channels/features/reconciliation/api/drift-reconciliation-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/ebay-client", features = ["native-postgres"], optional = true }
+chase-sets-channels-ebay-card-origins-runner = { path = "../../../bounded-contexts/channels/features/ebay-card-origins/api/card-origins-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-credential-refresh-runner = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/credential-refresh-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-deletion-consumer-runner = { path = "../../../bounded-contexts/channels/features/ebay-account-deletion/api/deletion-consumer-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-listing-check-runner = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/listing-check-runner", features = ["native-postgres"], optional = true }

@@ -120,7 +120,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "function rowLeaf",
             "export const INVENTORY_IMPORT_LEGACY_VALUE_MARKER",
-            0x7cfd_d957_dbd8_5f5b,
+            0xd66f_77ba_7b7f_24e0,
         ),
         (
             SNAPSHOT,
@@ -151,7 +151,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "export function prepareInventoryImportSnapshot",
             "export async function loadInventoryImportSnapshotHeader",
-            0x0700_73bb_f369_a505,
+            0x0b7b_be0f_d0e4_4008,
         ),
         (
             CSV,

@@ -255,6 +255,12 @@ pub struct CoverageRow {
     pub state: String,
     #[serde(default)]
     pub mapping: Option<CoverageMapping>,
+    /// The mapping of each of the provider's units. A Catalog API of the release before names none.
+    #[serde(default)]
+    pub mappings: Vec<CoverageMapping>,
+    /// The units the scope needs from this provider that have no mapping yet.
+    #[serde(default)]
+    pub units_without_mapping: Vec<String>,
     #[serde(default)]
     pub synced_observations: u64,
     #[serde(default)]
@@ -266,6 +272,10 @@ pub struct CoverageRow {
 #[serde(rename_all = "camelCase")]
 pub struct CoverageMapping {
     pub mapping_id: String,
+    #[serde(default)]
+    pub unit_key: Option<String>,
+    #[serde(default)]
+    pub review_status: Option<String>,
     pub confidence: String,
     #[serde(default)]
     pub disposition: Option<String>,

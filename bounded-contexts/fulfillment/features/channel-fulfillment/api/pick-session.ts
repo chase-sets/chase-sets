@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventRecordToStore, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { pickSorts, type PickCount, type PickSelection, type PickSort, type ChannelPickList } from "./pick-contract";
 import type { createChannelPickReader } from "../read-model/pick-orders";
 import type { PickAccess } from "../read-model/pick-queue";
@@ -244,8 +245,7 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
         })),
       ]);
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "concurrency_conflict")
-        return { error: "progress_changed" } as const;
+      if (isStoreConflict(error)) return { error: "progress_changed" } as const;
       throw error;
     }
     // Saved as one list now: its revision covers exactly its own orders, as a fresh read's does.

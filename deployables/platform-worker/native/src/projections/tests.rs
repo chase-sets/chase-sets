@@ -3332,6 +3332,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
+    use chase_sets_channels_ebay_card_origins_runner::postgres as ebay_origins;
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
@@ -3657,6 +3658,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_comparison::ListingComparison::SCHEDULE.name,
                 "channels.ebay-listing-comparison.run"
+            ),
+            (
+                ebay_origins::CardOrigins::SCHEDULE.name,
+                "channels.ebay-card-origins.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,

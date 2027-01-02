@@ -1186,19 +1186,19 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPING_ROUTES,
             "const REVIEW_INTENTS =",
             "\nexport function providerScopeMappingRoutes(",
-            0xdd65_b51b_c450_3214,
+            0x2d82_c55e_2e4e_6f50,
         ),
         (
             MAPPING_ROUTES,
             "  app.post(\"/commands\", ",
             "\nexport function unmappedScopeInboxParams(",
-            0xb150_d7bc_3702_b3ec,
+            0x786e_dc33_b6bb_7e52,
         ),
         (
             MAPPING_ROUTES,
             "function reviewCommand(",
             "",
-            0x8fdb_6b23_fb31_78c9,
+            0x22dc_8203_1a3c_5701,
         ),
         (
             MAPPINGS,
@@ -1210,7 +1210,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPINGS,
             "export const decideProviderScopeMapping:",
             "\nexport { ",
-            0x2919_c739_41c6_a6ee,
+            0x68f5_fbee_148b_ed33,
         ),
         (
             MAPPING,
@@ -1331,7 +1331,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPING_REVIEW,
             "export const scopeCoverageStates =",
             "\nfunction readLanguageCoordinates(",
-            0x2f86_c1ad_982a_bd96,
+            0x04a9_c88f_d6d2_ab60,
         ),
         (
             MAPPING_QUERIES,

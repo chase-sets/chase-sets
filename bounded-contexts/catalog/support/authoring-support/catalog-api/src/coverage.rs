@@ -77,7 +77,7 @@ impl Active {
     }
 }
 
-/// The providers a set is to be read from, each with the last of its units that is.
+/// The providers a set is to be read from, each with every unit of it that is.
 /// `coverageRequiredProviderUnits`
 fn wanted<'a>(
     active: &'a [Active],
@@ -102,10 +102,7 @@ fn wanted<'a>(
         }
         let first = serving.iter().find(|first| first.unit.key == unit);
         let provider = first.map_or(one.provider.as_str(), |first| first.provider.as_str());
-        match wanted.iter_mut().find(|(of, _)| *of == provider) {
-            Some((_, last)) => *last = unit,
-            None => wanted.push((provider, unit)),
-        }
+        wanted.push((provider, unit));
     }
     wanted
 }
@@ -135,35 +132,44 @@ fn state(row: &Row, (seen, published): (i64, i64)) -> &'static str {
     }
 }
 
-/// One provider and what it calls the set, the accepted name first or else the first of them.
-fn provider(name: &str, rows: &[&Row], unit: Option<&str>, read: (i64, i64)) -> Value {
-    let accepted = rows.iter().copied().filter(|row| is_accepted(row));
-    let mut accepted: Vec<&Row> = accepted.collect();
-    let Some(one) = accepted.first().or(rows.first()).copied() else {
+/// One provider and what it calls the set, the accepted name first or else the first of them, and which of
+/// the units it is to be read by have no name at all.
+fn provider(name: &str, rows: &[&Row], units: &[&str], read: (i64, i64)) -> Value {
+    let mut unnamed = units.to_vec();
+    unnamed.retain(|unit| !rows.iter().any(|row| row["unit_key"] == *unit));
+    unnamed.sort_by(|left, right| order::compare(left, right));
+    let accepted = rows.iter().find(|row| is_accepted(row));
+    let Some(one) = accepted.or(rows.first()).copied() else {
         return json!({
             "providerKey": name,
-            "unitKey": unit,
+            "unitKey": units.last(),
             "state": "not-offered",
             "mapping": null,
             "acceptedMappings": [],
+            "mappings": [],
+            "unitsWithoutMapping": unnamed,
             "syncedObservations": 0,
             "promotedObservations": 0,
         });
     };
     let (seen, published) = if is_accepted(one) { read } else { (0, 0) };
-    accepted.sort_by(|left, right| {
+    let mut rows = rows.to_vec();
+    rows.sort_by(|left, right| {
         let by = |name: &str| {
             let text = |row: &Row| row[name].as_str().unwrap_or_default().to_owned();
             order::compare(&text(left), &text(right))
         };
         by("unit_key").then_with(|| by("mapping_id"))
     });
+    let accepted = rows.iter().copied().filter(|row| is_accepted(row));
     json!({
         "providerKey": name,
         "unitKey": one["unit_key"],
         "state": state(one, (seen, published)),
         "mapping": told(one),
-        "acceptedMappings": accepted.into_iter().map(told).collect::<Vec<_>>(),
+        "acceptedMappings": accepted.map(told).collect::<Vec<_>>(),
+        "mappings": rows.iter().copied().map(told).collect::<Vec<_>>(),
+        "unitsWithoutMapping": unnamed,
         "syncedObservations": seen,
         "promotedObservations": published,
     })
@@ -190,9 +196,10 @@ fn providers(
     }
     all.sort_by(|(left, _), (right, _)| order::compare(left, right));
     let all = all.iter().map(|(name, rows)| {
-        let unit = wanted.iter().find(|(of, _)| of == name);
+        let units = wanted.iter().filter(|(of, _)| of == name);
+        let units: Vec<&str> = units.map(|(_, unit)| *unit).collect();
         let read = read.get(*name).copied().unwrap_or_default();
-        provider(name, rows, unit.map(|(_, unit)| *unit), read)
+        provider(name, rows, &units, read)
     });
     all.collect()
 }
@@ -320,7 +327,10 @@ mod tests {
             });
             units.collect::<Vec<_>>().join(", ")
         };
-        assert_eq!(of("pokemon", "set", &[]), "tcgdex sealed");
+        assert_eq!(
+            of("pokemon", "set", &[]),
+            "tcgdex single-card, tcgdex sealed"
+        );
         assert_eq!(of("pokemon", "product-line", &[]), "lines cards");
         assert_eq!(of("pokemon", "series", &[]), "");
         assert_eq!(of("magic", "expansion", &[]), "scryfall single-card");
@@ -340,20 +350,34 @@ mod tests {
             mapping("e", "c", "cards", "revoked"),
             mapping("f", "d", "cards", "accepted"),
             mapping("g", "e", "cards", "accepted"),
+            mapping("h", "b", "boxes", "rejected"),
         ];
         let read = [("b", (3, 1)), ("B", (3, 1)), ("d", (2, 0))];
         let read = read.map(|(name, read)| (name.to_owned(), read)).into();
-        let told = providers(&rows, &[("a", "some"), ("c", "some")], &read);
+        let wanted = [
+            ("a", "some"),
+            ("c", "some"),
+            ("b", "cards"),
+            ("a", "more"),
+            ("c", "cards"),
+            ("c", "Lots"),
+        ];
+        let told = providers(&rows, &wanted, &read);
         let told = told.iter().map(|one| {
-            let accepted = one["acceptedMappings"].as_array().unwrap().iter();
-            let accepted = accepted.map(|one| one["mappingId"].as_str().unwrap());
+            let ids = |name: &str| {
+                let all = one[name].as_array().unwrap().iter();
+                let all = all.map(|one| one["mappingId"].as_str().or(one.as_str()).unwrap());
+                all.collect::<Vec<_>>().join(" ")
+            };
             format!(
-                "{} {} {} {} [{}] {}/{}",
+                "{} {} {} {} [{}] [{}] [{}] {}/{}",
                 one["providerKey"].as_str().unwrap(),
                 one["unitKey"].as_str().unwrap(),
                 one["state"].as_str().unwrap(),
                 one["mapping"]["mappingId"].as_str().unwrap_or("-"),
-                accepted.collect::<Vec<_>>().join(" "),
+                ids("acceptedMappings"),
+                ids("mappings"),
+                ids("unitsWithoutMapping"),
                 one["promotedObservations"],
                 one["syncedObservations"],
             )
@@ -361,12 +385,12 @@ mod tests {
         assert_eq!(
             told.collect::<Vec<_>>(),
             [
-                "a some not-offered - [] 0/0",
-                "b cards settled b [a b] 1/3",
-                "B cards available d [] 0/0",
-                "c cards not-offered e [] 0/0",
-                "d cards synced f [f] 0/2",
-                "e cards mapped g [g] 0/0",
+                "a more not-offered - [] [] [more some] 0/0",
+                "b cards settled b [a b] [h a b c] [] 1/3",
+                "B cards available d [] [d] [] 0/0",
+                "c cards not-offered e [] [e] [Lots some] 0/0",
+                "d cards synced f [f] [f] [] 0/2",
+                "e cards mapped g [g] [g] [] 0/0",
             ]
         );
     }

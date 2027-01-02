@@ -385,7 +385,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     for. What providers offer and the sets proposed from it have 500 rows, and 2,000 at most. A
     `limit` or `offset` that is no whole number above 0 is as if nobody had asked, and one past 63 bits
     is held within them, where the TypeScript API answers 500. A search looks for its first eight words,
-    in the name or the code of a set.
+    in the name or the code of a set. Of a set, `mappings` has those of a provider in every status, by unit
+    and then id, and `unitsWithoutMapping` the units the set needs of it that none of them names.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
     caller's. A job has its result once it ended. Its events are a
@@ -398,7 +399,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     revoked is accepted. A name can be rejected at any time, a mapping only while it waits.
 33. `aliasHashes` is a text with commas, and nothing is decided unless it is known what each name is of.
     `eligibleOnly` accepts only those that need no review, and `skipped` lists the others.
-    `mappingIds` is a list, of which only texts count.
+    `mappingIds` is a list, of which only texts count. With `waitingOnly`, `true` or `false`, an
+    acceptance leaves a mapping that was rejected or revoked as it is, and tells its status and version.
 34. A mapping has at least one of `productLineId`, `seriesId`, `setId` and `setName`, or the
     disposition `no-equivalent` with its reason and none of those. A `confidence` there is none of
     is `manual`. Whether the set is there is not checked, but one that is only proposed is refused.
