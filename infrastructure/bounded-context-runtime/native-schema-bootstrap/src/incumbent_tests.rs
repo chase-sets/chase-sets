@@ -35,7 +35,7 @@ fn the_typescript_is_the_one_this_follows() {
             &schema,
             "export async function waitForDatabase(",
             "export function composeModuleSchemaSql",
-            0xb7f7_6cdc_add2_ee7a,
+            0x2362_163a_dbdd_90b9,
         ),
         (
             &schema,
@@ -59,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
             &schema,
             "async function applySchemaMigration(",
             "function concurrentlyRefusingMigrationClient(",
-            0x241b_78d5_2f48_3e0b,
+            0xa412_82de_255b_b725,
         ),
         (
             &control,
