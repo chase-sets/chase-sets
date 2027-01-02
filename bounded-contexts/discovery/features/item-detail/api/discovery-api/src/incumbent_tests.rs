@@ -360,7 +360,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x28f9_6865_45a1_d914,
         ),
-        (SET_SECTIONS, "const SECTION_OF", "", 0x0000_0000_0000_0001),
+        (SET_SECTIONS, "const SECTION_OF", "", 0x7fb4_01f2_a18f_10ef),
         (
             REFERENCES,
             "export const MAX_REFERENCE_EXPANSION_DEPTH",
