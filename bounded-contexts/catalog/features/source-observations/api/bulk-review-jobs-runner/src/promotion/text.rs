@@ -476,7 +476,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "const scrydexCardBack = ",
             "\nfunction sanitizeTcgdexCardPayload(",
-            0x0000_0000_0000_0000,
+            0x4630_1769_2c70_5e3c,
         ),
         (
             TCGDEX,

@@ -800,7 +800,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "function buildImageDisclaimer(",
             "\n}\n",
-            0x0000_0000_0000_0002,
+            0x1086_2e3d_417f_907d,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x8fe4_409f_3a20_6f82),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
