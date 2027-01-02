@@ -60,6 +60,8 @@ An item's document takes a Blueprint's name and, as its list of Dimension option
 - Ten such rows count as one item of the budget, so one call takes up to 5,000, and it begins no further statement after ten seconds. Site, cursor and order are those of the full refresh, so whoever refreshes in full goes on from the cursor, and the other way round.
 - `Turn::passes_on` says that a later event which is stored refreshes the same items. The event's write is done and its site saved as completed.
 
+Such an event repairs nothing else, which the incumbent's full refresh does in passing. A row that is missing stays so. An item applied before its Blueprint was created, which takes a quarantine and an operator's retry, has no Blueprint name in its row until its own next event, a new name or a rebuild.
+
 Results and counts are both read from the rows. Until the last of a Blueprint's rows is written, those not yet reached still have the old list: a filter by an option just allowed does not find them yet, and one by an option just taken away still does. That is so for every fan-out.
 
 - Query replies, cursor records and target rows require named objects, never positional arrays. This includes affected item IDs, related reference IDs, returned container IDs and pre-write slug rows. A missing slug row means no redirect; a present row must have a string slug.
