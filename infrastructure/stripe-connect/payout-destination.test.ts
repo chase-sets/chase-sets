@@ -65,7 +65,9 @@ describe.each(["v1", "v2"] as const)("payout destination of an Accounts %s accou
         : {
             configuration: {
               recipient: {
-                capabilities: { stripe_balance: { stripe_transfers: { status: "active" }, payouts: { status: "active" } } },
+                capabilities: {
+                  stripe_balance: { stripe_transfers: { status: "active" }, payouts: { status: "active" } },
+                },
               },
             },
           };
