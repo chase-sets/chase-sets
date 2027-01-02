@@ -41,6 +41,8 @@ const EVIDENCE: [&str; 5] = [
 const FIELD: usize = 256;
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const UNITS: i64 = 1_000_000;
+/// The member with the seller's listings with photos.
+const CUSTOMS: &str = "customListings";
 /// How many rows one statement stores.
 const PAGE: usize = 1_000;
 
@@ -59,6 +61,9 @@ pub struct Snapshot<'v> {
     /// The sha256 of its file.
     pub file: String,
     rows: Vec<&'v RawValue>,
+    /// The seller's listings with photos. None is a connector that does not report them,
+    /// which is not one that reports that there are none.
+    customs: Option<Vec<&'v RawValue>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -97,9 +102,14 @@ impl<'v> Snapshot<'v> {
                 "parsedRowCount",
                 "completeness",
                 "rows",
+                CUSTOMS,
             ],
         )?;
         let rows: Vec<&RawValue> = serde_json::from_str(parsed.remove("rows")?.get()).ok()?;
+        let customs: Option<Vec<&RawValue>> = match parsed.remove(CUSTOMS) {
+            Some(customs) => Some(serde_json::from_str(customs.get()).ok()?),
+            None => None,
+        };
         let parsed = parsed.into_iter();
         let parsed =
             parsed.map(|(name, said)| Some((name, serde_json::from_str(said.get()).ok()?)));
@@ -116,12 +126,20 @@ impl<'v> Snapshot<'v> {
         {
             return None;
         }
-        // What it takes as the incumbent writes it: all but its rows, those, and the
-        // commas between them. This bounds each of its texts too.
+        let records = rows.len() + customs.as_ref().map_or(0, Vec::len);
+        if i64::try_from(records).ok()? > limits.records {
+            return None;
+        }
+        // What it takes as the incumbent writes it: all but its rows and its listings with
+        // photos, those, and the commas between them. This bounds each of its texts too.
         parsed.insert("rows".into(), json!([]));
+        if customs.is_some() {
+            parsed.insert(CUSTOMS.into(), json!([]));
+        }
         let without = json!({ "parsed": parsed, "fileSha256": file, "capturedAt": captured_at });
         let mut bytes = js::stringify(&without).len() + rows.len() - 1;
         let mut listed = HashSet::with_capacity(rows.len());
+        let mut numbers = HashSet::new();
         let mut last = 1;
         for stored in &rows {
             let stored: Value = serde_json::from_str(stored.get()).ok()?;
@@ -131,16 +149,52 @@ impl<'v> Snapshot<'v> {
                 return None;
             }
             last = row.number;
+            if customs.is_some() {
+                numbers.insert(last);
+            }
+        }
+        if let Some(customs) = &customs {
+            bytes += customs.len().saturating_sub(1);
+            let mut named = HashSet::with_capacity(customs.len());
+            let mut last = 1;
+            for stored in customs {
+                let stored: Value = serde_json::from_str(stored.get()).ok()?;
+                bytes += js::stringify(&stored).len();
+                let (id, number) = custom(&stored, last)?;
+                if !named.insert(id.to_owned()) || numbers.contains(&number) {
+                    return None;
+                }
+                last = number;
+            }
         }
         (i64::try_from(bytes).ok()? <= limits.bytes).then_some(Self {
             captured_at,
             file,
             rows,
+            customs,
         })
     }
 
+    /// How many rows are stock. A listing with photos is none of them.
     pub fn count(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The seller's listings with photos as a JSON list, as they are stored.
+    pub fn customs(&self) -> Result<Option<String>, serde_json::Error> {
+        let Some(customs) = &self.customs else {
+            return Ok(None);
+        };
+        let mut text = String::from("[");
+        for stored in customs {
+            if text.len() > 1 {
+                text.push(',');
+            }
+            let stored: Value = serde_json::from_str(stored.get())?;
+            text.push_str(&js::stringify(&stored));
+        }
+        text.push(']');
+        Ok(Some(text))
     }
 
     /// What `of` makes of the row at a place.
@@ -285,6 +339,64 @@ impl<'v> Row<'v> {
             number: whole(row.get("rowNumber")?, last + 1, SAFE_INTEGER)?,
         })
     }
+}
+
+/// `assertCustomListings` of one: its number at TCGplayer and that of its row. None is one the
+/// incumbent refuses, or one that does not come after `last`.
+fn custom(stored: &Value, last: i64) -> Option<(&str, i64)> {
+    let listing = closed(
+        stored,
+        &[
+            "externalId",
+            "productLine",
+            "setName",
+            "productName",
+            "title",
+            "number",
+            "conditionText",
+            "quantity",
+            "priceAmountText",
+            "priceAmountMinor",
+            "photoUrl",
+            "rowNumber",
+        ],
+    )?;
+    let id = text(listing.get("externalId")?)?;
+    let digits = id.strip_prefix("C-")?;
+    if !(1..=32).contains(&digits.len()) || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    for name in [
+        "productLine",
+        "setName",
+        "productName",
+        "title",
+        "number",
+        "priceAmountText",
+    ] {
+        text(listing.get(name)?)?;
+    }
+    let is_none_or = |name: &str, is: &dyn Fn(&Value) -> bool| {
+        let value = listing.get(name);
+        value.is_some_and(|value| value.is_null() || is(value))
+    };
+    let is_whole = |most| move |value: &Value| whole(value, 0, most).is_some();
+    let is_taken = is_none_or("conditionText", &|value| text(value).is_some())
+        && is_none_or("quantity", &is_whole(UNITS))
+        && is_none_or("priceAmountMinor", &is_whole(SAFE_INTEGER))
+        && is_none_or("photoUrl", &|value| text(value).is_some_and(is_picture));
+    let number = whole(listing.get("rowNumber")?, last + 1, SAFE_INTEGER)?;
+    is_taken.then_some((id, number))
+}
+
+/// Whether an address is https, and has neither a query nor a name before its host.
+fn is_picture(address: &str) -> bool {
+    let rest = address.strip_prefix("https://");
+    let Some((host, path)) = rest.and_then(|rest| rest.split_once('/')) else {
+        return false;
+    };
+    let is_plain = |c: char| !matches!(c, '?' | '#') && !js::is_whitespace(c);
+    !host.is_empty() && host.chars().all(|c| c != '@' && is_plain(c)) && path.chars().all(is_plain)
 }
 
 /// `liveExportSnapshotId`: the same event always names the same snapshot.

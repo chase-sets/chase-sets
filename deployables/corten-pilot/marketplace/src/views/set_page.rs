@@ -17,6 +17,7 @@ use super::search_page::ItemCards;
 use crate::{
     api::SetPage as Set,
     app::url,
+    items::Market,
     search::{Filter, Kind, Terms},
     text::{Pilot, SearchMsg, pilot},
 };
@@ -85,7 +86,7 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
                     <p><a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a></p>
                 </EmptyState>
             } else {
-                <ItemCards t={t} items={&set.items} shelf={false} from={None} />
+                <ItemCards t={t} items={&set.items} shelf={false} from={None} market={Market::Buy} />
                 if more {
                     <p class={More}>
                         <a class={outline()} href={&browse_all(set)}>{t.set_browse_all_cards_in_this_set(set.item_count)}</a>

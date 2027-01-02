@@ -66,6 +66,23 @@ const listing = (n: number, more: Row = {}) => ({
   rowNumber: n + 1,
   ...more,
 });
+/** One the seller has with photos of their own, which is no row of the export. */
+const photographed = (n: number, more: Row = {}) => ({
+  externalId: `C-${n}`,
+  productLine: "Pokemon",
+  setName: "\u00dcn\u00efted \u{1f0cf}",
+  productName: "Glurak",
+  title: "Graded 9",
+  number: "4/102",
+  conditionText: "Near Mint",
+  quantity: 1,
+  priceAmountText: "120.00",
+  priceAmountMinor: 12_000,
+  photoUrl: `https://pictures.example.test/${n}.jpg`,
+  rowNumber: n + 1,
+  ...more,
+});
+const withPhotos = (...customListings: unknown[]) => snapshot([listing(1)], { customListings });
 const snapshot = (rows: readonly Row[], parsed: Row = {}, more: Row = {}) => ({
   parsed: {
     kind: "parsed",
@@ -150,14 +167,29 @@ export async function kept(bench: Bench) {
         snapshot([listing(1), listing(2, { conditionText: null, priceAmountMinor: null }), listing(5)]),
       ),
     );
-    await keeps(bench, "all of it", connection, 9);
+    await brought("an export without listings with photos", sheet("orders:9", withPhotos()));
+    const unknown = {
+      conditionText: null,
+      quantity: null,
+      priceAmountText: "",
+      priceAmountMinor: null,
+      photoUrl: null,
+    };
+    await brought(
+      "an export with listings with photos",
+      sheet(
+        "orders:10",
+        withPhotos(photographed(2), photographed(5, { ...unknown, externalId: `C-${"0".repeat(32)}` })),
+      ),
+    );
+    await keeps(bench, "all of it", connection, 11);
 
     await held.goesOn(bench, connection, "paused");
     await brought("an order in a pause", order("orders:7"));
     await held.belongs(bench, 1, "revoked");
     await brought("an order of who left", order("orders:8"));
     await held.belongs(bench, 1, "active");
-    await keeps(bench, "what came later", connection, 11);
+    await keeps(bench, "what came later", connection, 13);
     await held.shows(bench, connection, "paired", door);
   }
   await alike(bench, "after everything that was brought");
@@ -214,6 +246,20 @@ export async function malformed(bench: Bench) {
     "a listing with half of one": sheet("a", snapshot([listing(1, { totalQuantity: 0.5 })])),
     "a listing with a NUL": sheet("a", snapshot([listing(1, { conditionText: "a\0" })])),
     "a listing with another column": sheet("a", snapshot([listing(1, { referenceColumns: { Other: "1" } })])),
+    "listings with photos that are no list": sheet("a", snapshot([listing(1)], { customListings: null })),
+    "listings with photos alone": sheet("a", snapshot([], { customListings: [photographed(2)] })),
+    "a listing with photos that is nothing": sheet("a", withPhotos(null)),
+    "a listing with photos and something else": sheet("a", withPhotos(photographed(2, { more: 1 }))),
+    "a listing with photos without its price": sheet("a", withPhotos(photographed(2, { priceAmountMinor: undefined }))),
+    "one listing with photos twice": sheet("a", withPhotos(photographed(2), photographed(3, { externalId: "C-2" }))),
+    "listings with photos out of order": sheet("a", withPhotos(photographed(3), photographed(2))),
+    "a listing with photos in the place of a row": sheet("a", withPhotos(photographed(1))),
+    "a listing with photos of a product's number": sheet("a", withPhotos(photographed(2, { externalId: "2" }))),
+    "a number too long": sheet("a", withPhotos(photographed(2, { externalId: `C-${"1".repeat(33)}` }))),
+    "a photo's address with a query": sheet("a", withPhotos(photographed(2, { photoUrl: "https://a.test/b?c" }))),
+    "a photo's address that is not safe": sheet("a", withPhotos(photographed(2, { photoUrl: "http://a.test/b" }))),
+    "too many of a listing with photos": sheet("a", withPhotos(photographed(2, { quantity: 1_000_001 }))),
+    "a listing with photos with a NUL": sheet("a", withPhotos(photographed(2, { title: "a\0" }))),
   };
   for (const [name, body] of Object.entries(bodies)) await no(name, body);
   await says(
@@ -240,6 +286,9 @@ export async function malformed(bench: Bench) {
   await takes(bench, "as many as there may be", brings(access, connection, order("two", [{}, {}])), "front");
   await no("one more than that", order("three", [{}, {}, {}]));
   await no("an export of one more", sheet("four", snapshot([listing(1), listing(2), listing(3)])));
+  await no("one more with photos", sheet("four", withPhotos(photographed(2), photographed(3))));
+  const both = brings(access, connection, sheet("four", withPhotos(photographed(2))));
+  await takes(bench, "as many with one with photos", both, "front");
   const long = JSON.stringify(order("long", [{ a: "here" }])).replace('"here"', `[${"1e9,".repeat(200_000)}1]`);
   const goesOn = (name: string, status: number) =>
     bench.compare.same(name, status, brings(access, connection, long), { relayed: true });

@@ -16,7 +16,7 @@ import {
   tcgplayerExternalListingId,
   type ComposedTcgplayerReservation,
 } from "../domain/composition";
-import { parseTcgplayerFullExport } from "../domain/csv";
+import { parseTcgplayerFullExportWithDiagnostics } from "../domain/csv";
 import {
   ChannelSyncRunError,
   tcgplayerLocalSnapshotRowCeiling,
@@ -203,17 +203,18 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
       throw new Error("capturedAtSource is invalid.");
     }
     const existingPin = input.surface === "staged" ? await readSchemaPin(dependencies.db, input.connectionId) : null;
-    const parsed = parseTcgplayerFullExport(
+    const read = parseTcgplayerFullExportWithDiagnostics(
       { csv: input.csv, surface: input.surface, pinnedSchema: existingPin },
       input.limits,
     );
-    if (parsed.kind === "refused") return parsed;
+    if (!("parsed" in read)) return read;
+    const { parsed, customListings } = read;
     const snapshot = await withPgTransaction(dependencies.db, async (db) => {
       const persisted = await persistTcgplayerExportSnapshot(db, {
         snapshotId: input.snapshotId,
         connectionId: input.connectionId,
         surface: input.surface,
-        parsed,
+        parsed: input.surface === "live" ? { ...parsed, customListings } : parsed,
         ingestedAt: input.ingestedAt,
         capturedAt: input.capturedAt,
         capturedAtSource: input.capturedAtSource,
@@ -733,8 +734,8 @@ export async function persistTcgplayerExportSnapshot(
   }
   await db.query(
     `INSERT INTO channel_inventory_snapshots
-     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
-     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6,$7,$8)`,
+     (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source,custom_listings)
+     VALUES ($1,$2,$3,'tcgplayer',$4,$5,'unverified',$6,$7,$8,$9::jsonb)`,
     [
       input.snapshotId,
       snapshotGeneration,
@@ -744,6 +745,7 @@ export async function persistTcgplayerExportSnapshot(
       input.ingestedAt,
       input.capturedAt,
       input.capturedAtSource,
+      parsed.customListings ? JSON.stringify(parsed.customListings) : null,
     ],
   );
   await db.query(
