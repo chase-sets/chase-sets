@@ -144,8 +144,9 @@ describeDb("waits for handled events only", () => {
     const [note] = await append("shop.note-second", [NOTE]);
 
     await expect(read("shop.items", note!)).rejects.toMatchObject(behind(item!));
-    const waited = read("shop.items", note!, { timeoutMs: 5_000, pollIntervalMs: 5 });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const looked = firstLook();
+    const waited = read("shop.items", note!, { timeoutMs: 5_000, pollIntervalMs: 5, nowMs: looked.nowMs });
+    await looked.seen;
     // The checkpoint reaches the item and stops short of the note.
     await moveCheckpoint("shop.items", item!);
     await expect(waited).resolves.toMatchObject({ handledEventWaits: { skipped: 0, keptCheckpointRule: 0 } });
@@ -237,8 +238,11 @@ describeDb("waits for handled events only", () => {
   it("returns to the checkpoint rule when the checkpoint is reset during the wait", async () => {
     const [item] = await append("shop.item-second", [ITEM]);
     const [note] = await append("shop.note-second", [NOTE]);
-    const waited = read("shop.items", note!, { timeoutMs: 500, pollIntervalMs: 5 }).catch((error) => error);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const looked = firstLook();
+    const waited = read("shop.items", note!, { timeoutMs: 500, pollIntervalMs: 5, nowMs: looked.nowMs }).catch(
+      (error) => error,
+    );
+    await looked.seen;
     await moveCheckpoint("shop.items", "1");
     expect(await waited).toMatchObject(behind(note!));
     expect(BigInt(item!)).toBeLessThan(BigInt(note!));
@@ -425,6 +429,24 @@ function createRuntime(pools: Pools) {
     { contextName: "shop", module: shopModule, pool: pools.shop, ports: {} },
     { contextName: "desk", module: deskModule, pool: pools.desk, ports: {} },
   ]);
+}
+
+/** A clock for a wait, which also tells when the wait has looked once and found the projection behind. */
+function firstLook() {
+  let reads = 0;
+  let found = (): void => undefined;
+  const seen = new Promise<void>((resolve) => {
+    found = resolve;
+  });
+  return {
+    seen,
+    // A wait reads the clock when it starts, and again after each look that leaves something pending.
+    nowMs: () => {
+      reads += 1;
+      if (reads === 2) found();
+      return Date.now();
+    },
+  };
 }
 
 function behind(position: string) {
