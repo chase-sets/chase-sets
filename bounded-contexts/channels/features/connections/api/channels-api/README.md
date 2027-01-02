@@ -292,7 +292,12 @@ What the extension relies on, and so what a change here must keep:
 10. With `{}` it learns in `X-Channel-Connection-State` whether its connection works, and in
     `X-Channel-Required-Lease-Ms` how long work lasts, if its access ends before that. `pollWindowSeconds` tells when
     to come again. All of that follows the policy `channels.connector-transport`; while that cannot be read the answer
-    is 503.
+    is 503. A new connection whose row is not written yet is told that there is nothing for it, which is logged, and
+    the extension comes again. Whatever is answered as `unavailable` is logged as
+    `channel-connector.unavailable` with the route and the connection, where that is known. What failed is logged
+    before that as `channel-connector.failed`, without any value from a request or a row.
+    Where a request went well and only its audit row could not be stored, the log has `channel-connector.not-noted`
+    instead of both.
 11. An order, how one is sent, and an export are kept once for each connection, kind and `externalReference`, as they
     came. The answer is 202 `{}`, also for one that was brought before, whatever it says now. A worker reads them in
     the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
