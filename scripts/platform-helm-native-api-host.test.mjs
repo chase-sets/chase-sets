@@ -622,6 +622,31 @@ describe("the platform API's native host in its pod", () => {
     expect(refused.stderr).toContain("nativeHost.componentEnv names DATABASE_URL_NOWHERE, which platform-api does not");
   });
 
+  it("gives a setting under the name the host knows it by, from the same place as its component", () => {
+    const names = { [stripeKey]: "STRIPE_SECRET_KEY", NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL" };
+    const staging = nativeApiStagingHost.nativeHost;
+    const values = (nativeHost) => {
+      const all = buildPlatformHelmStagingValues();
+      const global = { ...all.global, envOverrides: { ...all.global?.envOverrides, STRIPE_API_BASE_URL: "https://synthetic.test" } };
+      return withApi({ ...all, global }, { nativeHost: { ...staging, ...nativeHost } });
+    };
+    const { containers } = workload(documents(render(values({ componentEnvAs: names })))).spec.template.spec;
+    const [api, native] = containers.map(settings);
+    for (const [as, setting] of Object.entries(names)) {
+      expect(native[as], as).toEqual(api[setting]);
+      expect(native, as).not.toHaveProperty(setting);
+    }
+    expect(native[stripeKey].valueFrom.secretKeyRef.key).toBe("STRIPE_SECRET_KEY");
+    expect(native.NATIVE_STRIPE_API_BASE_URL).toEqual({ value: "https://synthetic.test" });
+
+    const refused = (nativeHost) => render(values(nativeHost)).stderr;
+    expect(refused({ componentEnvAs: { [stripeKey]: "STRIPE_NOWHERE" } })).toContain(
+      "nativeHost.componentEnvAs names STRIPE_NOWHERE, which platform-api does not set",
+    );
+    const twice = { componentEnvAs: { NODE_ENV: "STRIPE_SECRET_KEY" } };
+    expect(refused(twice)).toContain("nativeHost.componentEnv and nativeHost.componentEnvAs both name NODE_ENV");
+  });
+
   it("leaves every path under /health to the TypeScript API, which the ingress and a canary's analysis ask", () => {
     const analysis = documents(render(buildPlatformHelmStagingValues())).find((one) => one.kind === "AnalysisTemplate");
     expect(analysis.spec.metrics[0].provider.web.url).toMatch(/:8080\/health\/ready$/);

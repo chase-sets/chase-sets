@@ -111,7 +111,7 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- $componentEnvOverrides := default dict .component.envOverrides -}}
 {{- $nativeHost := default dict .component.nativeHost -}}
 {{- range .component.env }}
-- name: {{ .name | quote }}
+- name: {{ default .name .as | quote }}
   {{- if eq .name "CHASE_SETS_DEPLOYMENT_INSTANCE" }}
   value: {{ list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson | quote }}
   {{- else if eq .name "CHASE_SETS_IMPLEMENTATION_SHA" }}
@@ -171,8 +171,9 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 
 {{- /*
   What a native host gets besides its port and its upstream. nativeHost.componentEnv names settings
-  of its component, so a value or a secret has one source; nativeHost.env holds the host's own. HOSTS
-  is every name the component is called by: its Service, and each ingress host with a path to it.
+  of its component, so a value or a secret has one source. nativeHost.componentEnvAs does the same for
+  those the host knows by another name: the host's name, then the component's. nativeHost.env holds the
+  host's own. HOSTS is every name the component is called by: its Service, and each ingress host with a path to it.
 */ -}}
 {{- define "chase-sets-platform.nativeHostEnv" -}}
 {{- $root := .root -}}
@@ -194,16 +195,26 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
   value: {{ $value | quote }}
 {{- end }}
 {{- $env := list -}}
+{{- $wanted := list -}}
 {{- range $setting := $component.nativeHost.componentEnv -}}
+{{- $wanted = append $wanted (dict "as" $setting "setting" $setting "by" "componentEnv") -}}
+{{- end -}}
+{{- range $as, $setting := $component.nativeHost.componentEnvAs -}}
+{{- if has $as (default list $component.nativeHost.componentEnv) -}}
+{{- fail (printf "nativeHost.componentEnv and nativeHost.componentEnvAs both name %s" $as) -}}
+{{- end -}}
+{{- $wanted = append $wanted (dict "as" $as "setting" $setting "by" "componentEnvAs") -}}
+{{- end -}}
+{{- range $one := $wanted -}}
 {{- $found := false -}}
 {{- range $component.env -}}
-{{- if eq .name $setting -}}
-{{- $env = append $env . -}}
+{{- if eq .name $one.setting -}}
+{{- $env = append $env (merge (dict "as" $one.as) .) -}}
 {{- $found = true -}}
 {{- end -}}
 {{- end -}}
 {{- if not $found -}}
-{{- fail (printf "nativeHost.componentEnv names %s, which %s does not set" $setting $name) -}}
+{{- fail (printf "nativeHost.%s names %s, which %s does not set" $one.by $one.setting $name) -}}
 {{- end -}}
 {{- end -}}
 {{- $shared := dict "kind" $component.kind "env" $env "envOverrides" $component.envOverrides -}}
@@ -507,7 +518,7 @@ containers:
         value: {{ int $component.port | quote }}
       - name: "PLATFORM_API_UPSTREAM"
         value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
-{{- if $nativeHost.componentEnv }}
+{{- if or $nativeHost.componentEnv $nativeHost.componentEnvAs }}
 {{ include "chase-sets-platform.nativeHostEnv" . | trim | indent 6 }}
     {{- if or $managedPostgresCa $nativeHostPreviewCa }}
     volumeMounts:
