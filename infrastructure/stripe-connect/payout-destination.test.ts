@@ -67,7 +67,15 @@ describe.each(["v1", "v2"] as const)("payout destination of an Accounts %s accou
   it("must be there before an account with active payouts counts as ready", async () => {
     const capabilities =
       accountsApi === "v1"
-        ? { capabilities: { transfers: "active", payouts: "active" } }
+        ? {
+            capabilities: { transfers: "active", payouts: "active" },
+            controller: {
+              fees: { payer: "application" },
+              losses: { payments: "application" },
+              requirement_collection: "application",
+              stripe_dashboard: { type: "none" },
+            },
+          }
         : {
             configuration: {
               recipient: {
