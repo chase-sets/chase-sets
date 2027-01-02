@@ -635,6 +635,11 @@ export const doksStagingNativeJobs = [
   "fulfillment.carrier-event-retry",
   "ordering.refunded-order-cancellation",
   "ordering.interrupted-order-release",
+  // These ask Stripe, with the worker's own key: whether its balance covers what accounts are owed, what became of
+  // payments and refunds nobody has finished, and whether an order that is due was paid after all.
+  "settlement.liability-reconciliation",
+  "payments.reconciliation",
+  "ordering.payment-deadline-sweep",
   // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
   "job:discovery.google-shopping-full-sync-jobs.lane-1",
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
