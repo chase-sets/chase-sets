@@ -740,8 +740,11 @@ fn with_special_prints(card: &mut Value, set: &str) {
     if PROMOS.contains(&set) || is_pop || !details.iter().any(is_ordinary_print) {
         return;
     }
-    let is_in_packs =
-        { details.iter() }.any(|of| is_ordinary_print(of) && is_no_subtype(of) && (of["type"] == "normal" || of["type"] == "holo"));
+    let is_in_packs = { details.iter() }.any(|of| {
+        is_ordinary_print(of)
+            && is_no_subtype(of)
+            && (of["type"] == "normal" || of["type"] == "holo")
+    });
     let names: Vec<_> = { details.iter().map(special_print) }
         .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
         .collect();
