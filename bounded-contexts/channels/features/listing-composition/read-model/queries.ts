@@ -150,7 +150,7 @@ export type ListingFactRow = Readonly<{
   catalog_item_id: string;
   price_amount: string | null;
   price_currency_code: string | null;
-  channel_prices: unknown;
+  channel_prices: Readonly<Record<string, unknown>> | null;
   quantity_cap: number;
   selected_options: unknown;
   selected_option_key: string;
@@ -240,7 +240,7 @@ function offeredPrice(listing: ListingFactRow, providerKey: string): ChannelList
   if (currencyCode === null) return { kind: "absent" };
   if (channelPrices === null) return amount === null ? { kind: "absent" } : { kind: "present", amount, currencyCode };
   // Never fall back to the Chase Sets price here: it can be the lower one.
-  const named = record(channelPrices)[providerKey];
+  const named = channelPrices[providerKey];
   return typeof named === "string"
     ? { kind: "present", amount: named, currencyCode, namedForChannel: true }
     : { kind: "absent" };
