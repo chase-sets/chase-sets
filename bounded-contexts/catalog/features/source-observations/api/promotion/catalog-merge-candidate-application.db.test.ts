@@ -2889,7 +2889,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().externalCatalogItemReferences.map(({ externalKey }) => externalKey)).toEqual(["product:1"]);
 
       const before = fixture.itemEvents().length;
-      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
       expect(fixture.itemEvents()).toHaveLength(before);
     });
 
