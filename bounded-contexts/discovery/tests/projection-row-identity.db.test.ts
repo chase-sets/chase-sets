@@ -1350,24 +1350,21 @@ describeDb("discovery projection row identity", () => {
     });
     await apply("category.revised", "category-cat_singles", { key: "cat_singles", name: text("Single cards") });
 
-    const repeats = await pool.query<{ fields: number; pairs: number; slugs: number; held: number }>(
-      `SELECT
-         COUNT(*) FILTER (WHERE (
-           SELECT COUNT(*) <> COUNT(DISTINCT element->>'fieldId')
-           FROM jsonb_array_elements(item.field_filter_values) AS element
-           WHERE COALESCE(element->>'valueType', '') <> 'reference'
-         ))::integer AS fields,
-         COUNT(*) FILTER (WHERE (
-           SELECT COUNT(*) <> COUNT(DISTINCT (element->>'fieldId', element->>'value'))
-           FROM jsonb_array_elements(item.field_filter_values) AS element
-         ))::integer AS pairs,
-         COUNT(*) FILTER (WHERE (
-           SELECT COUNT(*) <> COUNT(DISTINCT slug) FROM jsonb_array_elements_text(item.category_slugs) AS slug
-         ))::integer AS slugs,
-         COALESCE(SUM(jsonb_array_length(item.field_filter_values) + jsonb_array_length(item.category_slugs)), 0)::integer AS held
-       FROM discovery_search_items AS item`,
+    const listed = await pool.query<{ id: string; fields: string[] | null; slugs: string[] }>(
+      `SELECT item.catalog_item_id AS id, item.category_slugs AS slugs,
+              (SELECT jsonb_agg(element->>'fieldId' ORDER BY element->>'fieldId')
+               FROM jsonb_array_elements(item.field_filter_values) AS held(element)) AS fields
+       FROM discovery_search_items AS item
+       ORDER BY item.catalog_item_id`,
     );
-    expect(repeats.rows[0]).toEqual({ fields: 0, pairs: 0, slugs: 0, held: 12 });
+    expect(
+      listed.rows.map(({ id, fields, slugs }) => [id, fields ?? [], slugs.map((slug) => slug.replace(/-[^-]+$/u, ""))]),
+    ).toEqual([
+      ["item_1", ["fld_rarity", "fld_set", "fld_year"], ["single-cards", "promos"]],
+      ["item_2", ["fld_rarity", "fld_year"], ["single-cards"]],
+      ["item_3", ["fld_rarity"], ["single-cards"]],
+      ["item_4", [], []],
+    ]);
 
     // What search answers, beside a count of the distinct items that hold each value.
     const counted = async (params: Parameters<typeof searchDiscoveryItems>[1]) => {
