@@ -117,7 +117,8 @@ jobs:
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Two steps wait up to 30 minutes each for GitHub's API limit, and one of them 30 for the release checks.
+    timeout-minutes: 100
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
@@ -215,7 +216,7 @@ jobs:
       - name: Validate release checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"
+        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}" --wait-for-api-limit
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -3423,7 +3424,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
-          node ./scripts/production-release-marker.mjs publish
+          node ./scripts/production-release-marker.mjs publish --wait-for-api-limit
 
       - name: Write promoted release handoff
         if: steps.production_marker.outputs.marker_updated == 'true'

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { apiLimit, githubRequest } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 export const RELEASE_DISPATCH_SOURCES = Object.freeze(["automatic", "manual", "recovery", "emergency"]);
@@ -150,15 +150,6 @@ export function automaticDispatchCreatedAt(run, contract) {
   return run.created_at;
 }
 
-function readDispatchRun(repository, runId) {
-  const output = execFileSync("gh", ["api", `repos/${repository}/actions/runs/${runId}`], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  return JSON.parse(output);
-}
-
 async function main() {
   const { GITHUB_OUTPUT, GITHUB_REPOSITORY, RELEASE_REF, STAGING_RECOVERY_ONLY } = process.env;
   const result = validateReleaseDispatchContract(parseReleaseDispatchContractArgs(process.argv.slice(2)));
@@ -171,9 +162,10 @@ async function main() {
   console.log(`Validated ${contract.source} release dispatch for ${contract.releaseCommit}.`);
   if (STAGING_RECOVERY_ONLY === "true" && RELEASE_REF?.toLowerCase() !== contract.releaseCommit)
     throw new Error("Staging-only recovery must resolve to the requested commit SHA.");
+  const run = `repos/${GITHUB_REPOSITORY}/actions/runs/${contract.dispatchRunId}`;
   const createdAt =
     contract.source === "automatic"
-      ? automaticDispatchCreatedAt(readDispatchRun(GITHUB_REPOSITORY, contract.dispatchRunId), contract)
+      ? automaticDispatchCreatedAt(await (await githubRequest(run, { limit: apiLimit() })).json(), contract)
       : "";
   appendFileSync(GITHUB_OUTPUT, `dispatch_created_at=${createdAt}\n`);
 }

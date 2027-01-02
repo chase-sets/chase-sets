@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createSocialSignInProjectionFreshnessWaiter,
   SOCIAL_SIGN_IN_PROJECTIONS,
@@ -23,22 +23,16 @@ describe("social sign-in projection freshness waiter", () => {
     }
   });
 
-  it.each(SOCIAL_SIGN_IN_PROJECTIONS)("is behind while only %s is, and wakes just that one", async (lagging) => {
+  it.each(SOCIAL_SIGN_IN_PROJECTIONS)("is behind while only %s is", async (lagging) => {
     const positions = new Map<string, string>(SOCIAL_SIGN_IN_PROJECTIONS.map((name) => [name, "5"]));
     positions.set(lagging, "4");
-    const requestWake = vi.fn(async (_input: Readonly<{ requests: readonly unknown[] }>) => 1);
     const wait = createSocialSignInProjectionFreshnessWaiter({
       readProjectionPosition: async (projectionName) => positions.get(projectionName) ?? "0",
-      workSignalGateway: { requestWake },
       timeoutMs: 20,
       pollIntervalMs: 1,
     });
 
     await expect(wait(RECEIPT)).resolves.toBe("behind");
-    expect(requestWake).toHaveBeenCalledTimes(1);
-    expect(requestWake.mock.calls[0][0].requests).toEqual([
-      expect.objectContaining({ projectionName: lagging, targetContextName: "auth", requiredPosition: "5" }),
-    ]);
 
     positions.set(lagging, "5");
     await expect(wait(RECEIPT)).resolves.toBe("fresh");

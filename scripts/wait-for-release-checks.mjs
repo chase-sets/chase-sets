@@ -1,37 +1,30 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { apiLimit, githubRequest } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 const REQUIRED_CHECK = "PR Required";
 const WAIT_SECONDS = 1_800;
 const POLL_SECONDS = 30;
 
-// One JSON object per line, because `gh --paginate` applies --jq to each page separately.
-function readCheckRuns(repository, commit) {
-  const output = execFileSync(
-    "gh",
-    [
-      "api",
-      "--paginate",
-      `repos/${repository}/commits/${commit}/check-runs?per_page=100`,
-      "--jq",
-      ".check_runs[] | {name, status, conclusion, html_url} | tojson",
-    ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
-  );
-  return output
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
+async function readCheckRuns(repository, commit, limit) {
+  const runs = [];
+  for (let page = 1; ; page += 1) {
+    const path = `repos/${repository}/commits/${commit}/check-runs?per_page=100&page=${page}`;
+    const response = await githubRequest(path, { limit });
+    const { total_count: total, check_runs: found } = await response.json();
+    runs.push(...found);
+    if (found.length === 0 || runs.length >= total) return runs;
+  }
 }
 
 // A commit can carry several runs of the check. One success is enough; without one, a finished run
 // that did not succeed refuses the release at once. A failed read refuses it too.
-export async function waitForReleaseChecks({ repository, commit }, dependencies = {}) {
+// `waitForApiLimit` also waits out a used-up API limit, on top of the time the check gets.
+export async function waitForReleaseChecks({ repository, commit, waitForApiLimit = false }, dependencies = {}) {
   const read = dependencies.readCheckRuns ?? readCheckRuns;
   const wait = dependencies.sleep ?? sleep;
   const now = dependencies.now ?? (() => performance.now());
@@ -40,11 +33,15 @@ export async function waitForReleaseChecks({ repository, commit }, dependencies 
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("A repository in owner/name form is required.");
   if (!isCommitSha(commit)) throw new Error("A 40-character release commit SHA is required.");
 
-  const deadline = now() + WAIT_SECONDS * 1_000;
+  let deadline = now() + WAIT_SECONDS * 1_000;
+  const waitLonger = async (ms) => {
+    await wait(ms);
+    deadline += ms;
+  };
+  const limit = waitForApiLimit ? apiLimit({ sleep: waitLonger, log }) : undefined;
   for (;;) {
-    const completed = read(repository, commit).filter(
-      (run) => run.name === REQUIRED_CHECK && run.status === "completed",
-    );
+    const runs = await read(repository, commit, limit);
+    const completed = runs.filter((run) => run.name === REQUIRED_CHECK && run.status === "completed");
     const passed = completed.find((run) => run.conclusion === "success");
     if (passed) {
       log(`Validated ${REQUIRED_CHECK}: ${passed.html_url}`);
@@ -67,6 +64,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
     await waitForReleaseChecks({
       repository: readEnv("GITHUB_REPOSITORY"),
       commit: readOption(process.argv.slice(2), "--release-commit"),
+      waitForApiLimit: process.argv.includes("--wait-for-api-limit"),
     });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

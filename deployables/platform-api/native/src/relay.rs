@@ -7,7 +7,8 @@
 use crate::{
     errors,
     native::{HandedOver, Matched, Native, SLOW},
-    ownership::Ownership,
+    observe::Handovers,
+    ownership::{Left, Ownership, Why},
 };
 use chase_sets_api_mounts::Answer;
 use chase_sets_platform_control_api::health;
@@ -106,6 +107,7 @@ struct Shared {
     upstream: Upstream,
     ownership: Ownership,
     native: Native,
+    handovers: Handovers,
     client: Client<HttpConnector, Body>,
     carried: Arc<Semaphore>,
 }
@@ -115,7 +117,12 @@ struct Shared {
 pub struct Relay(Arc<Shared>);
 
 impl Relay {
-    pub fn new(upstream: Upstream, ownership: Ownership, native: Native) -> Self {
+    pub fn new(
+        upstream: Upstream,
+        ownership: Ownership,
+        native: Native,
+        handovers: Handovers,
+    ) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
         connector.set_nodelay(true);
@@ -132,14 +139,19 @@ impl Relay {
             upstream,
             ownership,
             native,
+            handovers,
             client,
             carried: Arc::new(Semaphore::new(CARRIED)),
         }))
     }
 
     /// Sends a request on and passes its answer back, if there is a place for one of its length. A read
-    /// without one is told to come again. A write may have been done, so its answer is passed on.
-    async fn pass(&self, request: Request) -> Response {
+    /// without one is told to come again. A write may have been done, so its answer is passed on. Every request
+    /// for the TypeScript API comes through here, where it is counted, and refused if the host is to answer alone.
+    async fn pass(&self, request: Request, left: Left) -> Response {
+        if !self.0.handovers.count(request.method(), left) {
+            return not_native();
+        }
         let is_read = [Method::GET, Method::HEAD].contains(request.method());
         let answer = self.forward(request).await;
         if !is_long(&answer) {
@@ -269,11 +281,23 @@ async fn in_turn(
 /// The TypeScript API did not answer. A request that was already written may still have taken
 /// effect, so a caller treats a refused write as one with an unknown outcome.
 fn unavailable() -> Response {
-    let mut response = errors::failure(
+    unkept(errors::failure(
         StatusCode::BAD_GATEWAY,
         "upstream_unavailable",
         "The service is temporarily unavailable. Please try again.",
-    );
+    ))
+}
+
+/// Only the TypeScript API could answer, and this host does not ask it. Nothing was done.
+fn not_native() -> Response {
+    unkept(errors::failure(
+        StatusCode::NOT_IMPLEMENTED,
+        "not_native",
+        "This request cannot be answered here.",
+    ))
+}
+
+fn unkept(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -344,51 +368,65 @@ where
         }
         let path = request.uri().path();
         let (query, headers) = (request.uri().query(), request.headers());
-        if let Some(owned) = (self.relay.0.ownership).route(request.method(), path, query, headers)
-        {
-            let relay = self.relay.clone();
-            let native = relay.0.native.clone();
-            let mut again = again(&request);
-            if native.is_slow(&owned)
-                && let Some(asked) = request.uri().path_and_query()
-                && let Ok(asked) = format!("{SLOW}{asked}").parse()
-            {
-                *request.uri_mut() = asked;
-            }
-            request.extensions_mut().insert(Matched { native, owned });
-            let answering = self.inner.call(request);
-            return Box::pin(async move {
-                let mut response = answering.await?;
-                let Some(HandedOver {
-                    body,
-                    unread,
-                    kept,
-                    turn,
-                }) = response.extensions_mut().remove()
-                else {
-                    return Ok(response);
-                };
-                if let Some(body) = body {
-                    *again.body_mut() = body.into();
-                } else if let Some(body) = unread.and_then(|unread| unread.take()) {
-                    *again.body_mut() = body;
-                }
-                Ok(match turn {
-                    Some(turn) => {
-                        let forward = async move {
-                            let answer = relay.pass(again).await;
-                            // The room of a body, which has been sent now.
-                            drop(kept);
-                            answer
-                        };
-                        in_turn(turn, forward, [IN_TURN_TIMEOUT, TURN_LIMIT]).await
-                    }
-                    None => relay.pass(again).await,
-                })
-            });
-        }
         let relay = self.relay.clone();
-        Box::pin(async move { Ok(relay.pass(request).await) })
+        let owned = match (relay.0.ownership).decide(request.method(), path, query, headers) {
+            Ok(owned) => owned,
+            Err(mut left) => {
+                if left.route.is_none() && path.starts_with(HEALTH) {
+                    let named = format!("/api{path}");
+                    let ownership = &relay.0.ownership;
+                    let named = ownership.decide(request.method(), &named, query, headers);
+                    left = named.err().unwrap_or(left);
+                }
+                return Box::pin(async move { Ok(relay.pass(request, left).await) });
+            }
+        };
+        let native = relay.0.native.clone();
+        let mut again = again(&request);
+        if native.is_slow(&owned)
+            && let Some(asked) = request.uri().path_and_query()
+            && let Ok(asked) = format!("{SLOW}{asked}").parse()
+        {
+            *request.uri_mut() = asked;
+        }
+        request.extensions_mut().insert(Matched { native, owned });
+        let answering = self.inner.call(request);
+        Box::pin(async move {
+            let mut response = answering.await?;
+            let Some(HandedOver {
+                body,
+                unread,
+                kept,
+                turn,
+            }) = response.extensions_mut().remove()
+            else {
+                return Ok(response);
+            };
+            if let Some(body) = body {
+                *again.body_mut() = body.into();
+            } else if let Some(body) = unread.and_then(|unread| unread.take()) {
+                *again.body_mut() = body;
+            }
+            let why = if turn.is_some() {
+                Why::NoRoom
+            } else {
+                Why::Handler
+            };
+            let route = Some(owned.rule.path);
+            let left = Left { route, why };
+            Ok(match turn {
+                Some(turn) => {
+                    let forward = async move {
+                        let answer = relay.pass(again, left).await;
+                        // The room of a body, which has been sent now.
+                        drop(kept);
+                        answer
+                    };
+                    in_turn(turn, forward, [IN_TURN_TIMEOUT, TURN_LIMIT]).await
+                }
+                None => relay.pass(again, left).await,
+            })
+        })
     }
 }
 

@@ -37,9 +37,9 @@ function filesOfScan({ cwd, pathspecs }, tracked) {
   });
 }
 
-/** The files a test read, or a file added where it looked, for which Change Scope would not run the test. */
+/** The files a test read or imported, or a file added where it looked, for which Change Scope would not run the test. */
 export function unselectedReads(
-  { test, files, directories, scans },
+  { test, files, directories, scans, imports },
   { workspaces = listWorkspacePackages({ repoRoot }), tracked = trackedFiles() } = {},
 ) {
   const workspacePath = test.split("/").slice(0, 2).join("/");
@@ -50,7 +50,7 @@ export function unselectedReads(
   if (selected("added-file.ts")) return [];
 
   const known = new Set(tracked);
-  const candidates = new Set();
+  const candidates = new Set(imports.filter((file) => known.has(file)));
   for (const scan of scans) for (const file of filesOfScan(scan, tracked)) candidates.add(file);
   for (const directory of directories) {
     // A new workspace also changes pnpm-lock.yaml, which selects every workspace.
@@ -78,7 +78,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(
       `${reads.test} depends on files that Change Scope does not run it for, so a change to them could break main ` +
         `unseen:\n${unselected.map((file) => `  ${file}`).join("\n")}\n` +
-        "Read only this workspace and its dependencies, or add the test to scripts/repository-wide-tests.mjs. If it is slow " +
+        "Import a repository script by its quoted relative path, so that Change Scope finds the import. Otherwise read " +
+        "only this workspace and its dependencies, or add the test to scripts/repository-wide-tests.mjs. If it is slow " +
         "and reads a few named files, add those to foreignTestInputPatterns in scripts/change-scope.mjs instead.",
     );
     process.exitCode = 1;
