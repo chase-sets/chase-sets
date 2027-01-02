@@ -7509,7 +7509,10 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
     assert_eq!(
         sent,
         [
-            ("/api/catalog/provider-scope-mappings/commands".to_owned(), json!({ "intent": "accept", "mappingIds": ["map_1"], "waitingOnly": true })),
+            (
+                "/api/catalog/provider-scope-mappings/commands".to_owned(),
+                json!({ "intent": "accept", "mappingIds": ["map_1"], "waitingOnly": true })
+            ),
             (
                 "/api/catalog/provider-scope-mappings/commands".to_owned(),
                 json!({ "intent": "revoke", "mappingIds": ["map_2"], "reason": "Wrong set" })

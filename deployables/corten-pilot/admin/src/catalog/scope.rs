@@ -748,7 +748,8 @@ pub(crate) async fn coverage(
             };
         }
     };
-    let accepted = reviewed.applied.iter().filter(|one| matches!(one.review_status.as_str(), "accepted" | "auto-accepted")).count();
+    let accepted =
+        reviewed.applied.iter().filter(|one| matches!(one.review_status.as_str(), "accepted" | "auto-accepted")).count();
     let (done, count) = match intent {
         "accept" if accepted == 0 => (ScopeDone::MappingDecided, None),
         "accept" if !input.all.is_empty() => (ScopeDone::AvailableAccepted, Some(accepted as u32)),
