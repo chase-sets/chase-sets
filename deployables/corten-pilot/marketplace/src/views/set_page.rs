@@ -29,7 +29,7 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
     let current = move |edition: Option<&str>| (edition == own).then_some("page");
     // On an edition's page these links lead to the whole of a set, so none of them is this page.
-    let here = |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
+    let here = move |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
     let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
