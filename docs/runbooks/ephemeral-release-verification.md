@@ -14,7 +14,7 @@ With `native_api_alone` the run deploys the API's native host without the Node A
 
 After the smokes, `scripts/native-api-alone-proof.mjs` looks at the API's pods. The run fails if a pod holds another container than `platform-api-native`, if anything but the host runs in it at that moment, if it was restarted, or if its log names a request that the host refused because only the Node API answers it. A path outside every area of the API is told and doesn't fail the run, since anybody can ask a public address for one. The summary also has the most memory the container used. The worker still runs in Node.
 
-The release has to contain the script, so an older `release_ref` fails. A run takes the room of a preview for about ten minutes. `deploy --native-api-alone true` is refused outside a preview, by the script and by the chart.
+A route that the host refuses can first show as a failed smoke. The look at the pods still runs then, and names the route. The release has to contain the script and give the host its key for Stripe, so an older `release_ref` fails. A run takes the room of a preview for about ten minutes. `deploy --native-api-alone true` is refused outside a preview, by the script and by the chart.
 
 ## Evidence and retirement decision
 
