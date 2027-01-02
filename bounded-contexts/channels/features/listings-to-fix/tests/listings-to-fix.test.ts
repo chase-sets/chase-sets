@@ -35,7 +35,7 @@ describe("listings to fix", () => {
     const query = vi.fn(async (_text: string, _values?: readonly unknown[]) => ({ rows: [] }));
     const app = new Hono<ChannelsApiEnv>();
     app.use("*", async (c, next) => {
-      c.set("actor", { userId: "usr_seller", accountId: "acc_seller", permissions: ["channels.view"] });
+      c.set("actor", { accountId: "acc_seller", permissions: ["channels.view"] });
       await next();
     });
     app.route("/", listingsToFixRoutes({ query } as never));
