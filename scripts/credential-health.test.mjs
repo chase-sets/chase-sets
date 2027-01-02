@@ -222,6 +222,18 @@ describe("credential health classifier (AC2)", () => {
     ]);
   });
 
+  it.each([
+    [null, "success", []],
+    [0.5, "success", []],
+    [1, "failure", ["expired-on-demand-credential-still-set"]],
+  ])("requires cleanup, not renewal, for an on-demand credential at age %s", (age, level, reasons) => {
+    const name = "ENVIRONMENT_SECRETS_TOKEN";
+    const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
+    const inventory = inventoryOf([raw.secrets.find((secret) => secret.name === name)]);
+    const report = classify(inventory, metadataOf({ production: age === null ? [] : [[name, daysAgo(age)]] }));
+    expect(report.groups[0]).toMatchObject({ name, level, reasons });
+  });
+
   it("retains the Bitwarden-only staging persona missing-from-scope warning", () => {
     const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
     const name = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET";

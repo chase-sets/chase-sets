@@ -84,6 +84,7 @@ describe("credential inventory check (AC1)", () => {
     expect(inventory.byName.has("PROJECTS_TOKEN")).toBe(false);
     expect(inventory.byName.get("ENVIRONMENT_SECRETS_TOKEN")).toMatchObject({
       scope: ["production"],
+      rotation: "on-demand",
       providerExpiryDays: 1,
       maxAgeDays: null,
       liveness: null,
@@ -154,7 +155,7 @@ describe("credential inventory check (AC1)", () => {
     [
       "an unknown rotation",
       { rotation: "manual" },
-      "ALPHA_TOKEN: rotation must be automatic, assisted or external-owner",
+      "ALPHA_TOKEN: rotation must be one of: automatic, assisted, external-owner, on-demand",
     ],
     [
       "external-owner without an owner",

@@ -143,21 +143,22 @@ describe("production Stripe webhook endpoint creation workflow", () => {
     expect(createWorkflow).toContain("STRIPE_WEBHOOK_SECRET_PREVIOUS: ${{ secrets.STRIPE_WEBHOOK_SECRET_PREVIOUS }}");
   });
 
-  it("requires an on-demand GitHub token before running either signing-key write, not for completion", () => {
-    for (const [operation, phase] of [
-      ["create-canonical", "complete"],
-      ["replace-version", "prepare"],
-    ]) {
-      const inputs = { OPERATION: operation, PHASE: phase };
-      const rejected = runCompletionShell(tmpdir(), inputs);
-      expect(rejected.status, rejected.error?.message ?? rejected.stderr).toBe(1);
-      expect(rejected.stderr).toContain("Missing production ENVIRONMENT_SECRETS_TOKEN");
-      expect(rejected.stderr).toContain("one-day fine-grained GitHub token");
-      expect(rejected.stdout).toBe("");
-      const allowed = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic" });
-      expect(allowed.status, allowed.error?.message ?? allowed.stderr).toBe(0);
-      expect(allowed.stdout).toContain(operation);
-    }
+  it.each([
+    ["create-canonical", "complete"],
+    ["replace-version", "prepare"],
+  ])("requires an on-demand GitHub token before running %s in %s", (operation, phase) => {
+    const inputs = { OPERATION: operation, PHASE: phase };
+    const rejected = runCompletionShell(tmpdir(), inputs);
+    expect(rejected.status, rejected.error?.message ?? rejected.stderr).toBe(1);
+    expect(rejected.stderr).toContain("Missing production ENVIRONMENT_SECRETS_TOKEN");
+    expect(rejected.stderr).toContain("one-day fine-grained GitHub token");
+    expect(rejected.stdout).toBe("");
+    const allowed = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic" });
+    expect(allowed.status, allowed.error?.message ?? allowed.stderr).toBe(0);
+    expect(allowed.stdout).toContain(operation);
+  });
+
+  it("permits replacement completion without the GitHub token", () => {
     const completion = runCompletionShell(tmpdir());
     expect(completion.status, completion.error?.message ?? completion.stderr).toBe(0);
     expect(completion.stdout).toContain("complete");

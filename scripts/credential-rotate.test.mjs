@@ -221,18 +221,18 @@ describe("credential:rotate registration", () => {
     expect(SUBCOMMANDS["credential:rotate"].script).toBe("credential-rotate.mjs");
   });
 
-  it("dry-runs PROJECTS_TOKEN through the ops entry point against the checked-in inventory", () => {
+  it.each([
+    ["PROJECTS_TOKEN", "does not name a credential inventory entry"],
+    ["ENVIRONMENT_SECRETS_TOKEN", "rotation on-demand"],
+  ])("refuses %s through the assisted ops entry point", (secret, reason) => {
     const result = gh.actual.spawnSync(
       process.execPath,
-      ["scripts/ops.mjs", "credential:rotate", "--secret", "PROJECTS_TOKEN", "--dry-run"],
+      ["scripts/ops.mjs", "credential:rotate", "--secret", secret, "--dry-run"],
       { cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("gh secret set PROJECTS_TOKEN");
-    expect(result.stdout).toContain("liveness github-token");
-    expect(result.stdout).toContain("gh workflow run platform-credential-health.yml --ref main");
-    expect(result.stdout).toContain("gh workflow run project-status-sync.yml --ref main");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(reason);
   });
 
   it("refuses the automatic DIGITALOCEAN_READONLY_TOKEN through the assisted ops entry point", () => {
