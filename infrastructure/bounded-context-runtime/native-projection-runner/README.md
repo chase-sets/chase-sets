@@ -287,7 +287,8 @@ counted and hashed so that a changed fixture is told as one.
 - Not set: both sides run and are compared as before. Where there is a file, TypeScript has to do what it says.
 - `write`: the same, and the file is written once the test has passed. Run it on PostgreSQL 16 and on 18: the second run
   has to do what the first wrote, or it fails. The workflow `Native Parity` does both with `recorded` set to `write`, and
-  hands over the files as the artifact `recorded-parity` where both servers wrote the same.
+  hands over the files as the artifact `recorded-parity` where both servers wrote the same. Where one test fails there is
+  no such artifact, and each other run's own is `recorded-<number>`.
 - `alone`: TypeScript does not run, and the native side is compared with the file. A file that only one of the two
   servers wrote is refused.
 

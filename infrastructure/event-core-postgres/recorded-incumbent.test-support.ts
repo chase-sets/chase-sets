@@ -60,7 +60,10 @@ export const countedTablesSql = `SELECT name,rows FROM (
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r'
   ) counted WHERE rows>0 ORDER BY name COLLATE "C"`;
 
-/** Ids and times that are the same on every run, for the store that appends a spec's source events, a second apart. */
+/**
+ * Ids and times that are the same on every run, for the store that appends a spec's source events. The times are a second
+ * apart and have milliseconds, which a runner that stores them may not drop.
+ */
 export function fixedEventIdentity(from = Date.UTC(2026, 6, 1)): {
   now: () => IsoUtcTimestamp;
   createEventId: () => EventId;
@@ -69,7 +72,7 @@ export function fixedEventIdentity(from = Date.UTC(2026, 6, 1)): {
   let seconds = 0;
   return {
     createEventId: () => `evt_${String(++ids).padStart(26, "0")}` as EventId,
-    now: () => new Date(from + 1000 * seconds++).toISOString() as IsoUtcTimestamp,
+    now: () => new Date(from + 1000 * seconds++ + 123).toISOString() as IsoUtcTimestamp,
   };
 }
 

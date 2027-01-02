@@ -71,6 +71,7 @@ describe("the runs of a parity dispatch", () => {
     expect(join2(text("16 18"), text("16 18"))).toBe(text("16 18"));
     expect(() => join2(text("16"), text("18", "2"))).toThrow(`${path}: PostgreSQL 16 and 18 did not write the same`);
     expect(() => join2(text("16"))).toThrow("not written on PostgreSQL 16 and 18");
+    expect(() => join2(text("16 18"))).toThrow("not written on PostgreSQL 16 and 18");
     expect(() => join2(text("16 18"), "nothing")).toThrow("did not write the same");
     expect(() => joinRecords(repository({}), repository({}))).toThrow("no run wrote a record");
   });

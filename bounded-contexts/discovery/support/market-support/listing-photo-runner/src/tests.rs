@@ -71,6 +71,7 @@ fn binds_the_registered_manifest_contract_and_checkpoint() {
 
 #[test]
 fn drops_facts_outside_the_window_and_unreadable_times() {
+    assert_eq!(WINDOW_MS, 300_000);
     let at = "2026-12-16T12:00:00.000Z";
     let recorded = 1_797_422_400_000;
     assert!(within_window(at, recorded));
