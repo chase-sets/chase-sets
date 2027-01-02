@@ -146,7 +146,7 @@ pub struct PolicyForm {
     pub from: Option<String>,
     pub knob: Option<String>,
     pub age: Option<String>,
-    pub above_low: Option<String>,
+    pub card_cost: Option<String>,
     pub currency: Option<String>,
     pub floor: Option<String>,
     pub amount: Option<String>,
@@ -171,7 +171,7 @@ impl PolicyForm {
             from: self.from.clone(),
             knob: self.knob.clone(),
             age: self.age.clone(),
-            above_low: self.above_low.clone(),
+            card_cost: self.card_cost.clone(),
             currency: self.currency.clone(),
             floor: self.floor.clone(),
             amount: self.amount.clone(),
@@ -279,10 +279,10 @@ impl Revise {
     /// In a preset's tier, its controls from the body's intent.
     fn simple(&mut self, facts: &RepricingPrerequisites) {
         match (self.tier, repricing_body::recognize(&self.body)) {
-            (Tier::Preset, Some(Source::Preset { preset, knob, age, above_low })) => {
+            (Tier::Preset, Some(Source::Preset { preset, knob, age, card_cost })) => {
                 let controls = preset.controls(facts);
-                let (age, above_low) = (controls.age_days.map(|_| age), controls.offers_low_price_floor.then_some(above_low));
-                self.preset = Some(Editor::of_preset(&self.body, preset, knob, age, above_low));
+                let age = controls.age_days.map(|_| age);
+                self.preset = Some(Editor::of_preset(&self.body, preset, knob, age, card_cost));
             }
             (Tier::Preset, _) => self.tier = Tier::opened(&self.body, |goal, version| facts.selectable(goal, version), None),
             _ => self.preset = None,

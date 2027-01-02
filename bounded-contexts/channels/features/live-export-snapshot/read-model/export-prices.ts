@@ -1,11 +1,10 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { centsToMoneyAmount, roundRational } from "@chase-sets/primitives/money";
 
-/** TCGplayer's own prices of one SKU, in US dollars, as the seller's newest Live export gave them. */
+/** TCGplayer's market price of one SKU, in US dollars, as the seller's newest Live export gave it. */
 export type LiveExportSkuPrices = Readonly<{
   skuId: string;
   marketAmount: string | null;
-  lowAmount: string | null;
   exportedAt: string;
 }>;
 
@@ -22,11 +21,9 @@ export async function readLiveExportPrices(
     external_key: string;
     captured_at: Date;
     market_price: string | null;
-    low_price: string | null;
   }>(
     `SELECT stored.external_key, newest.captured_at,
-       stored.reference_columns->>'TCG Market Price' AS market_price,
-       stored.reference_columns->>'TCG Low Price' AS low_price
+       stored.reference_columns->>'TCG Market Price' AS market_price
      FROM channel_connections AS connection
      CROSS JOIN LATERAL (
        SELECT snapshot.snapshot_id, snapshot.captured_at FROM channel_inventory_snapshots AS snapshot
@@ -50,7 +47,6 @@ export async function readLiveExportPrices(
           {
             skuId,
             marketAmount: dollars(row.market_price),
-            lowAmount: dollars(row.low_price),
             exportedAt: row.captured_at.toISOString(),
           },
         ] as const;

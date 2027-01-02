@@ -14,10 +14,10 @@ describe("authoring intent compatibility", () => {
     expect(repricingPresetControls()).toEqual([
       { preset: "track-market", knob: { min: -25, max: 25, defaultValue: 0 }, ageDays: null },
       {
-        preset: "follow-tcgplayer",
-        knob: { min: -25, max: 25, defaultValue: 0 },
+        preset: "tcgplayer-sales",
+        knob: { min: 0, max: 30, defaultValue: 15 },
         ageDays: null,
-        offersLowPriceFloor: true,
+        costPerCard: { defaultAmount: "0.00", maxAmount: "5.00" },
       },
       { preset: "beat-lowest", knob: { min: 0, max: 15, defaultValue: 2 }, ageDays: null },
       { preset: "premium", knob: { min: 0, max: 30, defaultValue: 5 }, ageDays: null },

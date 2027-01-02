@@ -101,6 +101,27 @@ describe("seller market curve", () => {
   const ago = (price: string, days: number) =>
     sale(price, new Date(Date.parse(asOf) - days * 86_400_000).toISOString());
 
+  it("gives a floor what this condition really went for: its lowest sale and the second ask", () => {
+    const from = evidence([
+      ago("10.00", 1),
+      { ...ago("4.00", 2), quantity: 3, shippingAmount: "1.00" },
+      { ...ago("2.00", 3), condition: "Lightly Played" },
+      { ...ago("1.00", 4), listingType: "ListingWithPhotos" },
+      ago("0.50", 91),
+    ]);
+    const ask = from.supply!.asks[0]!;
+    const asks = ["6.10", "5.00", "9.00"].map((deliveredAmount) => ({ ...ask, deliveredAmount }));
+    const others = [
+      { ...ask, condition: "Lightly Played", deliveredAmount: "1.00" },
+      { ...ask, variant: "Holofoil", deliveredAmount: "1.50" },
+    ];
+    const supplied = (own: readonly (typeof ask)[]) => build({ ...from, supply: { ...from.supply!, asks: [...own, ...others] } })!;
+    const { floorEvidence } = supplied(asks);
+    expect(floorEvidence.secondAskAmount).toBe(6.1);
+    expect(floorEvidence.lowestSaleAmount).toBe(4);
+    expect(supplied(asks.slice(0, 1)).floorEvidence.secondAskAmount).toBeNull();
+  });
+
   it("counts every condition's sales, each scaled to the listing's own", () => {
     const sales = [5, 6, 7, 8].map((days) => ago("10.00", days));
     const worn = [1, 2, 3, 4].map((days) => ({ ...ago("8.00", days), condition: "Lightly Played" }));

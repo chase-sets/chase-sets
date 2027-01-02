@@ -14,7 +14,7 @@ import {
   type ShippingBaskets,
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
-import type { RepricingExportPrices, RepricingListingEconomics } from "../domain/evaluate";
+import type { RepricingExportPrices, RepricingFloorEvidence, RepricingListingEconomics } from "../domain/evaluate";
 import type { RepricingRecentSale } from "../domain/last-sold";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, readsExportPrices, requiresGoalEconomics } from "../domain/round";
@@ -109,9 +109,11 @@ export type RepricingRoundInputs = Readonly<{
   }>;
   sellerMarketCurves?: ReadonlyMap<string, DemandCurveWithPoints>;
   sellerMarketSources?: ReadonlyMap<string, SellerMarketSource>;
+  /** By listing with a curve of the seller's own. */
+  floorEvidence?: ReadonlyMap<string, RepricingFloorEvidence>;
   /** By listing; read only when a listing's rules use them. */
   exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
-  /** Listings on eBay whose rules use the export: their price may not follow another site's. */
+  /** Listings on eBay whose rules may follow TCGplayer: their price may not follow another site's. */
   keptForEbay?: ReadonlySet<string>;
 }>;
 
@@ -468,17 +470,22 @@ export async function loadRepricingRoundInputsPage(
       )!;
       round.sellerMarketCurves ??= new Map();
       round.sellerMarketSources ??= new Map();
+      round.floorEvidence ??= new Map();
       round.sellerMarketCurves.set(privateCurve.row.listing_id, privateCurve.built.curve);
       round.sellerMarketSources.set(privateCurve.row.listing_id, privateCurve.built.source);
+      round.floorEvidence.set(privateCurve.row.listing_id, privateCurve.built.floorEvidence);
     }
   }
   if (input.sellerExportPrices) {
-    const wanted = [...rounds.values()].flatMap(({ listings }) =>
+    const priced = [...rounds.values()].flatMap(({ listings }) =>
       listings.filter((listing) => readsExportPrices(listing.rules)),
     );
-    if (wanted.length > 0) {
-      const prices = await readSellerExportPrices(input.sellerExportPrices, wanted);
-      const keptForEbay = await readListingsKeptForEbay(input.sellerExportPrices, wanted);
+    const following = [...rounds.values()].flatMap(({ listings, sellerMarketCurves }) =>
+      listings.filter((listing) => readsExportPrices(listing.rules) || sellerMarketCurves?.has(listing.listingId)),
+    );
+    if (following.length > 0) {
+      const prices = await readSellerExportPrices(input.sellerExportPrices, priced);
+      const keptForEbay = await readListingsKeptForEbay(input.sellerExportPrices, following);
       for (const round of rounds.values()) Object.assign(round, { exportPrices: prices, keptForEbay });
     }
   }
@@ -510,6 +517,7 @@ type PageRound = {
   marketSources?: NonNullable<RepricingRoundInputs["marketSources"]>;
   sellerMarketCurves?: Map<string, DemandCurveWithPoints>;
   sellerMarketSources?: Map<string, SellerMarketSource>;
+  floorEvidence?: Map<string, RepricingFloorEvidence>;
   exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
   keptForEbay?: ReadonlySet<string>;
 };

@@ -1,3 +1,4 @@
+import { compareMoneyAmounts, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { RepricingFloor, RepricingPolicyScope, RepricingRule, RepricingRuleDirective } from "./domain";
 import { validateParameters, type GoalParameterSchema } from "./goals/registry";
 
@@ -6,13 +7,14 @@ type ResolveAuthoringGoal = (
   version: number,
 ) => Readonly<{ lifecycle: string; parameterSchema: GoalParameterSchema }> | null;
 
-export type RepricingPreset = "track-market" | "follow-tcgplayer" | "beat-lowest" | "premium" | "slow-stock";
+export type RepricingPreset = "track-market" | "tcgplayer-sales" | "beat-lowest" | "premium" | "slow-stock";
 export type RepricingPresetRange = Readonly<{ min: number; max: number; defaultValue: number }>;
 
 /** How far each preset's one knob may go and where it starts. */
 export const repricingPresetKnobs: Readonly<Record<RepricingPreset, RepricingPresetRange>> = {
   "track-market": { min: -25, max: 25, defaultValue: 0 },
-  "follow-tcgplayer": { min: -25, max: 25, defaultValue: 0 },
+  // What a sale costs, in percent of its price: TCGplayer's fee.
+  "tcgplayer-sales": { min: 0, max: 30, defaultValue: 15 },
   "beat-lowest": { min: 0, max: 15, defaultValue: 2 },
   premium: { min: 0, max: 30, defaultValue: 5 },
   "slow-stock": { min: 0, max: 30, defaultValue: 10 },
@@ -22,11 +24,13 @@ export const repricingPresetAgeDays: RepricingPresetRange = { min: 14, max: 180,
 /** The presets in the order an editor offers them. */
 export const repricingPresetOrder: readonly RepricingPreset[] = [
   "track-market",
-  "follow-tcgplayer",
+  "tcgplayer-sales",
   "beat-lowest",
   "premium",
   "slow-stock",
 ];
+/** None by default: TCGplayer's fixed fee is charged once an order, not for each card in it. */
+export const repricingPresetCostPerCard = { defaultAmount: "0.00", maxAmount: "5.00" } as const;
 const presetMarginPercent = 10;
 
 export type RepricingPresetControls = Readonly<{
@@ -34,8 +38,8 @@ export type RepricingPresetControls = Readonly<{
   knob: RepricingPresetRange;
   /** The listing-age control, for the one preset whose rules read it. */
   ageDays: RepricingPresetRange | null;
-  /** The switch "Don't go below TCGplayer's low price", off unless the seller turns it on. */
-  offersLowPriceFloor?: true;
+  /** An amount each card costs to sell, beside the knob's percentage, for the one preset that reads it. */
+  costPerCard?: Readonly<{ defaultAmount: string; maxAmount: string }>;
 }>;
 export type RepricingEditorDefaults = Readonly<{
   /** The account's one listing currency, or null when it lists in none or several. */
@@ -49,7 +53,7 @@ export function repricingPresetControls(): readonly RepricingPresetControls[] {
     preset,
     knob: repricingPresetKnobs[preset],
     ageDays: preset === "slow-stock" ? repricingPresetAgeDays : null,
-    ...(preset === "follow-tcgplayer" ? { offersLowPriceFloor: true as const } : {}),
+    ...(preset === "tcgplayer-sales" ? { costPerCard: repricingPresetCostPerCard } : {}),
   }));
 }
 
@@ -63,6 +67,14 @@ export function repricingEditorDefaults(
       : { mode: "absolute" },
   };
 }
+/** An amount the cost per card may have. */
+export function isPresetCostPerCard(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    tryMoneyToCents(value) !== null &&
+    compareMoneyAmounts(value, repricingPresetCostPerCard.maxAmount) <= 0
+  );
+}
 export type AuthoringBody = Readonly<{
   scope: RepricingPolicyScope;
   excludedListingIds?: readonly string[];
@@ -71,7 +83,7 @@ export type AuthoringBody = Readonly<{
   authoringIntent?: RepricingAuthoringIntent | null;
 }>;
 type AuthoringSource =
-  | Readonly<{ kind: "preset"; preset: RepricingPreset; knob: number; ageDays: number; notBelowLowPrice?: true }>
+  | Readonly<{ kind: "preset"; preset: RepricingPreset; knob: number; ageDays: number; costPerCard?: string }>
   | Readonly<{ kind: "goal"; goalId: string; goalVersion: number; parameters: Readonly<Record<string, number>> }>;
 export type RepricingAuthoringIntent = Readonly<{
   version: 1;
@@ -116,7 +128,7 @@ export function compilePresetBody(
     floor: RepricingFloor;
     knob: number;
     ageDays?: number;
-    notBelowLowPrice?: true;
+    costPerCard?: string;
     scope: RepricingPolicyScope;
   }>,
 ) {
@@ -127,15 +139,33 @@ export function compilePresetBody(
         ? [{ source: "lowest-competing-ask" }, { source: "market-estimate" }]
         : input.preset === "premium"
           ? [{ source: "comp-percentile", percentile: 75 }, { source: "market-estimate" }]
-          : input.preset === "follow-tcgplayer"
-            ? [{ source: "tcgplayer-market-price" }, { source: "tcgplayer-low-price" }]
+          : input.preset === "tcgplayer-sales"
+            ? [
+                { source: "curve-objective", goalId: "profit-per-day", goalVersion: 1, parameters: {} },
+                { source: "curve-objective", goalId: "fixed-percentile", goalVersion: 1, parameters: { percentile: 65 } },
+              ]
             : [{ source: "market-estimate" }, { source: "lowest-competing-ask" }, { source: "last-sold" }],
-    ...(input.preset === "follow-tcgplayer" && input.notBelowLowPrice
-      ? { guardrails: [{ kind: "tcgplayer-low-price-floor" as const }] }
+    ...(input.preset === "tcgplayer-sales"
+      ? {
+          guardrails: [
+            { kind: "hopeless-forecast-hold" as const },
+            // The parity app's 80/85 of the market price, less ten cents.
+            { kind: "tcgplayer-evidence-floor" as const, percentOfMarket: 94.1176, centsLess: 10 },
+          ],
+          saleCosts: {
+            percent: input.knob,
+            amountPerCard: input.costPerCard ?? repricingPresetCostPerCard.defaultAmount,
+          },
+        }
       : {}),
     offset: {
       mode: "percent",
-      percent: input.preset === "beat-lowest" || input.preset === "slow-stock" ? -input.knob : input.knob,
+      percent:
+        input.preset === "tcgplayer-sales"
+          ? 0
+          : input.preset === "beat-lowest" || input.preset === "slow-stock"
+            ? -input.knob
+            : input.knob,
     },
     floor: input.floor,
     ceiling: null,
@@ -176,7 +206,7 @@ export function compilePresetBody(
       preset: input.preset,
       knob: input.knob,
       ageDays: input.ageDays ?? repricingPresetAgeDays.defaultValue,
-      ...(input.preset === "follow-tcgplayer" && input.notBelowLowPrice ? { notBelowLowPrice: true as const } : {}),
+      ...(input.preset === "tcgplayer-sales" && input.costPerCard !== undefined ? { costPerCard: input.costPerCard } : {}),
     },
   );
 }
@@ -202,7 +232,9 @@ export function recognizeAuthoringIntent(
       source.knob > range.max ||
       !Number.isInteger(source.ageDays) ||
       source.ageDays < repricingPresetAgeDays.min ||
-      source.ageDays > repricingPresetAgeDays.max
+      source.ageDays > repricingPresetAgeDays.max ||
+      (source.costPerCard !== undefined &&
+        (source.preset !== "tcgplayer-sales" || !isPresetCostPerCard(source.costPerCard)))
     )
       return null;
     const compiled = compilePresetBody({

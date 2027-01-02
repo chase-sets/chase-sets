@@ -6,8 +6,8 @@ import type { RepricingProductKey } from "./queries";
 const EXPORT_PRICES_FRESH_FOR_MS = 24 * 60 * 60 * 1_000;
 
 /**
- * TCGplayer's prices as a seller's own Live export gave them. Inventory says which SKUs the seller matched to a
- * product, Channels what that seller's newest export says about those SKUs. They price only that seller's listings and
+ * TCGplayer's market prices as a seller's own Live export gave them. Inventory says which SKUs the seller matched to a
+ * product, Channels what that seller's newest export says about those SKUs. They bound only that seller's prices and
  * are never written to a curve, an estimate or anything another seller or a buyer sees.
  */
 export type SellerExportPriceReaders = Readonly<{
@@ -18,7 +18,6 @@ export type SellerExportPriceReaders = Readonly<{
     readonly Readonly<{
       skuId: string;
       marketAmount: string | null;
-      lowAmount: string | null;
       exportedAt: string;
     }>[]
   >;
@@ -40,7 +39,7 @@ type Candidate = Readonly<
   }
 >;
 
-/** The listings on eBay, whose price stays as it is under rules that use the export. */
+/** The listings on eBay, whose price stays as it is under rules that follow TCGplayer. */
 export async function readListingsKeptForEbay(
   readers: SellerExportPriceReaders,
   candidates: readonly Candidate[],
@@ -81,11 +80,10 @@ export async function readSellerExportPrices(
       byProduct.set(
         key,
         known === null ||
-          (known !== undefined && (known.marketAmount !== row.marketAmount || known.lowAmount !== row.lowAmount))
+          (known !== undefined && known.marketAmount !== row.marketAmount)
           ? null
           : {
               marketAmount: row.marketAmount,
-              lowAmount: row.lowAmount,
               exportedAt: row.exportedAt,
               freshUntil: new Date(Date.parse(row.exportedAt) + EXPORT_PRICES_FRESH_FOR_MS).toISOString(),
             },

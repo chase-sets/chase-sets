@@ -8749,11 +8749,8 @@ impl RepricingDryRun {
 #[serde(rename_all = "camelCase")]
 pub struct RepricingTraceAnchor {
     pub source: String,
-    /// `hard-ask`, `any-ask`, `market-estimate`, `last-sold`, `curve-objective`, `tcgplayer-market-price` or
-    /// `tcgplayer-low-price`.
+    /// `hard-ask`, `any-ask`, `market-estimate`, `last-sold` or `curve-objective`.
     pub stratum: String,
-    /// When the seller's export that gave a TCGplayer price was taken.
-    pub exported_at: Option<String>,
     /// The sales a last sold price is the middle of, newest first. Nothing before Pricing recorded them.
     #[serde(default)]
     pub sales: Vec<RepricingTraceSale>,
@@ -8769,8 +8766,6 @@ pub struct RepricingTraceSale {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RepricingExhaustedAnchor {
     pub source: String,
-    /// `stale`, `absent` or a currency's state.
-    pub state: Option<String>,
 }
 
 /// Which price limits a listing's evaluation met (`RepricingClampTrace`).
@@ -8781,7 +8776,6 @@ pub struct RepricingClamps {
     pub ceiling: bool,
     pub max_move: bool,
     pub evidence_floor: bool,
-    pub tcgplayer_low: bool,
 }
 
 /// One listing's result in a dry run (`RepricingPolicyListingTrace`).
@@ -8858,8 +8852,16 @@ pub struct PresetControls {
     pub preset: String,
     pub knob: PresetRange,
     pub age_days: Option<PresetRange>,
-    /// The preset has the switch "Don't go below TCGplayer's low price".
-    pub offers_low_price_floor: bool,
+    /// An amount each card costs to sell, beside the knob's percentage.
+    pub cost_per_card: Option<PresetCost>,
+}
+
+/// Where an amount per card starts and how far it goes.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PresetCost {
+    pub default_amount: String,
+    pub max_amount: String,
 }
 
 /// How far a control goes and where it starts.
@@ -9046,6 +9048,8 @@ pub struct RepricingDirective {
     pub floor: RepricingFloor,
     #[serde(default)]
     pub guardrails: Vec<RepricingGuardrail>,
+    /// What a goal counts as the cost of a sale, in place of Chase Sets' own fees.
+    pub sale_costs: Option<RepricingSaleCosts>,
     pub ceiling: Option<RepricingCeiling>,
     pub tolerance: RepricingTolerance,
     pub rounding: RepricingRounding,
@@ -9053,10 +9057,21 @@ pub struct RepricingDirective {
     pub terminal: RepricingTerminal,
 }
 
-/// Another limit a rule keeps (`RepricingGuardrail`), by its kind.
+/// Another limit a rule keeps (`RepricingGuardrail`), by its kind, with what the TCGplayer floor is made of.
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RepricingGuardrail {
     pub kind: String,
+    pub percent_of_market: Option<f64>,
+    pub cents_less: Option<i64>,
+}
+
+/// A share of the price and an amount per card (`RepricingSaleCosts`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepricingSaleCosts {
+    pub percent: f64,
+    pub amount_per_card: String,
 }
 
 /// Where a rule's price starts (`RepricingAnchor`), tried in the chain's order.
@@ -9073,8 +9088,6 @@ pub enum RepricingAnchor {
         percentile: f64,
     },
     LastSold,
-    TcgplayerMarketPrice,
-    TcgplayerLowPrice,
     #[serde(rename_all = "camelCase")]
     CurveObjective {
         goal_id: String,

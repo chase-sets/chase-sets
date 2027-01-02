@@ -63,7 +63,6 @@ export type SyntheticListing = Readonly<{
   price: string;
   condition: string;
   market?: string;
-  low?: string;
 }>;
 const oneListing: readonly SyntheticListing[] = [
   { productId: "123", quantity: "2", price: "1.00", condition: "Near Mint" },
@@ -82,7 +81,6 @@ export function liveExport(
       "TCG Marketplace Price": listing.price,
       Condition: listing.condition,
       "TCG Market Price": listing.market ?? "",
-      "TCG Low Price": listing.low ?? "",
     };
     return tcgplayerLiveExportHeader.map((column) => values[column] ?? "").join(",");
   });

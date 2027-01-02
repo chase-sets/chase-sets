@@ -12,16 +12,17 @@ import {
   resolvedGoalEconomics,
   unavailableGoalEconomics,
 } from "../../repricing-policies/tests/fixtures/goal-economics";
-import type { RepricingExportPrices } from "../domain/evaluate";
+import type { RepricingExportPrices, RepricingFloorEvidence } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingRoundInputs, RepricingRoundListing } from "../read-model/queries";
 
 /** A round as JSON carries it, with what each listing alone reads by listing id. */
 export type GeneratedRound = Readonly<{
-  round: Omit<RepricingRoundInputs, "sellerMarketCurves" | "exportPrices" | "keptForEbay"> &
+  round: Omit<RepricingRoundInputs, "sellerMarketCurves" | "floorEvidence" | "exportPrices" | "keptForEbay"> &
     Readonly<{
       sellerMarketCurves: Readonly<Record<string, DemandCurveWithPoints>>;
       /** Absent as in a round none of whose rules uses them. */
+      floorEvidence?: Readonly<Record<string, RepricingFloorEvidence>>;
       exportPrices?: Readonly<Record<string, RepricingExportPrices>>;
       keptForEbay?: readonly string[];
     }>;
@@ -247,8 +248,6 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
                 },
           () => ({ source: "comp-percentile", percentile: clamp(decimal(between(1, 99)), 1, 99) }),
           () => ({ source: "last-sold" }),
-          () => ({ source: "tcgplayer-market-price" }),
-          () => ({ source: "tcgplayer-low-price" }),
         ])();
 
   const shippingGuardrail = (): RepricingGuardrail => {
@@ -275,7 +274,11 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
         ...(defect === "estimate-percent" ? {} : { percentOfEstimate: clamp(decimal(between(50, 100)), 50, 100) }),
       } as RepricingGuardrail,
       { kind: "hopeless-forecast-hold" },
-      { kind: "tcgplayer-low-price-floor" },
+      {
+        kind: "tcgplayer-evidence-floor",
+        percentOfMarket: chance(0.5) ? 94.1176 : clamp(decimal(between(50, 100)), 50, 100),
+        centsLess: chance(0.5) ? 10 : int(0, 1_000),
+      },
       shippingGuardrail(),
       ...(defect === "guardrail-kind" ? [{ kind: "retired-guardrail" } as unknown as RepricingGuardrail] : []),
     ]).slice(0, int(0, 4));
@@ -290,6 +293,9 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
           percent: decimal(defect === "overflow" ? 1_000 : chance(0.9) ? between(-15, 15) : between(-1_000, 1_000)),
         }
       : { mode: "absolute", amount: `${chance(0.5) ? "-" : ""}${authored(core * between(0, 0.1))}`.replace("- ", "-") },
+    ...(chance(0.7)
+      ? {}
+      : { saleCosts: { percent: clamp(decimal(between(0, 50)), 0, 50), amountPerCard: chance(0.5) ? "0.00" : authored(0.3) } }),
     floor:
       defect === "floor-amount"
         ? { mode: "absolute", amount: "free" }
@@ -395,11 +401,11 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
 
   const exportPrices = (): RepricingExportPrices => ({
     marketAmount: chance(0.9) ? money(core * between(0.7, 1.4)) : null,
-    lowAmount: chance(0.9) ? money(core * between(0.6, 1.2)) : null,
     exportedAt: new Date(now - between(0, 1) * DAY).toISOString(),
     freshUntil: fresh(),
   });
   const exported = chance(0.9);
+  const own = listings.filter(() => chance(0.3)).map(({ listingId }) => listingId);
 
   const estimated = chance(0.85);
   return {
@@ -424,8 +430,16 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
         : null,
       recentSales: recentSales(),
       demandCurve: chance(0.93) ? curve() : null,
-      sellerMarketCurves: Object.fromEntries(
-        listings.filter(() => chance(0.12)).map(({ listingId }) => [listingId, curve()] as const),
+      sellerMarketCurves: Object.fromEntries(own.map((listingId) => [listingId, curve()] as const)),
+      floorEvidence: Object.fromEntries(
+        own.map((listingId) => [
+          listingId,
+          // As paid and as asked, so not always a whole number of cents.
+          {
+            lowestSaleAmount: chance(0.9) ? core * between(0.5, 1.2) : null,
+            secondAskAmount: chance(0.8) ? Number(money(core * between(0.6, 1.4))) : null,
+          },
+        ]),
       ),
       ...(exported
         ? {

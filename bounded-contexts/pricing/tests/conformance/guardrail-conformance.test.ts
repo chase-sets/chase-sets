@@ -81,6 +81,9 @@ const shipping = {
   economicsRevision: "economics-v1",
 };
 
+const tcgplayerFloorParameters = { percentOfMarket: 90, centsLess: 10 };
+const tcgplayerFloor = { marketCents: 1_000, lowestSaleAmount: null, secondAskAmount: null };
+
 /** Keyed by every authorable kind, so a new kind does not compile until it declares its scenario. */
 const scenarios = {
   "shipping-threshold-snap": {
@@ -103,25 +106,25 @@ const scenarios = {
       }),
     ],
   },
-  "tcgplayer-low-price-floor": {
-    parameters: {},
-    hit: context({ tcgplayerLowCents: 900n }),
-    miss: context({ tcgplayerLowCents: null }),
+  "tcgplayer-evidence-floor": {
+    parameters: tcgplayerFloorParameters,
+    hit: context({ parameters: tcgplayerFloorParameters, tcgplayerFloor }),
+    miss: context({ parameters: tcgplayerFloorParameters, tcgplayerFloor: null }),
     evaluation: (overrides) => [
       goalListing(
         goalDirective({
           anchorChain: [{ source: "market-estimate" }],
           offset: { mode: "percent", percent: -50 },
-          guardrails: [{ kind: "tcgplayer-low-price-floor" }],
+          guardrails: [{ kind: "tcgplayer-evidence-floor", ...tcgplayerFloorParameters }],
           ...overrides,
         }),
       ),
       goalSnapshot({
         demandCurve: null,
-        exportPrices: { marketAmount: null, lowAmount: "9.00", exportedAt: freshUntil, freshUntil },
+        exportPrices: { marketAmount: "10.00", exportedAt: freshUntil, freshUntil },
       }),
     ],
-    flag: "tcgplayer-low-binding",
+    flag: "evidence-floor-binding",
   },
   "market-evidence-floor": {
     flag: "evidence-floor-binding",

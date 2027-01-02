@@ -236,8 +236,6 @@ fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
                 }
                 "market-estimate" => "activity.stratum.market_estimate",
                 "last-sold" => "activity.stratum.last_sold",
-                "tcgplayer-market-price" => "activity.stratum.tcgplayer_market_price",
-                "tcgplayer-low-price" => "activity.stratum.tcgplayer_low_price",
                 "curve-objective" => "activity.anchor.goal_solved",
                 _ => return t.editor_mode_none().to_owned(),
             };
@@ -252,20 +250,6 @@ fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
     if source.is_empty() { wording } else { format!("{source} · {wording}") }
 }
 
-/// Why the seller's own TCGplayer export gave no price, when the rule asked it for one and ended with no
-/// starting price.
-fn export_price(t: RepricingMsg, trace: &RepricingTrace) -> Option<&'static str> {
-    if trace.anchor.is_some() {
-        return None;
-    }
-    let asked = trace.exhausted_anchors.iter().find(|a| a.source.starts_with("tcgplayer-"))?;
-    Some(match asked.state.as_deref()? {
-        "stale" => t.activity_export_price_stale(),
-        "absent" => t.activity_export_price_absent(),
-        _ => t.activity_export_price_currency(),
-    })
-}
-
 /// The price limits a sample met, in words, joined.
 fn clamps(t: RepricingMsg, trace: &RepricingTrace) -> String {
     let c = &trace.clamps;
@@ -274,7 +258,6 @@ fn clamps(t: RepricingMsg, trace: &RepricingTrace) -> String {
         (c.ceiling, t.activity_clamp_ceiling()),
         (c.max_move, t.activity_clamp_max_move()),
         (c.evidence_floor, t.activity_clamp_evidence_floor()),
-        (c.tcgplayer_low, t.activity_clamp_tcgplayer_low()),
     ]
     .into_iter()
     .filter_map(|(met, label)| met.then_some(label))
@@ -715,7 +698,7 @@ pub struct PresetNames {
     pub from: FieldName<String>,
     pub knob: FieldName<String>,
     pub age: FieldName<String>,
-    pub above_low: FieldName<String>,
+    pub card_cost: FieldName<String>,
     pub currency: FieldName<String>,
     pub floor: FieldName<String>,
     pub amount: FieldName<String>,
@@ -736,7 +719,7 @@ impl PresetNames {
             from: f.from,
             knob: f.knob,
             age: f.age,
-            above_low: f.above_low,
+            card_cost: f.card_cost,
             currency: f.currency,
             floor: f.floor,
             amount: f.amount,
@@ -757,7 +740,7 @@ impl PresetNames {
             from: f.from,
             knob: f.knob,
             age: f.age,
-            above_low: f.above_low,
+            card_cost: f.card_cost,
             currency: f.currency,
             floor: f.floor,
             amount: f.amount,
@@ -796,14 +779,15 @@ pub fn PresetFields<'a>(
     let controls = e.preset.controls(facts);
     let (min, max) = (controls.knob.min, controls.knob.max);
     let knob_label = match e.preset {
-        Preset::Track | Preset::Follow => t.editor_adjust(),
+        Preset::Track => t.editor_adjust(),
+        Preset::Sales => t.editor_sale_costs(),
         Preset::Beat => t.editor_undercut(),
         Preset::Premium => t.editor_premium(),
         Preset::Slow => t.editor_markdown(),
     };
     let promise = match e.preset {
         Preset::Track => t.editor_promise_track(),
-        Preset::Follow => t.editor_promise_follow_tcgplayer(),
+        Preset::Sales => t.editor_promise_tcgplayer_sales(),
         Preset::Beat => t.editor_promise_beat(),
         Preset::Premium => t.editor_promise_premium(),
         Preset::Slow => t.editor_promise_slow(),
@@ -880,14 +864,12 @@ pub fn PresetFields<'a>(
                     >
                 </label>
             }
-            if let Some(on) = e.above_low {
-                <div class={Field}>
-                    <label class={Check}>
-                        <input type="checkbox" name={names.above_low} value="1" checked={on}>
-                        <span>{t.editor_low_price_floor()}</span>
-                    </label>
-                    <span class={Hint}>{t.editor_low_price_floor_help()}</span>
-                </div>
+            if let Some(amount) = &e.card_cost {
+                <label class={Field}>
+                    <span class={Label}>{t.editor_card_cost()}</span>
+                    <input type="text" inputmode="decimal" name={names.card_cost} value={amount} autocomplete="off">
+                    <span class={Hint}>{t.editor_card_cost_help()}</span>
+                </label>
             }
             if codes.is_empty() {
                 <label class={Field}>
@@ -1126,10 +1108,10 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <dt>{t.activity_clamp_max_move()}</dt>
                         <dd>{count(t, flag("max-move-binding"))}</dd>
                     </div>
-                    if flag("tcgplayer-low-binding") > 0 {
+                    if flag("evidence-floor-binding") > 0 {
                         <div>
-                            <dt>{t.activity_clamp_tcgplayer_low()}</dt>
-                            <dd>{count(t, flag("tcgplayer-low-binding"))}</dd>
+                            <dt>{t.activity_clamp_evidence_floor()}</dt>
+                            <dd>{count(t, flag("evidence-floor-binding"))}</dd>
                         </div>
                     }
                     <div>
@@ -1371,8 +1353,6 @@ fn anchor_words(t: RepricingMsg, p: Pilot, anchor: &RepricingAnchor) -> String {
         RepricingAnchor::LowestCompetingAsk { .. } => t.body_anchor_lowest_manual_listing().to_owned(),
         RepricingAnchor::CompPercentile { percentile } => t.body_anchor_comp_percentile(&num(*percentile)).to_string(),
         RepricingAnchor::LastSold => t.body_anchor_last_sold().to_owned(),
-        RepricingAnchor::TcgplayerMarketPrice => t.body_anchor_tcgplayer_market().to_owned(),
-        RepricingAnchor::TcgplayerLowPrice => t.body_anchor_tcgplayer_low().to_owned(),
         RepricingAnchor::CurveObjective { goal_id, parameters } => {
             t.body_anchor_curve_objective(&goal(t, goal_id, parameters)).to_string()
         }
@@ -1457,7 +1437,7 @@ fn rule_summary(
         RepricingTerminal::Other => unknown(),
     };
     let words = MoneyDisplay::Fallback;
-    let above_low = d.guardrails.iter().any(|limit| limit.kind == "tcgplayer-low-price-floor");
+    let market_limit = d.guardrails.iter().find(|limit| limit.kind == "tcgplayer-evidence-floor");
     let mut summary = vec![
         (t.body_rule_when(), words(when)),
         (t.body_rule_anchor(), words(anchor_chain(t, p, &d.anchor_chain))),
@@ -1469,8 +1449,23 @@ fn rule_summary(
         (t.body_rule_max_move(), words(max_move)),
         (t.body_rule_terminal(), words(terminal)),
     ];
-    if above_low {
-        summary.insert(4, (t.body_rule_low_price_floor(), words(t.body_low_price_floor().to_owned())));
+    if let Some((percent, cents)) = market_limit.and_then(|limit| limit.percent_of_market.zip(limit.cents_less)) {
+        let limit = t.body_market_limit(crate::text::repricing_msg::BodyMarketLimit {
+            percent: &num((percent * 10.0).round() / 10.0),
+            amount: &money(t, &format!("{}.{:02}", cents / 100, cents % 100), cur),
+        });
+        summary.insert(4, (t.body_rule_market_limit(), words(limit.to_string())));
+    }
+    if let Some(costs) = &d.sale_costs {
+        let percent = num(costs.percent);
+        let costs = if costs.amount_per_card.parse::<f64>().is_ok_and(|amount| amount > 0.0) {
+            let amount = money(t, &costs.amount_per_card, cur);
+            t.body_sale_costs_per_card(crate::text::repricing_msg::BodySaleCostsPerCard { percent: &percent, amount: &amount })
+                .to_string()
+        } else {
+            t.body_sale_costs(&percent).to_string()
+        };
+        summary.insert(2, (t.body_rule_sale_costs(), words(costs)));
     }
     summary
 }
@@ -1954,12 +1949,6 @@ fn StartingPrice<'a>(t: RepricingMsg, clock: Clock, trace: &'a RepricingTrace, c
         {anchor(t, trace)}
         for sale in &sales {
             <span class={Hint} data-repricing-sale="true">{sale}</span>
-        }
-        if let Some(reason) = export_price(t, trace) {
-            <span class={Hint} data-repricing-export-price="true">{reason}</span>
-        }
-        if let Some(at) = trace.anchor.as_ref().and_then(|anchor| anchor.exported_at.as_deref()) {
-            <span class={Hint} data-repricing-exported="true">{t.activity_export_price_taken(&clock.moment(at)).to_string()}</span>
         }
     }
 }

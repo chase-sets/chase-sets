@@ -1,10 +1,11 @@
+import type { TcgplayerFloorEvidence } from "./tcgplayer-evidence-floor";
 import type { ShippingEvidence, ShippingThresholdSettings, ShippingThresholdTrace } from "./shipping-threshold-snap";
 
 export type RepricingGuardrail =
   | (Readonly<{ kind: "shipping-threshold-snap" }> & ShippingThresholdSettings)
   | Readonly<{ kind: "market-evidence-floor"; percentOfEstimate: number }>
   | Readonly<{ kind: "hopeless-forecast-hold" }>
-  | Readonly<{ kind: "tcgplayer-low-price-floor" }>;
+  | Readonly<{ kind: "tcgplayer-evidence-floor"; percentOfMarket: number; centsLess: number }>;
 
 type UnavailableEvidence = Readonly<{
   state: "stale" | "absent" | "currency-incomplete" | "currency-mismatch";
@@ -36,8 +37,8 @@ export type GuardrailContext = Readonly<{
   }>[];
   hardAskOutlierPriceRatio: number;
   curve: GuardrailCurveSummary;
-  /** TCGplayer's low price of the listing's own SKU while the seller's export is fresh; only for rules that use it. */
-  tcgplayerLowCents?: bigint | null;
+  /** Only for rules with a TCGplayer evidence floor, and only while the seller's export has a fresh market price. */
+  tcgplayerFloor?: TcgplayerFloorEvidence | null;
 }>;
 
 export type GuardrailOutcome =
@@ -53,7 +54,7 @@ export type GuardrailParameterValidation =
 export type GuardrailDefinition = Readonly<{
   kind: RepricingGuardrail["kind"];
   version: number;
-  slot: "pre-offset" | "pre-max-move" | "post-max-move" | "shipping-threshold";
+  slot: "pre-offset" | "post-max-move" | "shipping-threshold";
   validateParameters(parameters: Readonly<Record<string, unknown>>): GuardrailParameterValidation;
   /** Parameters have passed validateParameters before the engine builds this context. */
   apply(context: GuardrailContext): GuardrailOutcome;

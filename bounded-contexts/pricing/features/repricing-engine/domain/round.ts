@@ -6,6 +6,7 @@ import {
   evaluateRepricingListing,
   matchRepricingRule,
   reachPortfolioAnchor,
+  usesDemandCurve,
   usesExportPrices,
   type RepricingListingEvaluation,
   type RepricingListingEvaluationInput,
@@ -16,6 +17,11 @@ import {
 import type { RepricingEvaluationSkipReason, RepricingPolicyListingTrace, ShadowGoalTrace } from "./fact";
 import type { RepricingEnginePolicyValue } from "./policy";
 import type { RepricingRoundInputs, RepricingRoundListing } from "../read-model/queries";
+
+/** Whether a seller's rules read TCGplayer's market price from that seller's own Live export. */
+export function readsExportPrices(rules: readonly RepricingRule[]): boolean {
+  return rules.some(({ directive }) => usesExportPrices(directive));
+}
 
 export function planRepricingRound(
   round: RepricingRoundInputs,
@@ -167,17 +173,8 @@ export function evaluateShadowGoals(
   });
 }
 
-/** A curve-objective anchor or any enabled guardrail reads the product's Demand Curve. */
 export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
-  return rules.some(
-    (rule) =>
-      rule.directive.anchorChain.some((anchor) => anchor.source === "curve-objective") ||
-      rule.directive.guardrails?.some(
-        (guard) =>
-          guard.kind !== "tcgplayer-low-price-floor" &&
-          (guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard)),
-      ),
-  );
+  return rules.some(({ directive }) => usesDemandCurve(directive));
 }
 
 /** One listing in a preview. `unlimitedTargetAmount` is there when the movement limit holds its price back. */
@@ -268,6 +265,8 @@ function listingSnapshot(
     recentSales: round.recentSales,
     competingAsks: round.competingAsks,
     demandCurve: round.sellerMarketCurves?.get(listing.listingId) ?? round.demandCurve,
+    ...(round.sellerMarketCurves?.has(listing.listingId) ? { sellerCurve: true } : {}),
+    ...(round.floorEvidence ? { floorEvidence: round.floorEvidence.get(listing.listingId) ?? null } : {}),
     economics: listing.economics,
     economicsRevision: listing.economicsRevision,
     shippingBaskets: listing.shippingBaskets,

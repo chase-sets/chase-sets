@@ -15,6 +15,7 @@ import {
 } from "../../price-signals/domain/provider-observation-policy";
 import { calculateDemandCurve } from "../../market-estimates/domain/demand-curve/curve";
 import type { CurveSale } from "../../market-estimates/domain/demand-curve/curve-builder-registry";
+import type { RepricingFloorEvidence } from "../domain/evaluate";
 import type { DemandCurveWithPoints } from "../../market-estimates/read-model/demand-curve-queries";
 
 export type SellerMarketCurvePolicies = Readonly<{
@@ -57,7 +58,7 @@ export function buildSellerMarketCurve(
     asOf: string;
     policies?: SellerMarketCurvePolicies;
   }>,
-): Readonly<{ curve: DemandCurveWithPoints; source: SellerMarketSource }> | null {
+): Readonly<{ curve: DemandCurveWithPoints; source: SellerMarketSource; floorEvidence: RepricingFloorEvidence }> | null {
   const currencyCode = input.currencyCode.trim().toUpperCase();
   const policies = input.policies ?? {
     demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
@@ -143,6 +144,8 @@ export function buildSellerMarketCurve(
     ...privateCurveSample,
   });
   if (!curve) return null;
+  const inCondition = (prices: readonly number[]) => prices.filter((price) => price > 0).sort((a, b) => a - b);
+  const ownAsks = asks.filter((ask) => ask.condition === input.condition).map((ask) => ask.deliveredAmount);
   const freshUntil = new Date(Date.parse(capturedAt) + policies.demandCurve.freshForHours * 3_600_000).toISOString();
   return {
     curve: {
@@ -171,6 +174,10 @@ export function buildSellerMarketCurve(
       capturedAt,
       saleCount: sales.length,
       ownSalesExcluded: input.evidence.ownSalesExcluded,
+    },
+    floorEvidence: {
+      lowestSaleAmount: inCondition(siblingPrices.get(input.condition) ?? [])[0] ?? null,
+      secondAskAmount: inCondition(ownAsks)[1] ?? null,
     },
   };
 }

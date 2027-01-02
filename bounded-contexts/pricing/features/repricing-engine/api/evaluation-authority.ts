@@ -269,9 +269,9 @@ export function createPricingEvaluationAuthority(
       if (!assignment?.state.policyId || !assignment.state.updatedAt || !assignment.state.maxChangesPerDay)
         throw new Error("Listing has no active installed Pricing assignment.");
       // This capture holds every input it prices from. It can't hold the seller's Live export, which Channels owns, and
-      // without it a later anchor or a missing low price would authorize a price the policy's own round would not set.
+      // without it a price below the floor that export gives could be authorized.
       if (readsExportPrices(assignment.state.rules))
-        throw new Error("A policy that follows the seller's TCGplayer export cannot authorize an exact decision.");
+        throw new Error("A policy bounded by the seller's TCGplayer export cannot authorize an exact decision.");
       const freezeKey = ownerPredicateKey("repricing-product-freeze", binding.catalogItemId, binding.productId);
       const decisionKey = ownerPredicateKey("repricing-decision", binding.requestId);
       const budgetKey = ownerPredicateKey(

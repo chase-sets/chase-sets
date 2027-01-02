@@ -102,7 +102,7 @@ pub fn bind(body: &mut Value, source: Value) {
 /// What a recognized authoring intent was written with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    Preset { preset: Preset, knob: f64, age: i64, above_low: bool },
+    Preset { preset: Preset, knob: f64, age: i64, card_cost: Option<String> },
     Goal { goal_id: String, goal_version: f64 },
 }
 
@@ -132,7 +132,7 @@ pub fn recognize(body: &Value) -> Option<Source> {
                 preset,
                 knob,
                 age: age as i64,
-                above_low: source["notBelowLowPrice"] == true,
+                card_cost: source["costPerCard"].as_str().map(str::to_owned),
             })
         }
         "goal" => {
@@ -324,9 +324,7 @@ pub fn new_condition(kind: &str) -> Option<Value> {
 pub fn new_anchor(source: &str) -> Value {
     match source {
         "comp-percentile" => json!({ "source": source, "percentile": null }),
-        "lowest-competing-ask" | "last-sold" | "tcgplayer-market-price" | "tcgplayer-low-price" => {
-            json!({ "source": source })
-        }
+        "lowest-competing-ask" | "last-sold" => json!({ "source": source }),
         _ => json!({ "source": "market-estimate" }),
     }
 }
@@ -344,14 +342,7 @@ pub const CONDITIONS: [&str; 8] = [
 ];
 
 /// The anchors a seller may choose (`anchorControlItems`: a Pricing Goal is not one).
-pub const ANCHORS: [&str; 6] = [
-    "market-estimate",
-    "lowest-competing-ask",
-    "comp-percentile",
-    "last-sold",
-    "tcgplayer-market-price",
-    "tcgplayer-low-price",
-];
+pub const ANCHORS: [&str; 4] = ["market-estimate", "lowest-competing-ask", "comp-percentile", "last-sold"];
 
 /// The number a condition of `kind` holds, by its key.
 pub fn condition_number(kind: &str) -> Option<&'static str> {
