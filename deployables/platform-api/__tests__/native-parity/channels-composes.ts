@@ -3,7 +3,7 @@ import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { desired, wanted } from "./channels-answers";
 import { inForce, withdrawn } from "./channels-closures";
-import { alike as runsAlike, idsOf, wished } from "./channels-endings";
+import { alike as runsAlike, besides, idsOf, repaired, wished } from "./channels-endings";
 import * as paused from "./channels-held";
 import * as sync from "./channels-manual";
 import { connections, failsAlike, listing, named, onChannel, print, type Row } from "./channels-words";
@@ -236,6 +236,17 @@ export async function runs(bench: Bench) {
     const run = await composes(bench, "a run of what is due", connection, { door });
     const taken = waiting.flatMap(([isTaken], at) => (isTaken ? [[at, "composed"]] : []));
     is(bench, "a run of what is due", became(run, listings), taken);
+
+    // Of a listing that has two, the first one alone. At the same moment that is its own. The repair here asks for
+    // what the file says already.
+    const twice = await ready(bench, [{}, {}, {}]);
+    for (const [at, [, after]] of besides.entries()) await repaired(bench, twice.listings[at]!, 3, after, 150);
+    const one = await composes(bench, "a run of one of two changes", twice.connection, { door });
+    is(bench, "a run of one of two changes", became(one, twice.listings), [
+      [0, "already-satisfied"],
+      [1, "composed"],
+      [2, "composed"],
+    ]);
   }
   await alike(bench, "after what was due");
 }

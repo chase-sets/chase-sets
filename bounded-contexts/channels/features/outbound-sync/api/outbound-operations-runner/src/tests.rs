@@ -980,12 +980,12 @@ fn a_reservation_is_the_incumbent_text() {
          WHERE live.connection_id = operation.connection_id AND live.provider_key = 'tcgplayer' \
          AND live.surface = 'live' AND live.captured_at > operation.staged_hold_at)))",
         "AND lane.blocked_operation_id IS NULL",
-        "AND operation.operation_id = ( SELECT earliest.operation_id FROM channel_outbound_operations AS earliest \
-         WHERE earliest.connection_id=operation.connection_id \
-         AND earliest.channel_listing_id=operation.channel_listing_id AND earliest.status='pending' \
-         ORDER BY earliest.enqueued_at, \
+        "AND (operation.operation_id IN (SELECT unnest(ARRAY( \
+         SELECT DISTINCT ON (earliest.channel_listing_id) earliest.operation_id \
+         FROM channel_outbound_operations AS earliest WHERE earliest.connection_id=$1 AND earliest.status='pending' \
+         ORDER BY earliest.channel_listing_id, earliest.enqueued_at, \
          CASE earliest.operation_origin WHEN 'reconciliation-repair' THEN 1 ELSE 0 END, earliest.operation_id \
-         LIMIT 1 ) AND NOT EXISTS ( SELECT 1 FROM channel_outbound_operations AS active \
+         )))) IS TRUE AND NOT EXISTS ( SELECT 1 FROM channel_outbound_operations AS active \
          WHERE active.connection_id = operation.connection_id \
          AND active.channel_listing_id = operation.channel_listing_id AND active.status = 'in-flight' )",
         "operation.enqueued_at, operation.operation_id LIMIT $3 FOR UPDATE OF operation SKIP LOCKED",

@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { accounts, insert } from "./callers";
 import { forgotten, inForce, withdrawn } from "./channels-closures";
+import { besides, repaired } from "./channels-endings";
 import { named, onChannel, print, toMillisecond, type Row } from "./channels-words";
 import { context, doors, everywhere } from "./channels-writes";
 import { trap } from "./collections-failures";
@@ -230,6 +231,13 @@ export async function given(bench: Bench) {
     await comes(bench, "all of one kind", of, all, "update 3@250, update 4@400");
     await comes(bench, "the other kind", of, all, "publish 1@99");
     await comes(bench, "no more", of, all, "nothing");
+
+    // Of a listing that has two, the first one alone. At the same moment that is its own.
+    const twice = await ready(bench, door);
+    const mended = await wants(bench, twice, [{ is: [5, 105] }, { is: [6, 105] }, { is: [7, 105] }]);
+    for (const [at, [, after]] of besides.entries()) await repaired(bench, mended[at]!, 1, after);
+    await comes(bench, "one of two changes", twice, all, "update 1@105, update 6@105, update 7@105");
+    await comes(bench, "the other of two changes", twice, all, "nothing");
 
     const later = (code: string): Row => ({
       next_attempt_at: ago(-hour),

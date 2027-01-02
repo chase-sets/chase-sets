@@ -79,6 +79,24 @@ export async function wished(bench: Bench, connection: number, n: number, { chan
     await insert(db, "channels_listing_publication_facts", fact(n));
   }
 }
+/** When a repair has waited, against a listing's own change. */
+export const besides = [
+  ["before", -100],
+  ["with", 0],
+  ["after", 100],
+] as const;
+/** A repair of this quantity waits beside the listing's own change, longer or shorter by this much. */
+export const repaired = (bench: Bench, n: number, quantity: number, after: number, price?: number) =>
+  everywhere(
+    bench,
+    `INSERT INTO channel_outbound_operations
+      SELECT (jsonb_populate_record(own, jsonb_build_object('operation_id', 'a-' || own.operation_id,
+        'operation_origin', 'reconciliation-repair', 'enqueued_at', own.enqueued_at + $2::integer * interval '1 ms',
+        'payload', jsonb_set(jsonb_set(own.payload, '{draft,quantity}', to_jsonb($3::integer)),
+          '{draft,price,amountMinor}', COALESCE(to_jsonb($4::integer), own.payload #> '{draft,price,amountMinor}'))))).*
+      FROM channel_outbound_operations own WHERE own.channel_listing_id = $1`,
+    [onChannel(n), after, quantity, price ?? null],
+  );
 /** A run of changes that are on their way to TCGplayer, whose file the seller has downloaded. */
 export async function begun(bench: Bench, special: readonly Special[] = usual, change: Row = {}, versions = 2) {
   const listings = special.map(next);
