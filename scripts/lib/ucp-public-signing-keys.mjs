@@ -37,8 +37,8 @@ function isPublicKey(key) {
   if (!curve) return false;
   const isCoordinate = (value) => typeof value === "string" && value.length === curve.length && /^[\w-]+$/.test(value);
   if (!isCoordinate(key.x) || !isCoordinate(key.y)) return false;
-  if (typeof key.kid !== "string" || !key.kid.trim()) return false;
-  if ((key.alg ?? alg) !== alg || (key.use ?? "sig") !== "sig") return false;
+  if (typeof key.kid !== "string" || !key.kid.trim() || !key.kid.isWellFormed()) return false;
+  if (![undefined, alg].includes(key.alg) || ![undefined, "sig"].includes(key.use)) return false;
   try {
     return createPublicKey({ key, format: "jwk" }).type === "public";
   } catch {
