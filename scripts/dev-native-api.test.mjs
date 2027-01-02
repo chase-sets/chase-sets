@@ -106,6 +106,14 @@ describe("the API's native host in the development stack", () => {
     expect(told({ DISCOVERY_SEARCH_EMBEDDINGS: "enabled", VOYAGE_API_KEY: "given" })).toBe("enabled");
   });
 
+  it("says that the business signs with no key where none is given", () => {
+    const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
+    const settings = { UCP_BUSINESS_SIGNING_PRIVATE_JWK: "" };
+    const native = putNativeApiInFront([given], { host: { binary, contexts: [] }, ca, sandbox, settings })[1];
+    expect(native.env.UCP_BUSINESS_SIGNING_PUBLIC_JWKS).toBe("[]");
+    expect(native.env).not.toHaveProperty("UCP_BUSINESS_SIGNING_PRIVATE_JWK");
+  });
+
   it("says where there is no key for Scrydex", () => {
     const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
     const told = (settings) =>
