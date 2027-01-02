@@ -303,7 +303,8 @@ async fn is_free(
     if had == channels::comparable(number) && item.card("gradingCompany") == Some(slab.company()) {
         return Ok(true);
     }
-    let of = [text(&account), (&[number] as _, Type::TEXT_ARRAY)];
+    let numbers = vec![number];
+    let of = [text(&account), (&numbers as _, Type::TEXT_ARRAY)];
     let known = session.query(for_ebay::KNOWN, &of).await;
     let company = slab.company().to_uppercase();
     for row in &known.map_err(failed)? {
