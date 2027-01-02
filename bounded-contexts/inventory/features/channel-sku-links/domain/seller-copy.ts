@@ -34,7 +34,7 @@ const heldReasons: Readonly<Record<ChannelSkuHeldReason, string>> = {
   ignored: "You chose to ignore this item, so it isn't stocked.",
   matching: "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
   "not-read": "We couldn't get this listing's details from TCGplayer yet, so it isn't stocked. We keep trying.",
-  // Only an import row reaches this reason; the listing review never lists matched SKUs.
+  // Only an import row reaches this reason; the listing review never gives it.
   "linked-elsewhere":
     "This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.",
 };
