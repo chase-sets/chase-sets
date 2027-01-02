@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
+import { apiLimit } from "./github-api-limit.mjs";
 import { waitForReleaseChecks } from "./wait-for-release-checks.mjs";
 
 const commit = "a".repeat(40);
@@ -83,6 +84,23 @@ describe("wait for release checks", () => {
     expect(seams.waits).toHaveLength(60);
   });
 
+  it("waits for GitHub's API limit, and still gives the check its 30 minutes", async () => {
+    const seams = harness(new Error("HTTP 403"), []);
+    let limited = true;
+    const limit = apiLimit({
+      ...seams,
+      limitMs: 91 * 60_000,
+      env: { GH_TOKEN: "synthetic" },
+      fetch: async () => {
+        const answer = Response.json({ resources: { core: { remaining: limited ? 0 : 5000, reset: 3_000 } } });
+        limited = false;
+        return answer;
+      },
+    });
+    await expect(waitForReleaseChecks(release, { ...seams, limit })).rejects.toThrow("Timed out waiting");
+    expect(seams.waits).toEqual([3_005_000, ...Array(60).fill(30_000)]);
+  });
+
   it("refuses when the checks cannot be read", async () => {
     const seams = harness(new Error("HTTP 502"));
     await expect(waitForReleaseChecks(release, seams)).rejects.toThrow("HTTP 502");
@@ -143,7 +161,11 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
     }
     return spawnSync(process.execPath, [script, "--release-commit", commit], {
       encoding: "utf8",
-      env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_REPOSITORY: "chase-sets/chase-sets" },
+      env: {
+        PATH: `${directory}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "chase-sets/chase-sets",
+        GITHUB_API_URL: "http://127.0.0.1:1",
+      },
     });
   }
 

@@ -17,6 +17,7 @@ import {
   admitMarkerSourceRun,
   assertRegistryIdentity,
   githubApi,
+  markerApiLimit,
   main,
   publishReleaseMarker,
   readCompletePages,
@@ -1255,6 +1256,47 @@ describe("bounded GitHub authority reads", () => {
     expect(read.sleep).not.toHaveBeenCalled();
     expect(read.log).not.toHaveBeenCalled();
     expectNoLeak(refusal.message);
+  });
+
+  describe("when GitHub's API limit is used up", () => {
+    const limited =
+      (minutes, status = 403) =>
+      () =>
+        new Response(secretBody, {
+          status,
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + minutes * 60),
+          },
+        });
+    const reader = (outcomes) => {
+      const read = authority({ "actions/runs/1": outcomes });
+      const runCommand = vi.fn(async () => ({}));
+      const limit = markerApiLimit(authorityEnv, read.deps, runCommand);
+      return { ...read, runCommand, api: githubApi(authorityEnv, { ...read.deps, limit }) };
+    };
+
+    it.each([403, 429])("waits for HTTP %s and reads again, without using up a retry", async (status) => {
+      const read = reader([limited(30, status), failures["HTTP 503"], failures["HTTP 503"], { id: 1 }]);
+      // A login that fails changes nothing here: the registry reads decide later.
+      read.runCommand.mockRejectedValueOnce(new Error("doctl failed"));
+      expect(await read.api("actions/runs/1")).toEqual({ id: 1 });
+      const [[wait], ...retries] = read.sleep.mock.calls;
+      expect(wait).toBeGreaterThan(30 * 60_000);
+      expect(wait).toBeLessThan(31 * 60_000);
+      expect(retries).toEqual([[1_000], [2_000]]);
+      // The wait can outlast the job's registry login.
+      expect(read.runCommand.mock.calls).toEqual([["doctl", ["registry", "login", "--expiry-seconds", "3600"]]]);
+      expectNoLeak(read.log.mock.calls.flat().join("\n"));
+    });
+
+    it("refuses at once when the limit resets after the push token could expire", async () => {
+      const read = reader([limited(51), { id: 1 }]);
+      await expect(read.api("actions/runs/1")).rejects.toThrow("GitHub authority read failed: actions/runs/1 HTTP 403");
+      expect(read.fetch).toHaveBeenCalledOnce();
+      expect(read.sleep).not.toHaveBeenCalled();
+      expect(read.runCommand).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

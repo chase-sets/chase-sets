@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { API_LIMIT_WINDOW_MS, apiLimit } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 const REQUIRED_CHECK = "PR Required";
@@ -30,7 +31,8 @@ function readCheckRuns(repository, commit) {
 }
 
 // A commit can carry several runs of the check. One success is enough; without one, a finished run
-// that did not succeed refuses the release at once. A failed read refuses it too.
+// that did not succeed refuses the release at once. A failed read refuses it too, unless GitHub's API limit
+// explains it: then this waits for the limit, and that time does not count as waiting for the check.
 export async function waitForReleaseChecks({ repository, commit }, dependencies = {}) {
   const read = dependencies.readCheckRuns ?? readCheckRuns;
   const wait = dependencies.sleep ?? sleep;
@@ -40,11 +42,13 @@ export async function waitForReleaseChecks({ repository, commit }, dependencies 
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("A repository in owner/name form is required.");
   if (!isCommitSha(commit)) throw new Error("A 40-character release commit SHA is required.");
 
-  const deadline = now() + WAIT_SECONDS * 1_000;
+  const limit = dependencies.limit ?? apiLimit({ limitMs: WAIT_SECONDS * 1_000 + API_LIMIT_WINDOW_MS });
+  let deadline = now() + WAIT_SECONDS * 1_000;
   for (;;) {
-    const completed = read(repository, commit).filter(
-      (run) => run.name === REQUIRED_CHECK && run.status === "completed",
-    );
+    const readAt = now();
+    const runs = await limit.retry(() => read(repository, commit));
+    deadline += now() - readAt;
+    const completed = runs.filter((run) => run.name === REQUIRED_CHECK && run.status === "completed");
     const passed = completed.find((run) => run.conclusion === "success");
     if (passed) {
       log(`Validated ${REQUIRED_CHECK}: ${passed.html_url}`);

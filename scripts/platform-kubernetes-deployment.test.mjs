@@ -70,6 +70,7 @@ import {
   readDeployDiagnostics,
   redactDeployDiagnosticText,
 } from "./platform-deploy-incident.mjs";
+import { apiLimit } from "./github-api-limit.mjs";
 import { assertExclusiveMarkerWriter } from "./production-release-marker.mjs";
 import { previewPostgresDemand } from "./lib/browser-e2e-postgres-demand.mjs";
 
@@ -3411,7 +3412,7 @@ describe("platform Kubernetes deployment", () => {
     ];
 
     // Script each workflow/status's pages. A page array answers repeated reads in order.
-    async function readPasses(passes, { token = "synthetic-token", headers = {} } = {}) {
+    async function readPasses(passes, { token = "synthetic-token", headers = {}, limit } = {}) {
       let pass = 0;
       const requests = [];
       const inits = [];
@@ -3491,6 +3492,7 @@ describe("platform Kubernetes deployment", () => {
         const census = await readGitHubProductionWriterCensus({
           fetch,
           sleep,
+          limit,
           stderrSink,
           env: {
             GITHUB_TOKEN: token,
@@ -3521,6 +3523,47 @@ describe("platform Kubernetes deployment", () => {
       expect(ids).not.toContain(150);
       expect(census.writerRuns).toEqual(census.runs);
       expect(census.writerRuns).toHaveLength(101);
+    });
+
+    describe("when GitHub's API limit is used up", () => {
+      const conflicting = {
+        in_progress: [{ httpStatus: 403 }],
+        recovery: { in_progress: [page(1, [recovery])] },
+      };
+      const limited = (minutes) => ({
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + minutes * 60),
+      });
+      const waiter = () => {
+        const sleeps = [];
+        return { sleeps, limit: apiLimit({ sleep: async (ms) => sleeps.push(ms), log: () => {} }) };
+      };
+
+      it("waits and then reads everything again, because the earlier pages are old", async () => {
+        const { sleeps, limit } = waiter();
+        const { census, error, requests, sleep } = await readPasses([conflicting, stablePass], {
+          headers: limited(10),
+          limit,
+        });
+        expect(error).toBeUndefined();
+        expect(sleeps).toHaveLength(1);
+        expect(requests).toEqual([
+          ...passRequests(1).slice(0, passRequests(1).indexOf("1:in_progress:1") + 1),
+          ...passRequests(2, 2),
+        ]);
+        expect(sleep).not.toHaveBeenCalled();
+        expect(census.runs).toHaveLength(101);
+      });
+
+      it("refuses at once when the limit resets too late, or the caller does not wait", async () => {
+        const { sleeps, limit } = waiter();
+        for (const options of [{ headers: limited(90), limit }, { headers: limited(10) }]) {
+          const { error, requests } = await readPasses([conflicting, stablePass], options);
+          expect(error.message).toContain("in_progress run census failed with HTTP 403");
+          expect(requests.every((request) => request.startsWith("1:"))).toBe(true);
+        }
+        expect(sleeps).toEqual([]);
+      });
     });
 
     it.each([

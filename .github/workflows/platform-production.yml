@@ -117,7 +117,8 @@ jobs:
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # 30 minutes for the release checks, and an hour in which GitHub's API limit may be used up.
+    timeout-minutes: 100
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
@@ -274,7 +275,8 @@ jobs:
   reconcile-production-marker:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 minutes, and the 50 that the marker waits at most for GitHub's API limit.
+    timeout-minutes: 80
     if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     environment: production
     concurrency:

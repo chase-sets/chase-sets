@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { apiLimit } from "./github-api-limit.mjs";
 
 export const PRODUCTION_MARKER_RECOVERY_RECEIPT_VERSION = "production-marker-recovery/v1";
 const WORKFLOW_FILE = "platform-production.yml";
@@ -145,15 +146,20 @@ export function buildProductionMarkerRecoveryReceipt({ run, productionJob, check
   };
 }
 
+const limit = apiLimit();
+
 async function githubJson(path, token) {
   const api = process.env.GITHUB_API_URL || "https://api.github.com";
-  const response = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
+  let response;
+  do {
+    response = await fetch(`${api}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+  } while (await limit.answered(response));
   if (!response.ok) throw new Error(`github-authority-read-${response.status}`);
   return response.json();
 }

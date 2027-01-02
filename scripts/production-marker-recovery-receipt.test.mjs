@@ -356,10 +356,8 @@ describe("production marker recovery receipt workflow", () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "marker-receipt-workflow-"));
     await mkdir(join(root, "scripts"));
-    await cp(
-      resolve("scripts/production-marker-recovery-receipt.mjs"),
-      join(root, "scripts/production-marker-recovery-receipt.mjs"),
-    );
+    for (const name of ["production-marker-recovery-receipt.mjs", "github-api-limit.mjs"])
+      await cp(resolve("scripts", name), join(root, "scripts", name));
     workflow = await readWorkflow("platform-production-marker-recovery-receipt.yml");
     [runs, artifacts, passes] = [[], [], 0];
     server = createServer((request, response) => {

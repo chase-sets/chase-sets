@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { apiLimit } from "./github-api-limit.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 export const RELEASE_DISPATCH_SOURCES = Object.freeze(["automatic", "manual", "recovery", "emergency"]);
@@ -173,7 +174,10 @@ async function main() {
     throw new Error("Staging-only recovery must resolve to the requested commit SHA.");
   const createdAt =
     contract.source === "automatic"
-      ? automaticDispatchCreatedAt(readDispatchRun(GITHUB_REPOSITORY, contract.dispatchRunId), contract)
+      ? automaticDispatchCreatedAt(
+          await apiLimit().retry(() => readDispatchRun(GITHUB_REPOSITORY, contract.dispatchRunId)),
+          contract,
+        )
       : "";
   appendFileSync(GITHUB_OUTPUT, `dispatch_created_at=${createdAt}\n`);
 }

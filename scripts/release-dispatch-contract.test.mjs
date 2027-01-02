@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -149,6 +151,7 @@ describe.skipIf(process.platform === "win32")("Validate release dispatch contrac
           PATH: `${directory}:${process.env.PATH}`,
           ...Object.fromEntries(Object.keys(step.env).map((name) => [name, ""])),
           GITHUB_REPOSITORY: "example/shop",
+          GITHUB_API_URL: "http://127.0.0.1:1",
           GITHUB_OUTPUT: join(directory, "output"),
           RELEASE_COMMIT: releaseCommit,
           EMERGENCY_RELEASE: "false",
@@ -177,6 +180,36 @@ describe.skipIf(process.platform === "win32")("Validate release dispatch contrac
   ])("refuses an automatic release that names %s", (_name, gh) => {
     expect(run(automatic, gh)).toMatchObject({ status: 1, output: null });
   });
+
+  it("reads the run again once GitHub's API limit has reset", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "release-dispatch-"));
+    const server = createServer((request, response) =>
+      response.end(JSON.stringify({ resources: { core: { remaining: 0, reset: 1 } } })),
+    ).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      writeFileSync(join(directory, "answer.json"), JSON.stringify(dispatchRun));
+      const gh = `#!/bin/sh\n[ -e "${directory}/asked" ] || { touch "${directory}/asked"; exit 1; }\ncat "${directory}/answer.json"\n`;
+      writeFileSync(join(directory, "gh"), gh, { mode: 0o755 });
+      const child = spawn("bash", ["-c", step.run], {
+        stdio: "ignore",
+        env: {
+          PATH: `${directory}:${process.env.PATH}`,
+          ...automatic,
+          RELEASE_COMMIT: releaseCommit,
+          GH_TOKEN: "synthetic",
+          GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+          GITHUB_REPOSITORY: "example/shop",
+          GITHUB_OUTPUT: join(directory, "output"),
+        },
+      });
+      expect(await once(child, "close")).toEqual([0, null]);
+      expect(readFileSync(join(directory, "output"), "utf8")).toBe(`dispatch_created_at=${dispatchRun.created_at}\n`);
+    } finally {
+      server.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("refuses incomplete metadata before it asks GitHub", () => {
     expect(run({ ...automatic, DISPATCH_RUN_ID: "123/../456" })).toMatchObject({

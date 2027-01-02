@@ -17,8 +17,8 @@ jobs:
       group: platform-release-candidate
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Long only while an operator run waits to start. Every other step keeps a short limit.
-    timeout-minutes: 130
+    # Long only while an operator run waits to start or GitHub's API limit is used up.
+    timeout-minutes: 190
     permissions:
       actions: write
       contents: read
@@ -56,7 +56,7 @@ jobs:
 
       - name: Dispatch automatic release
         if: steps.candidate.outputs.admitted == 'true'
-        timeout-minutes: 5
+        timeout-minutes: 66
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
@@ -67,13 +67,17 @@ jobs:
           # Never substitute a newer tip for the admitted commit.
           git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"
 
-          gh workflow run platform-production.yml \
+          until gh workflow run platform-production.yml \
             --repo "${{ github.repository }}" \
             --ref main \
             --field release_ref="$RELEASE_COMMIT" \
             --field dispatch_source=automatic \
             --field dispatch_run_id="${{ github.run_id }}" \
             --field dispatch_attempt="${{ github.run_attempt }}"
+          do
+            # Waits while GitHub's API limit is used up, and stops this step when something else refused the dispatch.
+            node ./scripts/github-api-limit.mjs
+          done
           echo "Dispatched automatic release candidate ${RELEASE_COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
 
   request-merged-preview-cleanup:
