@@ -869,11 +869,12 @@ it.skipIf(!config)(
           expect(await cursors(native)).toEqual([]);
         };
         let n = 0;
-        for (const events of [
+        const together: readonly (readonly Event[])[] = [
           [rules("print", "fair"), renamed("Name 0")],
           [renamed("Name 1"), rules("print", "mint")],
           [rules("print", "fair"), renamed("Name 2"), renamed("Name 2"), rules("print", "good")],
-        ]) {
+        ];
+        for (const events of together) {
           let last = "";
           for (const event of events) last = String((await append(...event)).globalPosition);
           await finish(last);
