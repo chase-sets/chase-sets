@@ -92,6 +92,19 @@ impl<'a> PublicReads<'a> {
         }
     }
 
+    /// What `query` finds, if it comes within `wait`. A read that visitors share goes on after that, so
+    /// the next one has it.
+    pub async fn search_within(&self, shared: &Shared, query: String, wait: Duration) -> Option<SearchResults> {
+        let found = if self.own.is_some() {
+            tokio::time::timeout(wait, self.search(&query)).await.ok()?
+        } else {
+            let shared = shared.clone();
+            let read = tokio::spawn(async move { cached_search(&shared, &query).await });
+            tokio::time::timeout(wait, read).await.ok()?.ok()?
+        };
+        found.inspect_err(|error| tracing::warn!("a count failed: {error}")).ok()
+    }
+
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
         match &self.own {
             Some(caller) => caller.categories().await,
