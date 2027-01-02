@@ -1177,6 +1177,12 @@ describe("render platform Helm values", () => {
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           optional: true,
         },
+        {
+          name: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
+          secret: true,
+          secretKey: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
+          optional: true,
+        },
       ],
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
