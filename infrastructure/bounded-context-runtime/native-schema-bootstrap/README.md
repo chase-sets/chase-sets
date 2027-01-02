@@ -39,7 +39,8 @@ database. The file has to come from the same commit as the program that reads it
    `CHASE_SETS_LOG_PROJECTION_TABLES` is `true` it logs them first, with the same statement as the TypeScript bootstrap,
    which asks the same setting. It then begins with no further database 180 seconds after the start and ends this work
    after 540, also in the middle of a table. What is left is no failure, and the next bootstrap goes on with it. Where this
-   one goes [first](#going-first) it does neither, because the TypeScript bootstrap does it right after.
+   one goes [first](#going-first) it logs no table and says nothing of them, because the TypeScript bootstrap does it
+   right after.
    The [runbook](../../../docs/runbooks/projection-operations.md) says what readers notice.
 9. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
    the database ever had, so a process can wait for the one of its own file.

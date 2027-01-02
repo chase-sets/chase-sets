@@ -211,7 +211,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     side: Side,
     asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action(),
     retryMs = 5_000,
-    logTables?: SchemaBootstrapOptions["logTables"],
+    logTables: SchemaBootstrapOptions["logTables"] = "all",
   ) {
     const work = async () => {
       for (const { contextName, module } of apiContextRegistry) {
@@ -220,7 +220,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
           await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool, {
             advisoryLockMode: "held-by-caller",
             lockTimeoutRetryBudgetMs: retryMs,
-            ...(logTables === undefined ? {} : { logTables }),
+            logTables,
           });
       }
     };

@@ -780,7 +780,11 @@ describeDb("logs projection tables", () => {
   afterAll(() => closeMultiContextTestPools(pools));
 
   const bootstrap = (options: SchemaBootstrapOptions = {}) =>
-    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, { ...shortLockWaits, ...options });
+    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, {
+      ...shortLockWaits,
+      logTables: "all",
+      ...options,
+    });
   const unlogged = async () =>
     (
       await pool.query<{ relname: string }>(
@@ -876,10 +880,10 @@ describeDb("logs projection tables", () => {
     await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
     await bootstrap({ logTables: null });
     expect(warned).not.toHaveBeenCalled();
-    for (const logTables of ["count", { beginUntil: Date.now(), endAt: Date.now() + 60_000 }] as const) {
+    for (const logTables of [undefined, "count", { beginUntil: Date.now(), endAt: Date.now() + 60_000 }] as const) {
       warned.mockClear();
       await bootstrap({ logTables });
-      expectLeft(["a_pages", markers], [], logTables === "count" ? "Not logged here" : undefined);
+      expectLeft(["a_pages", markers], [], typeof logTables === "object" ? undefined : "Not logged here");
     }
     expect(await unlogged()).toEqual(["a_pages", markers]);
     await bootstrap(within(60_000));

@@ -207,11 +207,11 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
     }
   });
 
-  it("keeps the counts through a crash, like the items they count", async () => {
+  it("keeps the table unlogged, so a restored database starts without counts", async () => {
     const result = await pool.query<{ relpersistence: string }>(
       `SELECT relpersistence FROM pg_class WHERE oid = '${STORE}'::regclass`,
     );
-    expect(result.rows).toEqual([{ relpersistence: "p" }]);
+    expect(result.rows).toEqual([{ relpersistence: "u" }]);
   });
 
   it("counts once without a row, in the transaction that stores it, and answers the next process from the row", async () => {

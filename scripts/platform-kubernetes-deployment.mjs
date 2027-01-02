@@ -2952,8 +2952,19 @@ export async function tellNativeSchemaLook(options = {}) {
     .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
   for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
-  for (const line of lines.filter((line) => line.startsWith(unloggedTablesMark)))
-    warn(line.slice(unloggedTablesMark.length), "Unlogged tables");
+  // One for all databases: GitHub shows about ten of a step, and those after this one matter too.
+  const unlogged = lines.filter((line) => line.startsWith(unloggedTablesMark));
+  if (unlogged.length > 0) {
+    const said = unlogged.map((line) => line.slice(unloggedTablesMark.length));
+    const left = said.map((line) => line.replace(/^(.*?): (\d+) left, .*$/u, "$1 $2"));
+    const tooSlow = said.flatMap((line) => {
+      const [, name, tables] = /^(.*?): .*Too slow to log .*?: ([^.]*)/u.exec(line) ?? [];
+      return tables ? [`${name}: ${tables}`] : [];
+    });
+    const all = `A database crash empties tables of these databases: ${left.join(", ")}.`;
+    const slow = ` No release tries these again, because they were too slow: ${tooSlow.join("; ")}.`;
+    warn(`${all}${tooSlow.length > 0 ? slow : ""} The log names them.`, "Unlogged tables");
+  }
   const whole = lines.filter((line) => line.startsWith(nativeBootstrapMark)).at(-1);
   if (whole) {
     if (!/^\[bootstrap\] done after \d+ ms\.$/u.test(whole))

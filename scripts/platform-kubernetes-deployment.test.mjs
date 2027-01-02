@@ -1662,13 +1662,24 @@ describe("platform Kubernetes deployment", () => {
     ]);
 
     const unlogged = "[unlogged-tables] cards: 1 left, which a database crash empties. Left to the next release: a.";
-    const unloggedWarning = `::warning title=Unlogged tables::${unlogged.replace("[unlogged-tables] ", "")}`;
+    const allUnlogged = "::warning title=Unlogged tables::A database crash empties tables of these databases: ";
+    const unloggedWarning = `${allUnlogged}cards 1. The log names them.`;
     expect(await told({ stdout: [unlogged, ended].join("\n") })).toEqual([unlogged, ended, unloggedWarning]);
     expect(await told({ stdout: [`${mark} off.`, unlogged, unseeded].join("\n") })).toEqual([
       `${mark} off.`,
       unlogged,
       unseeded,
       unloggedWarning,
+    ]);
+    // Production says it of more databases than GitHub shows warnings of a step.
+    const many = Array.from({ length: 15 }, (_, i) => unlogged.replace("cards: 1", `cards-${i}: ${i + 1}`));
+    many[3] =
+      "[unlogged-tables] cards-3: 4 left, which a database crash empties. Too slow to log in a release, and no later one tries again: a, b. Left to the next release: c.";
+    const counts = many.map((_, i) => `cards-${i} ${i + 1}`).join(", ");
+    expect(await told({ stdout: [...many, ended].join("\n") })).toEqual([
+      ...many,
+      ended,
+      `${allUnlogged}${counts}. No release tries these again, because they were too slow: cards-3: a, b. The log names them.`,
     ]);
 
     const looks = [done("before"), done("after")];

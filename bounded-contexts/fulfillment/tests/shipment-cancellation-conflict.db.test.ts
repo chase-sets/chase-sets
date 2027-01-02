@@ -69,15 +69,15 @@ describeDb("shipment cancellation conflict steady state", () => {
     expect(relations.rows).toEqual([
       {
         relname: "fulfillment_shipment_conflict_pages",
-        relpersistence: "p",
+        relpersistence: "u",
       },
       {
         relname: "fulfillment_shipment_conflict_pages_shipment_idx",
-        relpersistence: "p",
+        relpersistence: "u",
       },
       {
         relname: "fulfillment_shipment_pages",
-        relpersistence: "p",
+        relpersistence: "u",
       },
     ]);
     const foreignKey = await pool.query(

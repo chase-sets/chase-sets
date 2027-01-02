@@ -72,7 +72,7 @@ const migrationIds = [
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // The shared bootstrap exports the migrations every context begins with and how it names a concurrent index, for the
 // export of the schema; no statement, order or boot step changes. It also drops four event indexes that no read uses,
-// in the migrations that run before Settlement's own. It ends by logging tables that are still unlogged: no column,
+// in the migrations that run before Settlement's own. It can end by logging tables that are still unlogged: no column,
 // constraint, index or row changes.
 // The shared notification outbox can ask once more right before it sends a delivery; its table and indexes are unchanged.
 // Full source pins include imports, exports, every executable member and opaque expressions.
@@ -113,7 +113,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-work-units.ts":
     "4dd9bd78afa436559b711de7aea0743573a3ad164121a3ce832db493b6cbf5e4",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "50150f0a80641bde9e2772acec25bd41f111d72f76a6888a1194055f4390b355",
+    "d69ba27cb18ac12a5067976a76bea06b12f45165230d70fe683423af277f9096",
 } as const;
 
 function declarations(text: string) {

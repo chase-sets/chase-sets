@@ -15,7 +15,6 @@ import {
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
   ensureMultiContextTestDatabases,
-  loseProjectionTables,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
@@ -241,9 +240,14 @@ describeDb("Publishing while Marketplace's copy of the Catalog is replayed", () 
     expect(await listings().loadListingState("lst_plain")).toMatchObject({ status: "active" });
   }
 
-  /** What a crash or a failover did while the copy of the Catalog was unlogged. The supply tables were logged before. */
+  /** What PostgreSQL leaves after a crash: every unlogged table is empty, every logged one is kept. */
   async function crash() {
-    expect(await loseProjectionTables(pools.marketplace, marketplaceModule)).toContain("marketplace_catalog_items");
+    const { rows } = await pools.marketplace.query<{ name: string }>(
+      `SELECT relname AS name FROM pg_class
+       WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'u'`,
+    );
+    expect(rows.map((row) => row.name)).toContain("marketplace_catalog_items");
+    await pools.marketplace.query(`TRUNCATE ${rows.map((row) => row.name).join(", ")}`);
   }
 
   it("asks for the photos of an item whose category came after its publication", expectBothJudged);

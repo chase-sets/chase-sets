@@ -183,9 +183,10 @@ export type SchemaBootstrapOptions = Readonly<{
   lockTimeoutRetryJitterMs?: number;
   /**
    * When to begin with no further database's unlogged tables, and when to end the work on them, as `Date.now()` tells it.
-   * Without it there is no end. "count" only tells which tables are unlogged, and null does not even look.
+   * With "all" there is no end. "count", which it does unless told otherwise, only tells which tables are unlogged, and
+   * null does not even look.
    */
-  logTables?: Readonly<{ beginUntil: number; endAt: number }> | "count" | null;
+  logTables?: Readonly<{ beginUntil: number; endAt: number }> | "all" | "count" | null;
 }>;
 
 export type SchemaBootstrapLockAcquisition = Readonly<{
@@ -476,6 +477,7 @@ export async function bootstrapContextDatabase(
   pool: PgTransactionalPool,
   options: SchemaBootstrapOptions = {},
 ): Promise<void> {
+  const { logTables = "count" } = options;
   await waitForDatabase(pool, module.contextName);
   const unlogged = await applyContextSchema(
     pool,
@@ -483,8 +485,7 @@ export async function bootstrapContextDatabase(
     module.schemaMigrations ?? [],
     options,
   );
-  if (unlogged.length > 0)
-    console.warn(unloggedTablesLine(module.contextName, unlogged, options.logTables !== "count"));
+  if (unlogged.length > 0) console.warn(unloggedTablesLine(module.contextName, unlogged, logTables !== "count"));
 }
 
 export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): string {
@@ -660,7 +661,8 @@ async function applyContextSchemaOnce(
     for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
       await applySchemaMigration(client, migration);
     }
-    if (options.logTables !== null) unlogged = await logProjectionTables(client, options.logTables);
+    const { logTables = "count" } = options;
+    if (logTables !== null) unlogged = await logProjectionTables(client, logTables);
     await reportInvalidIndexes(client);
   } catch (error) {
     operationError = error;
@@ -950,12 +952,13 @@ type UnloggedTable = Readonly<{ name: string; is_given_up: boolean }>;
 
 async function logProjectionTables(
   client: PgPoolClient,
-  times: SchemaBootstrapOptions["logTables"],
+  times: NonNullable<SchemaBootstrapOptions["logTables"]>,
 ): Promise<readonly UnloggedTable[]> {
   const unlogged = async () => (await client.query<UnloggedTable>(UNLOGGED_TABLES_SQL)).rows;
   const before = await unlogged();
-  if (before.length === 0 || times === "count" || (times && Date.now() >= times.beginUntil)) return before;
-  const forMs = times ? Math.max(1, Math.ceil(times.endAt - Date.now())) : 0;
+  if (before.length === 0 || times === "count") return before;
+  if (times !== "all" && Date.now() >= times.beginUntil) return before;
+  const forMs = times === "all" ? 0 : Math.max(1, Math.ceil(times.endAt - Date.now()));
   await client.query(`SET statement_timeout TO '${forMs}ms'`);
   try {
     await client.query(LOG_TABLES_SQL);

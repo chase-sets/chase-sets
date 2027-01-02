@@ -394,7 +394,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       for (const name of new Set(extensions)) await db.query(`CREATE EXTENSION IF NOT EXISTS ${name}`);
     });
     for (const [url, bootstrap] of [
-      [target, (pool: PgTransactionalPool) => bootstrapContextDatabase(entry.module, pool)],
+      [target, (pool: PgTransactionalPool) => bootstrapContextDatabase(entry.module, pool, { logTables: null })],
       [control, (pool: PgTransactionalPool) => bootstrapPlatformControlPlane(pool)],
     ] as const) {
       const pool = poolFor(url.href);

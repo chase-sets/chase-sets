@@ -546,6 +546,8 @@ export async function runRepresentativeCommerceState(
           // Preserve pre-seed visibility and interrupted-state reconciliation
           // without spending the canary's budget on unrelated runtime drains.
           seedContextDrain: true,
+          // The release logs them, within its own times.
+          schemaBootstrap: { logTables: "count" },
         }),
       { timeoutMs: catalogRecoveryTimeoutMs ?? MAX_STEP_TIMEOUT_MS },
     );
