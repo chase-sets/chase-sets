@@ -29,7 +29,7 @@ const ROOTS = Object.freeze([
   ".github/workflows",
 ]);
 const EXPECTED_BASE_ROOT_COUNTS = Object.freeze([6, 0, 1, 0, 0, 15, 7]);
-const EXPECTED_CANDIDATE_ROOT_COUNTS = Object.freeze([11, 0, 1, 1, 0, 12, 4]);
+const EXPECTED_CANDIDATE_ROOT_COUNTS = Object.freeze([11, 0, 1, 1, 0, 14, 4]);
 /** The one table native code tells keys apart by. It cannot import this one, so a test below compares them. */
 const NATIVE_KEY_TABLE = "infrastructure/stripe-connect/native/src/keys.rs";
 const PLANNED_FOOTPRINT = Object.freeze(
@@ -511,15 +511,20 @@ describe("seven-root tracked inventory and closed partition", () => {
       text: String.raw`const unsafe = /(?:\b(?:sk|rk)_(?:test|live)_|whsec_|_secret_|\bBearer\s|\bBasic\s|[\u0000-\u001f\u007f])/;`,
     },
   ];
-  const nonPredicates = anchorsFrom(baseline, NON_PREDICATE_BASE_ANCHORS);
+  // Placeholders for the development stack's own stand-in, which is asked instead of Stripe.
+  const standIns = ['    NATIVE_STRIPE_SECRET_KEY: "sk_test_stand_in",', '    STRIPE_PUBLISHABLE_KEY: "pk_test_stand_in",'];
+  const nonPredicates = [
+    ...anchorsFrom(baseline, NON_PREDICATE_BASE_ANCHORS),
+    ...standIns.map((text) => ({ path: "scripts/dev-provider-stand-ins.mjs", text })),
+  ];
   const classSKeys = new Set(classS.map(candidateKey));
   const nonPredicateKeys = new Set(nonPredicates.map(candidateKey));
 
-  it("reproduces the 29-line baseline and exact 29-line D1/D2 candidate partition", () => {
+  it("reproduces the 29-line baseline and exact 31-line D1/D2 candidate partition", () => {
     expect(baseline.candidates).toHaveLength(29);
     expect(baseline.census.map((entry) => entry.candidates)).toEqual(EXPECTED_BASE_ROOT_COUNTS);
     expect(baseline.candidates.filter((entry) => entry.detectors.includes("D2"))).toEqual([]);
-    expect(candidate.candidates).toHaveLength(29);
+    expect(candidate.candidates).toHaveLength(31);
     expect(candidate.census.map((entry) => entry.candidates)).toEqual(EXPECTED_CANDIDATE_ROOT_COUNTS);
     expect(candidate.candidates.filter((entry) => entry.detectors.includes("D2"))).toEqual([]);
     expect(partitionErrors(candidate.candidates, classSKeys, nonPredicateKeys)).toEqual([]);
