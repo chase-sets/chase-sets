@@ -27,7 +27,6 @@ import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixt
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
-import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../domain/provider-observation-policy";
 import type { SellerMarketCurvePolicies } from "../../repricing-engine/read-model/seller-market-curve";
 import { pricingSellerMarketEvidenceRetentionSweeps } from "../read-model/seller-market-evidence-retention-policy";
@@ -210,6 +209,7 @@ describeDb("seller-private market evidence", () => {
     expect(await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_c" })).toEqual({
       sales: [],
       ownSalesExcluded: 0,
+      salesWindows: [],
       supply: null,
     });
     // Nothing reaches the shared provider evidence that estimates and curves read.
@@ -528,7 +528,7 @@ describeDb("seller-private market evidence", () => {
       // A card whose only answer contradicts itself is a card never read.
       const both = { sales: coverage, listings: coverage };
       await read("req_wrong_first", "2026-10-06T13:00:00.000Z", wrong, ["99.00"], both);
-      expect(await evidence()).toEqual({ sales: [], ownSalesExcluded: 0, supply: null });
+      expect(await evidence()).toEqual({ sales: [], ownSalesExcluded: 0, salesWindows: [], supply: null });
       expect(await curve()).toBeNull();
 
       await read("req_good", "2026-10-07T10:00:00.000Z", good, ["5.50"]);
@@ -558,6 +558,30 @@ describeDb("seller-private market evidence", () => {
       });
     },
   );
+
+  it("knows which days each read covers: all of them, or back to its oldest sale when there may be more", async () => {
+    const days = (count: number, day: string) =>
+      Array.from({ length: count }, (_, index) => ({
+        unit: "4.00",
+        soldAt: `2026-10-${day}T10:${String(index % 60).padStart(2, "0")}:00.000Z`,
+      }));
+    const read = (requestId: string, capturedAt: string, sales: ReturnType<typeof days>, coverage: SalesCoverage) =>
+      project(admitted("acc_seller_a", requestId, capturedAt, sales, ["5.00"], "Near Mint", { sales: coverage }));
+    const windows = async () =>
+      (await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" })).salesWindows;
+
+    await read("req_cut", "2026-10-03T12:00:00.000Z", days(3, "02"), "page-budget-truncated");
+    await read("req_cut_empty", "2026-10-03T13:00:00.000Z", [], "page-budget-truncated");
+    await read("req_wrong", "2026-10-04T12:00:00.000Z", days(3, "01"), "inconsistent");
+    // TCGplayer returns no more than its latest 100, so a read with 100 may have missed older ones.
+    await read("req_full", "2026-10-06T12:00:00.000Z", days(100, "05"), "complete");
+    expect(await windows()).toEqual([
+      { from: "2026-10-02T10:00:00.000Z", to: "2026-10-03T12:00:00.000Z" },
+      { from: "2026-10-05T10:00:00.000Z", to: "2026-10-06T12:00:00.000Z" },
+    ]);
+    await read("req_all", "2026-10-07T12:00:00.000Z", days(3, "05"), "complete");
+    expect((await windows()).at(-1)).toEqual({ from: window.since, to: "2026-10-07T12:00:00.000Z" });
+  });
 
   it("has no fresh price when the last good answer is past the freshness limit and a later one contradicts itself", async () => {
     const sales = ["10", "11", "12"].map((hour) => ({ unit: "4.00", soldAt: `2026-10-04T${hour}:00:00.000Z` }));
@@ -592,7 +616,6 @@ describeDb("seller-private market evidence", () => {
     const sellerMarketPolicies: SellerMarketCurvePolicies = {
       demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
       marketEstimate: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
-      statHygiene: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
       providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
     };
 
@@ -690,7 +713,8 @@ describeDb("seller-private market evidence", () => {
     } as const;
     const nearMintRound = await loadRepricingRoundInputs(pool, { product, ...capture });
     expect(nearMintRound.sellerMarketSources?.get("lst_round_a")).toEqual(
-      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+      // Three sales in each of three conditions: the curve scales them all to this one.
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 9 }),
     );
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_a")).toBe(true);
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_b")).toBe(false);
@@ -741,7 +765,7 @@ describeDb("seller-private market evidence", () => {
     await grade("raw");
     const ownRound = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture, sellerMarketNames });
     expect(ownRound.sellerMarketSources?.get("lst_round_ambiguous")).toEqual(
-      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 9 }),
     );
     expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
     expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);

@@ -1,7 +1,6 @@
 import { drawFrom } from "../../../tests/seeded-draw";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
-import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../../price-signals/domain/provider-observation-policy";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
 import type { MarketNames } from "../read-model/seller-market-names";
@@ -100,11 +99,6 @@ export function marketPage(seed: number): MarketPage {
       ...MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
       sourceWeights: { platformVerifiedTrade: 1, platformTrade: 1, externalComp: pick([0.4, between(0.001, 1)]) },
       minimumEffectiveSampleSize: pick([2, between(1, 8)]),
-    },
-    statHygiene: {
-      ...MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
-      minimumTradeSample: int(1, 6),
-      outlierTrimPercentile: pick([5, int(0, 25)]),
     },
     providerObservation: {
       ...PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,

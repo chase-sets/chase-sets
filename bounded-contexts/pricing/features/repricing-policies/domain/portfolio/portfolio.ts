@@ -10,6 +10,7 @@ import {
 import {
   pointAtPrice,
   pointAtSellTime,
+  reachesUnreadSupply,
   readBackAtPrice,
   toMoneyAmount,
   type GoalCurveViews,
@@ -166,7 +167,8 @@ export function preparePortfolio(
       continue;
     }
     const curve = listing.curve === null ? null : goalCurveViews(listing.curve.points, requiredCurveFeatures);
-    const views = curve === null || "kind" in curve || curve.bySellTime.length === 0 ? null : curve;
+    const unread = curve !== null && !("kind" in curve) && reachesUnreadSupply(curve, Infinity);
+    const views = curve === null || "kind" in curve || curve.bySellTime.length === 0 || unread ? null : curve;
     baseline.push({
       listingId: listing.listingId,
       currentCents,
@@ -176,9 +178,11 @@ export function preparePortfolio(
           ? "curve-empty"
           : "kind" in curve
             ? curve.reason
-            : views === null
-              ? "curve-feature-missing:medianSellDays"
-              : null,
+            : unread
+              ? "curve-feature-missing:storeWinShare"
+              : views === null
+                ? "curve-feature-missing:medianSellDays"
+                : null,
       constraint: listing.constraint,
     });
   }

@@ -7,6 +7,10 @@ export type SupplyStatus = "observed" | "truncated" | "unavailable" | "disabled"
 export type CurvePoint = Readonly<{
   percentile: number;
   priceAmount: string;
+  /** The price before it is rounded to the cent. Only a curve still in memory has it; a stored one reads `priceAmount`. */
+  exactPrice?: number;
+  /** Where supply was read only in part: the win share if no seller is left unread. The true one is no higher. */
+  storeWinShareAtMost?: number;
   buyerArrivalIntervalDays: number | null;
   competingSellerCount: number | null;
   storeWinShare: number | null;
@@ -20,13 +24,34 @@ export type CurveSupply = Readonly<{
   status: SupplyStatus;
   asks: readonly Readonly<{ condition: string; deliveredAmount: number; sellerOrdinal: number }>[];
   ownSellerExclusionApplied: boolean | null;
+  /**
+   * For truncated supply that was read cheapest first: the delivered amount of the last ask read.
+   * Every ask below it was read, so supply is observed at each price below it.
+   */
+  readThroughAmount?: number;
 }>;
+/** A span of time in which every sale is known. */
+export type SalesWindow = Readonly<{ from: string; to: string }>;
 
 const DAY = 86_400_000;
 
 function money(value: number): string {
   if (!Number.isFinite(value) || value < 0) throw new Error("Curve amount must be finite and nonnegative.");
   return (Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2);
+}
+
+/** Joined spans in epoch milliseconds, oldest first, cut to `earliest` and `latest`. */
+function joinWindows(windows: readonly SalesWindow[], earliest: number, latest: number): [number, number][] {
+  const joined: [number, number][] = [];
+  for (const [from, to] of windows
+    .map(({ from, to }): [number, number] => [Math.max(earliest, Date.parse(from)), Math.min(latest, Date.parse(to))])
+    .filter(([from, to]) => from <= to)
+    .sort((a, b) => a[0] - b[0])) {
+    const last = joined.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else joined.push([from, to]);
+  }
+  return joined;
 }
 
 export function knownCurveSales(
@@ -53,6 +78,11 @@ export function calculateDemandCurve(
     targetCondition: string;
     asOf: string;
     availableSince?: string;
+    /**
+     * When the sales were read in parts, the spans those reads cover. Time between two of them counts
+     * neither for nor against the card. Without it, sales are taken to cover the whole history.
+     */
+    salesWindows?: readonly SalesWindow[];
     supply: CurveSupply;
     policy: DemandCurvePolicyValue;
     sourceWeights: Readonly<{ platformVerifiedTrade: number; platformTrade: number; externalComp: number }>;
@@ -141,11 +171,27 @@ export function calculateDemandCurve(
     ? Math.min(asOf, Date.parse(input.availableSince), ...sales.map((sale) => Date.parse(sale.soldAt)))
     : -Infinity;
   const start = Math.max(observedStart, availability);
+  const windows = input.salesWindows ? joinWindows(input.salesWindows, start, asOf) : null;
+  if (windows?.length === 0) return null;
+  const inExposure = (soldAt: number) =>
+    windows === null ? soldAt >= start : windows.some(([from, to]) => soldAt >= from && soldAt <= to);
+  const partlyRead = windows !== null && windows[0]![0] > start;
   const exposureStartReason =
-    availability > observedStart ? "availability" : historyCapped ? "sales-cap" : "history-window";
+    availability > observedStart ? "availability" : historyCapped || partlyRead ? "sales-cap" : "history-window";
   const observationDays = Math.max(1 / 24, (asOf - start) / DAY);
   const decayRate = Math.LN2 / halfLife;
-  const effectiveExposureDays = Math.max(1 / 24, (1 - Math.exp(-decayRate * observationDays)) / decayRate);
+  const decayedDays = (ageDays: number) => Math.exp(-decayRate * ageDays) / decayRate;
+  const effectiveExposureDays = Math.max(
+    1 / 24,
+    windows === null
+      ? (1 - Math.exp(-decayRate * observationDays)) / decayRate
+      : windows.reduce((sum, [from, to]) => sum + decayedDays((asOf - to) / DAY) - decayedDays((asOf - from) / DAY), 0),
+  );
+  // An ask in a worse condition counts at more than it asks, one in a better condition at less.
+  const readThrough =
+    input.supply.status === "truncated" && input.supply.readThroughAmount !== undefined
+      ? input.supply.readThroughAmount * Math.min(...ladder.multipliers.values())
+      : null;
   const points = input.policy.percentiles.map((percentile): CurvePoint => {
     const target = (percentile / 100) * totalWeight;
     let index = cumulative.findIndex((sum) => sum >= target);
@@ -153,37 +199,38 @@ export function calculateDemandCurve(
     const lower = Math.max(0, index - 1);
     const offset = index === lower ? 0 : (target - cumulative[lower]!) / (cumulative[index]! - cumulative[lower]!);
     const price = weighted[lower]!.price + (weighted[index]!.price - weighted[lower]!.price) * offset;
-    const qualifying = sales.filter((sale) => Date.parse(sale.soldAt) >= start && sale.price >= price);
+    const qualifying = sales.filter((sale) => inExposure(Date.parse(sale.soldAt)) && sale.price >= price);
     const weightedCount = qualifying.reduce(
       (sum, sale) => sum + Math.exp((-decayRate * (asOf - Date.parse(sale.soldAt))) / DAY),
       0,
     );
     const interval = weightedCount > 0 ? effectiveExposureDays / weightedCount : null;
-    const sellers =
-      input.supply.status === "observed"
-        ? new Set(
-            input.supply.asks
-              .filter(
-                (ask) =>
-                  input.policy.conditionOrder.includes(ask.condition) &&
-                  ask.deliveredAmount * ladder.multipliers.get(ask.condition)! <= price,
-              )
-              .map((ask) => ask.sellerOrdinal),
-          ).size
-        : null;
+    const supplyStatus = readThrough !== null && price < readThrough ? "observed" : input.supply.status;
+    const sellersRead = new Set(
+      input.supply.asks
+        .filter(
+          (ask) =>
+            input.policy.conditionOrder.includes(ask.condition) &&
+            ask.deliveredAmount * ladder.multipliers.get(ask.condition)! <= price,
+        )
+        .map((ask) => ask.sellerOrdinal),
+    ).size;
+    const sellers = supplyStatus === "observed" ? sellersRead : null;
     const winShare = sellers === null ? null : 1 / (sellers + 1);
     const median = interval === null || winShare === null ? null : (Math.LN2 * interval) / winShare;
     return {
       percentile,
       priceAmount: money(price),
+      exactPrice: price,
       buyerArrivalIntervalDays: interval,
       competingSellerCount: sellers,
       storeWinShare: winShare,
+      ...(readThrough !== null && winShare === null ? { storeWinShareAtMost: 1 / (sellersRead + 1) } : {}),
       medianSellDays: median,
       qualifyingSaleCount: qualifying.length,
-      historyCapped,
+      historyCapped: historyCapped || partlyRead,
       hopeless: median !== null && median > input.policy.hopelessHorizonDays,
-      supplyStatus: input.supply.status,
+      supplyStatus,
     };
   });
   return {
