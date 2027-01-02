@@ -5210,6 +5210,12 @@ export const helpArticles = [
       },
       {
         claim:
+          "The first price or stock change reaches TCGplayer only after the browser extension has read which TCGplayer seller is signed in.",
+        issues: ["#12625"],
+        tests: ["bounded-contexts/channels/features/connector-client/tests/staged-basis.test.ts"],
+      },
+      {
+        claim:
           "The eBay importer accepts listing and variation identifiers, custom labels, catalog identifiers, quantities, and prices as mapping candidates without silently publishing rows.",
         issues: ["#4085"],
         tests: [
@@ -5268,6 +5274,11 @@ export const helpArticles = [
         level: 2,
         id: "move-tcgplayer-inventory",
         text: "Move TCGplayer inventory",
+      },
+      {
+        level: 2,
+        id: "connect-tcgplayer-with-the-browser-extension",
+        text: "Connect TCGplayer with the browser extension",
       },
       {
         level: 2,
@@ -5676,6 +5687,47 @@ export const helpArticles = [
             type: "text",
             value:
               ". Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "connect-tcgplayer-with-the-browser-extension",
+        text: "Connect TCGplayer with the browser extension",
+        content: [
+          {
+            type: "text",
+            value: "Connect TCGplayer with the browser extension",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "If you also connect TCGplayer in ",
+          },
+          {
+            type: "link",
+            label: "Channels",
+            href: "/account/channels",
+          },
+          {
+            type: "text",
+            value:
+              " and start syncing, your first price or stock change goes to TCGplayer only after the extension has read your TCGplayer orders or market prices once. That read tells us which TCGplayer seller is signed in, so your changes go to the right store.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. The extension tries again by itself, which can take several minutes. You don't need to change the price again.",
           },
         ],
       },
