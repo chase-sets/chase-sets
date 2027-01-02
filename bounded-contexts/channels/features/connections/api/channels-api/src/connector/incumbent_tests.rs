@@ -203,12 +203,7 @@ fn the_typescript_is_the_one_this_follows() {
             inner,
             0xea50_591d_2f12_e6cd,
         ),
-        (
-            FEED,
-            "async function admit(",
-            inner,
-            0x8660_c294_cd5b_0722,
-        ),
+        (FEED, "async function admit(", inner, 0x8660_c294_cd5b_0722),
         (FEED, "async function revoke(", inner, 0x4565_273f_c655_0299),
         (
             LIVENESS,
