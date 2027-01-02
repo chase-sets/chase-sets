@@ -745,8 +745,8 @@ it.skipIf(!config)(
         await again("b-same");
         // The listings with photos are kept with it, and are none of its rows.
         const unknown = { conditionText: null, quantity: null, priceAmountMinor: null, photoUrl: null };
-        const second = live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" });
-        await sent("b", "second", beside(second, {}, { ...unknown, title: "", priceAmountText: "" }));
+        const withTwo = live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" });
+        await sent("b", "second", beside(withTwo, {}, { ...unknown, title: "", priceAmountText: "" }));
         await again("b-second");
         note("b-later", await skus("b"), await checks("b"), await keeps("b"));
         // The same inventory once more is an export of its own.
