@@ -185,7 +185,8 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     { value: "1st-edition", label: "1st Edition", items: 102 },
     { value: "red-cheeks", label: "Shadowless - Red Cheeks", items: 1 },
     { value: "shadowless", label: "Shadowless", items: 102 },
-    { value: "standard", label: "Standard Set", items: 86 },
+    { value: "unlimited", label: "Unlimited", items: 80 },
+    { value: "standard", label: "Standard Set", items: 6 },
     { value: "standard-foil", label: "Standard Set Foil", items: 16 },
     { value: "last-print", label: "1999-2000 Print", items: 102 },
   ];

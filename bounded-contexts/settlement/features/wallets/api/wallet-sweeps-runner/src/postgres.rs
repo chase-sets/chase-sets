@@ -9,8 +9,8 @@ use chase_sets_projection_runner::{
     postgres::{
         Handler,
         append::now,
-        job::{Job, Write, run_job_fenced},
-        sweeps::Failed,
+        job::Write,
+        steps::{Completion, Fault, Steps, Tally, run_steps_fenced},
     },
     time::{self, Parsed},
 };
@@ -22,7 +22,7 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 use std::num::NonZeroU32;
-use std::sync::{OnceLock, atomic::AtomicU32};
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 pub(crate) mod holds;
@@ -194,24 +194,33 @@ pub(crate) const POLICY: &str = "SELECT value FROM platform_policy_documents
      ORDER BY effective_from DESC, updated_at DESC, document_id DESC
      LIMIT 1";
 
+const SETTLEMENT: &str = "settlement";
+const PASS: Duration = Duration::from_secs(60);
+
 const fn schedule(name: &'static str) -> Schedule {
     Schedule {
         name,
-        target: "settlement",
+        target: SETTLEMENT,
         statement_seconds: NonZeroU32::new(15).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
-        pass_timeout: Duration::from_secs(60),
+        pass_timeout: PASS,
     }
 }
 
-/// One leased pass of `settlement.spend-hold-sweep`.
+/// One leased pass of `settlement.spend-hold-sweep`. A hold it could not release is named in
+/// `failed`, is still due, and does not keep the others from theirs.
 pub async fn run_spend_holds(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
-) -> Result<JobPass, Error> {
-    run_job_fenced(&SpendHolds, interval_ms, target, control, owner).await
+) -> Result<Done, Error> {
+    let work = async |steps: &mut Steps<'_>| {
+        let due = steps.on(SETTLEMENT, expired).await?;
+        each(steps, &due, expire).await
+    };
+    let schedule = &SpendHolds::SCHEDULE;
+    run_steps_fenced(schedule, interval_ms, target, control, owner, work).await
 }
 
 /// The passes in a row, of this process, that `holds::reasons` kept from releasing.
@@ -222,32 +231,31 @@ static HELD: AtomicU32 = AtomicU32::new(0);
 ///
 /// One that has to wait for the support hold projection releases nothing. Its
 /// `due` counts the reasons, and from the third such pass in a row it names them
-/// as failed items.
+/// as failed items. An entry it could not release is named there from the first, as
+/// `run_spend_holds` does.
 pub async fn run_seller_funds(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
-    let job = SellerFunds::default();
-    let pass = run_job_fenced(&job, interval_ms, target, control, owner).await;
-    // Unset when the pass did not get as far as asking.
-    let Some(reasons) = job.held.into_inner() else {
-        return Ok(pass?.into());
+    let work = async |steps: &mut Steps<'_>| {
+        let reasons = async |handler: &mut Handler<'_>| holds::reasons(handler).await;
+        let reasons = steps.on(SETTLEMENT, reasons).await?;
+        let failed = holds::named(&HELD, &reasons);
+        if !reasons.is_empty() {
+            let due = reasons.len() as u64;
+            let (ran, acted) = (0, 0);
+            return Ok(Done {
+                failed,
+                ..JobPass::Ran { due, ran, acted }.into()
+            });
+        }
+        let due = steps.on(SETTLEMENT, matured).await?;
+        each(steps, &due, mature).await
     };
-    let failed = holds::named(&HELD, &reasons);
-    let pass = match pass? {
-        JobPass::Ran { .. } if !reasons.is_empty() => JobPass::Ran {
-            due: reasons.len() as u64,
-            ran: 0,
-            acted: 0,
-        },
-        pass => pass,
-    };
-    Ok(Done {
-        failed,
-        ..pass.into()
-    })
+    let schedule = &SellerFunds::SCHEDULE;
+    run_steps_fenced(schedule, interval_ms, target, control, owner, work).await
 }
 
 /// A hold or a ledger entry that is due, and the wallet it is in.
@@ -258,80 +266,77 @@ pub struct Due {
     now: Value,
 }
 
+impl Due {
+    fn of(id: Option<String>, account: Option<String>, now: &str) -> Result<Self, Error> {
+        Ok(Self {
+            id: id.ok_or(Error::State)?,
+            account: account.ok_or(Error::State)?,
+            now: now.into(),
+        })
+    }
+}
+
 /// Public so the host's registry reads its schedule.
 pub struct SpendHolds;
-impl Job for SpendHolds {
-    const SCHEDULE: Schedule = schedule("settlement.spend-hold-sweep");
-    type Item = Due;
-
-    async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
-        let now = now()?;
-        let Parsed::Ms(ms) = time::parse(&now) else {
-            return Err(Error::State);
-        };
-        let waited = time::iso(ms - WAITING_PAYMENT_MS).ok_or(Error::State)?;
-        let statement = handler.prepare(EXPIRED).await?;
-        let rows = handler.query(&statement, &[&now, &LIMIT, &waited]).await?;
-        rows.iter()
-            .map(|row| {
-                Ok(Due {
-                    id: row.try_get(0).map_err(|_| Error::State)?,
-                    account: row.try_get(1).map_err(|_| Error::State)?,
-                    now: now.as_str().into(),
-                })
-            })
-            .collect()
-    }
-
-    async fn run(&self, handler: &mut Handler<'_>, due: &Due) -> Result<bool, Error> {
-        change(handler, due, expire).await
-    }
+impl SpendHolds {
+    pub const SCHEDULE: Schedule = schedule("settlement.spend-hold-sweep");
 }
 
 /// Public so the host's registry reads its schedule.
-#[derive(Default)]
-pub struct SellerFunds {
-    /// Why this pass releases nothing, once it has asked; none when it may.
-    held: OnceLock<Vec<Failed>>,
+pub struct SellerFunds;
+impl SellerFunds {
+    pub const SCHEDULE: Schedule = schedule("settlement.seller-funds-release");
 }
-impl Job for SellerFunds {
-    const SCHEDULE: Schedule = schedule("settlement.seller-funds-release");
-    type Item = Due;
 
-    async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
-        let reasons = holds::reasons(handler).await?;
-        let held = !reasons.is_empty();
-        self.held.set(reasons).map_err(|_| Error::State)?;
-        if held {
-            return Ok(Vec::new());
+async fn expired(handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
+    let now = now()?;
+    let Parsed::Ms(ms) = time::parse(&now) else {
+        return Err(Error::State);
+    };
+    let waited = time::iso(ms - WAITING_PAYMENT_MS).ok_or(Error::State)?;
+    let statement = handler.prepare(EXPIRED).await?;
+    let rows = handler.query(&statement, &[&now, &LIMIT, &waited]).await?;
+    let due = rows.iter();
+    due.map(|row| Due::of(row.try_get(0).ok(), row.try_get(1).ok(), &now))
+        .collect()
+}
+
+async fn matured(handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
+    let now = now()?;
+    let statement = handler.prepare(POLICY).await?;
+    let documents = handler.query(&statement, &[&POLICY_KEY, &now]).await?;
+    let document = documents.first().map(|row| row.try_get::<_, Value>(0));
+    let document = document.transpose().map_err(|_| Error::State)?;
+    let policy = clearance(document).map_err(stopped)?;
+    let base = policy.base_clearance_days.to_string();
+    let extended = policy.extended_clearance_days.to_string();
+    let threshold = policy.high_value_threshold_amount;
+    let statement = handler.prepare(MATURED).await?;
+    let rows = handler
+        .query(&statement, &[&now, &base, &extended, &threshold, &LIMIT])
+        .await?;
+    let due = rows.iter();
+    due.map(|row| Due::of(row.try_get(0).ok(), row.try_get(1).ok(), &now))
+        .collect()
+}
+
+/// Settles each in a transaction of its own until half the pass's time is used. One that fails
+/// leaves nothing of itself behind and the pass goes on; it is then not recorded as completed, as
+/// the incumbent's is not.
+async fn each(steps: &mut Steps<'_>, due: &[Due], decide: Decide) -> Result<Done, Error> {
+    let mut tally = Tally::of(due.len());
+    for due in due {
+        if steps.elapsed() >= PASS / 2 {
+            break;
         }
-        let now = now()?;
-        let statement = handler.prepare(POLICY).await?;
-        let documents = handler.query(&statement, &[&POLICY_KEY, &now]).await?;
-        let document = documents.first().map(|row| row.try_get::<_, Value>(0));
-        let document = document.transpose().map_err(|_| Error::State)?;
-        let policy = clearance(document).map_err(stopped)?;
-        let base = policy.base_clearance_days.to_string();
-        let extended = policy.extended_clearance_days.to_string();
-        let threshold = policy.high_value_threshold_amount;
-        let statement = handler.prepare(MATURED).await?;
-        let rows = handler
-            .query(&statement, &[&now, &base, &extended, &threshold, &LIMIT])
-            .await?;
-        rows.iter()
-            .map(|row| {
-                Ok(Due {
-                    id: row.try_get(0).map_err(|_| Error::State)?,
-                    account: row.try_get(1).map_err(|_| Error::State)?,
-                    now: now.as_str().into(),
-                })
-            })
-            .collect()
+        let changed = async |handler: &mut Handler<'_>| change(handler, due, decide).await;
+        let changed = steps.on(SETTLEMENT, changed).await.map_err(Fault::from);
+        if changed.is_err() {
+            steps.complete_as(Completion::Skip);
+        }
+        tally.count(&due.id, changed)?;
     }
-
-    async fn run(&self, handler: &mut Handler<'_>, due: &Due) -> Result<bool, Error> {
-        change(handler, due, mature).await
-    }
+    Ok(tally.into())
 }
 
 /// A wallet command over its whole stream, of a hold or an entry, at a time.
