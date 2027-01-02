@@ -1,18 +1,21 @@
 name: Platform Registry Cleanup
 
 on:
-  schedule:
-    - cron: "37 8 * * 1"
+  # No schedule yet. It comes back once the first batches have been checked.
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Print cleanup actions without deleting tags or running garbage collection.
+        description: Print what a cleanup would delete without deleting it.
         required: false
         default: "true"
         type: choice
         options:
           - "true"
           - "false"
+      limit:
+        description: Delete at most this many manifests. Empty means the script's own limit, which this can only lower.
+        required: false
+        type: string
       confirm:
         description: Type "delete registry cleanup candidates" to apply cleanup.
         required: false
@@ -21,10 +24,8 @@ on:
 permissions: {}
 
 concurrency:
-  # DOCR garbage collection makes the registry read-only. Share this lane with
-  # deploy workflows that push or tag platform images so cleanup cannot enter
-  # the delete/GC window while a deploy can start registry writes.
-  group: platform-registry-mutation
+  # Deleting manifests leaves the registry writable, so a release can run at the same time.
+  group: platform-registry-cleanup
   cancel-in-progress: false
 
 jobs:
@@ -57,31 +58,16 @@ jobs:
   cleanup:
     name: Cleanup DOCR Images
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    timeout-minutes: 90
     environment: staging
     needs: refuse-unconfirmed-apply
     if: ${{ !cancelled() && (needs.refuse-unconfirmed-apply.result == 'skipped' || needs.refuse-unconfirmed-apply.result == 'success') }}
     permissions:
       contents: read
-      actions: read
       issues: write
     env:
-      DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}
-      PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
+      DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}
     steps:
-      - name: Resolve cleanup mode
-        run: |
-          set -euo pipefail
-          case "$DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN" in
-            "true" | "false")
-              echo "DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN=${DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN}" >> "$GITHUB_ENV"
-              ;;
-            *)
-              echo 'Requested registry cleanup dry_run must be exactly "true" or "false".' >&2
-              exit 1
-              ;;
-          esac
-
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - uses: ./.github/actions/setup-pnpm-workspace
@@ -93,62 +79,20 @@ jobs:
           version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}
 
-      - name: Resolve registry identity
+      - name: Delete old registry manifests
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}
+          LIMIT: ${{ github.event.inputs.limit }}
         run: |
           set -euo pipefail
-          registry_name="$(doctl registry get --format Name --no-header | tr -d '[:space:]')"
-          [[ "$registry_name" =~ ^[a-z0-9-]+$ ]] || { echo "Unknown DigitalOcean registry identity." >&2; exit 1; }
-          echo "DIGITALOCEAN_REGISTRY_NAME=$registry_name" >> "$GITHUB_ENV"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Check deploy lane
-        id: deploy_lane
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          node ./scripts/registry-cleanup-workflow.mjs check-deploy-lane artifacts/release-health/digitalocean-registry-cleanup.json \
-            --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
-
-      - name: Cleanup registry tags
-        if: steps.deploy_lane.outputs.deferred != 'true'
-        env:
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/release-health
-
-          echo "Registry cleanup resolved dry_run=${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}."
-
-          node ./scripts/digitalocean-registry-cleanup.mjs cleanup \
-            --repository="${PLATFORM_IMAGE_REPOSITORY}" \
-            --registry="${DIGITALOCEAN_REGISTRY_NAME}" \
-            --retain-recent-sha-tree-tags=25 \
-            --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}" \
-            --out artifacts/release-health/digitalocean-registry-cleanup.json
-
-      - name: Record cancelled registry cleanup
-        if: ${{ cancelled() }}
-        run: |
-          set -euo pipefail
-          node ./scripts/registry-cleanup-workflow.mjs record-cancelled artifacts/release-health/digitalocean-registry-cleanup.json \
-            --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
+          node ./scripts/digitalocean-registry-cleanup.mjs --dry-run="$DRY_RUN" --limit="$LIMIT" \
+            --out=artifacts/release-health/digitalocean-registry-cleanup.json
 
       - name: Validate canonical registry cleanup record
         if: ${{ always() }}
         run: |
           set -euo pipefail
           node ./scripts/digitalocean-registry-cleanup-record.mjs --record=artifacts/release-health/digitalocean-registry-cleanup.json
-
-      - name: Summarize registry cleanup
-        if: ${{ always() }}
-        run: |
-          set -euo pipefail
-          node ./scripts/registry-cleanup-workflow.mjs summary artifacts/release-health/digitalocean-registry-cleanup.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload registry cleanup artifact
         if: ${{ always() }}
@@ -166,11 +110,11 @@ jobs:
           github-token: ${{ github.token }}
           workflow-name: Platform Registry Cleanup
           alert-status: failure
-          alert-summary: Platform registry cleanup failed. See the cleanup summary and canonical artifact validation.
+          alert-summary: Platform registry cleanup failed. See the run summary for what it deleted and why it stopped.
 
-      # A deferred or dry run cleaned nothing, so it must not close the alert of a failed cleanup.
+      # A dry run cleaned nothing, so it must not close the alert of a failed cleanup.
       - name: Report registry cleanup recovery
-        if: ${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN == 'false' }}
+        if: ${{ success() && env.DRY_RUN == 'false' }}
         uses: ./.github/actions/report-scheduled-workflow-alert
         with:
           github-token: ${{ github.token }}

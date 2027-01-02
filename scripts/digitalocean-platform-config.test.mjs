@@ -4863,19 +4863,15 @@ console.log("db-prod-1");
     expect(databaseNames).toContain("chase_sets_production_platform_ops");
   });
 
-  it("guards scheduled registry cleanup against queued or active platform release work", () => {
-    const deployLaneStep = workflowStep(platformRegistryCleanupWorkflow, "Check deploy lane");
-    const deployLaneScript = readFileSync(resolve("scripts/registry-cleanup-workflow.mjs"), "utf8");
-    const cleanupStep = workflowStep(platformRegistryCleanupWorkflow, "Cleanup registry tags");
+  it("lets registry cleanup run beside releases and keeps its evidence", () => {
     const validateStep = workflowStep(platformRegistryCleanupWorkflow, "Validate canonical registry cleanup record");
     const uploadStep = workflowStep(platformRegistryCleanupWorkflow, "Upload registry cleanup artifact");
 
-    expect(platformRegistryCleanupWorkflow).toContain("actions: read");
-    expect(platformRegistryCleanupWorkflow).toContain("group: platform-registry-mutation");
+    expect(platformRegistryCleanupWorkflow).not.toContain("platform-registry-mutation");
+    expect(platformRegistryCleanupWorkflow).not.toMatch(/garbage-collection|actions: read/);
     expect(platformProductionWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-deploy-staging");
-    expect(platformRegistryCleanupWorkflow).toContain("DOCR garbage collection makes the registry read-only");
     expect(
       workflowStep(workflowJob(platformProductionWorkflow, "deploy-production"), "Mark production release"),
     ).toContain("node ./scripts/production-release-marker.mjs publish");
@@ -4886,41 +4882,19 @@ console.log("db-prod-1");
     expect(resetJob).not.toContain("docker/setup-buildx-action");
     expect(resetJob).not.toContain("gh workflow run");
     expect(workflowStep(resetJob, "Report staging recovery required")).toContain("staging-only recovery");
-    expect(deployLaneStep).toContain("node ./scripts/registry-cleanup-workflow.mjs check-deploy-lane");
-    expect(deployLaneScript).toContain('{ workflow: "platform-production.yml" }');
-    expect(deployLaneScript).toContain('{ workflow: "platform-staging-reset.yml" }');
-    expect(deployLaneScript).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
-    expect(deployLaneScript).toContain('{ workflow: "platform-pr.yml", event: "merge_group" }');
-    expect(deployLaneScript).toContain(
-      'const activeStatuses = ["queued", "in_progress", "waiting", "requested", "pending"];',
-    );
-    expect(deployLaneScript).toContain('reason: "deploy-lane-active"');
-    expect(deployLaneScript).toContain('result: "deferred"');
-    expect(cleanupStep).toContain("if: steps.deploy_lane.outputs.deferred != 'true'");
-    expect(cleanupStep).toContain("--retain-recent-sha-tree-tags=25");
-    expect(platformRegistryCleanupWorkflow).toContain(
-      "DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}",
-    );
-    expect(cleanupStep).toContain('--dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"');
-    expect(cleanupStep).toContain("--out artifacts/release-health/digitalocean-registry-cleanup.json");
-    expect(cleanupStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}");
     expect(validateStep).toContain("if: ${{ always() }}");
     expect(validateStep).toContain(
       "digitalocean-registry-cleanup-record.mjs --record=artifacts/release-health/digitalocean-registry-cleanup.json",
     );
+    expect(uploadStep).toContain("if: ${{ always() }}");
     expect(uploadStep).toContain("path: artifacts/release-health/digitalocean-registry-cleanup.json");
     expect(uploadStep).toContain("if-no-files-found: error");
-    expect(uploadStep).not.toContain("if-no-files-found: ignore");
-    expect(cleanupStep).not.toContain("dry_run_arg");
-    expect(cleanupStep).not.toContain("--retention-days=7");
     expect(digitaloceanPlatformRunbook).toContain(
-      "Platform Deploy, Platform Staging Reset, and Platform Registry Cleanup share the `platform-registry-mutation` GitHub Actions concurrency group",
+      "Platform Deploy and Platform Staging Reset share the `platform-registry-mutation` GitHub Actions concurrency group",
     );
   });
 
   it("keeps every current DOCR writer behind the fail-closed registry GC gate", () => {
-    expect(platformRegistryCleanupWorkflow).toContain("timeout-minutes: 135");
-    expect(platformRegistryCleanupWorkflow).toContain("node ./scripts/digitalocean-registry-cleanup.mjs cleanup");
     expect(platformProductionWorkflow).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
     expect(platformProductionWorkflow).toContain('docker push "$RELEASE_IMAGE"');
     expect(platformProductionWorkflow).toContain("REGISTRY_GC_GATE_OUT");

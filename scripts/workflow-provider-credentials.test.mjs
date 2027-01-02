@@ -259,18 +259,13 @@ describe("registry cleanup provider credential contract (#5952)", () => {
     expect(result.violations).toEqual([]);
     expect(result.checkedSteps).toEqual([
       expect.objectContaining({
-        name: "Resolve registry identity",
-        tools: ["doctl"],
-        requiredEnv: ["DIGITALOCEAN_ACCESS_TOKEN"],
-      }),
-      expect.objectContaining({
-        name: "Cleanup registry tags",
+        name: "Delete old registry manifests",
         tools: ["doctl"],
         requiredEnv: ["DIGITALOCEAN_ACCESS_TOKEN"],
         scripts: ["scripts/digitalocean-registry-cleanup.mjs"],
       }),
     ]);
-    expect(workflowStepSource(registryCleanupWorkflow, "Cleanup registry tags")).toContain(
+    expect(workflowStepSource(registryCleanupWorkflow, "Delete old registry manifests")).toContain(
       "DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}",
     );
     expect(workflowStepSource(registryCleanupWorkflow, "Validate canonical registry cleanup record")).not.toContain(
@@ -280,25 +275,24 @@ describe("registry cleanup provider credential contract (#5952)", () => {
   });
 
   it("withheld-credential negative names the one true provider-touching step and fails safely", () => {
-    const stripped = stripStepEnvKey(registryCleanupWorkflow, "Cleanup registry tags", "DIGITALOCEAN_ACCESS_TOKEN");
+    const stripped = stripStepEnvKey(
+      registryCleanupWorkflow,
+      "Delete old registry manifests",
+      "DIGITALOCEAN_ACCESS_TOKEN",
+    );
     const result = checkWorkflowProviderCredentials(stripped, { workflowFile: registryCleanupWorkflowFile });
 
     expect(result.passed).toBe(false);
     expect(result.checkedSteps).toEqual([
       expect.objectContaining({
-        name: "Resolve registry identity",
-        tools: ["doctl"],
-        requiredEnv: ["DIGITALOCEAN_ACCESS_TOKEN"],
-      }),
-      expect.objectContaining({
-        name: "Cleanup registry tags",
+        name: "Delete old registry manifests",
         tools: ["doctl"],
         requiredEnv: ["DIGITALOCEAN_ACCESS_TOKEN"],
       }),
     ]);
     expect(result.violations).toEqual([
       expect.stringContaining(
-        "provider-touching step 'Cleanup registry tags' invokes doctl but does not declare step env: DIGITALOCEAN_ACCESS_TOKEN",
+        "provider-touching step 'Delete old registry manifests' invokes doctl but does not declare step env: DIGITALOCEAN_ACCESS_TOKEN",
       ),
     ]);
     expect(result.violations.join("\n")).not.toContain("DIGITALOCEAN_REGISTRY_TOKEN");
