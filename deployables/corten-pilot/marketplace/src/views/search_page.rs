@@ -33,17 +33,19 @@ use super::{
     item_tile::{ItemGrid, ItemShelf, ItemTile, TileArt, TileBody, TileNote, TilePrinting, TileStage, TileTitle},
     market_nav::{CatalogSearchListId, Suggestions, header},
     on_marketplace,
+    set_tiles::{GameTiles, SetTiles},
 };
 use crate::{
     api::{Facet, SearchItem, SearchResults},
     app::url,
     bulk_cart::Asked,
     category_names::{Game, NamedCategory, by_game},
+    games::{Find, for_sale},
     items::{Address, Market},
     saving,
     search::{
-        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms, TermsQuery,
-        category_destination, category_href,
+        Activity, CURSOR, CategoryLead, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen,
+        Terms, TermsQuery, category_destination, category_href,
     },
     text::{ItemMsg, Pilot, SearchMsg},
     views::{BulkCartSheet, SaveDialog},
@@ -94,6 +96,10 @@ pub struct FiltersTitleId;
 #[derive(Id)]
 struct GameNameId<'a>(&'a str);
 
+/// The newest sets, which the introduction leads to while little is for sale.
+#[derive(Id)]
+struct NewReleasesId;
+
 #[derive(Id)]
 struct ChooseCategoryId;
 
@@ -119,8 +125,6 @@ pub struct LoadMoreId;
 
 /// Results the landing shows a priority picture for (`PRIORITY_SEARCH_RESULT_IMAGE_COUNT`).
 const PRIORITY_IMAGES: usize = 3;
-/// Categories the landing offers as chips (`featuredCategories`).
-const FEATURED: usize = 5;
 /// The one word the landing's headline treats in gold (`HERO_FOIL_WORD`).
 const FOIL_WORD: &str = "chasing";
 /// The choices a filter group shows before its Show more (`DEFAULT_MARKETPLACE_FACET_VISIBLE_OPTIONS`).
@@ -148,16 +152,25 @@ static NO_RESULTS: SearchResults = SearchResults {
     result_set_key: None,
 };
 
-/// The sorts the page offers, by value.
-fn sorts(t: SearchMsg) -> [(&'static str, &'static str); 6] {
-    [
-        (RELEVANCE, t.page_relevance()),
-        ("title_asc", t.page_title_a_z()),
+/// The sorts the page offers, by value. Without words nothing is more relevant than the rest and the API
+/// lists by title, so that is what the order is called. Outside a category a sort can be all that is asked,
+/// and then it stays one: without it the address is the landing's.
+fn sorts(t: SearchMsg, terms: &Terms, in_category: bool) -> Vec<(&'static str, &'static str)> {
+    const TITLE: &str = "title_asc";
+    let first = if !terms.q.trim().is_empty() {
+        vec![(RELEVANCE, t.page_relevance()), (TITLE, t.page_title_a_z())]
+    } else if terms.sort == RELEVANCE || (in_category && terms.sort != TITLE) {
+        vec![(RELEVANCE, t.page_title_a_z())]
+    } else {
+        vec![(TITLE, t.page_title_a_z())]
+    };
+    let rest = [
         ("title_desc", t.page_title_z_a()),
         ("newest", t.page_newest()),
         ("price_asc", t.page_price_low_to_high()),
         ("price_desc", t.page_price_high_to_low()),
-    ]
+    ];
+    first.into_iter().chain(rest).collect()
 }
 
 fn languages(t: SearchMsg) -> [(&'static str, &'static str); 2] {
@@ -265,7 +278,11 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing
         chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
-        let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
+        let label = sorts(t, terms, !screen.category.is_empty())
+            .iter()
+            .find(|(v, _)| *v == terms.sort)
+            .map_or(terms.sort.as_str(), |(_, l)| l)
+            .to_owned();
         chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
@@ -323,8 +340,8 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let fallback = ElementId::of(&SearchSubmitId);
     let f = TermsQuery::FIELDS;
     // Add matching products to Buy Cart, once the search asks for something and has results
-    // (`bulkCanPreview`), with the search's parameters.
-    let bulk = focused && !failed && !results.items.is_empty() && screen.shelf.is_none();
+    // (`bulkCanPreview`), with the search's parameters. All of a category is no purchase.
+    let bulk = terms.asks() && !failed && !results.items.is_empty() && screen.shelf.is_none();
     let bulk_pairs = Asked { terms: terms.clone(), category: screen.category.clone(), home: screen.home }.pairs();
     html! {
         <div class={(Page, Motion { effect: Effect::Controls })} data-catalog-search on:change={handlers::apply(event, form_id)}>
@@ -366,7 +383,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                             form={form}
                             on:change={handlers::sortPlace(target, screen.category.is_empty(), RELEVANCE, fallback.clone())}
                         >
-                            for (value, label) in sorts(t) {
+                            for (value, label) in sorts(t, terms, !screen.category.is_empty()) {
                                 <option value={value} selected={terms.sort == value}>{label}</option>
                             }
                         </select>
@@ -415,8 +432,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                 <Filters t={t} screen={screen} facets={facets} summary={summary.as_deref()} />
                 <section class={Results} aria-labelledby={screen.shelf.is_none().then_some("search-results-heading")}>
                     if !focused {
-                        <Hero req={req} t={t} screen={screen} />
-                        <DiscoveryOrientation t={t} />
+                        <Hero req={req} t={t} p={p} screen={screen} />
                     }
                     if failed {
                         <div class={Callout::DANGER} role="alert">
@@ -436,8 +452,11 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     if focused {
                         <ChooseCategory p={p} screen={screen} />
                     }
+                    if let Some(lead) = &screen.lead {
+                        <Lead t={t} p={p} lead={lead} category={&screen.category} />
+                    }
                     if let Some(shelf) = &screen.shelf {
-                        <Shelf t={t} shelf={shelf} />
+                        <Shelf t={t} p={p} shelf={shelf} />
                     } else if !failed && results.items.is_empty() {
                         <NoResults t={t} screen={screen} />
                     } else if !failed {
@@ -616,19 +635,17 @@ fn spotlight_needs_an_approved_front_and_a_clean_srcset() {
 
 /// A featured print links to the same item as the corresponding result.
 #[component(css = SearchPage)]
-fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
+fn Hero<'a>(req: &'a Req, t: SearchMsg, p: Pilot, screen: &'a SearchScreen) -> impl Render {
     let headline = t.page_find_cards_comics_figures_sneakers_and();
     let (before, after) = match headline.match_indices(FOIL_WORD).count() {
         1 => headline.split_once(FOIL_WORD).unwrap_or((headline, "")),
         _ => (headline, ""),
     };
     let foil = headline.match_indices(FOIL_WORD).count() == 1;
-    let terms = &screen.terms;
-    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } };
     let featured = screen
         .shelf
         .as_ref()
-        .map(|s| s.arrivals.as_slice())
+        .map(|shelf| shelf.pictured.as_slice())
         .or_else(|| screen.results.as_ref().map(|r| r.items.as_slice()))
         .unwrap_or_default()
         .iter()
@@ -638,28 +655,10 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
             let href = url::Item { slug: &card.slug, state: Address::default(), after: Default::default() };
             Some((href, &card.title, image))
         });
+    // To what is for sale, or to the newest sets while little is.
+    let releases = screen.shelf.as_ref().is_some_and(|shelf| shelf.for_sale.is_empty() && !shelf.releases.is_empty());
     html! {
         <div class={Hero}>
-            <ul class={Chips {}} aria-label={t.page_browse_categories()}>
-                <li>
-                    <a
-                        class={Chip {}}
-                        href={&category_destination("", terms)}
-                        aria-current={screen.category.is_empty().then_some("true")}
-                    >
-                        <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
-                        {t.page_all()}
-                    </a>
-                </li>
-                for category in screen.categories.iter().take(FEATURED) {
-                    <li>
-                        <a class={Chip {}} href={&category_destination(&category.category.slug, terms)}>
-                            <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
-                            <ToldApart category={category} />
-                        </a>
-                    </li>
-                }
-            </ul>
             <section
                 class={(Window, Surface { elevation: Elevation::Spotlight })}
                 data-theme="dark"
@@ -681,10 +680,17 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                         if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
                         {after}
                     </h1>
-                    <a class={Explore} href={&newest}>
-                        {t.home_new_arrivals()}
-                        <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
-                    </a>
+                    if releases {
+                        <a class={Explore} href={NewReleasesId.fragment()}>
+                            {p.home_hero_releases()}
+                            <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
+                        </a>
+                    } else {
+                        <a class={Explore} href={url::Search { terms: for_sale(Vec::new()) }}>
+                            {p.home_hero_for_sale()}
+                            <Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
+                        </a>
+                    }
                 </div>
             </section>
         </div>
@@ -1128,7 +1134,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 <div class={Choose}>
                     <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
                     <ul class={Chips {}} aria-labelledby={TryCategoriesId}>
-                        for category in screen.categories.iter().take(FEATURED).take(3) {
+                        for category in screen.categories.iter().take(3) {
                             <li>
                                 <a class={Chip {}} href={&category_destination(&category.category.slug, &Terms::default())}>
                                     <ToldApart category={category} />
@@ -1164,23 +1170,18 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     }
 }
 
-/// The home page's merchandising in place of the results (`HomeMerchandising`): the featured
-/// categories, each with its count and a link to its page, and the newest items, each with its
-/// lowest price and a link to it.
+/// What there is to discover, in place of the results: the games (or the featured categories, when the
+/// games are not known), what is for sale, the newest sets, what buyers want, and what Buy, Sell and
+/// Watch do.
 #[component(css = SearchPage)]
-fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
-    let newest = url::Search { terms: Terms { sort: "newest".to_owned(), ..Terms::default() } };
+fn Shelf<'a>(t: SearchMsg, p: Pilot, shelf: &'a HomeShelf) -> impl Render {
+    let activity = |activity| url::Search { terms: Terms { activity, sort: NEWEST.to_owned(), ..Terms::default() } }.href();
+    let everything = url::Search { terms: Terms { sort: NEWEST.to_owned(), ..Terms::default() } };
     html! {
-        if !shelf.arrivals.is_empty() {
-            <section class={ShelfSection} aria-labelledby="home-arrivals-heading">
-                <div class={ShelfHead}>
-                    <div>
-                        <h2 id="home-arrivals-heading" class={PartTitle {}}>{t.home_new_arrivals()}</h2>
-                        <p class={Muted}>{t.home_new_arrivals_description()}</p>
-                    </div>
-                    <a class={link()} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
-                </div>
-                <ItemCards t={t} items={&shelf.arrivals} shelf={true} from={Some(t.home_from())} />
+        if !shelf.games.is_empty() {
+            <section class={ShelfSection} aria-labelledby="home-games-heading">
+                <h2 id="home-games-heading" class={PartTitle {}}>{p.home_games()}</h2>
+                <GameTiles p={p} games={&shelf.games} />
             </section>
         }
         if !shelf.featured.is_empty() {
@@ -1212,32 +1213,142 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                 </ul>
             </section>
         }
+        if !shelf.for_sale.is_empty() {
+            <section class={ShelfSection} aria-labelledby="home-for-sale-heading">
+                <ShelfHeading
+                    id="home-for-sale-heading"
+                    title={p.game_for_sale()}
+                    href={&activity(Activity::Listings)}
+                    action={p.home_see_for_sale()}
+                />
+                <ItemCards t={t} items={&shelf.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
+            </section>
+        }
+        if !shelf.releases.is_empty() {
+            <section class={ShelfSection} id={NewReleasesId} aria-labelledby="home-releases-heading">
+                <h2 id="home-releases-heading" class={PartTitle {}}>{p.home_releases()}</h2>
+                <SetTiles p={p} sets={shelf.releases.iter().collect()} game={true} />
+            </section>
+        }
+        if !shelf.wanted.is_empty() {
+            <section class={ShelfSection} aria-labelledby="home-wanted-heading">
+                <ShelfHeading
+                    id="home-wanted-heading"
+                    title={p.home_wanted()}
+                    href={&activity(Activity::Offers)}
+                    action={p.home_see_wanted()}
+                />
+                <p class={Hint}>{p.home_wanted_hint()}</p>
+                <ItemCards t={t} items={&shelf.wanted} shelf={true} from={None} market={Market::Sell} />
+            </section>
+        }
+        <DiscoveryOrientation t={t} />
+        <p class={Everything}><a class={outline()} href={&everything}>{p.home_see_everything()}</a></p>
     }
 }
 
-/// A horizontal shelf on home and a wrapping grid on a set's page.
+/// What a category opens on above its results: its game's newest sets, and what is for sale in it.
 #[component(css = SearchPage)]
-pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], shelf: bool, from: Option<&'a str>) -> impl Render {
+fn Lead<'a>(t: SearchMsg, p: Pilot, lead: &'a CategoryLead, category: &'a str) -> impl Render {
+    let offered = url::Category { slug: category, terms: for_sale(Vec::new()) };
+    html! {
+        if let Some((key, sets)) = lead.game.as_ref().filter(|_| !lead.newest.is_empty()) {
+            <section class={ShelfSection} aria-labelledby="category-sets-heading">
+                <ShelfHeading
+                    id="category-sets-heading"
+                    title={p.game_newest()}
+                    href={&url::Game { key, find: Find::default() }.href()}
+                    action={&p.game_see_all_sets(*sets as u64).to_string()}
+                />
+                <SetTiles p={p} sets={lead.newest.iter().collect()} game={false} />
+            </section>
+        }
+        if !lead.for_sale.is_empty() {
+            <section class={ShelfSection} aria-labelledby="category-for-sale-heading">
+                <ShelfHeading
+                    id="category-for-sale-heading"
+                    title={p.game_for_sale()}
+                    href={&offered.href()}
+                    action={p.home_see_for_sale()}
+                />
+                <ItemCards t={t} items={&lead.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
+            </section>
+        }
+    }
+}
+
+/// A shelf's heading with its way on.
+#[component(css = SearchPage)]
+pub fn ShelfHeading<'a>(id: &'a str, title: &'a str, href: &'a str, action: &'a str) -> impl Render {
+    html! {
+        <div class={ShelfHead}>
+            <h2 id={id} class={PartTitle {}}>{title}</h2>
+            <a class={link()} href={href}>{action}</a>
+        </div>
+    }
+}
+
+/// A search of one game, in the place of the header's: it opens the results with the game as a filter.
+#[component(css = SearchPage)]
+pub fn GameSearch<'a>(label: &'a str, game: &'a Filter) -> impl Render {
+    html! {
+        <form
+            class={Mast}
+            method="get"
+            action={&url::Search { terms: Terms::default() }.href()}
+            role="search"
+            aria-label={label}
+            data-catalog-mast
+        >
+            <input type="hidden" name={&game.key()} value={&game.value}>
+            <div class={Words}>
+                <label class={SearchBox {}}>
+                    <SearchGlyph />
+                    <input
+                        id={SearchWordsId}
+                        class={Input {}}
+                        type="search"
+                        name={TermsQuery::FIELDS.q}
+                        placeholder={label}
+                        enterkeyhint="search"
+                        autocomplete="off"
+                    >
+                    <span class={VisuallyHidden {}}>{label}</span>
+                </label>
+                <button id={SearchSubmitId} type="submit" class={(mark(), Submit)}>
+                    <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
+                    <span class={SubmitText}>{label}</span>
+                </button>
+            </div>
+        </form>
+    }
+}
+
+/// A horizontal shelf on home and a wrapping grid on a set's page. Each card opens the item on `market`'s side.
+#[component(css = SearchPage)]
+pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], shelf: bool, from: Option<&'a str>, market: Market) -> impl Render {
     html! {
         <ol class={(shelf.then_some(ItemShelf {}), (!shelf).then_some(ItemGrid {}))}>
             for (index, item) in items.iter().enumerate() {
-                <ItemCard t={t} item={item} index={index} from={from} />
+                <ItemCard t={t} item={item} index={index} from={from} market={market} />
             }
         </ol>
     }
 }
 
-/// An arrival has no variant selection. Open the item before offering to save an exact product.
+/// An arrival has no variant selection. Open the item before offering to save an exact product. A card
+/// that leads to selling has no price: the lowest asking price would read as what buyers offer.
 #[component(css = SearchPage)]
-fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&'a str>) -> impl Render {
+fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&'a str>, market: Market) -> impl Render {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
-    let href = url::Item { slug, state: Address::default(), after: Default::default() };
+    let href = url::Item { slug, state: Address { market, ..Address::default() }, after: Default::default() };
     let identity = identity(t, card);
     let image = similar_image(card);
     let price = item
         .market_summary
         .as_ref()
+        .filter(|_| market != Market::Sell)
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
     let priority = index < PRIORITY_IMAGES;
     html! {

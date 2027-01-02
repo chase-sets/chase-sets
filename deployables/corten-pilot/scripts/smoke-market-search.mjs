@@ -7,9 +7,8 @@
 //   change; a category in the rail is its own path.
 // - At 390 px: Filters opens the filters as a modal dialog, a choice there waits for Show results,
 //   nothing scrolls sideways and every control is at least 40 px tall.
-// - The home page (`/`): the featured categories (four columns at 1280 px) and the three newest
-//   items (two columns) in place of the results; words searched there stay at `/`; at 390 px one
-//   column, nothing sideways and 40 px controls.
+// - The home page (`/`): the games, and no list of every item; words searched there stay at `/`;
+//   at 390 px nothing scrolls sideways and every control is at least 40 px tall.
 // Load more needs more than 24 results, which the sandbox's seed does not have; the router tests
 // cover it. The first search after a quiet minute fails in the sandbox,
 // so the smoke reads once before it starts.
@@ -221,27 +220,17 @@ const layoutAt = (page) =>
     }
     return { overflow: document.documentElement.scrollWidth - window.innerWidth, small };
   });
-const oneRow = (page) =>
-  page
-    .locator('[aria-labelledby="home-arrivals-heading"] li')
-    .evaluateAll((all) => new Set(all.map((tile) => Math.round(tile.getBoundingClientRect().top))).size === 1);
 {
-  const categories = await (await fetch(`${api}/api/marketplace/categories`)).json().catch(() => null);
-  const expected = Math.min(4, categories?.items?.length ?? 0);
+  const sets = await (await fetch(`${api}/api/marketplace/sets`)).json().catch(() => null);
+  const expected = new Set(sets?.sets?.flatMap((set) => set.game?.id ?? [])).size;
   const { ctx, page, problems } = await context();
   await page.goto(`${base}/`);
   await page.waitForFunction(() => window.__hydratedAt);
-  const featured = await page.locator('[aria-labelledby="home-featured-heading"] li').count();
-  check(expected > 0 && featured === expected, `the featured categories: ${featured} of ${expected}`);
-  check((await page.locator('[aria-labelledby="home-arrivals-heading"] li').count()) === 3, "the three newest items");
+  const games = await page.locator('[aria-labelledby="home-games-heading"] li').count();
+  check(expected > 0 && games === expected, `the games: ${games} of ${expected}`);
   check((await page.locator('li[id^="result-"]').count()) === 0, "the shelf is in place of the results");
-  check(
-    (await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 4,
-    "four featured columns at 1280 px",
-  );
-  check(await oneRow(page), "the newest items share one row at 1280 px");
-  const newest = await page.getByRole("link", { name: "Browse all new arrivals" }).getAttribute("href");
-  check(newest === "/search?sort=newest", `Browse all new arrivals: ${newest}`);
+  const everything = await page.getByRole("link", { name: "See every item in the catalog" }).getAttribute("href");
+  check(everything === "/search?sort=newest", `See every item in the catalog: ${everything}`);
   await page.locator('input[name="q"]').first().fill("charizard");
   await page.locator('input[name="q"]').first().press("Enter");
   await settled(page, /\?q=charizard/);
@@ -250,7 +239,7 @@ const oneRow = (page) =>
     `words searched at the home page stay there: ${page.url()}`,
   );
   check(
-    (await page.locator('[aria-labelledby="home-featured-heading"]').count()) === 0,
+    (await page.locator('[aria-labelledby="home-games-heading"]').count()) === 0,
     "and show results, not the shelf",
   );
   check(problems.length === 0, `no console errors${problems.length ? `: ${problems.join(" | ")}` : ""}`);
@@ -260,8 +249,7 @@ const oneRow = (page) =>
   const { ctx, page, problems } = await context({ viewport: { width: 390, height: 844 } });
   await page.goto(`${base}/`);
   await page.waitForFunction(() => window.__hydratedAt);
-  check((await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 1, "one featured column at 390 px");
-  check(await oneRow(page), "the newest items share one row at 390 px");
+  check((await columns(page, '[aria-labelledby="home-games-heading"] ul')) === 2, "two games to a row at 390 px");
   const layout = await layoutAt(page);
   check(layout.overflow <= 0, `the home page does not scroll sideways (${layout.overflow})`);
   check(
