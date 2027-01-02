@@ -498,26 +498,23 @@ describe("the platform API's native host in its pod", () => {
   });
 
   // Labels are bought and addresses checked with it, so the host may have it only where it is a test account.
-  it("is given the carrier's account in staging alone, by reference and as a test account", () => {
-    for (const [build, isGiven] of [
-      [buildPlatformHelmStagingValues, true],
-      [buildPlatformHelmPreviewValues, false],
-      [buildPlatformHelmProductionValues, false],
-    ]) {
-      const values = build();
-      const [api, native] = workload(documents(render(values))).spec.template.spec.containers.map(settings);
-      const given = Object.entries(native).filter(([name]) => name.startsWith("EASYPOST_"));
-      const expected = isGiven ? nativeApiStagingCarrier.map((name) => [name, api[name]]) : [];
-      expect(Object.fromEntries(given)).toEqual(Object.fromEntries(expected));
-      if (!isGiven) continue;
-      expect(native.EASYPOST_MODE).toEqual({ value: "test" });
-      expect(native.EASYPOST_API_KEY).toEqual({
-        valueFrom: { secretKeyRef: { name: expect.any(String), key: "EASYPOST_API_KEY" } },
-      });
-      // Nothing that is set for a whole environment may say otherwise.
-      const overrides = [values.global?.envOverrides, values.components["platform-api"].envOverrides];
-      for (const own of overrides) expect(own ?? {}).not.toHaveProperty("EASYPOST_MODE");
-    }
+  it.each([
+    ["staging", buildPlatformHelmStagingValues, nativeApiStagingCarrier],
+    ["preview", buildPlatformHelmPreviewValues, []],
+    ["production", buildPlatformHelmProductionValues, []],
+  ])("is given the carrier's account in %s only by reference and as a test account", (_environment, build, names) => {
+    const values = build();
+    const [api, native] = workload(documents(render(values))).spec.template.spec.containers.map(settings);
+    const given = Object.entries(native).filter(([name]) => name.startsWith("EASYPOST_"));
+    expect(Object.fromEntries(given)).toEqual(Object.fromEntries(names.map((name) => [name, api[name]])));
+    if (names.length === 0) return;
+    expect(native.EASYPOST_MODE).toEqual({ value: "test" });
+    expect(native.EASYPOST_API_KEY).toEqual({
+      valueFrom: { secretKeyRef: { name: expect.any(String), key: "EASYPOST_API_KEY" } },
+    });
+    // Nothing that is set for a whole environment may say otherwise.
+    const overrides = [values.global?.envOverrides, values.components["platform-api"].envOverrides];
+    for (const own of overrides) expect(own ?? {}).not.toHaveProperty("EASYPOST_MODE");
   });
 
   // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
