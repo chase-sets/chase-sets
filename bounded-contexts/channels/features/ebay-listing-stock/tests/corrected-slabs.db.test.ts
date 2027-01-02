@@ -67,6 +67,13 @@ describe("where else a graded card is for sale", () => {
       [owner, ebayListing, ago(change.seen), ago(change.missing), ago(change.confirmed)],
     );
   };
+  /** A listing that the last check still has as this card's. */
+  const assigned = (externalListingId = ebayListing) => ({
+    connectionId,
+    externalListingId,
+    variation: "sku",
+    inventoryItemId: "inv_old",
+  });
   const saleLink = (variation: string) =>
     query(
       `INSERT INTO channels_ebay_sale_links (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,
@@ -283,7 +290,7 @@ describe("where else a graded card is for sale", () => {
       outside({}),
       outside({ match: "missing" }),
       outside({ match: "matched", blocker: "stock" }),
-      { assigned: [{ inventoryItemId: "inv_old", externalListingId: "110000000009" }] },
+      { assigned: [assigned("110000000009")] },
     ])
       expect(await answer(change), JSON.stringify(change)).toBe("ebay-live");
     for (const change of [
@@ -294,7 +301,7 @@ describe("where else a graded card is for sale", () => {
       outside({ match: "unmatched" }),
       outside({ match: "matched", blocker: null }),
       // The listing that ended can still be the one the last answer was about.
-      { assigned: [{ inventoryItemId: "inv_old", externalListingId: ebayListing }] },
+      { assigned: [assigned()] },
     ])
       expect(await answer(change), JSON.stringify(change)).toBeNull();
     // The number it is about to get is as good as the one it has. Without any, every listing nobody knows can be it.
@@ -323,8 +330,12 @@ describe("where else a graded card is for sale", () => {
     // The seller put its quantity up again there. Taking it off sale here says nothing about that.
     await check(20, [], {
       rows: [{ certificate: null, quantity: 1, status: "managed" }],
-      assigned: [{ inventoryItemId: "inv_old", externalListingId: ebayListing }],
+      assigned: [assigned()],
     });
+    expect(await refusal()).toBe("ebay-live");
+    // The link of a card that was added from it has an end from the start.
+    await saleLink("added");
+    await query("UPDATE channels_ebay_sale_links SET ended_at='epoch' WHERE variation='added'");
     expect(await refusal()).toBe("ebay-live");
   });
 

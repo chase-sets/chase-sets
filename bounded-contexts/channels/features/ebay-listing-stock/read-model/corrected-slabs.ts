@@ -109,8 +109,8 @@ async function readCard(
            OR coalesce(scan.payload->'heldItems' ? $2,false)
            OR EXISTS (SELECT 1 FROM jsonb_array_elements(scan.payload->'assigned') link
              WHERE link->>'inventoryItemId'=$2 AND NOT EXISTS (SELECT 1 FROM sale
-               WHERE sale.external_listing_id=link->>'externalListingId'
-                 AND sale.ended_at IS NOT NULL)) END AS live
+               WHERE sale.managed AND sale.connection_id=link->>'connectionId' AND sale.variation=link->>'variation'
+                 AND sale.external_listing_id=link->>'externalListingId' AND sale.ended_at IS NOT NULL)) END AS live
        FROM needed LEFT JOIN channels_ebay_seller_bindings binding ON binding.binding_id=needed.binding_id
        LEFT JOIN channels_ebay_listing_checks listing_check ON listing_check.binding_id=binding.binding_id
          AND listing_check.connection_id=binding.current_connection_id
