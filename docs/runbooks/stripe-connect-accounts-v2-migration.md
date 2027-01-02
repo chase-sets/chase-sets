@@ -42,7 +42,7 @@ With each account event Settlement reads the account at Stripe again, so it noti
 
 That endpoint is required in every environment with connected accounts and is never removed.
 
-`v2.core.account[requirements].updated` and `v2.core.account.updated` are understood too. Stripe sends them only to a v2 event destination, which has its own signing secret. Our hosts accept the Connect endpoint's secret and its predecessor only, so do not create that destination until they accept a second one. The v1 events above carry the same news meanwhile: the test account above sent both kinds for each of its changes.
+`v2.core.account[requirements].updated` and `v2.core.account.updated` are understood too. Stripe sends them only to a v2 event destination, which has its own signing secret. Our hosts accept the Connect endpoint's secret and its predecessor only, so do not create that destination until they accept a second one. The v1 events above carry the same news meanwhile: the test account above sent a v1 event for each change of its bank accounts and its capabilities, and no v2 event that names a bank account.
 
 An account event for an account that no seller has on record is answered with 400, and Stripe sends it again. That settles by itself when the event overtook the recording of a new account.
 
