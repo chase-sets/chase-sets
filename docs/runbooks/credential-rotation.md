@@ -124,8 +124,27 @@ Examples:
 - `pnpm run ops -- credential:rotate --secret SPACES_ACCESS_ID`: prompts for the access key, then `SPACES_SECRET_KEY`, checks the pair together, and writes both to `merge-gate`, `preview`, `production` and `staging` in turn.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
 - `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks the token against GitHub `/user` and writes the repository secret.
+- `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID`: prompts for the access key, then `STAGING_RUNTIME_SPACES_SECRET_KEY`, checks the pair against staging's bucket, and writes both to `staging`.
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.
+
+### Runtime Storage Keys
+
+Staging and previews each have a storage key of their own for what runs there: Catalog pictures, listing photos and evidence pictures. Each is readwrite on the one bucket of its environment.
+
+| Environment | GitHub secrets | Bucket |
+| --- | --- | --- |
+| `staging` | `STAGING_RUNTIME_SPACES_ACCESS_ID`, `STAGING_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-staging-catalog-assets` |
+| `preview` | `PREVIEW_RUNTIME_SPACES_ACCESS_ID`, `PREVIEW_RUNTIME_SPACES_SECRET_KEY` | `chase-sets-preview-catalog-assets` |
+
+The deploy writes them into the runtime Secret as `CATALOG_ASSET_S3_ACCESS_KEY_ID` and `CATALOG_ASSET_S3_SECRET_ACCESS_KEY`, which listing photos read too. It stops before it changes the Secret when one of them is missing, and takes no other key instead. Terraform and its state keep `SPACES_ACCESS_ID` and `SPACES_SECRET_KEY`.
+
+To rotate one:
+
+1. Create a key with `doctl spaces keys create <name> --grants 'bucket=<bucket>;permission=readwrite'`. DigitalOcean shows the secret once, so pass the output on without printing it.
+2. Store the pair with `credential:rotate`.
+3. Release staging, or start new previews. Pods keep the key they started with. A preview that is already up keeps it until its branch is deployed again.
+4. Delete the old key once no running pod uses it and the smoke of that release has passed.
 
 ## Agent Token Renewal
 

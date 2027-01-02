@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
-import { changeSeedOwnership } from "../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs";
 import { parse as parseYaml } from "yaml";
 import { assertFloorAdmitsImage, floorArgs } from "./agent-grant-revocation-release.mjs";
 import {
@@ -16,10 +15,6 @@ import {
   chartPreviewValuesRelativePath,
   isDatabaseSecretKey,
   managedPostgresCaDigestAnnotation,
-  managedPostgresCaItemPath,
-  managedPostgresCaMountPath,
-  managedPostgresCaSecretKey,
-  managedPostgresCaVolumeName,
   nativeApiPreviewContexts,
   platformHelmPreviewPostgresName,
   previewWildcardTlsSecretName,
@@ -39,20 +34,8 @@ export const PLATFORM_KUBERNETES_DEPLOYMENT_TRANSITION_VERSION = "platform-kuber
 export const PLATFORM_KUBERNETES_STALE_PENDING_RECOVERY_VERSION = "platform-kubernetes-stale-pending-recovery/v1";
 export const PLATFORM_KUBERNETES_STALE_PENDING_ADMISSION_VERSION =
   "platform-kubernetes-stale-pending-recovery-admission/v1";
-export const PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION = "platform-kubernetes-scenario-seed/v1";
 export const PLATFORM_KUBERNETES_DEPLOY_ATTEMPTS_VERSION = "platform-kubernetes-deploy-attempts/v1";
 export const managedRegistryPullSecretName = "chase-sets";
-export const SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX = "Platform API bootstrap failed";
-const SCENARIO_SEED_BOOTSTRAP_LOG_TAIL_LINES = 50;
-// The bootstrap line reaches an incident comment, so keep it to one bounded sentence.
-const SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH = 500;
-const scenarioSeedReplicaObservation =
-  /^ Last Deployment observation: desired=(?:[0-9]{1,16}|unknown), reported=(?:[0-9]{1,16}|unknown), available=(?:[0-9]{1,16}|unknown), generation=(?:[0-9]{1,16}|unknown), observedGeneration=(?:[0-9]{1,16}|unknown)\.$/;
-export const scenarioSeedMaxActiveDeadlineSeconds = 3_300;
-const scenarioSeedQuiesceTimeoutSeconds = 45;
-// Leave more than four minutes inside the 55-minute Job deadline for worker
-// drain, command termination, and KEDA resume if the seed reaches this bound.
-const scenarioSeedCommandTimeoutSeconds = 3_000;
 // Metadata fields cert-manager/the API server stamp onto the source Secret
 // that must never travel to the copy: a namespace mismatch makes `kubectl
 // apply -n <target>` refuse the object outright, and the rest are
@@ -3409,457 +3392,6 @@ export async function reconcileManagedPostgresCaOnKubernetes(options = {}) {
   });
 }
 
-export function buildScenarioSeedJobManifest(options = {}) {
-  const namespace = requiredOption(options.namespace ?? defaultNamespace, "namespace");
-  const release = requiredOption(options.release ?? defaultRelease, "release");
-  const image = platformImageReference(parsePlatformImageRef(requiredOption(options.image, "image")));
-  const imagePullSecret = managedRegistryPullSecret(options.imagePullSecret);
-  const envOverrides = normalizeEnvOverrides(options.envOverrides ?? {});
-  if (envOverrides.DEPLOYMENT_ENVIRONMENT !== "staging") {
-    throw new Error("The post-deploy scenario seed Job is staging-only; DEPLOYMENT_ENVIRONMENT must be staging.");
-  }
-  const managedPostgresCaSha256 = requiredLowercaseSha256(
-    options.managedPostgresCaSha256,
-    "managed-postgres-ca-sha256",
-  );
-
-  const values = options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot });
-  const component = values.components?.["platform-bootstrap"];
-  if (!component || component.kind !== "job" || component.managedPostgresCa !== true) {
-    throw new Error("The platform-bootstrap Job definition is required to build the post-deploy scenario seed Job.");
-  }
-
-  const timeoutMs = durationToMilliseconds(options.timeout ?? "60m");
-  const activeDeadlineSeconds = Math.min(scenarioSeedMaxActiveDeadlineSeconds, Math.floor(timeoutMs / 1_000) - 60);
-  if (activeDeadlineSeconds < 60) {
-    throw new Error("The post-deploy scenario seed timeout must leave at least 60 seconds for the Job to run.");
-  }
-
-  const secretName = requiredOption(values.global?.existingSecretName, "global.existingSecretName");
-  const jobName = trimKubernetesName(
-    options.jobName ??
-      `${release}-scenario-seed-${options.env?.GITHUB_RUN_ID ?? Date.now()}-${options.env?.GITHUB_RUN_ATTEMPT ?? "1"}`,
-  );
-  const accessName = scenarioSeedAccessName(jobName);
-  const workerDeployment = kubernetesComponentName(release, "platform-worker");
-  const quiesceWorkers = options.quiesceWorkers !== false;
-  const env = component.env.map((entry) => {
-    if (entry.secret) {
-      return {
-        name: entry.name,
-        valueFrom: {
-          secretKeyRef: {
-            name: entry.secretName ?? secretName,
-            key: entry.secretKey ?? entry.name,
-          },
-        },
-      };
-    }
-
-    return {
-      name: entry.name,
-      value:
-        entry.name === "PLATFORM_DATA_PROFILES"
-          ? "scenario-seed"
-          : String(envOverrides[entry.name] ?? entry.value ?? ""),
-    };
-  });
-  if (quiesceWorkers) {
-    env.push(
-      { name: "CHASE_SETS_QUIESCE_MODE", value: "scenario-seed" },
-      { name: "CHASE_SETS_QUIESCE_OWNER", value: `scenario-seed:${jobName}` },
-      { name: "CHASE_SETS_KUBERNETES_NAMESPACE", value: namespace },
-      { name: "CHASE_SETS_QUIESCE_DEPLOYMENTS", value: workerDeployment },
-      { name: "CHASE_SETS_QUIESCE_TIMEOUT_SECONDS", value: String(scenarioSeedQuiesceTimeoutSeconds) },
-      { name: "CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS", value: String(scenarioSeedCommandTimeoutSeconds) },
-      { name: "CHASE_SETS_QUIESCE_POLL_INTERVAL_MS", value: "2000" },
-      { name: "CHASE_SETS_QUIESCE_RESTORE_ON_FAILURE", value: "true" },
-      { name: "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS", value: "true" },
-      { name: "CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS", value: "false" },
-    );
-  }
-
-  return {
-    apiVersion: "batch/v1",
-    kind: "Job",
-    metadata: {
-      name: jobName,
-      namespace,
-      labels: {
-        "app.kubernetes.io/name": chartName,
-        "app.kubernetes.io/instance": release,
-        "app.kubernetes.io/component": "scenario-seed",
-        "app.kubernetes.io/managed-by": "github-actions",
-      },
-      annotations: {
-        "chase-sets.com/generated-by": "node ./scripts/platform-kubernetes-deployment.mjs scenario-seed",
-      },
-    },
-    spec: {
-      backoffLimit: 0,
-      activeDeadlineSeconds,
-      ttlSecondsAfterFinished: 3_600,
-      template: {
-        metadata: {
-          labels: {
-            "app.kubernetes.io/name": chartName,
-            "app.kubernetes.io/instance": release,
-            "app.kubernetes.io/component": "scenario-seed",
-          },
-          annotations: {
-            [managedPostgresCaDigestAnnotation]: managedPostgresCaSha256,
-          },
-        },
-        spec: {
-          restartPolicy: "Never",
-          ...(quiesceWorkers ? { serviceAccountName: accessName } : {}),
-          imagePullSecrets: [{ name: imagePullSecret }],
-          containers: [
-            {
-              name: "scenario-seed",
-              image,
-              imagePullPolicy: values.global?.image?.pullPolicy ?? "IfNotPresent",
-              command: ["sh", "-lc"],
-              args: [
-                quiesceWorkers
-                  ? `node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- ${component.command}`
-                  : component.command,
-              ],
-              env,
-              volumeMounts: [
-                {
-                  name: managedPostgresCaVolumeName,
-                  mountPath: managedPostgresCaMountPath,
-                  readOnly: true,
-                },
-              ],
-              ...(component.resources && Object.keys(component.resources).length > 0
-                ? { resources: component.resources }
-                : {}),
-            },
-          ],
-          volumes: [
-            {
-              name: managedPostgresCaVolumeName,
-              secret: {
-                secretName,
-                items: [{ key: managedPostgresCaSecretKey, path: managedPostgresCaItemPath }],
-              },
-            },
-          ],
-        },
-      },
-    },
-  };
-}
-
-export function buildScenarioSeedAccessManifest(options = {}) {
-  const namespace = requiredOption(options.namespace ?? defaultNamespace, "namespace");
-  const release = requiredOption(options.release ?? defaultRelease, "release");
-  const jobName = requiredOption(options.jobName, "job-name");
-  const name = scenarioSeedAccessName(jobName);
-  const workerDeployment = kubernetesComponentName(release, "platform-worker");
-  const labels = {
-    "app.kubernetes.io/name": chartName,
-    "app.kubernetes.io/instance": release,
-    "app.kubernetes.io/component": "scenario-seed-quiesce",
-    "app.kubernetes.io/managed-by": "github-actions",
-    "chase-sets.com/scenario-seed-job": jobName,
-  };
-
-  return {
-    apiVersion: "v1",
-    kind: "List",
-    items: [
-      {
-        apiVersion: "v1",
-        kind: "ServiceAccount",
-        metadata: { name, namespace, labels },
-        imagePullSecrets: [{ name: managedRegistryPullSecretName }],
-      },
-      {
-        apiVersion: "rbac.authorization.k8s.io/v1",
-        kind: "Role",
-        metadata: { name, namespace, labels },
-        rules: [
-          {
-            apiGroups: ["apps"],
-            resources: ["deployments", "deployments/scale"],
-            resourceNames: [workerDeployment],
-            verbs: ["get", "patch"],
-          },
-          {
-            apiGroups: [""],
-            resources: ["pods"],
-            verbs: ["list"],
-          },
-          {
-            apiGroups: ["keda.sh"],
-            resources: ["scaledobjects"],
-            resourceNames: [workerDeployment],
-            verbs: ["get", "patch"],
-          },
-        ],
-      },
-      {
-        apiVersion: "rbac.authorization.k8s.io/v1",
-        kind: "RoleBinding",
-        metadata: { name, namespace, labels },
-        subjects: [{ kind: "ServiceAccount", name, namespace }],
-        roleRef: {
-          apiGroup: "rbac.authorization.k8s.io",
-          kind: "Role",
-          name,
-        },
-      },
-    ],
-  };
-}
-
-export async function runScenarioSeedOnKubernetes(options = {}) {
-  const kubectlPath = options.kubectlPath ?? "kubectl";
-  const release = options.release ?? defaultRelease;
-  const manifest = buildScenarioSeedJobManifest(options);
-  const quiesceWorkers = options.quiesceWorkers !== false;
-  const accessManifest = quiesceWorkers
-    ? buildScenarioSeedAccessManifest({ ...options, jobName: manifest.metadata.name })
-    : undefined;
-  const namespace = manifest.metadata.namespace;
-  const jobName = manifest.metadata.name;
-  const accessName = accessManifest?.items[0].metadata.name;
-  let jobTerminated = false;
-
-  if (accessManifest) {
-    await runProcess({
-      command: kubectlPath,
-      args: ["apply", "--namespace", namespace, "-f", "-"],
-      input: `${JSON.stringify(accessManifest)}\n`,
-      spawn: options.spawn,
-    });
-  }
-
-  try {
-    await runProcess({
-      command: kubectlPath,
-      args: ["apply", "--namespace", namespace, "-f", "-"],
-      input: `${JSON.stringify(manifest)}\n`,
-      spawn: options.spawn,
-    });
-    await runProcess({
-      command: kubectlPath,
-      args: ["logs", "--follow", `job/${jobName}`, "--namespace", namespace, "--pod-running-timeout=5m"],
-      spawn: options.spawn,
-      allowFailure: true,
-    });
-
-    const timeoutMs = durationToMilliseconds(options.timeout ?? "60m");
-    const startedAt = (options.now ?? Date.now)();
-    const sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
-    while (true) {
-      const result = await runProcess({
-        command: kubectlPath,
-        args: ["get", `job/${jobName}`, "--namespace", namespace, "--output", "json"],
-        spawn: options.spawn,
-        captureOutput: true,
-      });
-      const job = JSON.parse(result.stdout);
-      const conditions = job.status?.conditions ?? [];
-      if (
-        job.status?.succeeded === 1 ||
-        conditions.some((condition) => condition.type === "Complete" && condition.status === "True")
-      ) {
-        jobTerminated = true;
-        return {
-          schemaVersion: PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION,
-          action: "scenario-seed",
-          result: "success",
-          release,
-          namespace,
-          jobName,
-        };
-      }
-      const failed = conditions.find((condition) => condition.type === "Failed" && condition.status === "True");
-      if (job.status?.failed > 0 || failed) {
-        jobTerminated = true;
-        const { reason, message } = scenarioSeedJobFailureCause(job, (options.now ?? Date.now)());
-        throw scenarioSeedFailure({
-          release,
-          namespace,
-          jobName,
-          reason,
-          message,
-          bootstrapError: await readScenarioSeedBootstrapError({
-            kubectlPath,
-            namespace,
-            jobName,
-            workerDeployment: quiesceWorkers ? kubernetesComponentName(release, "platform-worker") : undefined,
-            spawn: options.spawn,
-          }),
-        });
-      }
-      if ((options.now ?? Date.now)() - startedAt >= timeoutMs) {
-        throw new Error(
-          `Timed out after ${options.timeout ?? "60m"} waiting for post-deploy scenario seed Job ${jobName}.`,
-        );
-      }
-      await sleep(options.pollIntervalMs ?? 2_000);
-    }
-  } finally {
-    if (accessName && jobTerminated) {
-      await runProcess({
-        command: kubectlPath,
-        args: [
-          "delete",
-          `rolebinding/${accessName}`,
-          `role/${accessName}`,
-          `serviceaccount/${accessName}`,
-          "--namespace",
-          namespace,
-          "--ignore-not-found=true",
-        ],
-        spawn: options.spawn,
-        allowFailure: true,
-      });
-    }
-  }
-}
-
-/**
- * Only the Job's own Failed or FailureTarget condition names a termination cause. A Job can count its failed
- * pod before either is visible; an elapsed active deadline is then noted as unconfirmed, because this runner's
- * observation time is neither the pod's failure time nor the cluster's clock.
- */
-function scenarioSeedJobFailureCause(job, now) {
-  const conditions = job.status?.conditions ?? [];
-  const condition = (type) => conditions.find((entry) => entry.type === type && entry.status === "True");
-  const recorded = condition("Failed") ?? condition("FailureTarget");
-  if (recorded?.reason) return { reason: recorded.reason, message: recorded.message ?? "" };
-  const startedAt = Date.parse(job.status?.startTime ?? "");
-  const deadlineSeconds = job.spec?.activeDeadlineSeconds;
-  const deadlineElapsed =
-    Number.isFinite(startedAt) && Number.isSafeInteger(deadlineSeconds) && now >= startedAt + deadlineSeconds * 1000;
-  return {
-    reason: "container-exited",
-    message: deadlineElapsed
-      ? `(active deadline of ${deadlineSeconds}s had elapsed when observed; termination cause not confirmed)`
-      : "",
-  };
-}
-
-/**
- * `backoffLimit: 0` leaves a Failed pod whose bootstrap error only shows up in a pod listing, so
- * the advisory lane reads the tail once the Job is known failed and carries the cause forward.
- */
-async function readScenarioSeedBootstrapError({ kubectlPath, namespace, jobName, workerDeployment, spawn }) {
-  const logs = await runProcess({
-    command: kubectlPath,
-    args: ["logs", `job/${jobName}`, "--namespace", namespace, `--tail=${SCENARIO_SEED_BOOTSTRAP_LOG_TAIL_LINES}`],
-    spawn,
-    captureOutput: true,
-    allowFailure: true,
-  });
-
-  return extractScenarioSeedBootstrapError(`${logs.stdout ?? ""}\n${logs.stderr ?? ""}`, workerDeployment);
-}
-
-export function extractScenarioSeedBootstrapError(logText, workerDeployment) {
-  const lines = String(logText ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim());
-  const workerTimeout = workerDeployment
-    ? `[bootstrap-quiesce] Error: Timed out waiting for ${workerDeployment} to reach 0 replicas.`
-    : null;
-  const bootstrapFailure = lines.find((line) => line.startsWith(SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX));
-  return (
-    lines.find((line) => /^\[bootstrap-quiesce\] scenario-seed result=(refused|preempted)$/.test(line)) ??
-    lines.find(
-      (line) =>
-        workerTimeout &&
-        (line === workerTimeout ||
-          (line.startsWith(workerTimeout) && scenarioSeedReplicaObservation.test(line.slice(workerTimeout.length)))),
-    ) ??
-    (bootstrapFailure === undefined
-      ? null
-      : bootstrapFailure.length <= SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH
-        ? bootstrapFailure
-        : `${bootstrapFailure.slice(0, SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH)} [truncated]`)
-  );
-}
-
-function scenarioSeedFailure({ release, namespace, jobName, reason, message, bootstrapError }) {
-  const detail = [reason, message, bootstrapError].filter((part) => Boolean(part)).join(" ");
-  const failure = new Error(`Post-deploy scenario seed Job ${jobName} failed: ${detail}`.trim());
-  failure.evidence = {
-    schemaVersion: PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION,
-    action: "scenario-seed",
-    result: bootstrapError?.match(/^\[bootstrap-quiesce\] scenario-seed result=(refused|preempted)$/)?.[1] ?? "failure",
-    release,
-    namespace,
-    jobName,
-    reason,
-    bootstrapError,
-  };
-  return failure;
-}
-
-export async function releaseScenarioSeedQuiesce(options = {}) {
-  const namespace = requiredOption(options.namespace ?? defaultNamespace, "namespace");
-  const release = requiredOption(options.release ?? defaultRelease, "release");
-  const jobName = requiredOption(options.jobName, "job-name");
-  if (!/^[a-z0-9][a-z0-9.-]*$/.test(jobName)) throw new Error("Invalid scenario seed Job name.");
-  const owner = `scenario-seed:${jobName}`;
-  const worker = kubernetesComponentName(release, "platform-worker");
-  const kubectl = async (args) => {
-    const result = await runProcess({
-      command: options.kubectlPath ?? "kubectl",
-      args: [...args, "--namespace", namespace, "--request-timeout=2s", "--output", "json"],
-      spawn: options.spawn,
-      captureOutput: true,
-      allowFailure: true,
-    });
-    if (result.code !== 0) {
-      throw Object.assign(new Error("Cannot establish scenario seed cleanup authority."), {
-        statusCode: /\(Conflict\)/.test(result.stderr ?? "") ? 409 : undefined,
-      });
-    }
-    return JSON.parse(result.stdout);
-  };
-  const kubernetes = {
-    readScaledObject: (name) => kubectl(["get", `scaledobject/${name}`]),
-    patchScaledObject: (name, patch) =>
-      kubectl(["patch", `scaledobject/${name}`, "--type=merge", "--patch", JSON.stringify(patch)]),
-  };
-  const authorize = async () => {
-    if (!options.reclaim) return true;
-    const job = await kubectl(["get", `job/${jobName}`]);
-    if (
-      job.metadata?.name !== jobName ||
-      !job.metadata?.uid ||
-      job.status?.active > 0 ||
-      !job.status?.conditions?.some(
-        (condition) => ["Complete", "Failed"].includes(condition.type) && condition.status === "True",
-      )
-    )
-      return false;
-    const pods = await kubectl(["get", "pods", "--selector", `job-name=${jobName}`]);
-    return (
-      Array.isArray(pods.items) &&
-      pods.items.every(
-        (pod) =>
-          pod.metadata?.ownerReferences?.some((ref) => ref.kind === "Job" && ref.uid === job.metadata.uid) &&
-          ["Succeeded", "Failed"].includes(pod.status?.phase),
-      )
-    );
-  };
-  let released = false;
-  try {
-    released = await changeSeedOwnership(kubernetes, worker, owner, "release", authorize);
-  } catch {
-    // Unknown or missing authority is not permission to remove a pause.
-  }
-  return { action: "scenario-seed-release", result: released ? "released" : "refused", namespace, jobName };
-}
-
 export async function rollbackPlatformOnKubernetes(options = {}) {
   const helmPath = options.helmPath ?? "helm";
   const kubectlPath = options.kubectlPath ?? "kubectl";
@@ -4389,11 +3921,6 @@ function kubernetesComponentName(release, name) {
   return trimKubernetesName(`${release}-${chartName}-${name}`);
 }
 
-function scenarioSeedAccessName(jobName) {
-  const suffix = `-quiesce-${createHash("sha256").update(jobName).digest("hex").slice(0, 12)}`;
-  return `${trimKubernetesName(jobName.slice(0, 63 - suffix.length))}${suffix}`;
-}
-
 function componentFromWorkloadName(workloadName, release) {
   return workloadName.replace(`${trimKubernetesName(`${release}-${chartName}`)}-`, "");
 }
@@ -4559,8 +4086,6 @@ export function parseArgs(argv, env = process.env) {
     ![
       "deploy",
       "reconcile-managed-postgres-ca",
-      "scenario-seed",
-      "scenario-seed-release",
       "promote",
       "abort",
       "rollback",
@@ -4574,7 +4099,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--native-api-alone true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--preview-postgres true|false] [--native-api-alone true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4596,8 +4121,6 @@ export function parseArgs(argv, env = process.env) {
     release: readOption(rest, "--release", env.CHASE_SETS_HELM_RELEASE ?? defaultRelease),
     timeout: readOption(rest, "--timeout", env.CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT ?? defaultTimeout),
     rolloutsEnabled: readBooleanOption(rest, "--rollouts-enabled", env.ARGO_ROLLOUTS_ENABLED),
-    quiesceWorkers: readBooleanOption(rest, "--quiesce-workers", env.CHASE_SETS_SCENARIO_SEED_QUIESCE_WORKERS),
-    reclaim: readBooleanOption(rest, "--reclaim", "false"),
     previewPostgres: readBooleanOption(rest, "--preview-postgres"),
     nativeApiAlone: readBooleanOption(rest, "--native-api-alone"),
     betaWaveSize: readOption(rest, "--beta-wave-size", env.BETA_WAVE_SIZE),
@@ -4629,7 +4152,6 @@ export function parseArgs(argv, env = process.env) {
     admissionRetryRollbackTargetPath: readOption(rest, "--admission-retry-rollback-target"),
     deployAttemptsPath: readOption(rest, "--deploy-attempts"),
     checkOnly: rest.includes("--check-only"),
-    jobName: readOption(rest, "--job-name", env.PLATFORM_KUBERNETES_SCENARIO_SEED_JOB_NAME),
     githubOutputPath: readOption(rest, "--github-output", env.GITHUB_OUTPUT),
     githubSummaryPath: readOption(rest, "--github-summary"),
     env,
@@ -4739,34 +4261,6 @@ async function main(argv, env = process.env, overrides = {}) {
   if (options.command === "reconcile-managed-postgres-ca") {
     console.log(JSON.stringify(await reconcileManagedPostgresCaOnKubernetes(options), null, 2));
     return 0;
-  }
-
-  if (options.command === "scenario-seed") {
-    let evidence;
-    try {
-      evidence = await runScenarioSeedOnKubernetes(options);
-    } catch (error) {
-      // The advisory lane reads this record after a continue-on-error seed step, so a failed Job
-      // has to leave the same file a successful one does.
-      if (options.outPath && error?.evidence) {
-        const { writeJsonRecord } = await import("./lib/output-file.mjs");
-        await writeJsonRecord(options.outPath, error.evidence);
-      }
-      throw error;
-    }
-    if (options.outPath) {
-      const { writeJsonRecord } = await import("./lib/output-file.mjs");
-      await writeJsonRecord(options.outPath, evidence);
-    }
-    console.log(JSON.stringify(evidence, null, 2));
-    return 0;
-  }
-
-  if (options.command === "scenario-seed-release") {
-    const evidence = await releaseScenarioSeedQuiesce(options);
-    if (options.outPath) await writeJsonRecord(options.outPath, evidence);
-    console.log(JSON.stringify(evidence, null, 2));
-    return evidence.result === "released" ? 0 : 1;
   }
 
   if (options.command === "promote") {
