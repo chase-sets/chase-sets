@@ -1569,7 +1569,7 @@ jobs:
           set -euo pipefail
           helm get metadata ingress-nginx --namespace ingress-nginx || echo "ingress-nginx release metadata unavailable before upgrade"
           helm get values ingress-nginx --namespace ingress-nginx --output yaml || echo "ingress-nginx release values unavailable before upgrade"
-          node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
 
       # #9268: the staging preview wildcard certificate's DNS-01 solver reads
       # cert-manager/digitalocean-dns-token. Re-apply it from the current
@@ -2025,6 +2025,8 @@ jobs:
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           SMOKE_SELLER_CHANGES: warn
+          # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
+          SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
@@ -2047,7 +2049,8 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
-      # once, and scripts/smoke-account-changes.mjs makes the other changes counted here.
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs makes the other changes
+      # counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2061,7 +2064,7 @@ jobs:
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
           tell() {
             native="$(answered platform-api-native "$3")"
@@ -2070,9 +2073,10 @@ jobs:
               tee -a "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           }
-          tell "the open order limit" 2 /api/marketplace/account/order-capacity
+          tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
           tell "notification settings" 3 /api/notifications/preferences/
           tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
 
       - name: Promote staging Argo Rollouts
@@ -2855,7 +2859,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          node ./scripts/doks-cluster-addons.mjs --environment production
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
             keda_manifest="${RUNNER_TEMP}/keda-install.yaml"

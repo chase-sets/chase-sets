@@ -589,6 +589,51 @@ describe("product asset normalization", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  describe.each(["ygoprodeck", "ygojson"])("a %s picture whose host moved it", (providerKey) => {
+    const sourceUrl = "https://ms.yugipedia.com//2/2c/synthetic.png";
+    const moved = "https://img.yugipedia.com/2/2c/synthetic.png";
+    const normalize = (fetcher: typeof fetch) =>
+      normalizePromotionImageAsset({
+        shape: "as-pictured",
+        providerKey,
+        sourceUrl,
+        observedAt: "2027-01-02T00:00:00.000Z",
+        storageBaseKey: "synthetic",
+        fetcher,
+        assetStorage: { putObject: async ({ key }) => ({ key, publicUrl: `https://assets.test/${key}` }) },
+        findExisting: () => null,
+      });
+    const redirect = (location: string) => new Response(null, { status: 301, headers: { location } });
+
+    it("is read from the other host Catalog knows", async () => {
+      const body = copyToArrayBuffer(await transparentPaddedCardImage());
+      const fetcher = vi.fn<typeof fetch>(async (input) =>
+        String(input) === sourceUrl
+          ? redirect(moved)
+          : new Response(body, { status: 200, headers: { "content-type": "image/png" } }),
+      );
+      const picture = await normalize(fetcher);
+      expect(picture.variants.length).toBeGreaterThan(0);
+      expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual([sourceUrl, moved]);
+      for (const [, init] of fetcher.mock.calls) {
+        expect(init).toMatchObject({ redirect: "manual", signal: expect.any(AbortSignal) });
+        expect(new Headers(init?.headers).get("User-Agent")).toMatch(/^ChaseSets\//);
+      }
+    });
+
+    it.each([
+      ["leads to a host Catalog does not know", "https://synthetic.invalid/card.png", 1],
+      ["never stops leading on", sourceUrl, 4],
+    ])("is refused when its address %s", async (_label, location, asked) => {
+      const fetcher = vi.fn<typeof fetch>(async () => redirect(location));
+      await expect(normalize(fetcher)).rejects.toMatchObject({
+        name: "BoundedHttpObjectError",
+        code: "redirect-refused",
+      });
+      expect(fetcher).toHaveBeenCalledTimes(asked);
+    });
+  });
+
   it("records missing Lorcana images as review diagnostics instead of retained payloads", () => {
     const result = extractApprovedLorcanaImageEvidence({
       providerKey: "lorcast",

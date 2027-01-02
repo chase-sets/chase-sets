@@ -30,7 +30,7 @@ import {
 } from "../../features/google-shopping-operations/api/feed-row-projection";
 import { createMarketplaceSlug, rememberSlugRedirect } from "../runtime-support/slugs";
 import { refreshSearchIndexMarketSignals } from "../../features/search/read-model/market-signals";
-import { listingJsonObject, listingJsonObjectParameter, type ListingJsonObject } from "./listing-json-columns";
+import { listingJsonObject, listingJsonObjectParameter } from "./listing-json-columns";
 
 const measurePublicationCheckpointKey = createCheckpointKey(
   contextManifest.eventSubscriptions.find(
@@ -165,22 +165,6 @@ function resolveSellListSellerAccountId(event: { streamId: string }, data: { sel
   return event.streamId.startsWith(CHECKOUT_SELL_LIST_STREAM_PREFIX)
     ? event.streamId.slice(CHECKOUT_SELL_LIST_STREAM_PREFIX.length)
     : null;
-}
-
-async function loadDiscoveryMarketProductMeasureSnapshot(
-  db: PgQueryable,
-  catalogItemId: string,
-  productId: string,
-): Promise<ListingJsonObject | null> {
-  const result = await db.query<{ measure_snapshot: unknown }>(
-    `SELECT measure_snapshot
-     FROM discovery_market_product_measures
-     WHERE catalog_item_id = $1
-       AND product_id = $2`,
-    [catalogItemId, productId],
-  );
-
-  return listingJsonObject(result.rows[0]?.measure_snapshot);
 }
 
 async function recomputeDiscoveryMarketListingSupply(db: PgQueryable, itemId: string): Promise<string[]> {
@@ -827,9 +811,9 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         [data.itemTitle, data.itemSubtitle, data.productSummary],
         data.productId,
       );
-      const productMeasureSnapshot =
-        listingJsonObject(data.productMeasureSnapshot) ??
-        (await loadDiscoveryMarketProductMeasureSnapshot(db, data.catalogItemId, data.productId));
+      // Marketplace copies the measure into the event. Without one the listing waits, out of buyers' sight, for the
+      // item's next publication from Catalog.
+      const productMeasureSnapshot = listingJsonObject(data.productMeasureSnapshot);
       const current = await db.query<{
         listing_slug: string | null;
         product_slug: string | null;
@@ -904,32 +888,6 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         products?: unknown;
       };
       const products = JSON.stringify(Array.isArray(data.products) ? data.products : []);
-
-      await projectionDb.query(
-        `DELETE FROM discovery_market_product_measures
-         WHERE catalog_item_id = $1
-           AND product_id NOT IN (
-             SELECT measure->>'productId'
-             FROM jsonb_array_elements($2::jsonb) AS product(measure)
-             WHERE COALESCE(measure->>'productId', '') <> ''
-           )`,
-        [data.catalogItemId, products],
-      );
-      await projectionDb.query(
-        `INSERT INTO discovery_market_product_measures (
-           catalog_item_id,
-           product_id,
-           measure_snapshot,
-           updated_at
-         )
-         SELECT $1, measure->>'productId', measure, $3
-         FROM jsonb_array_elements($2::jsonb) AS product(measure)
-         WHERE COALESCE(measure->>'productId', '') <> ''
-         ON CONFLICT (catalog_item_id, product_id) DO UPDATE SET
-           measure_snapshot = EXCLUDED.measure_snapshot,
-           updated_at = EXCLUDED.updated_at`,
-        [data.catalogItemId, products, event.timing.recordedAt],
-      );
 
       const updated = await projectionDb.query<{ listing_id: string }>(
         `WITH resolved_products AS (

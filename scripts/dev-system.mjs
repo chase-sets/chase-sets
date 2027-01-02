@@ -29,6 +29,12 @@ import {
   devDiscoveryHostWorkerEnv,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
+import {
+  putNativeApiInFront,
+  readPlatformApiSettings,
+  requireDevNativeApi,
+  resolveDevNativeApi,
+} from "./dev-native-api.mjs";
 import { readEnvFile } from "./lib/env.mjs";
 import {
   buildPlatformBootstrapArguments,
@@ -558,6 +564,9 @@ async function runDev(targetName = "all") {
       `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or name another build with WORKER_DISCOVERY_HOST_BINARY.`,
     );
   }
+  const startsApi = resolveProcessesForTarget(targetName).some(({ name }) => name === "platform-api");
+  const nativeApi = startsApi ? resolveDevNativeApi() : undefined;
+  requireDevNativeApi(nativeApi);
   const lifecycleRecorder = isBrowserE2eTarget(targetName)
     ? createBrowserE2eLifecycleRecorder({
         filePath: resolveBrowserE2eEvidencePaths(sandbox).lifecyclePath,
@@ -709,7 +718,19 @@ async function runDev(targetName = "all") {
     children.push(portal);
   }
 
-  for (const definition of selectedProcesses) {
+  const launchedProcesses = nativeApi
+    ? putNativeApiInFront(selectedProcesses, {
+        host: nativeApi,
+        ca: writeSandboxPostgresCa(),
+        sandbox,
+        settings: readPlatformApiSettings(),
+      })
+    : selectedProcesses;
+  if (nativeApi) {
+    prefixedConsole("dev", `platform-api answers through its native host: ${nativeApi.contexts.join(", ")}.`);
+  }
+
+  for (const definition of launchedProcesses) {
     if (definition.port) {
       await assertSandboxPortAvailable(definition.port, definition.name);
     }
