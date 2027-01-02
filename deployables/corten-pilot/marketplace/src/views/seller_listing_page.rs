@@ -879,7 +879,8 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
 }
 
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
-/// forms that add and change them. A listing that needs none says they are optional, not unwanted.
+/// forms that add and change them. On sale, a photo can still be matched to a view the listing needs.
+/// A listing that needs none says they are optional, not unwanted.
 /// With none to show, the catalog's picture, which says it is not one.
 #[component(css = SellerListingPage)]
 fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
@@ -889,6 +890,7 @@ fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScr
     let photos = l.active_photos();
     let ids: Vec<&str> = photos.iter().map(|photo| photo.photo_id.as_str()).collect();
     let forms = editable && matches!(l.status.as_str(), "draft" | "paused");
+    let on_sale = editable && l.status == "active" && !l.channel_only();
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
@@ -896,8 +898,10 @@ fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScr
             if l.status != "withdrawn" && !l.channel_only() {
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
-            if forms {
+            if forms || on_sale {
                 <NamePhotos p={p} id={id} screen={screen} photos={&photos} />
+            }
+            if forms {
                 if photos.is_empty() && !readiness.needs_photos() && !l.channel_only() {
                     <div>
                         <p class={Strong}>{t.evidence_ready_title()}</p>
