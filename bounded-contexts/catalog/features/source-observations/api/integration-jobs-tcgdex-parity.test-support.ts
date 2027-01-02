@@ -144,7 +144,6 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
     { localId: "GG35", rarity: "Ultra Rare" },
     { localId: "GG67", rarity: "Secret Rare" },
   ],
-  ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
   ex7: [
     {
       variants: marks("holo", "reverse"),
@@ -182,6 +181,8 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
       ],
     },
   ],
+  // The last, which is imported again below.
+  ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
 };
 
 const ball = (foil: string, more: JsonObject = {}) => version("reverse", null, { foil, ...more });
