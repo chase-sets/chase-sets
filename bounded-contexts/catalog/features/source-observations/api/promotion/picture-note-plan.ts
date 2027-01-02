@@ -49,6 +49,8 @@ function english(words: string): LocalizedTextMap {
   return { defaultLocale: "en", values: { en: words } };
 }
 
+/** The English words, "" for a description without any: a stored one leaves blank words out. */
 function descriptionOf(source: unknown): string | undefined {
-  return (source as { description?: { values?: { en?: string } } } | undefined)?.description?.values?.en;
+  const description = (source as { description?: { values?: { en?: string } } } | undefined)?.description;
+  return description ? (description.values?.en ?? "") : undefined;
 }

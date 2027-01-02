@@ -62,7 +62,11 @@ describeDb("the picture note of a card promoted on its own", () => {
       ...more,
     } as never);
   const ofThisRelease = () => createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations;
-  const promoteCard = () => ofThisRelease().promoteObservation({ observationId: id, context });
+  const project = () => drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+  const promoteCard = async () => {
+    await project();
+    return ofThisRelease().promoteObservation({ observationId: id, context });
+  };
   const change = (command: CatalogItemCommand) =>
     services.items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context });
   const history = () =>
@@ -71,7 +75,7 @@ describeDb("the picture note of a card promoted on its own", () => {
     (await history())
       .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
       .reduce(evolveCatalogItem, initialCatalogItemState);
-  const description = async () => (await item()).description.values.en;
+  const description = async () => (await item()).description.values.en ?? "";
   const describeItem = async (text: string) => {
     const { languageCode, title, subtitle } = await item();
     await change({
@@ -82,9 +86,7 @@ describeDb("the picture note of a card promoted on its own", () => {
       description: { defaultLocale: "en", values: { en: text } },
     });
   };
-  const project = () => drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
-
-  /** An earlier release: it writes its own sentence, and may stop right after it bound the plan. */
+  /** An earlier release: it writes its own sentence, and stops right after it bound the plan when asked to. */
   async function asBefore(run: () => Promise<unknown>) {
     words.spoken = words.ofBefore;
     try {
@@ -94,41 +96,11 @@ describeDb("the picture note of a card promoted on its own", () => {
     }
   }
   const boundBefore = () =>
-    asBefore(async () => {
-      const connect = pool.connect.bind(pool);
-      let bound = false;
-      const spy = vi.spyOn(pool, "connect").mockImplementation((...args: unknown[]) => {
-        if (bound) return Promise.reject(new Error("synthetic-promotion-crash"));
-        if (typeof args[0] === "function") return Reflect.apply(connect, pool, args);
-        return connect().then((client) => {
-          const query = client.query.bind(client);
-          return new Proxy(client, {
-            get(target, key) {
-              if (key !== "query") {
-                const value = Reflect.get(target, key, target);
-                return typeof value === "function" ? value.bind(target) : value;
-              }
-              return async (sql: string, values?: readonly unknown[]) => {
-                const result = await query(sql, values);
-                if (sql === "COMMIT" && (await isPlanBound())) bound = true;
-                return result;
-              };
-            },
-          });
-        });
-      });
-      await expect(
-        earlierSourceObservations(pool, services, storage).promoteObservation({ observationId: id, context }),
-      ).rejects.toThrow("synthetic-promotion-crash");
-      spy.mockRestore();
-    });
-  const isPlanBound = async () =>
-    (
-      await pool.query(
-        "SELECT 1 FROM event_store_events WHERE stream_id LIKE 'catalog.promotion-target-%' AND payload::text LIKE $1 LIMIT 1",
-        [`%${words.ofBefore}%`],
-      )
-    ).rows.length > 0;
+    asBefore(() =>
+      expect(
+        earlierSourceObservations(pool, services, storage, true).promoteObservation({ observationId: id, context }),
+      ).rejects.toThrow("synthetic-promotion-crash"),
+    );
 
   it("is written, put in today's words, and taken away with a picture of its own", async () => {
     await serve("#884422");
@@ -184,7 +156,8 @@ describeDb("the picture note of a card promoted on its own", () => {
     await promoteCard();
     await recordCard("second", null, { imageBaseUrl: null });
     await promoteCard();
-    expect(await item()).toMatchObject({ productAssetSets: [], description: { values: { en: "" } } });
+    expect(await item()).toMatchObject({ productAssetSets: [] });
+    expect(await description()).toBe("");
   });
 
   it("accepts an Item whose plan an earlier release recorded, and a later plan that left typed words", async () => {

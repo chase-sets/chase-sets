@@ -30,6 +30,7 @@ export async function reserveKeys(session: PromotionTargetSession, context: Even
 export function stepwisePromotionSession(
   session: PromotionTargetSession,
   eventStore: Pick<EventStore, "appendToStream">,
+  stopsWhenBound = false,
 ): PromotionTargetSession {
   return {
     ...session,
@@ -42,17 +43,22 @@ export function stepwisePromotionSession(
       const kept = keeper?.events ?? [];
       await keep(kept.slice(0, -1));
       const remaining = plan.commands.slice(await session.preparePlan(plan));
+      if (stopsWhenBound) throw new Error("synthetic-promotion-crash");
       if (remaining.length > 0) await session.applyCommands(remaining, context);
       await keep(kept.slice(-1));
     },
   };
 }
 
-/** The Source Observation services of an earlier release, which promote in those separate appends. */
+/**
+ * The Source Observation services of an earlier release, which promote in those separate appends. One that stops when
+ * the plan is bound leaves the Item unwritten.
+ */
 export function earlierSourceObservations(
   pool: PgTransactionalPool,
   services: CatalogServices,
   assetStorage?: CatalogRuntimeDeps["assetStorage"],
+  stopsWhenBound = false,
 ) {
   const eventStore = createPostgresEventStore({ pool });
   const exclusion = createPostgresPromotionTargetExclusion({ pool, eventStore });
@@ -65,7 +71,11 @@ export function earlierSourceObservations(
       promotionTargetExclusion: {
         ...exclusion,
         acquire: async (request) =>
-          stepwisePromotionSession(await reserveKeys(await exclusion.acquire(request), request.context), eventStore),
+          stepwisePromotionSession(
+            await reserveKeys(await exclusion.acquire(request), request.context),
+            eventStore,
+            stopsWhenBound,
+          ),
       },
     } as CatalogRuntimeDeps,
     services.items,
