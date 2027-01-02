@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveLiveExportId } from "../../outbound-sync/api/live-export-payload";
-import { parseTcgplayerFullExportWithDiagnostics } from "../../tcgplayer-csv/domain/csv";
+import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
 import { liveExportExternalReference } from "../domain/live-export-handoff";
 import {
   connectionId,
@@ -39,11 +39,10 @@ async function sha256(text: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-/** Exactly the executor's envelope bytes for a fixture CSV at the fixture clock. */
+/** The executor's envelope bytes for a fixture CSV's ordinary rows alone, at the fixture clock. */
 async function measured(f: Fixture, csv: string) {
-  const read = parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
-  if ("kind" in read) throw new Error("fixture-csv-refused");
-  const parsed = { ...read.parsed, customListings: read.customListings };
+  const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
+  if (parsed.kind !== "parsed") throw new Error("fixture-csv-refused");
   const fileSha256 = await sha256(csv);
   const payload = { parsed, fileSha256, capturedAt: new Date(f.now()).toISOString() };
   const externalReference = await liveExportExternalReference(
@@ -164,6 +163,18 @@ describe("tcgplayer-live-export-completeness", () => {
       expect(result.raw).toBe(0);
     }
   });
+  it("drops the listings with photos, never the ordinary rows, when only together they are too large", async () => {
+    const limits = { maxBytes: 1_048_576, maxRecords: 1_000_000 };
+    const photoIds = Array.from({ length: 50 }, (_, index) => `C-${index + 1}`);
+    const f = await liveExportFixture({ limits });
+    const rows = (await sizedCsv(f, limits.maxBytes - 64)).csv;
+    const csv = rows + liveExportCsv(0, { photoIds }).split("\n").slice(1).join("\n");
+    f.provider.reply = () => ({ body: csv });
+    expect(await run(f)).toMatchObject({ outcome: { kind: "live-export-complete" }, posts: 1, raw: 0 });
+    const { parsed } = JSON.parse(f.platform.posts[0]!).payload;
+    expect(parsed).not.toHaveProperty("customListings");
+    expect(parsed.rows).toHaveLength(parsed.parsedRowCount);
+  });
   it("credentials are threaded under the registered host only", async () => {
     const credentialed = await liveExportFixture();
     credentialed.provider.reply = (request) =>
@@ -254,8 +265,8 @@ describe("tcgplayer-live-export-completeness guard mutants", () => {
     const multibyte = await sizedCsv(await liveExportFixture({ limits }), limits.maxBytes + 64);
     const mutant = liveExportExecutorMutant([
       [
-        "if (new TextEncoder().encode(body).byteLength > limits.maxBytes)",
-        "if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > limits.maxBytes)",
+        "new TextEncoder().encode(body).byteLength <= limits.maxBytes",
+        "new TextEncoder().encode(JSON.stringify(snapshot)).byteLength <= limits.maxBytes",
       ],
     ]);
     for (const [executor, posts] of [

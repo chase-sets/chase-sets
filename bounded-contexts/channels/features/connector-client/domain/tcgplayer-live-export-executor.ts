@@ -194,21 +194,27 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     )
       return terminal("parse-refused");
     if (parsed.parsedRowCount > limits.maxRecords) return terminal("cap-exceeded");
-    // The server takes a listing's number up to 34 characters. With a longer one the listings count as not reported,
-    // so the rows still arrive and no listing looks as if it had ended.
-    const reported = customListings.every(({ externalId }) => externalId.length <= 34);
-    const snapshot: DerivedTcgplayerSnapshot = {
-      parsed: { ...parsed, surface: "live", ...(reported ? { customListings } : {}) },
-      fileSha256: handoff.fileSha256,
-      capturedAt: handoff.downloadedAt,
+    const envelope = (listings: Pick<DerivedTcgplayerSnapshot["parsed"], "customListings">) => {
+      const snapshot: DerivedTcgplayerSnapshot = {
+        parsed: { ...parsed, surface: "live", ...listings },
+        fileSha256: handoff.fileSha256,
+        capturedAt: handoff.downloadedAt,
+      };
+      const body = JSON.stringify({
+        inboundKind: "export",
+        externalReference: handoff.post.externalReference,
+        payload: snapshot,
+      });
+      // Measure the whole posted envelope exactly as the ingest route's assertConnectorInbound does.
+      return { snapshot, body, fits: new TextEncoder().encode(body).byteLength <= limits.maxBytes };
     };
-    const body = JSON.stringify({
-      inboundKind: "export",
-      externalReference: handoff.post.externalReference,
-      payload: snapshot,
-    });
-    // Measure the whole posted envelope exactly as the ingest route's assertConnectorInbound does.
-    if (new TextEncoder().encode(body).byteLength > limits.maxBytes) return terminal("cap-exceeded");
+    // The listings with photos never cost the seller the ordinary rows. When the server can't take them, because one
+    // number is longer than 34 characters or the whole is too large, they count as not reported, not as ended.
+    const reported = customListings.every(({ externalId }) => externalId.length <= 34);
+    let sent = envelope(reported ? { customListings } : {});
+    if (reported && !sent.fits) sent = envelope({});
+    if (!sent.fits) return terminal("cap-exceeded");
+    const { snapshot, body } = sent;
     try {
       assertDerivedTcgplayerSnapshot(snapshot, limits);
     } catch {
