@@ -2015,17 +2015,14 @@ async function loadDimensionFacetValues(
       priceCurrencyParamIndex === null
         ? ""
         : "\n         CASE WHEN COUNT(DISTINCT price_currency_code) = 1 THEN MIN(price_currency_code) ELSE NULL END AS lowest_price_currency_code,";
+    // The options come from the distinct dimension lists, and an item's own list is read only
+    // for an item that has activity: neither unpacks the list of every item.
     const result = await db.query<{
       option_id: string;
       label: string;
       count: number;
     }>(
-      `WITH catalog_options AS MATERIALIZED (
-       SELECT DISTINCT item.catalog_item_id, facet.value
-       FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-       ${filter.where} AND facet.value->>'dimensionId' = $${filter.nextParamIndex}
-     ), facet_values AS (
+      `WITH facet_values AS (
        SELECT
          facet.value->>'optionId' AS option_id,
          MAX(facet.value->>'optionLabel') AS label,
@@ -2033,7 +2030,9 @@ async function loadDimensionFacetValues(
          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
          BOOL_OR(facet.value->>'optionId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
-       FROM catalog_options AS facet
+       FROM (${itemsByDimensionList(filter)}) AS listed
+       CROSS JOIN LATERAL jsonb_array_elements(listed.elements) AS facet(value)
+       WHERE facet.value->>'dimensionId' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'optionId'
      ),
      market_activity AS (
@@ -2046,10 +2045,16 @@ async function loadDimensionFacetValues(
          activity.activity_id, activity.price_amount, activity.price_currency_code, activity.visible_quantity
        FROM market_activity AS activity
        CROSS JOIN LATERAL jsonb_array_elements(activity.selected_options) AS selected_option(value)
-       INNER JOIN catalog_options AS option
-         ON option.catalog_item_id = activity.catalog_catalog_item_id
-        AND option.value->>'optionId' = selected_option.value->>'optionId'
        WHERE selected_option.value->>'dimensionId' = $${filter.nextParamIndex}
+         AND EXISTS (
+           SELECT 1
+           FROM ${filter.from}
+           CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS option(value)
+           ${filter.where}
+             AND item.catalog_item_id = activity.catalog_catalog_item_id
+             AND option.value->>'dimensionId' = $${filter.nextParamIndex}
+             AND option.value->>'optionId' = selected_option.value->>'optionId'
+         )
      ), option_market AS (
        SELECT catalog_catalog_item_id, option_id,
          COUNT(DISTINCT activity_id) FILTER (WHERE price_amount IS NOT NULL)::integer AS listing_count,
