@@ -149,6 +149,13 @@ export const tcgdexPokemonTcgProviderProfile = {
         parallelSet: false,
       },
       {
+        variantKey: "1999-2000-print",
+        sourceKeys: ["1999-2000"],
+        displayName: "1999-2000 Print",
+        sortOrder: 17,
+        parallelSet: false,
+      },
+      {
         variantKey: "1st-edition",
         sourceKeys: ["firstedition", "1stedition", "1st-edition", "first-edition"],
         displayName: "1st Edition",

@@ -83,6 +83,7 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
         version("normal", 107055, { subtype: "shadowless", ...first }),
         version("normal", 107055, { subtype: "shadowless" }),
         version("normal", 147229, { subtype: "shadowless-red-cheek" }),
+        version("normal", null, { subtype: "1999-2000-copyright" }),
         version("normal", 362859, { size: "jumbo" }),
         version("normal", 275586, { subtype: "unlimited", stamp: ["poketour-99"] }),
       ],

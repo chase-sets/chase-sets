@@ -752,12 +752,37 @@ jobs:
               fi
             done
             echo "Build cache source: ${cache_from[*]:-none}"
+            build_log="${RUNNER_TEMP}/corten-${PILOT}-build.log"
             docker buildx build \
               --pull \
               "${recipe[@]}" \
               "${cache_from[@]}" \
               --cache-to type=inline \
-              --push --tag "$IMAGE" .
+              --push --tag "$IMAGE" . 2>&1 | { tee "$build_log" || rm -f "$build_log" || true; }
+            # A release that compiles an unchanged app still succeeds, only minutes later, so say it here.
+            if ! grep -q . "$build_log"; then
+              echo "Corten ${PILOT} pages: not known whether they were reused, the build log is missing." >> "$GITHUB_STEP_SUMMARY"
+            elif ! grep -Fq "Compiling corten-pilot-${PILOT} v" "$build_log"; then
+              echo "Corten ${PILOT} pages: reused from an earlier release." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Corten ${PILOT} pages: compiled." >> "$GITHUB_STEP_SUMMARY"
+              # What this app's compile reads, as Dockerfile.corten-app copies it. The export writes the colors
+              # and icons from the design system without committing them.
+              if [ "${#cache_from[@]}" -gt 0 ] && git diff --quiet "$commit" HEAD -- \
+                "Dockerfile.corten-app*" \
+                "deployables/corten-pilot/${PILOT}" deployables/corten-pilot/platform \
+                deployables/corten-pilot/Cargo.toml deployables/corten-pilot/Cargo.lock \
+                "deployables/corten-pilot/*/Cargo.toml" \
+                "deployables/corten-pilot/*/src/main.rs" "deployables/corten-pilot/*/src/lib.rs" \
+                deployables/corten-pilot/scripts/export.mjs packages/design-system \
+                bounded-contexts/discovery/features/item-detail/read-model/item-page-backend \
+                bounded-contexts/discovery/features/search/read-model/similar-items-backend \
+                bounded-contexts/discovery/features/search/read-model/suggestion-backend \
+                bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json \
+                infrastructure/event-core-postgres/native infrastructure/observability/native; then
+                echo "::warning::Corten ${PILOT} pages compiled although nothing they are built from changed since ${commit}."
+              fi
+            fi
           fi
           digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -2124,8 +2149,9 @@ jobs:
           tell "which notifications were read" 2 /api/notifications/center/
           tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
-          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
-          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
+          tell "whether the shop is away" 5 /api/marketplace/account/listing-availability/
+          tell "prices proposed for stock" 2 /api/marketplace/account/unlisted-stock
+          tell "the listing" "12, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
           routes_read() {
