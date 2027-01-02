@@ -16,7 +16,8 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   or the Item's Card Variant proves the printing. Last, in one more transaction, it
   opens those again whose printing the seller was asked about and whose card settles
   it by now, because it was printed in one edition only. One that is ignored, or
-  that the seller answered anything about, stays as it is. The caller says how far
+  that the seller answered anything about, stays as it is, and so does one whose card
+  holds another printing of the seller's. The caller says how far
   into its pass another part may begin, and notes an export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
   SKU is, or that the seller ignored it.

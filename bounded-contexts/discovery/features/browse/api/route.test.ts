@@ -21,6 +21,10 @@ const SET_PAGE: DiscoveryBrowseSetPageRow = {
   status: "active",
   item_count: 1,
   reference_card_count: 102,
+  editions: [],
+  release: null,
+  sections: [],
+  edition: null,
   items: [],
   updated_at: "2026-07-01T00:00:00.000Z",
 };
@@ -32,7 +36,17 @@ describe("discovery browse set route", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(SET_PAGE);
-    expect(runtime.getSetBySlug).toHaveBeenCalledWith("surging-sparks");
+    expect(runtime.getSetBySlug).toHaveBeenCalledWith("surging-sparks", null);
+  });
+
+  it.each([
+    ["?edition=1st-edition", "1st-edition"],
+    ["?edition=", null],
+  ])("asks for the edition of %s", async (query, edition) => {
+    const runtime = services(SET_PAGE);
+    await discoveryBrowseRoutes(runtime).request(`/base-set${query}`);
+
+    expect(runtime.getSetBySlug).toHaveBeenCalledWith("base-set", edition);
   });
 
   it("serializes a null reference total distinctly from the cataloged count", async () => {

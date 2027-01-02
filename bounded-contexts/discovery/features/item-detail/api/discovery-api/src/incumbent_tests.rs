@@ -42,6 +42,8 @@ const SUGGESTIONS: &str = include_str!("../../../../search/read-model/suggestion
 const SIMILAR: &str = include_str!("../../../../search/read-model/similar-items.ts");
 const SET_ROUTES: &str = include_str!("../../../../browse/api/route.ts");
 const SET_QUERIES: &str = include_str!("../../../../browse/read-model/queries.ts");
+const SET_EDITIONS: &str = include_str!("../../../../browse/read-model/set-editions.ts");
+const SET_SECTIONS: &str = include_str!("../../../../browse/read-model/set-sections.ts");
 const SET_WORDS: &str = include_str!("../../../../browse/api/localization/locales/en.ts");
 const REFERENCES: &str = include_str!("../../../../../support/item-support/reference-records.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
@@ -344,14 +346,21 @@ fn the_typescript_is_the_one_this_follows() {
             SET_ROUTES,
             "app.get(\"/:slug\"",
             "\n  return app;",
-            0x4e07_6ead_b764_a01f,
+            0x0f72_ab45_8e47_af56,
         ),
         (
             SET_QUERIES,
             "export const BROWSE_SET_ITEM_GRID_LIMIT",
             "",
-            0x9133_f41d_528a_d8f0,
+            0xe187_9c13_37fb_7239,
         ),
+        (
+            SET_EDITIONS,
+            "export async function readSetEditions(",
+            "",
+            0x28f9_6865_45a1_d914,
+        ),
+        (SET_SECTIONS, "const SECTION_OF", "", 0x1661_334e_8b48_f444),
         (
             REFERENCES,
             "export const MAX_REFERENCE_EXPANSION_DEPTH",

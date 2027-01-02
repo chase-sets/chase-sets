@@ -29,7 +29,9 @@ impl Transaction for Store {
                 .collect(),
             sql::ALLOWING if self.option.0 => vec![json!({"blueprint_id":"print"})],
             sql::OPTION_SHOWN if self.option.1 => vec![json!({"option_id":"mint"})],
-            sql::BY_CATEGORY | sql::BY_DIMENSION => vec![json!({"catalog_item_id":"gone"})],
+            sql::BY_CATEGORY | sql::BY_BLUEPRINT => vec![json!({"catalog_item_id":"gone"})],
+            sql::LISTED_BY_DIMENSION => vec![json!({"catalog_item_id":"gone","blueprint_id":"b"})],
+            sql::BLUEPRINT_SHOWN if self.stored.is_some() => vec![json!({"blueprint_id":"b"})],
             _ => vec![],
         };
         Ok(Reply {
@@ -134,7 +136,7 @@ fn option_fans_out(store: &mut Store) -> (Outcome, bool) {
     let at = |text| store.seen.iter().position(|sql| *sql == text);
     assert!(at(sql::OPTION_WITH_APPLICABILITY).is_some());
     assert!(at(sql::OPTION_SHOWN) < at(sql::OPTION_WITH_APPLICABILITY));
-    (outcome, at(sql::BY_DIMENSION).is_some())
+    (outcome, at(sql::LISTED_BY_DIMENSION).is_some())
 }
 
 #[test]
@@ -216,5 +218,22 @@ fn a_fan_out_under_way_goes_on_though_its_own_name_is_stored_by_now() {
             started: true,
         };
         assert!(fans_out(&mut Store { cursor, ..store() }, revision()));
+    }
+}
+
+#[test]
+fn a_blueprint_refreshes_its_items_in_full_for_a_new_name_only() {
+    for stored in [None, Some(["Print", "", ""])] {
+        let mut store = Store { stored, ..store() };
+        let plan = Plan {
+            id: "b".into(),
+            recorded_at: "at".into(),
+            write: Write::ReviseBlueprint("Print".into()),
+        };
+        assert_eq!(apply(&mut store, &plan, false), Ok(Outcome::Complete));
+        let at = |text| store.seen.iter().position(|sql| *sql == text);
+        assert!(at(sql::BLUEPRINT_SHOWN) < at(sql::BLUEPRINT));
+        assert_eq!(at(sql::BY_BLUEPRINT).is_some(), stored.is_none());
+        assert!(at(sql::LISTED_BY_BLUEPRINT).is_none());
     }
 }

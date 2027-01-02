@@ -28,11 +28,7 @@ type Runtime = "native" | "incumbent";
 const RUNTIMES = ["native", "incumbent"] as const;
 const database = (runtime: Runtime) => `work_signals_${runtime}_control`;
 const ROLE = "work_signals_control";
-const TABLES = [
-  "platform_projection_wake_intents",
-  "platform_projection_checkpoint_readiness",
-  "platform_projection_checkpoint_waiters",
-] as const;
+const TABLES = ["platform_projection_wake_intents", "platform_projection_checkpoint_readiness"] as const;
 
 function configuration() {
   const url = process.env.WORK_SIGNAL_CLEANUP_RUNNER_URL,
@@ -83,15 +79,13 @@ const INTENTS = `INSERT INTO platform_projection_wake_intents
    priority_lane,origin,state,claim_owner_id,claimed_required_position,claimed_until,next_eligible_at,created_at,updated_at,expires_at)`;
 const READINESS = `INSERT INTO platform_projection_checkpoint_readiness
   (checkpoint_key,source_context_name,target_context_name,projection_name,ready_position,recorded_at,expires_at)`;
-const WAITERS = `INSERT INTO platform_projection_checkpoint_waiters
-  (waiter_id,checkpoint_key,source_context_name,target_context_name,projection_name,required_position,origin,created_at,expires_at,satisfied_at)`;
 
 /** Intents in `state` by name, each due a moment after the one before it. */
 const intents = (names: string, state: string, age: string) =>
   `${INTENTS} SELECT name,name,'identity','auth','p','c',1,'hot','relay','${state}',NULL,NULL,NULL,at,at,at,
     at-interval '${age}'+n*interval '1 millisecond' FROM (SELECT $1::timestamptz AS at,name,n FROM ${names} WITH ORDINALITY AS listed(name,n)) seeded`;
 
-/** Every state, claim and expiry; readiness and waiters on both sides of each limit. */
+/** Every state, claim and expiry; readiness on both sides of its limit. */
 async function seed(db: PgQueryable, at: string) {
   await db.query(
     `${INTENTS} SELECT id,id,'identity','auth','p','c',1,'hot','relay',state,'owner',1,at+claimed::interval,at,at,at,
@@ -105,12 +99,6 @@ async function seed(db: PgQueryable, at: string) {
   await db.query(
     `${READINESS} SELECT 'c:' || expires,'identity','auth','p',1,$1::timestamptz,$1::timestamptz+expires::interval
       FROM unnest(ARRAY['-2 hours','-1 minute','1 hour']) expires`,
-    [at],
-  );
-  await db.query(
-    `${WAITERS} SELECT concat_ws(':',expires,COALESCE(satisfied,'none')),'c','identity','auth','p',1,'api-wait',$1::timestamptz,
-        $1::timestamptz+expires::interval,$1::timestamptz+satisfied::interval
-      FROM unnest(ARRAY['-2 hours','-1 minute','1 hour']) expires, unnest(ARRAY[NULL,'-10 minutes','30 minutes']) satisfied`,
     [at],
   );
 }
@@ -135,6 +123,8 @@ async function setup(raw: PgTransactionalPool, config: Configuration) {
     await pools.control.query(platformControlPlaneSchemaSql);
     await seed(pools.control, new Date().toISOString());
     await pools.control.query(`GRANT SELECT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${ROLE}`);
+    // Neither runtime needs this table, which a later release drops.
+    await pools.control.query(`REVOKE ALL ON platform_projection_checkpoint_waiters FROM ${ROLE}`);
     await pools.control.query(
       `GRANT INSERT ON platform_control_leases,platform_control_lease_fencing_tokens,platform_scheduled_runners TO ${ROLE}`,
     );
@@ -300,7 +290,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "clears the same intents, readiness, waiters and orphaned locks from the control plane natively, with the incumbent's lease, claim, failures and handback",
+  "clears the same intents, readiness and orphaned locks from the control plane natively, with the incumbent's lease, claim, failures and handback",
   async () => {
     if (!config) throw new Error("missing work signal cleanup fixture");
     const { admin: raw } = createMultiContextTestPools({ admin: config.url.href });
@@ -349,7 +339,7 @@ it.skipIf(!config)(
         // Each table has something to delete and something to keep.
         await pass("first");
         await same();
-        const [intentsLeft, readinessLeft, waitersLeft] = await contents(pools.native);
+        const [intentsLeft, readinessLeft] = await contents(pools.native);
         // Those still in time, and overdue claims still held or without an end.
         expect(await states(pools.native, "^[a-z]+:-")).toEqual([
           "claimed:-1 minute:30 minutes claimed",
@@ -357,7 +347,7 @@ it.skipIf(!config)(
           "claimed:-2 hours:30 minutes claimed",
           "claimed:-2 hours:none claimed",
         ]);
-        expect([intentsLeft!.length, readinessLeft!.length, waitersLeft!.length]).toEqual([19, 1, 2]);
+        expect([intentsLeft!.length, readinessLeft!.length]).toEqual([19, 1]);
 
         // Neither runs again before its minute, on its own claim or the other's.
         receipts.push(`again=${await probe()} | ${await incumbent(config, password, "native")}`);
@@ -368,13 +358,7 @@ it.skipIf(!config)(
         // More than one statement takes: the oldest go first.
         const many = "(SELECT 'many:' || lpad(i::text,3,'0') AS name FROM generate_series(1,505) i ORDER BY i)";
         const listed = `ROWS FROM (unnest(ARRAY${many}))`;
-        const now = at();
-        await both(intents(listed, "queued", "1 hour"), now);
-        await both(
-          `${WAITERS} SELECT name,'c','identity','auth','p',1,'relay',$1::timestamptz,$1::timestamptz-interval '1 hour'+n*interval '1 millisecond',NULL
-            FROM ${listed} WITH ORDINALITY AS listed(name,n)`,
-          now,
-        );
+        await both(intents(listed, "queued", "1 hour"), at());
         await due();
         await pass("full");
         await same();
@@ -446,14 +430,14 @@ it.skipIf(!config)(
 
 const RECEIPTS: readonly string[] = [
   "contended=contended",
-  "first=ran 3 3 3 | processed 49 expired 14 ended 0 freed 0 pinned 0",
+  "first=ran 2 2 2 | processed 42 expired 14 ended 0 freed 0 pinned 0",
   "again=not due | processed 0",
-  "rest=ran 3 3 0 | processed 0 expired 0 ended 0 freed 0 pinned 0",
-  "full=ran 3 1 0 platform-control.checkpoint-waiters.batch-full platform-control.wake-intents.batch-full | processed 1500 expired 500 ended 0 freed 0 pinned 0",
-  "remainder=ran 3 3 2 | processed 15 expired 5 ended 0 freed 0 pinned 0",
-  "pinned=ran 3 2 0 platform-control.wake-intents.pinned | processed 4 expired 2 ended 1 freed 2 pinned 2",
-  "released=ran 3 3 1 | processed 4 expired 2 ended 0 freed 0 pinned 0",
-  "failing=ran 3 2 0 platform-control.checkpoint-readiness | threw",
-  "undeleted=ran 3 2 1 platform-control.wake-intents | threw",
-  "recovered=ran 3 3 1 | processed 2 expired 0 ended 0 freed 0 pinned 0",
+  "rest=ran 2 2 0 | processed 0 expired 0 ended 0 freed 0 pinned 0",
+  "full=ran 2 1 0 platform-control.wake-intents.batch-full | processed 1000 expired 500 ended 0 freed 0 pinned 0",
+  "remainder=ran 2 2 1 | processed 10 expired 5 ended 0 freed 0 pinned 0",
+  "pinned=ran 2 1 0 platform-control.wake-intents.pinned | processed 4 expired 2 ended 1 freed 2 pinned 2",
+  "released=ran 2 2 1 | processed 4 expired 2 ended 0 freed 0 pinned 0",
+  "failing=ran 2 1 0 platform-control.checkpoint-readiness | threw",
+  "undeleted=ran 2 1 1 platform-control.wake-intents | threw",
+  "recovered=ran 2 2 1 | processed 2 expired 0 ended 0 freed 0 pinned 0",
 ];

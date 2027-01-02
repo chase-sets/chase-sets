@@ -1,9 +1,11 @@
 //! What a listing must show before it is published, as an operator sets it: `route.ts` and `runtime.ts` of
 //! the listing evidence policy.
 
-use crate::{NAME, changes, counted, documents, evidence, evidence_rules, text};
+use crate::{
+    NAME, Row, changes, counted, documents, evidence, evidence_rules, listings::escaped, text,
+};
 use chase_sets_api_mounts::{
-    Answer, Body, Failed,
+    Answer, Body, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Type, now};
@@ -215,11 +217,44 @@ async fn store(
     Ok(Answer::new(StatusCode::CREATED, told))
 }
 
-/// What a rule can be of, each list by the names a reader knows.
-const ITEMS: &str = "SELECT catalog_item_id AS id, title AS label FROM marketplace_catalog_items \
-    ORDER BY title, catalog_item_id";
-const PRODUCTS: &str = "SELECT DISTINCT product_id AS id, product_id AS label \
-    FROM marketplace_supply_items ORDER BY product_id";
+/// How many cards, and how many products, are told of those that match.
+const MOST_LISTED: usize = 50;
+
+const MATCHES: &str = "CONCAT_WS(' ', item.title, item.subtitle) ILIKE ALL ($1::text[])";
+
+/// The cards `chosen` says. A subtitle has the set and the number.
+fn items(chosen: &str) -> String {
+    format!(
+        "SELECT item.catalog_item_id AS id, \
+         CONCAT_WS(', ', item.title, NULLIF(item.subtitle, '')) AS label \
+         FROM marketplace_catalog_items AS item WHERE {chosen} \
+         ORDER BY item.title, item.subtitle, item.catalog_item_id LIMIT $2"
+    )
+}
+
+/// The products in anybody's stock that `chosen` says, each by its card and then its options.
+fn products(chosen: &str) -> String {
+    format!(
+        "SELECT found.id, CONCAT_WS(', ', COALESCE(found.title, found.id), \
+         NULLIF(found.subtitle, ''), named.options) AS label \
+         FROM (SELECT product.id, product.selected_options, item.title, item.subtitle \
+         FROM (SELECT DISTINCT ON (product_id) product_id AS id, catalog_catalog_item_id, \
+         selected_options FROM marketplace_supply_items ORDER BY product_id, item_id) AS product \
+         LEFT JOIN marketplace_catalog_items AS item \
+         ON item.catalog_item_id = product.catalog_catalog_item_id WHERE {chosen} \
+         ORDER BY item.title, item.subtitle, product.id LIMIT $2) AS found \
+         LEFT JOIN LATERAL ( \
+         SELECT string_agg(COALESCE(NULLIF(option.label, ''), option.code, \
+         selected.choice->>'optionId'), ', ' ORDER BY selected.place) AS options \
+         FROM jsonb_array_elements(found.selected_options) WITH ORDINALITY AS selected(choice, place) \
+         LEFT JOIN marketplace_catalog_dimension_options AS option \
+         ON option.option_id = selected.choice->>'optionId' \
+         ) AS named ON true \
+         ORDER BY found.title, found.subtitle, found.id"
+    )
+}
+
+/// What else a rule can be of, each list whole and by the names a reader knows.
 const BLUEPRINTS: &str = "SELECT blueprint_id AS id, name AS label FROM marketplace_catalog_blueprints \
     ORDER BY name, blueprint_id";
 const CATEGORIES: &str = "SELECT category_id AS id, name AS label FROM marketplace_catalog_categories \
@@ -230,11 +265,66 @@ const OPTIONS: &str = "SELECT option_id AS id, COALESCE(NULLIF(label, ''), code,
     dimension_id AS \"parentId\" FROM marketplace_catalog_dimension_options \
     ORDER BY dimension_id, label, option_id";
 
+/// What the cards and products are narrowed to. Those named by their ids are told besides the ones that match.
+#[derive(Debug, Default)]
+pub struct Search<'a> {
+    pub words: &'a str,
+    pub items: Vec<&'a str>,
+    pub products: Vec<&'a str>,
+}
+
+impl<'a> Search<'a> {
+    pub fn of(query: &'a Query) -> Self {
+        Self {
+            words: query.get("search").unwrap_or_default(),
+            items: query.all("catalogItemId").collect(),
+            products: query.all("productId").collect(),
+        }
+    }
+
+    /// Each word by itself, as `LIKE` reads it, so a title, a set and a number can stand in any order.
+    fn patterns(&self) -> Vec<String> {
+        let words = self.words.split(js::is_whitespace);
+        let words = words.filter(|word| !word.is_empty());
+        words.map(|word| format!("%{}%", escaped(word))).collect()
+    }
+}
+
+/// The first that match, those of `ids` that are not among them, and whether more match.
+async fn listed(
+    db: &Pool,
+    sql: fn(&str) -> String,
+    id: &str,
+    patterns: &[&str],
+    ids: &[&str],
+) -> Result<(Vec<Row>, bool), Failed> {
+    let most = [Bind::Texts(patterns), Bind::Whole(MOST_LISTED as i64 + 1)];
+    let mut told = rows::all(db, &sql(MATCHES), &most).await?;
+    let has_more = told.len() > MOST_LISTED;
+    told.truncate(MOST_LISTED);
+    if !ids.is_empty() {
+        let those = [Bind::Texts(ids), Bind::Whole(ids.len() as i64)];
+        let named = rows::all(db, &sql(&format!("{id} = ANY($1::text[])")), &those).await?;
+        let is_new = |row: &Row| told.iter().all(|told| told.get("id") != row.get("id"));
+        let named: Vec<Row> = named.into_iter().filter(is_new).collect();
+        told.extend(named);
+    }
+    Ok((told, has_more))
+}
+
 /// `GET /listing-evidence-policy/selectors`
-pub async fn selectors(db: &Pool) -> Result<Answer, Failed> {
+pub async fn selectors(db: &Pool, search: &Search<'_>) -> Result<Answer, Failed> {
+    let patterns = search.patterns();
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    let (cards, more_cards) =
+        listed(db, items, "item.catalog_item_id", &patterns, &search.items).await?;
+    let (stocked, more_stocked) =
+        listed(db, products, "product.id", &patterns, &search.products).await?;
     Ok(Answer::ok(json!({
-        "catalogItems": rows::all(db, ITEMS, &[]).await?,
-        "products": rows::all(db, PRODUCTS, &[]).await?,
+        "catalogItems": cards,
+        "hasMoreCatalogItems": more_cards,
+        "products": stocked,
+        "hasMoreProducts": more_stocked,
         "blueprints": rows::all(db, BLUEPRINTS, &[]).await?,
         "categories": rows::all(db, CATEGORIES, &[]).await?,
         "dimensions": rows::all(db, DIMENSIONS, &[]).await?,
@@ -276,6 +366,21 @@ mod tests {
         assert_eq!(read.hash, Read::of(&compiled()).unwrap().hash);
         stored["note"] = "is left out".into();
         assert_eq!(Read::of(&stored).unwrap().value.get("note"), None);
+    }
+
+    #[test]
+    fn a_search_is_cut_into_words() {
+        let query = Query::parse(Some(
+            "search=+Mr.%09Mime%C2%A0%2364++50%25_&catalogItemId=cat_1&catalogItemId=&productId=p&search=no",
+        ));
+        let search = Search::of(&query);
+        assert_eq!(
+            search.patterns(),
+            ["%Mr.%", "%Mime%", "%#64%", "%50\\%\\_%"]
+        );
+        assert_eq!(search.items, ["cat_1", ""]);
+        assert_eq!(search.products, ["p"]);
+        assert!(Search::default().patterns().is_empty());
     }
 
     #[test]

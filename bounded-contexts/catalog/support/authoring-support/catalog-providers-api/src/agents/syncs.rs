@@ -170,7 +170,7 @@ mod tests {
         }
     }
 
-    /// A key and a team decide whether a host can ask Scrydex. Nothing is counted or kept for a call without them.
+    /// Nothing is counted or kept for a call that only the TypeScript API answers.
     #[tokio::test]
     async fn without_what_it_takes_to_ask_every_call_is_left() {
         let agents = Arc::new(Agents(None));

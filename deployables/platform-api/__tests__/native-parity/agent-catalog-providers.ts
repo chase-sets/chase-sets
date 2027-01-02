@@ -22,7 +22,9 @@ import { chosen, record } from "./catalog-batch-previews";
 import { batches, units } from "./catalog-batches";
 import { everywhere } from "./catalog-measures";
 import { catalogProviders } from "./catalog-providers-subject";
-import { neutralHost, staging, well, withScrydex } from "./catalog-readiness";
+import { authority, history } from "./catalog-counts";
+import { never, neutralHost, staging, well, withScrydex } from "./catalog-readiness";
+import { noKey } from "./catalog-without-key";
 import { lists, tables as refreshed, withProviders } from "./catalog-refresh";
 import type { Answer, Door } from "./compare";
 import { sides } from "./databases";
@@ -277,6 +279,45 @@ export const unset = withScrydex(async (bench, scrydex) => {
   }
   await sameKept(bench, "what was kept without a key of Scrydex", 5);
   await sameKeys(bench, "the keys without a key of Scrydex", 2);
+});
+
+/** Where both are told that there is no key, both answer, and nobody asks Scrydex. */
+export const keyless = withScrydex(async (bench, scrydex) => {
+  await seated(bench);
+  const it = confirms(bench, scrydex);
+  scrydex.answer(well);
+  await prepare({ ...it, start: () => it.start(noKey) });
+  await it.gone();
+  const paid = chosen("paid");
+  await carry(bench, "a set that is paid for without a key, looked at", preview, paid);
+  const plan = await it.looked("a set that is paid for without a key", paid, ({ status }) =>
+    status === "blocked" ? null : `is ${status}`,
+  );
+  await carry(bench, "a set that is paid for without a key", confirm, plan, { says: "refused" });
+  const free = await it.looked("two sets without a key", chosen("magic_set", "Upper"));
+  await carry(bench, "two sets without a key", confirm, free);
+  found(bench, "the batches without a key", await batchesOf(bench), 1);
+  await kept(bench, "without a key", stored);
+  it.asks("without a key", never);
+  await it.gone();
+  // The TypeScript API keeps that it could not ask how the account stands.
+  for (const table of [history, authority]) await it.both(`DELETE FROM ${table}`);
+  await sameKept(bench, "what was kept without a key", 5);
+  await sameKeys(bench, "the keys without a key", 2);
+});
+
+/** A provider that costs nothing is read without a key of Scrydex too. */
+export const keylessRead = withProviders(async (bench, { start, asks, asked: askedOf }) => {
+  await seated(bench);
+  await start(noKey);
+  const answers = await carry(bench, "scryfall is read without a key", refresh, { providerKey: "scryfall" });
+  askedOf("scryfall is read without a key");
+  found(bench, "scryfall is read without a key", content(answers.native)?.status, "succeeded");
+  await kept(bench, "after a read without a key", refreshed);
+  asks("a read without a key", never);
+  await bench.sync();
+  await sameKept(bench, "what was kept of a read without a key", 2);
+  await sameKeys(bench, "the keys of a read without a key", 1);
 });
 
 /** Where the Catalog fails, nobody knows what came of the change, and its key stays used. */

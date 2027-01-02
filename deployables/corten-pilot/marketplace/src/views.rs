@@ -201,7 +201,7 @@ pub(crate) use sell_list_page::status as sell_list_status;
 pub use seller_listing_page::{ListingPreparing, SellerListingPage};
 pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
-pub use set_page::SetPage;
+pub use set_page::{SetPage, name as set_name};
 pub use ship_to_page::ShipToPage;
 pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
@@ -344,7 +344,7 @@ pub const SEARCH: &[Component] = &[
 ];
 
 /// A set's page (`/sets`). Its items are search's tiles (`ItemCards`), in `App::components`.
-pub const SET: &[Component] = &[SetPage];
+pub const SET: &[Component] = &[platform::ui::segmented::Segmented, SetPage];
 
 /// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and
 /// corten-ui's handler that makes a refused Report review's dialog modal.

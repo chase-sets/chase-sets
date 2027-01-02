@@ -3,7 +3,10 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { seedContext } from "../../../support/seed-support/context";
 import { loadSeedAggregateState } from "../../../support/seed-support/aggregate-state";
 import type { CatalogServices } from "../../../support/authoring-support/services";
-import { enqueueAllCatalogItemDisplayIdentityRecomputeWork } from "../../catalog-items/read-model/display-identity-recompute";
+import {
+  enqueueDisplayTemplateTargetRecomputeWork,
+  type DisplayTemplateRecomputeTarget,
+} from "../../catalog-items/read-model/display-identity-recompute";
 import {
   deriveRequiredFieldKeys,
   evolveDisplayTemplate,
@@ -122,7 +125,7 @@ const displayTemplateSeedDefinitions = [
 export async function seedDisplayTemplates(services: CatalogServices): Promise<void> {
   const definitions = displayTemplateSeedDefinitions;
 
-  let reconciled = 0;
+  const reconciled: DisplayTemplateRecomputeTarget[] = [];
 
   for (const definition of definitions) {
     const streamId = `catalog.display-template-${definition.displayTemplateId}`;
@@ -162,7 +165,7 @@ export async function seedDisplayTemplates(services: CatalogServices): Promise<v
         command: { type: "PublishDisplayTemplate" },
         context: seedContext,
       });
-      reconciled += 1;
+      reconciled.push(definition.target);
       continue;
     }
 
@@ -175,7 +178,8 @@ export async function seedDisplayTemplates(services: CatalogServices): Promise<v
         },
         context: seedContext,
       });
-      reconciled += 1;
+      // The items it was for before may lose their words.
+      reconciled.push(aggregate.state.target, definition.target);
     }
 
     if (aggregate.kind === "draft") {
@@ -184,12 +188,12 @@ export async function seedDisplayTemplates(services: CatalogServices): Promise<v
         command: { type: "PublishDisplayTemplate" },
         context: seedContext,
       });
-      reconciled += 1;
+      reconciled.push(definition.target);
     }
   }
 
-  if (reconciled > 0) {
-    await enqueueAllCatalogItemDisplayIdentityRecomputeWork(services.db, "seed-template-reconciled");
+  if (reconciled.length > 0) {
+    await enqueueDisplayTemplateTargetRecomputeWork(services.db, reconciled, "seed-template-reconciled");
   }
 }
 

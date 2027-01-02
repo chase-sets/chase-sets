@@ -195,6 +195,8 @@ Use a `Reference Record` when a field value needs its own durable identity, attr
 
 Reference Record relationships may form a hierarchy. For example, an Expansion can point to a Series, the Series can point to a TCG/Product Line, and the TCG/Product Line can point to a Manufacturer. Catalog Items should select the most specific applicable Reference Record and inherit broader reusable facts through that hierarchy.
 
+An Expansion that was printed as part of another one, such as Crown Zenith Galarian Gallery in Crown Zenith, keeps its own record, numbers and provider mapping. Beside `part-of` its Series it gets a `section-of` relationship that points at the release's record. Its items are then found under the release as well as under their own record. An operator adds the relationship on the Reference Record in admin; no provider sends it and no import sets it.
+
 Reference Records enrich Catalog Item information. They do not create Product variation and do not affect Product identity unless a Blueprint separately models variation through Dimensions and Options.
 
 ## Scope Registry Model

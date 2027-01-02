@@ -285,7 +285,7 @@ pub mod url {
     pub use sell_list::{SellList, SellListEvidence};
     pub use seller_listings::{SellerListing, SellerListingPhotos, SellerListings, SellerListingsLive};
     pub use sessions::{SessionPage, SessionRevoke, SessionSwitch, Sessions};
-    pub use sets::Set;
+    pub use sets::{Set, SetEdition};
     pub use shipments::{Shipment, Shipments};
     pub use shipping_setup::ShippingSetup;
     pub use sign_in::{MagicLink, PasskeyChallenge, SignIn};
@@ -551,6 +551,14 @@ pub mod url {
         #[route("/sets/{slug}", get = crate::sets::page)]
         pub struct Set<'a> {
             pub slug: &'a str,
+        }
+
+        /// One edition of the set, such as `shadowless`, which collectors complete as a set of its own.
+        #[derive(Clone, Debug)]
+        #[route("/sets/{slug}/{edition}", get = crate::sets::edition)]
+        pub struct SetEdition<'a> {
+            pub slug: &'a str,
+            pub edition: &'a str,
         }
     }
 
