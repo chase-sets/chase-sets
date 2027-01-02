@@ -88,7 +88,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.managed": "Managed by Chase Sets",
   "channels.ebay.matches.unidentified": "Couldn’t identify",
   "channels.ebay.matches.notOurs": "These aren’t in Chase Sets",
-  "channels.ebay.matches.notOursOne": "I checked: this card isn’t in my Chase Sets stock",
+  "channels.ebay.matches.notOursSingle": "I checked: this card isn’t in my Chase Sets stock",
   "channels.ebay.matches.notOursAll": "I checked every listing above: none of these cards is in my Chase Sets stock",
   "channels.ebay.matches.unidentifiedEach":
     "New eBay listings are paused until you’ve answered for every listing here. Tick the ones that aren’t in your Chase Sets stock.",

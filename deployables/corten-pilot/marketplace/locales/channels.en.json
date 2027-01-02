@@ -74,7 +74,7 @@
   "ebay.matches.managed": "Managed by Chase Sets",
   "ebay.matches.unidentified": "Couldn’t identify",
   "ebay.matches.not_ours": "These aren’t in Chase Sets",
-  "ebay.matches.not_ours_one": "I checked: this card isn’t in my Chase Sets stock",
+  "ebay.matches.not_ours_single": "I checked: this card isn’t in my Chase Sets stock",
   "ebay.matches.not_ours_all": "I checked every listing above: none of these cards is in my Chase Sets stock",
   "ebay.matches.unidentified_each": "New eBay listings are paused until you’ve answered for every listing here. Tick the ones that aren’t in your Chase Sets stock.",
   "ebay.matches.unidentified_hold": "New eBay listings are paused until you confirm these aren’t in Chase Sets.",

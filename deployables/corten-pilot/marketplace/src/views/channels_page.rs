@@ -1511,7 +1511,7 @@ fn NotInStock<'a>(t: ChannelsMsg, key: Option<&'a str>) -> impl Render {
         if let Some(key) = key {
             <label class={Row}>
                 <input type="checkbox" name={crate::ebay_matches::Choices::FIELDS.choices} value={key}>
-                <span>{t.ebay_matches_not_ours_one()}</span>
+                <span>{t.ebay_matches_not_ours_single()}</span>
             </label>
         }
     }

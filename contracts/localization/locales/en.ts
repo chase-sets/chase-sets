@@ -4045,7 +4045,7 @@ export const englishTranslations = {
   "channels.ebay.matches.notApplied": "We couldn’t apply your choices. Check your listings again before confirming.",
   "channels.ebay.matches.notOurs": "These aren’t in Chase Sets",
   "channels.ebay.matches.notOursAll": "I checked every listing above: none of these cards is in my Chase Sets stock",
-  "channels.ebay.matches.notOursOne": "I checked: this card isn’t in my Chase Sets stock",
+  "channels.ebay.matches.notOursSingle": "I checked: this card isn’t in my Chase Sets stock",
   "channels.ebay.matches.open": "Check for existing eBay listings",
   "channels.ebay.matches.paused": "Publishing to this eBay connection is paused until the check finishes.",
   "channels.ebay.matches.preview": "Ready to manage",
