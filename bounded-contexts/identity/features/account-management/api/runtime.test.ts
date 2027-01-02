@@ -6,6 +6,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createIdentitySecretAdapters } from "../../api-keys/api/secret-adapters";
 import type { IdentityMutationPersistence } from "./fences";
 import { createAccountManagementRuntime, type MutationInput } from "./runtime";
@@ -561,5 +562,32 @@ describe("issue-10793 the invitation write's HTTP answer", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ outcome: "not-recorded", code: "validation-failed" });
     expect(f.memory.allEvents).toHaveLength(0);
+  });
+});
+
+describe("a change whose answer was lost", () => {
+  it.each(["stored", "under way"] as const)("is never answered as a conflict: %s", async (change) => {
+    const f = fixture();
+    await f.seed(`identity.account-${actor.accountId}`, "identity.account.created", {
+      accountId: actor.accountId,
+      accountType: "personal",
+      name: "Old",
+      displayName: "Old",
+    });
+    const append = f.memory.eventStore.appendToStreams!;
+    const lost = await lostCommitAnswer();
+    vi.spyOn(f.memory.eventStore, "appendToStreams").mockImplementationOnce(async (inputs) => {
+      if (change === "stored") await append(inputs);
+      throw lost;
+    });
+    expect(await f.runtime.submit(input)).toMatchObject({
+      outcome: change === "stored" ? "committed" : "indeterminate",
+    });
+    // The same attempt tells, and stores the change at most once.
+    expect(await f.runtime.submit(input)).toMatchObject({
+      outcome: "committed",
+      newlyCommitted: change === "under way",
+    });
+    expect(f.memory.streams.get(`identity.account-${actor.accountId}`)).toHaveLength(2);
   });
 });

@@ -77,6 +77,8 @@ export type AcceptProviderScopeMappingCommand = Readonly<{
   type: "AcceptProviderScopeMapping";
   actor: string;
   reason?: string | null;
+  /** Accept it only while it waits for a decision. One that was rejected or revoked meanwhile stays so. */
+  waitingOnly?: boolean;
 }>;
 
 export type RejectProviderScopeMappingCommand = Readonly<{
@@ -181,6 +183,9 @@ export const decideProviderScopeMapping: AggregateDecider<
       requireProposed(state);
       assert(command.actor.trim().length > 0, "Accepting a Provider Scope Mapping requires an actor.");
       if (isProviderScopeMappingAccepted(state.reviewStatus)) {
+        return [];
+      }
+      if (command.waitingOnly && state.reviewStatus !== "proposed") {
         return [];
       }
       assert(

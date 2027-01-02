@@ -373,7 +373,8 @@ impl Worker<'_> {
             jobs::EMBEDDING => settings.voyage.embeds(),
             name if jobs::QUEUING.contains(&name) => settings.google_merchant.is_on,
             "catalog.display-identity-recompute" => settings.recomputes_display_identities,
-            "channels.ebay-credential-refresh"
+            "channels.ebay-card-origins"
+            | "channels.ebay-credential-refresh"
             | "job:channels.ebay-listing-labels.lane-1"
             | "job:channels.ebay-listing-stock.lane-1"
             | jobs::PHOTOGRAPHING => sells,
@@ -634,6 +635,7 @@ fn interval(name: &str, settings: &Settings) -> Option<f64> {
         | "fulfillment.postage-operation-reconciliation"
         | "fulfillment.carrier-event-retry" => Some(300_000.0),
         "channels.ebay-credential-refresh" => Some(450_000.0),
+        "channels.ebay-card-origins" => Some(30_000.0),
         "channels.ebay-account-deletion-receipt-expiry" => Some(1_800_000.0),
         "channels.ebay-account-deletion-consumer"
         | "retention-sweeps"
@@ -683,6 +685,7 @@ fn is_apart(name: &str) -> bool {
             "channels.ebay-account-deletion-consumer",
             "channels-ebay-orders",
             "channels.ebay-listing-comparison",
+            "channels.ebay-card-origins",
             "inventory.channel-sku-rematch",
             "inventory.checkout-hold-expiry",
             "catalog.provider-scope-refresh",
