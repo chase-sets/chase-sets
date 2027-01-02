@@ -193,7 +193,7 @@ describe("registry cleanup", () => {
       [4, [...leftovers, ...nextFamily]],
     ]) {
       const fake = fakeRegistry();
-      fake.put(admin, "newer leftover", { ageHours: 24 * 65 });
+      fake.put(admin, "newer leftover", { ageHours: MINIMUM_HOURS + 1 });
       fake.put(platform, "older leftover", { ageHours: 24 * 69, tags: [""] });
       const record = await clean(fake, { limit });
       expect(record.limit).toBe(limit);
@@ -271,11 +271,11 @@ describe("registry cleanup", () => {
   it("keeps an image whose index is kept, even if the listing does not show that it belongs to it", async () => {
     const fake = fakeRegistry({ releases: 3 });
     fake.put(admin, "index", { ageHours: 1, tags: ["release-9"], children: ["shown", "hidden"] });
-    fake.get(admin, "hidden").updated_at = new Date(NOW - (MINIMUM_HOURS - 1) * HOUR).toISOString();
+    fake.get(admin, "hidden").updated_at = new Date(NOW - 13 * 24 * HOUR).toISOString();
     changeRow(admin, "index", (row) => [
       { ...row, blobs: row.blobs.filter(({ digest }) => digest !== digestOf(admin, "hidden")) },
     ])(fake);
-    expect((await clean(fake)).selected).toEqual([]);
+    expect(await clean(fake)).toMatchObject({ errors: [], selected: [] });
   });
 
   it("dates a release by its newest image", async () => {
@@ -354,7 +354,12 @@ describe("registry cleanup", () => {
     ["the registry has no count", (fake) => (fake.counted = () => undefined), "where the registry counts undefined"],
     [
       "the count changes between two pages",
-      (fake) => (fake.counted = (count, _name, page) => count - (page > 1)),
+      (fake) => {
+        // The last page agrees with what was listed, and a manifest is missing all the same.
+        for (const repository of REPOSITORIES) fake.put(repository, "missing", { ageHours: 1 });
+        fake.listed = (all) => all.slice(0, -1);
+        fake.counted = (count, _name, page) => count - (page > 1);
+      },
       "changed while it was read",
     ],
   ])("deletes nothing when %s", async (_name, change, message) => {
