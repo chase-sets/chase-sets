@@ -909,11 +909,24 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await pools.channels.query(
       "UPDATE channel_sync_runs SET upload_attempted_at=now()-interval '50 minutes',move_attempted_at=now()-interval '50 minutes'",
     );
-    await persistInPlace("SYN-second", fixture.rows.slice(0, 1), new Date(Date.now() - 1_800_000));
+    await persistInPlace("SYN-second", fixture.rows.slice(0, 1), new Date(Date.now() - 1_800_000), 2);
     await fixture.capture(fixture.rows);
     await expect(fixture.run()).resolves.toMatchObject({
       counts: { inSync: 3, foreignEdit: 0, sourceUnavailable: 0 },
     });
+  });
+
+  it("compares a relinked listing with the TCGplayer listing of its newest change", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    const at = new Date(Date.now() - 3_600_000);
+    // One export showed both, and the older change's ID sorts last.
+    const wrong = fixture.rows.map((row, index) => ({ ...row, externalKey: `product:${99_000_000 + index}` }));
+    await persistInPlace("SYN-z-wrong", wrong, at, 1);
+    await persistInPlace("SYN-a-right", fixture.rows, at, 2);
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, sourceUnavailable: 0 } });
   });
 
   it("counts a drop after a listing was found in place as a possible missed sale", async () => {
@@ -922,6 +935,26 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await pools.channels.query("DELETE FROM channel_sync_runs");
     await fixture.captureDrop();
     const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
+    await persistInPlace("SYN-first", before, new Date(fixture.from));
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
+  });
+
+  it.each([
+    ["an upload that was proven", true],
+    ["an upload nobody could confirm", false],
+  ])("counts that drop after %s before the export, too", async (_name, proven) => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await fixture.captureDrop();
+    const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
+    const uploadedAt = new Date(Date.parse(fixture.from) - 3_600_000);
+    // The upload left other values than the ones found in place later.
+    const uploaded = before.map((row) => ({ ...row, priceAmountMinor: 1200, priceAmountText: "12.00" }));
+    await persistExtensionRun("SYN-extension-before", 2, uploaded, proven ? uploadedAt : null);
+    await pools.channels.query("UPDATE channel_sync_runs SET upload_attempted_at=$1,move_attempted_at=$1", [
+      uploadedAt.toISOString(),
+    ]);
     await persistInPlace("SYN-first", before, new Date(fixture.from));
     await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
   });
@@ -6117,7 +6150,7 @@ async function persistExtensionRun(
 }
 
 /** Changes that needed no upload, because the Live export taken at `at` already showed them. */
-async function persistInPlace(name: string, rows: readonly ChannelInventorySnapshotRow[], at: Date) {
+async function persistInPlace(name: string, rows: readonly ChannelInventorySnapshotRow[], at: Date, sequence = 1) {
   for (const [ordinal, row] of rows.entries()) {
     const listing = ["repairable", "foreign", "structural"][ordinal]!;
     const price = { amountMinor: row.priceAmountMinor, currency: "USD" };
@@ -6127,7 +6160,7 @@ async function persistInPlace(name: string, rows: readonly ChannelInventorySnaps
         payload,payload_digest,status,revision,next_attempt_at,link_write_state,source_event_id,source_stream_id,
         source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at,terminal_at,
         in_place_snapshot_id,in_place_external_listing_id,in_place_at)
-       VALUES ($1,'connection-1',$2,$3,$4,1,1,$5::jsonb,$6,'succeeded',2,$7::timestamptz,'applied',$1,$1,1,1,$6,
+       VALUES ($1,'connection-1',$2,$3,$4,1,$10,$5::jsonb,$6,'succeeded',2,$7::timestamptz,'applied',$1,$1,1,1,$6,
          $7::timestamptz,$7::timestamptz,$7::timestamptz,$8,$9,$7::timestamptz)`,
       [
         `${name}-${ordinal}`,
@@ -6143,6 +6176,7 @@ async function persistInPlace(name: string, rows: readonly ChannelInventorySnaps
         at.toISOString(),
         `${name}-export`,
         tcgplayerExternalListingId(row.externalKey, row.conditionText),
+        sequence,
       ],
     );
   }

@@ -9,6 +9,7 @@ import type {
   ConnectionHealthServices,
 } from "../../connection-health/domain/contracts";
 import type { DriftGenerationMember } from "./generation";
+import type { ListingInPlace } from "../../outbound-sync/api/listings-in-place";
 import type { ChannelInventorySnapshotRow, ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 
 export type { ChannelHealthObservation as ChannelHealthObservationV1 } from "../../connection-health/domain/contracts";
@@ -90,7 +91,7 @@ export type ClaimedChannelStateRead = Readonly<{
   appliedMaterialIdentities?: readonly Readonly<{ channelListingId: string; materialIdentity: string }>[];
   extensionChanges?: Readonly<{ capturedAt: string; changes: readonly ExtensionLiveChange[] }>;
   /** Listings that needed no upload, with what the Live export that showed them in place said. */
-  inPlace?: readonly ExtensionLiveChange[];
+  inPlace?: readonly ListingInPlace[];
   pair?: Readonly<{ previousRows: readonly ChannelInventorySnapshotRow[]; from: string; to: string }> | null;
 }>;
 

@@ -41,8 +41,15 @@ export async function readPersistedClaimedState(
   const moved = await readExtensionLiveChanges(db, membership);
   const inPlace = await readListingsInPlace(db, membership);
   const found = new Map(inPlace?.map((listing) => [listing.channelListingId, listing]));
-  // An export that showed a listing in place is newer than any change counted for it here.
-  const changes = moved?.map((change) => found.get(change.channelListingId) ?? change) ?? null;
+  // An export that later showed the listing in place says which values count now. When Chase Sets last changed it
+  // stays as it was: finding a listing in place changes nothing, so it explains no drop.
+  const changes =
+    moved?.map((change) => {
+      const listing = found.get(change.channelListingId);
+      if (listing?.materialIdentity !== change.materialIdentity) return change;
+      const { priceAmountMinor, quantity, writtenAt } = listing;
+      return { ...change, provenAt: change.provenAt ?? writtenAt, priceAmountMinor, quantity };
+    }) ?? null;
   const sent = new Set([...(changes ?? []), ...(inPlace ?? [])].map((change) => change.channelListingId));
   const applied =
     imported && changes && inPlace

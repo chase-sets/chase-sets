@@ -1317,7 +1317,7 @@ async function settleClaimedMember(
     const streak = reason ? (operation.lastRejectionCode === reason ? Math.min(priorHoldCount + 1, 12) : 1) : 0;
     // The extension found the listing already as wanted. Once the newest Live export says so too, the change is done
     // without an upload, so a later edit on TCGplayer is the seller's to decide, as for a listing Chase Sets sent.
-    const evidence = reported === stagedSatisfiedReason ? await readInPlaceEvidence(db, operation) : null;
+    const evidence = reported === stagedSatisfiedReason ? await readInPlaceEvidence(db, operation, terminalAt) : null;
     if (
       evidence &&
       (await dependencies.recordOutcome!(db, operation, {
