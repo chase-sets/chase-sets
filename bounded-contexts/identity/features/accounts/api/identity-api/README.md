@@ -85,8 +85,8 @@ The host relays the rest:
 1. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 2. An address that is added or changed, where the host has no `EASYPOST_API_KEY`. What came of it is answered here.
-3. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
-   `preference_changes.rs`, whole and before anything is stored.
+3. `PUT /api/identity/preferences` with a language whose form is not known here (see below), whole and before
+   anything is stored.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -415,9 +415,11 @@ nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters
    receipt and no other event.
 2. The same request again is told what came of it, once the history proves the receipt, and what the preferences
    are by then.
-3. `locale` and `timeZone` are stored in the one form there is of each. This host knows 34 languages and 43 time
-   zones that are written in that form already. A request with any other goes to the TypeScript API, whose Node
-   knows the form.
+3. `locale` and `timeZone` are stored in the one form there is of each, as the Node of the TypeScript API writes it
+   (`preference_forms.rs`). `native-forms.test.ts` holds both files of forms to that Node and has to be run again
+   when a newer Node knows others. A request goes to the TypeScript API where the two may differ: a language with an
+   extension or private part (`en-u-nu-latn`, `en-x-mine`), with `posix` or `lojban`, of five to eight letters, or
+   one of seven old or seldom used codes.
 4. The answer sets the cookie `chase_sets_color_mode` for 400 days. It is `Secure` for every site but a local one
    that is asked without TLS. Which site that is, the proxy says where `CHASE_SETS_TRUST_FORWARDED_HEADERS` is `true`.
 
