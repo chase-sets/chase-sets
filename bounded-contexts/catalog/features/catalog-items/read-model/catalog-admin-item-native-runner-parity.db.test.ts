@@ -765,7 +765,11 @@ it.skipIf(!config)(
         expect(await stored("detail", "i_c")).toBeUndefined();
         // The incumbent's creation restores a removed draft's parent row.
         expect(await stored("items", "i_c")).toMatchObject({ status: "draft" });
-        expect((await outbox(native)).length).toBeGreaterThan(40);
+        const patches = (await outbox(inc)).length;
+        expect(patches).toBeGreaterThan(40);
+        // The rest is left to a later fact of the same item, as `parity` has checked.
+        expect((await outbox(native)).length).toBeLessThan(patches);
+        expect((await outbox(native)).length).toBeGreaterThan(30);
         console.info("a: lifecycle, texts, fields, categories, references, templates, removal and filters");
 
         // Items whose facts the pages apply before the item projection does:
