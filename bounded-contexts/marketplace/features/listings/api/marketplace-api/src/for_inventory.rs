@@ -8,8 +8,7 @@ use crate::{
     listing_changes::{self, Refused, closing},
     listing_create, listing_photo_files as photo_files, listing_state,
     listing_stock::anonymous,
-    photos,
-    previews::{self, Terms},
+    previews::Terms,
     streams, text,
 };
 use chase_sets_api_mounts::{
@@ -548,7 +547,13 @@ async fn copied(files: &Files, id: &str, photo: &Value) -> Result<Option<Value>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::photos::tests::photo;
+
+    /// As a listing's events leave a photo.
+    fn photo(id: &str) -> Value {
+        let mut photo = crate::photos::tests::photo(id);
+        photo["status"] = "active".into();
+        photo
+    }
 
     fn known(state: Value) -> Known {
         Known {
@@ -645,7 +650,7 @@ mod tests {
             photo_files::ENDPOINT | "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => {
                 Some("https://photos.test".to_owned())
             }
-            _ => Some("a".to_owned()),
+            _ => Some("nyc3".to_owned()),
         };
         assert!(is_open(all));
         for name in SETTINGS {
