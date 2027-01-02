@@ -41,7 +41,7 @@ const DAY = 86_400_000;
 const WORKFLOW = "chase-sets/chase-sets/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const DATE = /^\d{4}-\d\d-\d\dT/;
+const DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/;
 const INDEX_TYPES = [
   "application/vnd.oci.image.index.v1+json",
   "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -108,6 +108,8 @@ async function retry(sleep, action) {
   }
 }
 
+const isText = (pattern, value) => typeof value === "string" && pattern.test(value);
+
 /** One repository's manifests with their parents and children. Throws unless the listing is whole. */
 async function readListing({ read, clock }, repository, size) {
   const refuse = (problem) => {
@@ -128,9 +130,11 @@ async function readListing({ read, clock }, repository, size) {
   const listing = new Map();
   for (const { digest, tags, blobs, updated_at } of rows) {
     const updatedAt = Date.parse(updated_at);
-    if (!DIGEST.test(digest) || !Array.isArray(blobs)) refuse("has a manifest without its digest or blobs");
-    const isReal = DATE.test(updated_at) && updatedAt > 0 && updatedAt <= clock();
-    if (!isReal) refuse("has a manifest without a real date");
+    if (!isText(DIGEST, digest) || !Array.isArray(blobs)) refuse("has a manifest without its digest or blobs");
+    const isPast = isText(DATE, updated_at) && updatedAt > 0 && updatedAt <= clock();
+    // JavaScript reads February 31 as March 3.
+    if (!isPast || !updated_at.startsWith(new Date(updatedAt).toISOString().slice(0, 19)))
+      refuse("has a manifest without a real date");
     if (listing.has(digest)) refuse("names a manifest twice");
     // An untagged manifest has no tags in the listing, or an empty one just after its push.
     const named = (tags ?? []).filter(Boolean).sort();
@@ -175,10 +179,12 @@ function groupsOf(listing) {
 /** The images that a manifest names when it is an index. Throws unless the text is that manifest, and a known kind. */
 function imagesNamedIn(text, digest) {
   const isPushed = `sha256:${createHash("sha256").update(text).digest("hex")}` === digest;
-  const { config, manifests = [] } = isPushed ? JSON.parse(text) : {};
-  const isIndex = manifests.length > 0 && manifests.every(({ mediaType }) => IMAGE_TYPES.includes(mediaType));
-  if (!isIndex && !config) throw new Error(`The registry's answer for ${digest} is no image and no index of images.`);
-  return manifests.map((image) => image.digest);
+  const { mediaType, config, manifests } = isPushed ? JSON.parse(text) : {};
+  const namesImages = manifests?.length > 0 && manifests.every((image) => IMAGE_TYPES.includes(image.mediaType));
+  const isIndex = INDEX_TYPES.includes(mediaType) && namesImages && !config;
+  const isImage = IMAGE_TYPES.includes(mediaType) && config && !manifests;
+  if (!isIndex && !isImage) throw new Error(`The registry's answer for ${digest} is no image and no index of images.`);
+  return (manifests ?? []).map((image) => image.digest);
 }
 
 /**
@@ -313,7 +319,8 @@ async function deleteFrom(repository, { plan, tools, record, save }) {
         continue;
       }
       // A failure ends the run, so an index that stays never loses its images.
-      await tools.output("doctl", ["registry", "repository", "delete-manifest", repository, planned.digest, "--force"]);
+      const target = [repository, planned.digest, `--registry=${REGISTRY}`];
+      await tools.output("doctl", ["registry", "repository", "delete-manifest", ...target, "--force"]);
       gone.add(current);
       record.deleted.push(summaryOf(planned));
     }

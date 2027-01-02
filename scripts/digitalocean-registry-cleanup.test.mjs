@@ -42,7 +42,7 @@ function push(repository, name, children = []) {
   const manifests = children.map((digest) => ({ mediaType: IMAGE, digest }));
   const text = JSON.stringify({
     name: `${repository} ${name}`,
-    ...(children.length > 0 ? { manifests } : { config: {} }),
+    ...(children.length > 0 ? { mediaType: INDEX, manifests } : { mediaType: IMAGE, config: {} }),
   });
   const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
   contents.set(digest, text);
@@ -123,7 +123,8 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, age = ageOf } = {}) {
       if (command === "git") return `${fake.production}\trefs/heads/production\n`;
       const [, , action, repository, digest] = args;
       const manifests = repositories.get(repository);
-      if (action !== "delete-manifest") throw new Error(`Unexpected command: ${args.join(" ")}`);
+      if (action !== "delete-manifest" || !args.includes("--registry=chase-sets"))
+        throw new Error(`Unexpected command: ${args.join(" ")}`);
       fake.onDelete(digest);
       const parent = [...manifests.values()].find(
         (other) => other.digest !== digest && other.blobs.some((blob) => blob.digest === digest),
@@ -363,11 +364,18 @@ describe("registry cleanup", () => {
   /** An index that stays, pushed with this content. */
   const pushIndex = (content) => (fake) => {
     fake.put(admin, "index", { ageHours: 1 });
-    const text = JSON.stringify(content);
+    const text = JSON.stringify({ mediaType: INDEX, ...content });
     const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
     contents.set(digest, text);
     fake.rows(admin).set(digest, { ...fake.get(admin, "index"), digest, blobs: [] });
   };
+  /** An index that stays and names an older one, whose own image the listing does not show. */
+  const pushNested = (content) => (fake) => {
+    fake.put(admin, "inner", { ageHours: 24 * 30, children: ["leaf"] });
+    fake.get(admin, "inner").blobs.pop();
+    pushIndex({ manifests: [{ mediaType: INDEX, digest: digestOf(admin, "inner") }], ...content })(fake);
+  };
+  const oneImage = { manifests: [{ mediaType: IMAGE, digest: "sha256:0" }] };
   const notAnIndex = "is no image and no index of images";
   it.each([
     [
@@ -380,10 +388,16 @@ describe("registry cleanup", () => {
     ["is read only in part", rawOf(admin, "r9", (text) => text.slice(0, -1)), notAnIndex],
     ["is another manifest", rawOf(admin, "r9", () => contents.get(digestOf(admin, "r8"))), notAnIndex],
     ["names nothing", pushIndex({ manifests: [] }), notAnIndex],
-    ["names another index", pushIndex({ manifests: [{ mediaType: INDEX, digest: "sha256:0" }] }), notAnIndex],
+    ["names nothing but has a config", pushIndex({ manifests: [], config: {} }), notAnIndex],
+    ["has no list of images", pushIndex({ config: {} }), notAnIndex],
+    ["names another index", pushNested({}), notAnIndex],
+    ["names another index and has a config", pushNested({ config: {} }), notAnIndex],
+    ["names another index and says it is an image", pushNested({ mediaType: IMAGE, config: {} }), notAnIndex],
+    ["is also an image", pushIndex({ ...oneImage, config: {} }), notAnIndex],
+    ["does not say what it is", pushIndex({ ...oneImage, mediaType: undefined }), notAnIndex],
     [
       "names an image that the listing lacks",
-      pushIndex({ manifests: [{ mediaType: IMAGE, digest: "sha256:0" }] }),
+      pushIndex(oneImage),
       `${admin} does not list sha256:0, which an index that stays names.`,
     ],
   ])("deletes nothing when an index that stays %s", async (_name, change, message) => {
@@ -445,13 +459,28 @@ describe("registry cleanup", () => {
       changeRow(admin, "r9", (row) => [{ ...row, digest: undefined }]),
       "without its digest",
     ],
-    ...[undefined, 0, "0", "0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z", new Date(NOW + 1000).toISOString()].map(
-      (updated_at) => [
-        `a manifest has the date ${JSON.stringify(updated_at)}`,
-        changeRow(admin, "r9", (row) => [{ ...row, updated_at }]),
-        "without a real date",
-      ],
-    ),
+    [
+      "a manifest's digest is in a list",
+      changeRow(admin, "r9", (row) => [{ ...row, digest: [row.digest] }]),
+      "without its digest",
+    ],
+    ...[
+      undefined,
+      0,
+      "0",
+      ["2026-01-01T00:00:00Z"],
+      "2026-01-01",
+      "2026-01-01T00:00:00",
+      "2026-02-31T00:00:00Z",
+      "2026-01-01T24:00:00Z",
+      "0001-01-01T00:00:00Z",
+      "1970-01-01T00:00:00Z",
+      new Date(NOW + 1000).toISOString(),
+    ].map((updated_at) => [
+      `a manifest has the date ${JSON.stringify(updated_at)}`,
+      changeRow(admin, "r9", (row) => [{ ...row, updated_at }]),
+      "without a real date",
+    ]),
     ["a manifest lists no blobs", changeRow(admin, "r9", (row) => [{ ...row, blobs: null }]), "without its digest"],
     ["a manifest is missing", changeRow(admin, "r9", () => []), "manifests where the registry counts"],
     [
