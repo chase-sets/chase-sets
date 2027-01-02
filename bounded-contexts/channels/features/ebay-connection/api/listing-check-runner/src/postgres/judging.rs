@@ -163,7 +163,7 @@ pub async fn ground(
                 id: id.clone(),
                 account: account.to_owned(),
                 provider: EBAY.into(),
-                active: true,
+                connected: true,
             },
             settings,
             setup,

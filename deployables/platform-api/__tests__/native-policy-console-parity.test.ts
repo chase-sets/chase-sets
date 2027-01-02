@@ -17,6 +17,7 @@ describeParity(
     "policies set by either host": async () => (await setting()).setting,
     "everything stored": async () => (await setting()).alike,
     "hosts that die and many who set at once": async () => (await setting()).troubled,
+    "policies many set for the first time at once": async () => (await setting()).first,
     "a context that cannot be read": async () => (await reads()).unreadable,
     "many at once": async () => (await reads()).together,
   },

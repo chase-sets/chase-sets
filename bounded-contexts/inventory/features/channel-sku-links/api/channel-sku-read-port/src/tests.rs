@@ -148,7 +148,32 @@ fn a_printing_is_known_by_every_name_for_it() {
     }
     assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
     assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
+    assert!(proves(Some("1999-2000 Print"), "Unlimited Holofoil"));
     assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
+    assert!(NAMES.contains(r#"catalogSpecialPrintCardVariantPrefix = "Special Print - ";"#));
+    let keys = NAMES
+        .split_once("const specialPrintPrintingKeys = [")
+        .unwrap();
+    let keys = keys.1.split_once(']').unwrap().0;
+    let keys: Vec<&str> = keys.split('"').skip(1).step_by(2).collect();
+    let known: std::collections::BTreeSet<String> = named(&keys);
+    let own = OF_SPECIAL_PRINTS.concat();
+    assert_eq!(
+        own.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<std::collections::BTreeSet<_>>(),
+        known
+    );
+    for printing in ["Normal", "Holofoil", "Reverse Holofoil", "Unlimited"] {
+        assert!(
+            proves(Some("Special Print - Snowflake Stamp"), printing),
+            "{printing}"
+        );
+    }
+    assert!(!proves(
+        Some("Special Print - Snowflake Stamp"),
+        "1st Edition"
+    ));
     assert!(!proves(Some("Character"), "Holofoil"));
     assert!(!proves(None, "Normal"));
     assert!(!proves(Some("Standard Set"), ""));

@@ -5,7 +5,7 @@ use super::{CHANNELS, WORKING, claim::Connection, get, iso, rows};
 use crate::{
     SAFE_INTEGER,
     age::Snapshot,
-    material::{Change, Evidence, Row},
+    material::{CLOCK_SKEW_MS, Change, Evidence, InPlace, Row, settled},
 };
 use chase_sets_channels_live_export_snapshot_runner::links::{external, parse};
 use chase_sets_channels_sync_run_runner::{MemberDigest, READ_MEMBERS_SQL, member_reads};
@@ -49,6 +49,24 @@ pub(crate) const SENT: &str = "WITH newest AS (
      ) SELECT channel_listing_id,external_key,condition_text,target_quantity,target_price_amount_minor,proven_at,members
        FROM newest WHERE rank=1 AND basis_kind='connector-readback'
        ORDER BY sequence,channel_listing_id LIMIT $2";
+pub(crate) const IN_PLACE: &str = "SELECT DISTINCT ON (found.channel_listing_id) found.channel_listing_id,
+       found.in_place_external_listing_id AS external_listing_id,found.in_place_at AS at,
+       COALESCE(found.payload#>>'{draft,price,amountMinor}',found.payload#>>'{delist,lastPublishedPrice,amountMinor}')
+         AS price_amount_minor,
+       COALESCE((found.payload#>>'{draft,quantity}')::integer,0) AS quantity,
+       (SELECT max(COALESCE(GREATEST(run.upload_attempted_at,run.move_attempted_at),run.updated_at)) FROM channel_sync_run_rows AS member
+        JOIN channel_sync_runs AS run ON run.run_id=member.run_id
+        WHERE member.channel_listing_id=found.channel_listing_id AND member.member_kind<>'refused'
+          AND run.connection_id=$1 AND (run.state='applied' OR run.move_attempted_at IS NOT NULL)) AS written_at
+     FROM channel_outbound_operations AS found
+     WHERE found.connection_id=$1 AND found.in_place_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM channel_sync_run_rows AS member
+         JOIN channel_sync_runs AS run ON run.run_id=member.run_id
+         WHERE member.channel_listing_id=found.channel_listing_id AND member.member_kind<>'refused'
+           AND run.connection_id=$1 AND (run.state='applied' OR run.move_attempted_at IS NOT NULL)
+           AND COALESCE(GREATEST(run.upload_attempted_at,run.move_attempted_at),run.updated_at)>=found.in_place_at-make_interval(secs=>$3))
+     ORDER BY found.channel_listing_id,found.in_place_at DESC,found.source_desired_state_sequence DESC,
+       found.operation_id DESC LIMIT $2";
 const EXPORT: &str =
     "SELECT connection_id,surface,snapshot_generation,captured_at,parsed_row_count,
        (SELECT count(*) FROM channel_inventory_snapshot_rows WHERE snapshot_id=$1)
@@ -117,12 +135,23 @@ async fn read(
     let imported = imported(handler, connection, until).await?;
     in_time(until)?;
     let changes = sent(handler, connection).await?;
-    let applied = match (imported, &changes) {
-        (Some(mut applied), Some(changes)) => {
-            let sent: HashSet<&str> = changes.iter().map(|c| c.listing.as_str()).collect();
-            applied.retain(|(listing, _)| !sent.contains(listing.as_str()));
-            let changed = changes.iter();
-            applied.extend(changed.map(|c| (c.listing.clone(), c.identity.clone())));
+    in_time(until)?;
+    let found = in_place(handler, connection).await?;
+    let changes = match (changes, &found) {
+        (Some(changes), Some(found)) => Some(settled(changes, found)),
+        (changes, _) => changes,
+    };
+    let in_place: Option<Vec<Change>> =
+        found.map(|found| found.into_iter().map(|found| found.shown).collect());
+    let applied = match (imported, &changes, &in_place) {
+        (Some(mut applied), Some(changes), Some(in_place)) => {
+            // One that was found in place has the identity it had then.
+            let sent = changes.iter().chain(in_place);
+            let sent: HashMap<&str, &str> = sent
+                .map(|c| (c.listing.as_str(), c.identity.as_str()))
+                .collect();
+            applied.retain(|(listing, _)| !sent.contains_key(listing.as_str()));
+            applied.extend(sent.into_iter().map(|(id, at)| (id.into(), at.into())));
             Some(applied)
         }
         _ => None,
@@ -144,7 +173,7 @@ async fn read(
     let Some((rows, total, captured)) = exports.next() else {
         return Ok(Found::Nothing);
     };
-    let (Some(applied), Some(changes)) = (applied, changes) else {
+    let (Some(applied), Some(changes), Some(in_place)) = (applied, changes, in_place) else {
         return Ok(Found::Unapplied);
     };
     Ok(Found::Whole(Evidence {
@@ -153,6 +182,7 @@ async fn read(
         total,
         applied,
         changes,
+        in_place,
         previous: exports.next().map(|(rows, _, captured)| (rows, captured)),
     }))
 }
@@ -325,6 +355,29 @@ async fn sent(handler: &Handler<'_>, connection: &str) -> Result<Option<Vec<Chan
         });
     }
     Ok((found.len() as i64 <= CEILING).then_some(changes))
+}
+
+/// `readListingsInPlace`: the listings an export showed just as Chase Sets wanted
+/// them, and nothing was put on the channel for since. None when there are too many.
+async fn in_place(handler: &Handler<'_>, connection: &str) -> Result<Option<Vec<InPlace>>, Error> {
+    let skew = CLOCK_SKEW_MS as f64 / 1_000.0;
+    let found = rows(handler, IN_PLACE, &[&connection, &(CEILING + 1), &skew]).await?;
+    let mut listings = Vec::with_capacity(found.len());
+    for row in &found {
+        let (at, written): (DateTime<Utc>, Option<DateTime<Utc>>) = (get(row, 2)?, get(row, 5)?);
+        let price = get::<Option<&str>>(row, 3)?.unwrap_or("0");
+        listings.push(InPlace {
+            shown: Change {
+                listing: get(row, 0)?,
+                identity: get(row, 1)?,
+                proven: Some(at.timestamp_millis()),
+                price: price.parse().map_err(|_| Error::State)?,
+                quantity: i64::from(get::<i32>(row, 4)?),
+            },
+            written: written.map(|written| written.timestamp_millis()),
+        });
+    }
+    Ok((found.len() as i64 <= CEILING).then_some(listings))
 }
 
 /// `readRecordedTcgplayerSaleFacts`: how many of each SKU were sold after `from`

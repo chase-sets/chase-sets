@@ -1260,7 +1260,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_CSV,
             "function validateRow(",
             "\nfunction csvCell(",
-            0x027d_6364_e6a3_68a4,
+            0x4305_0d82_8393_f050,
         ),
         (
             BULK_CSV,

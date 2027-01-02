@@ -67,7 +67,13 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
   app.get("/selectors", async (c) => {
     const access = requireAccess(c, "listing-evidence-policy.view");
     if (access.response) return access.response;
-    return c.json(await runtime.loadSelectorCatalog());
+    return c.json(
+      await runtime.loadSelectorCatalog({
+        search: c.req.query("search"),
+        catalogItemIds: c.req.queries("catalogItemId"),
+        productIds: c.req.queries("productId"),
+      }),
+    );
   });
 
   app.post("/drafts", async (c) => {

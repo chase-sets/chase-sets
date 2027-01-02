@@ -161,5 +161,4 @@ Before each native pass both ask the question the worker asks (`pendingSql` in
 `deployables/platform-worker/src/native-jobs.ts`). It finds something whenever the pass
 does, and otherwise only a unit that has to wait or a job without its units.
 
-Neither runs a second lane beside this one. The incumbent can be set to several, and
-one of them may work while this lane holds the first one's place.
+Each runtime has this one lane for the work, and only one of them holds it at a time.

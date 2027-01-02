@@ -1973,7 +1973,7 @@
   "wb_merge.edit.submit": "Save candidate edits",
   "wb_merge.edit.title": "Edit candidate",
   "wb_merge.edit.trigger": "Edit",
-  "wb_merge.empty.description": "Run or refresh a Catalog sync for this scope, then generate merge candidates from the resulting Source Observations.",
+  "wb_merge.empty.description": "Run or refresh a Catalog sync for this scope. It gathers the merge candidates from the resulting Source Observations.",
   "wb_merge.empty.title": "No merged candidates",
   "wb_merge.filter.scope": "Catalog scope",
   "wb_merge.filter.search": "Search",

@@ -1,7 +1,7 @@
 //! What TCGdex is asked for, and the records its cards become: `providers/tcgdex-client.ts` and
 //! `providers/tcgdex/adapter.ts`.
 use crate::{json::ordered, mapping::plain, scryfall::encoded};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{pictures, text};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{is_truthy, pictures, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -169,8 +169,8 @@ impl Plan {
         let own = |member: &str| at(sent, &[member]).cloned();
         let number = plain(at(sent, &["localId"])?)?;
         // `tcgdexCardPicture`: the one it names itself comes first.
-        let named = match own("image") {
-            Some(image) => Some(plain(&image)?).filter(|image| !image.is_empty()),
+        let named = match own("image").filter(is_truthy) {
+            Some(image) => Some(image.as_str()?.to_owned()),
             None => None,
         };
         let name = at(sent, &["name"]).and_then(Value::as_str);
@@ -187,7 +187,7 @@ impl Plan {
             .map(|image| pictures::file(image, &self.picture))
             .collect();
         let released = of(&["releaseDate"]);
-        let year = match &released {
+        let year = match released.as_ref().filter(|date| is_truthy(date)) {
             Some(date) => year(date.as_str()?),
             None => None,
         };
@@ -375,10 +375,30 @@ fn unpriced(card: &Value) -> Option<Value> {
     card.shift_remove("pricing");
     if let Some(details) = card.get_mut("variants_detailed").filter(|of| !of.is_null()) {
         for detail in details.as_array_mut()? {
-            detail.as_object_mut()?.shift_remove("pricing");
+            let mut members = spread(detail)?;
+            members.shift_remove("pricing");
+            *detail = members.into();
         }
     }
     Some(card.into())
+}
+
+/// The members JavaScript copies of a value that was sent as a version: those of a list and of a text
+/// go by their index, and a number or a mark has none. None where it can copy nothing, and where a text
+/// would come apart inside a character.
+fn spread(of: &Value) -> Option<Map<String, Value>> {
+    let by_index = |(at, item): (usize, Value)| (at.to_string(), item);
+    Some(match of {
+        Value::Null => return None,
+        Value::Object(members) => members.clone(),
+        Value::Array(items) => items.iter().cloned().enumerate().map(by_index).collect(),
+        Value::String(text) if text.chars().any(|c| c.len_utf16() > 1) => return None,
+        Value::String(text) => {
+            let signs = text.chars().map(|c| c.to_string().into());
+            signs.enumerate().map(by_index).collect()
+        }
+        Value::Bool(_) | Value::Number(_) => Map::new(),
+    })
 }
 
 /// `normalizeVariants`

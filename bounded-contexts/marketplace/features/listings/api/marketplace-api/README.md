@@ -19,7 +19,6 @@ from that of Channels.
 | `GET /account/listings/fee-lock-report` | `listings.rs` |
 | `GET /account/listings/target-prices` | `targets.rs` |
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
-| `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
 | `POST /account/listings/prices/bulk` | `batch_changes.rs` |
 | `POST /account/listings/{id}/price` | `listing_changes.rs` |
@@ -61,7 +60,6 @@ from that of Channels.
 | `POST /account/offers/submitted/{id}/resume` | `offer_lifecycle.rs` |
 | `POST /account/offers/submitted/{id}/withdraw` | `offer_lifecycle.rs` |
 | `POST /account/offers/submitted/bulk` | `offer_lifecycle.rs` |
-| `GET /account/offers/public/{id}` | `offers.rs` |
 | `GET /account/offers/matches` | `offers.rs` |
 | `GET /account/offers/matches/{id}` | `offers.rs` |
 | `GET /account/offers/matches/{id}/terms-preview` | `offer_acceptance.rs` |
@@ -97,7 +95,6 @@ from that of Channels.
 | `POST /account/listing-draft-intents/{id}/claim` | `drafts.rs` |
 | `GET /mutation-attempts/{attemptId}` | `recovery.rs`, `attempts.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
-| `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
 | `PUT /listing-gate-policy/{id}` | `gate.rs` |
 | `GET /listing-evidence-policy` | `evidence_policy.rs` |
@@ -131,8 +128,7 @@ A route the TypeScript gains fails that test until it is added here or there.
    whose key is not the listing's own is left out.
 4. The reads of offers need `offers.view`, and those of matches `listings.view` too, because a match tells
    of the seller's own listing or stock. A buyer's own offers are told to that buyer alone, and matches
-   only to a seller who could fill them. `/account/offers/public/{id}` tells anyone who may read offers
-   of one that is open and whose buyer takes offers up now.
+   only to a seller who could fill them.
 5. Where an offer is sent to is told by none of these, and is not read from the database.
 6. Policies and what a buyer pays with need `offers.view` too. They tell only of the caller's own account,
    and another account's policy is not found.
@@ -395,6 +391,7 @@ answers one only while each route it tells of is native.
 5. Matches need `listings.view` beside `offers.view`. Without it the address of an offer finds only the caller's own.
 6. A page starts and ends where it was asked to, up to 2^53 - 1. A page of unlisted stock has at most 200 items, and
    what does not fit is told as the schema says it.
+7. What a rule of the evidence policy can name is narrowed by `search`, as at the route. No ids are taken.
 
 `marketplace.get-seller-attention-queue` is left to the TypeScript API, because its route is.
 
@@ -710,6 +707,10 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     1 MiB that has none. One of an item that only its page has shown so far is 503 `listing_photos_busy` instead, as
     the item is stored by then. An environment may leave the upload, the replacement and the JPEG to the TypeScript
     API by name. That says nothing of a new listing's form, which goes by the settings for photos alone.
+46. What a rule of the evidence policy can name is told whole, but for the cards and the products. Of each of these the
+    first 50 are told, and `hasMoreCatalogItems` and `hasMoreProducts` say whether there are more. `search` narrows both:
+    each of its words has to be in the card's title, its set or its number. What `catalogItemId` and `productId` name,
+    each as often as it is given, is told besides, and an id there is none of is left out.
 
 ## Proof
 

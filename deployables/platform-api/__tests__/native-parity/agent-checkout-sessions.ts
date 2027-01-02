@@ -473,7 +473,7 @@ export const kept = keptOfCheckouts;
 export async function closed(bench: Bench) {
   await level(bench);
   const n = await held(bench, 895, [{}], ofOwner);
-  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(bench.databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();

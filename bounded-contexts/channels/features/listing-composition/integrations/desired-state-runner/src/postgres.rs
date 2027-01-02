@@ -935,7 +935,7 @@ impl<'s, 'h> Session<'s, 'h> {
                 id: get(row, "connection_id")?,
                 account: get(row, "account_id")?,
                 provider: get(row, "provider_key")?,
-                active: get::<&str>(row, "status")? == "active",
+                connected: ["active", "paused"].contains(&get(row, "status")?),
             }),
             None => None,
         };

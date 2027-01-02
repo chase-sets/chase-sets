@@ -4,6 +4,7 @@
 use super::{
     Refusal, finish,
     said::{self, Asked, Fields},
+    unavailable,
 };
 use crate::{Row, column, millis, read_on, text};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -336,7 +337,7 @@ pub async fn exchange(
 ) -> Result<Value, Refusal> {
     let mut db = auth.session().await?;
     if begun.elapsed() > IN_TIME {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("too late for new tokens"));
     }
     db.begin().await?;
     let done = rotated(&mut db, exchange, lifetimes).await;
