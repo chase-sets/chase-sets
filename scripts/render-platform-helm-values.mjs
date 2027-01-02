@@ -721,6 +721,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  auth: ["identity", "marketplace", "public-presence"],
+  // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
+  authenticity: [],
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
@@ -779,7 +782,9 @@ export const nativeApiContexts = {
 export const nativeApiMounts = {
   // How many calls run at once, what became of each, and the answers that are told again.
   "agent-tools": ["control"],
+  authenticity: [],
   "catalog-promotions": [],
+  "channel-connector": [],
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
@@ -801,13 +806,13 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in, registering and the tools of agents are tried there before staging
-// names them.
+// Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
   // Each tool also needs the routes that it does the same as.
   "agent-tools": [],
-  auth: ["identity", "marketplace", "public-presence"],
   ...nativeApiContexts,
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
@@ -846,6 +851,15 @@ export const manualSyncRoutes = [
   "POST /runs/{runId}/validation-cancelled",
   "POST /runs/{runId}/verify",
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
+
+// Signing in with a company begins and ends with a GET that stores something, so `auth:writes` leaves these out.
+export const socialSignInRoutes = [
+  "GET /api/auth/admin/pilot/social/google/start",
+  "GET /api/auth/admin/social/google/start",
+  "GET /api/auth/social/{provider}/callback",
+  "GET /api/auth/social/{provider}/start",
+];
+
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
@@ -870,6 +884,10 @@ export const nativeApiStagingExcept = [
   // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
   "POST /api/settlement/payouts",
   "POST /api/settlement/payouts/preview",
+  ...socialSignInRoutes,
+  // Only who registers asks this, and registering stays with the TypeScript API.
+  "GET /api/auth/registration-consent",
+  "auth:writes",
 ];
 
 // Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five

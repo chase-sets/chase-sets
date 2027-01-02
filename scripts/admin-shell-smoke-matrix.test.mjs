@@ -207,8 +207,12 @@ describe("admin shell smoke matrix", () => {
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
-    // Agents ask at one address by POST. The smoke signs in there too, lists the tools and calls one.
-    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(["agent-tools"]);
+    // Agents ask at one address by POST: the smoke signs in there too, lists the tools and calls one. A seller's
+    // extension has a token of its own, which no smoke has.
+    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual([
+      "agent-tools",
+      "channel-connector",
+    ]);
     expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
@@ -216,6 +220,8 @@ describe("admin shell smoke matrix", () => {
     const routes = new Map([...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src")]));
     // A mount of its own in the crate of Platform Operations.
     routes.set("policy-console", routes.get("platform-operations"));
+    // One of the host itself.
+    routes.set("authenticity", resolve(dirname(host), "src"));
     const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(({ context, path, needs }) => {
       const files = readdirSync(routes.get(context)).filter((file) => file.endsWith(".rs") && !file.includes("tests"));
       const crate = files
@@ -234,8 +240,11 @@ describe("admin shell smoke matrix", () => {
               `Method::GET, path, "${needs}"`,
               `Method::GET, EVIDENCE, "${needs}"`,
               `if is_read { "${needs}" }`,
+              `Method::GET => "${needs}"`,
             ];
-      return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !access.some((rule) => crate.includes(rule));
+      const address = `"${path.split("?")[0]}"`;
+      const isRule = [`: &str = ${address};`, `rule(Method::GET, ${address})`].some((rule) => crate.includes(rule));
+      return !isRule || !access.some((rule) => crate.includes(rule));
     });
     expect(elsewhere).toEqual([]);
     const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>
