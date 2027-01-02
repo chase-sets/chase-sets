@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -11,10 +11,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   applyAllowedNormalizedDeltas,
@@ -47,6 +47,29 @@ import {
   readDoksIngressChartVersion,
   runClusterAddons,
 } from "./doks-cluster-addons.mjs";
+
+// Nothing in this file may reach a real cluster. The script starts helm and kubectl through `spawn`, which is closed
+// here for the whole file, so a test that forgets its fake fails instead of installing. A tool started any other way
+// is given no cluster configuration.
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal()),
+  spawn: () => {
+    throw new Error("TEST_REACHED_REAL_SPAWN: pass a fake spawn.");
+  },
+}));
+const kubeconfigBefore = process.env.KUBECONFIG;
+process.env.KUBECONFIG = devNull;
+afterAll(() => {
+  if (kubeconfigBefore === undefined) delete process.env.KUBECONFIG;
+  else process.env.KUBECONFIG = kubeconfigBefore;
+});
+
+describe("the tests of the DOKS add-on script", () => {
+  it("cannot start a real process through the script's launcher, and see no cluster configuration", () => {
+    expect(() => spawn(process.execPath, ["--version"])).toThrow("TEST_REACHED_REAL_SPAWN");
+    expect(process.env.KUBECONFIG).toBe(devNull);
+  });
+});
 
 const ingressNginxValues = readFileSync(
   resolve("infrastructure", "helm", "doks-ingress", "ingress-nginx-values.yaml"),
@@ -1008,8 +1031,10 @@ describe("a release that finds its add-ons as installed", () => {
     expect(calls).toEqual(planClusterAddons(options).map(({ command }) => command));
   });
 
-  it("refuses the earlier argument form, which an older copy of the script would refuse too", async () => {
-    await expect(runClusterAddons(["--environment", "staging", "--skip-unchanged"])).rejects.toThrow("Usage:");
+  it("refuses the earlier argument form before anything is started, as an older copy of the script does", async () => {
+    const { calls, result } = release(["--environment", "staging", "--skip-unchanged"], {});
+    await expect(result).rejects.toThrow("Usage:");
+    expect(calls).toEqual([]);
   });
 
   it("names the inputs by their bytes, wherever the checkout is", () => {
