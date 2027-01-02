@@ -666,7 +666,7 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
 }
 
 /// What a line says of the thing in the package: how many, and when it is not in every copy, that.
-fn inclusion(line: &ContentLine, several: impl Fn(u64) -> String) -> Vec<String> {
+fn inclusion(line: &ContentLine, several: impl Fn(u32) -> String) -> Vec<String> {
     let several = line.quantity.filter(|n| *n > 1).map(several);
     let sure = line.inclusion_policy_id.as_deref() == Some(GUARANTEED);
     let policy = line.inclusion_policy_label.as_deref().filter(|label| !sure && !label.is_empty()).map(str::to_owned);
