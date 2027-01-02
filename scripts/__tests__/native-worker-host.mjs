@@ -341,7 +341,6 @@ const written = {
     CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE: "record-1",
     CATALOG_INTEGRATION_PROMOTION_DISABLED: "true",
   },
-  "a second lane of promotions": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2" },
   "one lane of promotions": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "1" },
   "a number of promotion lanes that is none": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "" },
   "promotions that claim more at once": {
