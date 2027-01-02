@@ -125,6 +125,10 @@
 .field input {
   min-width: 0;
 }
+/* The search field's text, inside the group, is the field's own, not its label's weight. */
+.field input[type="search"] {
+  font-weight: 400;
+}
 .check {
   display: flex;
   gap: var(--space-2);

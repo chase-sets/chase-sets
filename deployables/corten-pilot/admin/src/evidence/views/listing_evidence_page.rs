@@ -22,6 +22,7 @@ use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    search::{SearchBox, SearchGlyph},
 };
 
 /// The selector kinds whose values the API lists whole; one with no values listed is typed.
@@ -324,7 +325,10 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                             <div class={(Fields, Two)}>
                                 <label class={Field}>
                                     <span>{p.evidence_search()}</span>
-                                    <input type="search" name={f.search} value={&screen.draft.search}>
+                                    <span class={SearchBox {}}>
+                                        <SearchGlyph />
+                                        <input type="search" name={f.search} value={&screen.draft.search}>
+                                    </span>
                                     <small class={Muted}>{p.evidence_search_hint()}</small>
                                 </label>
                             </div>
