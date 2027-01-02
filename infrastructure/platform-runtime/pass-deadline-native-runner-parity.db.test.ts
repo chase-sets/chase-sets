@@ -26,6 +26,7 @@ import {
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { expect, it } from "vitest";
 import { platformControlPlaneSchemaSql } from "./control-plane";
+import { startRoundTripLog, type RoundTrip } from "./round-trips.test-support";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "./worker-lease";
 
 // Two small groups whose native passes have four seconds: events start in the first, a
@@ -240,6 +241,8 @@ type Probe = {
   (...steps: string[]): Promise<Receipt[]>;
   /** Starts one step and ends its process `ms` later, wherever it is. */
   readonly killed: (step: string, ms: number) => Promise<void>;
+  /** What the target session has sent since this was last asked. */
+  readonly trips: () => RoundTrip[];
 };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
@@ -253,7 +256,8 @@ async function withProbe(
   const dir = await mkdtemp(join(tmpdir(), "pass-deadline-runner-"));
   try {
     const cert = await createCertificates(dir);
-    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    const log = await startRoundTripLog(Number(config.url.port));
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: log.port });
     try {
       const [source, target, control] = roles.map((role, i) => {
         const u = new URL(config.url);
@@ -302,9 +306,10 @@ async function withProbe(
         expect(result()).toBe("");
       };
       await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(Object.assign(probe, { killed }));
+      await work(Object.assign(probe, { killed, trips: () => log.take("timed_target_writer") }));
     } finally {
       await proxy.close();
+      await log.close();
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -562,16 +567,46 @@ it.skipIf(!config)(
         expect(performance.now() - last).toBeGreaterThan(1_500);
         expect(receiptsOf(await probe("run"))[0]).toMatch(/^applied \d+ 0$/u);
 
-        // However the transaction before it ended, each began with nothing prepared but what
-        // enters its facts, all of them before the first is applied. None prepared a text
-        // twice, and each use was planned for its values.
+        // An event alone: what goes out together, and in which order. Nothing is written before
+        // the answers about the group's generation and checkpoint are there, and each
+        // transaction ends by itself.
+        const opens = [/^BEGIN; /u, /^SELECT g\.active_generation /u, /^SELECT checkpoint\.last_global_position/u];
+        const claimed = /^INSERT INTO event_subscription_applications /u;
+        const [alone] = await append(["alone"]);
+        probe.trips();
+        expect(receiptsOf(await probe("run"))).toEqual([`applied ${alone} 1`]);
+        const sent = probe.trips();
+        const begun = sent.findIndex((trip) => trip[0]!.startsWith("BEGIN"));
+        const ended = sent.findLastIndex((trip) => trip[0]!.endsWith("COMMIT"));
+        const shape = [
+          opens,
+          [/^SELECT stream_id FROM event_projection_blocked_streams /u],
+          [claimed],
+          [/^prepare: SELECT .*timed_pace/u],
+          [/^\(prepared\)$/u],
+          [/^prepare: INSERT INTO timed_items /u],
+          [/^\(prepared\)$/u],
+          [/^DELETE FROM event_projection_cascade_progress /u, /^UPDATE event_subscription_applications SET status/u],
+          [/^SELECT 1; COMMIT$/u],
+          [...opens, /^SELECT pg_advisory_xact_lock/u],
+          [/^WITH saved_checkpoint AS /u],
+          [/^SELECT 1; COMMIT$/u],
+        ];
+        expect(sent.slice(begun, ended + 1)).toEqual(
+          shape.map((trip) => trip.map((text) => expect.stringMatching(text))),
+        );
+        await parity();
+
+        // However the transaction before it ended, each began with nothing prepared, or with
+        // the one text that enters the facts of a larger page, all of them before the first is
+        // applied. None prepared a text twice, and each use was planned for its values.
         const kept = await all(
           native,
           `SELECT entered,min(statements) AS least,max(statements) AS most,max(statements-texts) AS again,max(generic) AS generic
             FROM timed_kept GROUP BY entered ORDER BY entered DESC`,
         );
         expect(kept).toEqual([
-          { entered: true, least: 1, most: 1, again: 0, generic: 0 },
+          { entered: true, least: 0, most: 1, again: 0, generic: 0 },
           // How many more a fact needs depends on what it met: an earlier attempt, a block, the time.
           { entered: false, least: expect.any(Number), most: expect.any(Number), again: 0, generic: 0 },
         ]);
