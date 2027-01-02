@@ -380,6 +380,41 @@ describe("AC4: unavailable curves, capped terms, least loss and explanations", (
     }
   });
 
+  it("refuses profit per day when a price beside an unread one could earn more, though neither point does", () => {
+    const economics = resolvedGoalEconomics(
+      { ...relativeOnlyTerms(0), platformFeeRelativeBps: requireBasisPoints(0, "platformFeeRelativeBps") },
+      0.005,
+    );
+    const shared = (entry: CurvePoint, days: number): CurvePoint => ({
+      ...entry,
+      buyerArrivalIntervalDays: (days * 0.5) / Math.LN2,
+      competingSellerCount: 1,
+      storeWinShare: 0.5,
+    });
+    const unread = (percentile: number, priceAmount: string, days: number): CurvePoint => ({
+      ...shared(point(percentile, priceAmount, null), days),
+      competingSellerCount: null,
+      storeWinShare: null,
+      storeWinShareAtMost: 0.5,
+      supplyStatus: "truncated",
+    });
+    const read = [shared(point(40, "10.00", 2), 2), shared(point(60, "11.00", 24), 24)];
+    // $10 after 2 days is worth $9.90 and $30 after 224 days $9.79, but $20.50 after 124 days would be worth $11.03.
+    expect(solve(profitPerDayGoal, { curve: curve([...read, unread(80, "30.00", 224)]), economics })).toEqual({
+      kind: "unavailable",
+      reason: "curve-feature-missing:storeWinShare",
+    });
+    // Of the cents between $0.11 and $0.16 only $0.13 is worth more than the best read price.
+    const cents = [
+      { ...shared(point(40, "0.10", 2), 2), exactPrice: 0.099 },
+      { ...shared(point(60, "0.11", 25), 25), exactPrice: 0.106 },
+      { ...unread(80, "0.16", 99), exactPrice: 0.156 },
+    ];
+    expect(solve(profitPerDayGoal, { curve: curve(cents), economics }).kind).toBe("unavailable");
+    const slow = curve([...read, unread(80, "30.00", 2_240)]);
+    expect(decision(profitPerDayGoal, { curve: slow, economics }).selectedPriceAmount).toBe("10.02");
+  });
+
   it("solves when only some points lack a feature, and fixed-percentile needs none", () => {
     const economics = resolvedGoalEconomics(typicalTerms, 0.005);
     const partlyMissing = curve(
