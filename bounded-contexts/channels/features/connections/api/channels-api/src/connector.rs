@@ -195,7 +195,11 @@ impl Refusal {
 /// The extension is not told what went wrong, so the log is. What is said here never holds a value from a request or a
 /// row.
 fn unavailable(why: impl std::fmt::Display) -> Refusal {
-    tracing::warn!(%why, "Something an extension asked for failed.");
+    tracing::warn!(
+        r#type = "channel-connector.failed",
+        %why,
+        "Something an extension asked for failed."
+    );
     Refusal::Unavailable
 }
 
@@ -302,7 +306,8 @@ impl Connector {
 
     /// The TypeScript API does not start with a setting it cannot read.
     fn lifetimes(&self) -> Result<Lifetimes, Refusal> {
-        self.lifetimes.ok_or(Refusal::Unavailable)
+        self.lifetimes
+            .ok_or_else(|| unavailable("how long an access lasts cannot be read"))
     }
 
     async fn handle(
@@ -444,6 +449,7 @@ impl Connector {
         let connection = identity.connection.as_deref();
         if reason == Refusal::Unavailable.code() {
             tracing::warn!(
+                r#type = "channel-connector.unavailable",
                 route,
                 connection,
                 "An extension was answered as unavailable."
@@ -451,7 +457,13 @@ impl Connector {
         }
         let noted = self.noted(route, identity, reason).await;
         if let Err(why) = &noted {
-            tracing::warn!(%why, route, connection, "What an extension asked for was not noted.");
+            tracing::warn!(
+                r#type = "channel-connector.not-noted",
+                %why,
+                route,
+                connection,
+                "What an extension asked for was not noted."
+            );
         }
         noted
     }

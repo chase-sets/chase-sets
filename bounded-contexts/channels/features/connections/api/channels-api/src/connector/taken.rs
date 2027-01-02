@@ -284,7 +284,11 @@ impl Connector {
             Ok(None) => {
                 // It passes, unless what writes the rows has stopped.
                 let connection = wanted.connection;
-                tracing::warn!(connection, "An extension came before its connection's row.");
+                tracing::warn!(
+                    r#type = "channel-connector.too-soon",
+                    connection,
+                    "An extension came before its connection's row."
+                );
                 return finish(db, Ok(Taken::TooSoon)).await;
             }
             Err(refusal) => return finish(db, Err(refusal)).await,
