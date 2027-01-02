@@ -227,7 +227,9 @@ describeDb("the listings a seller can fix", () => {
     await takeDown("going", "pending", ["missing-price"]);
     await takeDown("sold", "delisted", ["sold-out"]);
     // A take-down that didn't go through matters most for a listing that is off sale here.
-    await query("UPDATE channels_listing_publication_facts SET listing_status='paused' WHERE listing_id IN ('stuck','lost')");
+    await query(
+      "UPDATE channels_listing_publication_facts SET listing_status='paused' WHERE listing_id IN ('stuck','lost')",
+    );
     await takeDown("stuck", "failed", ["listing-not-active"], "provider-unavailable");
     await takeDown("lost", "failed", ["listing-not-active"], "outcome-unknown");
     expect(await rows()).toEqual([
