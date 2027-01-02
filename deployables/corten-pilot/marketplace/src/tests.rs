@@ -24575,6 +24575,9 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
     let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8().ok()?;
     let rest = path.strip_prefix(REPRICING_API)?;
     let run = |id: &str, body: Value, status: &str| {
+        if prices_from_sales(&body) {
+            return sales_run_stand(id, body, status);
+        }
         // Drafts are counted apart; a run without any has no such counts.
         let drafts = (id == "repricing-dry-run:new").then(|| {
             json!({ "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 2 }, "skipReasons": {},
@@ -24616,8 +24619,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             "listingCurrencyCodes": ["USD"], "hasCostBasis": true, "goalAdoption": [],
             "presets": [
                 { "preset": "track-market", "knob": { "min": -25, "max": 25, "defaultValue": 0 }, "ageDays": null },
-                { "preset": "follow-tcgplayer", "knob": { "min": -25, "max": 25, "defaultValue": 0 }, "ageDays": null,
-                  "offersLowPriceFloor": true },
+                { "preset": "tcgplayer-sales", "knob": { "min": 0, "max": 30, "defaultValue": 15 }, "ageDays": null,
+                  "costPerCard": { "defaultAmount": "0.00", "maxAmount": "5.00" } },
                 { "preset": "beat-lowest", "knob": { "min": 0, "max": 15, "defaultValue": 2 }, "ageDays": null },
                 { "preset": "premium", "knob": { "min": 0, "max": 30, "defaultValue": 5 }, "ageDays": null },
                 { "preset": "slow-stock", "knob": { "min": 0, "max": 30, "defaultValue": 10 },
@@ -24678,9 +24681,9 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         )
             .into_response(),
         ("GET", "/dry-runs/repricing-dry-run:new/traces")
-            if stand.runs.lock().unwrap().get("repricing-dry-run:new").is_some_and(follows_export) =>
+            if stand.runs.lock().unwrap().get("repricing-dry-run:new").is_some_and(prices_from_sales) =>
         {
-            Json(export_traces_stand()).into_response()
+            Json(sales_traces_stand()).into_response()
         }
         ("GET", "/dry-runs/repricing-dry-run:new/traces") => Json(json!([
             { "listingId": "lst_1", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": { "source": "lowest-competing-ask", "stratum": "hard-ask" },
@@ -24709,7 +24712,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_1") => Json(repricing_policy_stand()).into_response(),
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
-        ("GET", "/pol_tcgplayer") => Json(repricing_follow_stand()).into_response(),
+        ("GET", "/pol_tcgplayer") => Json(repricing_sales_stand()).into_response(),
         ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
         ("GET", "/pol_7") => {
             let mut policy = repricing_policy_stand();
@@ -24942,48 +24945,49 @@ fn repricing_policy_stand() -> Value {
     })
 }
 
-/// Whether a policy's first rule starts from the seller's own TCGplayer export.
-fn follows_export(body: &Value) -> bool {
-    body["rules"][0]["directive"]["anchorChain"][0]["source"] == "tcgplayer-market-price"
+/// Whether a policy's first rule prices from the seller's own TCGplayer sales.
+fn prices_from_sales(body: &Value) -> bool {
+    body["rules"][0]["directive"].get("saleCosts").is_some()
 }
 
-/// A finished dry run of a policy that follows the seller's export: five listings, two of them drafts.
-fn export_run_stand(id: &str, body: Value, status: &str) -> Value {
+/// A finished dry run of a policy that prices from TCGplayer sales: three listings on sale and two drafts.
+fn sales_run_stand(id: &str, body: Value, status: &str) -> Value {
     json!({
         "dryRunId": id, "body": body, "status": status,
         "requestedAt": "2027-01-02 12:00:00+00", "completedAt": "2027-01-02 12:00:01+00", "consumedAt": null,
-        "summary": { "flags": { "max-move-binding": 1, "tcgplayer-low-binding": 1 }, "outcomes": { "changed": 2, "skipped": 3 },
-                     "skipReasons": { "terminal-hold": 2, "listed-on-ebay": 1 }, "deltaBuckets": { "1": 1, "2": 1 },
-                     "withinTolerance": 0, "listingsEvaluated": 5, "drafts": 2 },
+        "summary": { "flags": { "evidence-floor-binding": 1 }, "outcomes": { "changed": 1, "skipped": 2 },
+                     "skipReasons": { "hopeless-forecast-hold": 1, "listed-on-ebay": 1 }, "deltaBuckets": { "1": 1 },
+                     "withinTolerance": 0, "listingsEvaluated": 3,
+                     "drafts": { "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 1, "skipped": 1 },
+                                 "skipReasons": { "terminal-hold": 1 }, "deltaBuckets": { "2": 1 },
+                                 "withinTolerance": 0, "listingsEvaluated": 2 } },
         "updatedAt": "2027-01-02 12:00:01+00",
     })
 }
 
-/// That run's samples: a draft that needs several changes, one held up by the low price, then an old export, a card
-/// the export has no price for, and one that is on eBay too.
-fn export_traces_stand() -> Value {
-    let unpriced = |state: &str| {
-        json!([{ "source": "tcgplayer-market-price", "state": state }, { "source": "tcgplayer-low-price", "state": state }])
-    };
-    let priced = |source: &str| json!({ "source": source, "stratum": source, "exportedAt": "2027-01-02T06:00:00.000Z" });
+/// That run's samples: a draft the largest change holds back, a price raised to the market limit, a card that is
+/// unlikely to sell, a draft with too few sales, and a card that is on eBay too.
+fn sales_traces_stand() -> Value {
+    let goals = json!([{ "source": "curve-objective" }, { "source": "curve-objective" }]);
+    let solved = json!({ "source": "curve-objective", "stratum": "curve-objective" });
     json!([
-        { "listingId": "lst_1", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": priced("tcgplayer-market-price"),
+        { "listingId": "lst_1", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": solved,
           "exhaustedAnchors": [], "flags": [], "clamps": { "maxMove": true }, "draft": true,
-          "targetPriceAmount": "16.00", "settledPriceAmount": "5.00", "currentPriceAmount": "20.00" },
-        { "listingId": "lst_2", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": priced("tcgplayer-low-price"),
-          "exhaustedAnchors": [{ "source": "tcgplayer-market-price", "state": "absent" }], "flags": [], "clamps": { "tcgplayerLow": true },
+          "targetPriceAmount": "16.00", "unlimitedTargetAmount": "5.00", "currentPriceAmount": "20.00" },
+        { "listingId": "lst_2", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": solved,
+          "exhaustedAnchors": [], "flags": [], "clamps": { "evidenceFloor": true },
           "targetPriceAmount": "3.60", "currentPriceAmount": "4.00" },
-        { "listingId": "lst_3", "ruleIndex": 0, "outcome": "skipped", "skipReason": "terminal-hold", "anchor": null,
-          "exhaustedAnchors": unpriced("stale"), "flags": [], "clamps": {}, "targetPriceAmount": null, "currentPriceAmount": "4.00" },
+        { "listingId": "lst_3", "ruleIndex": 0, "outcome": "skipped", "skipReason": "hopeless-forecast-hold", "anchor": solved,
+          "exhaustedAnchors": [], "flags": [], "clamps": {}, "targetPriceAmount": null, "currentPriceAmount": "4.00" },
         { "listingId": "lst_4", "ruleIndex": 0, "outcome": "skipped", "skipReason": "terminal-hold", "anchor": null, "draft": true,
-          "exhaustedAnchors": unpriced("absent"), "flags": [], "clamps": {}, "targetPriceAmount": null, "currentPriceAmount": "4.00" },
+          "exhaustedAnchors": goals, "flags": [], "clamps": {}, "targetPriceAmount": null, "currentPriceAmount": "4.00" },
         { "listingId": "lst_5", "ruleIndex": 0, "outcome": "skipped", "skipReason": "listed-on-ebay", "anchor": null,
           "exhaustedAnchors": [], "flags": [], "clamps": {}, "targetPriceAmount": null, "currentPriceAmount": "4.00" },
     ])
 }
 
 /// The body Pricing's `presets/compile` answers for `controls`, as far as the pages read it, in Beat
-/// the lowest listing's shape for every preset but Follow TCGplayer: the controls' currency, floor and scope in a complete
+/// the lowest listing's shape for every preset but Price from TCGplayer sales: the controls' currency, floor and scope in a complete
 /// rule below the lowest competing ask by the knob, a second aged rule for slow stock, and the
 /// preset's intent bound.
 fn compiled_stand(controls: &Value) -> Value {
@@ -24995,13 +24999,18 @@ fn compiled_stand(controls: &Value) -> Value {
         "floor": controls["floor"], "ceiling": null, "tolerance": { "mode": "percent", "percent": 1 },
         "rounding": { "mode": "none" }, "maxMovePercent": 20, "terminal": { "kind": "hold" },
     });
-    let above_low = controls["notBelowLowPrice"] == true;
-    if controls["preset"] == "follow-tcgplayer" {
-        directive["anchorChain"] = json!([{ "source": "tcgplayer-market-price" }, { "source": "tcgplayer-low-price" }]);
-        directive["offset"]["percent"] = crate::repricing_body::number(knob);
-        if above_low {
-            directive["guardrails"] = json!([{ "kind": "tcgplayer-low-price-floor" }]);
-        }
+    let card_cost = controls.get("costPerCard");
+    if controls["preset"] == "tcgplayer-sales" {
+        directive["anchorChain"] = json!([
+            { "source": "curve-objective", "goalId": "profit-per-day", "goalVersion": 1, "parameters": {} },
+            { "source": "curve-objective", "goalId": "fixed-percentile", "goalVersion": 1, "parameters": { "percentile": 65 } },
+        ]);
+        directive["offset"]["percent"] = json!(0);
+        directive["guardrails"] = json!([
+            { "kind": "hopeless-forecast-hold" },
+            { "kind": "tcgplayer-evidence-floor", "percentOfMarket": 94.1176, "centsLess": 10 },
+        ]);
+        directive["saleCosts"] = json!({ "percent": controls["knob"], "amountPerCard": card_cost.unwrap_or(&json!("0.00")) });
     }
     let age = controls.get("ageDays").and_then(Value::as_i64);
     let mut rules = vec![json!({ "conditions": [], "directive": directive })];
@@ -25012,8 +25021,8 @@ fn compiled_stand(controls: &Value) -> Value {
       "maxChangesPerDay": 250, "rules": rules });
     let mut source =
         json!({ "kind": "preset", "preset": controls["preset"], "knob": controls["knob"], "ageDays": age.unwrap_or(45) });
-    if above_low {
-        source["notBelowLowPrice"] = json!(true);
+    if let Some(amount) = card_cost {
+        source["costPerCard"] = amount.clone();
     }
     crate::repricing_body::bind(&mut body, source);
     body
@@ -25033,10 +25042,10 @@ fn repricing_preset_stand() -> Value {
     policy
 }
 
-/// `pol_tcgplayer`: 5% below TCGplayer's market price, and never below its low price.
-fn repricing_follow_stand() -> Value {
-    let body = compiled_stand(&json!({ "preset": "follow-tcgplayer", "knob": -5, "name": "Follow", "currencyCode": "USD",
-      "floor": { "mode": "absolute", "amount": "0.25" }, "notBelowLowPrice": true, "scope": { "kind": "all-listings" } }));
+/// `pol_tcgplayer`: priced from TCGplayer sales, where a sale costs 15% and 5 cents a card.
+fn repricing_sales_stand() -> Value {
+    let body = compiled_stand(&json!({ "preset": "tcgplayer-sales", "knob": 15, "name": "Sales", "currencyCode": "USD",
+      "floor": { "mode": "absolute", "amount": "0.25" }, "costPerCard": "0.05", "scope": { "kind": "all-listings" } }));
     let mut policy = repricing_policy_stand();
     for (key, value) in body.as_object().unwrap() {
         policy[key] = value.clone();
@@ -25976,67 +25985,65 @@ async fn a_last_sold_price_shows_its_sales_and_the_editor_says_how_it_is_worked_
     }
 }
 
-/// A seller who follows TCGplayer's market price types a floor, may keep their prices from going below
-/// TCGplayer's low price, and sees in the preview why each card gets its price or keeps it.
+/// A seller who prices from TCGplayer sales says what a sale costs and types a floor, and sees in the preview why
+/// each card gets its price or keeps it.
 #[tokio::test]
-async fn a_policy_follows_the_sellers_own_tcgplayer_export() {
-    const FOLLOW: &str = "create=1&name=Follow&preset=follow-tcgplayer&from=follow-tcgplayer&knob=-5&currency=USD&floor=absolute&amount=0.25&scope=all-listings";
-    const SWITCH: &str = "Don't go below TCGplayer's low price";
+async fn a_policy_prices_from_the_sellers_own_tcgplayer_sales() {
+    const SALES: &str = "create=1&name=Sales&preset=tcgplayer-sales&from=tcgplayer-sales&knob=15&currency=USD&floor=absolute&amount=0.25&scope=all-listings";
     let words = |html: &str| text(html).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'");
     let pilot = Pilot::new().await;
-    let (_, _, html) = pilot.send(get(&format!("{REPRICING_SCREEN}?{FOLLOW}"), Some("pricer"))).await;
-    let shown = words(&html);
-    assert!(shown.contains("Follow the TCGplayer market price in your own inventory export, never below your floor."), "{shown}");
-    assert!(shown.contains(SWITCH) && shown.contains("That listing may be your own"), "{shown}");
-    let switch = |html: &str| {
-        let at = html.find(r#"name="aboveLow""#).expect("the switch");
-        html[at..at + html[at..].find('>').unwrap()].contains("checked")
+    let card_cost = |html: &str| {
+        let at = html.find(r#"name="cardCost""#)?;
+        let tag = &html[at..at + html[at..].find('>').unwrap()];
+        tag.split(r#"value=""#).nth(1)?.split('"').next().map(str::to_owned)
     };
-    assert!(!switch(&html), "the switch starts off");
+    let (_, _, html) = pilot.send(get(&format!("{REPRICING_SCREEN}?{SALES}"), Some("pricer"))).await;
+    let shown = words(&html);
+    assert!(shown.contains("A card with too few recent sales keeps its price."), "{shown}");
+    assert!(shown.contains("Your cost of a sale, in percent of the price"), "{shown}");
+    assert!(shown.contains("TCGplayer's fixed fee is charged once an order, not once a card."), "{shown}");
+    assert_eq!(card_cost(&html).as_deref(), Some("0.00"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REPRICING_SCREEN}?{BEAT}"), Some("pricer"))).await;
-    assert!(!words(&html).contains(SWITCH), "no other preset has the switch");
+    assert_eq!(card_cost(&html), None, "no other preset has a cost per card");
 
     let asked = |pilot: &Pilot| {
         let calls = pricing_calls(pilot);
         let (_, _, body) = calls.iter().rfind(|(m, p, _)| *m == Method::POST && p.ends_with("/presets/compile")).unwrap();
         serde_json::from_str::<Value>(body).unwrap()
     };
-    pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{FOLLOW}"), false)).await;
-    assert!(asked(&pilot).get("notBelowLowPrice").is_none(), "{}", asked(&pilot));
-    let body = format!("intent=preview&{FOLLOW}&aboveLow=1");
+    pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{SALES}"), false)).await;
+    assert_eq!((&asked(&pilot)["knob"], &asked(&pilot)["costPerCard"]), (&json!(15), &json!("0.00")));
+    let body = format!("intent=preview&{SALES}&cardCost=0.05");
     let (_, headers, _) = pilot.send(post(REPRICING_SCREEN, "pricer", &body, false)).await;
-    assert_eq!(asked(&pilot)["notBelowLowPrice"], json!(true));
+    assert_eq!(asked(&pilot)["costPerCard"], json!("0.05"));
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("pricer"))).await;
-    assert!(switch(&html), "the switch stays on after the preview");
+    assert_eq!(card_cost(&html).as_deref(), Some("0.05"), "the cost stays after the preview");
     assert!(!html.contains("data-repricing-stale"), "{html}");
     let shown = words(&html);
     for text in [
         "Drafts among them 2",
         "Drafts are priced in this preview only.",
-        "TCGplayer market price from your export",
-        "TCGplayer low price from your export",
-        "$16.00 Later checks take it to $5.00",
-        "Raised to TCGplayer's low price",
-        "Your newest TCGplayer export is more than 24 hours old",
-        "Your newest TCGplayer export has no price for this card",
+        "Priced from your pricing goal",
+        "$16.00 Without the limit per change: $5.00",
+        "Raised to the market limit",
+        "Price kept: a sale looks unlikely soon",
+        "Price kept: no starting price",
         "Price kept: this card is also on eBay, where we can't follow TCGplayer's prices",
     ] {
         assert!(shown.contains(text), "{text}: {shown}");
     }
-    assert_eq!(html.matches("data-repricing-exported=").count(), 2, "only a price from the export names it: {html}");
-    assert_eq!(html.matches("data-repricing-export-price=").count(), 2, "a card with a starting price needs no reason: {html}");
-    // Turning the switch off needs a new preview.
-    let (_, _, html) = pilot.send(get(&to.replace("&aboveLow=1", ""), Some("pricer"))).await;
-    assert!(!switch(&html) && html.contains("data-repricing-stale"), "{html}");
+    // Another cost needs a new preview.
+    let (_, _, html) = pilot.send(get(&to.replace("cardCost=0.05", "cardCost=0.10"), Some("pricer"))).await;
+    assert!(card_cost(&html).as_deref() == Some("0.10") && html.contains("data-repricing-stale"), "{html}");
 
-    // The policy says both in words, and opens with the switch as it was.
+    // The policy says both in words, and opens with the cost as it was.
     let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_tcgplayer", Some("pricer"))).await;
     let shown = words(&html);
-    assert!(shown.contains("TCGplayer market price from your export"), "{shown}");
-    assert!(shown.contains("TCGplayer low price Never below it"), "{shown}");
+    assert!(shown.contains("Cost of a sale 15% of the price and $0.05 a card"), "{shown}");
+    assert!(shown.contains("Market limit Not below 94.1% of TCGplayer's market price less $0.10"), "{shown}");
     let (_, _, html) = pilot.send(get("/account/desk/repricing/pol_tcgplayer?edit=open", Some("pricer"))).await;
-    assert!(switch(&html), "{html}");
+    assert_eq!(card_cost(&html).as_deref(), Some("0.05"), "{html}");
 }
 
 #[tokio::test]
