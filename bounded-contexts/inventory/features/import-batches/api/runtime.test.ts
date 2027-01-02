@@ -131,6 +131,8 @@ type StoredAccountSkuMapping = Readonly<{
 
 const now = "2026-05-09T00:00:00.000Z";
 
+const unusablePrice =
+  "We can't use this price. Write it as a number above 0 with at most two decimals, such as 10.50 or 1,050.00.";
 const missingCurrency = "This price needs a currency. Put a code such as USD in the file's Currency column.";
 const invalidCurrency =
   "The currency for this price isn't valid. Put a three-letter code such as USD in the file's Currency column.";
@@ -1756,7 +1758,7 @@ describe("inventory import batch runtime", () => {
         "Selected options must use an allowed option for Condition.",
         "Storage location is archived.",
         "add imports require totalQuantity to be a non-zero whole number.",
-        "acquisitionCostAmount must be a zero-or-greater decimal amount.",
+        "acquisitionCostAmount must be a zero-or-greater amount with at most two decimals.",
         "acquisitionCostAmount and acquisitionCostCurrencyCode must be supplied together.",
         "acquisitionCostCurrencyCode must be an uppercase three-letter ISO-4217 code.",
         "listingQuantityCap is required when listingPriceAmount is set.",
@@ -3228,6 +3230,34 @@ describe("inventory import batch runtime", () => {
       });
 
       it.each([
+        { written: "0.3500", price: "0.35" },
+        { written: "17.1200", price: "17.12" },
+        { written: '"1,050.0000"', price: "1050.00" },
+        { written: "4.5000000", price: "4.50" },
+      ])("reads $written, which has only zeros after the cents, as $price", async ({ written, price }) => {
+        const { drafts, importRow } = workspace();
+        const batch = await importRow(file, "replace", { quantity: "4", price: written, currency: "USD" });
+        expect(batch.rows).toMatchObject([
+          { status: "accepted", validation_errors: [], source_price_amount: price, listing_price_amount: price },
+        ]);
+        expect(drafts()).toMatchObject([{ priceAmount: price, priceCurrencyCode: "USD", quantityCap: 4 }]);
+      });
+
+      it.each(["10.505", "0.3501", "0.0049", "0.0000"])("refuses %s and never rounds it", async (price) => {
+        const { drafts, importRow } = workspace();
+        const batch = await importRow(file, "replace", { quantity: "4", price, currency: "USD" });
+        expect(batch.rows).toMatchObject([
+          {
+            status: "rejected",
+            validation_errors: [unusablePrice],
+            source_price_amount: null,
+            listing_price_amount: null,
+          },
+        ]);
+        expect(drafts()).toEqual([]);
+      });
+
+      it.each([
         { name: "missing", currency: undefined, message: missingCurrency },
         { name: "empty", currency: "", message: missingCurrency },
         { name: "invalid", currency: "US", message: invalidCurrency },
@@ -3310,9 +3340,33 @@ describe("inventory import batch runtime", () => {
       expect(batch.rows).toMatchObject([
         {
           status: "rejected",
-          validation_errors: ["We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00."],
+          validation_errors: [unusablePrice],
           listing_price_amount: null,
         },
+      ]);
+    });
+
+    it("reads the amounts of a Chase Sets CSV the same way", async () => {
+      const row = (cost: string, price: string) => `cat_active,loc_active,4,near_mint,${cost},USD,${price},USD,4`;
+      const batch = await runtime(dbWithLocations()).createBatch(
+        {
+          accountId,
+          csvText: [
+            "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionCostAmount,acquisitionCostCurrencyCode,listingPriceAmount,listingPriceCurrencyCode,listingQuantityCap",
+            row("0.0000", "0.3500"),
+            row("1.005", "10.505"),
+          ].join("\n"),
+        },
+        context,
+      );
+      expect(batch.rows[0]).toMatchObject({
+        status: "accepted",
+        acquisition_cost_amount: "0.00",
+        listing_price_amount: "0.35",
+      });
+      expect(batch.rows[1]!.validation_errors).toEqual([
+        "acquisitionCostAmount must be a zero-or-greater amount with at most two decimals.",
+        "listingPriceAmount must be a positive amount with at most two decimals.",
       ]);
     });
 
