@@ -755,7 +755,9 @@ mod tests {
             let told = read(account(json!({ "closed": closed })));
             assert_eq!(told.status(), status, "{closed}");
         }
-        let told = read(account(json!({ "closed": true, "external_accounts": { "data": [] } })));
+        let told = read(account(
+            json!({ "closed": true, "external_accounts": { "data": [] } }),
+        ));
         assert_eq!((told.transfers, told.payouts), ("inactive", "inactive"));
         assert_eq!(told.missing, [""; 0]);
         let first = json!({ "id": "acct_1", "closed": true, "payouts_enabled": true });

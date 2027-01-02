@@ -385,10 +385,7 @@ impl Requester<'_> {
                 "A previous payout request needs reconciliation before requesting another payout.",
             ));
         }
-        covered(
-            &payouts::held(&mut session, account, wallet).await?,
-            amount,
-        )?;
+        covered(&payouts::held(&mut session, account, wallet).await?, amount)?;
         drop(session);
         let is_first = preview::is_first(db, account, &at).await?;
         let fee = Fee::of(amount, &fees, is_first)?;
@@ -445,8 +442,8 @@ impl Requester<'_> {
             Err(why)
         };
         let today = || milliseconds(&now());
-        let is_asked = known.is_complete()
-            && (!known.is_cooling(requested_at)? || known.is_stale(today()?)?);
+        let is_asked =
+            known.is_complete() && (!known.is_cooling(requested_at)? || known.is_stale(today()?)?);
         let readiness = if is_asked {
             match self.seller.check(&known).await {
                 Ok(checked) => checked,

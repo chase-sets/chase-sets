@@ -398,10 +398,12 @@ fn stopped(stop: Stop) -> Stopped {
 /// needs another one.
 fn unpaid(stop: Stop) -> Stopped {
     match stop {
-        Stop::Refused(answer) if answer.body["error"]["code"] == request::UNCHECKED.0 => told(&format!(
-            "{} Use a new idempotencyKey: this one repeats this answer.",
-            request::UNCHECKED.1
-        )),
+        Stop::Refused(answer) if answer.body["error"]["code"] == request::UNCHECKED.0 => {
+            told(&format!(
+                "{} Use a new idempotencyKey: this one repeats this answer.",
+                request::UNCHECKED.1
+            ))
+        }
         stop => stopped(stop),
     }
 }

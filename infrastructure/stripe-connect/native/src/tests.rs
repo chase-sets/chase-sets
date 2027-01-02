@@ -235,7 +235,12 @@ async fn with_destinations(
     account: Value,
     pages: &[Value],
 ) -> (Result<Option<Value>, Error>, Vec<String>) {
-    let replies: Vec<String> = [&account].into_iter().chain(pages).cloned().map(ok).collect();
+    let replies: Vec<String> = [&account]
+        .into_iter()
+        .chain(pages)
+        .cloned()
+        .map(ok)
+        .collect();
     let (told, requests) = asking(&replies, async |stripe| stripe.account("acct_1/2").await).await;
     let path = |request: String| request.split(' ').nth(1).unwrap().to_owned();
     (told, requests.into_iter().map(path).collect())
