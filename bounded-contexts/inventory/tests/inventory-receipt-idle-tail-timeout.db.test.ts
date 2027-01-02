@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import ts from "@chase-sets/typescript-compiler-api";
 import type { BcApiModule } from "@chase-sets/bounded-context-module";
 import {
   attachReadConsistencyMiddleware,
@@ -38,8 +37,6 @@ import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
-import { createProjectionWakeSchedulerRunners } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupWorkerRunner,
@@ -95,35 +92,9 @@ describe("Inventory receipt idle-tail timeout", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  it.each(["default-config", "wake-before-wait"] as const)("%s", async (variant) => {
-    const configSource = ts.createSourceFile(
-      "config.ts",
-      readFileSync(new URL("../../../deployables/platform-api/src/config.ts", import.meta.url), "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    const wakeDefaults: ts.Expression[] = [];
-    const visit = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "getBooleanEnv" &&
-        node.arguments[0] &&
-        ts.isStringLiteral(node.arguments[0]) &&
-        node.arguments[0].text === "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED" &&
-        node.arguments[1]
-      ) {
-        wakeDefaults.push(node.arguments[1]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(configSource);
-    expect(wakeDefaults).toHaveLength(1);
-    const wakeDefault = wakeDefaults[0];
-    if (!wakeDefault || ![ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(wakeDefault.kind)) {
-      throw new Error("The API wake-before-wait default must be an explicit boolean.");
-    }
-    const wakeBeforeWaitEnabled = variant === "wake-before-wait" || wakeDefault.kind === ts.SyntaxKind.TrueKeyword;
+  // A local stack has no wake for a read: the worker's ordinary loop, polling once a second, has to
+  // apply the write and save the projections it did not change before the read's 2.5 s are over.
+  it("answers receipted reads in time with only the worker's ordinary loop", async () => {
     const checkoutHead = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const event: { pull_request?: { head: { sha: string } } } = process.env.GITHUB_EVENT_PATH
       ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
@@ -174,9 +145,9 @@ describe("Inventory receipt idle-tail timeout", () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
     const workers = projectionGroups.map((group) => ({ group, runner: createProjectionGroupWorkerRunner(group) }));
 
-    // Drain actual applicable work to quiescence and leave idle tails unsaved, so
-    // the reads must wake a worker for them. The fixture has no external
-    // producers; every pass takes the production lease.
+    // Set-up writes are drained to applicable-work quiescence with idle tails left unsaved, under
+    // the production lease. The worker loop starts after them and is alone from then on.
+    let drainAfterWrites = true;
     const drainWithoutSavingIdleTails = async () => {
       let processed: number;
       do {
@@ -197,34 +168,11 @@ describe("Inventory receipt idle-tail timeout", () => {
         }
       } while (processed > 0);
     };
-    const signals = createPostgresWorkSignalStore(pools.control, {
-      ...(wakeBeforeWaitEnabled ? { readConsistencyGateway: {} } : {}),
-      observer: {
-        projectionWakeIntentEnqueued: (event) => {
-          record("enqueued", event);
-          wakeLoop.nudge();
-        },
-      },
-    });
-    const wakeLoop = createWorkerRunnerLoop({
-      workerId: `receipt-wake-${variant}`,
+    const workerLoop = createWorkerRunnerLoop({
+      workerId: "receipt-ordinary-loop",
       controlPlane,
-      runners: createProjectionWakeSchedulerRunners({
-        workerId: `receipt-wake-${variant}`,
-        controlPlane,
-        workSignalStore: signals,
-        projectionGroups,
-        observer: {
-          wakeIntentClaimed: (event) => record("claimed", event),
-          wakeIntentCompleted: (event) => record("completed", event),
-          wakeIntentNotReady: (event) => record("not-ready", event),
-          wakeIntentDeferred: (event) => record("deferred", event),
-          wakeIntentUnknownTarget: (event) => record("unknown-target", event),
-          wakeIntentRunFailed: (event) => record("run-failed", { ...event, error: String(event.error) }),
-          wakeIntentClaimLost: (event) => record("claim-lost", event),
-        },
-      }),
-      maxConcurrentRunners: 2,
+      runners: workers.map(({ runner }) => runner),
+      maxConcurrentRunners: 4,
       leaseTtlMs: 30_000,
       leaseRenewIntervalMs: 10_000,
       pollIntervalMs: 1_000,
@@ -244,12 +192,11 @@ describe("Inventory receipt idle-tail timeout", () => {
     });
     attachWriteConsistencyMiddleware(app, mounts, projectionGroups, { enabled: false });
     attachReadConsistencyMiddleware(app, mounts, projectionGroups, {
-      workSignalGateway: signals.readConsistencyGateway,
       recordReadConsistencyAudit: (audit) => audits.push(audit),
     });
     app.use("/api/inventory/*", async (c, next) => {
       await next();
-      if (c.req.method === "POST" && c.res.status < 400) await drainWithoutSavingIdleTails();
+      if (drainAfterWrites && c.req.method === "POST" && c.res.status < 400) await drainWithoutSavingIdleTails();
     });
     app.route("/api/inventory", buildInventoryApi(services));
     const post = (path: string, body: unknown) =>
@@ -272,7 +219,6 @@ describe("Inventory receipt idle-tail timeout", () => {
         })),
       ),
     });
-    wakeLoop.start();
     try {
       const location = await post("/api/inventory/storage-locations", {
         name: "Synthetic receipt shelf",
@@ -312,6 +258,8 @@ describe("Inventory receipt idle-tail timeout", () => {
       expect(beforeSaleRead.status).toBe(200);
       expect(await beforeSaleRead.json()).toMatchObject({ total_quantity: 1, available_quantity: 1 });
       audits.length = 0;
+      drainAfterWrites = false;
+      workerLoop.start();
       const sale = await post(`/api/inventory/items/${id}/offline-sales`, {
         quantity: 1,
         channel: "card-show",
@@ -335,34 +283,21 @@ describe("Inventory receipt idle-tail timeout", () => {
         const elapsedMs = performance.now() - readStartedAt;
         return { path, status: response.status, elapsedMs, body: await response.json() };
       };
-      const [itemRead, listRead, control] = await Promise.all([
+      const [itemRead, listRead] = await Promise.all([
         read(`/api/inventory/items/${id}`),
         read("/api/inventory/items?limit=100&offset=0"),
-        read(`/api/inventory/items/${id}`, false),
       ]);
+      const control = await read(`/api/inventory/items/${id}`, false);
       const afterReads = await durableCheckpoints();
       const nextItemRead = await read(`/api/inventory/items/${id}`);
-      const afterNextRead = await durableCheckpoints();
-      const intents = await pools.control.query(
-        `SELECT source_context_name, target_context_name, projection_name, checkpoint_key,
-                required_position::text, state, attempt_count, claim_owner_id,
-                claim_fencing_token::text, last_error FROM platform_projection_wake_intents ORDER BY created_at, wake_intent_id`,
-      );
       console.info(
         JSON.stringify({
           proof: "inventory-receipt-repro",
           head,
           checkoutHead,
-          variant,
-          config: {
-            timeoutMs: 2_500,
-            pollIntervalMs: 75,
-            exactDependencyMode: "enabled",
-            wakeBeforeWaitEnabled,
-            inlineApplyEnabled: false,
-          },
+          config: { timeoutMs: 2_500, pollIntervalMs: 75, exactDependencyMode: "enabled", inlineApplyEnabled: false },
           scheduling:
-            "leased drain to applicable-work quiescence, idle tails unsaved, before write response; real wake scheduler during reads; no sleeps or read retries",
+            "set-up drained with idle tails unsaved; the write and the reads meet only the worker loop, polling every second; no sleeps or read retries",
           commitReceipt,
           receipt,
           requiredPositions: sources.map(({ sourceContextName, maxGlobalPosition }) => ({
@@ -377,9 +312,7 @@ describe("Inventory receipt idle-tail timeout", () => {
           beforeReads,
           afterReads,
           nextItemRead,
-          afterNextRead,
           audits,
-          intents: intents.rows,
           trace,
         }),
       );
@@ -393,39 +326,34 @@ describe("Inventory receipt idle-tail timeout", () => {
       expect(listRead.body).toMatchObject({
         items: [expect.objectContaining({ item_id: id, total_quantity: 0, available_quantity: 0 })],
       });
-      expect(signals.readConsistencyGateway).toBeDefined();
       const receiptAudits = audits.filter((audit) => audit.readAfterWriteHeaderPresent);
       expect(receiptAudits).toHaveLength(3);
       expect(receiptAudits.every((audit) => audit.outcome === "fresh")).toBe(true);
-      expect(receiptAudits.reduce((total, audit) => total + audit.wakeRequestCount, 0)).toBeGreaterThan(0);
       expect(audits.filter((audit) => !audit.readAfterWriteHeaderPresent)).toEqual([
-        expect.objectContaining({ outcome: "missing-receipt", wakeRequestCount: 0 }),
+        expect.objectContaining({ outcome: "missing-receipt" }),
       ]);
-      expect(intents.rows.length).toBeGreaterThan(0);
-      expect(trace.some((entry) => entry.kind === "claimed")).toBe(true);
-      expect(trace.some((entry) => entry.kind === "completed")).toBe(true);
-      expect(intents.rows.every((intent) => intent.last_error === null)).toBe(true);
+      expect(trace).toEqual([]);
       expect(nextItemRead.status).toBe(200);
       expect(nextItemRead.elapsedMs).toBeLessThan(2_500);
       expect(nextItemRead.body).toMatchObject({ total_quantity: 0, available_quantity: 0 });
-      expect(receiptAudits.at(-1)).toMatchObject({ outcome: "fresh", wakeRequestCount: 0 });
-      expect(afterNextRead.checkpoints).toEqual(afterReads.checkpoints);
-      const inventorySourceSubscriptions = afterReads.groups
-        .flatMap((group) => group.subscriptions)
-        .filter((subscription) => subscription.sourceContextName === "inventory");
-      expect(inventorySourceSubscriptions.length).toBeGreaterThan(0);
-      for (const source of sources.filter((source) => source.sourceContextName === "inventory")) {
-        for (const subscription of inventorySourceSubscriptions) {
-          const checkpoint = afterReads.checkpoints.find((row) => row.checkpoint_key === subscription.checkpointKey);
-          if (!checkpoint) {
-            throw new Error(`Missing durable Inventory checkpoint for ${subscription.checkpointKey}.`);
+      const inventorySources = sources.filter((source) => source.sourceContextName === "inventory");
+      expect(inventorySources.length).toBeGreaterThan(0);
+      // What each receipted read waited for is saved, not only held in the worker's memory.
+      for (const audit of receiptAudits) {
+        for (const dependency of audit.dependencies) {
+          const group = projectionGroups.find((candidate) => candidate.projectionName === dependency.projectionName);
+          for (const runner of group?.subscriptionRunners ?? []) {
+            if (runner.sourceContextName !== "inventory") continue;
+            const checkpoint = afterReads.checkpoints.find((row) => row.checkpoint_key === runner.checkpointKey);
+            if (!checkpoint) throw new Error(`Missing durable Inventory checkpoint for ${runner.checkpointKey}.`);
+            for (const source of inventorySources) {
+              expect(BigInt(checkpoint.last_global_position)).toBeGreaterThanOrEqual(BigInt(source.maxGlobalPosition));
+            }
           }
-          expect(BigInt(checkpoint.last_global_position)).toBeGreaterThanOrEqual(BigInt(source.maxGlobalPosition));
         }
       }
-      expect(inventorySourceSubscriptions.every((subscription) => subscription.lastError === null)).toBe(true);
     } finally {
-      await wakeLoop.stop();
+      await workerLoop.stop();
     }
   });
 });

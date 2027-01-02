@@ -2,7 +2,7 @@
 //! `readDraftPhotos` and `addDraftPhoto` of `api/draft-photos.ts`.
 use crate::{
     CONTENT_TYPES,
-    draft::{Draft, Outcome},
+    draft::{Draft, IsCard, Outcome},
     limits::{KEY, Limits},
     photos, sha256,
     studio::{Miss, Studio},
@@ -27,6 +27,7 @@ pub struct Given<'a> {
     pub listing: &'a str,
     pub body: &'a [u8],
     pub content_type: &'a str,
+    pub is_card: Option<IsCard<'a>>,
 }
 
 /// Why it is not known what became of a photo.
@@ -114,6 +115,7 @@ pub async fn add(
         listing,
         body,
         content_type,
+        is_card,
     } = given;
     let hash = sha256(body);
     let looked = steps
@@ -128,7 +130,7 @@ pub async fn add(
             let Some(draft) = draft(handler, listing, account).await? else {
                 return Ok(Err(Outcome::Closed));
             };
-            if let Some(settled) = draft.judge(&hash, &limits) {
+            if let Some(settled) = draft.judge(&hash, &limits, is_card) {
                 return Ok(Err(settled));
             }
             let held = photos::stored_bytes(&draft.photos).map_err(|_| Error::State)?;
@@ -159,7 +161,7 @@ pub async fn add(
                 let Some(draft) = draft(handler, listing, account).await? else {
                     return Ok(Outcome::Closed);
                 };
-                if let Some(settled) = draft.judge_again(&id, &hash, &limits) {
+                if let Some(settled) = draft.judge_again(&id, &hash, &limits, is_card) {
                     return Ok(settled);
                 }
                 let added = Decided {

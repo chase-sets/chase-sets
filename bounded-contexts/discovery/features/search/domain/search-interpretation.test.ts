@@ -39,6 +39,10 @@ const SEED_OPTIONS: readonly SearchInterpretationOption[] = [
   seedOption(gradingCompany, "sgc", "sgc", "SGC"),
   seedOption(gradingCompany, "ace", "ace", "ACE"),
   seedOption(gradingCompany, "tag", "tag", "TAG"),
+  seedOption(gradingCompany, "rcg", "rcg", "RCG"),
+  seedOption(gradingCompany, "bccg", "bccg", "BCCG"),
+  seedOption(gradingCompany, "ags", "ags", "AGS"),
+  seedOption(gradingCompany, "fcg", "fcg", "FCG"),
   seedOption(grade, "pristine10", "pristine-10", "Pristine 10", 10.5),
   seedOption(grade, "gemMint10", "gem-mint-10", "Gem Mint 10", 10),
   seedOption(grade, "mint95", "mint-9.5", "Mint 9.5", 9.5),
@@ -52,6 +56,27 @@ const SEED_OPTIONS: readonly SearchInterpretationOption[] = [
   seedOption(grade, "good3", "good-3", "Good 3", 3),
   seedOption(grade, "good2", "good-2", "Good 2", 2),
   seedOption(grade, "poor1", "poor-1", "Poor 1", 1),
+  seedOption(grade, "crownJewel10", "crown-jewel-10", "Crown Jewel 10", 10.5),
+  seedOption(grade, "legendary10", "legendary-10", "Legendary 10", 10.5),
+  seedOption(grade, "number10", "10", "10", 10),
+  seedOption(grade, "number95", "9.5", "9.5", 9.5),
+  seedOption(grade, "number9", "9", "9", 9),
+  seedOption(grade, "number85", "8.5", "8.5", 8.5),
+  seedOption(grade, "number8", "8", "8", 8),
+  seedOption(grade, "number75", "7.5", "7.5", 7.5),
+  seedOption(grade, "number7", "7", "7", 7),
+  seedOption(grade, "number65", "6.5", "6.5", 6.5),
+  seedOption(grade, "number6", "6", "6", 6),
+  seedOption(grade, "number55", "5.5", "5.5", 5.5),
+  seedOption(grade, "number5", "5", "5", 5),
+  seedOption(grade, "number45", "4.5", "4.5", 4.5),
+  seedOption(grade, "number4", "4", "4", 4),
+  seedOption(grade, "number35", "3.5", "3.5", 3.5),
+  seedOption(grade, "number3", "3", "3", 3),
+  seedOption(grade, "number25", "2.5", "2.5", 2.5),
+  seedOption(grade, "number2", "2", "2", 2),
+  seedOption(grade, "number15", "1.5", "1.5", 1.5),
+  seedOption(grade, "number1", "1", "1", 1),
 ];
 const vocabulary = (options: readonly SearchInterpretationOption[] = SEED_OPTIONS): SearchInterpretationVocabulary => ({
   gradingCompanyDimensionId: gradingCompany.dimensionId,
@@ -109,7 +134,14 @@ describe("search interpretation", () => {
         applied: [`dimension.${gradingCompany.dimensionId}=BGS`, `dimension.${grade.dimensionId}=Gem Mint 10`],
       },
     ],
-    ["charizard grade 9.5", { q: "charizard", applied: [`dimension.${grade.dimensionId}=Mint 9.5`] }],
+    [
+      "charizard grade 9.5",
+      { q: "charizard", applied: [`dimension.${grade.dimensionId}=Mint 9.5`, `dimension.${grade.dimensionId}=9.5`] },
+    ],
+    [
+      "charizard bccg 9",
+      { q: "charizard", applied: [`dimension.${gradingCompany.dimensionId}=BCCG`, `dimension.${grade.dimensionId}=9`] },
+    ],
     ["charizard pristine 10", { q: "charizard", applied: [`dimension.${grade.dimensionId}=Pristine 10`] }],
     ["charizard gem mint 10", { q: "charizard", applied: [`dimension.${grade.dimensionId}=Gem Mint 10`] }],
     ["charizard mint 9", { q: "charizard", applied: [`dimension.${grade.dimensionId}=Mint 9`] }],
@@ -186,7 +218,7 @@ describe("search interpretation", () => {
       `dimension.${grade.dimensionId}=NM-MT 8`,
     ]);
     for (const [search, label] of [
-      ["charizard grade 9.5", "Mint 9.5"],
+      ["charizard nm-mt-8.5", "NM-MT 8.5"],
       ["charizard pristine 10", "Pristine 10"],
       ["charizard mint 9", "Mint 9"],
       ["charizard gem-mint-10", "Gem Mint 10"],
@@ -240,6 +272,13 @@ describe("search interpretation", () => {
       q: "charizard",
       applied: [],
     });
+    // Two companies' scales have a 9.5, and the filter already says which.
+    const mint95 = { dimensionId: grade.dimensionId, optionId: grade.optionIds.mint95 };
+    expect(summary(await interpret("charizard grade 9.5", { dimensionFilters: [mint95] }))).toEqual({
+      q: "charizard",
+      applied: [],
+    });
+    expect(summary(await interpret("charizard grade 9.5", { dimensionFilters: [mint95, gemMint10] }))).toBeNull();
     expect(summary(await interpret("charizard japanese", { language: "en" }))).toBeNull();
     expect(summary(await interpret("charizard english", { language: "en" }))).toEqual({ q: "charizard", applied: [] });
     expect(summary(await interpret("charizard psa 10", { dimensionFilters: [bgs] }))).toBeNull();

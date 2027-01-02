@@ -12,7 +12,7 @@ use chase_sets_channels_ebay_listing_label_runner::{
     postgres::reading::{Halt, on, reserve, settle, standing},
 };
 use chase_sets_marketplace_listing_photos::{
-    draft::{Draft, Outcome},
+    draft::{Draft, IsCard, Outcome},
     limits::Limits,
     postgres::{Fault, Given, add, read},
 };
@@ -54,6 +54,8 @@ struct Card {
     wanted: VecDeque<Wanted>,
     /// One that was read, and is not in the draft yet.
     read: Option<(Wanted, Picture)>,
+    /// The slab its draft was found by, which the draft must still be of.
+    slab: Option<slabs::Identity>,
     brought: Vec<Brought>,
     missed: Vec<Missed>,
     /// How many more the draft can take.
@@ -134,14 +136,20 @@ async fn begin(pass: &Pass<'_, '_>, claims: Vec<Claim>) -> Result<Work, Halt> {
             })
             .await?
         }
-        None => HashMap::new(),
+        None => Vec::new(),
     };
-    let found = |claim: &Claim| !claim.matched || matched.get(&claim.listing) == Some(&claim.draft);
+    let slab_of = |claim: &Claim| {
+        let is_it =
+            |it: &&slabs::SlabDraft| it.listing_id == claim.listing && it.draft_id == claim.draft;
+        matched.iter().find(is_it).map(slabs::SlabDraft::slab)
+    };
     let mut ready = Vec::new();
     for claim in claims {
         match drafts.get(&claim.draft) {
             Some(draft) if !draft.open => decline(pass, &claim, CLOSED).await?,
-            Some(draft) if found(&claim) => ready.push((claim, draft)),
+            Some(draft) if !claim.matched || slab_of(&claim).is_some() => {
+                ready.push((claim, draft))
+            }
             _ => decline(pass, &claim, NO_DRAFT).await?,
         }
     }
@@ -166,7 +174,8 @@ async fn begin(pass: &Pass<'_, '_>, claims: Vec<Claim>) -> Result<Work, Halt> {
             Some(_) if spent(&claim) => INCOMPLETE,
             Some(addresses) => match card(&claim, draft, addresses, &work.limits) {
                 Ok(card) => {
-                    work.cards.push_back(card);
+                    let slab = slab_of(&claim);
+                    work.cards.push_back(Card { slab, ..card });
                     continue;
                 }
                 Err(_) => INCOMPLETE,
@@ -271,6 +280,7 @@ fn card(claim: &Claim, draft: &Draft, addresses: &[Url], limits: &Limits) -> Res
         claim: claim.clone(),
         wanted,
         read: None,
+        slab: None,
         brought,
         missed: Vec::new(),
         room: draft.room(limits),
@@ -342,11 +352,14 @@ async fn next(
         }
         return Ok(false);
     };
+    let is_card = card.slab.as_ref();
+    let is_card = is_card.map(|slab| move |graded: &Value| slabs::is_of(graded, slab));
     let given = Given {
         account: &claim.account,
         listing: &claim.draft,
         body: &picture.body,
         content_type: &picture.kind,
+        is_card: is_card.as_ref().map(|is_card| is_card as IsCard<'_>),
     };
     let context = &card.context;
     let added = pass.beyond(
@@ -376,6 +389,11 @@ async fn next(
     match outcome {
         Outcome::Closed => {
             give_up(pass, claim, CLOSED).await?;
+            return Ok(true);
+        }
+        // The seller changed the number, so this is no longer the draft of that eBay listing.
+        Outcome::OtherCard => {
+            give_up(pass, claim, NO_DRAFT).await?;
             return Ok(true);
         }
         Outcome::Full => {

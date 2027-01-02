@@ -16,6 +16,23 @@ export const addedCardsCountFromSql = (connection: string) => `(SELECT min(stock
   FROM channels_ebay_listing_stock stock WHERE stock.connection_id=${connection} AND stock.status='added')`;
 
 /**
+ * Has orders read for sellers with a card that was added from an eBay listing, also when Chase Sets never managed a
+ * listing of theirs. The first read goes back to before the card was added, so nothing is lost by coming to this later.
+ */
+export async function startAddedCardSales(db: PgQueryable) {
+  // A disconnect locks the binding first too, so no row is left behind for a connection that just ended.
+  await db.query(
+    `INSERT INTO channels_ebay_order_reads(connection_id,account_id)
+     SELECT binding.current_connection_id,binding.account_id FROM channels_ebay_seller_bindings binding
+     WHERE binding.capabilities ? 'orders'
+       AND EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock WHERE stock.connection_id=binding.current_connection_id
+         AND stock.account_id=binding.account_id AND stock.status='added')
+       AND NOT EXISTS (SELECT 1 FROM channels_ebay_order_reads reads WHERE reads.connection_id=binding.current_connection_id)
+     FOR SHARE OF binding SKIP LOCKED ON CONFLICT DO NOTHING`,
+  );
+}
+
+/**
  * Links a listing that a card was added from to that card once it sold, so its orders are recorded and shipped like any
  * other. Nothing is managed on eBay through the link. It has always been over, so nobody is told that the listing just
  * ended. By itself it asks the seller about each sale; see `findCountedCards`. A card whose stock is not known here yet
