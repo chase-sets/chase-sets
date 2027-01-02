@@ -2,17 +2,25 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { tcgplayerProductKeyPattern } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { sellerMarketEvidenceRequestRetentionSeconds } from "../domain/seller-market-evidence";
 import { marketSkusSql } from "./market-skus";
+import { matchedSkuColumns, matchedSkusSql, type MatchedSku } from "./matched-skus";
 
 // A rolling-day activity report, not a pricing or publication eligibility rule.
 const windowHours = 24;
 
 // Count every in-stock product. The refresh queue can only check those with
 // both a usable product link and a SKU to read; report the difference separately.
-export async function readMarketCoverage(db: PgQueryable, accountId: string, connectionId: string, now: Date) {
+export async function readMarketCoverage(
+  db: PgQueryable,
+  accountId: string,
+  connectionId: string,
+  now: Date,
+  matched: readonly MatchedSku[] = [],
+) {
   const { rows } = await db.query<{ total: number; fresh: number; unmatched: number; latest: Date | null }>(
     `WITH stock AS (
        SELECT DISTINCT catalog_item_id FROM channels_inventory_item_facts
        WHERE account_id=$1 AND total_quantity > 0
+     ), sku_matches AS (${matchedSkusSql(5)}
      ), eligible AS (
        -- Keep the product link check in step with readDueProducts in seller-market-evidence.ts.
        SELECT stock.catalog_item_id, split_part(ref.external_key, ':', 2) AS product_id
@@ -21,7 +29,8 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
          AND stock.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
          AND CASE WHEN ref.external_key ~ '${tcgplayerProductKeyPattern}'
                   THEN split_part(ref.external_key, ':', 2)::bigint <= 2147483647 ELSE false END
-         AND EXISTS (${marketSkusSql({ catalogItemId: "stock.catalog_item_id", connectionId: "$2", accountId: "$1" })})
+         AND (stock.catalog_item_id IN (SELECT catalog_item_id FROM sku_matches)
+           OR EXISTS (${marketSkusSql({ catalogItemId: "stock.catalog_item_id", connectionId: "$2", accountId: "$1" })}))
      ), observations AS (
        SELECT r.catalog_items->>c.key AS catalog_item_id, c.key AS product_id,
          c.value::timestamptz AS observed_at
@@ -49,6 +58,7 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
       connectionId,
       new Date(now.getTime() - sellerMarketEvidenceRequestRetentionSeconds * 1000),
       new Date(now.getTime() - windowHours * 3_600_000),
+      ...matchedSkuColumns(matched),
     ],
   );
   const row = rows[0];

@@ -314,13 +314,17 @@ Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
 order history), a claim with nothing else to do may receive one request for
 in-stock items linked to a TCGplayer product and SKU, never while an earlier
-request is still answerable. During a long import of orders or card details, one
+request is still answerable. The SKU is one Inventory matched to the item in the
+seller's newest Live export, whether its listing is a draft, paused, on sale or
+not made yet, or one from Catalog or the connection's own listings. An item that
+sells out is no longer asked for. During a long import of orders or card details, one
 goes out every five minutes, after any new order. A **full read** takes one item
 with up to 100 of its latest sales; it is an item's first read, and is repeated
 every 90 days or when sales may have been missed. A **later read** takes up to three items with
 only the newest page of 25 sales each. The two take turns while both are due, so
 new items never hold up known ones. First reads start with items on sale, then
-the most recent stock change; later reads start with items whose stock changed
+the ones whose matched copies are worth most at the seller's own prices, then the
+most recent stock change; later reads start with items whose stock changed
 since their last read, as a sale changes it, then the longest unread, each no
 sooner than 20 hours after its last read. The wait for the next request counts
 from the answer, not from the request: twice the time its pages take at the
