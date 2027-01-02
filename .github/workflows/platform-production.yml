@@ -2007,6 +2007,7 @@ jobs:
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           SMOKE_SELLER_CHANGES: warn
+          SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2027,7 +2028,8 @@ jobs:
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
-      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it once.
+      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
+      # once, and scripts/smoke-account-changes.mjs makes the other changes counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2040,13 +2042,20 @@ jobs:
             kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
-              { grep -F '/api/marketplace/account/order-capacity' || true; } |
+              { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
           }
-          native="$(answered platform-api-native)"
-          typescript="$(answered platform-api)"
-          echo "Changes of the open order limit since the money smoke began (2 expected): $native answered by the native host, $typescript by the TypeScript API." |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          tell() {
+            native="$(answered platform-api-native "$3")"
+            typescript="$(answered platform-api "$3")"
+            echo "Changes of $1 since the money smoke began ($2 expected): $native answered by the native host, $typescript by the TypeScript API." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          tell "the open order limit" 2 /api/marketplace/account/order-capacity
+          tell "notification settings" 3 /api/notifications/preferences/
+          tell "which notifications were read" 2 /api/notifications/center/
+          tell "saved lists" 6 /api/collections/
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
