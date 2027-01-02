@@ -491,7 +491,9 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     finds nothing, and the job is empty. A rejection needs a reason.
 60. A review of a set's candidates takes all that can still need it just then. Its `kind` is
     `merge-candidate-promote` or `merge-candidate-defer`. Whether a candidate can take it is for the job
-    to tell.
+    to tell. A promotion is 409 `set_import_running` while the set is being imported: while it waits in a
+    batch that is queued or running, or while a provider's import for it is open, one that another sync
+    started and its own only joined included. What the sync says of itself does not count.
 61. A cancelled job begins no other candidate, and the one in progress is finished. Cancelling it again
     counts what ended since. A job that already ended is 409 `bulk_job_already_ended`, and one of another
     user, or about observations, is 404.
@@ -635,7 +637,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     job named, in `ownJobId`. A set that was never promoted has `null`. `newerCards` counts the set's promoted
     cards that need another promotion: an import changed a source record of theirs after the last finished
     promotion was queued, or that promotion failed for them. Without a finished one, a card counts when a record
-    of it differs from the reviewed one.
+    of it differs from the reviewed one. `importing` is whether an import of the set has to end before it can be
+    promoted.
 
 ## Proof
 

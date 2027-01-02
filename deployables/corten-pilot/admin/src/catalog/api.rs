@@ -465,6 +465,9 @@ pub struct ScopePromotion {
     /// The promoted cards that need another promotion; none from a Catalog API of the release before they were counted.
     #[serde(default)]
     pub newer_cards: u64,
+    /// Whether an import of the scope is queued or running, until whose end the API refuses a promotion.
+    #[serde(default)]
+    pub importing: bool,
 }
 
 /// `CatalogScopePromotion`: a scope's promotion that is queued or running, or else its last one, whoever
