@@ -694,13 +694,13 @@ fn the_rules_are_the_incumbent_text() {
             WORK_TS,
             "  async function enqueue(",
             "\n  }\n",
-            0x24fd_5067_fbb0_4e81,
+            0xb647_74f5_1f6c_aa74,
         ),
         (
             WORK_TS,
             "  async function run(",
             "\n  }\n",
-            0x3abf_3129_a412_6429,
+            0x10ff_e3e6_c861_96fa,
         ),
         (
             WORK_TS,
@@ -712,7 +712,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function applyManagedOffer(",
             "\n  }\n",
-            0x4b93_b394_6615_0426,
+            0x7275_5624_82b4_911b,
         ),
         (
             RUNTIME_TS,
