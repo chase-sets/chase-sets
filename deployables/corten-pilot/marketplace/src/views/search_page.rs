@@ -1246,7 +1246,7 @@ pub fn ShelfHeading<'a>(id: &'a str, title: &'a str, href: &'a str, action: &'a 
 #[component(css = SearchPage)]
 pub fn GameSearch<'a>(label: &'a str, game: &'a Filter) -> impl Render {
     html! {
-        <form class={Mast} method="get" action={&url::Search { terms: Terms::default() }.href()} role="search" data-catalog-mast>
+        <form class={Mast} method="get" action={&url::Search { terms: Terms::default() }.href()} role="search" aria-label={label} data-catalog-mast>
             <input type="hidden" name={&game.key()} value={&game.value}>
             <div class={Words}>
                 <label class={SearchBox {}}>

@@ -89,7 +89,13 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
                 </section>
             }
             <section class={Part} id={AllSetsId} aria-labelledby="game-sets">
-                <h2 id="game-sets" class={PartTitle {}}>{p.game_all_sets(screen.set_count as u64).to_string()}</h2>
+                <h2 id="game-sets" class={PartTitle {}}>
+                    if narrowed {
+                        {p.game_matching_sets()}
+                    } else {
+                        {p.game_all_sets(screen.set_count as u64).to_string()}
+                    }
+                </h2>
                 if screen.set_count > MANY || narrowed {
                     <form class={Narrow} method="get" action={here.at(AllSetsId)} role="search" aria-label={p.game_find()}>
                         <label for={FindSetId}>{p.game_find()}</label>
