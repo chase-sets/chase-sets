@@ -946,6 +946,8 @@ export async function publishRepresentativeListings(
     }
 
     // A retained draft already carries its creation photo evidence and fee quote; it is published, not re-created.
+    // A Damaged draft left by a run from before front and back photos were needed is refused here on every run,
+    // until both photos are added to it on its listing page.
     const retainedDraft = current.kind === "present";
     if (current.kind === "absent") {
       await services.listings.createListing(
