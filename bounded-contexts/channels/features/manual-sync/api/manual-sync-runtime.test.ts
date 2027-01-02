@@ -28,19 +28,7 @@ describe("manual-sync runtime binding", () => {
       connections: connections(activeConnection()),
       tcgplayerCsv,
       connectorFeed: { readAuthority },
-      policies: {
-        resolvePolicy: vi.fn(async (definition: { policyKey: string }) => ({
-          value:
-            definition.policyKey === "channels.tcgplayer-manual-claim-lease"
-              ? { leaseMs: 60_000 }
-              : { maxRowsPerBatch: 500 },
-          source: "fallback",
-          documentId: null,
-          effectiveFrom: null,
-          effectiveUntil: null,
-          resolvedAt: "2026-09-10T12:00:00.000Z",
-        })) as never,
-      },
+      policies: fallbackPolicies(),
       marketplaceClamp: {
         kind: "available",
         port: {
@@ -728,7 +716,7 @@ describe("listings a manual sync pauses", () => {
       db: database as never,
       connections: connections(options.connection === undefined ? activeConnection() : options.connection),
       tcgplayerCsv,
-      policies: { resolvePolicy: vi.fn() },
+      policies: fallbackPolicies(),
       marketplaceClamp: { kind: "available", port: { engage, recover } },
       now: () => "2026-09-10T12:00:00.000Z",
     });
@@ -968,6 +956,22 @@ function connections(connection: ReturnType<typeof activeConnection> | null): Ch
     getConnection: vi.fn(async () => connection),
     listConnections: unavailable,
     projectors: [],
+  };
+}
+
+function fallbackPolicies() {
+  return {
+    resolvePolicy: vi.fn(async (definition: { policyKey: string }) => ({
+      value:
+        definition.policyKey === "channels.tcgplayer-manual-claim-lease"
+          ? { leaseMs: 60_000 }
+          : { maxRowsPerBatch: 500 },
+      source: "fallback",
+      documentId: null,
+      effectiveFrom: null,
+      effectiveUntil: null,
+      resolvedAt: "2026-09-10T12:00:00.000Z",
+    })) as never,
   };
 }
 

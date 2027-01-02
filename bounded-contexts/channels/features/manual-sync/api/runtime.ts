@@ -341,7 +341,7 @@ const endedRunsHoldingListingsSql = `FROM channels_manual_sync_clamp_status AS h
           WHERE held.account_id=$1 AND held.connection_id=$2 AND held.state<>'released'
             AND run.state = ANY($3::text[])`;
 
-/** Nothing is paused for such a run. What an earlier release paused for it goes back on sale in the same step. */
+/** Nothing is paused for such a run. What an earlier release paused for it is offered back; the panel shows what stays. */
 async function endRunWithNothingToSend(
   dependencies: ManualSyncRuntimeDependencies,
   input: Readonly<{ accountId: string; connectionId: string }>,

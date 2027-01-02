@@ -13518,6 +13518,17 @@ impl ManualSyncPanel {
     pub fn allows(&self, action: &str) -> bool {
         self.actions.iter().any(|a| a == action)
     }
+
+    /// Channels ended the run because none of its changes has a row to send.
+    pub fn nothing_to_send(&self) -> bool {
+        self.composed_listing_count == 0
+            && self.run.as_ref().is_some_and(|run| run.state == "abandoned" && !run.members.is_empty())
+    }
+
+    /// Whether the run left a change out, as opposed to finding it at TCGplayer already.
+    pub fn left_out(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.members.iter().any(|member| member.refusal_reason.is_some()))
+    }
 }
 
 /// Whether a paired connector authorizes inbound data (`live`), and why not (`dark`).
@@ -13537,6 +13548,14 @@ pub struct SyncRun {
     pub state: String,
     pub lease_expires_at: String,
     pub upload_attempted_at: Option<String>,
+    pub members: Vec<SyncRunMember>,
+}
+
+/// One change a run took up, and why it is not in the file if it isn't.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncRunMember {
+    pub refusal_reason: Option<String>,
 }
 
 /// The Staged snapshot a run awaiting verification is checked against.
@@ -13599,7 +13618,7 @@ pub fn instant_now() -> String {
 pub trait ManualSyncCalls {
     async fn manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// Compose a Staged batch from the claimed publication work.
-    async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError>;
+    async fn compose_manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// Put back on sale what earlier syncs left paused: the panel after it, which says if any still are.
     async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// A run's bodiless write: `retry-clamp`, `release` or `validation-cancelled`.
@@ -13637,9 +13656,9 @@ impl ManualSyncCalls for Caller<'_> {
         self.read(&manual_sync_path(id), CHANNELS).await
     }
 
-    async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError> {
+    async fn compose_manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError> {
         let path = format!("{}/compose", manual_sync_path(id));
-        self.write::<serde_json::Value>(self.request(Method::POST, &path, CHANNELS)).await.map(|_| ())
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS)).await?.0)
     }
 
     async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError> {

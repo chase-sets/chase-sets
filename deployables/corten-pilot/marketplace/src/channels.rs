@@ -168,6 +168,8 @@ pub enum ManualSaid {
     Invalid,
     /// Compose needs a Staged export newer than the last verified run.
     StagedBasis,
+    /// None of the changes has a row for a file. The panel says why from its run.
+    NothingToSend,
     /// Some listings an earlier sync paused could not be put back on sale.
     StillPaused,
     /// An export's ingest, with Channels' receipt.
@@ -1039,8 +1041,8 @@ pub(crate) async fn extension_pairing_state(
 }
 
 /// A manual sync write Channels refused: signed out goes to sign in, a forbidden or missing
-/// connection is its status, Compose without a newer Staged export says to ingest one, and the
-/// rest is the page saying the action failed (422, or 502 when Channels failed).
+/// connection is its status, Compose without a newer Staged export says to ingest one, a run without
+/// a row to download says there is nothing to send, and the rest is the page saying the action failed (422, or 502 when Channels failed).
 async fn manual_refused(
     req: &Req,
     viewer: &Viewer,
@@ -1056,6 +1058,7 @@ async fn manual_refused(
             tracing::warn!("a manual sync write was refused: {error}");
             let said = match error.code() {
                 Some("staged-basis-stale" | "staged-basis-unavailable") => ManualSaid::StagedBasis,
+                Some("nothing-to-send") => ManualSaid::NothingToSend,
                 _ => ManualSaid::Failed,
             };
             manual_page(req, viewer, config, headers, id, said, refusal_status(status)).await
@@ -1080,7 +1083,12 @@ pub(crate) async fn manual_sync(
     let id: &str = &route.id;
     let caller = config.platform.caller(&headers, config.proto, None);
     let outcome = match (form.intent.as_str(), form.run()) {
-        ("compose", _) => caller.compose_manual_sync(id).await,
+        ("compose", _) => match caller.compose_manual_sync(id).await {
+            Ok(panel) if panel.nothing_to_send() => {
+                return manual_page(&req, &viewer, &config, &headers, id, ManualSaid::NothingToSend, StatusCode::OK).await;
+            }
+            answered => answered.map(|_| ()),
+        },
         ("resume-listings", _) => match caller.resume_paused_listings(id).await {
             Ok(panel) if panel.listings_paused => {
                 return manual_page(&req, &viewer, &config, &headers, id, ManualSaid::StillPaused, StatusCode::CONFLICT).await;
