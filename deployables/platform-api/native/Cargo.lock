@@ -2262,7 +2262,6 @@ version = "0.1.0"
 name = "chase-sets-pricing-repricing-round-inputs"
 version = "0.1.0"
 dependencies = [
- "chase-sets-pricing-js-math",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
  "serde",

@@ -499,7 +499,7 @@ fn the_incumbent_sources_are_the_ones_ported() {
             DRY_RUN_TS,
             "const processNextDryRunJob = async (",
             "\n  return {\n",
-            0xfdfd_f9c5_1d84_17a6,
+            0x27f9_ec2a_4b04_4bd1,
         ),
         (
             HEALTH_TS,

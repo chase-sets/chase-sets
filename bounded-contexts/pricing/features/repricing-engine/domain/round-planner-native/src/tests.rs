@@ -142,6 +142,76 @@ fn listing_goals_decide_as_the_pinned_app_did() {
     }
 }
 
+/// The cases of `goal-registry.test.ts`.
+#[test]
+fn a_price_beside_an_unread_one_that_may_earn_more_is_no_price() {
+    let free = json!({
+        "platformFeeRelativeBps": 0,
+        "platformFeeFixedPerUnitAmount": "0.00",
+        "platformFeeCapPerUnitAmount": null,
+        "sellerHandlingRelativeBps": 0,
+        "sellerHandlingFixedPerUnitAmount": "0.00",
+        "sellerHandlingCapPerUnitAmount": null,
+    });
+    let economics = terms(&free, &json!(0.005));
+    let point = |percentile: i32, price: &str, exact: Option<f64>, days: f64, unread: bool| {
+        let mut point = json!({
+            "percentile": percentile,
+            "priceAmount": price,
+            "buyerArrivalIntervalDays": days * 0.5 / std::f64::consts::LN_2,
+            "competingSellerCount": 1,
+            "storeWinShare": 0.5,
+            "medianSellDays": if unread { None } else { Some(days) },
+            "qualifyingSaleCount": 10,
+            "historyCapped": false,
+            "hopeless": false,
+            "supplyStatus": "observed",
+        });
+        if let Some(exact) = exact {
+            point["exactPrice"] = exact.into();
+        }
+        if unread {
+            point["competingSellerCount"] = Value::Null;
+            point["storeWinShare"] = Value::Null;
+            point["storeWinShareAtMost"] = json!(0.5);
+            point["supplyStatus"] = "truncated".into();
+        }
+        point
+    };
+    let solved = |points: &[Value]| {
+        let served = json!({ "currencyCode": "USD", "version": 1, "points": points });
+        let served = DemandCurve::deserialize(&served).unwrap();
+        let goal = Goal::find("profit-per-day", 1.0).unwrap();
+        let curve = Curve::new(&served).unwrap();
+        let solved = goal
+            .solve(&curve, Some(&economics), &Map::new(), 0)
+            .unwrap();
+        solved.map_or_else(
+            |reason| reason.reason().to_owned(),
+            |decision| decision.selected_price_amount,
+        )
+    };
+    let beside = |days: f64| {
+        solved(&[
+            point(40, "10.00", None, 2.0, false),
+            point(60, "11.00", None, 24.0, false),
+            point(80, "30.00", None, days, true),
+        ])
+    };
+    // $10 after 2 days is worth $9.90 and $30 after 224 days $9.79, but $20.50 after
+    // 124 days would be worth $11.03.
+    assert_eq!(beside(224.0), "curve-feature-missing:storeWinShare");
+    assert_eq!(beside(2_240.0), "10.02");
+    // Of the cents between $0.11 and $0.16 only $0.13 is worth more than the best
+    // read price.
+    let cents = [
+        point(40, "0.10", Some(0.099), 2.0, false),
+        point(60, "0.11", Some(0.106), 25.0, false),
+        point(80, "0.16", Some(0.156), 99.0, true),
+    ];
+    assert_eq!(solved(&cents), "curve-feature-missing:storeWinShare");
+}
+
 /// The TypeScript's own answers on x86-64 Linux, for weeks on either side of
 /// every edge: one begins after the price, one straddles the start of each window,
 /// and one ends on the day each window starts.
@@ -278,6 +348,40 @@ fn with_scenario<T>(name: &str, run: impl FnOnce(Vec<Member>) -> T) -> T {
         })
         .collect();
     run(members)
+}
+
+#[test]
+fn a_listing_whose_dearer_competitors_were_not_all_read_is_held() {
+    let plan = with_scenario("matched", |mut members| {
+        let held = members
+            .iter_mut()
+            .find(|own| own.listing_id == "lst_portfolio_06")
+            .unwrap();
+        let mut served = held.curve.unwrap().served.clone();
+        let mut unread = served.points.last().unwrap().clone();
+        unread.competing_seller_count = None;
+        unread.store_win_share = None;
+        unread.median_sell_days = None;
+        unread.store_win_share_at_most = Some(0.1);
+        unread.price_amount = "99.00".to_owned();
+        unread.supply_status = SupplyStatus::Truncated;
+        served.points.push(unread);
+        let curve = Curve::new(&served).unwrap();
+        let held = Member {
+            listing_id: "lst_portfolio_06",
+            current: held.current,
+            curve: Some(&curve),
+            constraint: None,
+        };
+        let goal = Goal::find("hold-value", 1.0).unwrap();
+        goal.plan_portfolio("USD", vec![held], &Map::new())
+    });
+    let held = &plan.unwrap().outcome.listings[0];
+    assert_eq!(held.plan_price_amount.is_some(), true);
+    assert_eq!(
+        held.decision.as_ref().unwrap_err().reason(),
+        "curve-feature-missing:storeWinShare"
+    );
 }
 
 #[test]
@@ -566,14 +670,14 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export type GoalCurveFeature",
                 "const GOAL_ID_PATTERN",
             ),
-            9584,
-            0x8251_1fdb_bdb6_c804,
+            9757,
+            0xea0f_fb02_7ade_9e38,
         ),
         (
             "curve math",
             include_str!("../../../../repricing-policies/domain/goals/curve-math.ts"),
-            11541,
-            0x7346_3ecc_1981_1729,
+            13512,
+            0x2680_0837_2443_65e5,
         ),
         (
             "fixed-percentile",
@@ -590,8 +694,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "profit-per-day",
             include_str!("../../../../repricing-policies/domain/goals/profit-per-day.ts"),
-            1799,
-            0x3e45_e47f_7694_2f65,
+            3391,
+            0xd676_27cb_cbdc_3df2,
         ),
         (
             "portfolio goal",
@@ -650,8 +754,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "portfolio",
             include_str!("../../../../repricing-policies/domain/portfolio/portfolio.ts"),
-            13114,
-            0x3b83_ce38_56f0_36c5,
+            13325,
+            0xb085_44cf_71b3_eb6c,
         ),
         (
             "searches",
@@ -688,8 +792,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export type SupplyStatus",
                 "export type CurveSupply",
             ),
-            422,
-            0x943a_1df2_0337_471e,
+            716,
+            0x5d20_e4a9_ae67_79bc,
         ),
         (
             "served curve",

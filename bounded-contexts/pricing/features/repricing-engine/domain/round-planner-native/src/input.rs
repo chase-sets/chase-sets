@@ -144,6 +144,12 @@ pub struct DemandCurve {
 pub struct CurvePoint {
     pub percentile: f64,
     pub price_amount: String,
+    /// The price before it is rounded to the cent, of a curve that was never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_price: Option<f64>,
+    /// Where supply was read only in part: the win share if no seller is left unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_win_share_at_most: Option<f64>,
     pub buyer_arrival_interval_days: Option<f64>,
     pub competing_seller_count: Option<f64>,
     pub store_win_share: Option<f64>,

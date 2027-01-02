@@ -11,6 +11,7 @@ pub mod opening;
 pub mod policy;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+#[cfg(feature = "native-postgres")]
 pub mod private_curve;
 pub mod shipping;
 

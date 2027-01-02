@@ -58,13 +58,17 @@ const OWN_NAMES: &str = "SELECT place, jsonb_agg(name)->0
      HAVING count(*) = 1";
 /// `Evidence` of each seller, item and currency. One sale can be in several reads,
 /// and one read can show several alike, so it counts as often as it was in the
-/// read that showed the most. The order decides between sales of one time.
+/// read that showed the most. The order decides between sales of one time. A
+/// complete read saw every sale the provider shows, which go back further than any
+/// curve. Every other read, and one that got as many as the provider ever returns,
+/// saw all of them back to its oldest.
 const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
        'sales', COALESCE((
          SELECT jsonb_agg(jsonb_build_object(
              'condition', provider_condition,
              'variant', provider_variant,
              'language', provider_language,
+             'listingType', listing_type,
              'quantity', quantity,
              'unitCents', (unit_price_amount * 100)::bigint,
              'shippingCents', (shipping_amount * 100)::bigint,
@@ -112,6 +116,27 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
            AND unit_price_amount IS NOT NULL
            AND sold_at BETWEEN $4::text::timestamptz - interval '24 hours'
              AND $5::text::timestamptz + interval '24 hours'
+       ), '[]'),
+       'salesWindows', COALESCE((
+         SELECT jsonb_agg(jsonb_build_array(
+             floor(extract(epoch FROM sale.since) * 1000)::bigint,
+             floor(extract(epoch FROM captured_at) * 1000)::bigint
+           ) ORDER BY captured_at, request_id)
+         FROM pricing_seller_market_captures AS capture
+         CROSS JOIN LATERAL (
+           SELECT CASE WHEN capture.sales_coverage = 'complete' AND count(*) < 100
+             THEN $4::text::timestamptz ELSE min(sold_at) END AS since
+           FROM pricing_seller_market_sales
+           WHERE request_id = capture.request_id
+             AND provider_product_id = capture.provider_product_id
+         ) AS sale
+         WHERE seller_account_id = scopes.seller
+           AND catalog_item_id = scopes.item
+           AND currency_code = scopes.currency
+           AND sales_status = 'observed'
+           AND sales_coverage NOT IN ('inconsistent','unknown')
+           AND captured_at BETWEEN $4::text::timestamptz AND $5::text::timestamptz
+           AND sale.since IS NOT NULL
        ), '[]'),
        'supply', (
          SELECT jsonb_build_object(
@@ -167,7 +192,7 @@ pub(super) async fn curves(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let since = before(at, policies.demand_curve.history_days as f64)?;
+    let since = before(at, policies.history_days() as f64)?;
     let (items, ids) = keys(products);
     let shared = names(&rows(handler, SHARED_NAMES, &[&items, &ids, &since, &at]).await?)?;
 

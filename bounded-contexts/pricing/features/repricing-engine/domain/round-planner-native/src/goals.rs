@@ -21,6 +21,15 @@ use crate::{
 /// Log-spaced sell times `profit-per-day` scores before it refines the best.
 const BEST_RETURN_SAMPLES: usize = 64;
 
+/// How often a stretch beside an unread price is halved to rule it out. What is
+/// left then counts as possible.
+const UNREAD_STRETCH_HALVINGS: usize = 12;
+
+/// Why a goal has no price where the best may be one whose competitors were not
+/// all read.
+pub(crate) const UNREAD_SUPPLY: GoalUnavailable =
+    GoalUnavailable::CurveFeatureMissing(Feature::StoreWinShare);
+
 /// The longest horizon a goal may name: `hopelessHorizonDays` of the compiled
 /// Demand Curve policy.
 pub(crate) const LONGEST_HORIZON_DAYS: f64 = 365.0;
@@ -309,6 +318,13 @@ impl Goal {
             Ok(point) => point,
             Err(reason) => return Ok(Err(reason)),
         };
+        if self
+            .required_curve_features
+            .contains(&Feature::StoreWinShare)
+            && views.reaches_unread_supply(requested.price)
+        {
+            return Ok(Err(UNREAD_SUPPLY));
+        }
         let price = to_cent(requested.price);
         let read_back = views.read_back(price);
         let net = match terms {
@@ -396,18 +412,52 @@ fn profit_per_day(curve: &Views, _: &Parameters, terms: Option<&Terms>) -> Resul
         minimum_days: first.days,
         maximum_days: last.days,
     };
-    let best = search::maximize(&search::log_spaced(waits, BEST_RETURN_SAMPLES), |days| {
-        let net = net_proceeds(at_sell_time(points, days).price, terms)?;
-        Ok(if net > 0.0 {
+    let discounted = |net: f64, days: f64| {
+        if net > 0.0 {
             net * exp(-hurdle * days)
         } else {
             net
-        })
+        }
+    };
+    let best = search::maximize(&search::log_spaced(waits, BEST_RETURN_SAMPLES), |days| {
+        let net = net_proceeds(at_sell_time(points, days).price, terms)?;
+        Ok(discounted(net, days))
     })?
     .ok_or_else(|| {
         Refusal::thrown("Profit per day needs finite Net Proceeds and Daily Return Hurdle.")
     })?;
-    Ok(Ok(at_sell_time(points, best)))
+    // A price whose competitors were not all read may be the best one. It is not
+    // when it earns less even without them.
+    let better_wait = if hurdle < 0.0 {
+        number::max
+    } else {
+        number::min
+    };
+    let worth = |point: &Point| -> Result<(f64, f64)> {
+        let days = point.median_sell_days.unwrap_or(f64::NAN);
+        Ok((net_proceeds(point.price, terms)?, days))
+    };
+    for stretch in curve.unread_stretches() {
+        // The parts still to rule out, the lower one last.
+        let mut parts = vec![(0.0, 1.0, UNREAD_STRETCH_HALVINGS)];
+        while let Some((from, to, halvings)) = parts.pop() {
+            let (low, low_days) = worth(&stretch.at(from))?;
+            let (high, high_days) = worth(&stretch.at(to))?;
+            // No price between is worth more than the better net of the two ends
+            // after the better of their waits.
+            let most = discounted(number::max(low, high), better_wait(low_days, high_days));
+            if most <= best.value {
+                continue;
+            }
+            if halvings == 0 || discounted(high, high_days) > best.value {
+                return Ok(Err(UNREAD_SUPPLY));
+            }
+            let middle = (from + to) / 2.0;
+            parts.push((middle, to, halvings - 1));
+            parts.push((from, middle, halvings - 1));
+        }
+    }
+    Ok(Ok(at_sell_time(points, best.horizon_days)))
 }
 
 /// The horizon at which the portfolio lists for what it lists for today.
@@ -461,7 +511,7 @@ fn cash_target(portfolio: &Portfolio, parameters: &Parameters) -> Result<Resolut
             let best = search::maximize(&horizons, value)?.ok_or_else(|| {
                 Refusal::thrown("Cannot read properties of undefined (reading 'argument')")
             })?;
-            (best, value(best)?)
+            (best.horizon_days, best.value)
         }
     };
     let values = samples.iter().map(|sample| sample.value);
