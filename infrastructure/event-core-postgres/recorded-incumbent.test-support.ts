@@ -112,8 +112,10 @@ export async function openRecordedIncumbent(
     const entry: Entry = { head };
     const at = entries.push(entry) - 1;
     if (accepts) {
-      const old = kept!.entries.find((recorded) => nameOf(recorded.head) === nameOf(head));
-      // A run that is new has no result yet. Where the spec looks at one, it is written into the file by hand.
+      // The same statement sent for the third time has the third answer. A run is found without its source events.
+      const sent = (held: Entry) => nameOf(held.head) === nameOf(head);
+      const old = kept!.entries.filter(sent)[entries.filter(sent).length - 1];
+      // A run that is new has no result yet. Where the spec looks at one, it has to be put into the file before.
       if (old || head.startsWith(heading)) entry.outcome = old?.outcome ?? { kind: "value", value: "null" };
     } else if (alone) {
       const recorded = kept!.entries[at];
@@ -205,7 +207,8 @@ export async function openRecordedIncumbent(
         throw new Error(
           `${basename(file)} ${firstDifference(before, body)} ${other ? `PostgreSQL ${kept.majors[0]} wrote it.` : again}`,
         );
-      if (mode !== "write" || (kept && !differs && kept.author !== author)) return;
+      const whole = kept?.majors.length === majors.length;
+      if (mode !== "write" || (whole && !differs && kept.author !== author)) return;
       const written = majors.filter((major) => major === config.major || (!differs && kept?.majors.includes(major)));
       writeFileSync(file, `${title}\nfrom ${author} on PostgreSQL ${written.join(" ")}\n${body}`);
     },

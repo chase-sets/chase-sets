@@ -305,9 +305,13 @@ sides and still need something of TypeScript's. The workflow `Native Parity` doe
 
 Once the TypeScript is gone, leave `incumbent` out, and with it whatever the test writes there through a connection of its
 own. The test then always runs alone. For a new case, a changed schema or an intended change of the native side, run it
-with `write` on both servers: the rows then come from the native side and the results of `ran` from the last file (a new
-one is `null`, and is written into the file by hand where the test looks at it). Nothing but the file's diff then says
-whether those rows are right, so check each changed one against the rule. The file's second line says who wrote it.
+with `write` on both servers: the rows then come from the native side and the results of `ran` from the last file. Nothing
+but the file's diff then says whether those rows are right, so check each changed one against the rule.
+
+- A new `ran` has no result in the last file and returns `null`. Where the test looks at it, put it into the file before
+  the run, as two lines ahead of `## end`: `## ` and its label, then two spaces and the result as JSON.
+- The file's second line says who wrote it. If you change a result by hand, make it `from the native side`.
+- The first line names the test. Change it with the test's name.
 
 The file cannot show the handover between the two, two workers that meet on one lease, or a value the native side leaves
 to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend

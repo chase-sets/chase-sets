@@ -13,14 +13,14 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 const file = () => join(folder, "pages-native-runner-parity.db.recorded.txt");
-const pool = (answer: (sql: string, values: readonly unknown[]) => unknown[]): PgTransactionalPool =>
+const pool = (answer: (sql: string) => unknown[], changed: (sql: string) => number = () => 1): PgTransactionalPool =>
   ({
     connect: async () => {
       throw new Error("not in this test");
     },
-    query: async (sql: string, values: readonly unknown[] = []) => {
-      const rows = answer(sql, values);
-      return { rows, rowCount: /^\s*select/iu.test(sql) ? rows.length : 2 };
+    query: async (sql: string) => {
+      const rows = answer(sql);
+      return { rows, rowCount: /^\s*select/iu.test(sql) ? rows.length : changed(sql) };
     },
   }) as unknown as PgTransactionalPool;
 
@@ -41,6 +41,7 @@ async function spec(
   let pages: Page[] = [];
   const nativePages: Page[] = [];
   const ran: string[] = [];
+  let left = 2;
   const kept = await openRecordedIncumbent({
     spec: pathToFileURL(join(folder, "pages-native-runner-parity.db.test.ts")).href,
     major,
@@ -56,7 +57,14 @@ async function spec(
       if (!sql.startsWith("SELECT")) throw new Error("the record changes nothing natively");
       return [...nativePages];
     }),
-    ...(gone ? {} : { incumbent: pool((sql) => (sql.startsWith("SELECT") ? pages : [])) }),
+    ...(gone
+      ? {}
+      : {
+          incumbent: pool(
+            (sql) => (sql.startsWith("SELECT") ? pages : []),
+            (sql) => (sql.startsWith("DELETE") ? left-- : 1),
+          ),
+        }),
   });
   const seen: unknown[] = [];
   for (const step of steps) {
@@ -72,7 +80,8 @@ async function spec(
     );
     seen.push((await kept.pool.query("SELECT * FROM pages ORDER BY id")).rows);
   }
-  seen.push((await kept.pool.query("DELETE FROM pages WHERE id=$1", ["a"])).rowCount);
+  for (let again = 0; again < 2; again++)
+    seen.push((await kept.pool.query("DELETE FROM pages WHERE id=$1", ["a"])).rowCount);
   await kept
     .ran("refused", () => Promise.reject(new Error("no such page")))
     .catch((error: Error) => seen.push(error.message));
@@ -120,6 +129,8 @@ describe("a recorded incumbent", () => {
         row("b"),
         "delete pages #",
         "  changed 2",
+        "delete pages #",
+        "  changed 1",
         "",
         "## refused, after 1 events one",
         '  threw "no such page"',
@@ -165,7 +176,20 @@ describe("a recorded incumbent", () => {
     // Results of earlier runs are kept, and a new run has none.
     expect([0, 2, 4].map((at) => after.seen[at])).toEqual([before.seen[0], before.seen[2], null]);
     expect(after.seen[5]).toEqual(["a", "b", "c"].map((id) => ({ id, at: 1 })));
-    expect(after.seen.slice(6)).toEqual([2, "no such page"]);
+    expect(after.seen.slice(6)).toEqual([2, 1, "no such page"]);
+  });
+
+  it("takes the result of a new run that was put into the file before", async () => {
+    await spec("write", 16);
+    // Half a record is made whole by the native side, which then vouches for it.
+    await spec("write", 18, { gone: true });
+    const half = readFileSync(file(), "utf8");
+    expect(half).toContain("from the native side on PostgreSQL 16 18\n");
+    writeFileSync(file(), half.replace("## end", '## c\n  {"processed":3}\n\n## end'));
+    const change = { gone: true, steps: ["a", "b", "c"] };
+    for (const major of [16, 18]) expect((await spec("write", major, change)).seen[4]).toEqual({ processed: 3 });
+    expect(readFileSync(file(), "utf8")).toContain('## c, after 1 events one\n  {"processed":3}\n');
+    expect((await spec("", 18, change)).seen[4]).toEqual({ processed: 3 });
   });
 
   it("tells a changed fixture as one", async () => {
