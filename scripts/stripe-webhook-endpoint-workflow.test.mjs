@@ -132,13 +132,35 @@ describe("production Stripe webhook endpoint creation workflow", () => {
 
   it("keeps credentials step-scoped and pipes the signing secret only to the production GitHub secret", () => {
     expect(createWorkflow).toContain("STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}");
-    expect(createWorkflow).toContain("GH_TOKEN: ${{ secrets.ENVIRONMENT_SECRETS_TOKEN }}");
+    expect(createStep.env.GH_TOKEN).toBe(
+      "${{ (inputs.operation == 'create-canonical' || inputs.phase == 'prepare') && secrets.ENVIRONMENT_SECRETS_TOKEN || '' }}",
+    );
     expect(createWorkflow).not.toContain("GH_TOKEN: ${{ github.token }}");
     expect(createWorkflow).toContain('pnpm run ops stripe:webhook-endpoint -- "${args[@]}"');
     expect(createWorkflow).toContain("- create-canonical");
     expect(createWorkflow).toContain("- replace-version");
     expect(createWorkflow).toContain(' --phase "$PHASE"');
     expect(createWorkflow).toContain("STRIPE_WEBHOOK_SECRET_PREVIOUS: ${{ secrets.STRIPE_WEBHOOK_SECRET_PREVIOUS }}");
+  });
+
+  it("requires an on-demand GitHub token before running either signing-key write, not for completion", () => {
+    for (const [operation, phase] of [
+      ["create-canonical", "complete"],
+      ["replace-version", "prepare"],
+    ]) {
+      const inputs = { OPERATION: operation, PHASE: phase };
+      const rejected = runCompletionShell(tmpdir(), inputs);
+      expect(rejected.status, rejected.error?.message ?? rejected.stderr).toBe(1);
+      expect(rejected.stderr).toContain("Missing production ENVIRONMENT_SECRETS_TOKEN");
+      expect(rejected.stderr).toContain("one-day fine-grained GitHub token");
+      expect(rejected.stdout).toBe("");
+      const allowed = runCompletionShell(tmpdir(), { ...inputs, GH_TOKEN: "synthetic" });
+      expect(allowed.status, allowed.error?.message ?? allowed.stderr).toBe(0);
+      expect(allowed.stdout).toContain(operation);
+    }
+    const completion = runCompletionShell(tmpdir());
+    expect(completion.status, completion.error?.message ?? completion.stderr).toBe(0);
+    expect(completion.stdout).toContain("complete");
   });
 
   it("uses only a step-scoped capture, bounds bytes, and removes the runner file on failure", () => {
@@ -160,7 +182,7 @@ describe("production Stripe webhook endpoint creation workflow", () => {
         expect(rejected.stderr).toContain("1 to 49152 bytes");
         expect(rejected.stdout).toBe("");
       }
-      const prepare = runCompletionShell(directory, { ...optedIn, PHASE: "prepare" });
+      const prepare = runCompletionShell(directory, { ...optedIn, PHASE: "prepare", GH_TOKEN: "synthetic" });
       expect(prepare.status, prepare.error?.message ?? prepare.stderr).toBe(1);
       expect(prepare.stderr).toContain("only allowed for replace-version completion");
       const failed = runCompletionShell(directory, {

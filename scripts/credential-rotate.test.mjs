@@ -122,7 +122,7 @@ const INVENTORY = inventoryOf([
     pairedWith: ["PAIR_ACCESS_ID"],
     proofWorkflows: ["platform-credential-health.yml", "representative-catalog-snapshot.yml"],
   }),
-  entry("REPO_TOKEN", { scope: "repository", proofWorkflows: ["project-status-sync.yml"] }),
+  entry("REPO_TOKEN", { scope: "repository", proofWorkflows: ["platform-credential-health.yml"] }),
   entry("STRIPE_LIKE_PUBLISHABLE", { scope: ENVIRONMENTS, pairedWith: ["STRIPE_LIKE_SECRET"] }),
   entry("STRIPE_LIKE_SECRET", { scope: ENVIRONMENTS, pairedWith: ["STRIPE_LIKE_PUBLISHABLE"] }),
   entry("TIED_TO_AUTOMATIC", { scope: ["staging"], pairedWith: ["TIED_TO_AUTOMATIC_PARTNER"] }),
@@ -608,7 +608,7 @@ describe("AC4: proof dispatch and --dry-run", () => {
     respondWithRunUrls((call) => (call.args[0] === "workflow" ? { code: 1, stderr: "HTTP 403\n" } : undefined));
     const result = await rotate(["--secret", "REPO_TOKEN"]);
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("gh workflow run project-status-sync.yml --ref main failed (exit 1)");
+    expect(result.stderr).toContain("gh workflow run platform-credential-health.yml --ref main failed (exit 1)");
     expect(result.output).not.toContain(RUN_URL);
   });
 

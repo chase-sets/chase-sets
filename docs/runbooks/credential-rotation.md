@@ -123,7 +123,6 @@ Examples:
 - `pnpm run ops -- credential:rotate --secret DIGITALOCEAN_READONLY_TOKEN`: checks `/v2/account`, writes `production`, dispatches `platform-credential-health.yml` and `platform-digitalocean-drift-digest.yml`.
 - `pnpm run ops -- credential:rotate --secret SPACES_ACCESS_ID`: prompts for the access key, then `SPACES_SECRET_KEY`, checks the pair together, and writes both to `merge-gate`, `preview`, `production` and `staging` in turn.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
-- `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks the token against GitHub `/user` and writes the repository secret.
 - `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID`: prompts for the access key, then `STAGING_RUNTIME_SPACES_SECRET_KEY`, checks the pair against staging's bucket, and writes both to `staging`.
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.

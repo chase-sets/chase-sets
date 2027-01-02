@@ -1118,7 +1118,8 @@ describe("platform credential health workflow (AC4)", () => {
     ["a dropped environment row", (mutant) => mutant.jobs.liveness.strategy.matrix.scope.pop()],
     [
       "a secret exposed to every row",
-      (mutant) => (mutant.jobs.liveness.steps[1].env.PROJECTS_TOKEN = "${{ secrets.PROJECTS_TOKEN }}"),
+      (mutant) =>
+        (mutant.jobs.liveness.steps[1].env.DIGITALOCEAN_READONLY_TOKEN = "${{ secrets.DIGITALOCEAN_READONLY_TOKEN }}"),
     ],
     [
       "an agent-only secret bound in the workflow",
