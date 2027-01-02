@@ -6,7 +6,7 @@ use super::{Handler, command, get, records};
 use crate::{
     Candidate, Refusal, Unread, come,
     edit::{EDIT_NONE, Operation, Row, edited},
-    extension::{Blueprint, Extension},
+    extension::{Blueprint, Extension, MISSING_SIZE},
     item::{STREAM, State},
     lifecycle::{self, Action, CHOOSE_ONE, Subject},
     progress,
@@ -47,9 +47,15 @@ async fn extension(
             .target_stream(&format!("catalog.blueprint-{to}"))
             .await?,
     );
-    Ok(current
+    let Some(proof) = current
         .zip(next)
-        .and_then(|(a, b)| a.extension(&b, from, to)))
+        .and_then(|(a, b)| a.extension(&b, from, to))
+    else {
+        return Ok(None);
+    };
+    let statement = handler.prepare(MISSING_SIZE).await?;
+    let missing = handler.query(&statement, &[&from, &to]).await?;
+    Ok(Some(proof.with_sizes(missing.is_empty())))
 }
 
 const BEGUN: &str =

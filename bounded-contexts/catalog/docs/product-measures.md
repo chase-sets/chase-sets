@@ -42,7 +42,11 @@ Releases before these events wrote their own seeded values on every bootstrap. A
 
 Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when its Blueprint changes, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
 
-Before moving an active item, publish its new Blueprint and wait for the Blueprint projection to catch up. A missing or draft Blueprint stalls this reaction for every card. Wait until the release that handles Blueprint assignments is complete and no older worker remains in the environment. An older worker, including one brought back by a rollback, can advance the checkpoint past an assignment without resolving it. A later Category or Field change on that item, or a sweep of its new Blueprint, repairs a missed assignment.
+Before moving an active item, publish its new Blueprint, its size profiles and its title template. Wait for their projections to catch up. A missing or draft Blueprint stalls this reaction for every card. Each active size profile specific to the source must have a destination or global profile with the same or fewer requirements on Categories, Fields and Options. Set up sizes for the new choices too. On staging, compare the actual pair of Pokemon Blueprints: only the original wrapper option should differ. Check the live photo policy before the first move: rules scoped to the ordinary Blueprint do not cover the new one.
+
+Use separate profiles for raw and graded cards and compare their sizes on both Blueprints before moving a card.
+
+Wait until the release that handles Blueprint assignments is complete and no older worker remains in the environment. An older worker, including one brought back by a rollback, can advance the checkpoint past an assignment without resolving it. A later Category or Field change on that item, or a sweep of its new Blueprint, repairs a missed assignment.
 
 A changed Blueprint or profile, or a change to when an Option applies, gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
 

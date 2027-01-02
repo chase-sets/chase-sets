@@ -195,9 +195,11 @@ fn code(error: &StoreError) -> &'static str {
     match error {
         StoreError::Conflict => "concurrency_conflict",
         StoreError::PayloadTooLarge => "payload_too_large",
-        StoreError::Repeated | StoreError::History | StoreError::TooLong | StoreError::Db(_) => {
-            "infrastructure_failure"
-        }
+        StoreError::Unstorable
+        | StoreError::Repeated
+        | StoreError::History
+        | StoreError::TooLong
+        | StoreError::Db(_) => "infrastructure_failure",
     }
 }
 

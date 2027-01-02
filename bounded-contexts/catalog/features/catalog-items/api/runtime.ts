@@ -15,6 +15,7 @@ import {
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
 import type { BlueprintId, CategoryId } from "../../../ids";
 import { canExtendBlueprint } from "../../blueprints/api/extensions";
+import { keepsMeasureCoverage } from "../../product-measures/read-model/queries";
 import {
   createBulkLifecycleOperations,
   type BulkLifecycleOperations,
@@ -211,6 +212,7 @@ export type BulkEditCatalogItemCandidate = Readonly<{
 export type BulkEditCatalogItemPreview = Readonly<{
   mode: BulkSelection<CatalogItemListParams>["mode"];
   action: BulkEditCatalogItemAction;
+  warning?: string;
   item_ids: readonly string[];
   total: number;
   ready_count: number;
@@ -381,6 +383,14 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
   };
 }
 
+async function moveRefusal(deps: CatalogRuntimeDeps, from: string, to: string): Promise<string | null> {
+  if (from === to) return "Catalog Item already uses that blueprint.";
+  if (!(await canExtendBlueprint(deps.eventStore, from, to))) return incompatibleBlueprint;
+  return (await keepsMeasureCoverage(deps.db, from, to))
+    ? null
+    : "The new blueprint needs size profiles for every product the current blueprint covers.";
+}
+
 function createCatalogItemCommandHandler(
   deps: CatalogRuntimeDeps,
   repository: AggregateRepository<CatalogItemState, CatalogItemEvent>,
@@ -390,12 +400,12 @@ function createCatalogItemCommandHandler(
     if (input.command.type === "AssignBlueprintToCatalogItem") {
       const { state, version } = await repository.load(input.streamId);
       const { blueprintId } = input.command;
-      const extendsBlueprintId =
-        state.status === "active" &&
-        state.blueprintId &&
-        (await canExtendBlueprint(deps.eventStore, state.blueprintId, blueprintId))
-          ? state.blueprintId
-          : undefined;
+      let extendsBlueprintId: BlueprintId | undefined;
+      if (state.status === "active" && state.blueprintId && !input.command.selectedAsDraft) {
+        const reason = await moveRefusal(deps, state.blueprintId, blueprintId);
+        if (reason) throw new CatalogDomainError(reason);
+        extendsBlueprintId = state.blueprintId;
+      }
       return aggregateCommandHandler({
         ...input,
         expectedVersion: input.expectedVersion ?? version,
@@ -998,6 +1008,9 @@ async function previewBulkEdit(
   return {
     mode: selection.mode,
     action: normalizedOperation.action,
+    ...(normalizedOperation.action === "assignBlueprint" && candidates.some((row) => row.status === "active")
+      ? { warning: "You can't undo a blueprint change on a published item." }
+      : {}),
     item_ids: itemIds,
     total: candidates.length,
     ready_count: readyCount,
@@ -1195,11 +1208,11 @@ async function classifyBulkEditCandidates(
 ): Promise<BulkEditCatalogItemCandidate[]> {
   const rows = await listCatalogItemsForBulkEdit(deps.db, itemIds);
   const byId = new Map(rows.map((row) => [row.catalog_item_id, row]));
-  const allowed = new Set<string>();
+  const allowed = new Map<string, string | null>();
   if (operation.action === "assignBlueprint") {
     const sources = new Set(rows.filter((row) => row.status === "active").map((row) => row.blueprint_id));
     for (const source of sources) {
-      if (source && (await canExtendBlueprint(deps.eventStore, source, operation.blueprintId))) allowed.add(source);
+      if (source) allowed.set(source, await moveRefusal(deps, source, operation.blueprintId));
     }
   }
 
@@ -1226,7 +1239,7 @@ async function classifyBulkEditCandidates(
 function classifyBulkEditCandidate(
   row: BulkEditCatalogItemRow,
   operation: BulkEditCatalogItemOperation,
-  allowed: ReadonlySet<string>,
+  allowed: ReadonlyMap<string, string | null>,
 ): BulkEditCatalogItemCandidate {
   const candidate = {
     catalog_item_id: row.catalog_item_id,
@@ -1248,16 +1261,17 @@ function classifyBulkEditCandidate(
 function bulkEditBlockedReason(
   candidate: Omit<BulkEditCatalogItemCandidate, "outcome" | "reason">,
   operation: BulkEditCatalogItemOperation,
-  allowed: ReadonlySet<string>,
+  allowed: ReadonlyMap<string, string | null>,
 ): string | null {
   if (operation.action === "assignBlueprint") {
     if (candidate.status !== "draft" && candidate.status !== "active") {
       return "Only draft or published items can change blueprint.";
     }
     if (candidate.blueprint_id === operation.blueprintId) return "Catalog Item already uses that blueprint.";
-    return candidate.status === "active" && (!candidate.blueprint_id || !allowed.has(candidate.blueprint_id))
-      ? incompatibleBlueprint
-      : null;
+    if (candidate.status !== "active") return null;
+    return candidate.blueprint_id && allowed.has(candidate.blueprint_id)
+      ? allowed.get(candidate.blueprint_id)!
+      : incompatibleBlueprint;
   }
 
   if (candidate.status === "archived") {
@@ -1293,6 +1307,7 @@ function commandForBulkEdit(
       return {
         type: "AssignBlueprintToCatalogItem",
         blueprintId: operation.blueprintId as BlueprintId,
+        selectedAsDraft: candidate.status === "draft",
       };
     case "assignCategory":
       return {

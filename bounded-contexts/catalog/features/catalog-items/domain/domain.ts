@@ -118,6 +118,8 @@ export type AssignBlueprintToCatalogItemCommand = Readonly<{
   blueprintId: BlueprintId;
   /** Set by the command handler, never taken from a request. */
   extendsBlueprintId?: BlueprintId;
+  /** A bulk job that chose a draft never authorizes an irreversible move. */
+  selectedAsDraft?: boolean;
 }>;
 
 export const incompatibleBlueprint =
@@ -561,6 +563,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
     case "AssignBlueprintToCatalogItem":
       requireCreatedItem(state);
       if (state.status === "active") {
+        assert(state.blueprintId !== command.blueprintId, "Catalog Item already uses that blueprint.");
         assert(
           state.blueprintId !== null &&
             command.extendsBlueprintId === state.blueprintId &&

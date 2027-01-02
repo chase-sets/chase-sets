@@ -38,6 +38,26 @@ export const optionApplicabilitySql = `COALESCE((
            AND blueprint.dimension_rules @> jsonb_build_array(jsonb_build_object('dimensionId', option.dimension_id))
        ), '[]'::jsonb) AS option_applicability`;
 
+// Every product covered by a source profile must still match a profile. A destination
+// with fewer restrictions also covers it. Global profiles survive the move as they are.
+export async function keepsMeasureCoverage(db: PgQueryable, from: string, to: string): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 AS missing
+     FROM catalog_product_measure_profiles AS source
+     WHERE source.status IN ('active', 'active-by-field') AND source.match_blueprint_id = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM catalog_product_measure_profiles AS destination
+         WHERE destination.status IN ('active', 'active-by-field')
+           AND (destination.match_blueprint_id = $2 OR destination.match_blueprint_id IS NULL)
+           AND source.match_category_ids @> destination.match_category_ids
+           AND source.match_field_values @> destination.match_field_values
+           AND source.match_selected_options @> destination.match_selected_options
+       ) LIMIT 1`,
+    [from, to],
+  );
+  return result.rows.length === 0;
+}
+
 export async function listProductMeasureProfiles(db: PgQueryable) {
   const result = await db.query<{
     profile_id: string;

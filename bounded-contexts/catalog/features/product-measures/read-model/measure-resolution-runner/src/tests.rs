@@ -191,7 +191,7 @@ fn the_rules_are_the_incumbent_text() {
             queries,
             "export const optionApplicabilitySql",
             "export async function listProductMeasureProfiles(",
-            0x42c9_994e_e505_7d6a,
+            0x3ade_d072_02c0_fdf7,
         ),
         (
             queries,

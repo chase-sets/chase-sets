@@ -177,6 +177,30 @@ fn a_card_that_is_an_item_already_is_joined() {
         selected(&store, other).unwrap_err(),
         "promotion-plan-blocked:incompatible-target: cat_1 (language en, blueprint bpr_1, draft) cannot take this candidate (language en, blueprint bpr_2); it holds p:card-1"
     );
+    for id in ["bpr_1", "bpr_2"] {
+        store.add(
+            format!("catalog.blueprint-{id}"),
+            [
+                entry(
+                    "catalog.blueprint.created".into(),
+                    json!({"blueprintId":id}),
+                ),
+                entry(
+                    "catalog.blueprint.dimensions-set".into(),
+                    json!({"dimensionRules":[{"dimensionId":"form","allowedOptionIds":[id]}]}),
+                ),
+            ],
+        );
+    }
+    assert_eq!(selected(&store, other), Ok("cat_1".into()));
+    store.add(
+        "catalog.blueprint-bpr_2".into(),
+        [entry(
+            "catalog.blueprint.fields-set".into(),
+            json!({"fieldRules":[{"fieldId":"other"}]}),
+        )],
+    );
+    assert!(selected(&store, other).is_err());
     store.item("cat_2", &commands("cat_2"));
     assert_eq!(
         selected(&store, wanted(&snapshot)).unwrap_err(),

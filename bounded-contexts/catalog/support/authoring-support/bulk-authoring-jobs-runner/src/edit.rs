@@ -2,7 +2,7 @@
 //! category or their tags.
 use crate::{
     Candidate, Outcome, Refusal, Unread,
-    extension::{CLOSED, Extension, INCOMPATIBLE},
+    extension::{CLOSED, Extension},
     item::{NOT_FOUND, State, UNCREATED, sort, texts},
     unique,
 };
@@ -79,7 +79,6 @@ impl Operation {
         }
     }
 
-    /// `classifyBulkEditCandidates` of one item.
     pub fn change_of<'a>(
         &'a self,
         status: &str,
@@ -92,6 +91,7 @@ impl Operation {
         (status == "active" && from != to).then_some((from, to))
     }
 
+    /// `classifyBulkEditCandidates` of one item.
     pub fn candidate(
         &self,
         id: &str,
@@ -139,9 +139,10 @@ impl Operation {
             AssignBlueprint(to) if row.blueprint.as_ref() == Some(to) => {
                 Some("Catalog Item already uses that blueprint.")
             }
-            AssignBlueprint(to) => (row.status == "active"
-                && !proof.is_some_and(|proof| proof.proves(row.blueprint.as_deref(), to)))
-            .then_some(INCOMPATIBLE),
+            AssignBlueprint(to) if row.status == "active" => {
+                Extension::refusal(proof, row.blueprint.as_deref(), to)
+            }
+            AssignBlueprint(_) => None,
             _ if row.status == "archived" => Some("Archived Catalog Items cannot be modified."),
             AssignCategory(category) => categories
                 .contains(category)
@@ -181,24 +182,18 @@ impl Operation {
             return Ok(Err(UNCREATED.into()));
         }
         if let AssignBlueprint(blueprint) = self {
-            return Ok(
-                if state.status == "draft"
-                    || (state.status == "active"
-                        && proof.is_some_and(|proof| {
-                            proof.proves(state.blueprint.as_deref(), blueprint)
-                        }))
-                {
-                    let payload = json!({ "blueprintId": blueprint });
-                    Ok(("catalog.catalog-item.blueprint-assigned", payload))
-                } else {
-                    Err(if state.status == "active" {
-                        INCOMPATIBLE
-                    } else {
-                        CLOSED
-                    }
-                    .into())
-                },
-            );
+            let reason = match state.status {
+                "draft" => None,
+                "active" => Extension::refusal(proof, state.blueprint.as_deref(), blueprint),
+                _ => Some(CLOSED),
+            };
+            return Ok(match reason {
+                Some(why) => Err(why.into()),
+                None => Ok((
+                    "catalog.catalog-item.blueprint-assigned",
+                    json!({ "blueprintId": blueprint }),
+                )),
+            });
         }
         match state.status {
             "archived" => return Ok(Err("Archived items cannot be modified.".into())),

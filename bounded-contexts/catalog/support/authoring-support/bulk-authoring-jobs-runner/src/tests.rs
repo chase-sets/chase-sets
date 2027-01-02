@@ -359,7 +359,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("blueprints", 6868, 0x964c_c7a6_7ae0_184a),
             ("categories", 4657, 0x6e69_fc7e_e42e_b116),
             ("reference data", 12113, 0x560a_023a_3139_1782),
-            ("an item's blueprint", 634, 0x5ce7_8dc9_528f_5f56),
+            ("an item's blueprint", 738, 0x9d2b_c7c1_9c2d_00ff),
             (
                 "an item's categories and its publication",
                 2133,
@@ -367,12 +367,12 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ),
             ("an item's tags", 421, 0xfef8_abd9_9266_07b6),
             ("an item's end and its state", 8558, 0x1d39_a78f_5066_7225),
-            ("the publish command", 6509, 0xa57e_da54_2f5d_8b9c),
+            ("the publish command", 6616, 0x7dae_76fc_c2da_1847),
             ("publication readiness", 5322, 0xf933_2590_a4ea_0d1e),
             (
                 "items published, removed and edited together",
-                23730,
-                0xabdf_3351_503a_d2dd
+                24056,
+                0x5911_5d8a_320c_4ce3
             ),
             ("dimension filters", 1599, 0x5db9_dda9_bd18_1dbf),
             ("field filters", 1773, 0xbe06_31fe_4ad0_4df2),

@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
 use chase_sets_catalog_authoring_jobs_runner::{
     Candidate, Refusal,
     edit::{self, EDIT_NONE, Operation},
-    extension::{Blueprint, Extension},
+    extension::{Blueprint, Extension, MISSING_SIZE},
     item::{REMOVE_NONE, STREAM, removal},
 };
 use chase_sets_event_store::{Pool, read_stream};
@@ -177,7 +177,12 @@ async fn extension(db: &Pool, from: &str, to: &str) -> Result<Option<Extension>,
         };
         rules.push(blueprint);
     }
-    Ok(rules[0].extension(&rules[1], from, to))
+    drop(session);
+    let Some(proof) = rules[0].extension(&rules[1], from, to) else {
+        return Ok(None);
+    };
+    let missing = rows::all(db, MISSING_SIZE, &[Bind::Text(from), Bind::Text(to)]).await?;
+    Ok(Some(proof.with_sizes(missing.is_empty())))
 }
 
 /// `previewBulkEdit`
@@ -214,6 +219,11 @@ pub async fn edit_preview(db: &Pool, sent: &Value) -> Result<Value, Stop> {
     let candidates = candidates.collect::<Result<_, _>>().map_err(|_| unread())?;
     let mut told = previewed(mode, &ids, candidates);
     told["action"] = operation.action().into();
+    if matches!(operation, Operation::AssignBlueprint(_))
+        && seen.values().any(|row| row.status == "active")
+    {
+        told["warning"] = "You can't undo a blueprint change on a published item.".into();
+    }
     Ok(told)
 }
 
@@ -448,6 +458,61 @@ fn names_required(rules: &Value, field: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Record;
+
+    #[test]
+    fn preview_and_single_assignment_need_the_same_sizes_and_options() {
+        let blueprint = |id: &str, options: Value| {
+            let facts = [
+                ("catalog.blueprint.created", json!({"blueprintId":id})),
+                (
+                    "catalog.blueprint.dimensions-set",
+                    json!({"dimensionRules":[{"dimensionId":"form","allowedOptionIds":options}]}),
+                ),
+                ("catalog.blueprint.published", json!({})),
+            ];
+            Blueprint::read(facts.iter().map(|(kind, payload)| (*kind, payload))).unwrap()
+        };
+        let old = blueprint("a", json!(["raw", "graded"]));
+        let next = blueprint("b", json!(["raw", "graded", "wrapped"]));
+        let proof = old.extension(&next, "a", "b").unwrap();
+        let row = edit::Row {
+            title: "Promo".into(),
+            blueprint: Some("a".into()),
+            status: "active".into(),
+            categories: json!([]),
+            tags: json!([]),
+        };
+        let item = Item::after(None, "catalog.catalog-item.created", &json!({"itemId":"i"}));
+        let item = Item::after(
+            item,
+            "catalog.catalog-item.published",
+            &json!({"blueprintId":"a"}),
+        );
+        for covered in [false, true] {
+            let proof = proof.clone().with_sizes(covered);
+            let candidate = Operation::AssignBlueprint("b".into())
+                .candidate("i", Some(&row), Some(&proof))
+                .unwrap();
+            let preview = previewed("ids", &["i".into()], vec![candidate]);
+            assert_eq!(preview["ready_count"], usize::from(covered));
+            let answer = Command::ExtendBlueprint("b".into(), proof).decide(item.as_ref());
+            if covered {
+                assert_eq!(
+                    answer.unwrap().unwrap(),
+                    (
+                        "catalog.catalog-item.blueprint-assigned",
+                        json!({"blueprintId":"b"})
+                    )
+                );
+            } else {
+                assert_eq!(
+                    answer.unwrap_err().0,
+                    chase_sets_catalog_authoring_jobs_runner::extension::SIZES
+                );
+            }
+        }
+    }
 
     fn read(sent: Value) -> Result<Operation, String> {
         operation(Some(&sent)).map_err(|refused| refused.0)

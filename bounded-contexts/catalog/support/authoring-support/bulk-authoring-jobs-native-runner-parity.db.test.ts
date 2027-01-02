@@ -156,6 +156,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The lane reads the records' own rows and what an item's display identity is
   // resolved from, keeps its jobs and units, and appends to the records' streams.
   await native.query(`GRANT SELECT ON catalog_dimensions,catalog_fields,catalog_components,catalog_blueprints,catalog_admin_category_list_pages,catalog_reference_types,catalog_reference_records,catalog_admin_catalog_item_list_pages,catalog_admin_catalog_item_detail_pages,catalog_items,catalog_external_product_references,catalog_external_catalog_item_references,catalog_display_templates,catalog_item_aliases,catalog_reference_record_aliases TO authoring_jobs_target_writer;
+        GRANT SELECT ON catalog_product_measure_profiles TO authoring_jobs_target_writer;
         GRANT SELECT,UPDATE ON catalog_item_display_identities,catalog_authoring_bulk_jobs,event_owner_stream_reservations TO authoring_jobs_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_authoring_bulk_work_units TO authoring_jobs_target_writer;
         GRANT SELECT,INSERT ON catalog_authoring_bulk_job_events,event_store_events TO authoring_jobs_target_writer;
@@ -1390,17 +1391,37 @@ it.skipIf(!config)(
           await move("blueprints", id, "draft");
         }
         await item("itm_promo", { status: "active", blueprint: "bp_loose" });
+        await item("itm_published_late", { status: "draft", blueprint: "bp_loose" });
         await project();
-        const promo = chosen(["itm_promo"]);
+        const sizeFor = (id: string) =>
+          inc.query(
+            `INSERT INTO catalog_product_measure_profiles
+             (profile_id, key, name, match_blueprint_id, match_selected_options, measure_snapshot)
+           VALUES ($1, $1, $1, $1, '[{"dimensionId":"form","optionId":"raw"}]', '{}')`,
+            [id],
+          );
+        await sizeFor("bp_loose");
+        const missingSize = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, chosen(["itm_promo"]));
+        await copy();
+        await both("d-missing-size", false);
+        expect(await outcomes(native, missingSize)).toBe(
+          "itm_promo skipped The new blueprint needs size profiles for every product the current blueprint covers.",
+        );
+        await sizeFor("bp_promo");
+        await onItem("itm_published_late", "published", { blueprintId: "bp_loose" });
+        const promo = chosen(["itm_promo", "itm_published_late"]);
         const forward = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, promo);
         await copy();
         await both("d-promo", false);
-        expect(await outcomes(native, forward)).toBe("itm_promo succeeded");
+        expect(await outcomes(native, forward)).toBe(
+          "itm_promo succeeded; itm_published_late failed A published item can only move to an active blueprint that adds options without changing or removing any existing choices.",
+        );
         await project();
         const back = await edit({ action: "assignBlueprint", blueprintId: "bp_loose" }, promo);
         await copy();
         await both("d-back", false);
         expect(await outcomes(native, back)).toContain("itm_promo skipped A published item can only move");
+        await inc.query("DELETE FROM catalog_product_measure_profiles WHERE profile_id IN ('bp_loose', 'bp_promo')");
         await gone();
 
         // What a card's blueprint asks and its template shows.
@@ -2171,6 +2192,7 @@ const RECEIPTS: readonly string[] = [
   'd-merged-since-says=itm_retagged_since succeeded | ["Beta", "zeta"]',
   "d-refused=ran 31 31 31 0 | processed 31 | ",
   "d-refused-says=Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk blueprint assignment requires a blueprint ID.; Bulk category edits require a category ID.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Bulk tag edits require at least one tag.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Unknown bulk action: publish.",
+  "d-missing-size=",
   "d-promo=catalog-item.blueprint-assigned 1",
   "d-back=",
   "e-published=catalog-item.display-identity-resolved 2, catalog-item.published 12",

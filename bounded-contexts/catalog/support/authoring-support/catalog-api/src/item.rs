@@ -10,7 +10,7 @@ use crate::{
     text,
 };
 use chase_sets_catalog_admin_item_runner::history::FieldValue;
-use chase_sets_catalog_authoring_jobs_runner::extension::{CLOSED, Extension, INCOMPATIBLE};
+use chase_sets_catalog_authoring_jobs_runner::extension::{CLOSED, Extension, INCOMPATIBLE, SAME};
 use chase_sets_catalog_authoring_jobs_runner::item::State;
 use chase_sets_catalog_product_selection::Selected;
 use chase_sets_owner_writes::predicate;
@@ -544,14 +544,25 @@ impl Command {
             must(now.status != "removed", &told)
         };
         match self {
-            Self::AssignBlueprint(_) if now.is_active() => {
-                return Err(Refused(INCOMPATIBLE.into()));
+            Self::AssignBlueprint(ref to) if now.is_active() => {
+                return Err(Refused(
+                    if now.blueprint_id.as_deref() == Some(to.as_str()) {
+                        SAME
+                    } else {
+                        INCOMPATIBLE
+                    }
+                    .into(),
+                ));
             }
             Self::AssignBlueprint(_) => is("draft", CLOSED)?,
-            Self::ExtendBlueprint(ref to, ref proof) => must(
-                now.is_active() && proof.proves(now.blueprint_id.as_deref(), to),
-                INCOMPATIBLE,
-            )?,
+            Self::ExtendBlueprint(ref to, ref proof) => {
+                must(now.is_active(), INCOMPATIBLE)?;
+                if let Some(reason) =
+                    Extension::refusal(Some(proof), now.blueprint_id.as_deref(), to)
+                {
+                    return Err(Refused(reason.into()));
+                }
+            }
             Self::Archive => must(
                 now.is_draft() || now.is_active(),
                 "Only draft or active items can be archived.",
@@ -775,7 +786,7 @@ mod tests {
         let blueprint = || Command::AssignBlueprint("bpr_1".into());
         let mut active = published();
         for (command, told) in [
-            (blueprint(), INCOMPATIBLE),
+            (blueprint(), SAME),
             (Command::Remove, "Only draft items can be removed."),
         ] {
             assert_eq!(active.refuses(command), told);

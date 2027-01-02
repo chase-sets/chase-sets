@@ -578,17 +578,21 @@ describe("Catalog Item MCP", () => {
         { eventType: "catalog.catalog-item.published", payload: { blueprintId: ordinary } },
       ],
     });
+    let missingSize = true;
+    let selectedStatus = "active";
     const runtime = createCatalogItemRuntime({
       eventStore: h.eventStore,
       db: {
-        async query<Row>() {
+        async query<Row>(sql: string) {
+          if (sql.includes("catalog_product_measure_profiles"))
+            return { rows: (missingSize ? [{ missing: 1 }] : []) as Row[] };
           return {
             rows: [
               {
                 catalog_item_id: catalogItemId,
                 title: "Promo",
                 blueprint_id: ordinary,
-                status: "active",
+                status: selectedStatus,
                 category_ids: [],
                 tags: [],
               },
@@ -600,7 +604,22 @@ describe("Catalog Item MCP", () => {
     });
     const selection = { mode: "ids" as const, ids: [catalogItemId] };
     const operation = { action: "assignBlueprint" as const, blueprintId: promo };
-    expect(await runtime.previewBulkEdit(selection, operation)).toMatchObject({ ready_count: 1 });
+    expect(await runtime.previewBulkEdit(selection, operation)).toMatchObject({ ready_count: 0 });
+    await expect(
+      runtime.commandHandler({
+        streamId,
+        context,
+        command: { type: "AssignBlueprintToCatalogItem", blueprintId: promo },
+      }),
+    ).rejects.toThrow(/size profiles/);
+    missingSize = false;
+    selectedStatus = "draft";
+    expect(await runtime.editBulk(selection, operation, context)).toMatchObject({ failed_count: 1 });
+    selectedStatus = "active";
+    expect(await runtime.previewBulkEdit(selection, operation)).toMatchObject({
+      ready_count: 1,
+      warning: expect.stringContaining("can't undo"),
+    });
     h.items.commandHandler.mockImplementation(runtime.commandHandler);
     const move = await h.call("assign-blueprint", {
       catalogItemId,
@@ -609,7 +628,14 @@ describe("Catalog Item MCP", () => {
     });
     expect(move.isError, JSON.stringify(move)).not.toBe(true);
     expect(await acceptsImportBlueprint(h.eventStore, ordinary, promo)).toBe(true);
-    expect(await acceptsImportBlueprint(h.eventStore, promo, ordinary)).toBe(false);
+    expect(await acceptsImportBlueprint(h.eventStore, promo, ordinary)).toBe(true);
+    await expect(
+      runtime.commandHandler({
+        streamId,
+        context,
+        command: { type: "AssignBlueprintToCatalogItem", blueprintId: promo },
+      }),
+    ).rejects.toThrow(/already uses/);
     expect(await runtime.editBulk(selection, operation, context)).toMatchObject({ failed_count: 1 });
     await expect(
       runtime.commandHandler({

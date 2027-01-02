@@ -238,7 +238,10 @@ const itemTools: readonly McpToolDescriptor[] = [
   opRead("get-item", "Get Catalog Item", "catalog.view", itemId, ["catalogItemId"], "catalog-item"),
   itemCommand("create-item", "Create Catalog Item", itemMetadata, ["title"]),
   itemCommand("revise-item-metadata", "Revise Catalog Item Metadata", itemMetadata, ["title", "subtitle"]),
-  itemCommand("assign-blueprint", "Assign Blueprint", itemBlueprint, ["blueprintId"]),
+  {
+    ...itemCommand("assign-blueprint", "Assign Blueprint", itemBlueprint, ["blueprintId"]),
+    description: "Assign a blueprint. On a published item you can only add choices, and you can't undo the change.",
+  },
   itemCommand("assign-category", "Assign Category", itemCategory, ["categoryId"]),
   itemCommand("remove-category", "Remove Category", itemCategory, ["categoryId"], "destructive"),
   itemCommand("set-field-value", "Set Field Value", { ...itemField, value: jsonValue }, ["fieldId", "value"]),

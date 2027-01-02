@@ -81,7 +81,8 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign": "Assign",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.2": "Assign",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint": "Choose a blueprint",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint.2": "Choose a blueprint",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint.2":
+    "Choose a blueprint. You can't undo this change on a published item.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.category": "Assign Category",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.category.2": "Assign Category",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.blueprint": "Blueprint",
@@ -286,7 +287,8 @@ export const catalogItemsEnglishTranslations = {
     "{scope}: {ready} ready, {blocked} need attention.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.preview.truncated": "Showing {shown} of {total} rows.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.action": "Bulk Edit",
-  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.assign.blueprint": "Assign Blueprint",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.assign.blueprint":
+    "Assign Blueprint (can't be undone on published items)",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.assign.category": "Assign Category",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.clear.tags": "Clear Tags",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.completed": "Bulk edit completed",

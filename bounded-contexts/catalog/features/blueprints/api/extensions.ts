@@ -1,7 +1,13 @@
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { evolveBlueprint, extendsBlueprint, initialBlueprintState, type BlueprintEvent } from "../domain/domain";
+import {
+  evolveBlueprint,
+  extendsBlueprint,
+  initialBlueprintState,
+  sameImportLine,
+  type BlueprintEvent,
+} from "../domain/domain";
 
 async function blueprint(store: EventStore, id: string) {
   const history = await readCompleteStream(store, { streamId: `catalog.blueprint-${id}` });
@@ -18,5 +24,9 @@ export async function canExtendBlueprint(store: EventStore, from: string, to: st
 }
 
 export async function acceptsImportBlueprint(store: EventStore, expected: string, actual: string | null) {
-  return actual === expected || (actual !== null && canExtendBlueprint(store, expected, actual));
+  if (actual === expected) return true;
+  if (!actual) return false;
+  const current = await blueprint(store, expected);
+  const next = await blueprint(store, actual);
+  return current.id === expected && next.id === actual && sameImportLine(current, next);
 }

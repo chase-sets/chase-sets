@@ -11,7 +11,7 @@ use chase_sets_projection_runner::js;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
-/// Unchanged imports need no extra reads. A different target must keep every product the import knows.
+/// Unchanged imports need no extra reads. Other targets must be in the same product line.
 pub async fn accepts<S: Reads>(
     store: &mut S,
     expected: Option<&str>,
@@ -30,7 +30,7 @@ pub async fn accepts<S: Reads>(
     let next = read(&store.stream(&format!("catalog.blueprint-{to}")).await?);
     Ok(current
         .zip(next)
-        .is_some_and(|(a, b)| a.extension(&b, from, to).is_some()))
+        .is_some_and(|(a, b)| a.same_import_line(&b, from, to)))
 }
 
 /// How many of the keys an Item holds its refusal names.
