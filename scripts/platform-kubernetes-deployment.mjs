@@ -5,6 +5,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
+import { assertFloorAdmitsImage, floorArgs } from "./agent-grant-revocation-release.mjs";
 import {
   buildDoksIngressValues,
   buildPlatformHelmValues,
@@ -1834,6 +1835,28 @@ export function assertManagedPostgresCaMountFloor(values, label) {
   }
 }
 
+// Every Helm rollback passes here: a deploy's recovery, the staging workflows and an operator's command. A policy that
+// cannot be read refuses it, and one that does not exist allows it.
+async function assertAgentGrantFloor(options, imageDigest, label) {
+  const read = () =>
+    runProcess({
+      command: options.kubectlPath ?? "kubectl",
+      args: floorArgs(requiredOption(options.namespace ?? defaultNamespace, "namespace")),
+      spawn: options.spawn,
+      captureOutput: true,
+    });
+  const policy = await read()
+    .catch(async () => {
+      // One failed answer of the cluster's API must not stop a deploy's recovery.
+      await (options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))))(2_000);
+      return read();
+    })
+    .catch(() => {
+      throw new Error("revocation_status_unavailable: the Agent Grant admission policy could not be read.");
+    });
+  assertFloorAdmitsImage(policy.stdout, imageDigest, label);
+}
+
 export async function captureKubernetesRollbackTarget(options = {}) {
   const expectedIdentity = expectedRollbackImageIdentity(options);
   const lastKnownGoodCommit = requiredOption(options.lastKnownGoodCommit, "lastKnownGoodCommit");
@@ -3459,6 +3482,7 @@ export async function rollbackPlatformOnKubernetes(options = {}) {
     const sourceIdentity = platformImageIdentityFromValues(sourceValues);
     const expected = rollbackExpectation(options.rollbackTarget, sourceRevision, sourceIdentity);
     assertPlatformImageIdentity(sourceIdentity, expected.imageIdentity, `Helm revision ${sourceRevision}`);
+    await assertAgentGrantFloor({ ...options, kubectlPath }, sourceIdentity.digest, `Helm revision ${sourceRevision}`);
     const stablePreRollbackHistory = await readHelmHistory({ ...options, helmPath });
     assertHelmHistoryUnchanged(initialHistory, stablePreRollbackHistory, "pre-rollback validation");
 

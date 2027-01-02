@@ -21,7 +21,6 @@ import {
   nativeApiReadByChanges,
   nativeApiReads,
   nativeApiRelay,
-  manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
   socialSignInRoutes,
@@ -309,7 +308,6 @@ describe("the platform API's native host in its pod", () => {
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
-    const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
     const photos = [
       "POST {id}/photos",
       "POST {id}/photos/{photoId}/replace",
@@ -323,8 +321,8 @@ describe("the platform API's native host in its pod", () => {
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
-    const except = [...[...photos, ...manualSyncRoutes, ...imports], ...[...kept, ...writes]];
+    const kept = [confirm, ...stock, ...payouts, ...signIn, ...nativeApiStreamRoutes];
+    const except = [...photos, ...imports, ...kept, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
