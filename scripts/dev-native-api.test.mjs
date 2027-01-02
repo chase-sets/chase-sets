@@ -133,6 +133,7 @@ describe("the stand-ins for the providers", () => {
     expect(patternOf("/v1/payment_intents/pi_3Nabc/confirm?expand[]=x")).toBe("/v1/payment_intents/:id/confirm");
     expect(patternOf("/v2/core/accounts/acct_1")).toBe("/v2/core/accounts/:id");
     expect(patternOf("/easypost/v2/shipments/shp_12ab/buy")).toBe("/easypost/v2/shipments/:id/buy");
+    expect(patternOf("//?a=1")).toBe("//");
   });
 
   it("refuse, and say who was asked", async () => {
@@ -140,9 +141,24 @@ describe("the stand-ins for the providers", () => {
     const server = createProviderStandIns((line) => lines.push(line));
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = `http://127.0.0.1:${server.address().port}`;
-    const asked = [`${address}/v1/customers`, `${providerSettings(address).EASYPOST_API_BASE_URL}/addresses`];
+    const told = providerSettings(address);
+    const asked = [
+      `${address}/v1/customers`,
+      `${told.EASYPOST_API_BASE_URL}/addresses`,
+      `${told.NATIVE_TCGDEX_API_BASE_URL}/v2/en/sets`,
+      `${told.NATIVE_CATALOG_PROVIDERS_BASE_URL}/provider.example/sets`,
+      `${told.NATIVE_SCRYDEX_ACCOUNT_BASE_URL}/usage`,
+      `${told.NATIVE_SOCIAL_LOGIN_BASE_URL}/token`,
+    ];
     for (const url of asked) expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(503);
     await new Promise((resolve) => server.close(resolve));
-    expect(lines).toEqual(["stripe was asked POST /v1/customers", "easypost was asked POST /easypost/v2/addresses"]);
+    expect(lines).toEqual([
+      "stripe was asked POST /v1/customers",
+      "easypost was asked POST /easypost/v2/addresses",
+      "tcgdex was asked POST /tcgdex/v2/en/sets",
+      "catalog-provider was asked POST /catalog-providers/provider.example/sets",
+      "scrydex was asked POST /scrydex/usage",
+      "social-sign-in was asked POST /social-sign-in/token",
+    ]);
   });
 });

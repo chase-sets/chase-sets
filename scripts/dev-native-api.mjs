@@ -36,7 +36,7 @@ export const contextsInNoPreview = [
 
 /**
  * The host to start, or undefined. CHASE_SETS_DEV_NATIVE_API lists the contexts it answers; `preview` stands for all
- * that a preview's host answers, and `all` for all that it can, with stand-ins for the providers that it asks. With
+ * that a preview's host answers, and `all` for all that it can, with stand-ins for providers. With
  * PLATFORM_API_RELAYS=refused it answers for the API's health too, since the browser tests wait for that. With both it
  * is alone: the TypeScript API isn't started, so nothing leans on what that does beside answering either.
  */

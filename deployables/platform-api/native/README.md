@@ -814,10 +814,11 @@ another build with `PLATFORM_API_NATIVE_BINARY`. Streams of events are counted w
 them, so the host answers those of the contexts it has too.
 
 `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers `platform-health`: the browser tests
-wait until the API says that it is ready. With `all` it asks stand-ins for Stripe and EasyPost
-(`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse everything and say in their log what
-they were asked. With both, the TypeScript API is not started at all. Without keys for Voyage and Scrydex
-it is told that there are none, and asks neither.
+wait until the API says that it is ready. With `all` it asks stand-ins for Stripe, EasyPost, the Catalog's
+providers and the social sign-ins (`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse
+everything and say in their log what they were asked. Voyage and eBay have none, and are asked with a developer's
+own keys. With both, the TypeScript API is not started at all. Without keys for Voyage and Scrydex it is told
+that there are none, and asks neither.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
