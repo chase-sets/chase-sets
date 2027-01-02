@@ -156,7 +156,7 @@ pub struct Handovers {
 }
 
 impl Handovers {
-    /// With `is_refused` the TypeScript API is asked nothing, and the log names each of them.
+    /// With `is_refused` the TypeScript API is asked nothing, and the log names each of them that it would answer.
     pub fn for_service(is_refused: bool) -> Self {
         let meter = global::meter(SCOPE);
         Self {
@@ -180,6 +180,22 @@ impl Handovers {
                 KeyValue::new("reason", reason),
             ],
         );
+        let is_first = || {
+            let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+            told.insert((method, left))
+        };
+        if self.is_refused && left.is_unknown() {
+            if is_first() {
+                tracing::info!(
+                    r#type = "platform-api.native.unknown-address",
+                    method,
+                    route,
+                    reason,
+                    "Nobody has an address like this one. Only the first is logged."
+                );
+            }
+            return false;
+        }
         if self.is_refused {
             tracing::warn!(
                 r#type = "platform-api.native.relay-refused",
@@ -190,8 +206,7 @@ impl Handovers {
             );
             return false;
         }
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        if told.insert((method, left)) {
+        if is_first() {
             tracing::info!(
                 r#type = "platform-api.native.relayed",
                 method,

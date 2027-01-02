@@ -443,7 +443,7 @@ pub(crate) async fn add(
     let mut input = BuyInput::read(&raw);
     input.attempt = cart_attempt::attempt_id(&input.attempt);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let item = read_item(&caller, &slug).await?;
+    let item = crate::printing::contents_named(&config, read_item(&caller, &slug).await?).await;
     let guest = guest_cart(session, &headers)?;
     let Some(screen) = screen_for(session, &item, &input) else {
         return refused(&caller, &req, session, item, input, t.route_add_to_cart_failed().to_owned()).await;
@@ -514,7 +514,7 @@ pub(crate) async fn buy(
     let mut input = BuyInput::read(&raw);
     input.intent = Intent::BuyNow;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let item = read_item(&caller, &slug).await?;
+    let item = crate::printing::contents_named(&config, read_item(&caller, &slug).await?).await;
     let changed = t.route_buy_changed().to_owned();
     if cart_attempt::attempt_id(&input.attempt) != input.attempt {
         return refused(&caller, &req, session, item, input, changed).await;
@@ -607,7 +607,7 @@ pub(crate) async fn offer(
     let mut input = BuyInput::read(&raw);
     input.intent = Intent::Offer;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let item = read_item(&caller, &slug).await?;
+    let item = crate::printing::contents_named(&config, read_item(&caller, &slug).await?).await;
     let Some(amount) = price(t, &input.price) else {
         return refused(&caller, &req, session, item, input, t.route_validation_price_required().to_owned()).await;
     };
