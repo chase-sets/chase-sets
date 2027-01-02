@@ -6,7 +6,7 @@ Projection consumers keep bounded-context read models current without coupling e
 
 ## Production Push Posture
 
-Push acceleration is live in staging; production and previews keep event-store wake emission, relay fan-out, and API wake-before-wait disabled by rollout controls while fallback polling remains the durable correctness path. Phase status lives in the [Push-Driven Projection Runtime Phase Map](./push-driven-projection-runtime-phase-map.md).
+Push acceleration is live in staging and, for the source contexts its rollout controls list, in production; previews keep event-store wake emission and relay fan-out disabled. Fallback polling remains the durable correctness path everywhere. Phase status lives in the [Push-Driven Projection Runtime Phase Map](./push-driven-projection-runtime-phase-map.md).
 
 ## Runtime Model
 

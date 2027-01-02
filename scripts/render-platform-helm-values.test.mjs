@@ -1933,7 +1933,7 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 136,
+      "platform-api": 134,
       "platform-bootstrap": 63,
       "platform-worker": 134,
     });

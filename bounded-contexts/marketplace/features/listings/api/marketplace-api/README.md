@@ -217,8 +217,9 @@ in Inventory.
    the two is finished by the next one. A listing that as many accounts reported as the policy
    `marketplace.listing-report-auto-unlist` asks for, within its days, goes off sale (`listing_reports.rs`): 3 in 7
    days unless that policy says otherwise. What a visitor reports is for the operators, and is not counted. That is an append of its own between the two, which settles what rests on
-   the listing first and is tried up to three times. A report made before the listing last went on sale does not take
-   it off again, unless it is the one that is sent.
+   the listing first and is tried up to three times, but not where its COMMIT got no answer in time: that is 500, and
+   the same report sent again does the rest. A report made before the listing last went on sale does not take it off
+   again, unless it is the one that is sent.
 3. A review is decided from its own events, and appended at the version they were read at. Which review an
    account may change, and whether it may write one of an order, is asked of the read model. The id of a new one
    is made of the order, the direction and how many of it were taken back, so of two sent at once, to whichever
