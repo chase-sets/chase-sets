@@ -6,6 +6,7 @@ import { createSavedListEventCodec } from "../domain/codec";
 import { decideSavedList, savedListStreamId } from "../domain/domain";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId } from "@chase-sets/primitives/typed-ids";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type {
   SavedListCommandId,
   SavedListId,
@@ -726,5 +727,18 @@ describe("Saved List command runtime", () => {
         context,
       ),
     ).rejects.toThrow("between 1 and 100 operations");
+  });
+
+  it("does not report another version when its own change may be stored", async () => {
+    const { runtime, eventStore, allEvents } = await setup();
+    const rename = () =>
+      runtime.changeDetails(
+        { commandId: commandId("rename"), listId, ownerAccountId, expectedVersion: 1, title: "Renamed" },
+        context,
+      );
+    vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(await lostCommitAnswer());
+    await expect(rename()).rejects.toThrow("Retryable Postgres conflict.");
+    expect(await rename()).toMatchObject({ version: 2 });
+    expect(allEvents).toHaveLength(2);
   });
 });

@@ -3,11 +3,12 @@ import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-
 import { EventStreamTooLongError } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { applyEvents } from "@chase-sets/event-core/domain";
-import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
+import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { createSavedListEventCodec } from "../domain/codec";
 import {
   savedListCommandReceiptSchemaVersion,
@@ -304,7 +305,7 @@ export function createSavedListRuntime(deps: SavedListRuntimeDeps): SavedListSer
       if (error instanceof EventStreamTooLongError) {
         throw new SavedListHistoryLimitReachedError();
       }
-      if (isConcurrencyConflict(error)) {
+      if (isStoreConflict(error)) {
         throw new SavedListConcurrencyConflictError(
           input.expectedVersion === "no_stream" ? 0 : input.expectedVersion,
           await reloadOwnerSnapshot(input.listId, input.ownerAccountId, context),
@@ -864,9 +865,7 @@ function eventLineId(event: SavedListEvent | undefined): SavedListLineId | null 
   return event && "lineId" in event.data ? (event.data.lineId as SavedListLineId | null) : null;
 }
 
-function isConcurrencyConflict(error: unknown): error is EventStoreError {
-  return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
-}
+
 
 function assertNever(value: never): never {
   throw new Error(unhandledVariantMessage(value));

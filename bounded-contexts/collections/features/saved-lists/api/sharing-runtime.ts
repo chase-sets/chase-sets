@@ -4,6 +4,7 @@ import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { SavedListServices } from "./runtime";
 import { createSavedListSharingEventCodec } from "../domain/sharing-codec";
 import type { SavedListCommandId, SavedListId, SavedListOwnerSnapshot } from "../domain/contracts";
@@ -224,7 +225,7 @@ export function createSavedListSharingRuntime(deps: SavedListSharingRuntimeDeps)
           : null;
       return sharingResult(state, version, input.listId, storedReceipt, false, secret);
     } catch (error) {
-      if (isConcurrencyConflict(error)) {
+      if (isStoreConflict(error)) {
         const current = await repository.load(streamId);
         assertSharingOwner(current.state, input.ownerAccountId);
         throw new SavedListSharingConcurrencyConflictError(
@@ -357,6 +358,4 @@ function stableStringify(value: unknown): string {
   }
   return JSON.stringify(value);
 }
-function isConcurrencyConflict(error: unknown) {
-  return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
-}
+
