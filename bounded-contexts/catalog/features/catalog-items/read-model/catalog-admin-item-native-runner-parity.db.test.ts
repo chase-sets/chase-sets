@@ -351,6 +351,32 @@ async function outbox(db: PgQueryable) {
     )
   ).rows;
 }
+type Told = Awaited<ReturnType<typeof outbox>>[number];
+/** Facts of an item that may leave their refresh and their patch to the next one. */
+const leaves = (kind: string) =>
+  kind.startsWith("catalog.catalog-item.") && !/\.(created|aliases-resolved|draft-removed)$/u.test(kind);
+const kindOf = (told: Told) => String(told.payload.changes[0].value.eventType);
+/**
+ * The incumbent's patches without those that the native runner left to the item's next one, which it
+ * has to have told or left in turn, and how many it left.
+ */
+function toldAtLast(incumbents: readonly Told[], natives: readonly Told[]) {
+  const id = (told: Told) => told.position + " " + told.patch_key;
+  const told = new Set(natives.map(id));
+  let left = 0;
+  const kept = incumbents.filter((patch, i) => {
+    if (told.has(id(patch))) return true;
+    const next = incumbents.slice(i + 1).find((later) => later.patch_key === patch.patch_key);
+    const isLeft =
+      next !== undefined &&
+      leaves(kindOf(patch)) &&
+      leaves(kindOf(next)) &&
+      kindOf(next) !== "catalog.catalog-item.metadata-revised";
+    if (isLeft) left += 1;
+    return !isLeft;
+  });
+  return { kept, left };
+}
 async function heads(db: PgQueryable) {
   return (
     await db.query(
@@ -608,7 +634,8 @@ it.skipIf(!config)(
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await progress(native)).toEqual(await progress(inc));
-        expect(await outbox(native)).toEqual(await outbox(inc));
+        const told = await outbox(native);
+        expect(told).toEqual(toldAtLast(await outbox(inc), told).kept);
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
@@ -1134,6 +1161,8 @@ it.skipIf(!config)(
           );
           return { incumbents, natives };
         };
+        const left = async () => toldAtLast(await outbox(inc), await outbox(native)).left;
+        const before = await left();
         const imported = async (id: string) => {
           await create(id);
           await change(id, "blueprint-assigned", { blueprintId: "bp_a" });
@@ -1147,6 +1176,8 @@ it.skipIf(!config)(
         await imported("r_a");
         await imported("r_b");
         expect(await refreshes("r-run")).toEqual({ incumbents: 16, natives: 4 });
+        // Each tells of itself when it is created and once more at its last fact.
+        expect((await left()) - before).toBe(12);
         expect(await stored("list", "r_a")).toMatchObject({ title: "Imported r_a", source_stream_version: "8" });
         // Queued by the last fact that can change the item's identity, not by the last.
         expect(await stored("work", "r_a")).toMatchObject({
