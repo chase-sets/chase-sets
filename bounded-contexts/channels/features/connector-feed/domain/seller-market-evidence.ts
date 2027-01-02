@@ -254,7 +254,8 @@ export function settleMarketRead(
     .sort((left, right) => right - left);
   const latest = Math.max(latestKnown ?? -Infinity, times[0] ?? -Infinity);
   const pageEnd = times[sellerMarketEvidencePosture.salesPageSize - 1];
-  // With a refused row none of this read's sales count (`publishedCoverage`), so the next one reads them all again.
+  // With a refused row none of this read's sales count (`publishedCoverage`), yet the newest is remembered below, so
+  // the next read takes them all again. A read that remembers nothing, as above, needs no such thing.
   const gap =
     product.sales.rejectedRows > 0 ||
     (full
