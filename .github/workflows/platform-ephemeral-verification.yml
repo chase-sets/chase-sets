@@ -20,7 +20,7 @@ on:
         required: false
         type: string
       native_api_alone:
-        description: Run the API's native host without the Node API behind it. No release is verified; money and provider webhooks are left out.
+        description: Run the API's native host without the Node API behind it. No release is verified, and no provider is told of a webhook.
         required: false
         default: false
         type: boolean
@@ -243,9 +243,12 @@ jobs:
           export SES_AWS_SECRET_ACCESS_KEY="${SES_AWS_SECRET_ACCESS_KEY:-}"
           export SES_SOURCE_ARN="${SES_SOURCE_ARN:-}"
           if [ "$NATIVE_API_ALONE" = "true" ]; then
-            # No provider was told of this address, so nothing is signed with these. The Secret needs a value.
+            # No provider was told of this address. Only the money smoke signs something with these.
             for name in STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET EASYPOST_WEBHOOK_SECRET; do
-              export "$name=unused_$(openssl rand -hex 24)"
+              secret="$(openssl rand -hex 24)"
+              echo "::add-mask::$secret"
+              export "$name=$secret"
+              echo "$name=$secret" >> "$GITHUB_ENV"
             done
           fi
           node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
@@ -315,15 +318,8 @@ jobs:
           SMOKE_FETCH_RETRY_DELAY_MS: "5000"
         run: pnpm run smoke:platform -- "https://${VERIFICATION_SLUG}.preview.chasesets.com" "https://${VERIFICATION_SLUG}-admin.preview.chasesets.com"
 
-      - name: Prove that the API ran without Node
-        id: native_api_alone
-        if: always() && inputs.native_api_alone && steps.deploy.outcome == 'success'
-        run: node ./scripts/native-api-alone-proof.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE"
-
-      # A preview's native host has no key for Stripe, which this smoke asks.
       - name: Stripe money smoke
         id: stripe
-        if: ${{ !inputs.native_api_alone }}
         env:
           PLATFORM_API_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
           PLATFORM_AUTH_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
@@ -339,6 +335,11 @@ jobs:
           SMOKE_SELLER_EMAIL: stripe-verification+${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
           SMOKE_SELLER_DISPLAY_NAME: Stripe Verification ${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow
+
+      - name: Prove that the API ran without Node
+        id: native_api_alone
+        if: always() && inputs.native_api_alone && steps.deploy.outcome == 'success'
+        run: node ./scripts/native-api-alone-proof.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE"
 
       - name: Delete verification provider webhooks
         id: provider_teardown

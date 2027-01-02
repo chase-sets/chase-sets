@@ -491,7 +491,19 @@ export function platformValuesPathForEnvironment(environmentName) {
   return null;
 }
 
-/** A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is. */
+// What the host asks Stripe with, by its own name and by the component's. It refuses a live key outside production.
+const nativeApiStripeSettings = {
+  NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL",
+  NATIVE_STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY",
+  STRIPE_CONNECT_ACCOUNTS_API: "STRIPE_CONNECT_ACCOUNTS_API",
+  STRIPE_CONNECT_WEBHOOK_SECRET: "STRIPE_CONNECT_WEBHOOK_SECRET",
+  STRIPE_WEBHOOK_SECRET: "STRIPE_WEBHOOK_SECRET",
+};
+
+/**
+ * A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is, and
+ * asks Stripe with the sandbox key that the component has.
+ */
 function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
   if (deploymentEnvironment !== "preview") throw new Error("--native-api-alone is for previews only.");
   const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
@@ -501,6 +513,10 @@ function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
     `${host}.alone=true`,
     "--set-string",
     `${host}.env.PLATFORM_API_NATIVE_CONTEXTS=${escapeHelmSetStringValue(contexts)}`,
+    ...Object.entries(nativeApiStripeSettings).flatMap(([as, setting]) => [
+      "--set-string",
+      `${host}.componentEnvAs.${as}=${setting}`,
+    ]),
   ];
 }
 
