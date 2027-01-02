@@ -477,11 +477,9 @@ export async function troubled(bench: Bench) {
     async (release) => {
       const first = compare.alone("the claim that has the connection", "native", of(claims(access, connection)));
       await until("the wait for the lock", async () => {
-        const { rows } = await databases
-          .on("native", "auth")
-          .query<{
-            waits: boolean;
-          }>("SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND NOT l.granted) AS waits");
+        const { rows } = await databases.on("native", "auth").query<{
+          waits: boolean;
+        }>("SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND NOT l.granted) AS waits");
         return rows[0]!.waits;
       });
       await all("while no connection is free");
