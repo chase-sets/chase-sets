@@ -344,7 +344,7 @@ describe("registry cleanup", () => {
     });
   });
 
-  it("reads each index that stays from the registry once, a few at a time, and tries again when that fails", async () => {
+  it("reads each manifest that stays from the registry once, a few at a time, and tries again when that fails", async () => {
     const fake = fakeRegistry();
     let failures = 5;
     fake.onRead = (text) => {
@@ -354,7 +354,7 @@ describe("registry cleanup", () => {
     expect(await clean(fake, { mode: "dry-run" })).toMatchObject({ result: "success" });
     const reads = fake.calls.filter(([command, repository]) => command === "registry" && repository === admin);
     expect(Math.max(...reads.map(([, , count]) => count))).toBe(20);
-    expect(reads.reduce((sum, [, , count]) => sum + count, 0)).toBe(RELEASES_TO_KEEP);
+    expect(reads.reduce((sum, [, , count]) => sum + count, 0)).toBe(RELEASES_TO_KEEP * family(admin, 1).length);
     expect(fake.calls.filter(([command]) => command === "sleep")).toEqual(Array(5).fill(["sleep", 15_000]));
   });
 
@@ -370,11 +370,13 @@ describe("registry cleanup", () => {
     fake.rows(admin).set(digest, { ...fake.get(admin, "index"), digest, blobs: [] });
   };
   /** An index that stays and names an older one, whose own image the listing does not show. */
-  const pushNested = (content) => (fake) => {
-    fake.put(admin, "inner", { ageHours: 24 * 30, children: ["leaf"] });
-    fake.get(admin, "inner").blobs.pop();
-    pushIndex({ manifests: [{ mediaType: INDEX, digest: digestOf(admin, "inner") }], ...content })(fake);
-  };
+  const pushNested =
+    (content, mediaType = INDEX) =>
+    (fake) => {
+      fake.put(admin, "inner", { ageHours: 24 * 30, children: ["leaf"] });
+      fake.get(admin, "inner").blobs.pop();
+      pushIndex({ manifests: [{ mediaType, digest: digestOf(admin, "inner") }], ...content })(fake);
+    };
   const oneImage = { manifests: [{ mediaType: IMAGE, digest: "sha256:0" }] };
   const notAnIndex = "is no image and no index of images";
   it.each([
@@ -393,6 +395,8 @@ describe("registry cleanup", () => {
     ["names another index", pushNested({}), notAnIndex],
     ["names another index and has a config", pushNested({ config: {} }), notAnIndex],
     ["names another index and says it is an image", pushNested({ mediaType: IMAGE, config: {} }), notAnIndex],
+    ["names another index and calls it an image", pushNested({}, IMAGE), `${admin} has an index inside another one`],
+    ["names an image that is not one", rawOf(admin, "r9 image", () => "{}"), notAnIndex],
     ["is also an image", pushIndex({ ...oneImage, config: {} }), notAnIndex],
     ["does not say what it is", pushIndex({ ...oneImage, mediaType: undefined }), notAnIndex],
     [

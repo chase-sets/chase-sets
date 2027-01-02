@@ -188,14 +188,15 @@ function imagesNamedIn(text, digest) {
 }
 
 /**
- * Connects every index that stays with the images it names in the registry itself, because the listing can leave one
- * out. That can make another index stay, which is then read as well.
+ * Reads every manifest that stays from the registry itself and connects each index with the images it names, because
+ * the listing can leave one out. That can make another index stay, which is then read as well.
  */
 async function connectKeptImages(listing, stays, { readManifests: read, sleep }) {
   const done = new Set();
+  const indexes = new Set();
   const nextToRead = () => {
     const kept = groupsOf(listing).filter((group) => group.some(stays));
-    return kept.flat().filter((manifest) => manifest.parents.length === 0 && !done.has(manifest));
+    return kept.flat().filter((manifest) => !done.has(manifest));
   };
   for (let next = nextToRead(); next.length > 0; next = nextToRead()) {
     for (let start = 0; start < next.length; start += READS_AT_ONCE) {
@@ -210,12 +211,16 @@ async function connectKeptImages(listing, stays, { readManifests: read, sleep })
         for (const digest of named[index]) {
           const child = listing.get(digest);
           if (!child) throw new Error(`${parent.repository} does not list ${digest}, which an index that stays names.`);
+          indexes.add(parent);
           parent.children.push(child);
           child.parents.push(parent);
         }
       });
     }
   }
+  // An index can call another one an image.
+  const inner = [...indexes].find(({ parents }) => parents.length > 0);
+  if (inner) throw new Error(`${inner.repository} has an index inside another one, ${inner.digest}.`);
   return done.size;
 }
 
