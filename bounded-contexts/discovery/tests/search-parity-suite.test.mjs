@@ -247,15 +247,21 @@ void test("PostgreSQL mode cannot take credit for a skipped, renamed, or non-DB 
   const file = "features/search/read-model/search-lexical-postgres.db.test.ts";
   const title =
     "matches Rust lexical statements and item-search responses to real seeded Discovery rows in a read-only snapshot";
-  assert(readFileSync(resolve(discovery, file), "utf8").includes(JSON.stringify(title)));
+  const elsewhere = "matches mounted item search through the restricted native PostgreSQL reader";
+  const source = readFileSync(resolve(discovery, file), "utf8");
+  for (const named of [title, elsewhere]) assert(source.includes(JSON.stringify(named)));
+  assert.equal(source.match(/^(it|test)\b/gm)?.length, 2, "Name each case of the file in the suite.");
   const report = {
     success: true,
-    numTotalTests: 1,
+    numTotalTests: 2,
     numPassedTests: 1,
     testResults: [
       {
         name: resolve(discovery, file),
-        assertionResults: [{ status: "passed", title }],
+        assertionResults: [
+          { status: "passed", title },
+          { status: "skipped", title: elsewhere },
+        ],
       },
     ],
   };
@@ -264,6 +270,9 @@ void test("PostgreSQL mode cannot take credit for a skipped, renamed, or non-DB 
   const skipped = clone();
   skipped.testResults[0].assertionResults[0].status = "skipped";
   assert.throws(() => verifySearchPostgresParityReport(skipped, discovery));
+  const unnamed = clone();
+  unnamed.testResults[0].assertionResults[1].title = "a case nobody named";
+  assert.throws(() => verifySearchPostgresParityReport(unnamed, discovery));
   const renamed = clone();
   renamed.testResults[0].assertionResults[0].title = "incumbent only";
   assert.throws(() => verifySearchPostgresParityReport(renamed, discovery), /Missing Rust comparison/);
