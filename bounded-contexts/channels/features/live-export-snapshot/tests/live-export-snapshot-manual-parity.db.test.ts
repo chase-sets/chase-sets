@@ -137,13 +137,15 @@ describeDb("live-export-snapshot manual golden parity", () => {
     });
     const at = "2026-10-11T12:00:00.000Z";
     const header = tcgplayerLiveExportHeader;
-    const row = (id: string) =>
-      header.map((column) => (column === "TCGplayer Id" ? id : column === "Total Quantity" ? "2" : "0"));
+    const row = (id: string, title = "0") =>
+      header.map((column) =>
+        column === "TCGplayer Id" ? id : column === "Total Quantity" ? "2" : column === "Title" ? title : "0",
+      );
     const result = await services.tcgplayerCsv.ingestTcgplayerExportSnapshot({
       snapshotId: "cis_mixed_custom",
       connectionId,
       surface: "live",
-      csv: [header.join(","), row("123").join(","), row("C-123").join(",")].join("\n"),
+      csv: [header.join(","), row("123").join(","), row("C-123", "Example\0Card").join(",")].join("\n"),
       limits: { maxRecords: 10 },
       ingestedAt: at,
       capturedAt: at,
@@ -160,7 +162,7 @@ describeDb("live-export-snapshot manual golden parity", () => {
       "SELECT custom_listings FROM channel_inventory_snapshots WHERE snapshot_id='cis_mixed_custom'",
     );
     expect(kept.rows).toEqual([
-      { custom_listings: [expect.objectContaining({ externalId: "C-123", quantity: 2, rowNumber: 3 })] },
+      { custom_listings: [expect.objectContaining({ externalId: "C-123", title: "", quantity: 2, rowNumber: 3 })] },
     ]);
   });
 

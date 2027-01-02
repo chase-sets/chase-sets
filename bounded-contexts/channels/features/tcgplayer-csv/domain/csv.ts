@@ -123,18 +123,23 @@ function readCustomListing(
   columns: Readonly<Record<string, string>>,
   rowNumber: number,
 ): TcgplayerCustomListing {
-  const quantityText = columns["Total Quantity"] ?? "";
+  // PostgreSQL stores no text with a NUL in it.
+  const cell = (column: string) => {
+    const text = columns[column] ?? "";
+    return text.includes("\0") || !text.isWellFormed() ? "" : text;
+  };
+  const quantityText = cell("Total Quantity");
   const quantity = /^(?:0|[1-9]\d{0,6})$/.test(quantityText) ? Number(quantityText) : null;
-  const priceAmountText = columns["TCG Marketplace Price"] ?? "";
-  const photo = URL.parse(columns["Photo URL"] ?? "");
+  const priceAmountText = cell("TCG Marketplace Price");
+  const photo = URL.parse(cell("Photo URL"));
   return {
     externalId,
-    productLine: columns["Product Line"] ?? "",
-    setName: columns["Set Name"] ?? "",
-    productName: columns["Product Name"] ?? "",
-    title: columns.Title ?? "",
-    number: columns.Number ?? "",
-    conditionText: columns.Condition || null,
+    productLine: cell("Product Line"),
+    setName: cell("Set Name"),
+    productName: cell("Product Name"),
+    title: cell("Title"),
+    number: cell("Number"),
+    conditionText: cell("Condition") || null,
     quantity: quantity !== null && quantity <= 1_000_000 ? quantity : null,
     priceAmountText,
     priceAmountMinor: parseTcgplayerMoneyToMinorUnits(priceAmountText),
