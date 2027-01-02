@@ -3,7 +3,7 @@
 use super::{CATALOG, KEEPING, Pass, Stop, get, reading::Listing};
 use crate::{
     mapping::{ACTOR, Candidate, Mapping},
-    matching::{Matcher, ScopeRecord},
+    matching::{Codes, Matcher, ScopeRecord},
     observation::{Observation, Target},
     proposal::{Proposal, Proposing, Review},
     scope::{Kind, UNQUALIFIED},
@@ -144,13 +144,18 @@ pub async fn keep(
     listings: &[Listing],
     kept: &mut i32,
 ) -> Result<(), Stop> {
+    // Of everything the scan read, as a batch may hold only one of the options that share a code.
+    let mut codes = Codes::default();
+    for listing in listings {
+        codes.add(&listing.target, &listing.observations);
+    }
     for Listing {
         target,
         observations,
     } in listings
     {
         for batch in observations.chunks(BATCH) {
-            keep_batch(steps, pass, target, batch).await?;
+            keep_batch(steps, pass, target, batch, &codes).await?;
             *kept += i32::try_from(batch.len()).map_err(|_| Error::State)?;
         }
     }
@@ -163,6 +168,7 @@ async fn keep_batch(
     pass: &Pass,
     target: &Target,
     batch: &[Observation],
+    codes: &Codes<'_>,
 ) -> Result<(), Stop> {
     let mut attempt = 1;
     loop {
@@ -178,7 +184,7 @@ async fn keep_batch(
                     .collect();
                 let mut matcher = None;
                 let candidates =
-                    matched(handler, &pass.scan, target, &mut matcher, &changed).await?;
+                    matched(handler, &pass.scan, target, (&mut matcher, codes), &changed).await?;
                 map(handler, &candidates, &SCHEDULED).await.map(drop)
             })
             .await;
@@ -237,7 +243,7 @@ pub(super) async fn matched<'a>(
     handler: &Handler<'_>,
     scan: &str,
     target: &'a Target,
-    matcher: &mut Option<Matcher<'a>>,
+    (matcher, codes): (&mut Option<Matcher<'a>>, &Codes<'_>),
     changed: &[&Observation],
 ) -> Result<Vec<Candidate>, Error> {
     // No scope record stands for a language.
@@ -250,7 +256,7 @@ pub(super) async fn matched<'a>(
     };
     let mut candidates = Vec::new();
     for observation in changed {
-        match matcher.candidates(observation) {
+        match matcher.candidates(observation, codes) {
             Some(found) => candidates.extend(found),
             None => {
                 let proposing = Proposing::of(target, observation, scan);

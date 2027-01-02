@@ -339,7 +339,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function markPendingEngaged(",
                 "async function readCandidates(",
             ),
-            "d577d95b1125cb09ff0e3ecd9d4b84d8a1b3a06760914fa74a5be3ff4c5e7ab6",
+            "bca8578052343b04aaa32507ef630ee5dd420c98e5f4a4d90c92586c08a1d018",
         ),
         (
             "assertRequestedListings",

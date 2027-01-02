@@ -15,8 +15,8 @@ the same lock, so requests may be split between them.
 | `GET /api/public/catalog/operator-session/observation-requests/current` | whoever brings the grant as a bearer token | what the extension is to look at next |
 | `POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names` | whoever brings the grant as a bearer token | keeps the sets of a product line that the extension saw |
 
-The host relays everything else under `/api/public/catalog/operator-session`: what the extension sends of prices and
-of sealed products.
+The host relays everything else under `/api/public/catalog/operator-session`: what the extension sends of sealed
+products.
 
 None of these routes, native or not, asks another server for anything. What the extension reads of a provider's
 pages it reads in the operator's own browser.

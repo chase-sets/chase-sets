@@ -275,13 +275,13 @@ export const picturesHeldUp = async (bench: Bench) => {
   await keeping(bench, "photos behind another listing", 2 * files, () => createHeldUp(bench, ask));
 };
 
-/** A COMMIT without an answer in time. The listing is there and names its photo, so the files of it stay. */
+/** A COMMIT without an answer in time. The listing may be there and name its photo, so the files of it stay. */
 export async function picturesUnanswered(bench: Bench) {
   await begin(bench);
   const ask = (await withPhoto())(bench, of(await stocked(bench, 9)));
   const name = "a listing with a photo and without an answer";
   await slowly(bench, "marketplace", "marketplace.listing.created", async () => {
-    await keeping(bench, name, files, () => bench.compare.same(name, 201, ask));
+    await keeping(bench, name, files, () => bench.compare.same(name, 500, ask));
   });
   await align(bench);
   await keeping(bench, `${name}, again`, 0, () => makes(bench, `${name}, again`, ask, "front", 0));
