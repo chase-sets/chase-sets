@@ -736,7 +736,10 @@ fn a_picture_is_cut_to_its_card_where_the_prints_own_cannot_be_had() {
 
 #[test]
 fn records_that_name_different_prints_leave_the_picture() {
-    let (own, other) = (pictures::of_print("base1-4u"), pictures::of_print("base1-4s"));
+    let (own, other) = (
+        pictures::of_print("base1-4u"),
+        pictures::of_print("base1-4s"),
+    );
     let second = "catalog.source-observation-o2";
     let mut world = pokemon(BASE.into());
     // The card has a second record.

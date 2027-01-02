@@ -446,7 +446,7 @@ impl Found {
             return None;
         }
         self.order = Some(self.recut.take()?);
-        self.is_unpictured |= matches!(made?, Err(_));
+        self.is_unpictured |= made?.is_err();
         self.order.clone()
     }
 }
