@@ -76,6 +76,7 @@ pub mod url {
         /// A mapping took the place of an earlier one; `count` is how many items hold the provider's product id.
         MappingReplaced,
         MappingUnchanged,
+        MappingDecided,
         CanonicalConfirmed,
         AliasAccepted,
         AliasRejected,
@@ -222,6 +223,7 @@ impl ScopeDone {
             ScopeDone::MappingProposedAccepted => t.coverage_mapping_proposed_and_accepted().into(),
             ScopeDone::MappingReplaced => p.scope_mapping_replaced().into(),
             ScopeDone::MappingUnchanged => p.scope_mapping_unchanged().into(),
+            ScopeDone::MappingDecided => p.scope_mapping_decided().into(),
             ScopeDone::CanonicalConfirmed => t.coverage_canonical_record_confirmed().into(),
             ScopeDone::AliasAccepted => AliasDone::Accepted.title(t).into(),
             ScopeDone::AliasRejected => AliasDone::Rejected.title(t).into(),
@@ -729,15 +731,44 @@ pub(crate) async fn coverage(
     if !reason.is_empty() {
         body["reason"] = json!(reason);
     }
+    if intent == "accept" {
+        // The page offers it for what waits. What somebody rejected or revoked since then stays so.
+        body["waitingOnly"] = json!(true);
+    }
+    let sent = caller(&config, &headers, None).post_written::<Reviewed>(Kind::ProviderScopeMappings, "/commands", &body).await;
+    let (reviewed, written) = match sent {
+        Ok(answered) => answered,
+        Err(error) => {
+            return match refused(error) {
+                Ok(errors) => {
+                    let message = errors.form().map(str::to_owned).unwrap_or_default();
+                    invalid(&req, viewer, &config, &headers, &id, message, via).await
+                }
+                Err(denied) => denied.answer(&req),
+            };
+        }
+    };
+    let accepted = reviewed.applied.iter().filter(|one| matches!(one.review_status.as_str(), "accepted" | "auto-accepted")).count();
     let (done, count) = match intent {
-        "accept" if !input.all.is_empty() => (ScopeDone::AvailableAccepted, Some(mapping_ids.len() as u32)),
+        "accept" if accepted == 0 => (ScopeDone::MappingDecided, None),
+        "accept" if !input.all.is_empty() => (ScopeDone::AvailableAccepted, Some(accepted as u32)),
         "accept" => (ScopeDone::MappingAccepted, None),
         "reject" => (ScopeDone::MappingRejected, None),
         _ => (ScopeDone::MappingRevoked, None),
     };
-    let sent =
-        command(&caller(&config, &headers, None), Method::POST, Kind::ProviderScopeMappings, "/commands", Some(&body)).await;
-    answer(&req, viewer, &config, &headers, &id, sent, done, count, via).await
+    to_scope(&req, &id, Some(&written), done, count, via)
+}
+
+/// What each mapping is after a review command.
+#[derive(Deserialize)]
+struct Reviewed {
+    applied: Vec<ReviewedMapping>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewedMapping {
+    review_status: String,
 }
 
 /// The confidence tiers Propose mapping offers (`confidenceOptions`).

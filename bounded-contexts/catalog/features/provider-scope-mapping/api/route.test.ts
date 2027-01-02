@@ -180,6 +180,7 @@ describe("Provider Scope Mapping review route", () => {
             state: "settled",
             mapping: mapProviderScopeMappingCandidate(mappingRows[0]),
             acceptedMappings: [mappingRows[2], mappingRows[1], mappingRows[0]].map(mapProviderScopeMappingCandidate),
+            unitsWithoutMapping: [],
             mappings: [mappingRows[2], mappingRows[1], mappingRows[0]].map(mapProviderScopeMappingCandidate),
             syncedObservations: 7,
             promotedObservations: 2,
@@ -225,6 +226,28 @@ describe("Provider Scope Mapping review route", () => {
         streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}map_a`,
         command: { type: "AcceptProviderScopeMapping", actor: "usr_reviewer", reason: null },
         context,
+      }),
+    );
+  });
+
+  it("accepts only what still waits when asked to, and refuses a flag that is not a boolean", async () => {
+    const commandHandler = commandHandlerStub("rejected");
+    const app = buildApp(servicesStub({ commandHandler }));
+    const accept = (waitingOnly: unknown) =>
+      app.request("/provider-scope-mappings/commands", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ intent: "accept", mappingIds: ["map_a"], waitingOnly }),
+      });
+
+    expect((await accept("true")).ok).toBe(false);
+    expect(commandHandler).not.toHaveBeenCalled();
+
+    const response = await accept(true);
+    expect(await response.json()).toMatchObject({ applied: [{ mappingId: "map_a", reviewStatus: "rejected" }] });
+    expect(commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: { type: "AcceptProviderScopeMapping", actor: "usr_reviewer", reason: null, waitingOnly: true },
       }),
     );
   });

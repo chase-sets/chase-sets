@@ -681,7 +681,7 @@ struct CoverageLine<'a> {
 fn coverage_lines(row: &CoverageRow) -> Vec<CoverageLine<'_>> {
     let counts = Some((row.synced_observations, row.promoted_observations));
     let provider = row.provider_key.as_str();
-    if row.mappings.len() < 2 {
+    if row.mappings.len() + row.units_without_mapping.len() < 2 {
         let (unit, mapping) = (row.unit_key.as_deref(), row.mapping.as_ref());
         return vec![CoverageLine { provider, unit, state: &row.state, mapping, counts }];
     }
@@ -691,13 +691,21 @@ fn coverage_lines(row: &CoverageRow) -> Vec<CoverageLine<'_>> {
         state: match mapping.review_status.as_deref() {
             Some("accepted" | "auto-accepted") => "mapped",
             Some("proposed") => "available",
+            Some(decided @ ("rejected" | "revoked")) => decided,
             _ => "not-offered",
         },
         mapping: Some(mapping),
         counts: None,
     });
+    let missing = row.units_without_mapping.iter().map(|unit| CoverageLine {
+        provider,
+        unit: Some(unit),
+        state: "not-offered",
+        mapping: None,
+        counts: None,
+    });
     let all = CoverageLine { provider, unit: None, state: &row.state, mapping: None, counts };
-    std::iter::once(all).chain(units).collect()
+    std::iter::once(all).chain(units).chain(missing).collect()
 }
 
 /// The coverage matrix (`CatalogScopeCoverageMatrixPanel`): its counts, its commands, and each

@@ -235,6 +235,7 @@ describe("buildScopeCoverageMatrix", () => {
           candidateRow({ provider_key: "rejected-only", review_status: "rejected" }),
         ),
         acceptedMappings: [],
+        unitsWithoutMapping: [],
         mappings: [
           mapProviderScopeMappingCandidate(candidateRow({ provider_key: "rejected-only", review_status: "rejected" })),
         ],
@@ -249,6 +250,7 @@ describe("buildScopeCoverageMatrix", () => {
           candidateRow({ provider_key: "revoked-only", review_status: "revoked" }),
         ),
         acceptedMappings: [],
+        unitsWithoutMapping: [],
         mappings: [
           mapProviderScopeMappingCandidate(candidateRow({ provider_key: "revoked-only", review_status: "revoked" })),
         ],
@@ -261,6 +263,7 @@ describe("buildScopeCoverageMatrix", () => {
         state: "settled",
         mapping: mapProviderScopeMappingCandidate(set),
         acceptedMappings: [card, sealed, set].map(mapProviderScopeMappingCandidate),
+        unitsWithoutMapping: [],
         mappings: [card, decided("proposed"), decided("rejected"), decided("revoked"), sealed, set].map(
           mapProviderScopeMappingCandidate,
         ),
@@ -275,6 +278,7 @@ describe("buildScopeCoverageMatrix", () => {
           candidateRow({ provider_key: "scryfall", review_status: "proposed" }),
         ),
         acceptedMappings: [],
+        unitsWithoutMapping: [],
         mappings: [
           mapProviderScopeMappingCandidate(candidateRow({ provider_key: "scryfall", review_status: "proposed" })),
         ],
@@ -287,6 +291,7 @@ describe("buildScopeCoverageMatrix", () => {
         state: "settled",
         mapping: mapProviderScopeMappingCandidate(otherProvider),
         acceptedMappings: [mapProviderScopeMappingCandidate(otherProvider)],
+        unitsWithoutMapping: [],
         mappings: [mapProviderScopeMappingCandidate(otherProvider)],
         syncedObservations: 5,
         promotedObservations: 2,
@@ -335,12 +340,17 @@ describe("buildScopeCoverageMatrix", () => {
       generatedAt: "2026-07-13T00:00:00.000Z",
       scope,
       mappingRows: [sealed, cards],
-      requiredProviderUnits: [{ providerKey: "mtgjson", unitKey: "set" }],
+      requiredProviderUnits: [
+        { providerKey: "mtgjson", unitKey: "set" },
+        { providerKey: "mtgjson", unitKey: "cards" },
+        { providerKey: "tcgplayer", unitKey: "supplies" },
+        { providerKey: "tcgplayer", unitKey: "sealed" },
+      ],
       loadSyncStatus: async () => ({ totalObservations: 4, promotedObservations: 0 }),
     });
 
     expect(matrix.providers).toMatchObject([
-      { providerKey: "mtgjson", mappings: [] },
+      { providerKey: "mtgjson", mappings: [], unitsWithoutMapping: ["cards", "set"] },
       {
         providerKey: "tcgplayer",
         unitKey: "sealed",
@@ -349,6 +359,7 @@ describe("buildScopeCoverageMatrix", () => {
           { mappingId: "map_cards", unitKey: "cards", reviewStatus: "proposed" },
           { mappingId: "map_sealed", unitKey: "sealed", reviewStatus: "accepted" },
         ],
+        unitsWithoutMapping: ["supplies"],
       },
     ]);
   });
@@ -453,6 +464,7 @@ describe("buildScopeCoverageMatrix", () => {
         state: "not-offered",
         mapping: null,
         acceptedMappings: [],
+        unitsWithoutMapping: ["ygoprodeck:yugioh:single-card:reference-data"],
         mappings: [],
         syncedObservations: 0,
         promotedObservations: 0,

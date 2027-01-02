@@ -48,6 +48,8 @@ export type ProviderScopeMappingReviewInput = Readonly<{
   intent: ReviewIntent;
   mappingIds: readonly string[];
   reason?: string | null;
+  /** With `accept`: leave a mapping that was rejected or revoked meanwhile as it is. */
+  waitingOnly?: boolean;
 }>;
 
 export class ProviderScopeMappingReviewInputError extends Error {
@@ -84,7 +86,9 @@ export function parseProviderScopeMappingReviewInput(
   if ((intent === "reject" || intent === "revoke") && !reason) {
     throw new ProviderScopeMappingReviewInputError("provider_scope_mapping_reason_required");
   }
-  return { intent, mappingIds, reason };
+  const { waitingOnly = false } = body;
+  if (typeof waitingOnly !== "boolean") throw new CatalogDomainError("waitingOnly must be true or false.");
+  return { intent, mappingIds, reason, ...(waitingOnly ? { waitingOnly } : {}) };
 }
 
 /** Applies an already parsed review input; HTTP and MCP callers own boundary parsing. */
@@ -99,7 +103,7 @@ export async function reviewProviderScopeMappings(
   for (const mappingId of input.mappingIds) {
     const result = await services.commandHandler({
       streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${mappingId}`,
-      command: reviewCommand(input.intent, actor, reason),
+      command: reviewCommand(input, actor, reason),
       context,
     });
     applied.push({ mappingId, reviewStatus: result.state.reviewStatus, version: result.version });
@@ -214,8 +218,8 @@ export function providerScopeMappingRoutes(services: ProviderScopeMappingService
     try {
       input = parseProviderScopeMappingReviewInput(body);
     } catch (error) {
-      const code =
-        error instanceof ProviderScopeMappingReviewInputError ? error.code : "provider_scope_mapping_invalid_intent";
+      if (!(error instanceof ProviderScopeMappingReviewInputError)) throw error;
+      const { code } = error;
       const message =
         code === "provider_scope_mapping_invalid_intent"
           ? t("catalog.features.providerScopeMapping.api.route.invalid.intent")
@@ -297,10 +301,19 @@ export function unmappedScopeInboxParams(record: Readonly<Record<string, unknown
   return { limit, ...(productDomain ? { productDomain } : {}) };
 }
 
-function reviewCommand(intent: ReviewIntent, actor: string, reason: string) {
+function reviewCommand(
+  { intent, waitingOnly }: Pick<ProviderScopeMappingReviewInput, "intent" | "waitingOnly">,
+  actor: string,
+  reason: string,
+) {
   switch (intent) {
     case "accept":
-      return { type: "AcceptProviderScopeMapping", actor, reason: reason || null } as const;
+      return {
+        type: "AcceptProviderScopeMapping",
+        actor,
+        reason: reason || null,
+        ...(waitingOnly ? { waitingOnly } : {}),
+      } as const;
     case "reject":
       return { type: "RejectProviderScopeMapping", actor, reason } as const;
     case "revoke":

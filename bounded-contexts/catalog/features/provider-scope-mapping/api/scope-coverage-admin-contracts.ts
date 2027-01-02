@@ -177,6 +177,8 @@ export type ScopeCoverageProviderRow = Readonly<{
   acceptedMappings: readonly ProviderScopeMappingCandidateSummary[];
   /** The mapping of each of the provider's units, whatever was decided about it. A scope has one for a unit. */
   mappings: readonly ProviderScopeMappingCandidateSummary[];
+  /** The units the scope needs from this provider that have no mapping yet. */
+  unitsWithoutMapping: readonly string[];
   syncedObservations: number;
   promotedObservations: number;
 }>;
@@ -248,6 +250,10 @@ export async function buildScopeCoverageMatrix(input: {
     [...byProvider.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(async ([providerKey, rows]): Promise<ScopeCoverageProviderRow> => {
+        const unitsWithoutMapping = (input.requiredProviderUnits ?? [])
+          .filter((unit) => unit.providerKey === providerKey && !rows.some((row) => row.unit_key === unit.unitKey))
+          .map((unit) => unit.unitKey)
+          .sort((left, right) => left.localeCompare(right));
         if (rows.length === 0) {
           return {
             providerKey,
@@ -256,6 +262,7 @@ export async function buildScopeCoverageMatrix(input: {
             mapping: null,
             acceptedMappings: [],
             mappings: [],
+            unitsWithoutMapping,
             syncedObservations: 0,
             promotedObservations: 0,
           };
@@ -285,6 +292,7 @@ export async function buildScopeCoverageMatrix(input: {
             (one) => one.reviewStatus === "accepted" || one.reviewStatus === "auto-accepted",
           ),
           mappings,
+          unitsWithoutMapping,
           syncedObservations: syncStatus.totalObservations,
           promotedObservations: syncStatus.promotedObservations,
         };
