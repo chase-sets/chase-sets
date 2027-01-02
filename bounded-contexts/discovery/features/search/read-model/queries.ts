@@ -569,7 +569,27 @@ function buildMarketActivityFilter(
       return { condition: offerExists, values };
     case "any":
     default:
-      return { condition: `(${listingExists} OR ${offerExists})`, values };
+      if (matchingListings) return { condition: `(${listingExists} OR ${offerExists})`, values };
+      // One list of the items that have a listing or an offer. As two EXISTS joined by OR, PostgreSQL tests every
+      // item and expects most to pass, and prices each count high enough to compile it anew on every call.
+      return {
+        condition: `${itemIdColumn} IN (
+         SELECT listing.catalog_catalog_item_id
+         FROM discovery_market_listings AS listing
+         INNER JOIN discovery_market_accounts AS account
+           ON account.account_id = listing.account_id
+         WHERE ${buyerVisibleListingPredicateSql("listing", "account")}
+           ${selectedOptionSqlForListings}
+         UNION ALL
+         SELECT offer.catalog_catalog_item_id
+         FROM discovery_offer_demand_matches AS offer
+         INNER JOIN discovery_market_accounts AS account
+           ON account.account_id = offer.buyer_account_id
+         WHERE ${buyerVisibleOfferPredicateSql("offer", "account")}
+           ${selectedOptionSqlForOffers}
+       )`,
+        values,
+      };
   }
 }
 

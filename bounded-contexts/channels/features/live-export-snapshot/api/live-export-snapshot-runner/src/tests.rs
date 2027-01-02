@@ -211,6 +211,125 @@ fn an_export_is_admitted_as_the_incumbent_admits_it() {
     }
 }
 
+/// A listing with photos, as a connector reports it.
+fn photographed(id: &str, number: i64) -> Value {
+    json!({
+        "externalId": id, "productLine": "Magic", "setName": "Alpha", "productName": "Black Lotus",
+        "title": "Graded 9", "number": "232", "conditionText": "Near Mint", "quantity": 1,
+        "priceAmountText": "1.00", "priceAmountMinor": 100,
+        "photoUrl": "https://pictures.example/1.jpg", "rowNumber": number,
+    })
+}
+
+#[test]
+fn listings_with_photos_are_admitted_as_the_incumbent_admits_them() {
+    let reported = |customs: Value| with(&two_rows(), "/parsed/customListings", Some(customs));
+    let limits = Limits {
+        records: 4,
+        ..LIMITS
+    };
+    let admitted = |value: &Value| Snapshot::read(&value.to_string(), limits).is_some();
+    let two = json!([photographed("C-1", 3), photographed("C-2", 6)]);
+    let base = reported(two.clone());
+    assert!(admitted(&base));
+    for (customs, taken) in [
+        (json!([]), true),
+        (json!(null), false),
+        (json!({}), false),
+        (json!([null]), false),
+        (
+            json!([photographed("C-1", 3), photographed("C-1", 6)]),
+            false,
+        ),
+        (
+            json!([photographed("C-1", 6), photographed("C-2", 3)]),
+            false,
+        ),
+        // Each is a record of the export, as its rows are.
+        (
+            json!([6, 7, 8].map(|at| photographed(&format!("C-{at}"), at))),
+            false,
+        ),
+    ] {
+        assert_eq!(admitted(&reported(customs.clone())), taken, "{customs}");
+    }
+    let first = "/parsed/customListings/0";
+    for (path, to, taken) in [
+        ("/extra", json!(1), false),
+        ("/externalId", json!(format!("C-{}", "1".repeat(32))), true),
+        ("/externalId", json!(format!("C-{}", "1".repeat(33))), false),
+        ("/externalId", json!("C-01"), true),
+        ("/externalId", json!("C-"), false),
+        ("/externalId", json!("C-1a"), false),
+        ("/externalId", json!("c-1"), false),
+        ("/externalId", json!("1"), false),
+        ("/title", json!(""), true),
+        ("/title", json!("a\0"), false),
+        ("/title", json!(null), false),
+        ("/priceAmountText", json!(1), false),
+        ("/conditionText", json!(null), true),
+        ("/conditionText", json!(1), false),
+        ("/quantity", json!(null), true),
+        ("/quantity", json!(0), true),
+        ("/quantity", json!(1_000_000), true),
+        ("/quantity", json!(1_000_001), false),
+        ("/quantity", json!(-1), false),
+        ("/quantity", json!("1"), false),
+        ("/priceAmountMinor", json!(null), true),
+        ("/priceAmountMinor", json!(9_007_199_254_740_992_i64), false),
+        ("/photoUrl", json!(null), true),
+        ("/photoUrl", json!("https://p.example/"), true),
+        ("/photoUrl", json!("https://p.example:8443/a@b"), true),
+        ("/photoUrl", json!("https://p.example"), false),
+        ("/photoUrl", json!("http://p.example/a"), false),
+        ("/photoUrl", json!("https:///a"), false),
+        ("/photoUrl", json!("https://me@p.example/a"), false),
+        ("/photoUrl", json!("https://p.example/a?b"), false),
+        ("/photoUrl", json!("https://p.example/a#b"), false),
+        ("/photoUrl", json!("https://p.example/a b"), false),
+        ("/photoUrl", json!("https://p.example/a\u{feff}"), false),
+        ("/photoUrl", json!(1), false),
+        ("/rowNumber", json!(1), false),
+        // Those of the rows.
+        ("/rowNumber", json!(2), false),
+        ("/rowNumber", json!(5), false),
+        ("/rowNumber", json!(4), true),
+        ("/rowNumber", json!(6), false),
+    ] {
+        let changed = with(&base, &format!("{first}{path}"), Some(to.clone()));
+        assert_eq!(admitted(&changed), taken, "{path} {to}");
+    }
+    for member in photographed("C-1", 3).as_object().unwrap().keys() {
+        let path = format!("{first}/{member}");
+        assert!(!admitted(&with(&base, &path, None)), "{path}");
+    }
+}
+
+/// None at all is not the same as none of them.
+#[test]
+fn listings_with_photos_are_kept_apart_from_the_rows() {
+    let two = json!([photographed("C-1", 3), photographed("C-2", 6)]);
+    for (customs, bytes) in [(None, 1_137), (Some(json!([])), 1_157), (Some(two), 1_696)] {
+        let sent = match &customs {
+            Some(customs) => with(&two_rows(), "/parsed/customListings", Some(customs.clone())),
+            None => two_rows(),
+        };
+        assert_eq!(js::stringify(&sent).len(), bytes);
+        let sent = sent.to_string();
+        let fits = |bytes| Snapshot::read(&sent, Limits { records: 4, bytes }).is_some();
+        assert!(!fits(bytes as i64 - 1));
+        let limits = Limits {
+            records: 4,
+            bytes: bytes as i64,
+        };
+        let snapshot = Snapshot::read(&sent, limits).unwrap();
+        let kept = snapshot.customs().unwrap();
+        let kept = kept.map(|kept| serde_json::from_str::<Value>(&kept).unwrap());
+        assert_eq!(kept, customs);
+        assert_eq!((snapshot.count(), snapshot.listed().len()), (2, 2));
+    }
+}
+
 #[test]
 fn an_export_is_measured_as_the_incumbent_writes_it() {
     let none = json!({});
@@ -925,7 +1044,7 @@ fn the_decisions_are_the_incumbents() {
                 include_str!("../../../../tcgplayer-csv/domain/derived-snapshot.ts"),
                 "export function assertDerivedTcgplayerSnapshot(",
             ),
-            "1667f2e5e35a257f4cd7cce010448974c564c01cca4d409c44a103631edf7ca0",
+            "a998fb073fb406448f784dd2d4faada24c30218cc8a2e201cd89ce0bd8677776",
         ),
         (
             "persistTcgplayerExportSnapshot",
@@ -934,7 +1053,7 @@ fn the_decisions_are_the_incumbents() {
                 "export async function persistTcgplayerExportSnapshot(",
                 ends,
             ),
-            "2a0a7766f1b08f8b252217a4fb8f5b46d6bcf4960420abf1affaeb2cc1021c56",
+            "1b4f0968cd4e1a048fbfdfab2c1d429eb0f63d3e5c3e83de5725febf04590261",
         ),
         (
             "the listing identity",

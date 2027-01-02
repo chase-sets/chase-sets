@@ -98,9 +98,7 @@ async fn pass(
     control: Endpoint<'_>,
 ) -> Option<String> {
     let done = match job {
-        "holds" => run_spend_holds(interval, target, control, OWNER)
-            .await
-            .map(Done::from),
+        "holds" => run_spend_holds(interval, target, control, OWNER).await,
         "funds" => run_seller_funds(interval, target, control, OWNER).await,
         "links" => run_account_linkage(interval, target, control, OWNER)
             .await
