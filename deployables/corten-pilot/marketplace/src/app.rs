@@ -147,6 +147,7 @@ pub struct Config {
     pub search_results_cache: PublicReadCache<SearchResults>,
     pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
     pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
+    pub sets_cache: PublicReadCache<std::sync::Arc<Vec<crate::api::SetSummary>>>,
     /// How long a page waits for its cards' printings before it is drawn without them.
     pub printings_wait: std::time::Duration,
 }
@@ -169,6 +170,7 @@ impl Config {
             search_results_cache: PublicReadCache::default(),
             search_categories_cache: PublicReadCache::default(),
             search_category_cache: PublicReadCache::default(),
+            sets_cache: PublicReadCache::default(),
             printings_wait: crate::printing::WAIT,
         }
     }
@@ -246,6 +248,7 @@ pub mod url {
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
     pub use ebay::{EbayConnect, EbayGone, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayPhotos, EbayStock};
+    pub use games::Game;
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -534,6 +537,25 @@ pub mod url {
         #[route("/listings/{slug}/report", post = crate::public_listing::report)]
         pub struct PublicListingReport<'a> {
             pub slug: &'a str,
+        }
+    }
+
+    /// A game's page, public: a handler that shows who is signed in reads
+    /// `Option<Caller<Session>>`.
+    #[corten::routes(state = crate::app::Shared, area = Games)]
+    pub mod games {
+        /// The area's prefix: only the start of its paths. No page is served at `/games`, since the home
+        /// page offers every game, so it names no handler and nothing can link to it.
+        #[route("/games")]
+        pub struct Games;
+
+        /// The game's sets, and what is for sale (`key` is the game's, as Catalog names it).
+        #[derive(Clone, Debug)]
+        #[route("/games/{key}", get = crate::games::page)]
+        pub struct Game<'a> {
+            pub key: &'a str,
+            #[route(query)]
+            pub find: crate::games::Find,
         }
     }
 
@@ -2383,6 +2405,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::items::area(area, shared.clone()).components(views::ITEM))
         .area(|area| url::search::area(area, shared.clone()))
         .area(|area| url::categories::area(area, shared.clone()))
+        .area(|area| url::games::area(area, shared.clone()).components(views::GAME))
         .area(|area| url::sets::area(area, shared.clone()).components(views::SET))
         .area(|area| url::listings::area(area, shared.clone()).components(views::LISTING))
         .area(|area| url::accounts::area(area, shared.clone()).components(views::ACCOUNT))

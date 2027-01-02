@@ -352,13 +352,14 @@ async function storefront(page, js, theme) {
   const words = page.locator("#search-words");
   const trigger = page.locator("#search-filter-trigger");
   const sheet = page.locator("#search-filters");
-  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
-  await expect(page.getByText("1 item", { exact: true })).toBeVisible();
-  await expect(tiles).toHaveCount(3);
+  const tiles = page.locator('[aria-labelledby="home-for-sale-heading"] li');
+  const games = page.getByRole("region", { name: "Choose a game" }).getByRole("link");
+  await expect(games).toHaveCount(2);
+  await expect(tiles).toHaveCount(12);
   await expect(tiles.first().locator("h3 a")).toHaveAttribute("href", "/items/luna-plush");
   await expect(tiles.locator('form[method="post"]')).toHaveCount(0);
   await page
-    .locator('.search-page__window img, [aria-labelledby="home-arrivals-heading"] img')
+    .locator('.search-page__window img, [aria-labelledby="home-for-sale-heading"] li:nth-child(-n + 3) img')
     .evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
@@ -375,9 +376,18 @@ async function storefront(page, js, theme) {
     const first = await tiles.first().boundingBox();
     const second = await tiles.nth(1).boundingBox();
     assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
-    const heading = await page.getByRole("heading", { name: "New arrivals", exact: true }).boundingBox();
+    const heading = await page.getByRole("heading", { name: "For sale now", exact: true }).boundingBox();
     assert(Math.abs(first.x - heading.x) <= 1, "the shelf starts at its heading's edge at " + width);
-    await expect(tiles.locator('a:not([tabindex="-1"])')).toHaveCount(3);
+    await expect(tiles.locator('a:not([tabindex="-1"])')).toHaveCount(12);
+    // A phone shows the games over its navigation without scrolling.
+    if (width === 390) {
+      const last = await games.last().boundingBox();
+      const nav = await page.locator("nav").filter({ hasText: "Browse" }).last().boundingBox();
+      assert(
+        last.y + last.height <= nav.y,
+        "the games end at " + (last.y + last.height) + ", over the navigation at " + nav.y,
+      );
+    }
     const rail = page.locator(".orientation-rail__orientation-rail");
     const lead = await rail.getByRole("heading", { level: 2 }).boundingBox();
     const choices = await rail.getByRole("list").boundingBox();
@@ -531,10 +541,10 @@ async function browseToSell(page, js, theme) {
   await sells("after Back");
 }
 
-// A young catalog: one new arrival, an item without a picture, and one nobody sells.
+// A young market: one item for sale, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
-  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
+  const tiles = page.locator('[aria-labelledby="home-for-sale-heading"] li');
   await tiles.evaluateAll((all) => all.slice(1).forEach((tile) => tile.remove()));
   for (const [width, height] of [
     [390, 844],
@@ -545,7 +555,7 @@ async function emptyCatalog(page, js, theme) {
     const shelf = await tiles.first().locator("..").boundingBox();
     assert(
       tile.width <= shelf.width * 0.76 && tile.height <= height * 0.6,
-      "a lone arrival keeps a tile's size at " + width,
+      "a lone item keeps a tile's size at " + width,
     );
   }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -602,6 +612,37 @@ async function setPage(page) {
     await expect(page.locator("h1")).toHaveText("Base Set Unlimited");
     await expect(tiles).toHaveCount(1);
     await expect(page.getByRole("link", { name: "Unlimited (2)" })).toHaveAttribute("aria-current", "page");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+// A game's page: its newest sets in the first screen of a phone, nothing pushed sideways, each link tall
+// enough to tap, and all of its sets narrowed by a name with or without a script.
+async function gamePage(page, js, theme) {
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/games/pokemon");
+    await expect(page.locator("h1")).toHaveText("Pok\u00e9mon Trading Card Game");
+    const newest = page.getByRole("region", { name: "Newest sets" }).getByRole("link");
+    await expect(newest).toHaveCount(6);
+    await expect(page.locator('input[type="search"]:visible')).toHaveCount(2);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "a game at " + width);
+    for (const link of await page.locator("main section a:visible, main header a").all())
+      assert((await link.boundingBox()).height >= 24, "a game's links can be tapped at " + width);
+    const cut = await page
+      .locator("main li a")
+      .evaluateAll((links) => links.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+    assert.deepEqual(cut, [], "a game's links are whole at " + width);
+    if (width === 390) assert((await newest.first().boundingBox()).y < 620, "a set is in a phone's first screen");
+    if (js) await capture(page, "game-" + width, theme);
+    const find = page.getByRole("searchbox", { name: "Find a set" });
+    await find.scrollIntoViewIfNeeded();
+    if (js) await capture(page, "game-sets-" + width, theme);
+    await find.fill("gallery");
+    await page.getByRole("button", { name: "Find", exact: true }).click();
+    await expect(page.getByText('Found for "gallery": 1.')).toBeVisible();
+    await expect(page.getByRole("link", { name: /Galarian Gallery/ })).toBeVisible();
+    await expect(find).toHaveValue("gallery");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 }
@@ -751,20 +792,10 @@ async function categoryNames(page, js, theme) {
     };
     await visit(page, "/");
     await at("category-home");
-    const featured = page.getByRole("region", { name: "Featured categories" });
-    await expect(featured.getByRole("heading", { level: 3 })).toHaveText([
-      /^\s*Pokemon TCG\s+Singles\s*$/,
-      /^\s*Magic: The Gathering\s+Singles\s*$/,
-      /^\s*Pokemon TCG\s*$/,
-      /^\s*Pokemon TCG\s+Booster Packs\s*$/,
-    ]);
-    await featured.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-    const cut = await featured
-      .locator("li a")
-      .evaluateAll((links) => links.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
-    assert.deepEqual(cut, [], "a featured category's link is whole at " + width);
-    await at("category-featured");
-
+    await visit(page, "/categories/singles-x1");
+    await expect(page.getByRole("heading", { name: "Newest sets" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "For sale now" })).toBeVisible();
+    await at("category-opened");
     await visit(page, "/categories/singles-magic");
     await expect(page.locator("main h1")).toHaveText("Search results in Magic: The Gathering Singles");
     await at("category-page");
@@ -3139,6 +3170,7 @@ try {
     await emptyCatalog(page, js, theme);
     await browseToSell(page, js, theme);
     await setPage(page);
+    await gamePage(page, js, theme);
     await printings(page, js, theme);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
