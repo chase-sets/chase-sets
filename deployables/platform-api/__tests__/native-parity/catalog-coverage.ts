@@ -197,12 +197,13 @@ export async function covered(bench: Bench) {
   const unasked = everybody.filter((one) => one.mapping === null && one.unitKey !== null);
   compare.note("who was never asked", unasked.length > 0 ? null : "is not told");
   const isEach = unasked.every((one) => one.unitsWithoutMapping.includes(String(one.unitKey)));
-  const isMore = unasked.some((one) => one.unitsWithoutMapping.length > 1);
-  compare.note("the units without a name", isEach && isMore ? null : "are not all told");
-  let served = 0;
+  compare.note("the units without a name", isEach ? null : "are not all told");
+  const serving: Provider[] = [];
   for (const game of games)
-    for (const kind of kinds) served += (await ask("by game and kind", `${game}_${kind}`)).length;
-  compare.note("who serves games", served > 5 ? null : `are ${served}`);
+    for (const kind of kinds) serving.push(...(await ask("by game and kind", `${game}_${kind}`)));
+  compare.note("who serves games", serving.length > 5 ? null : `are ${serving.length}`);
+  const isMore = serving.some((one) => one.unitsWithoutMapping.length > 1);
+  compare.note("who serves one with several units", isMore ? null : "is not there");
   await ask("with all of it", "full");
 
   // The provider has no such set, said under its own name and under another, for one unit and for all.
