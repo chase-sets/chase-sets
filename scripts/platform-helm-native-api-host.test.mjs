@@ -21,7 +21,6 @@ import {
   nativeApiReadByChanges,
   nativeApiReads,
   nativeApiRelay,
-  manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
   nativeApiStripeChanges,
@@ -154,6 +153,14 @@ const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "
  * gives it, and then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
+// What a preview's host asks Stripe with when it runs alone: its name for each setting, then the component's.
+const stripeSettings = {
+  NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL",
+  [stripeKey]: "STRIPE_SECRET_KEY",
+  STRIPE_CONNECT_ACCOUNTS_API: "STRIPE_CONNECT_ACCOUNTS_API",
+  STRIPE_CONNECT_WEBHOOK_SECRET: "STRIPE_CONNECT_WEBHOOK_SECRET",
+  STRIPE_WEBHOOK_SECRET: "STRIPE_WEBHOOK_SECRET",
+};
 const stripe = [
   "STRIPE_PUBLISHABLE_KEY",
   "STRIPE_CONNECT_ACCOUNTS_API",
@@ -311,8 +318,6 @@ describe("the platform API's native host in its pod", () => {
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
-    // The item search is a read that asks Voyage, so it is tried in previews first too.
-    const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
     const photos = [
       "POST {id}/photos",
       "POST {id}/photos/{photoId}/replace",
@@ -326,20 +331,8 @@ describe("the platform API's native host in its pod", () => {
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const kept = [
-      ...connections,
-      confirm,
-      ...stock,
-      ...nativeApiStripeChanges,
-      ...payouts,
-      ...signIn,
-      ...nativeApiStreamRoutes,
-    ];
-    const except = [
-      "GET /api/marketplace/items",
-      ...[...photos, ...manualSyncRoutes, ...imports],
-      ...[...kept, ...writes],
-    ];
+    const kept = [confirm, ...stock, ...nativeApiStripeChanges, ...payouts, ...signIn, ...nativeApiStreamRoutes];
+    const except = [...photos, ...imports, ...kept, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
@@ -707,24 +700,41 @@ describe("the platform API's native host in its pod", () => {
     expect(given).toEqual([
       "components.platform-api.nativeHost.alone=true",
       `components.platform-api.nativeHost.env.PLATFORM_API_NATIVE_CONTEXTS=${contexts.replaceAll(",", "\\,")}`,
+      ...Object.entries(stripeSettings).map(
+        ([as, setting]) => `components.platform-api.nativeHost.componentEnvAs.${as}=${setting}`,
+      ),
     ]);
 
     const nativeHost = {
       ...nativeApiPreviewHost.nativeHost,
       alone: true,
+      componentEnvAs: stripeSettings,
       env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts },
     };
     const global = { ...preview.global, envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview" } };
     const both = workload(documents(render({ ...preview, global }))).spec.template.spec;
     const alone = workload(documents(render({ ...withApi(preview, { nativeHost }), global }))).spec.template.spec;
-    // The host is the one of every preview. It differs in the two settings alone.
-    const [, native] = both.containers;
+    // The host is the one of every preview. It differs in two settings and in what it asks Stripe with, which is the
+    // component's own: the key and the secrets by their place in the preview's Secret.
+    const [component, native] = both.containers;
+    const taken = Object.entries(stripeSettings).map(([as, setting]) => {
+      const one = component.env.find(({ name }) => name === setting);
+      const isSecret = /SECRET/u.test(setting);
+      expect(Object.keys(one), setting).toEqual(["name", isSecret ? "valueFrom" : "value"]);
+      if (isSecret) expect(one.valueFrom.secretKeyRef.key).toBe(setting);
+      return { ...one, name: as };
+    });
     const upstream = native.env.findIndex(({ name }) => name === "PLATFORM_API_UPSTREAM");
     const env = native.env.map((one) =>
       one.name === "PLATFORM_API_NATIVE_CONTEXTS" ? { ...one, value: contexts } : one,
     );
     env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" });
-    expect(alone).toEqual({ ...both, containers: [{ ...native, env }] });
+    const [{ env: aloneEnv, ...aloneHost }, ...rest] = alone.containers;
+    expect(rest).toEqual([]);
+    const byName = (one, other) => one.name.localeCompare(other.name);
+    expect(aloneEnv.toSorted(byName)).toEqual([...env, ...taken].toSorted(byName));
+    const { env: _env, ...host } = native;
+    expect({ ...alone, containers: [aloneHost] }).toEqual({ ...both, containers: [host] });
     // `platform-health` reads the databases that `platform-control` reads, so it needs no others.
     expect(Object.keys(nativeApiPreviewContexts)).toContain("platform-control");
     const health = `${crates["platform-control"]}/src/health.rs`;

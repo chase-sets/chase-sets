@@ -31,10 +31,10 @@ const LAGS: &str =
     "Scrydex usage is account-level and may lag live imports by 20-30 minutes per provider policy.";
 
 /// Where the checks of the account are kept. None where none may be kept natively, which is everywhere
-/// but in staging.
+/// but in staging and production.
 pub fn slot(environment: &str) -> Option<CountAccountSlot> {
     let slot = CountAccountSlot::from_configuration(environment, REVISION);
-    slot.permits_preparation().then_some(slot)
+    slot.keeps_usage().then_some(slot)
 }
 
 /// How a check ended, and after how many seconds Scrydex wants to be asked again if it said so.

@@ -7,9 +7,11 @@ publish = false
 [features]
 # Cargo unifies serde_json's features across the host: the search backend's
 # float_roundtrip (and the backends' preserve_order) also apply to the category,
-# picker and shared group runners here. preserve_order only changes the member
-# order of JSON text the shared runners bind to jsonb columns, which Postgres
-# stores in its own key order; their tests pass with and without it. The lockfile
+# picker and shared group runners here. preserve_order keeps an object's members
+# as they were written, in any JSON text. Postgres gives the text bound to jsonb
+# its own key order, but a text that is hashed or compared has to sort its
+# members itself (js::identity), or its hash is another one here than in the
+# crate's own tests, which mostly build without the feature. The lockfile
 # keeps the versions each runner's own parity proved, and the category host cases
 # run against this build.
 discovery-projections = [

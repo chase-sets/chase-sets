@@ -1920,6 +1920,57 @@ jobs:
           fi
           exit "$status"
 
+      # Report only for now: the step cannot fail the job, and the runner ends it after three minutes whatever
+      # it waits for. As a stop it loses continue-on-error and gets the time its wait needs.
+      - name: Check that staging's projections applied the release
+        id: staging_readers_gate
+        if: env.SHOULD_DEPLOY != 'false'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+          PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
+          PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
+          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
+          # "report": the step says what would have stopped the release and never fails. "stop": it stops it.
+          STAGING_READERS_GATE_MODE: report
+        run: |
+          set -uo pipefail
+          # A release's bootstrap can store events that make every projection rebuild what it holds, and
+          # production gets the same events a few minutes later. This checks whether every projection has
+          # applied what staging held once the release was deployed. It compares positions with the source
+          # heads it reads first, so an event stored during the wait holds nothing up. The script asks
+          # staging's admin address, which it knows itself, and follows no redirect.
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          check() {
+            local gate="$RUNNER_TEMP/staging-readers-gate"
+            mkdir -p "$gate" || return 70
+            timeout -k 5 15 git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
+            cd "$gate" || return 70
+            node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
+          }
+          status=0
+          check || status=$?
+          if [ "$status" -ne 0 ] && [ "$STAGING_READERS_GATE_MODE" = "report" ]; then
+            echo "::warning title=Staging readers gate, report only::The check of staging's projections did not run to its end (exit $status). As a stop this would have failed the release. It says nothing about staging's projections."
+            status=0
+          fi
+          exit "$status"
+
+      # Its own upload, so that a missing report can never fail the upload of the Buy Now evidence. It can
+      # neither fail the job nor hold it for more than a minute.
+      - name: Upload staging readers report
+        if: ${{ !cancelled() && steps.staging_readers_gate.conclusion != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: staging-readers-gate
+          path: artifacts/release-health/staging-readers-gate.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Await staging projection convergence
         id: projection_convergence_gate
         if: env.SHOULD_DEPLOY != 'false'
