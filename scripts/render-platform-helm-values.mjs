@@ -775,7 +775,7 @@ export const nativeApiContexts = {
   // The policies of every context that has some, as operators read and set them.
   "policy-console": [
     ...["platform-operations", "payments", "identity", "settlement", "commercial-terms"],
-    ...["marketplace", "pricing", "public-presence", "discovery", "ordering"],
+    ...["marketplace", "pricing", "public-presence", "discovery", "ordering", "channels"],
   ],
   pricing: ["catalog", "marketplace", "commercial-terms", "authenticity"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],

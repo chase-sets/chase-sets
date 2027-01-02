@@ -1642,6 +1642,7 @@
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
       "expectedConsumers": [
+        "connector-feed",
         "ebay-connection",
         "ebay-orders",
         "ebay-publication",
