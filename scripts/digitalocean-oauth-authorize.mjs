@@ -2,7 +2,14 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { authorizeUrl, CALLBACK, createDigitalOceanOauth, rotationData, setConfig } from "./digitalocean-oauth.mjs";
+import {
+  authorizeUrl,
+  CALLBACK,
+  clientFingerprint,
+  createDigitalOceanOauth,
+  rotationData,
+  setConfig,
+} from "./digitalocean-oauth.mjs";
 import { CLIENT_NAME, rotationGithub } from "./digitalocean-rotation-github.mjs";
 import { bundleName } from "./digitalocean-token-refresh.mjs";
 
@@ -67,7 +74,7 @@ export async function consent({ set, chain, config, clientId, write = console.lo
         // Never print request data or the authorization code.
       }
       response.writeHead(400, { ...headers, "Content-Type": "text/plain; charset=utf-8" });
-      response.end("Authorization not received. Retry with the permission picker if scopes were refused.");
+      response.end("Authorization not received. Return to the terminal.");
     });
     const deadline = setTimeout(() => {
       server.close();
@@ -83,7 +90,6 @@ export async function consent({ set, chain, config, clientId, write = console.lo
       const groups = Map.groupBy(scopes, (scope) => scope.split(":", 1)[0]);
       for (const [group, names] of groups) write(`${group}: ${names.join(", ")}`);
       write(`Authorize: ${authorizeUrl({ clientId, state, challenge, scopes })}`);
-      write(`Picker fallback: ${authorizeUrl({ clientId, state, challenge })}`);
     });
   });
 }
@@ -134,7 +140,12 @@ async function readClient(input, stderr, fromStdin) {
 export async function seedSets({ sets, client, replaceUnactivated = false, repairChain = null }, ports) {
   const names = await ports.github.configuredSecrets();
   let clientExists = names.has(CLIENT_NAME);
-  let team;
+  const savedFingerprint = await ports.github.readClientFingerprint();
+  const fingerprint = clientFingerprint(client);
+  if ((clientExists || savedFingerprint !== undefined) && savedFingerprint !== fingerprint) {
+    throw new Error("OAuth client does not match the one registered in secret-rotation; refusing to seed");
+  }
+  const team = rotationData.teamId;
   for (const set of sets) {
     const config = setConfig(set);
     const state = await ports.github.readState(set, config.chains);
@@ -143,7 +154,7 @@ export async function seedSets({ sets, client, replaceUnactivated = false, repai
     if (repairChain && (!state.active || !state.quarantine[repairChain] || repairChain === state.active.chain)) {
       throw new Error(`${set}: only a quarantined idle chain may be repaired`);
     }
-    if (repairChain) team = state.active.teamId;
+    if (repairChain && state.active.teamId !== team) throw new Error(`${set}: journal is for a different team`);
     const chains = repairChain ? [repairChain] : config.chains;
     if (!repairChain && !replaceUnactivated && chains.some((chain) => names.has(bundleName(set, chain)))) {
       throw new Error(`${set}: chain already seeded; use --replace-unactivated to reseed the whole inactive set`);
@@ -156,7 +167,6 @@ export async function seedSets({ sets, client, replaceUnactivated = false, repai
         throw new Error(
           `${set}/${chain}: grant refused (missing: ${v.missing.join(", ") || "none"}; extra: ${v.extra.join(", ") || "none"})`,
         );
-      team ??= v.teamId;
       if (v.teamId !== team) throw new Error(`${set}/${chain}: grant is for a different team`);
       return { ...b, teamId: v.teamId };
     };
@@ -171,7 +181,15 @@ export async function seedSets({ sets, client, replaceUnactivated = false, repai
       }
       bundles.push([chain, bundle]);
     }
+    // Later consent or refresh might kill an earlier refresh grant without
+    // immediately killing its access token. Spend and replace that grant here.
+    for (const entry of bundles.slice(0, -1)) {
+      const [chain, previous] = entry;
+      entry[1] = await validate(chain, await ports.oauth.refresh(previous, randomUUID()));
+      for (const [other, value] of bundles) if (other !== chain) await validate(other, value);
+    }
     if (!clientExists) {
+      if (savedFingerprint === undefined) await ports.github.saveClientFingerprint(fingerprint);
       await ports.github.saveClient(client);
       clientExists = true;
     }

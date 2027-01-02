@@ -1,5 +1,6 @@
 {
   "openApiRevision": "149a01dedf767156f856c708c478bf23740fad64",
+  "teamId": "d2fc16cc-37b5-4a40-8894-f0d557305948",
   "swapDays": 12,
   "overdueDays": 14,
   "spareDays": 21,
@@ -11,6 +12,7 @@
       "targets": ["production"],
       "scopes": {
         "account:read": "Liveness at /v2/account",
+        "actions:read": "Implied by database read",
         "app:read": "Drift digest App Platform inventory",
         "block_storage:read": "Drift digest Droplet volumes",
         "cdn:read": "Drift digest CDN endpoints",
@@ -19,7 +21,9 @@
         "droplet:read": "Drift digest Droplet inventory",
         "monitoring:read": "Convergence plan database alerts",
         "project:read": "Convergence plan project assignments",
+        "regions:read": "Implied by database read",
         "registry:read": "Drift digest registry tags",
+        "sizes:read": "Implied by database read",
         "uptime:read": "Drift digest and convergence plan checks and alerts"
       }
     },
@@ -43,6 +47,7 @@
       "protectDnsHandoff": true,
       "scopes": {
         "account:read": "Liveness at /v2/account",
+        "actions:read": "Implied by database read",
         "cdn:create": "Catalog-assets Terraform creates the CDN",
         "cdn:delete": "Approved catalog CDN replacement and staging repair",
         "cdn:read": "Catalog-assets plan and repair read the CDN",
@@ -69,9 +74,11 @@
         "monitoring:update": "Platform Terraform updates managed database alerts",
         "project:assign_resource": "Platform and DNS Terraform assign resources to projects",
         "project:read": "Platform and DNS Terraform project lookup and assignments",
+        "regions:read": "Implied by database read",
         "registry:create": "DOKS foundation provisions the platform registry if absent",
         "registry:read": "Registry lookup and credentials",
         "registry:update": "Registry credentials for release and preview image pushes",
+        "sizes:read": "Implied by database read",
         "spaces_key:create_credentials": "Seed-pack Terraform provisions its scoped Spaces keys",
         "spaces_key:delete": "Seed-pack Terraform replaces its scoped keys",
         "spaces_key:read": "Seed-pack Terraform reads its scoped keys",

@@ -65,7 +65,7 @@ export function parseState(raw, chains) {
       (p.mode === "activate"
         ? s.active === null && p.id === p.previousId
         : s.active !== null && p.id !== p.previousId));
-  if (!activeOk || !pendingOk || !map(s?.retiredAt, at) || !map(s?.quarantine, id)) {
+  if (!activeOk || !pendingOk || !map(s?.retiredAt, at) || !map(s?.quarantine, (v) => v === "missing" || id(v))) {
     throw new Error("Invalid token rotation state");
   }
   return s;
@@ -102,6 +102,20 @@ export async function rotateSet({ config, state, bundles, activate = null }, por
   if (state.active && (!usable(state.active.chain) || bundles[state.active.chain].id !== state.active.id)) {
     throw new Error("Active chain bundle does not match the journal; refusing to refresh or write targets");
   }
+  if (state.active) {
+    const missing = config.chains.filter(
+      (chain) =>
+        chain !== state.active.chain &&
+        chain !== state.pending?.chain &&
+        !bundles[chain] &&
+        !Object.hasOwn(state.quarantine, chain),
+    );
+    if (missing.length)
+      await save({
+        ...state,
+        quarantine: { ...state.quarantine, ...Object.fromEntries(missing.map((chain) => [chain, "missing"])) },
+      });
+  }
 
   async function finish(p, b) {
     if (b?.id !== p.id || !validTeamId(b.teamId) || (state.active && state.active.teamId !== b.teamId)) {
@@ -114,12 +128,13 @@ export async function rotateSet({ config, state, bundles, activate = null }, por
       await quarantine(p);
       return "chain quarantined after a stale refresh";
     }
+    if (!(await ports.validate(b))) {
+      if (p.ready || p.mode === "activate")
+        throw new Error("Journaled target bundle failed account or exact-scope validation");
+      await quarantine(p);
+      return "chain quarantined after account or exact-scope refusal";
+    }
     if (!p.ready) {
-      if (!(await ports.validate(b))) {
-        if (p.mode === "activate") throw new Error("Seeded bundle failed account or exact-scope validation");
-        await quarantine(p);
-        return "chain quarantined after account or exact-scope refusal";
-      }
       p = { ...p, ready: true };
       await save({ ...state, pending: p });
     }

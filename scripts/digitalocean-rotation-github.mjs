@@ -3,6 +3,9 @@ import { bundleName, parseState, ROTATION_ENVIRONMENT, stateName } from "./digit
 
 export const REPOSITORY = "chase-sets/chase-sets";
 export const CLIENT_NAME = "DIGITALOCEAN_OAUTH_CLIENT";
+const GITHUB_HOST = "github.com";
+const HOSTED_REPO = `${GITHUB_HOST}/${REPOSITORY}`;
+const CLIENT_FINGERPRINT = "DIGITALOCEAN_OAUTH_CLIENT_FINGERPRINT";
 export const CANDIDATE_NAME = "DIGITALOCEAN_ACCESS_TOKEN_CANDIDATE";
 export const PROOF_WORKFLOW = "platform-digitalocean-deploy-token-proof.yml";
 const RELEASE = "platform-production.yml";
@@ -30,7 +33,7 @@ export function runGh(args, input = null, env = process.env, spawnImpl = spawn) 
     let output = "";
     try {
       const child = spawnImpl("gh", args, {
-        env: { ...childEnv, GH_PROMPT_DISABLED: "1" },
+        env: { ...childEnv, GH_HOST: GITHUB_HOST, GH_PROMPT_DISABLED: "1" },
         stdio: [input === null ? "ignore" : "pipe", "pipe", "ignore"],
         windowsHide: true,
         signal: AbortSignal.timeout(45_000),
@@ -98,8 +101,11 @@ export function provesDeployCandidate(run, jobs, candidate) {
 
 export function rotationGithub(gh = runGh) {
   const path = `repos/${REPOSITORY}`;
-  const api = async (endpoint, ...flags) => JSON.parse(await gh(["api", `${path}/${endpoint}`, ...flags]));
-  const secret = (target, name, value) => gh(["secret", "set", name, "--repo", REPOSITORY, "--env", target], value);
+  const api = async (endpoint, ...flags) =>
+    JSON.parse(await gh(["api", "--hostname", GITHUB_HOST, `${path}/${endpoint}`, ...flags]));
+  const secret = (target, name, value) => gh(["secret", "set", name, "--repo", HOSTED_REPO, "--env", target], value);
+  const setVar = (name, body) =>
+    gh(["variable", "set", name, "--repo", HOSTED_REPO, "--env", ROTATION_ENVIRONMENT], body);
   const secrets = async (target) =>
     new Set(
       (await api(`environments/${target}/secrets?per_page=100`, "--paginate", "--slurp")).flatMap((page) =>
@@ -107,25 +113,17 @@ export function rotationGithub(gh = runGh) {
       ),
     );
   let variables;
+  async function getVar(name) {
+    variables ??= (
+      await api(`environments/${ROTATION_ENVIRONMENT}/variables?per_page=100`, "--paginate", "--slurp")
+    ).flatMap((page) => page.variables);
+    return variables.find((item) => item.name === name)?.value;
+  }
   return {
-    async readState(set, chains) {
-      variables ??= (
-        await api(`environments/${ROTATION_ENVIRONMENT}/variables?per_page=100`, "--paginate", "--slurp")
-      ).flatMap((page) => page.variables);
-      return parseState(variables.find((item) => item.name === stateName(set))?.value, chains);
-    },
-    saveState: (set, value) =>
-      gh([
-        "variable",
-        "set",
-        stateName(set),
-        "--repo",
-        REPOSITORY,
-        "--env",
-        ROTATION_ENVIRONMENT,
-        "--body",
-        JSON.stringify(value),
-      ]),
+    readState: async (set, chains) => parseState(await getVar(stateName(set)), chains),
+    saveState: (set, value) => setVar(stateName(set), JSON.stringify(value)),
+    readClientFingerprint: () => getVar(CLIENT_FINGERPRINT),
+    saveClientFingerprint: (value) => setVar(CLIENT_FINGERPRINT, value),
     saveBundle: (set, chain, value) => secret(ROTATION_ENVIRONMENT, bundleName(set, chain), JSON.stringify(value)),
     saveClient: (client) => secret(ROTATION_ENVIRONMENT, CLIENT_NAME, JSON.stringify(client)),
     saveDeployCandidate: ({ id, accessToken }) =>
@@ -135,7 +133,7 @@ export function rotationGithub(gh = runGh) {
     async cleanupDeployCandidate() {
       for (const target of ["staging", "production"]) {
         if ((await secrets(target)).has(CANDIDATE_NAME)) {
-          await gh(["secret", "delete", CANDIDATE_NAME, "--repo", REPOSITORY, "--env", target]);
+          await gh(["secret", "delete", CANDIDATE_NAME, "--repo", HOSTED_REPO, "--env", target]);
         }
       }
     },

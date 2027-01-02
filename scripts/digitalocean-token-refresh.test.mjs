@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { setConfig } from "./digitalocean-oauth.mjs";
+import { clientFingerprint, setConfig } from "./digitalocean-oauth.mjs";
 import { bundleName, emptyState, rotateSet } from "./digitalocean-token-refresh.mjs";
 import { runRotation } from "./digitalocean-token-rotation.mjs";
 
 const DAY = 86_400_000;
 const THEN = Date.parse("2027-01-01T00:00:00Z");
 const CFG = setConfig("DEPLOY");
-const TEAM = "2f3f45679a0bc1234567890abcdef123456789ab";
+const TEAM = CFG.teamId;
 
 function bundle(chain, issuedAt = THEN, id = randomUUID()) {
   return {
@@ -161,6 +161,7 @@ it("activates DEPLOY only with proof for the chosen bundle, then removes the can
   const m = model({ active: false, start: THEN });
   const github = {
     readState: async () => structuredClone(m.stored.state),
+    readClientFingerprint: async () => clientFingerprint({ clientId: "example_client", clientSecret: "test_secret" }),
     saveState: (_, state) => m.ports.saveState(state),
     saveBundle: (_, chain, b) => m.ports.saveBundle(chain, b),
     writeTarget: (target, _name, token) => m.ports.writeTarget(target, token),

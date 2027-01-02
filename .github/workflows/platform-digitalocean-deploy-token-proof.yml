@@ -39,6 +39,7 @@ jobs:
           NODE_OPTIONS: --no-deprecation
         with:
           version: 2.19.0
+          no_auth: "true"
 
       - name: Prove candidate read access
         env:

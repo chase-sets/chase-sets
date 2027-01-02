@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { createDigitalOceanOauth, rotationData, setConfig } from "./digitalocean-oauth.mjs";
+import { clientFingerprint, createDigitalOceanOauth, rotationData, setConfig } from "./digitalocean-oauth.mjs";
 import { CLIENT_NAME, REPOSITORY, rotationGithub } from "./digitalocean-rotation-github.mjs";
 import { bundleName, parseBundle, rotateSet } from "./digitalocean-token-refresh.mjs";
 
@@ -43,6 +43,9 @@ export async function runRotation(env, dependencies = {}) {
         client = JSON.parse(env[CLIENT_NAME] ?? "");
       } catch {
         throw new Error("OAuth client secret is missing or invalid");
+      }
+      if (!client || (await github.readClientFingerprint()) !== clientFingerprint(client)) {
+        throw new Error("OAuth client secret does not match the registered fingerprint");
       }
       const oauth = (dependencies.createOauth ?? createDigitalOceanOauth)(client ?? {});
       const bundles = Object.fromEntries(

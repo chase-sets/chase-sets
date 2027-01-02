@@ -23,10 +23,10 @@ function quietCommand(command, args, { env, cwd, timeout }, spawnImpl = spawn) {
   return new Promise((resolveCommand) => {
     try {
       const child = spawnImpl(command, args, { env, cwd, stdio: "ignore", signal: AbortSignal.timeout(timeout) });
-      child.on("error", () => resolveCommand(false));
-      child.on("close", (code) => resolveCommand(code === 0));
+      child.on("error", () => resolveCommand(1));
+      child.on("close", (code) => resolveCommand(code ?? 1));
     } catch {
-      resolveCommand(false);
+      resolveCommand(1);
     }
   });
 }
@@ -56,11 +56,12 @@ export async function proveCandidate(env, { execute = quietCommand, write = cons
       .map((key) => [key, env[key]])
       .filter(([, value]) => value),
   );
-  const run = async (label, command, args, childEnv, timeout) => {
-    if (!(await execute(command, args, { env: childEnv, cwd: PLATFORM, timeout }))) {
+  const run = async (label, command, args, childEnv, timeout, allowDrift = false) => {
+    const code = await execute(command, args, { env: childEnv, cwd: PLATFORM, timeout });
+    if (code !== 0 && !(allowDrift && code === 2)) {
       throw new Error(`${label} failed; provider diagnostics were suppressed`);
     }
-    write(`${label} passed`);
+    write(`${label} passed${code === 2 ? " (Terraform reported drift; nothing applied)" : ""}`);
   };
   const doctl = { ...home, DIGITALOCEAN_ACCESS_TOKEN: candidate.accessToken };
   await run(
@@ -114,6 +115,7 @@ export async function proveCandidate(env, { execute = quietCommand, write = cons
       ["plan", "-refresh-only", "-input=false", "-lock=false", "-detailed-exitcode"],
       terraform,
       300_000,
+      true,
     );
   } finally {
     // `mkdtemp` created this exact directory under RUNNER_TEMP.

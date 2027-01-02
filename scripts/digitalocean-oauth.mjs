@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseBundle, validTeamId } from "./digitalocean-token-refresh.mjs";
 
 const OAUTH = "https://cloud.digitalocean.com/v1/oauth";
 export const CALLBACK = "http://127.0.0.1:53682/callback";
+
+export function clientFingerprint({ clientId, clientSecret }) {
+  return createHash("sha256")
+    .update(JSON.stringify(["chase-sets/digitalocean-oauth-client/v1", clientId, clientSecret]))
+    .digest("hex");
+}
 
 export const rotationData = JSON.parse(
   readFileSync(new URL("../.github/digitalocean-oauth-scopes.json", import.meta.url), "utf8"),
@@ -13,6 +20,7 @@ export function setConfig(name) {
   if (!Object.hasOwn(rotationData.sets, name) || !set.enabled) throw new Error("Unknown or disabled OAuth scope set");
   return {
     ...set,
+    teamId: rotationData.teamId,
     swapDays: rotationData.swapDays,
     overdueDays: rotationData.overdueDays,
     spareDays: rotationData.spareDays,
@@ -29,7 +37,7 @@ export function authorizeUrl({ clientId, state, challenge, scopes }) {
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
-  if (scopes) url.searchParams.set("scope", scopes.join(" "));
+  url.searchParams.set("scope", scopes.join(" "));
   return url.href;
 }
 
@@ -119,7 +127,7 @@ export function createDigitalOceanOauth({ clientId, clientSecret, fetchImpl = fe
       if (!account.ok) throw new Error(`DigitalOcean account check failed (HTTP ${account.status})`);
       const { account: identity } = await json(account);
       const teamId = identity?.team?.uuid;
-      if (!validTeamId(teamId) || (bundle.teamId && bundle.teamId !== teamId))
+      if (!validTeamId(teamId) || teamId !== rotationData.teamId || (bundle.teamId && bundle.teamId !== teamId))
         return { ok: false, missing: [], extra: [] };
       if (bundle.scope !== undefined) return { ...checkScopes(bundle.scope, expected), teamId };
       const info = await request(`${OAUTH}/token/info`, { headers });

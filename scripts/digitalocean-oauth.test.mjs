@@ -1,13 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { proveCandidate } from "./digitalocean-deploy-token-proof.mjs";
 import { authorizationCode, seedSets } from "./digitalocean-oauth-authorize.mjs";
-import { authorizeUrl, checkScopes, createDigitalOceanOauth, setConfig } from "./digitalocean-oauth.mjs";
+import {
+  authorizeUrl,
+  checkScopes,
+  clientFingerprint,
+  createDigitalOceanOauth,
+  rotationData,
+  setConfig,
+} from "./digitalocean-oauth.mjs";
 import {
   CANDIDATE_NAME,
   PROOF_WORKFLOW,
@@ -22,7 +31,7 @@ import { emptyState } from "./digitalocean-token-refresh.mjs";
 const CLIENT = { clientId: "test_client", clientSecret: "SENTINEL_CLIENT_SECRET" };
 const TOKEN = "doo_v1_SENTINEL_ACCESS";
 const REFRESH = "dor_v1_SENTINEL_REFRESH";
-const TEAM = "2f3f45679a0bc1234567890abcdef123456789ab";
+const TEAM = rotationData.teamId;
 const CODE = "SENTINEL_AUTHORIZATION_CODE";
 const STATE = "only-the-generated-state";
 const HOST = "127.0.0.1:53682";
@@ -43,8 +52,7 @@ it("requires the loopback callback, one exact state and one code", () => {
   expect(
     new URL(authorizeUrl({ ...authorize, scopes: ["account:read", "database:read"] })).searchParams.get("scope"),
   ).toBe("account:read database:read");
-  expect(new URL(authorizeUrl(authorize)).searchParams.has("scope")).toBe(false);
-  expect(authorizeUrl(authorize)).not.toContain(CLIENT.clientSecret);
+  expect(authorizeUrl({ ...authorize, scopes: ["account:read"] })).not.toContain(CLIENT.clientSecret);
 });
 
 it("sends credentials only in request bodies or the intended bearer header, and checks exact scope", async () => {
@@ -106,6 +114,7 @@ it("consents to A then B, refreshes B, then refuses to write any READONLY grant 
       {
         github: {
           configuredSecrets: async () => new Set(),
+          readClientFingerprint: async () => undefined,
           readState: async () => emptyState(),
           saveBundle,
           saveClient,
@@ -141,6 +150,64 @@ it("consents to A then B, refreshes B, then refuses to write any READONLY grant 
   expect(saveBundle).not.toHaveBeenCalled();
   expect(saveClient).not.toHaveBeenCalled();
 });
+
+it.each([false, true])("proves earlier refresh grants after all consents (lost earlier grant: %s)", async (lost) => {
+  const consent = vi.fn(async ({ chain }) => ({ code: chain, verifier: "fake" }));
+  const saveBundle = vi.fn();
+  const github = {
+    configuredSecrets: async () => new Set(["DIGITALOCEAN_OAUTH_CLIENT"]),
+    readClientFingerprint: async () => clientFingerprint(CLIENT),
+    readState: async () => emptyState(),
+    saveBundle,
+    saveClient: vi.fn(),
+    saveClientFingerprint: vi.fn(),
+  };
+  const oauth = {
+    exchange: async (_, code) => ({ accessToken: code, refreshToken: `${code}0` }),
+    validate: async () => ({ ok: true, teamId: TEAM }),
+    refresh: vi.fn(async (previous) => {
+      if (previous.refreshToken === "A0") {
+        expect(consent.mock.calls.map(([args]) => args.chain)).toEqual(["A", "B", "C"]);
+        if (lost) throw new Error("A refresh invalidated by C");
+      }
+      return { accessToken: previous.accessToken, refreshToken: `${previous.refreshToken}x` };
+    }),
+  };
+  const seeding = seedSets({ sets: ["READONLY"], client: CLIENT }, { github, oauth, consent });
+  if (lost) {
+    await expect(seeding).rejects.toThrow("A refresh invalidated by C");
+    expect(saveBundle).not.toHaveBeenCalled();
+  } else {
+    await seeding;
+    expect(oauth.refresh.mock.calls.map(([old]) => old.refreshToken)).toEqual(["B0", "C0", "A0", "B0x"]);
+    expect(saveBundle.mock.calls.map(([, chain, bundle]) => [chain, bundle.refreshToken])).toEqual([
+      ["A", "A0x"],
+      ["B", "B0xx"],
+      ["C", "C0x"],
+    ]);
+  }
+  expect(github.saveClient).not.toHaveBeenCalled();
+});
+
+it.each([undefined, clientFingerprint({ ...CLIENT, clientSecret: "different_secret" })])(
+  "refuses an unverifiable installed client before consent",
+  async (pin) => {
+    const consent = vi.fn();
+    await expect(
+      seedSets(
+        { sets: ["READONLY"], client: CLIENT },
+        {
+          consent,
+          github: {
+            configuredSecrets: async () => new Set(["DIGITALOCEAN_OAUTH_CLIENT"]),
+            readClientFingerprint: async () => pin,
+          },
+        },
+      ),
+    ).rejects.toThrow(/client does not match/);
+    expect(consent).not.toHaveBeenCalled();
+  },
+);
 
 it("rejects the wrong DigitalOcean team even when account access and all scopes match", async () => {
   const other = "3f3f45679a0bc1234567890abcdef123456789ab";
@@ -209,6 +276,20 @@ function proofFixture() {
   };
 }
 
+it("installs doctl without authenticating and lends the candidate only to its main-only proof step", () => {
+  const workflow = parseYaml(readFileSync(new URL(`../.github/workflows/${PROOF_WORKFLOW}`, import.meta.url), "utf8"));
+  expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+  const proof = workflow.jobs.proof;
+  expect(proof.if).toContain("github.ref == 'refs/heads/main'");
+  expect(proof.strategy.matrix.target).toEqual(["staging", "production"]);
+  expect(proof.steps.find((s) => s.uses?.startsWith("digitalocean/action-doctl@")).with).toEqual({
+    version: "2.19.0",
+    no_auth: "true",
+  });
+  const uses = proof.steps.filter((s) => JSON.stringify(s).includes(`secrets.${CANDIDATE_NAME}`));
+  expect(uses.map((s) => s.name)).toEqual(["Prove candidate read access"]);
+});
+
 it("binds proof to the exact candidate, first main attempt and successful read steps", () => {
   const { run, jobs, candidate } = proofFixture();
   expect(provesDeployCandidate(run, jobs, candidate)).toBe(true);
@@ -265,7 +346,7 @@ it("runs only bounded read commands with proof credentials in child environments
     AWS_SECRET_ACCESS_KEY: "fake-backend",
     GH_TOKEN: "not-in-child-env",
   };
-  const execute = vi.fn(async () => true);
+  const execute = vi.fn(async (_command, [verb]) => (verb === "plan" ? 2 : 0));
   const write = vi.fn();
   try {
     await expect(proveCandidate({ ...env, CANDIDATE_ID: randomUUID() }, { execute, write })).rejects.toThrow(/nonce/);
@@ -294,6 +375,9 @@ it("runs only bounded read commands with proof credentials in child environments
     expect(execute.mock.calls[0][2].env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
     expect(execute.mock.calls[4][2].env.TF_VAR_digitalocean_token).toBe(TOKEN);
     expect(write.mock.calls.flat().join(" ")).not.toContain(TOKEN);
+    expect(write).toHaveBeenCalledWith(
+      "Live read-only Terraform refresh plan passed (Terraform reported drift; nothing applied)",
+    );
     expect(await readdir(dir)).toEqual([]);
   } finally {
     await rmdir(dir);
