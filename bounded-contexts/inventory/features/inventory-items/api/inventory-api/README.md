@@ -81,7 +81,8 @@ files have rows that only their seller can put right, and needs `SELECT` on `inv
 seller](../../../../../channels/features/ebay-connection/api/ebay-seller-api/README.md) ask it which graded cards are
 in stock, and add those a seller confirms from their listings at eBay. A listing always comes to the same item, which is
 made with the message for its draft listing or not at all, by the same rules as `POST /items`. Only one is added for an
-account at a time.
+account at a time. What stands in the way is told in one word: the `location`, the `certificate`, the `grade` where
+the card can be graded and leaves out this grading company or this grade beside it, and the `card` for all else.
 
 ## What agents read
 
