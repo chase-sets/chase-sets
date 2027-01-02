@@ -224,6 +224,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(
                 OBSERVABILITY,
+                "export function recordPlatformPolicyStaleServed(",
+                "\n}\n",
+            ),
+            0x13ff_cd95_ded9_8e64,
+        ),
+        (
+            part(
+                OBSERVABILITY,
                 "const projectionFreshnessEvaluationCounter =",
                 "\nconst projectionFreshnessWakeRequestCounter =",
             ),
