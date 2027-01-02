@@ -711,7 +711,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             IMPORT_ROUTES,
             "function ebayProblem(",
-            "\nfunction errorMessage(",
+            "\n/** Whether the import itself was refused.",
             0x2b56_e9e8_9d16_d5f1,
         ),
         (

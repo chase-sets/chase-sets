@@ -738,7 +738,7 @@ describe("Saved List command runtime", () => {
       );
     vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(await lostCommitAnswer());
     await expect(rename()).rejects.toThrow("Retryable Postgres conflict.");
-    expect(await rename()).toMatchObject({ version: 2 });
+    expect(await rename()).toMatchObject({ savedList: { version: 2, title: "Renamed" } });
     expect(allEvents).toHaveLength(2);
   });
 });

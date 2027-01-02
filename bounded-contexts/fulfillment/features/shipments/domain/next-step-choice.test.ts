@@ -13,7 +13,7 @@ it("does not call a shipment's history damaged when its next step may be stored"
         tenantId: "tnt_test" as never,
         audit: { performedByUserId: "usr_seller" as never, forAccountId: "acc_seller" as never },
       },
-      key: "lost-answer",
+      key: "7d3d2c8f-963e-4e4b-b6d9-9c5092403b07",
       shipmentId: "shp_1",
       sellerAccountId: "acc_seller",
       request: {},
