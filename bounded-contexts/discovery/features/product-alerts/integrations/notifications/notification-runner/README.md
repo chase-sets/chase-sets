@@ -20,6 +20,12 @@ when the activity was never created, as the incumbent does. The notify rules, `p
 JSON (in the incumbent's key order) and the delivery id are ported and
 compared byte for byte by the parity test.
 
+An alert is told only of facts recorded at or after its own last change, in both
+runtimes: the candidate read compares the alert's `updated_at`, which is the
+recorded time of the alert's last event, with the fact's recorded time. A
+replay from the first event therefore tells nobody about a listing that is
+older than the alert.
+
 ## Differences from the incumbent
 
 - A field the incumbent converts with `String()` from a non-string value, or
@@ -30,31 +36,7 @@ compared byte for byte by the parity test.
   value, which it would quarantine. The ledger records the fact as transient;
   the incumbent applies it on handback, and the native runner resumes after
   it.
-- `formatMoney` renders only USD (`# Discovery product-alert notification projection runner
-
-The opt-in `native-postgres` feature runs one leased pass of
-`discovery-product-alert-notification-projection` (source Marketplace, target
-Discovery, subscription version 2, revision 1, checkpoint
-`discovery-product-alert-notification-projection:marketplace:v2`) and its
-leased reset-and-replay recovery. Its settings are checked against the
-Discovery worker-graph contract and the group in `context.json`. This crate has
-no worker selection, grant, readiness, wake, delivery or serving change.
-
-The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each fact applies the incumbent's statements exactly as its
-handlers build them: the market activity upsert or status update, the alert
-candidate read, the match insert and the notification outbox enqueue. Every
-statement is prepared and refused unless PostgreSQL infers the parameter types
-the incumbent binds. Listing and offer updates decode the stream's listing or offer
-id, read the previous activity row and return before decoding any other field
-when the activity was never created, as the incumbent does. The notify rules, `parseMoneyCents`,
-`formatMoney`, `encodeURIComponent`, the item link, the message and channel
-JSON (in the incumbent's key order) and the delivery id are ported and
-compared byte for byte by the parity test.
-
-## Differences from the incumbent
-
-, en-US grouping). Any other
+- `formatMoney` renders only USD (`$`, en-US grouping). Any other
   three-letter currency stalls the group the same way when a match must be
   rendered. A code that is not three uppercase letters never notifies on
   either side.
@@ -80,7 +62,8 @@ unavailable and suspended sellers, updates to a listing never created,
 default title and summary, a grouped amount, demand from an Offer, Away
 silencing a second Offer, Offer lifecycle updates, an unread type, handback in
 both directions with increasing fencing tokens, lost-marker recovery over
-deleted rows without a second notification, stalls for a numeric amount and a
+deleted rows without a second notification and without one for an alert made
+since, stalls for a numeric amount and a
 EUR match with their handbacks, and rejections (a link the builder refuses,
 an amount numeric rejects and a negative quantity) that quarantine on both
 sides with operator retries.
