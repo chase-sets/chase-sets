@@ -343,7 +343,12 @@ mod tests {
             ("payout.failed", json!([]), Unread::Nameless),
             ("charge.failed", Value::Null, Unread::Class(Class::Schema)),
             ("charge.failed", json!({}), Unread::Class(Class::Unknown)),
-            ("account.updated", json!({}), Unread::Class(Class::Unknown)),
+            ("account.updated", json!({}), Unread::Class(Class::Schema)),
+            (
+                "account.application.deauthorized",
+                json!({}),
+                Unread::Class(Class::Unknown),
+            ),
             ("", json!({}), Unread::Class(Class::Unknown)),
         ] {
             assert_eq!(payout(kind, object), Err(why), "{kind}");
