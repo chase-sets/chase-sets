@@ -49,7 +49,10 @@ use platform::realtime::Tick;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Caller, Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, SetSummary, segment},
+    api::{
+        ApiError, Caller, Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, SetSummary,
+        segment,
+    },
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     category_names::{self, NamedCategory},
@@ -882,8 +885,7 @@ impl HomeShelf {
             games::released(&sets, &games::today(), games::NEWEST_SETS).into_iter().cloned().collect();
         let pictured = match releases.first().filter(|_| for_sale.is_empty()) {
             Some(set) => {
-                let filter =
-                    Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() };
+                let filter = Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() };
                 reads.shelf(&Terms { filters: vec![filter], ..Terms::default() }).await
             }
             None => for_sale.clone(),

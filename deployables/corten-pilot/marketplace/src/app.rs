@@ -248,6 +248,7 @@ pub mod url {
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
     pub use ebay::{EbayConnect, EbayGone, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayPhotos, EbayStock};
+    pub use games::Game;
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -287,7 +288,6 @@ pub mod url {
     pub use sell_list::{SellList, SellListEvidence};
     pub use seller_listings::{SellerListing, SellerListingPhotos, SellerListings, SellerListingsLive};
     pub use sessions::{SessionPage, SessionRevoke, SessionSwitch, Sessions};
-    pub use games::Game;
     pub use sets::{Set, SetEdition};
     pub use shipments::{Shipment, Shipments};
     pub use shipping_setup::ShippingSetup;

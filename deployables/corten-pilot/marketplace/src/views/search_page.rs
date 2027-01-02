@@ -44,8 +44,8 @@ use crate::{
     items::{Address, Market},
     saving,
     search::{
-        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms, TermsQuery,
-        category_destination, category_href,
+        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms,
+        TermsQuery, category_destination, category_href,
     },
     text::{ItemMsg, Pilot, SearchMsg},
     views::{BulkCartSheet, SaveDialog},
