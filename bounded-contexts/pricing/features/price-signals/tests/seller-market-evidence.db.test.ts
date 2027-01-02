@@ -713,7 +713,8 @@ describeDb("seller-private market evidence", () => {
     } as const;
     const nearMintRound = await loadRepricingRoundInputs(pool, { product, ...capture });
     expect(nearMintRound.sellerMarketSources?.get("lst_round_a")).toEqual(
-      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+      // Three sales in each of three conditions: the curve scales them all to this one.
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 9 }),
     );
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_a")).toBe(true);
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_b")).toBe(false);
@@ -764,7 +765,7 @@ describeDb("seller-private market evidence", () => {
     await grade("raw");
     const ownRound = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture, sellerMarketNames });
     expect(ownRound.sellerMarketSources?.get("lst_round_ambiguous")).toEqual(
-      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 9 }),
     );
     expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
     expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);
