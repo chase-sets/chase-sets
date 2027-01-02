@@ -7,15 +7,16 @@ import { pathToFileURL } from "node:url";
 
 const container = "platform-api-native";
 const host = "/usr/local/bin/chase-sets-platform-api";
-// What the question itself runs in the container: a shell and the two programs it calls.
-const asking = new Set(["sh", "dash", "bash", "busybox", "coreutils", "readlink", "cat"]);
 
-// One line for each process, and the most memory the container has used.
+// One line for each process but the shell that asks, and the most memory the container has used. The shell needs no
+// other program for it, so an image without them can be asked too.
 export const question = [
-  'for one in /proc/[0-9]*; do program="$(readlink "$one/exe")"',
-  'if [ -n "$program" ] || [ -d "$one" ]; then echo "process ${one#/proc/} ${program:-unread}"; fi; done',
-  'echo "peak $(cat /sys/fs/cgroup/memory.peak 2>/dev/null)"',
-].join("; ");
+  'for one in /proc/[0-9]*; do if [ "$one" = "/proc/$$" ]; then :',
+  `elif [ "$one/exe" -ef ${host} ]; then echo "host"`,
+  'elif read -r name 2>/dev/null < "$one/comm"; then echo "other $name"',
+  'elif [ -d "$one" ]; then echo "other unread"; fi; done',
+  'if read -r peak 2>/dev/null < /sys/fs/cgroup/memory.peak; then echo "peak $peak"; fi',
+].join("\n");
 
 /** What is wrong with how a pod is made or with how it has run. */
 export function faultsOfPod(pod) {
@@ -32,10 +33,9 @@ export function faultsOfPod(pod) {
 
 /** Reads what `question` printed: the programs that should not be there, and the peak in bytes, if it is known. */
 export function readProcesses(output) {
-  const programs = [...output.matchAll(/^process \d+ (.+)$/gmu)].map(([, program]) => program);
-  const others = programs.filter((program) => program !== host && !asking.has(program.split("/").at(-1)));
+  const others = [...output.matchAll(/^other (.*)$/gmu)].map(([, program]) => program);
   const peak = /^peak (\d+)$/mu.exec(output)?.[1];
-  return { runsHost: programs.includes(host), others, peakBytes: peak === undefined ? null : Number(peak) };
+  return { runsHost: /^host$/mu.test(output), others, peakBytes: peak === undefined ? null : Number(peak) };
 }
 
 /**

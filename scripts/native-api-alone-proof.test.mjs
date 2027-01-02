@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { faultsOfPod, prove, question, readProcesses, readRefusals } from "./native-api-alone-proof.mjs";
 
-const host = "/usr/local/bin/chase-sets-platform-api";
 const pod = (change = {}) => ({
   metadata: { name: "api-1" },
   spec: { containers: [{ name: "platform-api-native", resources: { limits: { memory: "160Mi" } } }] },
@@ -15,7 +15,7 @@ const line = (type, method, route, reason) =>
 
 /** A cluster with these pods, whose containers print and log this. */
 const cluster =
-  ({ pods = [pod()], processes = `process 1 ${host}\nprocess 20 /usr/bin/dash\npeak 104857600\n`, log = "" }) =>
+  ({ pods = [pod()], processes = "host\npeak 104857600\n", log = "" }) =>
   (args) =>
     ({ get: () => JSON.stringify({ items: pods }), exec: () => processes, logs: () => log })[args[0]]();
 const proved = (change) => prove({ namespace: "preview-1", release: "release-1" }, cluster(change));
@@ -54,11 +54,11 @@ describe("the proof that a preview's API runs without Node", () => {
   });
 
   it("fails for any other program, for one it can't read, and where the host is missing", () => {
-    for (const other of ["/usr/local/bin/node", "/usr/bin/python3", "unread"]) {
-      const { faults } = proved({ processes: `process 1 ${host}\nprocess 7 ${other}\npeak 1\n` });
+    for (const other of ["node", "sh", "unread"]) {
+      const { faults } = proved({ processes: `host\nother ${other}\npeak 1\n` });
       expect(faults).toEqual([`api-1: it also runs ${other}`]);
     }
-    expect(proved({ processes: "process 20 /bin/sh\npeak \n" })).toMatchObject({
+    expect(proved({ processes: "" })).toMatchObject({
       faults: ["api-1: the native host was not among its processes"],
       lines: ["api-1: most memory not known, limit 160Mi"],
     });
@@ -88,8 +88,13 @@ describe("the proof that a preview's API runs without Node", () => {
   it.skipIf(process.platform !== "linux")("asks a container in words its shell understands", () => {
     const asked = spawnSync("sh", ["-c", question], { encoding: "utf8" });
     expect(asked.status, asked.stderr).toBe(0);
-    // This test runs in Node, which the answer has to show.
-    expect(readProcesses(asked.stdout).others).toContainEqual(expect.stringMatching(/node/u));
-    expect(asked.stdout).toMatch(/^peak \d*$/mu);
+    // This test runs in Node, which the answer has to show. The shell that asks is left out.
+    const own = readFileSync(`/proc/${process.pid}/comm`, "utf8").trim();
+    expect(readProcesses(asked.stdout)).toMatchObject({ runsHost: false, others: expect.arrayContaining([own]) });
+
+    // A program is known by its file and not by its name.
+    const itself = question.replace("/usr/local/bin/chase-sets-platform-api", process.execPath);
+    const known = spawnSync("sh", ["-c", itself], { encoding: "utf8" });
+    expect(readProcesses(known.stdout).runsHost).toBe(true);
   });
 });
