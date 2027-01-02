@@ -430,7 +430,7 @@ describe("scheduled collection", () => {
     }
   });
 
-  it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
+  it.each([null, "wrong-attempt", "no-quota", "transient"])(
     "uses only exact attempt timing and leaves out an old run whose metadata changed today (%s)",
     async (defect) => {
       const fixture = emptyRepositoryTransport();
@@ -491,8 +491,8 @@ describe("scheduled collection", () => {
                 response = Response.json({ ...merge, updated_at: "2026-07-17T10:03:00Z" });
               else throw new Error("unexpected historical timing lookup");
             } else response = await fixture.fetchImpl(input, request);
-            if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
-              // Two lookups fit above the share left for other workflows; none fit at it.
+            if (path.endsWith("/workflows/platform-pr.yml/runs"))
+              // Lookups go on above the share left for other workflows; none fit at it.
               response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "1500" : "1502");
             // Search has its own, much smaller quota and must not stand in for the core one.
             if (path === "/search/issues") {
@@ -515,7 +515,7 @@ describe("scheduled collection", () => {
       expect(record.windows.rolling7d.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 180);
       expect(record.windows.lastN.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 143);
       expect(attempted.sort()).toEqual(
-        defect === "no-quota" || defect === "unknown-quota"
+        defect === "no-quota"
           ? []
           : [
               `/repos/${testRepository}/actions/runs/${rerun.id}/attempts/2`,
@@ -864,6 +864,8 @@ describe("scheduled collection", () => {
       { ...policy.collection, surprise: true },
       { ...policy.collection, workflowSources: { ...policy.collection.workflowSources, surprise: "other.yml" } },
       { ...policy.collection, maxPages: 21 },
+      { ...policy.collection, requestLimit: 5_001 },
+      { ...policy.collection, allowanceReserve: undefined },
     ]) {
       const fetchImpl = vi.fn();
       await expect(
@@ -1113,7 +1115,8 @@ describe("first-attempt workflow success", () => {
     const client = clientFor([synthetic(), synthetic(), synthetic(1002, { head_sha: "invalid", run_attempt: 2 })]);
     const result = await collectDeliveryHealth(options, { policy, client });
     expect(metric(result).firstAttempt).toMatchObject({ numerator: 0, denominator: 0, unknown: 3, successRate: null });
-    expect(client.calls.filter((call) => call.includes("/attempts/1"))).toEqual([]);
+    // Only the rerun could need its first attempt read; the other reads are the exact ends of single attempts.
+    expect(client.calls.filter((call) => call.includes("/runs/1002/attempts/1"))).toEqual([]);
   });
 
   it("keeps an empty cohort unavailable", async () => {
@@ -2853,7 +2856,17 @@ describe("facts kept from the previous record", () => {
   });
   // GitHub's answers for a repository whose only history is these deploy runs.
   const transport = (
-    { runs, jobs, records, prRuns = [], pulls = [], pullFiles = {}, pullReviews = {}, pullChanged = {} },
+    {
+      runs,
+      jobs,
+      records,
+      prRuns = [],
+      verifications = [],
+      pulls = [],
+      pullFiles = {},
+      pullReviews = {},
+      pullChanged = {},
+    },
     { previous, failedJobs = [], remaining = "4000" } = {},
   ) => {
     const ledger = [];
@@ -2881,6 +2894,8 @@ describe("facts kept from the previous record", () => {
         return json({ total_count: runs.length, workflow_runs: runs });
       if (path === "/actions/workflows/" + policy.collection.workflowSources.platformPr + "/runs")
         return json({ total_count: prRuns.length, workflow_runs: prRuns });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.ephemeralVerification + "/runs")
+        return json({ total_count: verifications.length, workflow_runs: verifications });
       if (path.includes("/workflows/")) return json({ total_count: 0, workflow_runs: [] });
       const attempt = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
       if (attempt) {
@@ -2911,7 +2926,7 @@ describe("facts kept from the previous record", () => {
     };
     return { fetchImpl, ledger };
   };
-  const collect = (fixture) =>
+  const collect = (fixture, collectionPolicy = policy) =>
     collectDeliveryHealth(
       {
         repository: testRepository,
@@ -2921,7 +2936,7 @@ describe("facts kept from the previous record", () => {
         fetchImpl: fixture.fetchImpl,
         sleep: async () => {},
       },
-      { policy },
+      { policy: collectionPolicy },
     );
   const previousRecord = (facts, overrides = {}) => {
     const archive =
@@ -2990,19 +3005,19 @@ describe("facts kept from the previous record", () => {
     ]);
   });
 
-  it("opens a finished deploy run once, and a run without jobs for its jobs only", async () => {
+  it("opens a finished deploy run once and a run without jobs never for artifacts", async () => {
     const firstFixture = transport(history());
     const first = await collect(firstFixture);
     expect(reads(firstFixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
     expect(reads(firstFixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
-    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "404"]);
+    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
 
     // Only a finished run is taken from the file, whatever the file says about a running one.
     const running = { attempt: 1, conclusion: null, startedAt: iso(49), jobs: [], releaseArtifacts: [] };
     const written = { ...first.facts, deployRuns: { ...first.facts.deployRuns, 403: running } };
     const secondFixture = transport(history(), { previous: previousRecord(written) });
     const second = await collect(secondFixture);
-    expect(reads(secondFixture.ledger, "jobs")).toEqual([402, 403]);
+    expect(reads(secondFixture.ledger, "jobs")).toEqual([403]);
     expect(reads(secondFixture.ledger, "artifacts")).toEqual([403, 9001]);
     expect(secondFixture.ledger.filter((path) => path.endsWith("/zip"))).toEqual(["/actions/artifacts/77/zip"]);
     expect(second.record.windows).toEqual(first.record.windows);
@@ -3030,13 +3045,15 @@ describe("facts kept from the previous record", () => {
     source.runs[0] = { ...source.runs[0], updated_at: iso(5) };
     const fixture = transport(source, { failedJobs: [401] });
     const { facts } = await collect(fixture);
-    expect(Object.keys(facts.deployRuns)).toEqual(["404"]);
+    expect(Object.keys(facts.deployRuns)).toEqual(["402", "404"]);
     // A failed job read says nothing about artifacts, so they are still read.
     expect(reads(fixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
 
     // A run can be listed as finished while one of its jobs still runs and its record is not uploaded.
     const early = history();
     early.jobs[400][2] = job(400, 3, "Deploy Production", null);
+    // A run without jobs is final only when it was cancelled while it waited.
+    early.runs[2] = { ...early.runs[2], conclusion: "failure" };
     expect(Object.keys((await collect(transport(early))).facts.deployRuns)).toEqual(["401", "404"]);
   });
 
@@ -3052,16 +3069,19 @@ describe("facts kept from the previous record", () => {
     ["facts without runs", { facts: { deployRuns: null } }],
     ["facts written after this collection's cutoff", { facts: { generatedAt: "2026-07-18T12:00:01.000Z" } }],
     ["facts without a time", { facts: { generatedAt: undefined } }],
-    ["a run entry of the wrong shape", { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 404: { jobs: "x" } } } }],
     [
-      "a run entry without jobs",
-      { facts: { deployRuns: { 400: { jobs: [] }, 401: { jobs: [] }, 404: { jobs: [] } } } },
+      "a run entry of the wrong shape",
+      { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 402: { jobs: "x" }, 404: { jobs: "x" } } } },
+    ],
+    [
+      "a run entry without jobs, or with jobs for a run that had none",
+      { facts: { deployRuns: { 400: { jobs: [] }, 401: { jobs: [] }, 402: { jobs: [5] }, 404: { jobs: [] } } } },
     ],
     [
       "a run entry with an unfinished job",
       {
         facts: {
-          deployRuns: Object.fromEntries([400, 401, 404].map((id) => [id, { jobs: [{ status: "in_progress" }] }])),
+          deployRuns: Object.fromEntries([400, 401, 402, 404].map((id) => [id, { jobs: [{ status: "in_progress" }] }])),
         },
       },
     ],
@@ -3150,11 +3170,103 @@ describe("facts kept from the previous record", () => {
     expect(endReads(fourthFixture.ledger, ends)).toHaveLength(3);
     expect(fourth.facts.timing).toEqual(timing);
 
-    // Each lookup spends one request of the allowance: two fit here, the third run stays unread.
-    const scarceFixture = transport(source, { remaining: "1502" });
-    const scarce = await collect(scarceFixture);
-    expect(endReads(scarceFixture.ledger, ends)).toHaveLength(2);
-    expect(timed(scarce.record)).toMatchObject({ sampleCount: 2, p90: null, collectionComplete: false });
+    // One request above the reserve, every end is still read.
+    const amplefixture = transport(source, { remaining: "1501" });
+    expect(timed((await collect(amplefixture)).record)).toMatchObject({ sampleCount: 3, collectionComplete: true });
+    expect(endReads(amplefixture.ledger, ends)).toHaveLength(3);
+  });
+
+  it("stops optional reads when the allowance is short, reports them unread and reads them next time", async () => {
+    const source = {
+      ...history(),
+      prRuns: [checked(500), checked(501, { run_attempt: 2, run_started_at: iso(45) })],
+      verifications: [listed(600, "success")],
+      // The older pull request is listed first.
+      pulls: [
+        [7, 200],
+        [8, 100],
+      ].map(([number, minutes]) => ({
+        number,
+        state: "MERGED",
+        isDraft: false,
+        createdAt: iso(300),
+        updatedAt: iso(minutes),
+        mergedAt: iso(minutes),
+        timelineItems: { nodes: [] },
+      })),
+      pullFiles: { 7: [], 8: [] },
+      pullReviews: { 7: [], 8: [] },
+    };
+    // Newest first: 403, 401, 404, 402, 400.
+    [55, 52, 54, 51, 53].forEach((minutes, index) => {
+      source.runs[index] = { ...source.runs[index], created_at: iso(minutes) };
+    });
+    const limited = (requestLimit) => ({
+      ...policy,
+      collection: { ...policy.collection, concurrency: 1, requestLimit },
+    });
+    const optional = (ledger) => ledger.filter((path) => /^\/pulls\/|\/(jobs|artifacts|zip|attempts\/\d+)$/.test(path));
+    const breaching = ({ record }) => record.slis.filter((sli) => sli.status === "breaching").map((sli) => sli.id);
+    const full = await collect(transport(source));
+
+    // The lists alone already pass the limit: nothing is read per run or pull request.
+    const noneFixture = transport(source);
+    const none = await collect(noneFixture, limited(0));
+    expect(optional(noneFixture.ledger)).toEqual([]);
+    expect(none.record.completeness.reasons).toEqual(
+      expect.arrayContaining([
+        ...[400, 401, 402, 403, 404, 600].map((id) => "source:jobs:" + id),
+        "truncated:pull-request-nested-data",
+      ]),
+    );
+    expect(none.record.completeness.actualReleases.status).toBe("partial");
+    expect(timed(none.record)).toMatchObject({ sampleCount: 0, p90: null, collectionComplete: false });
+    expect(breaching(none)).toEqual(breaching(full));
+    expect(none.facts).toMatchObject({ deployRuns: {}, timing: {}, pulls: {} });
+
+    // The counter of the answers stops them the same way, whatever the number of requests.
+    const shortFixture = transport(source, { remaining: "1500" });
+    const short = await collect(shortFixture);
+    expect(shortFixture.ledger).toEqual(noneFixture.ledger);
+    expect(short.record.completeness.reasons).toEqual(none.record.completeness.reasons);
+
+    // Four more requests read a first attempt and the two newest runs, and a run that was begun is read to its end.
+    const someFixture = transport(source);
+    const some = await collect(someFixture, limited(noneFixture.ledger.length + 4));
+    expect(reads(someFixture.ledger, "jobs")).toEqual([401, 403]);
+    expect(reads(someFixture.ledger, "artifacts")).toEqual([401, 403]);
+    expect(someFixture.ledger.filter((path) => path.endsWith("/zip"))).toHaveLength(1);
+    expect(optional(someFixture.ledger)).toHaveLength(6);
+    expect(some.record.completeness.reasons.filter((reason) => reason.startsWith("source:jobs:"))).toEqual([
+      "source:jobs:404",
+      "source:jobs:402",
+      "source:jobs:400",
+      "source:jobs:600",
+    ]);
+    expect(Object.keys(some.facts.deployRuns)).toEqual(["401"]);
+
+    // One pull request short of everything, the older one is left.
+    const everything = transport(source);
+    await collect(everything, limited(5_000));
+    const lastFixture = transport(source);
+    const last = await collect(lastFixture, limited(everything.ledger.length - 4));
+    expect(lastFixture.ledger.filter((path) => path.startsWith("/pulls/"))).toEqual([
+      "/pulls/8",
+      "/pulls/8/files",
+      "/pulls/8/reviews",
+    ]);
+    expect(last.record.completeness.reasons).toEqual(["truncated:pull-request-nested-data"]);
+    expect(Object.keys(last.facts.pulls)).toEqual(["8"]);
+
+    // The next collection reads what was left and gives the numbers of one that read everything.
+    const nextFixture = transport(source, { previous: previousRecord(some.facts) });
+    const next = await collect(nextFixture);
+    // A verification run is not kept, so its jobs are read again.
+    expect(reads(nextFixture.ledger, "jobs")).toEqual([400, 402, 403, 404, 600]);
+    expect(next.record.windows).toEqual(full.record.windows);
+    expect(next.record.slis).toEqual(full.record.slis);
+    expect(next.record.completeness).toEqual(full.record.completeness);
+    expect(next.facts).toEqual(full.facts);
   });
 
   it("reads a pull request's files and reviews again only after it changed", async () => {
@@ -3300,7 +3412,7 @@ describe("facts kept from the previous record", () => {
     };
     await collect({ fetchImpl: watching() });
     expect(bounded).toEqual(["workflows/platform-delivery-health.yml/runs", "runs/9001/artifacts", "artifacts/77/zip"]);
-    expect(reads(fixture.ledger, "jobs")).toEqual([402, 403]);
+    expect(reads(fixture.ledger, "jobs")).toEqual([403]);
 
     for (const unanswered of bounded.splice(0)) {
       fixture.ledger.length = 0;
@@ -3366,7 +3478,7 @@ describe("facts kept from the previous record", () => {
       expect(status).toBe(0);
       const facts = JSON.parse(await readFile(join(directory, "delivery-health-facts.json"), "utf8"));
       expect(facts).toMatchObject({ schemaVersion: "delivery-health-facts/v1", repository: testRepository });
-      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "404"]);
+      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
     } finally {
       spy.mockRestore();
       await rm(directory, { recursive: true, force: true });

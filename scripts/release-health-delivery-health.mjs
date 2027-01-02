@@ -93,9 +93,6 @@ const FACTS_MAX_BYTES = 64 * 1024 * 1024;
 const FACTS_READ_TIMEOUT_MS = 30_000;
 // GitHub can list a run as finished, or a pull request as merged, slightly before its last details settle.
 const FACTS_SETTLE_MS = 600_000;
-// Releases and every other workflow spend the same hourly allowance, about 1,000 requests of it,
-// and this job sees only the counter that answers its own requests. Optional reads stop this far above zero.
-const SHARED_QUOTA_RESERVE = 1_500;
 
 export function parseDeliveryHealthArgs(argv, env = process.env) {
   const timeout = readEnv("DELIVERY_HEALTH_TIMEOUT_MS", env);
@@ -209,6 +206,21 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return fallback;
     }
   };
+  // Releases and every other workflow spend the same hourly allowance, and this job sees only the counter
+  // that answers its own requests. So the run lists are always read, and everything read per run or pull
+  // request is optional: newest first, it stops after the policy's number of requests or when the lowest
+  // remaining count of any answer reaches the policy's reserve. The next collections read the rest.
+  const spare = () => {
+    const { requests, rateLimitRemaining: left } = client.status();
+    const { requestLimit, allowanceReserve } = policy.collection;
+    return !(requests >= requestLimit) && !(Number.isFinite(left) && left <= allowanceReserve);
+  };
+  // What is left unread is reported as a read that failed.
+  const optionally = (source, collect, fallback) => {
+    if (!running() || spare()) return safely(source, collect, fallback);
+    sourceFailures.push({ source, error: "request-allowance" });
+    return fallback;
+  };
   const previousFacts = running() ? await fetchPreviousFacts(client, options.repository, options.checkedAt) : null;
   const kept = (name) => (plainObject(previousFacts?.[name]) ? previousFacts[name] : {});
   let deployHistoryRead = false;
@@ -216,15 +228,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     await Promise.all([
       safely(
         "pull-requests",
-        () =>
-          fetchPullRequests(
-            client,
-            options.repository,
-            window,
-            policy.collection.maxPages,
-            policy.collection.concurrency,
-            kept("pulls"),
-          ),
+        () => fetchPullRequests(client, options.repository, window, policy.collection.maxPages),
         null,
       ),
       safely("platform-pr-runs", () =>
@@ -275,9 +279,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
         key,
         (async () => {
           try {
-            return run.run_attempt === 1
-              ? run
-              : await client.json(`/actions/runs/${run.id}/attempts/1`, { advisory: true });
+            if (run.run_attempt === 1) return run;
+            return spare() ? await client.json(`/actions/runs/${run.id}/attempts/1`, { advisory: true }) : null;
           } catch {
             return null;
           }
@@ -320,30 +323,28 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const reusedFacts = new Map(
     actualRuns.map((run) => [String(run.id), reusableDeployFact(run, kept("deployRuns"))]).filter(([, fact]) => fact),
   );
-  const unreadRuns = actualRuns.filter((run) => !reusedFacts.has(String(run.id)));
-  const jobRuns = [...unreadRuns, ...ephemeralRuns];
-  const jobsByRun = new Map(
-    await mapConcurrent(jobRuns, policy.collection.concurrency, async (run) => {
-      const jobs = await safely(`jobs:${run.id}`, () => fetchRunJobs(client, run.id, policy.collection.maxPages), null);
-      return [String(run.id), jobs];
-    }),
-  );
-  // Fresh and kept deploy runs carry the same fields, so a kept run cannot change a number.
-  for (const run of unreadRuns) {
-    const jobs = jobsByRun.get(String(run.id));
-    if (jobs) jobsByRun.set(String(run.id), jobs.map(deployJobFacts));
-  }
-  for (const [runId, fact] of reusedFacts) jobsByRun.set(runId, fact.jobs);
-
+  const unreadRuns = actualRuns
+    .filter((run) => !reusedFacts.has(String(run.id)))
+    .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+  const jobsByRun = new Map();
   const releaseRecordsByRun = new Map();
   const ephemeralRecordsByRun = new Map();
   const ephemeralArtifactStatusByRun = new Map();
   const artifactFailures = [];
-  for (const [runId, fact] of reusedFacts) releaseRecordsByRun.set(runId, fact.releaseArtifacts);
+  const readJobs = (run) =>
+    optionally(`jobs:${run.id}`, () => fetchRunJobs(client, run.id, policy.collection.maxPages), null);
+  for (const [runId, fact] of reusedFacts) {
+    jobsByRun.set(runId, fact.jobs);
+    releaseRecordsByRun.set(runId, fact.releaseArtifacts);
+  }
+  // A run's jobs and records are read together, so a run that was begun can be kept.
   await mapConcurrent(unreadRuns, policy.collection.concurrency, async (run) => {
-    if (!running()) return;
+    const jobs = await readJobs(run);
+    // Fresh and kept deploy runs carry the same fields, so a kept run cannot change a number.
+    jobsByRun.set(String(run.id), jobs && jobs.map(deployJobFacts));
+    if (!running() || (!jobs && !spare())) return;
     // A run without a job, waiting or cancelled while it waited, uploaded nothing.
-    if (jobsByRun.get(String(run.id))?.length === 0) {
+    if (jobs?.length === 0) {
       releaseRecordsByRun.set(String(run.id), []);
       return;
     }
@@ -355,7 +356,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
   await mapConcurrent(ephemeralRuns, policy.collection.concurrency, async (run) => {
-    if (!running()) return;
+    jobsByRun.set(String(run.id), await readJobs(run));
+    if (!running() || !spare()) return;
     try {
       const result = await fetchEphemeralVerificationArtifact(client, run);
       ephemeralArtifactStatusByRun.set(String(run.id), result.status);
@@ -375,7 +377,17 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     historyComplete: running() && firstAttemptCollectionComplete,
     repository: options.repository,
     client,
+    spare,
   });
+  if (pullHistory)
+    await enrichPullRequestWindow(
+      client,
+      pulls,
+      policy.collection.maxPages,
+      policy.collection.concurrency,
+      kept("pulls"),
+      spare,
+    );
   const circuits = (circuitIssues ?? []).map((issue) => normalizeCircuitIssue(issue)).filter(Boolean);
   const deployHistoryComplete =
     !sourceFailures.some((failure) => failure.source === "platform-deploy-runs") &&
@@ -420,7 +432,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
                 if (reusedFacts.has(runId)) return true;
                 return (
                   settledDeployRun(run, options.checkedAt) &&
-                  finishedDeployJobs(jobsByRun.get(runId)) &&
+                  finishedDeployJobs(jobsByRun.get(runId), run.conclusion) &&
                   releaseRecordsByRun.has(runId)
                 );
               })
@@ -521,9 +533,12 @@ function settledDeployRun(run, checkedAt) {
   return finishedDeployRun(run) && Date.parse(run.updated_at ?? "") <= Date.parse(checkedAt) - FACTS_SETTLE_MS;
 }
 
-// A run with no job or an unfinished one can still gain jobs and records, so it is read every time.
-function finishedDeployJobs(jobs) {
-  return Array.isArray(jobs) && jobs.length > 0 && jobs.every((job) => plainObject(job) && job.status === "completed");
+// A run with an unfinished job can still gain jobs and records, and so can one without a job,
+// unless it was cancelled while it waited.
+function finishedDeployJobs(jobs, conclusion) {
+  if (!Array.isArray(jobs)) return false;
+  if (jobs.length === 0) return conclusion === "cancelled";
+  return jobs.every((job) => plainObject(job) && job.status === "completed");
 }
 
 // A rerun raises the attempt and restarts the run, so a kept fact matches one finished attempt only.
@@ -538,7 +553,7 @@ function reusableDeployFact(run, facts) {
   )
     return null;
   try {
-    if (!finishedDeployJobs(fact.jobs) || !fact.releaseArtifacts.every(plainObject)) return null;
+    if (!finishedDeployJobs(fact.jobs, run.conclusion) || !fact.releaseArtifacts.every(plainObject)) return null;
     return { jobs: fact.jobs.map(deployJobFacts), releaseArtifacts: fact.releaseArtifacts.map(releaseRecordFacts) };
   } catch {
     return null;
@@ -1593,6 +1608,7 @@ export async function publishSliIssues({ client, repository, record }) {
 
 export function createGitHubClient(options, collection = {}) {
   const status = {
+    requests: 0,
     truncated: [],
     errors: [],
     rateLimited: false,
@@ -1617,6 +1633,7 @@ export function createGitHubClient(options, collection = {}) {
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       signal?.throwIfAborted();
       try {
+        status.requests += 1;
         const response = await options.fetchImpl(url, {
           method: requestOptions.method ?? "GET",
           ...(signal && { signal }),
@@ -1922,7 +1939,7 @@ function parseRepositoryPath(pathname) {
   };
 }
 
-async function fetchPullRequests(client, repository, window, maxPages, concurrency, previous) {
+async function fetchPullRequests(client, repository, window, maxPages) {
   const pulls = await collectPartitionedHistory({
     end: window.end,
     maxPages,
@@ -1943,7 +1960,7 @@ async function fetchPullRequests(client, repository, window, maxPages, concurren
   ]);
   return {
     mergeTime: { start: window.start, end: window.end, timing: summarizeMergedHistory(pulls, window) },
-    pulls: await enrichPullRequestWindow(client, selected, maxPages, concurrency, previous),
+    pulls: selected,
   };
 }
 
@@ -2042,11 +2059,15 @@ async function fetchPullRequestPartition(client, query, first, maxPages) {
   throw new Error("pull_collection_incomplete");
 }
 
-async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, previous) {
-  const missing = pulls.filter(
-    (pull) =>
-      !Number.isSafeInteger(pull.changedFiles) || !Array.isArray(pull.files) || !Number.isSafeInteger(pull.reviewCount),
-  );
+async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, previous, spare) {
+  const missing = pulls
+    .filter(
+      (pull) =>
+        !Number.isSafeInteger(pull.changedFiles) ||
+        !Array.isArray(pull.files) ||
+        !Number.isSafeInteger(pull.reviewCount),
+    )
+    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   await mapConcurrent(missing, concurrency, async (pull) => {
     // A merged pull request's files are final, and a later review moves its update time.
     const known = Object.hasOwn(previous, pull.number) ? previous[pull.number] : null;
@@ -2058,6 +2079,7 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, pre
       return;
     }
     try {
+      if (!spare()) throw new Error("request-allowance");
       const detail = await client.json(`/pulls/${pull.number}`, { advisory: true });
       if (!Number.isSafeInteger(pull.changedFiles) && Number.isSafeInteger(detail?.changed_files))
         pull.changedFiles = detail.changed_files;
@@ -2153,6 +2175,7 @@ async function collectPlatformPrTiming({
   historyComplete,
   repository,
   client,
+  spare,
 }) {
   // The list supplies the latest attempt's start, not its finish. Keep both last-N event series
   // independently of the outcome cohort before looking up terminal witnesses.
@@ -2173,12 +2196,8 @@ async function collectPlatformPrTiming({
     .sort((left, right) => Date.parse(startedAt(right)) - Date.parse(startedAt(left)));
   const priority = new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN]);
   const ordered = [...new Set([...priority, ...recent])];
-  // Keep separate bounds for ordinary runs and bursts. Do not consume the quota that issue
-  // publication and other workflows need, or substitute list timestamps for unavailable attempts.
-  // One missing sample withholds the 24-hour p90, so a busy day may look up more than 300 runs.
-  // The lowest remaining count of any answer stands for every counter GitHub may be keeping.
-  const { rateLimitRemaining } = client.status();
-  let lookups = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - SHARED_QUOTA_RESERVE) : 0;
+  // Keep separate bounds for ordinary runs and bursts, and do not substitute list timestamps for
+  // unavailable attempts. One missing sample withholds the 24-hour p90, so a busy day may look up more than 300 runs.
   const admitted = new Set(ordered.slice(0, Math.min(Math.max(300, priority.size), 900)));
   const signal = AbortSignal.timeout(60_000);
   const kept = {};
@@ -2200,8 +2219,7 @@ async function collectPlatformPrTiming({
       known.seconds >= 0
     )
       return keep(known.seconds);
-    if (signal.aborted || lookups < 1) return timing;
-    lookups -= 1;
+    if (signal.aborted || !spare()) return timing;
     try {
       const exact = await client.json(`/actions/runs/${run.id}/attempts/${run.run_attempt}`, {
         advisory: true,
@@ -2921,7 +2939,11 @@ function validatePolicy(policy) {
   const collection = policy.collection;
   if (
     !collection ||
-    Object.keys(collection).sort().join(",") !== "concurrency,generatedPaths,maxPages,retries,workflowSources" ||
+    Object.keys(collection).sort().join(",") !==
+      "allowanceReserve,concurrency,generatedPaths,maxPages,requestLimit,retries,workflowSources" ||
+    [collection.requestLimit, collection.allowanceReserve].some(
+      (count) => !Number.isInteger(count) || count < 0 || count > 5_000,
+    ) ||
     !Number.isInteger(collection.maxPages) ||
     collection.maxPages < 1 ||
     collection.maxPages > 20 ||
