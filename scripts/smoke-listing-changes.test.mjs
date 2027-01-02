@@ -32,6 +32,8 @@ const offer = (id, { price = "17.99", graded = null, option = "chc_1" } = {}) =>
 const receiptOf = (sourceContextName) =>
   encodeURIComponent(JSON.stringify([{ sourceContextName, maxGlobalPosition: "7", eventIds: ["evt_1"] }]));
 
+const answer = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
+
 /**
  * An API that keeps the changes and finds one that it made under the same name. What it tells of them is one read late.
  * `refuse` may answer a request instead, and `lose` makes the change and loses the answer.
@@ -67,7 +69,6 @@ async function run({
   const review = { status: "none", revision: 0, price: null };
   const listing = { id: null };
   const wasOnSale = [];
-  const answer = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
   const late = (key, told) => {
     const before = shown.get(key);
     shown.set(key, JSON.stringify(told));
