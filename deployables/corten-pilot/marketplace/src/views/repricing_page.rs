@@ -1097,7 +1097,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     </div>
                     <div>
                         <dt>{t.editor_preview_held()}</dt>
-                        <dd>{count(t, skipped("terminal-hold"))}</dd>
+                        <dd>{count(t, skipped("terminal-hold") + skipped("no-wrapper-rule"))}</dd>
                     </div>
                 </dl>
                 <table class={Table}>
@@ -1270,6 +1270,7 @@ fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categori
             },
         },
         RepricingCondition::ItemGrading { grading } if grading == "graded" => t.body_condition_graded().to_owned(),
+        RepricingCondition::ItemGrading { grading } if grading == "sealed-wrapper" => t.editor_grading_wrapped().to_owned(),
         RepricingCondition::ItemGrading { .. } => t.body_condition_raw().to_owned(),
         RepricingCondition::QuantityAtLeast { quantity } => t.body_condition_quantity_at_least(&num(*quantity)).to_string(),
         RepricingCondition::ListingAgeAtLeast { days } => t.body_condition_listing_age_at_least(&num(*days)).to_string(),

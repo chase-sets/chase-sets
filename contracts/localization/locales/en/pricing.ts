@@ -292,7 +292,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.openUp": "Change the details",
   "pricing.features.repricingPolicies.ui.editor.openAdvanced": "Open advanced rules",
   "pricing.features.repricingPolicies.ui.editor.firstMatch":
-    "Rules are checked from top to bottom, and the first one that fits a listing prices it. The default rule stays last and covers everything else.",
+    "The first rule that fits a listing sets its price. The default rule comes last. Cards sealed in their original wrappers keep their price unless a matching rule specifically includes them.",
   "pricing.features.repricingPolicies.ui.editor.defaultRule": "Default rule (always last)",
   "pricing.features.repricingPolicies.ui.editor.rule.number": "Rule {number}",
   "pricing.features.repricingPolicies.ui.editor.addRule": "Add a rule",
@@ -302,7 +302,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.removeCondition": "Remove condition",
   "pricing.features.repricingPolicies.ui.editor.condition": "Condition",
   "pricing.features.repricingPolicies.ui.editor.condition.category": "Category",
-  "pricing.features.repricingPolicies.ui.editor.condition.grading": "Item grading",
+  "pricing.features.repricingPolicies.ui.editor.condition.grading": "Item form",
   "pricing.features.repricingPolicies.ui.editor.condition.quantity": "Quantity at least",
   "pricing.features.repricingPolicies.ui.editor.condition.age": "Listing age at least (days)",
   "pricing.features.repricingPolicies.ui.editor.condition.count": "Listings priced by hand, at least",
@@ -312,6 +312,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.costBasis": "Your cost",
   "pricing.features.repricingPolicies.ui.editor.grading.raw": "Raw",
   "pricing.features.repricingPolicies.ui.editor.grading.graded": "Graded",
+  "pricing.features.repricingPolicies.ui.editor.grading.wrapped": "Sealed in original wrapper",
   "pricing.features.repricingPolicies.ui.editor.schedule.start": "Start time (UTC)",
   "pricing.features.repricingPolicies.ui.editor.schedule.end": "End time (UTC)",
   "pricing.features.repricingPolicies.ui.editor.weekday.0": "Sunday",
@@ -807,6 +808,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.skip.withinTolerance": "Change too small to make",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Price kept",
+  "pricing.features.repricingPolicies.ui.activity.skip.noWrapperRule":
+    "Price kept: no matching rule for cards sealed in their original wrappers",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalHoldNoStart": "Price kept: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalPause": "Paused by your rule",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly":

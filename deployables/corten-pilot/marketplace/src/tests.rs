@@ -26357,6 +26357,12 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
     let (_, _, html) = pilot.send(post(page, "pricer", &with(&[("op", "remove-rule:1")]), false)).await;
     assert_eq!(drawn_body(&html)["rules"].as_array().unwrap().len(), 2, "the default rule stays");
 
+    let wrapped = [("intent", "apply"), ("rules[0].conditions[0].grading", "sealed-wrapper")];
+    let (_, _, html) = pilot.send(post(page, "pricer", &with(&wrapped), false)).await;
+    assert_eq!(drawn_body(&html)["rules"][0]["conditions"][0]["grading"], json!("sealed-wrapper"));
+    assert!(text(&html).contains("Sealed in original wrapper"), "{html}");
+    assert!(html.contains(r#"value="sealed-wrapper" checked"#), "{html}");
+
     // A changed choice starts that part again from its defaults; the controls draw over the body.
     let fields = [
         ("intent", "apply"),

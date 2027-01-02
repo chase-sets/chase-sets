@@ -486,7 +486,7 @@ fn ConditionFields<'a>(
     let cost = kind.starts_with("cost-basis-");
     let days: Vec<u64> = condition["daysOfWeek"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
     let category = mode(condition, "categoryId");
-    let graded = mode(condition, "grading") == "graded";
+    let grading = mode(condition, "grading");
     html! {
         <fieldset class={(Group, Fieldset)} aria-label={t.editor_condition()} data-repricing-condition={at.as_str()}>
             <label class={Field}>
@@ -516,12 +516,16 @@ fn ConditionFields<'a>(
                 <fieldset class={Checks}>
                     <legend class={Label}>{t.editor_condition_grading()}</legend>
                     <label class={Check}>
-                        <input type="radio" name={row.grading} value="raw" checked={!graded}>
+                        <input type="radio" name={row.grading} value="raw" checked={grading == "raw"}>
                         <span>{t.editor_grading_raw()}</span>
                     </label>
                     <label class={Check}>
-                        <input type="radio" name={row.grading} value="graded" checked={graded}>
+                        <input type="radio" name={row.grading} value="graded" checked={grading == "graded"}>
                         <span>{t.editor_grading_graded()}</span>
+                    </label>
+                    <label class={Check}>
+                        <input type="radio" name={row.grading} value="sealed-wrapper" checked={grading == "sealed-wrapper"}>
+                        <span>{t.editor_grading_wrapped()}</span>
                     </label>
                 </fieldset>
             }
