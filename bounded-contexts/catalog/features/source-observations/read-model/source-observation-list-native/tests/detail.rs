@@ -59,40 +59,49 @@ fn redacts_substrings_in_nested_keys_not_values_and_preserves_punctuation() {
 
 #[test]
 fn chooses_the_first_picture_on_a_known_host_only() {
-    let row = json!({
-        "provider_key": "scrydex",
-        "normalized": {"imageUrls": [
-            "https://images.example/nope.png",
-            "https://cdn.scrydex.com/card.png",
-            "https://images.scrydex.com/later.png"
-        ]},
-        "source_payload": null,
-    });
-    assert_eq!(
-        detail::body(vec![row]),
-        Ok(Some(json!({
-            "provider_key": "scrydex",
-            "normalized": {"imageUrls": [
-                "https://images.example/nope.png",
-                "https://cdn.scrydex.com/card.png",
-                "https://images.scrydex.com/later.png"
-            ]},
+    let of = |provider: &str, first: &str, later: &str| {
+        let urls = json!(["https://images.example/nope.png", first, later]);
+        let row = json!({
+            "provider_key": provider,
+            "normalized": {"imageUrls": urls},
             "source_payload": null,
-            "picture_url": "https://cdn.scrydex.com/card.png",
-        })))
-    );
+        });
+        let body = detail::body(vec![row]).unwrap().unwrap();
+        body["picture_url"].clone()
+    };
+    let own = "https://assets.tcgdex.net/en/base/base1/4/high.webp";
+    let other = "https://images.pokemontcg.io/base1/4_hires.png";
+    assert_eq!(of("tcgdex", own, other), own);
+    assert_eq!(of("tcgdex", other, own), other);
+}
+
+#[test]
+fn gives_no_page_an_address_at_scrydex() {
+    for (provider, url) in [
+        ("scrydex", "https://cdn.scrydex.com/card.png"),
+        ("scrydex", "https://images.scrydex.com/card.png"),
+        ("tcgdex", "https://images.scrydex.com/pokemon/base1-4u/large"),
+    ] {
+        let row = json!({
+            "provider_key": provider,
+            "normalized": {"imageUrls": [url]},
+            "source_payload": null,
+        });
+        let body = detail::body(vec![row]).unwrap().unwrap();
+        assert_eq!(body["picture_url"], Value::Null, "{url}");
+    }
 }
 
 #[test]
 fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
     for (provider, url) in [
-        ("scrydex", "https://images.example/card.png"),
-        ("scrydex", "https://user@images.scrydex.com/card.png"),
-        ("scrydex", "https://images.scrydex.com:443/card.png"),
-        ("scrydex", "https://images.scrydex.com:444/card.png"),
-        ("scrydex", "https://:@images.scrydex.com/card.png"),
-        ("scrydex", "https://images.scrydex.com/card.png?x=1"),
-        ("scrydex", "https://images.scrydex.com/card.png#x"),
+        ("tcgdex", "https://images.example/card.png"),
+        ("tcgdex", "https://user@assets.tcgdex.net/card.png"),
+        ("tcgdex", "https://assets.tcgdex.net:443/card.png"),
+        ("tcgdex", "https://assets.tcgdex.net:444/card.png"),
+        ("tcgdex", "https://:@assets.tcgdex.net/card.png"),
+        ("tcgdex", "https://assets.tcgdex.net/card.png?x=1"),
+        ("tcgdex", "https://assets.tcgdex.net/card.png#x"),
         ("lorcast", "https://cards.lorcast.io/card.png?abc"),
         ("lorcast", "https://cards.lorcast.io/card.png?123"),
     ] {

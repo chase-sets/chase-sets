@@ -44,6 +44,8 @@ pub struct Found {
     session: Session,
     profiles: Vec<Pinned>,
     order: Option<Order>,
+    /// The card's one picture, if the order is for the print's own in its place.
+    shared: Option<Value>,
     /// Whether it has a picture that cannot even be asked for.
     is_unpictured: bool,
     /// The command that shows a card's back while it has no picture.
@@ -239,6 +241,8 @@ async fn look<S: Store>(
     let item = Item::read(&history)?;
     let needs_picture = can_picture && lacks_picture(&item, &history);
     let uncut = corner.and_then(|_| pictures::uncut(&item)).cloned();
+    let is_pokemon = kinds().any(|kind| kind == "pokemon-card") && past.is_told_by_tcgdex();
+    let shared = pictures::only(&item).filter(|_| is_pokemon).cloned();
     let back = back.filter(|_| lacks_back(&item, &history));
     let variant_field = match varied {
         Some(profile) => {
@@ -258,7 +262,7 @@ async fn look<S: Store>(
         && variant_field.is_none()
         && scope.is_none();
     let is_settled = correctable.is_empty() && finish_field.is_none();
-    if is_alone && (is_settled || !item.is_open()) {
+    if is_alone && shared.is_none() && (is_settled || !item.is_open()) {
         return Ok(None);
     }
     let members = members(store, &snapshot, pictures::may_be_worked_out).await?;
@@ -290,7 +294,18 @@ async fn look<S: Store>(
             corrections.push(change);
         }
     }
-    if is_alone && corrections.is_empty() {
+    let printed = described.iter().map(|of| &of.current);
+    let printed: Vec<_> = printed
+        .filter(|of| {
+            let mut shared = shared.iter();
+            shared.any(|shared| pictures::is_of_another_print(of.facts(), shared))
+        })
+        .collect();
+    let printed = match printed.is_empty() {
+        true => Vec::new(),
+        false => current_authors(store, unit, &printed).await?,
+    };
+    if is_alone && corrections.is_empty() && printed.is_empty() {
         return Ok(None);
     }
 
@@ -334,6 +349,7 @@ async fn look<S: Store>(
     let is_corrected = !corrections.is_empty() || scope.is_some();
     if authors.is_empty()
         || (uncut.is_none()
+            && printed.is_empty()
             && back.is_none()
             && variant.is_none()
             && !is_corrected
@@ -343,6 +359,7 @@ async fn look<S: Store>(
     }
 
     let mut deciding: Vec<&Author> = authors.iter().chain(pictured.iter().copied()).collect();
+    deciding.extend(&printed);
     if is_corrected || (variant.is_some() && is_late) {
         deciding.extend(&current);
     }
@@ -363,18 +380,30 @@ async fn look<S: Store>(
     let baseline = session.evidence.item_history(id);
     verified(baseline, &plan, Expected::Followed)?;
     let mut is_unpictured = false;
-    let order = if let Some(uncut) = uncut.filter(|uncut| is_still(target, uncut)) {
+    // Records that disagree leave it as it is.
+    let mut chosen = |of: &[&Author]| {
+        pictures::choose(of, id, target).unwrap_or_else(|refusal| {
+            is_unpictured = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+            None
+        })
+    };
+    // An operator's choice stays, and so does a picture that changed meanwhile.
+    let shared = shared.filter(|shared| {
+        !printed.is_empty()
+            && pictures::only(target).is_some_and(|held| alike(held, shared))
+            && !operator::shows(&session.evidence, id)
+    });
+    let order = if !printed.is_empty() {
+        let printed: Vec<&Author> = printed.iter().collect();
+        shared.as_ref().and_then(|_| chosen(&printed))
+    } else if let Some(uncut) = uncut.filter(|uncut| is_still(target, uncut)) {
         Some(Order::Recut {
             item: id.into(),
             current: uncut,
             corner,
         })
     } else if lacks_picture(target, baseline) {
-        // Records that disagree leave it without one.
-        pictures::choose(&pictured, id, target).unwrap_or_else(|refusal| {
-            is_unpictured = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
-            None
-        })
+        chosen(&pictured)
     } else {
         None
     };
@@ -387,6 +416,7 @@ async fn look<S: Store>(
         session,
         profiles: pins,
         order,
+        shared,
         is_unpictured,
         back,
         variant,
@@ -425,6 +455,7 @@ async fn added<S: Store>(
         mut session,
         profiles,
         order,
+        shared,
         is_unpictured,
         back,
         variant,
@@ -458,7 +489,9 @@ async fn added<S: Store>(
             let planned = pictures::planned(order, made);
             let planned = planned.unwrap_or_else(|_| Some(pictures::without()));
             assets = planned.unwrap_or_default();
-            if let [set] = list(&assets, "productAssetSets") {
+            if let ([set], Some(shared)) = (list(&assets, "productAssetSets"), &shared) {
+                commands.extend(pictures::replaced(&target, shared, set));
+            } else if let [set] = list(&assets, "productAssetSets") {
                 let shown = assets.get("imageUrls").map(|_| pictures::images(set));
                 commands.extend(shown);
                 commands.push(pictures::sets(&json!([set])));

@@ -75,10 +75,21 @@ const PICTURE_HOSTS: &[(&str, &[&str])] = &[
     ("lorcast", &["cards.lorcast.io"]),
     ("scrydex", &["images.scrydex.com", "cdn.scrydex.com"]),
     ("scryfall", &["cards.scryfall.io"]),
-    ("tcgdex", &["assets.tcgdex.net", "images.pokemontcg.io"]),
+    (
+        "tcgdex",
+        &[
+            "assets.tcgdex.net",
+            "images.pokemontcg.io",
+            "images.scrydex.com",
+        ],
+    ),
     ("ygojson", &["ms.yugipedia.com"]),
     ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];
+
+/// Scrydex asks that its pictures are kept and not shown from its own hosts, so no page is given
+/// their address.
+const UNSHOWN_HOSTS: &[&str] = &["images.scrydex.com", "cdn.scrydex.com"];
 
 const TIMESTAMPED_PROVIDERS: &[&str] = &["lorcast", "scryfall"];
 
@@ -92,10 +103,10 @@ fn known_picture_url(row: &serde_json::Map<String, Value>) -> Option<String> {
         .as_object()?
         .get("imageUrls")?
         .as_array()?;
-    urls.iter().find_map(|value| {
-        let text = value.as_str()?;
-        is_known_picture_url(hosts, provider, text).then(|| text.to_owned())
-    })
+    let mut texts = urls.iter().filter_map(Value::as_str);
+    let shown = texts.find(|text| is_known_picture_url(hosts, provider, text))?;
+    let url = Url::parse(shown).ok()?;
+    (!UNSHOWN_HOSTS.contains(&url.host_str()?)).then(|| shown.to_owned())
 }
 
 fn is_known_picture_url(hosts: &[&str], provider: &str, text: &str) -> bool {
