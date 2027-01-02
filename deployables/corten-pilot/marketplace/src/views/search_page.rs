@@ -1246,7 +1246,14 @@ pub fn ShelfHeading<'a>(id: &'a str, title: &'a str, href: &'a str, action: &'a 
 #[component(css = SearchPage)]
 pub fn GameSearch<'a>(label: &'a str, game: &'a Filter) -> impl Render {
     html! {
-        <form class={Mast} method="get" action={&url::Search { terms: Terms::default() }.href()} role="search" aria-label={label} data-catalog-mast>
+        <form
+            class={Mast}
+            method="get"
+            action={&url::Search { terms: Terms::default() }.href()}
+            role="search"
+            aria-label={label}
+            data-catalog-mast
+        >
             <input type="hidden" name={&game.key()} value={&game.value}>
             <div class={Words}>
                 <label class={SearchBox {}}>
@@ -1273,13 +1280,7 @@ pub fn GameSearch<'a>(label: &'a str, game: &'a Filter) -> impl Render {
 
 /// A horizontal shelf on home and a wrapping grid on a set's page. Each card opens the item on `market`'s side.
 #[component(css = SearchPage)]
-pub fn ItemCards<'a>(
-    t: SearchMsg,
-    items: &'a [SearchItem],
-    shelf: bool,
-    from: Option<&'a str>,
-    market: Market,
-) -> impl Render {
+pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], shelf: bool, from: Option<&'a str>, market: Market) -> impl Render {
     html! {
         <ol class={(shelf.then_some(ItemShelf {}), (!shelf).then_some(ItemGrid {}))}>
             for (index, item) in items.iter().enumerate() {

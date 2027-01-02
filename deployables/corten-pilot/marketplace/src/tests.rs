@@ -11767,7 +11767,12 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     let (status, _, html) = pilot.send(get("/games/pokemon?find=GALLERY", None)).await;
     assert_eq!(status, StatusCode::OK);
     let all = part(&html, "game-sets");
-    assert!(all.contains(r#"value="GALLERY""#) && text(all).contains("Matching sets") && text(all).contains("Found for \"GALLERY\": 1."), "{all}");
+    assert!(
+        all.contains(r#"value="GALLERY""#)
+            && text(all).contains("Matching sets")
+            && text(all).contains("Found for \"GALLERY\": 1."),
+        "{all}"
+    );
     assert!(!text(all).contains("All sets ("), "a gallery is no set of the whole list: {all}");
     assert!(all.contains(r#"href="/sets/gallery""#) && !all.contains(r#"href="/sets/crown""#), "{all}");
     let (_, _, html) = pilot.send(get("/games/pokemon?find=nothing", None)).await;
