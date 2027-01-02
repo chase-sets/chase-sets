@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 /// `CountAcquisitionRefused`
-const HELD: [&str; 2] = [
+pub const HELD: [&str; 2] = [
     "count-acquisition-refused",
     "Count acquisition is blocked. Redisplay the quote or review retained usage and uncertain spend.",
 ];

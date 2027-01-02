@@ -2518,7 +2518,6 @@
           "discovery_market_accounts",
           "discovery_market_account_reviews",
           "discovery_market_listings",
-          "discovery_market_product_measures",
           "discovery_market_supply_holds",
           "discovery_market_supply_items",
           "discovery_market_supply_locations",

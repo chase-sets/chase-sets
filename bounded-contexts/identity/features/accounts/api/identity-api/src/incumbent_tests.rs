@@ -2334,7 +2334,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIVATION_ROUTES,
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
-            0x8968_698f_b50f_4710,
+            0x4390_4eee_9664_d49a,
         ),
         (
             ADMINISTRATOR,

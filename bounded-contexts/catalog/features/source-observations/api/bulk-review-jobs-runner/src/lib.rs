@@ -15,6 +15,7 @@ pub mod postgres;
 pub mod promotion;
 #[cfg(test)]
 mod tests;
+pub mod wait;
 
 /// What the asker reads of a unit whose job was not bound to the provider send window
 /// it was asked in, where such windows may be armed.

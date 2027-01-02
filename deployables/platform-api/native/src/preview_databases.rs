@@ -1,5 +1,5 @@
 //! `chase-sets-platform-api preview-databases`: makes the logins and the databases that a preview's settings name, in
-//! the PostgreSQL that the preview has to itself. It follows `preview-postgres.ts`. Nothing runs it yet. The log can be
+//! the PostgreSQL that the preview has to itself. It follows `preview-postgres.ts`. The log can be
 //! public, so a line holds counts, names of settings and SQLSTATEs, and never an address, a login or a password.
 
 use crate::config::{ENVIRONMENT, database_setting, verified};

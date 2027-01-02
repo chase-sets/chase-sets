@@ -1,5 +1,5 @@
 import { listingBulkTestCommand, listingTestCommand } from "../tests/listing-attempt-test-support";
-import { lostCommitAnswer } from "../tests/lost-commit-test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { recordedInventoryItem, type RecordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@chase-sets/primitives/typed-ids";

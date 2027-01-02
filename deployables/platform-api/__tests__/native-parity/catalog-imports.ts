@@ -178,6 +178,16 @@ const seen: readonly (readonly [status: number, row: Row])[] = [
   [200, extension("names_wait", 18, waits)],
   [200, extension("sealed", 19, { ...lost, job_kind: "extension-sealed-products" }, sealed)],
   [200, job("told_to_the_extension", 20, { ...lost, progress: progress("waiting-for-extension") })],
+  [200, job("of_unit", 23, { ...done, result: whole }, { scope: { ...scope, ingestionUnitKey: " cards " } })],
+  [
+    404,
+    job(
+      "of_unit_of_user",
+      24,
+      { ...done, event_context: others[0][1] },
+      { scope: { ...scope, ingestionUnitKey: "cards" } },
+    ),
+  ],
   [404, job("other_kind", 21, { job_kind: "promote" })],
   [404, sync("sync", 22, null)],
   ...others.map(([whose, event_context], n) => [404, job(`of_${whose}`, 30 + n, { event_context })] as const),
@@ -212,6 +222,28 @@ const runs: readonly (readonly [status: number, row: Row])[] = [
       link("cards", "job_gone", attached),
       link("more", named("of_account"), attached),
       link("else", named("lost"), attached),
+    ]),
+  ],
+  [
+    200,
+    sync("run_of_one_job", 51, [
+      link("cards", named("of_unit"), attached),
+      link("more", named("of_unit"), attached, { errorMessage: words }),
+    ]),
+  ],
+  [200, sync("run_of_other_units", 52, [link("more", named("of_unit"), attached)])],
+  [
+    200,
+    sync("run_of_one_settled", 53, [
+      link("cards", named("of_unit"), "reused-settled-child-job"),
+      link("more", named("of_unit"), "reused-settled-child-job"),
+    ]),
+  ],
+  [
+    200,
+    sync("run_of_another_user", 54, [
+      link("cards", named("of_unit"), attached),
+      link("more", named("of_unit_of_user"), "reused-settled-child-job"),
     ]),
   ],
   [200, sync("run_text", 50, null, { result: twice({ childJobs: links }), event_context: twice(own) })],

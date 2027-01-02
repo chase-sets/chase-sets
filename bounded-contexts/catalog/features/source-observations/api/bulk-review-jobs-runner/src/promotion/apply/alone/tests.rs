@@ -3,7 +3,7 @@ use crate::promotion::{
     By, Entry,
     apply::tests::{WORKED_OUT, facts, item as made_of, picture, unnamed, world_of},
     item::{self, Item},
-    pictures::{Cause, Unmade},
+    pictures::{Cause, Unmade, Why},
     profile::Pinned,
     rollout::Work,
     tests::{MOVED, World, done},
@@ -557,7 +557,8 @@ fn promo() -> World {
 fn refused(cause: Cause) -> Made {
     let words = "Words.".into();
     let cause = Some(cause);
-    Err(Unmade { words, cause })
+    let why = Why::default();
+    Err(Unmade { words, cause, why })
 }
 
 /// The next record of that card, which says something else of it.

@@ -6,10 +6,10 @@ use std::future::Future;
 use serde::Deserialize;
 
 use crate::{
-    ChildStatus, DurableStatus, IntegrationJob, LinkState, OPERATOR_CANCELLED, Phase, RunStatus,
-    child_status,
+    ChildStatus, DurableStatus, IntegrationJob, LinkState, NOT_ASKED, OPERATOR_CANCELLED, Phase,
+    RunStatus, child_status,
     failure_diagnostic::{FailureChild, FailureResult, PlannedUnit, terminal_failure_diagnostic},
-    run_status,
+    run_status, trimmed,
 };
 
 // Read one authorized parent and its stored links in the same statement.
@@ -87,6 +87,7 @@ struct LinkRow {
 struct JobRow {
     status: String,
     phase: String,
+    asked_unit: Option<String>,
     extension_scope: bool,
     lease_expired: bool,
     failed_outcomes: bool,
@@ -176,6 +177,16 @@ impl LinkedRunRow {
 }
 
 impl LinkRow {
+    /// Whether the job is this unit's own. A run of an earlier release may name one job for two units.
+    fn is_asked(&self) -> bool {
+        self.job
+            .as_ref()
+            .and_then(|job| job.asked_unit.as_deref())
+            .map(trimmed)
+            .filter(|asked| !asked.is_empty())
+            .is_none_or(|asked| self.unit.as_deref() == Some(asked))
+    }
+
     fn failed_reasons(&self) -> Vec<&str> {
         self.job
             .as_ref()
@@ -191,6 +202,7 @@ impl LinkRow {
         status: ChildStatus,
         reasons: &'a [&'a str],
     ) -> FailureChild<'a> {
+        let job = self.job.as_ref().filter(|_| self.is_asked());
         FailureChild {
             status,
             planned_unit: self
@@ -198,11 +210,12 @@ impl LinkRow {
                 .as_deref()
                 .zip(self.unit.as_deref())
                 .and_then(|(provider, unit)| PlannedUnit::from_plan(provider, unit)),
-            link_error: self.link_error.as_deref(),
-            job_error: self.job.as_ref().and_then(|job| job.job_error.as_deref()),
-            result: self
-                .job
-                .as_ref()
+            link_error: match self.is_asked() {
+                true => self.link_error.as_deref(),
+                false => Some(NOT_ASKED),
+            },
+            job_error: job.and_then(|job| job.job_error.as_deref()),
+            result: job
                 .and_then(|job| job.result_failed)
                 .map(|failed| FailureResult {
                     failed,
@@ -226,7 +239,10 @@ impl LinkRow {
             Some(_) => return None,
             None => None,
         };
-        Some(child_status(link, job))
+        Some(match self.is_asked() {
+            true => child_status(link, job),
+            false => ChildStatus::Failed,
+        })
     }
 }
 

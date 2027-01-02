@@ -166,7 +166,7 @@ impl Handovers {
     /// Counts a request. False where it is not to be relayed.
     pub fn count(&self, method: &Method, left: Left) -> bool {
         let (method, reason) = (named(method), left.why.name());
-        let route = left.route.map_or_else(|| "none".to_owned(), label);
+        let route = route_of(left);
         self.requests.add(
             1,
             &[
@@ -196,6 +196,15 @@ impl Handovers {
             );
         }
         true
+    }
+}
+
+/// What was asked for, as far as this build knows it.
+fn route_of(left: Left) -> String {
+    match (left.route, left.area) {
+        (Some(route), _) => label(route),
+        (None, Some(area)) => format!("{area}/*"),
+        (None, None) => "none".to_owned(),
     }
 }
 
@@ -242,6 +251,17 @@ fn label(template: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_has_no_route_is_labelled_by_how_it_begins() {
+        let left = |route, area| {
+            let why = crate::ownership::Why::NoRule;
+            route_of(Left { route, area, why })
+        };
+        assert_eq!(left(Some("/api/x/{id}"), None), "/api/x/:id");
+        assert_eq!(left(None, Some("/api/x")), "/api/x/*");
+        assert_eq!(left(None, None), "none");
+    }
 
     #[test]
     fn a_route_is_labelled_without_its_values() {

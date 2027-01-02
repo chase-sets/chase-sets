@@ -3,7 +3,7 @@
 //! (`recordExtensionScopeObservations`). Nothing here asks the provider.
 use super::{
     Pass,
-    keeping::{Proposer, map, matched, store},
+    keeping::{By, Proposer, map, matched, store},
 };
 use crate::{
     ProviderScope,
@@ -133,14 +133,16 @@ pub async fn record(
     sender: &Sender,
 ) -> Result<Kept, Error> {
     reconcile(handler).await?;
+    let actor = sender.actor();
     let pass = Pass {
         scan: handler.mint("job").await?,
         began: now()?,
+        by: actor.clone(),
+        context: None,
     };
-    let actor = sender.actor();
     let by = Proposer {
         actor: &actor,
-        user: &sender.user,
+        by: By::User(&sender.user),
     };
     let mut kept = Kept::default();
     for target in targets(line).ok_or(Error::State)? {

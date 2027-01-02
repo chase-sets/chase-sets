@@ -10,6 +10,8 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { module as orderingModule } from "../../../index";
 import { createPostagePolicyRuntime } from "./runtime";
 
@@ -109,6 +111,18 @@ describeDb("activating a postage policy", () => {
     const [one, two] = [await draft("one"), await draft("two")];
     await Promise.all([one, two].map((policyId) => runtime().activatePolicy(policyId, activation, context)));
     expect(Object.values(await statuses()).sort()).toEqual(["active", "retired"]);
+  });
+
+  it("does not store an activation twice when nobody knows if the first was stored", async () => {
+    const policyId = await draft("one");
+    const losing = storeThatLosesAnswers(store());
+    losing.loseNextAnswer("stored");
+    const outcome = await runtime(losing.eventStore)
+      .activatePolicy(policyId, activation, context)
+      .catch((error: unknown) => error);
+    expect(isCommitOutcomeUnknown(outcome)).toBe(true);
+    const events = await store().readAll({ limit: 100 });
+    expect(events.filter((event) => event.eventType === "ordering.postage-policy.activated")).toHaveLength(1);
   });
 
   it("retires both policies an interrupted activation left active", async () => {

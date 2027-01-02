@@ -17,7 +17,7 @@ pub const COMMAND: &str = "schema-apply";
 const MARK: &str = "[native-schema-apply]";
 const PROBLEM: &str = "problem:";
 /// The context whose database has the lock of every schema bootstrap.
-const LOCK_CONTEXT: &str = "auth";
+pub(crate) const LOCK_CONTEXT: &str = "auth";
 
 /// For all databases. The TypeScript bootstrap needs the rest of the Job's time when this one gives up, and the caller
 /// waits a little longer than this.
