@@ -4,20 +4,14 @@ This remote-state root owns one resource: the private, versioned `chase-sets-rel
 
 The root stays until an operator retires the bucket, because the bucket has `prevent_destroy` and its records expire only after 400 days.
 
-## Remove the Unused Credential
-
-No workflow uses the dedicated key. Remove `RELEASE_EVIDENCE_SPACES_ACCESS_ID`
-and `RELEASE_EVIDENCE_SPACES_SECRET_KEY` from both the `merge-gate` and
-`production` GitHub environments. With separate approval, revoke the dedicated
-bucket key. Leave the bucket and evidence retention in place.
-
 ## Retire the Bucket
 
 An operator does this once, by hand:
 
-1. Confirm that the retention requirement is met and nobody needs the remaining records.
+1. Confirm that nobody needs the remaining records.
 2. Remove `prevent_destroy` and set `force_destroy = true` in a reviewed change, apply it, then destroy this root.
-3. Remove this directory and its tests in `scripts/digitalocean-platform-config.test.mjs`.
+3. Revoke the bucket's Spaces key, and delete `RELEASE_EVIDENCE_SPACES_ACCESS_ID` and `RELEASE_EVIDENCE_SPACES_SECRET_KEY` from the `merge-gate` and `production` GitHub environments.
+4. Remove this directory, its test in `scripts/digitalocean-platform-config.test.mjs`, and both names from `.github/credential-inventory.json`, `.github/workflows/platform-credential-health.yml` and `.github/authority/platform-credential-health/liveness.json`. `scripts/credential-inventory.test.mjs` uses one of them as an example of a production bucket, so give it another.
 
 ## Empty the `merge-gate` Environment
 
