@@ -99,10 +99,7 @@ export function sameEarningsPrices(
 
   /** The lowest price from `start` that is enough on a channel. */
   const enough = (channel: EarningsChannel, start: number): number | null => {
-    if (channel === "chase-sets") {
-      const prices = terms.map((each) => lowestOnChaseSets(target, start, from, rest, each));
-      return prices.includes(null) ? null : Math.max(...prices.map(Number));
-    }
+    if (channel === "chase-sets") return lowestOnChaseSets(target, start, from, rest, terms);
     for (const [first, last] of stretches(rest, terms[0], rules.fees[channel])) {
       const found = lowestWhere(Math.max(first, start), last, (price) => on(channel, price).keeps >= target);
       if (found !== null) return found;
@@ -232,15 +229,16 @@ function orderFee(order: number, terms: ChaseSetsTerms, fees: ChannelFees): numb
 /**
  * Chase Sets rounds to whole cents, so one cent more on the price can leave a little less. Without that rounding a
  * higher price always leaves more, and the rounding adds at most two cents, which gives the first price worth trying.
+ * From there every price is tried with all the terms, since one that is enough for some can be a cent short for others.
  */
 function lowestOnChaseSets(
   target: Points,
   lowest: number,
   highest: number,
   rest: number,
-  terms: ChaseSetsTerms,
+  lots: readonly ChaseSetsTerms[],
 ): number | null {
-  const unrounded = (price: number) => {
+  const unrounded = (price: number, terms: ChaseSetsTerms) => {
     const order = BigInt(price + rest);
     const uncapped = BigInt(price) * BigInt(terms.salesFeeBps) + points(terms.salesFeeFixedMinor);
     const cap = terms.salesFeeCapMinor === null ? uncapped : points(terms.salesFeeCapMinor);
@@ -250,10 +248,12 @@ function lowestOnChaseSets(
     const postage = discount < full ? shareOf(full - discount, price, rest) : 0n;
     return points(price) - (uncapped < cap ? uncapped : cap) - BigInt(price) * paidProtection + postage;
   };
-  const first = lowestWhere(lowest, highest, (price) => unrounded(price) >= target - 2n * WHOLE);
+  const first = lowestWhere(lowest, highest, (price) =>
+    lots.every((terms) => unrounded(price, terms) >= target - 2n * WHOLE),
+  );
   if (first === null) return null;
   for (let price = first; price <= highest; price += 1)
-    if (saleOnChaseSets(price, rest, terms).keeps >= target) return price;
+    if (lots.every((terms) => saleOnChaseSets(price, rest, terms).keeps >= target)) return price;
   return null;
 }
 

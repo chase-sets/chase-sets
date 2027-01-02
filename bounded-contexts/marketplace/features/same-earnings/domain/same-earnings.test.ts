@@ -132,6 +132,16 @@ describe("the same earnings on every channel", () => {
     expect(prices.tcgplayer.keepsMinor).toBeGreaterThanOrEqual(prices.ebay.keepsMinor);
   });
 
+  it("finds one price that is enough at every fee a listing is locked at", () => {
+    // $9.66 is a cent short at the second lock and $9.67 at the first.
+    const locks = [
+      { ...raw, salesFeeBps: 300, shippingAllowanceBps: 300, salesFeeCapMinor: null },
+      { ...raw, salesFeeBps: 100, salesFeeCapMinor: null },
+    ] as const;
+    const at = { ...rules, restOfOrderMinor: 0 };
+    expect(sameEarningsPrices({ channel: "ebay", priceMinor: 1_280 }, locks, at)["chase-sets"].priceMinor).toBe(968);
+  });
+
   it("rounds an order's allowance and protection as Ordering does", () => {
     // $4.06 alone: an allowance of 20 cents pays 5 cents of protection, and 15 cents of the $1.49 postage.
     expect(chaseSetsEarnings(406, raw, 0)).toMatchObject({ postageMinor: 134, feesMinor: 13 + 5, aloneMinor: 540 });

@@ -50,24 +50,30 @@ export function createSameEarningsRuntime(
       if (!deps.readOrderSaleTerms) throw new OrderSaleTermsUnavailableError();
       const terms = await deps.readOrderSaleTerms();
       const { rows: listings } = await deps.db.query<ListingRow>(
-        // Units left as the seller's own listing pages count them: what stock covers, less what is held.
-        `SELECT listing.listing_id, listing.item_title, listing.product_summary,
-                listing.graded_card IS NOT NULL AS graded, LEAST(listing.quantity_cap, stock.available) AS units,
-                listing.price_amount::text AS price_amount, listing.price_currency_code, listing.fee_locks,
-                listing.product_measure_snapshot, COUNT(*) OVER ()::text AS listings
-           FROM marketplace_listing_pages AS listing
-           JOIN LATERAL (
-             SELECT item.total_quantity - COALESCE((
-                      SELECT SUM(supply_hold.quantity)
-                        FROM marketplace_supply_holds AS supply_hold
-                       WHERE supply_hold.item_id = item.item_id AND supply_hold.status = 'active'
-                    ), 0)::integer AS available
-               FROM marketplace_supply_items AS item
-              WHERE item.item_id = listing.inventory_item_id
-           ) AS stock ON stock.available > 0
-          WHERE listing.account_id = $1 AND listing.status IN ('draft', 'active', 'paused')
-            AND listing.pause_reason IS DISTINCT FROM 'quantity-sold' AND listing.quantity_cap > 0
-          ORDER BY listing.price_amount DESC, listing.listing_id
+        // Units left as the seller's own listing pages count them: what stock covers, less what is held. Listings that
+        // share a stock item share its units, those on sale first, and one that none are left for isn't listed.
+        `WITH offered AS (
+           SELECT listing.*, item.total_quantity - COALESCE((
+                    SELECT SUM(supply_hold.quantity)
+                      FROM marketplace_supply_holds AS supply_hold
+                     WHERE supply_hold.item_id = item.item_id AND supply_hold.status = 'active'
+                  ), 0) - COALESCE(SUM(listing.quantity_cap) OVER (
+                    PARTITION BY listing.inventory_item_id
+                    ORDER BY listing.status = 'active' DESC, listing.status = 'paused' DESC, listing.price_amount DESC,
+                             listing.listing_id
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                  ), 0) AS available
+             FROM marketplace_listing_pages AS listing
+             JOIN marketplace_supply_items AS item ON item.item_id = listing.inventory_item_id
+            WHERE listing.account_id = $1 AND listing.status IN ('draft', 'active', 'paused')
+              AND listing.pause_reason IS DISTINCT FROM 'quantity-sold' AND listing.quantity_cap > 0
+         )
+         SELECT listing_id, item_title, product_summary, graded_card IS NOT NULL AS graded,
+                LEAST(quantity_cap, available)::integer AS units, price_amount::text AS price_amount,
+                price_currency_code, fee_locks, product_measure_snapshot, COUNT(*) OVER ()::text AS listings
+           FROM offered
+          WHERE available > 0
+          ORDER BY offered.price_amount DESC, listing_id
           LIMIT $2`,
         [input.accountId, PREVIEW_LISTINGS],
       );

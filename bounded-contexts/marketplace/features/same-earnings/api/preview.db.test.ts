@@ -68,12 +68,14 @@ describeDb("the price preview on Postgres", () => {
       ["lst_other", "acc_other", "9.00", 1, "active", null],
       ["lst_held", "acc_seller", "8.00", 1, "active", null],
       ["lst_empty", "acc_seller", "8.00", 2, "paused", "inventory-capacity"],
+      // Beside the draft lst_mid, from the same stock.
+      ["lst_twin", "acc_seller", "5.00", 1, "active", null],
       ["lst_unknown", "acc_seller", "8.00", 2, "active", null],
     ] as const;
     // Stock in hand: one of the three is held, and two other listings have nothing left.
     const stock: Readonly<Record<string, number>> = { lst_mid: 3, lst_empty: 0, lst_cheap: 5 };
     for (const [listingId, accountId] of listings)
-      if (listingId !== "lst_unknown")
+      if (listingId !== "lst_unknown" && listingId !== "lst_twin")
         await pool.query(
           `INSERT INTO marketplace_supply_items (
              item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity
@@ -95,7 +97,7 @@ describeDb("the price preview on Postgres", () => {
         `INSERT INTO marketplace_listing_pages (
            listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, item_title, price_amount,
            price_currency_code, quantity_cap, status, pause_reason, product_measure_snapshot, fee_locks
-         ) VALUES ($1, $2, $1, 'cat_one', 'cat_one::', 'Card', $3, 'USD', $4, $5, $6, $7::jsonb, $8::jsonb)`,
+         ) VALUES ($1, $2, CASE $1 WHEN 'lst_twin' THEN 'lst_mid' ELSE $1 END, 'cat_one', 'cat_one::', 'Card', $3, 'USD', $4, $5, $6, $7::jsonb, $8::jsonb)`,
         [listingId, accountId, price, units, status, pauseReason, JSON.stringify(measure), JSON.stringify(feeLocks)],
       );
   });
@@ -124,14 +126,16 @@ describeDb("the price preview on Postgres", () => {
       ["lst_mid", 405],
     ]);
     expect(second.items.map((row) => [row.listingId, row.channels?.["chase-sets"].priceMinor])).toEqual([
+      ["lst_twin", 405],
       ["lst_cheap", 36],
     ]);
+    expect([...first.items, ...second.items].map((row) => row.units)).toEqual([1, 1, 1, 1]);
     expect([first.nextOffset, second.nextOffset]).toEqual([2, null]);
     expect(first.totals).toEqual(second.totals);
     expect(first).toMatchObject({
       listingsLeftOut: 0,
       totals: {
-        listings: 3,
+        listings: 4,
         units: 4,
         channels: { tcgplayer: { priceMinor: 4_046 }, "chase-sets": { priceMinor: 2_672 + 2 * 405 + 36 } },
       },

@@ -422,7 +422,7 @@
     "lowest": "Your lowest price anywhere",
     "rest": "Other cards in the same order",
     "tax": "Buyer’s sales tax",
-    "example": "Everything in an order shares its fee. With {rest} of other cards, a $5.00 card carries {share} of TCGplayer’s {fee}. We start at $8.00 because that’s what we measured in one seller’s 1,102 orders.",
+    "example": "Everything in an order shares its fee. With {rest} of other cards, a $5.00 card carries {share} of TCGplayer’s {fee}. We start at $8.00, which is what we measured in real orders.",
     "correct": "Check or correct the fees",
     "published": "TCGplayer and eBay published these fees when we read them on {date}. Leave a field empty to use them.",
     "commission": "Commission",

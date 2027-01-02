@@ -126,7 +126,7 @@ export function previewListing(listing: PricedListing, terms: OrderSaleTerms, re
   };
 }
 
-/** The units left, with the terms each sells at: Ordering takes the oldest first. */
+/** The units left with the terms each sells at, as Ordering takes them: the oldest locks count, the newest of them first. */
 function unitLots({ units, feeLocks }: PricedListing) {
   let left = units;
   const lots = feeLocks.flatMap((lock) => {
@@ -135,7 +135,8 @@ function unitLots({ units, feeLocks }: PricedListing) {
     return taken > 0 ? [{ units: taken, lock }] : [];
   });
   const newest = feeLocks.at(-1);
-  return left > 0 && newest ? [...lots, { units: left, lock: newest }] : lots;
+  if (left > 0 && newest) lots.push({ units: left, lock: newest });
+  return lots.reverse();
 }
 
 function sums(lots: readonly Readonly<{ units: number; each: UnitSums }>[]): UnitSums {

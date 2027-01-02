@@ -231,6 +231,7 @@ pub fn SellerListingsPage<'a>(
                 <p class={Actions}>
                     <a class={primary()} href={url::NewListing}>{t.list_create_listing()}</a>
                     <a class={outline()} href={url::Imports::default()}>{t.list_advanced_import()}</a>
+                    <a class={outline()} href={url::SameEarnings::default()}>{p.same_earnings_title()}</a>
                 </p>
             </header>
             <div class={Notes} role="status" aria-live="polite">

@@ -21161,6 +21161,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/same-earnings""#), "{html}");
     let page = text(&html);
     for words in [
         "Seller Listings Set prices, publish, pause or withdraw what you sell.",
@@ -38675,6 +38676,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/same-earnings""#), "{html}");
     let words = text(&html);
     assert!(words.contains("Back to channel sync TCGplayer Prices and quantities on this channel follow"), "{words}");
     assert!(

@@ -89,7 +89,7 @@ export const publishedFees: Readonly<Record<string, Readonly<Record<string, Chan
 export const defaultEarningsRequest: EarningsRequest = {
   reference: { raw: "tcgplayer", graded: "ebay" },
   rules: {
-    // Measured from one seller's 1,102 orders, until a seller's own orders can say.
+    // Measured in real orders, until a seller's own orders can say.
     restOfOrderMinor: 800,
     mostBelowBps: 2_500,
     lowestPriceMinor: null,

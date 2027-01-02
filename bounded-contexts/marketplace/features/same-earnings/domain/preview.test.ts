@@ -4,7 +4,7 @@ import { quoteLockedMarketplaceFeeTerms } from "../../../support/request-support
 import type { MarketplaceListingFeeLock } from "../../listings/domain/fee-lock";
 import { previewListing, totalPreview, type PricedListing } from "./preview";
 import { defaultEarningsRequest, earningsRequestSchema, publishedFees } from "./rules";
-import type { OrderSaleTerms } from "./same-earnings";
+import { chaseSetsEarnings, type ChaseSetsTerms, type OrderSaleTerms } from "./same-earnings";
 
 const terms: OrderSaleTerms = {
   orderProtectionBps: 100,
@@ -53,6 +53,16 @@ const listing: PricedListing = {
   currencyCode: "USD",
   feeLocks: [lock],
   measure: card,
+};
+const chaseSetsTerms: ChaseSetsTerms = {
+  salesFeeBps: 299,
+  salesFeeFixedMinor: 0,
+  salesFeeCapMinor: 2_500,
+  shippingAllowanceBps: 500,
+  orderProtectionBps: 100,
+  letterMinor: 149,
+  letterUpToMinor: 5_000,
+  parcelMinor: 499,
 };
 const of = (changed: Partial<PricedListing> = {}) =>
   previewListing({ ...listing, ...changed }, terms, defaultEarningsRequest);
@@ -123,7 +133,7 @@ describe("the price preview", () => {
     });
   });
 
-  it("charges each unit the fee it is locked at, oldest first, with one price that is enough for all", () => {
+  it("charges each unit the fee it is locked at, the newest first, with one price that is enough for all", () => {
     const at = (bps: number, unitCount: number) => ({
       ...lock,
       unitCount,
@@ -132,12 +142,13 @@ describe("the price preview", () => {
     const one = of({ units: 3, feeLocks: [at(100, 2), at(300, 5)] });
     const here = one.row.channels!["chase-sets"];
     const alone = of({ feeLocks: [at(300, 5)] }).row.channels!["chase-sets"];
-    expect(here.priceMinor).toBe(alone.priceMinor);
-    expect(here.feesMinor).toBeLessThan(alone.feesMinor);
+    expect(here).toEqual(alone);
+    const older = chaseSetsEarnings(here.priceMinor, { ...chaseSetsTerms, salesFeeBps: 100 }, 800);
+    expect(older.feesMinor).toBeLessThan(here.feesMinor);
     expect(one.all!["chase-sets"]).toMatchObject({
       priceMinor: 3 * here.priceMinor,
-      feesMinor: 2 * here.feesMinor + alone.feesMinor,
-      keepsMinor: 2 * here.keepsMinor + alone.keepsMinor,
+      feesMinor: here.feesMinor + 2 * older.feesMinor,
+      keepsMinor: here.keepsMinor + 2 * older.keepsMinor,
     });
     // A lock whose units are all sold counts for nothing.
     expect(of({ feeLocks: [at(3_000, 0), at(300, 1)] }).row.channels!["chase-sets"]).toEqual(alone);
