@@ -211,7 +211,6 @@ import {
   getObservabilityRuntime,
   lazyCounter,
   recordProjectionFreshnessAudit,
-  recordProjectionInlineApplyOutcome,
 } from "@chase-sets/observability";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
@@ -315,7 +314,6 @@ export type BuildPlatformApiOptions = Readonly<{
     ReadConsistencyMiddlewareOptions,
     "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly"
   >;
-  projectionInlineApplyEnabled?: boolean;
 }>;
 
 export function createPlatformApiHost(
@@ -1037,10 +1035,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     catalogApiPermissionMiddleware,
   );
 
-  attachWriteConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
-    enabled: options.projectionInlineApplyEnabled ?? false,
-    recordInlineApplyOutcome: recordProjectionInlineApplyOutcome,
-  });
+  attachWriteConsistencyMiddleware(app, apiMounts);
   attachReadConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
     timeoutMs: options.readConsistency?.timeoutMs,
     pollIntervalMs: options.readConsistency?.pollIntervalMs,

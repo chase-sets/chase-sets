@@ -1,5 +1,4 @@
 export * from "./api-mounts";
-export * from "./inline-apply";
 export {
   createProjectionAwarePool,
   runInProjectionDbContext,

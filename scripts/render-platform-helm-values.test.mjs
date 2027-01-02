@@ -1334,7 +1334,6 @@ describe("render platform Helm values", () => {
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
       envOverrides: {
-        PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
       },
       resources: {
@@ -1349,7 +1348,6 @@ describe("render platform Helm values", () => {
 
     // Base (production and preview render this without any overlay).
     const baselineApi = baselineValues.components["platform-api"];
-    expect(componentEnvValue(baselineApi, "PROJECTION_INLINE_APPLY_ENABLED")).toBe("false");
     expect(baselineApi.replicas).toBe(1);
     expect(baselineApi.resources).toEqual({});
     // Readiness stays strict and DB-aware; traffic gating is unchanged (#4765).

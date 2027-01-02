@@ -211,7 +211,7 @@ const masked = ({ text }: Answer) => readable(text.replaceAll(/\b(cr|cfg)_[0-9a-
  * A write may apply the cart's projection before it answers. A read that names its events has then seen
  * them, wherever the checkpoint is.
  */
-export async function appliedInline(bench: Bench) {
+export async function appliedEvents(bench: Bench) {
   const { compare, databases, at } = bench;
   const everywhere = async (sql: string, values: readonly unknown[] = []) => {
     for (const side of sides) await databases.on(side, "checkout").query(sql, [...values]);
@@ -327,48 +327,31 @@ export async function appliedInline(bench: Bench) {
   await native.query(`GRANT SELECT ON ${applications} TO platform_api_native`);
   await compare.same("a login that may look again", 200, after(two));
 
-  for (const isInline of [true, false]) {
-    const cartAt = (n: number) => `anon_parity-inline-${isInline}-${n}`;
-    /** Adds an item to one cart after another, until the API has applied it within the time it gives itself. */
-    const add = async (side: Side) => {
-      const api = await startTypeScriptApi(databases.urls[side], false, false, undefined, isInline);
-      try {
-        for (let n = 0; ; n += 1) {
-          const { status, headers } = await send(
-            api.port,
-            at(guestCart, "nobody", {
-              ...owned(cartAt(n)),
-              method: "POST",
-              body: { ...toAdd, attemptId: attemptId(`inline-${isInline}-${n}`) },
-            }),
-          );
-          compare.note(`an item is added at ${side}`, status === 201 ? null : `answered ${status}`);
-          const receipt = decodeCommitReceipt(headers[CHASE_SETS_COMMIT_RECEIPT_HEADER.toLowerCase()]);
-          const { rowCount } = await databases.on(side, "checkout").query(
-            `SELECT FROM event_subscription_applications
-              WHERE projection_key = $1 AND status = 'applied' AND event_id = ANY ($2)`,
-            [key, receipt.flatMap(({ eventIds }) => eventIds)],
-          );
-          if (Boolean(rowCount) === isInline || n === 9) return { cart: cartAt(n), receipt };
-        }
-      } finally {
-        await api.close();
-      }
-    };
-    const added = { typescript: await add("typescript"), native: await add("native") };
-    const back = (names: boolean) => (side: Side) =>
-      at(guestCart, "nobody", {
-        headers: {
-          ...owned(added[side].cart).headers,
-          [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
-            observedAtMs: Date.now(),
-            sources: added[side].receipt.map((source) => (names ? source : { ...source, eventIds: [] })),
-          }),
-        },
-      });
-    const name = `a cart right after an item was added, ${isInline ? "" : "not "}applied at once`;
-    const { native } = await compare.same(name, isInline ? 200 : 503, back(true), { told: masked });
-    if (isInline) expected(bench, name, native, () => native.json<Cart>().count, 1);
-    await compare.same(`${name}, by its position`, 503, back(false));
-  }
+  /** Adds an item to one cart. Only the worker applies it, and none runs here. */
+  const cart = owned("anon_parity-inline-added");
+  const add = async (side: Side) => {
+    const api = await startTypeScriptApi(databases.urls[side], false, false);
+    try {
+      const body = { ...toAdd, attemptId: attemptId("inline-added") };
+      const { status, headers } = await send(api.port, at(guestCart, "nobody", { ...cart, method: "POST", body }));
+      compare.note(`an item is added at ${side}`, status === 201 ? null : `answered ${status}`);
+      return decodeCommitReceipt(headers[CHASE_SETS_COMMIT_RECEIPT_HEADER.toLowerCase()]);
+    } finally {
+      await api.close();
+    }
+  };
+  const added = { typescript: await add("typescript"), native: await add("native") };
+  const back = (names: boolean) => (side: Side) =>
+    at(guestCart, "nobody", {
+      headers: {
+        ...cart.headers,
+        [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
+          observedAtMs: Date.now(),
+          sources: added[side].map((source) => (names ? source : { ...source, eventIds: [] })),
+        }),
+      },
+    });
+  const name = "a cart right after an item was added";
+  await compare.same(name, 503, back(true));
+  await compare.same(`${name}, by its position`, 503, back(false));
 }

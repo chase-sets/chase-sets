@@ -102,7 +102,7 @@ describe("checkout host ports", () => {
 });
 
 describe("checkout projection eligibility", () => {
-  it("keeps Inline Apply adoption Cart-only", () => {
+  it("declares inlineApply for the Cart alone", () => {
     const services = createCheckoutServices({
       query: vi.fn(async () => ({ rows: [] })),
     } as never);
