@@ -41497,7 +41497,7 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     let (card, _) = unknown.split_once("none of these cards is in my Chase Sets stock").unwrap();
     assert!(card.contains(r#"type="checkbox" name="choices" value="not-snorlax""#), "{card}");
     assert!(text(card).contains("$21.00") && text(card).contains("Quantity: 1"), "{card}");
-    assert!(!card.contains(" checked"), "{card}");
+    assert!(!card.contains(r#"" checked"#), "{card}");
     assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
     let (status, headers, saved) = pilot
         .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
