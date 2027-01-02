@@ -283,6 +283,7 @@ pub mod url {
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
     pub use sell_list::{SellList, SellListEvidence};
+    pub use same_earnings::SameEarnings;
     pub use seller_listings::{SellerListing, SellerListingPhotos, SellerListings, SellerListingsLive};
     pub use sessions::{SessionPage, SessionRevoke, SessionSwitch, Sessions};
     pub use sets::{Set, SetEdition};
@@ -1094,6 +1095,19 @@ pub mod url {
         /// The form as the address asks, and the create.
         #[route("/account/listings/new", get = crate::listing_new::page, post = crate::listing_new::create)]
         pub struct NewListing;
+    }
+
+    /// What each channel's price would be for the same earnings everywhere (Marketplace's
+    /// `same-earnings`, see `same_earnings`), in the seller's listings' area.
+    #[corten::routes(state = crate::app::Shared, area = super::seller_listings::SellerListings, caller = crate::auth::ListingManager)]
+    pub mod same_earnings {
+        /// The preview for the choices its address holds.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/same-earnings", get = crate::same_earnings::page)]
+        pub struct SameEarnings {
+            #[route(query)]
+            pub place: crate::same_earnings::Place,
+        }
     }
 
     /// The seller's listings (marketplace's `account-listings` and `account-listing`): the list
@@ -2417,7 +2431,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         // A create sends up to 60 MB of photos, which the API normalizes into six sizes each.
         // A listing's photo writes send up to 60 MB, as a create does.
         .area(|area| {
-            url::seller_listings::area(area, shared.clone())
+            url::same_earnings::area(url::seller_listings::area(area, shared.clone()), shared.clone())
                 .components(views::SELLER_LISTING)
                 .deadline(crate::seller_listing::DEADLINE)
         })

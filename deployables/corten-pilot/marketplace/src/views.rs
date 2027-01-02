@@ -117,6 +117,7 @@ mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
+mod same_earnings_page;
 mod withdraw_page;
 
 pub use account_frame::{AccountHeader, to_account};
@@ -215,6 +216,7 @@ pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
+pub use same_earnings_page::SameEarningsPage;
 pub use withdraw_page::WithdrawPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
@@ -423,6 +425,7 @@ pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handle
 /// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
+    SameEarningsPage,
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,

@@ -148,6 +148,7 @@ const SELLING: [&str; 7] = [
     "/account/listings",
     "/account/offers/matches",
     "/account/repricing",
+    "/account/same-earnings",
 ];
 
 /// What the member verifies their email to do on `return_to`: its marker, on the page it is for.

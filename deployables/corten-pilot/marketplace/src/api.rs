@@ -12140,6 +12140,181 @@ impl UnlistedStockCalls for Caller<'_> {
     }
 }
 
+/// The prices that leave a seller the same on every channel (Marketplace's `same-earnings` routes).
+const SAME_EARNINGS: &str = "/api/marketplace/account/same-earnings";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemFee {
+    pub bps: i64,
+    pub cap_minor: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeeAbove {
+    pub above_minor: i64,
+    pub bps: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderFeeAbove {
+    pub above_minor: i64,
+    pub amount_minor: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuyerPostage {
+    pub letter_minor: i64,
+    pub parcel_minor: i64,
+    pub free_from_minor: Option<i64>,
+}
+
+/// What a channel takes from a sale (`ChannelFees`): whole cents and basis points.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelFees {
+    pub as_of: String,
+    pub item_fees: Vec<ItemFee>,
+    pub total_fee_bps: i64,
+    pub total_fee_above: Option<FeeAbove>,
+    pub order_fee_minor: i64,
+    pub order_fee_above: Option<OrderFeeAbove>,
+    pub buyer_tax_bps: i64,
+    pub buyer_postage: BuyerPostage,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EarningsReference {
+    pub raw: String,
+    pub graded: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EarningsFees {
+    pub tcgplayer: ChannelFees,
+    pub ebay: ChannelFees,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarningsRules {
+    pub rest_of_order_minor: i64,
+    pub most_below_bps: i64,
+    pub lowest_price_minor: Option<i64>,
+    pub fees: EarningsFees,
+}
+
+/// The rules a preview is worked out with (`EarningsRequest`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EarningsRequest {
+    pub reference: EarningsReference,
+    pub rules: EarningsRules,
+}
+
+/// Published fees by selling plan. A plan whose fees nobody has read has none.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PublishedFees {
+    pub tcgplayer: std::collections::BTreeMap<String, Option<ChannelFees>>,
+    pub ebay: std::collections::BTreeMap<String, Option<ChannelFees>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarningsSetup {
+    pub defaults: EarningsRequest,
+    pub published_fees: PublishedFees,
+}
+
+/// Something for each channel, in the order the page shows them.
+#[derive(Clone, Debug, Deserialize)]
+pub struct EachChannel<T> {
+    pub tcgplayer: T,
+    pub ebay: T,
+    #[serde(rename = "chase-sets")]
+    pub chase_sets: T,
+}
+
+impl<T> EachChannel<T> {
+    pub fn each(&self) -> [(&'static str, &T); 3] {
+        [("tcgplayer", &self.tcgplayer), ("ebay", &self.ebay), ("chase-sets", &self.chase_sets)]
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelEarnings {
+    pub price_minor: i64,
+    pub fees_minor: i64,
+    pub keeps_minor: i64,
+    /// What a buyer pays before tax for a card on its own.
+    pub alone_minor: i64,
+    pub limit: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelTotal {
+    pub price_minor: i64,
+    pub fees_minor: i64,
+    pub keeps_minor: i64,
+    /// What a buyer pays before tax for a card on its own.
+    pub alone_minor: i64,
+    /// Listings whose price each limit decided.
+    pub limits: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct EarningsTotals {
+    pub listings: u64,
+    pub units: u64,
+    pub unpriced: std::collections::BTreeMap<String, u64>,
+    pub channels: EachChannel<ChannelTotal>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarningsRow {
+    pub listing_id: String,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub units: u64,
+    pub reference: String,
+    pub reason: Option<String>,
+    pub channels: Option<EachChannel<ChannelEarnings>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarningsPreview {
+    pub totals: EarningsTotals,
+    pub listings_left_out: u64,
+    pub items: Vec<EarningsRow>,
+    pub next_offset: Option<u64>,
+}
+
+pub trait SameEarningsCalls {
+    async fn earnings_setup(&self) -> Result<EarningsSetup, ApiError>;
+    /// Works prices out and changes nothing.
+    async fn earnings_preview(&self, request: &EarningsRequest, limit: u64, offset: u64) -> Result<EarningsPreview, ApiError>;
+}
+
+impl SameEarningsCalls for Caller<'_> {
+    async fn earnings_setup(&self) -> Result<EarningsSetup, ApiError> {
+        self.read(SAME_EARNINGS, MARKETPLACE).await
+    }
+
+    async fn earnings_preview(&self, request: &EarningsRequest, limit: u64, offset: u64) -> Result<EarningsPreview, ApiError> {
+        let body = serde_json::json!({
+            "reference": request.reference, "rules": request.rules, "limit": limit, "offset": offset,
+        });
+        let path = format!("{SAME_EARNINGS}/preview");
+        Ok(self.write(self.request(Method::POST, &path, MARKETPLACE).json(&body)).await?.0)
+    }
+}
+
 /// Pricing health (marketplace's `account-desk-pricing-health`, Pricing's `pricing-health` routes).
 const PRICING_HEALTH: &str = "/api/marketplace/account/pricing-health";
 
