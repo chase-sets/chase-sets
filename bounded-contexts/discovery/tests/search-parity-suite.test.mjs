@@ -270,6 +270,9 @@ void test("PostgreSQL mode cannot take credit for a skipped, renamed, or non-DB 
   const skipped = clone();
   skipped.testResults[0].assertionResults[0].status = "skipped";
   assert.throws(() => verifySearchPostgresParityReport(skipped, discovery));
+  const missing = clone();
+  missing.testResults[0].assertionResults.pop();
+  assert.throws(() => verifySearchPostgresParityReport(missing, discovery));
   const unnamed = clone();
   unnamed.testResults[0].assertionResults[1].title = "a case nobody named";
   assert.throws(() => verifySearchPostgresParityReport(unnamed, discovery));

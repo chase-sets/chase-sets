@@ -191,6 +191,7 @@ function verifyReport(report, root, selection) {
     const isElsewhere = ({ title, status }) => suite.elsewhere?.includes(title) && status !== "passed";
     const cases = result.assertionResults.filter((test) => !isElsewhere(test));
     assert.equal(cases.length, suite.tests, suite.file);
+    assert.equal(result.assertionResults.length - cases.length, suite.elsewhere?.length ?? 0, suite.file);
     assert(
       cases.every(({ status }) => status === "passed"),
       suite.file,
