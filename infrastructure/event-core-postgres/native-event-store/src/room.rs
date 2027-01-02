@@ -759,6 +759,7 @@ impl Share {
 
     /// Ends a read here. What runs it drops it, and all it holds.
     async fn give_up(&self) -> Infallible {
+        self.course.has_no_room.store(true, Ordering::Relaxed);
         self.short.notify_one();
         pending().await
     }
@@ -877,15 +878,27 @@ impl<'a> Counted<'a> {
         {
             return Rows::Refused;
         }
+        // They count from here on for whoever has them, or for how much there was.
+        let cost = std::mem::take(&mut self.cost);
         if self.is_short {
             return Rows::Short;
         }
-        let is_kept = self.cost >= PIECE && self.weight != Weight::PASSING;
+        let is_kept = cost >= PIECE && self.weight != Weight::PASSING;
         if let Some(share) = self.share.as_ref().filter(|_| is_kept) {
-            let cost = self.cost;
             share.read(|read| read.insert(key(self.sql, self.params), cost));
         }
-        Rows::All(self.rows, self.cost)
+        Rows::All(std::mem::take(&mut self.rows), cost)
+    }
+}
+
+/// A statement that is dropped before its end, as when another part of the request fails, leaves no rows.
+/// What a request without room had counted stays, to tell how much it needs.
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        let goes_on = |share: &&Arc<Share>| !share.course.has_no_room.load(Ordering::Relaxed);
+        if let Some(share) = self.share.as_ref().filter(goes_on) {
+            share.counts(0, self.cost);
+        }
     }
 }
 
@@ -1090,6 +1103,39 @@ mod tests {
         let (all, held) = room.write(again).await;
         assert!(all);
         assert_eq!(held.0.used.load(Ordering::Relaxed), 13 * PIECE);
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_statement_that_is_left_halfway_counts_for_nothing() {
+        let room = room();
+        let halfway = || async {
+            let mut counted = Counted::new("SELECT", &[], Weight::ANSWER);
+            counted.owed = 6 * PIECE;
+            counted.settle(SHARE.get()).await;
+            pending::<()>().await
+        };
+        let work = || async {
+            // Another part of the request fails meanwhile, and is told without this one.
+            for _ in 0..3 {
+                assert!(timeout(WAIT / 8, halfway()).await.is_err());
+            }
+            // So does a part whose rows would have gone with its answer.
+            assert!(timeout(WAIT / 8, step(halfway())).await.is_err());
+            // Or the answer is there without it.
+            let first = async {
+                tokio::select! {
+                    () = halfway() => false,
+                    () = tokio::task::yield_now() => true,
+                }
+            };
+            assert!(step(first).await);
+            rows(&[6]).await
+        };
+        let (answer, held) = room.read(work, || true).await.unwrap();
+        assert!(answer);
+        assert_eq!(held.0.used.load(Ordering::Relaxed), 6 * PIECE);
         drop(held);
         assert_eq!(free(&room), (8, 16));
     }

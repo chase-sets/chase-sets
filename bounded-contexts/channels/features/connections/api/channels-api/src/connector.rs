@@ -192,27 +192,38 @@ impl Refusal {
     }
 }
 
+/// The extension is not told what went wrong, so the log is. What is said here never holds a value from a request or a
+/// row.
+fn unavailable(why: impl std::fmt::Display) -> Refusal {
+    tracing::warn!(
+        r#type = "channel-connector.failed",
+        %why,
+        "Something an extension asked for failed."
+    );
+    Refusal::Unavailable
+}
+
 impl From<DbError> for Refusal {
-    fn from(_: DbError) -> Self {
-        Self::Unavailable
+    fn from(why: DbError) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<StoreError> for Refusal {
-    fn from(_: StoreError) -> Self {
-        Self::Unavailable
+    fn from(why: StoreError) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<Failed> for Refusal {
-    fn from(_: Failed) -> Self {
-        Self::Unavailable
+    fn from(why: Failed) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<Unresolved> for Refusal {
-    fn from(_: Unresolved) -> Self {
-        Self::Unavailable
+    fn from(why: Unresolved) -> Self {
+        unavailable(why)
     }
 }
 
@@ -295,7 +306,8 @@ impl Connector {
 
     /// The TypeScript API does not start with a setting it cannot read.
     fn lifetimes(&self) -> Result<Lifetimes, Refusal> {
-        self.lifetimes.ok_or(Refusal::Unavailable)
+        self.lifetimes
+            .ok_or_else(|| unavailable("how long an access lasts cannot be read"))
     }
 
     async fn handle(
@@ -434,6 +446,29 @@ impl Connector {
 
     /// `recordConnectorAudit`: one row for each request. Without it the request is no success, whatever came of it.
     async fn note(&self, route: &str, identity: &Identity, reason: &str) -> Result<(), Failed> {
+        let connection = identity.connection.as_deref();
+        if reason == Refusal::Unavailable.code() {
+            tracing::warn!(
+                r#type = "channel-connector.unavailable",
+                route,
+                connection,
+                "An extension was answered as unavailable."
+            );
+        }
+        let noted = self.noted(route, identity, reason).await;
+        if let Err(why) = &noted {
+            tracing::warn!(
+                r#type = "channel-connector.not-noted",
+                %why,
+                route,
+                connection,
+                "What an extension asked for was not noted."
+            );
+        }
+        noted
+    }
+
+    async fn noted(&self, route: &str, identity: &Identity, reason: &str) -> Result<(), Failed> {
         let (id, at) = (grants::uuid()?, now());
         let outcome = match reason {
             ACCEPTED => ACCEPTED,

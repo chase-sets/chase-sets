@@ -50,6 +50,7 @@ describeParity(
     "prices that are to be read": async () => (await works()).pricesRead,
     "messages to buyers": async () => (await works()).messages,
     "work nobody can give out": async () => (await works()).unanswered,
+    "a connection without its row": async () => (await works()).early,
     "many claims for work": async () => (await works()).races,
     "orders and exports that are brought": async () => (await ingests()).kept,
     "what is no order and no export": async () => (await ingests()).malformed,
