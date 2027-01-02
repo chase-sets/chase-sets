@@ -75,6 +75,7 @@ fn statement() -> String {
          sets.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{{}}', true
        ) ->> 'referenceId'
        AND release.reference_record_id <> sets.reference_record_id AND release.status = 'active'
+       AND release.slug <> '' AND release.type_key = ANY($1::text[])
      LEFT JOIN nearest AS game ON game.set_id = sets.reference_record_id AND game.type_key = 'product-line'
      LEFT JOIN nearest AS series ON series.set_id = sets.reference_record_id AND series.type_key = 'series'
      ORDER BY sets.attributes ->> 'release-date' DESC NULLS LAST, sets.name, sets.reference_record_id"#
@@ -139,7 +140,8 @@ impl From<Row> for Set {
     }
 }
 
-/// Counting reads every item, so everybody shares what was counted less than a minute ago.
+/// Counting reads every item, so everybody shares one count. After a minute the next reader starts a new one and is
+/// still told the old one, which is never more than ten minutes old.
 pub async fn sets(db: &Pool, counts: &Counts<Value>) -> Result<Answer, Failed> {
     let db = db.clone();
     let sets = counts.read("sets", || async move { counted(&db).await });
