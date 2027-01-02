@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import type { Bench } from "./bench";
-import { publicHost, publicSigningKeys } from "./hosts";
+import { publicHost, publicSigningKeys, withoutSigningKeys } from "./hosts";
 
 const profile = "/.well-known/ucp";
 const documents = [profile, "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"];
@@ -46,6 +46,18 @@ export async function answered({ compare, fixture }: Bench) {
     "the keys of the profile",
     is(keys, publicSigningKeys) ? null : "are not the public ones, in their order",
   );
+}
+
+/** A business that signs with no key, as every environment's does so far. Its profile says nothing of keys. */
+export async function unsigned({ compare, restart }: Bench) {
+  await restart({ [signingKeys]: "[]" });
+  await withoutSigningKeys(async () => {
+    for (const path of documents) await compare.same(`${path} of a business without keys`, 200, { path });
+    const { native } = await compare.ask({ path: profile });
+    compare.note("the keys of a business without any", "keys" in native.json<object>() ? "are told" : null);
+  });
+  await restart();
+  await compare.same("the profile once there are keys", 200, { path: profile });
 }
 
 export async function behindProxies({ compare, restart }: Bench) {

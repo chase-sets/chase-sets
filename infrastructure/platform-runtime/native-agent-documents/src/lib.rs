@@ -19,8 +19,8 @@ use std::sync::{Arc, LazyLock};
 /// The mount. It is no bounded context and has no database.
 pub const NAME: &str = "agent-documents";
 
-/// The keys this business signs with, as a JSON array of public JWKs. None of them is a secret, and
-/// the host does not start on one that is.
+/// The keys this business signs with, as a JSON array of public JWKs, which is empty where it has none. None
+/// of them is a secret, and the host does not start on one that is.
 pub const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 
 const PROFILE: &str = "/.well-known/ucp";
@@ -105,8 +105,10 @@ impl Documents {
         let mut document = DOCUMENTS.get(path)?.clone();
         let mut body = document["body"].take();
         name_origin(&mut body, &origin::of(header, self.trusts_forwarded)?);
-        if path == PROFILE {
-            body["keys"] = self.keys.as_ref()?.published();
+        if path == PROFILE
+            && let Some(keys) = self.keys.as_ref()?.published()
+        {
+            body["keys"] = keys;
         }
         let mut answer = Answer::ok(body);
         if let Some(kept) = document["cacheControl"].as_str() {
@@ -206,6 +208,12 @@ mod tests {
             HeaderValue::from_static("public, max-age=300"),
         );
         assert_eq!(told.headers, [kept]);
+
+        // A business that signs with none, which is not the same as not to have been told.
+        let none = documents(Some(json!([])));
+        let told = none.document(PROFILE, from("shop.example")).unwrap();
+        assert!(told.body.get("keys").is_none());
+        assert!(told.body.get("ucp").is_some());
 
         let without = documents(None);
         assert_eq!(without.document(PROFILE, from("shop.example")), None);
