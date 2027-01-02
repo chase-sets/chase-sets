@@ -188,7 +188,6 @@ components:
     replicas: 2
     envOverrides:
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true"
-      PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     resources:
@@ -576,8 +575,6 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PROJECTION_INLINE_APPLY_ENABLED"
-        value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"

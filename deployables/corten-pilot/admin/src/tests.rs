@@ -497,7 +497,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         return policy_console(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix("/api/marketplace/listing-evidence-policy") {
-        return listing_evidence_policy(&method, rest, &body);
+        return listing_evidence_policy(&method, rest, uri.query().unwrap_or_default(), &body);
     }
     if uri.path() == "/api/platform/public-doc-reviews" {
         return Json(json!({ "items": [{ "locale": "en", "articleSlug": "fees", "articleTitle": "Seller fees",
@@ -16518,9 +16518,9 @@ async fn a_policy_revision_is_sent_in_the_operators_zone_and_a_refusal_keeps_wha
 }
 
 /// Marketplace's Listing Evidence Policy: the compiled fallback in effect, an active, a draft and a
-/// validated version, a category and an option to select, a draft that does not validate, and a
-/// draft name the API refuses.
-fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response {
+/// validated version, a category, an option and, by the search, cards to select, a draft that does
+/// not validate, and a draft name the API refuses.
+fn listing_evidence_policy(method: &Method, rest: &str, query: &str, body: &str) -> Response {
     let version = |id: &str, version: u64, lifecycle: &str| json!({ "policyId": id, "version": version, "lifecycle": lifecycle, "hash": format!("sha256:{id}") });
     match (method.clone(), rest) {
         (Method::GET, "") => Json(json!({
@@ -16531,6 +16531,15 @@ fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response 
         }))
         .into_response(),
         (Method::GET, "/selectors") => Json(json!({
+            "catalogItems": match query.split('&').find_map(|pair| pair.strip_prefix("search=")) {
+                None => json!([{ "id": "itm_1", "label": "Abra, Base Set #43" }]),
+                Some("Jungle") if query.contains("catalogItemId=itm_1") => json!([
+                    { "id": "itm_2", "label": "Electrode, Jungle #2" }, { "id": "itm_1", "label": "Abra, Base Set #43" },
+                ]),
+                Some("Jungle") => json!([{ "id": "itm_2", "label": "Electrode, Jungle #2" }]),
+                Some(_) => json!([]),
+            },
+            "hasMoreCatalogItems": !query.contains("search="),
             "categories": [{ "id": "cat_1", "label": "Trading cards" }],
             "options": [{ "id": "opt_mint", "label": "Mint", "parentId": "dim_condition" }],
         }))
@@ -16640,6 +16649,49 @@ async fn a_guided_draft_is_drawn_again_without_writing_and_sent_as_admin_web_wri
     let (status, _, html) = pilot.send(post_as("evidence-manager", page, &format!("intent=create-draft&{refused}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the API's 400 is the form again: {html}");
     assert!(html.contains("The policy name is taken.") && html.contains(r#"value="refuse""#), "the draft as typed: {html}");
+}
+
+#[tokio::test]
+async fn a_rules_card_is_found_by_a_search_that_writes_nothing() {
+    let pilot = Pilot::new().await;
+    let page = "/platform/listing-evidence-policy";
+    let search = r#"type="search" name="search""#;
+    let (_, _, html) = pilot.send(get(page, Some("evidence-manager"))).await;
+    assert!(!html.contains(search), "no rule is of a card: {html}");
+
+    let rule = |card: &str| {
+        let rule = EVIDENCE_RULE.replace("selectorKind=category", "selectorKind=catalog-item");
+        format!("policyName=Slabs&{}", rule.replace("selectorValue=cat_1", &format!("selectorValue={card}")))
+    };
+    let send = |body: String| pilot.send(post_as("evidence-manager", page, &body, false));
+    let (status, _, html) = send(format!("{}&rerow=refresh", rule(""))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(search) && html.contains(r#"<option value="itm_1">Abra, Base Set #43</option>"#), "{html}");
+    assert!(html.contains("These are the first 50."), "there are more: {html}");
+
+    // Enter in the field presses the form's first button.
+    let form = html.split("Guided policy draft").nth(1).expect("the draft's form");
+    let first = form.split("<button").nth(1).unwrap().split('>').next().unwrap();
+    assert!(first.contains(r#"name="rerow" value="refresh""#), "the one that searches: {first}");
+
+    let (status, _, html) = send(format!("intent=create-draft&rerow=refresh&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="itm_2">Electrode, Jungle #2</option>"#), "what was found: {html}");
+    assert!(html.contains(r#"<option value="itm_1" selected>"#), "and the card the rule names: {html}");
+    assert!(html.contains(r#"name="search" value="Jungle""#) && !html.contains("These are the first 50."), "{html}");
+
+    let (_, _, html) = send(format!("rerow=refresh&search=nobody&{}", rule(""))).await;
+    assert!(html.contains("Nothing matches.") && html.contains(r#"<select name="selectorValue">"#), "never typed: {html}");
+    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_9"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a rule of no card would be one of every listing: {html}");
+    assert!(html.contains("Choose a value for every rule that needs one.") && html.contains(r#"value="Slabs""#), "{html}");
+    assert!(pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts").is_empty(), "nothing written");
+
+    let (status, _, _) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent = pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts");
+    let body: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(body["rules"][0]["selector"]["catalogItemIds"], json!(["itm_1"]), "a card the search doesn't find");
 }
 
 #[tokio::test]
