@@ -335,7 +335,9 @@ export async function requestsOf({
     await placed("scope_df", DEX, { set_id: "ex15", set_name: "Dragon Frontiers" });
     await listed("Dragon Frontiers", "1411", {}, CREATURES, "3");
     const providers = ["tcgdex", "tcgplayer"];
-    await batch("two", [{ of: scopeOf("scope_df", { productDomain: "pokemon" }), providers }]);
+    const selected = { requiredUnitKeys: [], selectedUnitKeys: [DEX, PACKS, CREATURES], excludedUnitKeys: [] };
+    const of = scopeOf("scope_df", { productDomain: "pokemon", providerParticipation: selected });
+    await batch("two", [{ of, providers }]);
     await both(label, stopped);
   };
   const answered = async (which: string) => {
