@@ -4,8 +4,8 @@ import { definePricingGoal } from "./registry";
 
 /** Log-spaced sell times scored before refinement, as the app's `pointAtBestReturn`. */
 const BEST_RETURN_SAMPLE_COUNT = 64;
-/** Where each stretch beside an unread price is scored before refinement. */
-const UNREAD_STRETCH_SAMPLES = [0, 0.25, 0.5, 0.75, 1];
+/** How often a stretch beside an unread price is halved to rule it out. What is left then counts as possible. */
+const UNREAD_STRETCH_HALVINGS = 12;
 
 /**
  * The app's `profit-per-day` policy. Net Proceeds at each sell time are
@@ -33,10 +33,21 @@ export const profitPerDayGoal = definePricingGoal({
     );
     if (best === undefined) throw new Error("Profit per day needs finite Net Proceeds and Daily Return Hurdle.");
     // A price whose competitors were not all read may be the best one. It is not when it earns less even without them.
-    const unreadMayWin = unreadStretches(curve).some((pointAt) => {
-      const highest = maximizeOverCandidates(UNREAD_STRETCH_SAMPLES, (position) => discountedNet(pointAt(position)));
-      return highest !== undefined && highest.value > best.value;
-    });
+    // Samples would miss a whole cent between them. No part of a stretch is worth more than its highest price sold
+    // after its shortest wait, because both change in one direction along it.
+    const mayWin = (
+      pointAt: (position: number) => GoalCurvePoint,
+      from: number,
+      to: number,
+      halvings: number,
+    ): boolean => {
+      const [low, high] = [pointAt(from), pointAt(to)];
+      if (discountedNet(high, Math.min(low.medianSellDays!, high.medianSellDays!)) <= best.value) return false;
+      if (halvings === 0 || discountedNet(high) > best.value) return true;
+      const middle = (from + to) / 2;
+      return mayWin(pointAt, from, middle, halvings - 1) || mayWin(pointAt, middle, to, halvings - 1);
+    };
+    const unreadMayWin = unreadStretches(curve).some((pointAt) => mayWin(pointAt, 0, 1, UNREAD_STRETCH_HALVINGS));
     return unreadMayWin
       ? { kind: "unavailable", reason: "curve-feature-missing:storeWinShare" }
       : pointAtSellTime(points, best.argument);
