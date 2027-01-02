@@ -109,10 +109,8 @@ fn period_json(period: &BillingPeriodObservation) -> Option<Box<RawValue>> {
 /// called; once opened, the existing writer owns locking, appending every read,
 /// the usage authority summary, and commit or rollback. Diagnostic readouts must not be passed here.
 ///
-/// Not production parity: the incumbent `retainUsage` appends in every
-/// environment, but this native path inherits the writer's staging-only
-/// preparation fence. A production cutover needs separately authorized
-/// production retention, not a caller-side bypass of this refusal.
+/// The incumbent `retainUsage` appends in every environment. This native path
+/// appends in staging and production, and refuses everywhere else.
 pub async fn retain_scrydex_usage_observation<E, T, F, Fut>(
     slot: &CountAccountSlot,
     snapshot: &ProviderUsageObservation,
@@ -123,7 +121,7 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
-    if !slot.permits_preparation() {
+    if !slot.keeps_usage() {
         return Err(ScrydexUsageLedgerError::Refused);
     }
     let entry = LedgerEntry::from_snapshot(snapshot).ok_or(ScrydexUsageLedgerError::Refused)?;

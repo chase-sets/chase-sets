@@ -351,6 +351,7 @@ const written = {
   "a key for Scrydex": { SCRYDEX_API_KEY: "a" },
   "an account at Scrydex in staging": scrydex,
   "an account at Scrydex in production": { ...production, ...scrydex },
+  "an account at Scrydex in a preview": { DEPLOYMENT_ENVIRONMENT: "preview", ...scrydex },
   "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",

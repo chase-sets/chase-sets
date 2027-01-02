@@ -34,6 +34,7 @@ pub const QUOTE_STATE_SQL: &str = "SELECT
 pub struct CountAccountSlot {
     pub(crate) fingerprint: String,
     pub(crate) permits_preparation: bool,
+    pub(crate) keeps_usage: bool,
 }
 
 impl CountAccountSlot {
@@ -48,6 +49,7 @@ impl CountAccountSlot {
                 .to_string(),
             ),
             permits_preparation: environment == "staging",
+            keeps_usage: matches!(environment, "staging" | "production"),
         }
     }
 
@@ -59,6 +61,12 @@ impl CountAccountSlot {
     /// before opening a ledger session. It does not widen write authority.
     pub fn permits_preparation(&self) -> bool {
         self.permits_preparation
+    }
+
+    /// Whether what the provider says of the account is kept for this environment: in staging and
+    /// in production, and nowhere else. It permits no preparation.
+    pub fn keeps_usage(&self) -> bool {
+        self.keeps_usage
     }
 }
 
