@@ -142,12 +142,16 @@ stored for a fact that nobody has applied. Where each fact that publishes ends t
 Preparing a text takes a round trip, which pays only when the transaction sends it again. So
 the runner's own statements go out unnamed with the types of their parameters, and nothing of
 them stays on the session. Only a shared page prepares the ledger's, when it has more than
-eight facts to claim or mark. Apart from its handler, a fact that runs alone then takes
+eight facts to claim or mark. Apart from its handler, the transaction of a fact that runs alone
+then takes
 
 1. one trip for `BEGIN`, the group's generation and the checkpoint,
 2. one for its claim, after both were checked,
 3. one that clears its cascade cursor and marks it applied, and
 4. one for the commit.
+
+One more asks whether the fact's stream is blocked, before that transaction or, when the page holds
+only this fact, in it ahead of the claim.
 
 The transaction that saves the checkpoint takes three: the first of these with the
 checkpoint's lock behind it, the save and the commit. The lock has a trip of its own when the
