@@ -19,15 +19,11 @@ The worker's host has the lane, off by default. It takes the incumbent's lease,
 keeps the lane to itself, logs why, and its host starts with all its other groups and jobs:
 
 - where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
-  `nativeCatalogPictures` decides, as for the bulk review lane
+  `nativePictures` decides, as for the bulk review lane
 - where the worker has a key for Scrydex (`SCRYDEX_API_KEY`), which nothing here asks yet
   (`catalog-imports`)
 - where it has more than one lane (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`), because each sees
   to the batches and only one runtime may (`catalog-imports`)
-
-Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the incumbent keeps
-the lane, because what is asked here is not counted against them. So an import that belongs to a window
-is worked while the window is open. `Settings::read` refuses such a setting.
 
 ## One pass
 

@@ -17,10 +17,6 @@ pub mod promotion;
 mod tests;
 pub mod wait;
 
-/// What the asker reads of a unit whose job was not bound to the provider send window
-/// it was asked in, where such windows may be armed.
-pub const UNBOUND: &str = "Catalog provider-send window stopped (stale-binding).";
-
 /// One stored event of a stream a review decides on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {

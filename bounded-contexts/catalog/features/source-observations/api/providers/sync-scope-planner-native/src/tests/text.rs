@@ -42,7 +42,7 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export function normalizeCatalogSyncScope(",
             "async function appendProviderReadinessBlockers(",
-            0x13e6_6b2c_b963_8845,
+            0xbb57_daf3_c3c3_fe8a,
         ),
         (
             PLANNER,
@@ -123,7 +123,7 @@ fn the_rules_are_the_incumbent_text() {
             SCRYDEX,
             "function planScrydexSetImport(",
             "async function fetchScrydexExpansions(",
-            0x326a_dc27_20ad_722f,
+            0x729c_eaa2_49a0_f199,
         ),
         (
             SCRYDEX,

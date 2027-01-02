@@ -64,7 +64,6 @@ describe("Catalog authoring workbench composition", () => {
       providerIntegrationProfiles: mutableProfileStore(),
       sourceObservations: {
         ...surfaceServices(),
-        getProviderSendWindow: async () => ({ state: "unarmed" as const }),
         commandHandler: async () => {
           throw new Error("Unexpected source observation command");
         },

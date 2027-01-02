@@ -77,7 +77,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processNextIntegrationJob(",
             "\n  }\n",
-            0x9c6d_7740_cd0f_241d,
+            0x4fa1_89ce_d8b2_a5f3,
         ),
         (
             JOBS,
@@ -113,7 +113,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0x6229_e842_00c5_4f7a,
+            0xef96_ccc6_7f49_d166,
         ),
         (
             IMPORTS,
@@ -394,7 +394,7 @@ fn the_rules_are_the_incumbent_text() {
             SCRYFALL,
             "function diagnosticTransportCode(",
             "\nfunction cardOptionItem(",
-            0x0025_7923_a148_714d,
+            0x86ec_8e83_13dc_0712,
         ),
         (
             SCRYFALL,
@@ -412,7 +412,7 @@ fn the_rules_are_the_incumbent_text() {
             MTGJSON,
             "async function fetchMtgjsonSet(",
             "\nfunction findMtgjsonCard(",
-            0xd2dc_0290_14e2_9b5c,
+            0x85a3_dc13_7806_83a6,
         ),
         (
             MTGJSON_SET,
@@ -437,7 +437,7 @@ fn the_rules_are_the_incumbent_text() {
             LORCAST,
             "async function fetchLorcastSet(",
             "\nfunction setOptionFromLorcastSet(",
-            0xa1b6_9f08_2e07_44ee,
+            0x90e0_0598_0368_cb36,
         ),
         (
             LORCAST,
@@ -491,7 +491,7 @@ fn the_rules_are_the_incumbent_text() {
             LORCANAJSON,
             "async function fetchLorcanajsonAllCards(",
             "\nfunction setOptionFromAllCardsEntry(",
-            0xed41_696d_ec3c_19e5,
+            0x33c7_f866_b824_9ae7,
         ),
         (
             LORCANAJSON,
@@ -521,7 +521,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOJSON,
             "async function fetchJson<T>(",
             "\nfunction ygojsonName(",
-            0xc5fc_ca20_cc61_76a3,
+            0x0434_ada5_50ba_cfa4,
         ),
         (
             YGOJSON,
@@ -539,7 +539,7 @@ fn the_rules_are_the_incumbent_text() {
             YGOPRODECK,
             "async function fetchYgoprodeckCardSets(",
             "\nfunction cardOptionItem(",
-            0xe637_3f00_10f5_737c,
+            0x4507_e4aa_dcf3_ba5b,
         ),
         (
             YGOPRODECK,
@@ -581,20 +581,20 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function fetchJson<",
             "\nfunction requireTcgdexConnector(",
-            0x1adb_1fde_cc78_8355,
+            0xbef7_6152_2928_6641,
         ),
-        (PATIENT, "", "patient-provider-read", 0xd8d7_df76_5bdc_ae88),
+        (PATIENT, "", "patient-provider-read", 0x5898_a54f_2cbe_b9b2),
         (
             TCGDEX_CLIENT,
             "/** An id+name pair",
             "\nfunction toExpansionOption(",
-            0xb846_0a4d_aa1e_63c7,
+            0x9cdf_a602_8e0d_86be,
         ),
         (
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0xcdb7_3b80_09a0_4ea5,
+            0x385c_9fff_e58e_fc41,
         ),
         (
             TCGDEX,
@@ -710,7 +710,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processIntegrationReapplyWorkUnit(",
             "\n  }\n",
-            0x45a8_813f_2925_8b87,
+            0x7461_4a50_e01b_91a0,
         ),
         (
             JOBS,

@@ -7,7 +7,7 @@ import { assert } from "../../../support/runtime-support/common";
 import { normalizeInventoryAdjustmentNote } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import { receiptFact, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 
-const correctionStream = (itemId: string) => `inventory.receipt-cost-${itemId}`;
+export const correctionStream = (itemId: string) => `inventory.receipt-cost-${itemId}`;
 
 export async function readReceiptHistory(store: EventStore, itemId: string, accountId: string) {
   // Read corrections first: every referenced stock event must already exist.
@@ -23,8 +23,13 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   );
   const entries: ReceiptEntry[] = [];
   const current = new Map<string, ReceiptEntry>();
+  /** Receipts of cards that became another item. Such a card is always the one that came in last. */
+  const correctedReceiptIds = new Set<string>();
+  let lastReceivedId = created.eventId;
   for (const event of stock) {
     if (event.eventType !== "inventory.item.created" && event.eventType !== "inventory.item.adjusted") continue;
+    if (event.payload.correctedToItemId !== undefined) correctedReceiptIds.add(lastReceivedId);
+    if (Number(event.payload.quantityDelta) > 0) lastReceivedId = event.eventId;
     const receipt = event.payload.receipt as InventoryReceiptFact | undefined;
     if (receipt === undefined) continue;
     const quantity =
@@ -67,6 +72,7 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   return {
     entries,
     current,
+    correctedReceiptIds,
     tenantId: created.tenantId,
     stockVersion: stock.length,
     correctionVersion: corrections.length,
@@ -93,6 +99,10 @@ export async function correctReceiptCost(
   assert(
     history.tenantId === context.tenantId && context.audit.forAccountId === accountId && prior,
     "Correction requires the current cost entry for this receipt.",
+  );
+  assert(
+    !history.correctedReceiptIds.has(prior.receiptId) || prior.receipt.quantity > 1,
+    "This card's details were corrected. Change its cost on the item it is now.",
   );
   const events = await store.appendToStream({
     streamId: correctionStream(itemId),
