@@ -2757,7 +2757,7 @@ fn RefDialog<'a>(t: ItemMsg, reference: &'a Reference) -> impl Render {
                     <dd>{&reference.key}</dd>
                 </div>
             </dl>
-            if matches!(reference.type_key.as_str(), "set" | "expansion") {
+            if reference.status == "active" && matches!(reference.type_key.as_str(), "set" | "expansion") {
                 // The read has no slug of the set; its page moves from its id to its own address.
                 <p>
                     <a class={outline()} href={crate::app::url::Set { slug: &reference.reference_id }}>

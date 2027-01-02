@@ -170,7 +170,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
   });
 
   const baseSet = {
-    reference_record_id: "ref_1",
+    reference_record_id: "ref_01HZX",
     type_key: "expansion",
     key: "base-set",
     slug: "base-set",
@@ -199,7 +199,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
 
     const db = queryDbSequence([[baseSet], printings]);
     const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "shadowless");
-    expect(db.queries[1]?.values).toEqual([["9:expansionref_1"]]);
+    expect(db.queries[1]?.values).toEqual([["9:expansionref_01hzx"]]);
     expect(page?.edition?.key).toBe("shadowless");
     expect(searchDiscoveryItems.mock.calls[1]?.[1]).toMatchObject({
       fieldFilters: [

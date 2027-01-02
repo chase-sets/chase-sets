@@ -3,12 +3,12 @@ use serde::{Deserialize, Serialize};
 
 const SET_PRINTINGS: &str = r#"SELECT printing ->> 'value' AS value, btrim(printing ->> 'valueLabel') AS label, count(*)::int AS items
      FROM (
-       SELECT jsonb_path_query_first(field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant")') AS printing
+       SELECT jsonb_path_query_first(field_filter_values, 'strict $[*] ? (@.fieldId == "fld_seed_card_variant")', '{}', true) AS printing
        FROM discovery_search_items
        WHERE status = 'active'
          AND discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $1::text[]
      ) AS item
-     WHERE printing ->> 'value' IS NOT NULL AND printing ->> 'valueLabel' IS NOT NULL
+     WHERE btrim(printing ->> 'value') <> '' AND printing ->> 'valueLabel' IS NOT NULL
      GROUP BY 1, 2
      ORDER BY 1, 2"#;
 const CARD_VARIANT: &str = "fld_seed_card_variant";
@@ -40,9 +40,10 @@ impl SetPrintings<'_> {
         SET_PRINTINGS
     }
 
-    /// `facetToken`: a type key is plain text, so its bytes are its length.
+    /// `facetToken`: a type key is plain text, so its bytes are its length. The index has each record's id in
+    /// lower case, as a search for it asks.
     pub fn tokens(&self) -> [String; 1] {
-        let (key, id) = (self.type_key, self.reference_id);
+        let (key, id) = (self.type_key, self.reference_id.trim().to_lowercase());
         [format!("{}:{key}{id}", key.len())]
     }
 }
@@ -108,6 +109,15 @@ mod tests {
             let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}] }},");
             assert!(incumbent.contains(&line), "{line}");
         }
+    }
+
+    #[test]
+    fn a_record_is_looked_for_as_the_index_has_its_id() {
+        let of = |reference_id| SetPrintings {
+            type_key: "expansion",
+            reference_id,
+        };
+        assert_eq!(of("ref_01HZX").tokens(), ["9:expansionref_01hzx"]);
     }
 
     #[test]

@@ -71,8 +71,9 @@ where
 
 /// The edition a page is asked of, which is none when it is left empty.
 fn edition(query: &str) -> Option<String> {
-    let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
-    let (_, edition) = pairs.find(|(name, _)| *name == "edition")?;
+    let pairs = query.split('&');
+    let mut pairs = pairs.map(|pair| pair.split_once('=').unwrap_or((pair, "")));
+    let (_, edition) = pairs.find(|(name, _)| decode_slug(name) == "edition")?;
     (!edition.is_empty()).then(|| decode_slug(edition).into_owned())
 }
 

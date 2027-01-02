@@ -357,7 +357,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_EDITIONS,
             "export async function readSetEditions(",
             "",
-            0xb4b0_fb8c_84b0_e488,
+            0x28f9_6865_45a1_d914,
         ),
         (
             REFERENCES,

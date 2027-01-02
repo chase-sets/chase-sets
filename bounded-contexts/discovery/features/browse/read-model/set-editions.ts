@@ -21,12 +21,12 @@ const ONLY_EDITION = "unlimited";
 
 const SET_PRINTINGS = `SELECT printing ->> 'value' AS value, btrim(printing ->> 'valueLabel') AS label, count(*)::int AS items
      FROM (
-       SELECT jsonb_path_query_first(field_filter_values, '$[*] ? (@.fieldId == "${catalogSeedIds.fields.cardVariant}")') AS printing
+       SELECT jsonb_path_query_first(field_filter_values, 'strict $[*] ? (@.fieldId == "${catalogSeedIds.fields.cardVariant}")', '{}', true) AS printing
        FROM discovery_search_items
        WHERE status = 'active'
          AND discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $1::text[]
      ) AS item
-     WHERE printing ->> 'value' IS NOT NULL AND printing ->> 'valueLabel' IS NOT NULL
+     WHERE btrim(printing ->> 'value') <> '' AND printing ->> 'valueLabel' IS NOT NULL
      GROUP BY 1, 2
      ORDER BY 1, 2`;
 
@@ -41,7 +41,9 @@ export async function readSetEditions(
   typeKey: string,
   referenceId: string,
 ): Promise<readonly DiscoverySetEdition[]> {
-  const { rows } = await db.query<PrintingRow>(SET_PRINTINGS, [[`${typeKey.length}:${typeKey}${referenceId}`]]);
+  // The index has each record's id in lower case, as a search for it asks.
+  const token = `${typeKey.length}:${typeKey}${referenceId.trim().toLowerCase()}`;
+  const { rows } = await db.query<PrintingRow>(SET_PRINTINGS, [[token]]);
   const editions = EDITIONS.flatMap(({ key, name, printings }) => {
     const own = rows.filter((row) => (printings as readonly string[]).includes(row.label));
     if (own.length === 0) return [];

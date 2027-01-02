@@ -152,15 +152,28 @@ async fn an_edition_is_asked_for_in_the_query() {
     for (edition, status) in [
         ("1st%2Dedition", StatusCode::OK),
         ("", StatusCode::OK),
+        ("&edition=unlimited", StatusCode::OK),
         ("unlimited", StatusCode::NOT_FOUND),
     ] {
         let (response, _) = send(Outcome::Found, "GET", &format!("{path}{edition}")).await;
         assert_eq!(response.status(), status, "{edition}");
         if status == StatusCode::OK {
             let told = body(response).await["edition"]["key"].clone();
-            let asked = (!edition.is_empty()).then_some("1st-edition");
+            let asked = edition.starts_with('1').then_some("1st-edition");
             assert_eq!(told, json!(asked));
         }
+    }
+}
+
+#[test]
+fn the_edition_is_the_first_one_named() {
+    for (query, told) in [
+        ("%65dition=shadowless&edition=unlimited", Some("shadowless")),
+        ("edition&edition=unlimited", None),
+        ("editions=unlimited", None),
+        ("", None),
+    ] {
+        assert_eq!(edition(query).as_deref(), told, "{query}");
     }
 }
 

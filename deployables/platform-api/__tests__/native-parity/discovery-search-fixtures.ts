@@ -167,7 +167,7 @@ const itemRows: readonly Row[] = [
   }),
   inIndex(searched.hidden, "Pikachu to come", { status: "draft", blueprint_id: card }),
 ];
-/** Cards of a release printed in several editions, by Catalog's words for their printing. */
+/** The cards of `editionSet`, by Catalog's words for their printing. */
 export const editionItems: readonly Row[] = [
   ["1st Edition", "first"],
   ["1st Edition", "first"],
@@ -178,11 +178,13 @@ export const editionItems: readonly Row[] = [
   ["Standard Set Foil", "standard-foil"],
   ["Parallel Set - Reverse Foil", "reverse"],
   ["1st Edition", "first", "draft"],
+  // No search finds a blank value.
+  ["1st Edition", " "],
 ].map(([valueLabel, value, status = "active"], n) =>
   inIndex(421 + n, `Card ${n} of an edition`, {
     status,
     field_filter_values: [rarity("common"), { ...printing(valueLabel), value }],
-    reference_filter_values: [ofSet("ref-counted")],
+    reference_filter_values: [ofSet("ref-editions")],
   }),
 );
 
@@ -266,6 +268,8 @@ const references: readonly Row[] = [
     }),
   ),
 ];
+/** A release printed in several editions. The index has its id in lower case. */
+export const editionSet = reference("Editions", "set", { slug: "edition-set", updated_at: ago(day) });
 
 const selected = (optionId: string) => [{ dimensionId: "dim_form", optionId }];
 const listing = (n: number, of: number, price: string, change: Row = {}): Row => ({
