@@ -3,6 +3,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createSellListHandoffPreparations, type SellListHandoffPreparation } from "./handoff-preparation";
 import { createSellListReviewPlans, type StoredSellListReview } from "./review-plan-store";
+import { createSellListSaleClaims } from "./sale-claims";
 
 const context = {
   tenantId: "tnt_test" as never,
@@ -51,4 +52,26 @@ it("does not say that a confirmation changed when it may be stored", async () =>
   await store.arrive();
   expect(await preparations.save(preparation, context)).toEqual(preparation);
   expect(await store.eventStore.readAll()).toHaveLength(2);
+});
+
+it("adds or takes back a sale's claim once when it may be stored", async () => {
+  const store = storeThatLosesAnswers(createInMemoryEventStore().eventStore);
+  await store.eventStore.appendToStream({
+    streamId: "checkout.sell-list-acc_seller",
+    expectedVersion: "no_stream",
+    context,
+    events: [{ eventType: "test.sell-list", payload: {} }],
+  });
+  const claims = createSellListSaleClaims(store.eventStore);
+  const sale = { sellerAccountId: "acc_seller", sellListVersion: 1, confirmationId: "slc_1" };
+  const stored = async () => (await store.eventStore.readAll()).slice(1).map((event) => event.eventType);
+
+  store.loseNextAnswer("stored");
+  await expect(claims.claim(sale, context, async () => 1)).rejects.toThrow("Retryable Postgres conflict.");
+  expect(await stored()).toEqual(["checkout.sell-list.sale-claimed"]);
+
+  store.loseNextAnswer("stored");
+  await expect(claims.release(sale, context)).rejects.toThrow("Retryable Postgres conflict.");
+  expect(await stored()).toEqual(["checkout.sell-list.sale-claimed", "checkout.sell-list.sale-released"]);
+  expect(await claims.claim({ ...sale, confirmationId: "slc_2" }, context, async () => 1)).toBe("claimed");
 });

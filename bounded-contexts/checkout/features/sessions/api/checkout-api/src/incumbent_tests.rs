@@ -1798,7 +1798,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x6ca9_49f7_25f6_c283,
         ),
-        (SALE_CLAIMS, "const CLAIMED = ", "", 0xa399_d01d_6efe_60bc),
+        (SALE_CLAIMS, "const CLAIMED = ", "", 0xa97d_9cf2_84de_f255),
         (
             HANDOFF_CONTRACTS,
             "export class SellListReviewPlanStaleError",
