@@ -209,6 +209,8 @@ export const settlementEnglishTranslations = {
   "settlement.features.payouts.api.payoutBoundsPolicyRoute.document.not.found": "Policy document not found.",
   "settlement.features.payouts.api.payoutBoundsPolicyRoute.forbidden": "Forbidden.",
   "settlement.features.payouts.api.payoutBoundsPolicyRoute.request.failed": "Request failed.",
+  "settlement.features.payouts.api.payoutRequest.destination.unavailable":
+    "We can't check where your payouts go right now, so we didn't start this one. Try again in a few minutes, and contact support if it keeps happening.",
   "settlement.features.payouts.api.route.authentication.context.missing": "Authentication context missing.",
   "settlement.features.payouts.api.route.authentication.context.missing.2": "Authentication context missing.",
   "settlement.features.payouts.api.route.authentication.required": "Authentication required.",

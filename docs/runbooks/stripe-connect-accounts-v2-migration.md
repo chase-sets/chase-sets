@@ -38,7 +38,7 @@ Both kinds of account send these v1 events to the endpoint that listens to conne
 - `account.external_account.created`, `account.external_account.updated`, `account.external_account.deleted`
 - `payout.paid`, `payout.failed`
 
-With each account event Settlement reads the account at Stripe again, so it notices a changed bank account as soon as the event has arrived and been stored. Then the wait before the next payout starts and the seller gets the notice.
+With each account event Settlement reads the account at Stripe again, so it notices a changed bank account as soon as the event has arrived and been stored. Then the wait before the next payout starts and the seller gets the notice. A payout request also reads the account before anything is taken from the Wallet, so a change that no event reported yet is caught there. If Stripe can't be read then, the request is refused and can be sent again.
 
 That endpoint is required in every environment with connected accounts and is never removed.
 

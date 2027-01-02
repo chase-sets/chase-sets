@@ -462,7 +462,7 @@ pub(crate) async fn legacy_adjustment(
 fn failed(req: &Req, error: &ApiError) -> Option<HtmlResult> {
     match error.status() {
         Some(StatusCode::UNAUTHORIZED) => Some(sign_in(req)),
-        Some(status) if status.is_client_error() => None,
+        Some(status) if status.is_client_error() || error.refusal().is_some() => None,
         _ => Some(Err(corten::Error::new(error.to_string()).with_status(StatusCode::BAD_GATEWAY))),
     }
 }

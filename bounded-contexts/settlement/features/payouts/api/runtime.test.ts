@@ -1960,14 +1960,14 @@ describe("settlement payout runtime", () => {
         },
         context,
       ),
-    ).rejects.toThrow("Payout setup status must be refreshed before requesting a payout.");
+    ).rejects.toMatchObject({ code: "payout_destination_unavailable" });
     expect(readAllEvents()).toHaveLength(0);
     expect(refreshProviderReadiness).toHaveBeenCalledTimes(2);
     expect(operationEvents).toContainEqual(
       expect.objectContaining({
         kind: "payout-request-blocked-by-setup",
         accountId: "acc_seller",
-        safeCategory: "setup_stale",
+        safeCategory: "destination_unavailable",
         staleReadiness: true,
         missingRequirementCount: 0,
       }),
