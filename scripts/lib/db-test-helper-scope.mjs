@@ -64,10 +64,10 @@ export function readTestImporters(baseDir, workspaces) {
   return importers;
 }
 
-function usersOf(file, importers) {
+function usersOf(file, importers, through = /./) {
   const found = new Set([file]);
   for (const user of found) {
-    for (const importer of importers.get(withoutExtension(user)) ?? []) found.add(importer);
+    for (const importer of importers.get(withoutExtension(user)) ?? []) if (through.test(importer)) found.add(importer);
   }
   return [...found];
 }
@@ -82,9 +82,10 @@ export function unitTestsOfScript(script, importers) {
 /**
  * Returns the DB tests that use a changed test helper, when more DB tests than other tests use it. The unit
  * tests already cover the rest: one DB test uses the native API comparison's helpers and about a hundred others do.
+ * Only TypeScript importers count, so that a unit test behind a script does not outvote a DB test.
  */
 export function dbTestsOfHelper(helper, importers) {
-  const tests = usersOf(helper, importers).filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
+  const tests = usersOf(helper, importers, /\.tsx?$/).filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
   const dbTests = tests.filter((file) => /\.db\.test\.tsx?$/.test(file));
   return dbTests.length * 2 > tests.length ? dbTests : [];
 }

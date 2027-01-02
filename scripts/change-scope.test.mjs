@@ -24,7 +24,7 @@ import {
   e2eSuites,
   estimatedE2eSuiteDurationSeconds,
 } from "./e2e-suites.mjs";
-import { dbTestsOfHelper } from "./lib/db-test-helper-scope.mjs";
+import { dbTestsOfHelper, unitTestsOfScript } from "./lib/db-test-helper-scope.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { rustSourceInputs, testOnlyCrateFile } from "./lib/native-crate-test-scope.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
@@ -1135,6 +1135,15 @@ describe("change-scope", () => {
     expect(dbTestsOfHelper("a/tests/rows.ts", importers)).toEqual(["a/one.db.test.ts", "b/two.db.test.ts"]);
     expect(dbTestsOfHelper("a/tests/shared.ts", importers)).toEqual([]);
     expect(dbTestsOfHelper("a/tests/unused.ts", importers)).toEqual([]);
+  });
+
+  it("does not let a unit test behind a script outvote a helper's DB test", () => {
+    const importers = new Map([
+      ["a/tests/helper", new Set(["a/one.db.test.ts", "scripts/again.mjs"])],
+      ["scripts/again", new Set(["a/one.test.ts"])],
+    ]);
+    expect(dbTestsOfHelper("a/tests/helper.ts", importers)).toEqual(["a/one.db.test.ts"]);
+    expect(unitTestsOfScript("scripts/again.mjs", importers)).toEqual(["a/one.test.ts"]);
   });
 
   describe("with the test helpers of another checkout", () => {
