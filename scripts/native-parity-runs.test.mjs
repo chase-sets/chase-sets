@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { planNativeParity } from "./native-parity-runs.mjs";
+import { joinRecords, planNativeParity } from "./native-parity-runs.mjs";
 
 const roots = [];
 function repository(files) {
@@ -44,12 +44,35 @@ describe("the runs of a parity dispatch", () => {
     const record = { [cart.replace(".test.ts", ".recorded.txt")]: "" };
     const api = { "deployables/platform-api/__tests__/native-checkout-parity.test.ts": "" };
     const opens = { [cart]: `${cartText} await openRecordedIncumbent({});` };
-    const plan = (files, specs = cart) =>
-      planNativeParity(repository({ ...probe, ...files }), { specs, postgres: "both", recorded: true });
+    const plan = (files, specs = cart, recorded = "alone", postgres = "both") =>
+      planNativeParity(repository({ ...probe, ...files }), { specs, postgres, recorded });
     expect(plan({ ...opens, ...record }).map(({ postgres }) => postgres)).toEqual(["16", "18"]);
-    for (const files of [opens, { [cart]: cartText, ...record }])
-      expect(() => plan(files)).toThrow(`${cart} has recorded nothing`);
-    expect(() => plan({ ...opens, ...record, ...api }, `${cart} checkout`)).toThrow("checkout has recorded nothing");
+    expect(() => plan(opens)).toThrow(`${cart} has no record yet`);
+    expect(() => plan({ [cart]: cartText, ...record })).toThrow(`${cart} records nothing`);
+    expect(() => plan({ ...opens, ...record, ...api }, `${cart} checkout`)).toThrow("checkout records nothing");
+    // A first record has no file before it, and takes both servers.
+    expect(plan(opens, cart, "write")).toHaveLength(2);
+    expect(() => plan({ [cart]: cartText }, cart, "write")).toThrow(`${cart} records nothing`);
+    expect(() => plan(opens, cart, "write", "16")).toThrow("both PostgreSQL versions");
+    expect(() => plan(opens, cart, "true")).toThrow("compare, alone or write");
+  });
+
+  it("joins what both servers wrote, and only where it is the same", () => {
+    const path = cart.replace(".test.ts", ".recorded.txt");
+    const text = (majors, row = "1") => `# A record.\nfrom TypeScript on PostgreSQL ${majors}\n\n## a\n  ${row}\n`;
+    const join2 = (...texts) => {
+      const from = repository(Object.fromEntries(texts.map((written, run) => [`recorded-${run}/${path}`, written])));
+      const to = repository({});
+      expect(joinRecords(from, to)).toEqual([path]);
+      return readFileSync(join(to, path), "utf8");
+    };
+    expect(join2(text("18"), text("16"))).toBe(text("16 18"));
+    // Both met the record that was there.
+    expect(join2(text("16 18"), text("16 18"))).toBe(text("16 18"));
+    expect(() => join2(text("16"), text("18", "2"))).toThrow(`${path}: PostgreSQL 16 and 18 did not write the same`);
+    expect(() => join2(text("16"))).toThrow("not written on PostgreSQL 16 and 18");
+    expect(() => join2(text("16 18"), "nothing")).toThrow("did not write the same");
+    expect(() => joinRecords(repository({}), repository({}))).toThrow("no run wrote a record");
   });
 
   it("reads what a runner's server and probe are called from its spec", () => {

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path/posix";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -113,27 +113,56 @@ function hostSpec(root, spec) {
   };
 }
 
+const recordOf = (spec) => spec.replace(/\.test\.ts$/u, ".recorded.txt");
+
 /** Without this a run that should do without TypeScript would compare with it and pass. */
-function needsRecord(root, run, spec) {
-  const file = spec.replace(/\.test\.ts$/u, ".recorded.txt");
-  if (
-    run.kind !== "runner" ||
-    !existsSync(join(root, file)) ||
-    !readFileSync(join(root, spec), "utf8").includes("openRecordedIncumbent(")
-  )
-    throw new Error(`${spec} has recorded nothing`);
+function needsRecord(root, run, spec, recorded) {
+  if (run.kind !== "runner" || !readFileSync(join(root, spec), "utf8").includes("openRecordedIncumbent("))
+    throw new Error(`${spec} records nothing`);
+  if (recorded === "alone" && !existsSync(join(root, recordOf(spec)))) throw new Error(`${spec} has no record yet`);
 }
 
-export function planNativeParity(root, { specs, postgres, recorded = false }) {
+/**
+ * One record of each spec from those that the runs on PostgreSQL 16 and 18 wrote. `from` has a folder for each run with
+ * its record at the path it has in the repository.
+ */
+export function joinRecords(from, to) {
+  const records = new Map();
+  const walk = (run, folder) => {
+    for (const entry of readdirSync(join(from, run, folder), { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(run, path);
+      else records.set(path, [...(records.get(path) ?? []), readFileSync(join(from, run, path), "utf8")]);
+    }
+  };
+  for (const run of readdirSync(from)) walk(run, "");
+  if (records.size === 0) throw new Error("no run wrote a record");
+  for (const [path, texts] of records) {
+    const written = texts.map((text) => /^(.*\nfrom .* on PostgreSQL )([\d ]+)(\n[\s\S]*)$/u.exec(text));
+    const majors = new Set(written.flatMap((record) => record?.[2].split(" ") ?? []));
+    if (!majors.has("16") || !majors.has("18")) throw new Error(`${path}: not written on PostgreSQL 16 and 18`);
+    const [joined, ...others] = written.map((record) => (record ? `${record[1]}16 18${record[3]}` : undefined));
+    if (!joined || others.some((other) => other !== joined))
+      throw new Error(`${path}: PostgreSQL 16 and 18 did not write the same`);
+    mkdirSync(join(to, dirname(path)), { recursive: true });
+    writeFileSync(join(to, path), joined);
+  }
+  return [...records.keys()].sort();
+}
+
+/** `recorded` is compare (both sides run), alone (the record stands for TypeScript) or write (a new record). */
+export function planNativeParity(root, { specs, postgres, recorded = "compare" }) {
   const names = [...new Set(specs.split(/[\s,]+/u).filter(Boolean))];
   if (names.length === 0 || names.length > 30) throw new Error("name between 1 and 30 specs");
   if (!["16", "18", "both"].includes(postgres)) throw new Error("PostgreSQL is 16, 18 or both");
+  if (!["compare", "alone", "write"].includes(recorded)) throw new Error("recorded is compare, alone or write");
+  if (recorded === "write" && postgres !== "both") throw new Error("a record is written on both PostgreSQL versions");
   const majors = postgres === "both" ? ["16", "18"] : [postgres];
   const refused = [];
   const runs = names.flatMap((spec) => {
     try {
       const run = /^[a-z][a-z0-9-]*$/u.test(spec) ? hostSpec(root, spec) : runnerSpec(root, spec);
-      if (recorded) needsRecord(root, run, spec);
+      if (recorded !== "compare") needsRecord(root, run, spec, recorded);
       return majors.map((major) => ({ ...run, postgres: major }));
     } catch (error) {
       refused.push(error.message);
@@ -145,10 +174,15 @@ export function planNativeParity(root, { specs, postgres, recorded = false }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [command, from, to] = process.argv.slice(2);
+  if (command === "join") {
+    for (const path of joinRecords(from, to)) console.log(path);
+    process.exit(0);
+  }
   const runs = planNativeParity(repoRoot, {
     specs: process.env.SPECS ?? "",
     postgres: process.env.POSTGRES ?? "",
-    recorded: process.env.RECORDED === "true",
+    recorded: process.env.RECORDED,
   });
   for (const run of runs)
     console.log(`${run.name} on PostgreSQL ${run.postgres}${run.crate ? `, probe ${run.crate}` : ""}`);

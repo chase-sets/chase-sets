@@ -286,7 +286,8 @@ counted and hashed so that a changed fixture is told as one.
 
 - Not set: both sides run and are compared as before. Where there is a file, TypeScript has to do what it says.
 - `write`: the same, and the file is written once the test has passed. Run it on PostgreSQL 16 and on 18: the second run
-  has to do what the first wrote, or it fails.
+  has to do what the first wrote, or it fails. The workflow `Native Parity` does both with `recorded` set to `write`, and
+  hands over the files as the artifact `recorded-parity` where both servers wrote the same.
 - `alone`: TypeScript does not run, and the native side is compared with the file. A file that only one of the two
   servers wrote is refused.
 
@@ -301,7 +302,7 @@ What the test has to do for it:
 - End with `recorded.finish(eventTypes)`, which refuses a test without an event of each type.
 
 Before the TypeScript goes, run the test `alone` on both servers and say so in that change. A test can pass with both
-sides and still need something of TypeScript's. The workflow `Native Parity` does it with `recorded` set.
+sides and still need something of TypeScript's. The workflow `Native Parity` does it with `recorded` set to `alone`.
 
 Once the TypeScript is gone, leave `incumbent` out, and with it whatever the test writes there through a connection of its
 own. The test then always runs alone. For a new case, a changed schema or an intended change of the native side, run it
