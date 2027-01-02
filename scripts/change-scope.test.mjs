@@ -1645,6 +1645,22 @@ describe("change-scope", () => {
       "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/src/apply.rs",
       "@chase-sets/app-platform-worker",
     ],
+    [
+      "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
     ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],
     ["infrastructure/digitalocean/observability/locals.tf", "@chase-sets/observability"],
     ["infrastructure/helm/platform/templates/observability-config.yaml", "@chase-sets/observability"],
