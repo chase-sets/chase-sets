@@ -892,6 +892,8 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
+      - name: "CHASE_SETS_LOG_PROJECTION_TABLES"
+        value: "false"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "CHASE_SETS_NATIVE_SCHEMA_APPLY"

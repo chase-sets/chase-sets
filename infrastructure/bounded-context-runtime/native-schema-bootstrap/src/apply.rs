@@ -41,9 +41,6 @@ pub(crate) const LOG_TABLES_SQL: &str = r"DO $$
 DECLARE
   next_table oid;
   is_first boolean := true;
-  almost_up timestamptz := clock_timestamp() - interval '1 second' + interval '1 millisecond' * nullif(
-    (SELECT setting::integer FROM pg_settings WHERE name = 'statement_timeout'), 0
-  );
   passed_over oid[] := '{}';
   misses integer := 0;
   patience_ms integer := least(
@@ -102,7 +99,7 @@ BEGIN
           misses := 0;
         END IF;
       WHEN query_canceled OR disk_full THEN
-        IF is_first AND misses = 0 AND clock_timestamp() > almost_up AND SQLSTATE = '57014' THEN
+        IF is_first AND misses = 0 AND SQLERRM = 'canceling statement due to statement timeout' THEN
           BEGIN
             EXECUTE format(
               'COMMENT ON TABLE %s IS %L',
@@ -430,16 +427,14 @@ impl Run<'_> {
                 applied.push(migration.id.clone());
             }
         }
-        if let Some(times) = limits.log_tables {
-            let left = self.log_tables(times, bootstrap_started).await;
-            let (given_up, left) = left.map_err(&failed)?;
-            if !given_up.is_empty() || !left.is_empty() {
-                note(Note::Unlogged {
-                    database: database.name.clone(),
-                    given_up,
-                    left,
-                });
-            }
+        let left = self.log_tables(limits.log_tables, bootstrap_started).await;
+        let (given_up, left) = left.map_err(&failed)?;
+        if !given_up.is_empty() || !left.is_empty() {
+            note(Note::Unlogged {
+                database: database.name.clone(),
+                given_up,
+                left,
+            });
         }
         for (name, is_building) in self.invalid_indexes().await.map_err(&failed)? {
             if !is_building {
@@ -452,14 +447,15 @@ impl Run<'_> {
     /// The tables that stay unlogged: those that no bootstrap tries again, and the others.
     async fn log_tables(
         &self,
-        times: LogTables,
+        times: Option<LogTables>,
         started: Instant,
     ) -> Result<(Vec<String>, Vec<String>), SqlError> {
         let before = self.unlogged_tables().await?;
         let is_none = before.0.is_empty() && before.1.is_empty();
-        if is_none || started.elapsed() >= times.begin_within {
+        let Some(times) = times.filter(|times| !is_none && started.elapsed() < times.begin_within)
+        else {
             return Ok(before);
-        }
+        };
         let time = times.end_after.saturating_sub(started.elapsed());
         let time = time.as_millis().max(1);
         let limit = format!("SET statement_timeout TO '{time}ms'");

@@ -442,6 +442,8 @@ components:
       limits:
         memory: "896Mi"
     terminationGracePeriodSeconds: 90
+    envOverrides:
+      CHASE_SETS_LOG_PROJECTION_TABLES: "true"
     job:
       nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json"
 previewPostgres:

@@ -1497,6 +1497,7 @@ const nativeSchemaLookBootstrap = {
 // tries to let the worker come back.
 const nativeBootstrap = {
   terminationGracePeriodSeconds: 90,
+  envOverrides: { CHASE_SETS_LOG_PROJECTION_TABLES: "true" },
   job: {
     nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
   },
@@ -1510,6 +1511,7 @@ const nativeStagingBootstrap = {
   ...nativeBootstrap,
   job: { ...nativeSchemaLookBootstrap.job, ...nativeBootstrap.job },
   envOverrides: {
+    ...nativeBootstrap.envOverrides,
     CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
     ...nativeSchemaLookBootstrap.envOverrides,
     CHASE_SETS_NATIVE_SEED: "true",
@@ -1638,7 +1640,12 @@ export function buildPlatformHelmProductionValues(options = {}) {
       // The Corten admin, marketplace and public apps, which serve admin.chasesets.com, marketplace.chasesets.com,
       // and chasesets.com with www.chasesets.com.
       ...productionComponents,
-      "platform-bootstrap": nativeSchemaLookBootstrap,
+      // Logging its tables waits for a quiet hour (docs/runbooks/projection-operations.md, "Rebuild"). Until then each
+      // release tells which are left, whether its bootstrap is the TypeScript one or the native one.
+      "platform-bootstrap": {
+        ...nativeSchemaLookBootstrap,
+        envOverrides: { CHASE_SETS_LOG_PROJECTION_TABLES: "false", ...nativeSchemaLookBootstrap.envOverrides },
+      },
       ...Object.fromEntries(
         Object.entries(productionAppComponentRequests).map(([name, requests]) => [
           name,

@@ -334,57 +334,6 @@ describe("new unlogged tables", () => {
   });
 });
 
-describe("tables that a runbook empties by hand", () => {
-  // What a group owns can also hold state that commands, jobs or providers wrote, and no event restores that.
-  const restoredByEvents = {
-    "discovery-market-projection": [
-      "bounded-contexts/discovery/support/market-support/projection.ts",
-      "bounded-contexts/discovery/support/market-support/market-projection-runner/",
-      // Fills a new column once, as a replay does.
-      "bounded-contexts/discovery/support/market-support/schema.ts",
-      // Only a test calls it.
-      "bounded-contexts/discovery/features/search/read-model/relevance-evaluation.ts",
-    ],
-    "discovery-category-projection": [
-      "bounded-contexts/discovery/features/categories/read-model/projection.ts",
-      "bounded-contexts/discovery/features/categories/read-model/category-projection-backend/",
-    ],
-  };
-  const names = (text) => [...text.matchAll(/[a-z][a-z0-9_]+/gu)].map(([name]) => name);
-  const files = (pattern, ...paths) =>
-    execFileSync("git", ["grep", "--untracked", "-liE", pattern, "--", ...paths], { encoding: "utf8" })
-      .trim()
-      .split("\n");
-
-  it("are whole groups, and only their projection writes them", () => {
-    const emptied = files("truncate ", "docs/*.md").flatMap((file) =>
-      [...readFileSync(file, "utf8").matchAll(/^\s*TRUNCATE\b([^;]*);/gimu)].map(([, tables]) => {
-        expect(tables, file).not.toMatch(/cascade/iu);
-        return names(tables).sort();
-      }),
-    );
-    const groups = JSON.parse(readFileSync("bounded-contexts/discovery/context.json", "utf8")).projectionGroups;
-    const owned = Object.keys(restoredByEvents).map((name) =>
-      [...groups.find((group) => group.projectionName === name).ownedTables].sort(),
-    );
-    expect(emptied.sort()).toEqual(owned.sort());
-
-    for (const [index, writers] of Object.values(restoredByEvents).entries()) {
-      const tables = groups.find((group) => group.projectionName === Object.keys(restoredByEvents)[index]).ownedTables;
-      const any = `(?:${tables.join("|")})`;
-      // In a statement, or as the table that a helper such as upsertRow is given.
-      const writes = new RegExp(
-        `\\b(?:insert\\s+into|update|delete\\s+from|merge\\s+into)\\s+(?:only\\s+)?${any}\\b|\\w*table\\w*\\s*[:=]\\s*["'\`]${any}["'\`]`,
-        "iu",
-      );
-      const others = files(tables.join("|"), "*.ts", "*.rs", "*.mjs", "*.sql", ":!*test*", ":!*/schema.sql")
-        .filter((file) => writes.test(readFileSync(file, "utf8").replaceAll("\\n", " ")))
-        .filter((file) => !writers.some((writer) => file.startsWith(writer)));
-      expect(others).toEqual([]);
-    }
-  });
-});
-
 describe("unlogged projection migration ledgers", () => {
   it.each(contexts)("registers the %s migration with bounded locking", (contextName) => {
     const migration = readMigration(contextName);

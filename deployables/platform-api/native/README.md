@@ -758,7 +758,8 @@ one is not done. What was done stays, and a further run does the rest. The file 
 
 1. [The databases of a preview](#the-databases-of-a-preview), where the settings name its PostgreSQL.
 2. Every database's [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md), with the time the
-   TypeScript bootstrap gives it, and under the same lock. It keeps that lock until the end.
+   TypeScript bootstrap gives it, and under the same lock. It keeps that lock until the end. As there,
+   `CHASE_SETS_LOG_PROJECTION_TABLES` says whether it logs the tables that are still unlogged or only names them.
 3. [What a release does first](#what-a-release-does-first).
 4. [What every bootstrap makes sure of](#what-every-bootstrap-makes-sure-of).
 

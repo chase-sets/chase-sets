@@ -872,12 +872,15 @@ describeDb("logs projection tables", () => {
     expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
   });
 
-  it("begins no database's tables once its time is up, and none at all where it is not asked to", async () => {
+  it("begins no database's tables once its time is up, and only tells of them where it is not asked to", async () => {
     await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
     await bootstrap({ logTables: null });
     expect(warned).not.toHaveBeenCalled();
-    await bootstrap({ logTables: { beginUntil: Date.now(), endAt: Date.now() + 60_000 } });
-    expectLeft(["a_pages", markers]);
+    for (const logTables of ["count", { beginUntil: Date.now(), endAt: Date.now() + 60_000 }] as const) {
+      warned.mockClear();
+      await bootstrap({ logTables });
+      expectLeft(["a_pages", markers]);
+    }
     expect(await unlogged()).toEqual(["a_pages", markers]);
     await bootstrap(within(60_000));
     expect(await unlogged()).toEqual([]);

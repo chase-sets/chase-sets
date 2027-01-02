@@ -26,7 +26,7 @@ pub struct Limits {
     pub table_lock: Duration,
     /// For one database, over all tries, when others are in the way.
     pub retry_for: Duration,
-    /// For the tables that are still unlogged. None leaves them as they are.
+    /// For logging the tables that are still unlogged. None only tells which they are.
     pub log_tables: Option<LogTables>,
 }
 
@@ -39,18 +39,23 @@ pub struct LogTables {
     pub end_after: Duration,
 }
 
+impl LogTables {
+    /// As long as the TypeScript bootstrap takes in a deployment.
+    pub const IN_A_RELEASE: Self = Self {
+        begin_within: Duration::from_secs(180),
+        end_after: Duration::from_secs(540),
+    };
+}
+
 impl Default for Limits {
-    /// Those of the TypeScript bootstrap in a deployment.
+    /// Those of the TypeScript bootstrap in a deployment that did not ask for its tables to be logged.
     fn default() -> Self {
         Self {
             lock_wait: Duration::from_secs(300),
             lock_answer: Duration::from_secs(15),
             table_lock: Duration::from_secs(5),
             retry_for: Duration::from_secs(300),
-            log_tables: Some(LogTables {
-                begin_within: Duration::from_secs(180),
-                end_after: Duration::from_secs(540),
-            }),
+            log_tables: None,
         }
     }
 }

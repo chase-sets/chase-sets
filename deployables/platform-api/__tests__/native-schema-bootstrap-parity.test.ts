@@ -243,7 +243,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     options: Readonly<{
       tableLockMs?: number;
       retryMs?: number;
-      logTablesMs?: { begin: number; end: number };
+      logTablesMs?: { begin: number; end: number } | "count";
       looks?: boolean;
       file?: string;
       heard?: (output: string, kill: () => void) => void;
@@ -275,8 +275,10 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         urls: Object.fromEntries(side.names.map((name) => [name, throughTls(side.database(name))])),
         tableLockMs: options.tableLockMs ?? 5_000,
         retryMs: options.retryMs ?? 5_000,
-        logTablesBeginMs: options.logTablesMs?.begin ?? 180_000,
-        logTablesEndMs: options.logTablesMs?.end ?? 540_000,
+        logTablesMs:
+          options.logTablesMs === "count"
+            ? null
+            : [options.logTablesMs?.begin ?? 180_000, options.logTablesMs?.end ?? 540_000],
         looks: options.looks ?? false,
       }),
     );
@@ -534,7 +536,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       ).rows.map(({ relname }) => relname);
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     /** What each says of it. */
-    const line = async (side: Side, logTablesMs: { begin: number; end: number }) => {
+    const line = async (side: Side, logTablesMs: { begin: number; end: number } | "count") => {
       if (side === left) {
         const ran = await native(left, { logTablesMs });
         succeeded(ran);
@@ -542,10 +544,14 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       }
       warned.mockClear();
       const now = Date.now();
-      await typescript(right, undefined, undefined, {
-        beginUntil: now + logTablesMs.begin,
-        endAt: now + logTablesMs.end,
-      });
+      await typescript(
+        right,
+        undefined,
+        undefined,
+        logTablesMs === "count"
+          ? logTablesMs
+          : { beginUntil: now + logTablesMs.begin, endAt: now + logTablesMs.end },
+      );
       return warned.mock.calls.flat();
     };
     const answer = (body: string) =>
@@ -561,10 +567,12 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         await db.query("ANALYZE slow_pages");
         for (const table of [markers, "identity_session_lookup"]) await db.query(`ALTER TABLE ${table} SET UNLOGGED`);
 
-        expect(await line(side, { begin: 0, end: 60_000 })).toEqual([
-          `[unlogged-tables] auth: 3 left, which a database crash empties. Left to the next release: ${markers}, identity_session_lookup, slow_pages.`,
-        ]);
-        expect(await unlogged(side)).toEqual([markers, "identity_session_lookup", "slow_pages"]);
+        for (const leaves of ["count", { begin: 0, end: 60_000 }] as const) {
+          expect(await line(side, leaves)).toEqual([
+            `[unlogged-tables] auth: 3 left, which a database crash empties. Left to the next release: ${markers}, identity_session_lookup, slow_pages.`,
+          ]);
+          expect(await unlogged(side)).toEqual([markers, "identity_session_lookup", "slow_pages"]);
+        }
 
         // The others are logged before it, so it is only left. Then it has the whole time, and is given up.
         await db.query(answer("PERFORM pg_sleep(600);"));

@@ -44,16 +44,15 @@ const CONCURRENT_INDEX_CREATE_RE =
  * and readers have twice as long to themselves before the next try. After five tries the table is left for next time.
  *
  * The caller's statement_timeout ends the table in work, and a full disk does too. PostgreSQL counts that time once for
- * the whole block, so nothing may follow. The first table had all the time there is, unless it waited for a lock or
- * somebody canceled it. When even that was too short, its comment says so, and no later bootstrap tries it again.
+ * the whole block, so nothing may follow. The first table had all the time there is, unless it waited for a lock. When
+ * even that was too short, its comment says so, and no later bootstrap tries it again. Only the message tells the end of
+ * the time from a cancel by hand, because both have the same code. A server with messages in another language gives no
+ * table up.
  */
 const LOG_TABLES_SQL = `DO $$
 DECLARE
   next_table oid;
   is_first boolean := true;
-  almost_up timestamptz := clock_timestamp() - interval '1 second' + interval '1 millisecond' * nullif(
-    (SELECT setting::integer FROM pg_settings WHERE name = 'statement_timeout'), 0
-  );
   passed_over oid[] := '{}';
   misses integer := 0;
   patience_ms integer := least(
@@ -112,7 +111,7 @@ BEGIN
           misses := 0;
         END IF;
       WHEN query_canceled OR disk_full THEN
-        IF is_first AND misses = 0 AND clock_timestamp() > almost_up AND SQLSTATE = '57014' THEN
+        IF is_first AND misses = 0 AND SQLERRM = 'canceling statement due to statement timeout' THEN
           BEGIN
             EXECUTE format(
               'COMMENT ON TABLE %s IS %L',
@@ -184,9 +183,9 @@ export type SchemaBootstrapOptions = Readonly<{
   lockTimeoutRetryJitterMs?: number;
   /**
    * When to begin with no further database's unlogged tables, and when to end the work on them, as `Date.now()` tells it.
-   * Without it there is no end. Null leaves the tables as they are.
+   * Without it there is no end. "count" only tells which tables are unlogged, and null does not even look.
    */
-  logTables?: Readonly<{ beginUntil: number; endAt: number }> | null;
+  logTables?: Readonly<{ beginUntil: number; endAt: number }> | "count" | null;
 }>;
 
 export type SchemaBootstrapLockAcquisition = Readonly<{
@@ -954,7 +953,7 @@ async function logProjectionTables(
 ): Promise<readonly UnloggedTable[]> {
   const unlogged = async () => (await client.query<UnloggedTable>(UNLOGGED_TABLES_SQL)).rows;
   const before = await unlogged();
-  if (before.length === 0 || (times && Date.now() >= times.beginUntil)) return before;
+  if (before.length === 0 || times === "count" || (times && Date.now() >= times.beginUntil)) return before;
   const forMs = times ? Math.max(1, Math.ceil(times.endAt - Date.now())) : 0;
   await client.query(`SET statement_timeout TO '${forMs}ms'`);
   try {

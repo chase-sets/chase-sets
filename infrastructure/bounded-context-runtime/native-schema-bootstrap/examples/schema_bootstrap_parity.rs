@@ -13,8 +13,8 @@ struct Asked {
     urls: HashMap<String, String>,
     table_lock_ms: u64,
     retry_ms: u64,
-    log_tables_begin_ms: u64,
-    log_tables_end_ms: u64,
+    /// When to begin with no further database's tables and when to end, or nothing to only tell which they are.
+    log_tables_ms: Option<(u64, u64)>,
     /// Only say what is there, a line of JSON for each database.
     looks: bool,
 }
@@ -76,9 +76,9 @@ async fn main() -> ExitCode {
     let limits = Limits {
         table_lock: Duration::from_millis(asked.table_lock_ms),
         retry_for: Duration::from_millis(asked.retry_ms),
-        log_tables: Some(LogTables {
-            begin_within: Duration::from_millis(asked.log_tables_begin_ms),
-            end_after: Duration::from_millis(asked.log_tables_end_ms),
+        log_tables: asked.log_tables_ms.map(|(begin, end)| LogTables {
+            begin_within: Duration::from_millis(begin),
+            end_after: Duration::from_millis(end),
         }),
         ..Limits::default()
     };
