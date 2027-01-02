@@ -292,8 +292,10 @@ in Inventory.
     it. A change of a photo has no such name and is 500 at once. So is a connection or a query that took too long.
 17. Whoever publishes a listing or accepts an offer is refused where Channels knows of an eBay listing that may still
     sell the item or has sold it. To publish, Channels is asked before the certificate, the price, the evidence and
-    the stock are looked at, and for an offer once there is stock for it. A change of a quantity does not ask. An
-    eBay listing the seller has confirmed, and one that is managed here, hold nothing back.
+    the stock are looked at, and for an offer once there is stock for it. A new quantity for a listing that sold every
+    unit asks last of all, because the listing goes back on sale with it. Where its seller had paused it before, it stays
+    paused, and only publishing asks. No other change of a quantity asks. An eBay listing the seller has confirmed, and
+    one that is managed here, hold nothing back.
 18. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
     Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
