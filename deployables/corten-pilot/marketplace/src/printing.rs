@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, time::Duration};
 pub use platform::printing::{named, unsaid};
 
 use crate::{
-    api::{CartLine, Item, ListingRow, OfferMatch, Search as _, SellListRow, SellerListing, SessionLine, SubmittedOffer},
+    api::{CartLine, ContentLine, Item, LinkedItem, ListingRow, OfferMatch, Search as _, SellListRow, SellerListing, SessionLine, SubmittedOffer},
     app::Config,
 };
 
@@ -92,6 +92,24 @@ impl Printings {
         for row in rows {
             *row.printing() = self.0.get(row.item()).cloned();
         }
+    }
+}
+
+impl Row for LinkedItem {
+    fn item(&self) -> &str {
+        &self.item.catalog_item_id
+    }
+    fn printing(&mut self) -> &mut Option<String> {
+        &mut self.item.card_variant
+    }
+}
+
+/// Gives what comes in a product its printing, which Discovery's lines leave out: two cards in one box can share
+/// their title and set line.
+pub async fn fill_contents(config: &Config, contents: &mut [ContentLine]) {
+    let printings = Printings::of(config, contents.iter().filter_map(|line| line.contained_item.as_ref())).await;
+    for linked in contents.iter_mut().filter_map(|line| line.contained_item.as_mut()) {
+        printings.fill(std::slice::from_mut(linked));
     }
 }
 

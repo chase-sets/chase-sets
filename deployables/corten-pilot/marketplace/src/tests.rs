@@ -10341,7 +10341,7 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
 
 #[tokio::test]
 async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_in() {
-    let pilot = Pilot::new().await;
+    let pilot = Pilot::printed(Printings::Known).await;
     let (status, _, html) = pilot.send(get("/items/box", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let part = |id: &str| {
@@ -10363,10 +10363,14 @@ async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_i
         let words = text(tile);
         words.split_once("Base Set").unwrap().1.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    assert_eq!(notes(inside, "The promo"), "Quantity: 2 Randomized: 1 when included");
-    assert_eq!(notes(inside, "The pack"), "Randomized");
-    assert_eq!(notes(inside, "The coin"), "Quantity: 1");
-    assert_eq!(notes(inside, "The dice"), "", "nobody knows how many");
+    // Each says its printing, asked for once for all of them.
+    let of = |name: &str| notes(inside, name).strip_prefix(LONGEST).unwrap_or_else(|| panic!("{name}: {inside}")).trim().to_owned();
+    assert_eq!(of("The promo"), "Quantity: 2 Randomized: 1 when included");
+    assert_eq!(of("The pack"), "Randomized");
+    assert_eq!(of("The coin"), "Quantity: 1");
+    assert_eq!(of("The dice"), "", "nobody knows how many");
+    let asked = printing_reads(&pilot);
+    assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(products.matches("<li").count(), 3, "{products}");
     assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
     assert!(text(products).contains("Comes in"), "{products}");
