@@ -22,6 +22,7 @@ import {
   nativeApiReads,
   nativeApiRelay,
   manualSyncRoutes,
+  nativeApiStagingCarrier,
   nativeApiStagingExcept,
   nativeApiStagingHost,
   socialSignInRoutes,
@@ -145,7 +146,7 @@ const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 /**
  * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
- * the host leaves all of it to the TypeScript API.
+ * the host leaves all of it to the TypeScript API, and without the secret the reports. Only staging's host has the account.
  */
 const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
 /**
@@ -496,6 +497,29 @@ describe("the platform API's native host in its pod", () => {
     expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
+  // Labels are bought and addresses checked with it, so the host may have it only where it is a test account.
+  it("is given the carrier's account in staging alone, by reference and as a test account", () => {
+    for (const [build, isGiven] of [
+      [buildPlatformHelmStagingValues, true],
+      [buildPlatformHelmPreviewValues, false],
+      [buildPlatformHelmProductionValues, false],
+    ]) {
+      const values = build();
+      const [api, native] = workload(documents(render(values))).spec.template.spec.containers.map(settings);
+      const given = Object.entries(native).filter(([name]) => name.startsWith("EASYPOST_"));
+      const expected = isGiven ? nativeApiStagingCarrier.map((name) => [name, api[name]]) : [];
+      expect(Object.fromEntries(given)).toEqual(Object.fromEntries(expected));
+      if (!isGiven) continue;
+      expect(native.EASYPOST_MODE).toEqual({ value: "test" });
+      expect(native.EASYPOST_API_KEY).toEqual({
+        valueFrom: { secretKeyRef: { name: expect.any(String), key: "EASYPOST_API_KEY" } },
+      });
+      // Nothing that is set for a whole environment may say otherwise.
+      const overrides = [values.global?.envOverrides, values.components["platform-api"].envOverrides];
+      for (const own of overrides) expect(own ?? {}).not.toHaveProperty("EASYPOST_MODE");
+    }
+  });
+
   // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
   // a container starts all the same, and has no such sign-in.
   const drill = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
@@ -536,7 +560,7 @@ describe("the platform API's native host in its pod", () => {
     ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, nativeApiPreviewExcept],
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
-    (_environment, answered, build, some, except) => {
+    (environment, answered, build, some, except) => {
       const crated = Object.keys(answered).filter((context) => !(context in hostFiles));
       const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
       const usesGallery = (context) =>
@@ -574,7 +598,8 @@ describe("the platform API's native host in its pod", () => {
       );
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-      const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
+      const ofCarrier = environment === "staging" ? nativeApiStagingCarrier : [];
+      const withheld = [...carrier, ...stripe].filter((name) => ![...some, ...ofCarrier].includes(name));
       // The sign-in of the connector's drill is one of Auth's changes.
       const ofDrill = nativeApiDrillSettings(answered, except);
       const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];

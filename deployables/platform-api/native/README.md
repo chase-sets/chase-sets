@@ -360,7 +360,12 @@ that is to show what is still missing. No environment sets it.
    ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
 21. `PLATFORM_API_RELAYS`: `refused`, or not set ([above](#what-is-left-to-the-typescript-api)). `PLATFORM_API_UPSTREAM`
    is required with it too.
-22. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+22. `EASYPOST_API_KEY`, a secret, `EASYPOST_MODE` (`test` by default) and `EASYPOST_API_BASE_URL`: the TypeScript API's
+   settings of the same names, for the account that labels are bought and addresses checked with. Without the key the host
+   leaves the routes that ask the carrier to the TypeScript API. `EASYPOST_WEBHOOK_SECRET`, a secret too, is what the
+   carrier's reports are signed with, and without it they are left as well. Of the deployed environments only staging's
+   host has the account, a test account, and none has the secret.
+23. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the

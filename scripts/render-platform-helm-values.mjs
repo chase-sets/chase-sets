@@ -1046,6 +1046,11 @@ export const nativeApiDrillSettings = (contexts, except) =>
 const nativeApiStagingConnections = 2;
 const nativeApiProductionConnections = 3;
 
+// The account that labels are bought and addresses checked with. Staging's is a test account. Without it the host leaves
+// all of that to the TypeScript API, as it leaves the carrier's reports without the secret they are signed with.
+// Previews have none, and production's host is not given its own.
+export const nativeApiStagingCarrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts, databases, more, connections) {
   const own = new Set([
@@ -1127,6 +1132,7 @@ export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   more: [
     ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+    ...nativeApiStagingCarrier,
   ],
   connections: nativeApiStagingConnections,
 });
