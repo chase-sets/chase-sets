@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { providerSettings } from "./dev-provider-stand-ins.mjs";
 import { verifiedSandboxDatabaseUrl } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
 import { nativeApiPreviewContexts } from "./render-platform-helm-values.mjs";
@@ -11,6 +12,7 @@ import { nativeApiPreviewContexts } from "./render-platform-helm-values.mjs";
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // Free in every sandbox, like the ports of the web hosts behind their ingress.
 const upstreamPortOffset = 4;
+const providersPortOffset = 5;
 
 /** What the payment provider's stand-in of the TypeScript API calls its publishable key. */
 const offlinePublishableKey = "pk_seed_offline";
@@ -18,10 +20,24 @@ const offlinePublishableKey = "pk_seed_offline";
 /** Answers the API's own health. No preview names it: there the TypeScript API is asked how it is. */
 const healthContext = "platform-health";
 
+/** What the host can answer besides all that a preview's host does. The host's own tests hold this to what it has. */
+export const contextsInNoPreview = [
+  "agent-authorizations",
+  "agent-commerce",
+  "agent-documents",
+  "catalog-providers",
+  "ebay-account-deletion",
+  "ebay-sellers",
+  "local-files",
+  "notification-webhooks",
+  healthContext,
+  "seller-desk",
+];
+
 /**
  * The host to start, or undefined. CHASE_SETS_DEV_NATIVE_API lists the contexts it answers; `preview` stands for all
- * that a preview's host answers. With PLATFORM_API_RELAYS=refused it answers for the API's health too, since the
- * browser tests wait for that.
+ * that a preview's host answers, and `all` for all that it can, with stand-ins for the providers that it asks. With
+ * PLATFORM_API_RELAYS=refused it answers for the API's health too, since the browser tests wait for that.
  */
 export function resolveDevNativeApi(environment = process.env, platform = process.platform) {
   const named = (environment.CHASE_SETS_DEV_NATIVE_API ?? "")
@@ -29,14 +45,17 @@ export function resolveDevNativeApi(environment = process.env, platform = proces
     .map((name) => name.trim())
     .filter(Boolean);
   if (named.length === 0) return undefined;
-  const contexts = named.flatMap((name) => (name === "preview" ? Object.keys(nativeApiPreviewContexts) : [name]));
+  const isWhole = named.includes("all");
+  const inPreviews = Object.keys(nativeApiPreviewContexts);
+  const meant = { preview: inPreviews, all: [...inPreviews, ...contextsInNoPreview] };
+  const contexts = named.flatMap((name) => meant[name] ?? [name]);
   if (environment.PLATFORM_API_RELAYS?.trim() === "refused") contexts.push(healthContext);
   const configured = environment.PLATFORM_API_NATIVE_BINARY?.trim();
   const built = platform === "win32" ? "chase-sets-platform-api.exe" : "chase-sets-platform-api";
   const binary = configured
     ? path.resolve(configured)
     : path.join(repoRoot, "deployables", "platform-api", "native", "target", "debug", built);
-  return { binary, contexts: [...new Set(contexts)].sort() };
+  return { binary, contexts: [...new Set(contexts)].sort(), isWhole };
 }
 
 /** Fails before anything else starts. */
@@ -58,17 +77,32 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
   return definitions.flatMap((definition) => {
     if (definition.name !== "platform-api") return [definition];
     const upstreamPort = definition.port + upstreamPortOffset;
-    const upstream = { ...definition, env: { ...definition.env, PORT: String(upstreamPort) }, port: upstreamPort };
+    // Pictures are asked for where everything else of the API is.
+    const front = `http://localhost:${definition.port}`;
+    const pictures = {
+      CATALOG_ASSET_PUBLIC_BASE_URL: `${front}/catalog-assets`,
+      MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: `${front}/marketplace-listing-photos`,
+    };
+    const env = { ...pictures, ...settings, ...definition.env };
+    const told = Object.fromEntries(Object.keys(pictures).map((name) => [name, env[name]]));
+    const upstream = {
+      ...definition,
+      env: { ...definition.env, ...told, PORT: String(upstreamPort) },
+      port: upstreamPort,
+    };
     const databases = Object.entries(sandbox.contextDatabaseUrls).map(([context, url]) => [
       `DATABASE_URL_${context.toUpperCase().replaceAll("-", "_")}`,
       verifiedSandboxDatabaseUrl(url, ca),
     ]);
     // The host has to be told whether a proxy is in front. Where the API isn't, callers reach both directly.
-    const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...settings, ...definition.env };
+    const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...env };
+    const providersPort = definition.port + providersPortOffset;
     const native = {
       name: "platform-api-native",
       command: host.binary,
       args: [],
+      // The settings name folders from here, as the TypeScript API is started.
+      cwd: path.join("deployables", "platform-api"),
       env: {
         ...given,
         // The settings file names it without a value.
@@ -80,9 +114,20 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
         HOSTS: "localhost,127.0.0.1",
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: host.contexts.join(","),
+        // Without a key the TypeScript API searches by words alone. The host is told to, or it leaves the search.
+        ...(given.VOYAGE_API_KEY?.trim() ? {} : { DISCOVERY_SEARCH_EMBEDDINGS: "off" }),
+        ...(host.isWhole ? providerSettings(`http://127.0.0.1:${providersPort}`) : {}),
       },
       port: definition.port,
     };
-    return [upstream, native];
+    if (!host.isWhole) return [upstream, native];
+    const providers = {
+      name: "provider-stand-ins",
+      command: process.execPath,
+      args: [path.join(repoRoot, "scripts", "dev-provider-stand-ins.mjs")],
+      env: { PORT: String(providersPort) },
+      port: providersPort,
+    };
+    return [providers, upstream, native];
   });
 }

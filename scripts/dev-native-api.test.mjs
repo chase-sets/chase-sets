@@ -1,7 +1,9 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildPlatformChildEnvironment, createPlatformApiDevProcessDefinition } from "./dev-system-config.mjs";
+import { createProviderStandIns, patternOf, providerSettings } from "./dev-provider-stand-ins.mjs";
 import {
+  contextsInNoPreview,
   putNativeApiInFront,
   readPlatformApiSettings,
   requireDevNativeApi,
@@ -20,7 +22,14 @@ describe("the API's native host in the development stack", () => {
     expect(resolveDevNativeApi({ CHASE_SETS_DEV_NATIVE_API: " , " })).toBeUndefined();
     const named = { CHASE_SETS_DEV_NATIVE_API: "preview, local-files,catalog", PLATFORM_API_NATIVE_BINARY: binary };
     const contexts = [...Object.keys(nativeApiPreviewContexts), "local-files"].sort();
-    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts });
+    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts, isWhole: false });
+  });
+
+  it("answers all that it can where it is asked to", () => {
+    const named = { CHASE_SETS_DEV_NATIVE_API: "all", PLATFORM_API_NATIVE_BINARY: binary };
+    const contexts = [...Object.keys(nativeApiPreviewContexts), ...contextsInNoPreview];
+    expect(new Set(contexts).size).toBe(contexts.length);
+    expect(resolveDevNativeApi(named)).toEqual({ binary, contexts: contexts.sort(), isWhole: true });
   });
 
   it("answers for the API's health where it may ask the TypeScript API nothing", () => {
@@ -46,7 +55,13 @@ describe("the API's native host in the development stack", () => {
     const [upstream, native] = all;
     expect(native.port).toBe(sandbox.ports.platformApi);
     expect(Object.values(sandbox.ports)).not.toContain(upstream.port);
-    expect(upstream.env).toEqual({ ...given.env, PORT: String(upstream.port) });
+    const front = `http://localhost:${native.port}`;
+    const pictures = {
+      CATALOG_ASSET_PUBLIC_BASE_URL: `${front}/catalog-assets`,
+      MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: `${front}/marketplace-listing-photos`,
+    };
+    expect(upstream.env).toEqual({ ...given.env, ...pictures, PORT: String(upstream.port) });
+    expect(native.env).toMatchObject(pictures);
     expect(native.env).toMatchObject({
       PORT: String(sandbox.ports.platformApi),
       PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstream.port}`,
@@ -78,5 +93,42 @@ describe("the API's native host in the development stack", () => {
     // It doesn't start without this one, and nobody has to add it.
     expect(told.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("false");
     expect(told.STRIPE_PUBLISHABLE_KEY).toMatch(/^pk_/u);
+  });
+
+  it("searches by words alone without a key, as the TypeScript API does", () => {
+    const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
+    const told = (settings) =>
+      putNativeApiInFront([given], { host: { binary, contexts: [] }, ca, sandbox, settings })[1].env
+        .DISCOVERY_SEARCH_EMBEDDINGS;
+    expect(told({ DISCOVERY_SEARCH_EMBEDDINGS: "enabled", VOYAGE_API_KEY: "" })).toBe("off");
+    expect(told({ DISCOVERY_SEARCH_EMBEDDINGS: "enabled", VOYAGE_API_KEY: "given" })).toBe("enabled");
+  });
+
+  it("asks stand-ins for the providers where it answers the whole API, whatever keys are given", () => {
+    const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
+    const settings = { ...readPlatformApiSettings(), EASYPOST_API_KEY: "somebody's" };
+    const host = { binary, contexts: [], isWhole: true };
+    const [providers, , native] = putNativeApiInFront([given], { host, ca, sandbox, settings });
+    expect(Object.values(sandbox.ports)).not.toContain(providers.port);
+    expect(native.env).toMatchObject(providerSettings(`http://127.0.0.1:${providers.port}`));
+  });
+});
+
+describe("the stand-ins for the providers", () => {
+  it("name what they were asked without an id", () => {
+    expect(patternOf("/v1/payment_intents/pi_3Nabc/confirm?expand[]=x")).toBe("/v1/payment_intents/:id/confirm");
+    expect(patternOf("/v2/core/accounts/acct_1")).toBe("/v2/core/accounts/:id");
+    expect(patternOf("/easypost/v2/shipments/shp_12ab/buy")).toBe("/easypost/v2/shipments/:id/buy");
+  });
+
+  it("refuse, and say who was asked", async () => {
+    const lines = [];
+    const server = createProviderStandIns((line) => lines.push(line));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${server.address().port}`;
+    const asked = [`${address}/v1/customers`, `${providerSettings(address).EASYPOST_API_BASE_URL}/addresses`];
+    for (const url of asked) expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(503);
+    await new Promise((resolve) => server.close(resolve));
+    expect(lines).toEqual(["stripe was asked POST /v1/customers", "easypost was asked POST /easypost/v2/addresses"]);
   });
 });

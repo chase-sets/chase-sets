@@ -1027,6 +1027,24 @@ fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
     }
 }
 
+/// So that a context this host gains is tried in the browser suites that it answers alone.
+#[test]
+fn the_development_stack_knows_every_context() {
+    let listed = include_str!("../../../../scripts/dev-native-api.mjs")
+        .split_once("export const contextsInNoPreview = [")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .expect("the list")
+        .0
+        .replace("healthContext", "\"platform-health\"");
+    let mut known: Vec<_> = listed.split('"').skip(1).step_by(2).collect();
+    let previews = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").expect("previews name some");
+    known.extend(previews.split(','));
+    known.sort_unstable();
+    let mut all: Vec<_> = CONTEXTS.iter().map(|one| one.mount.name).collect();
+    all.sort_unstable();
+    assert_eq!(known, all);
+}
+
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);

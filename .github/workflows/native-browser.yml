@@ -25,7 +25,7 @@ on:
           - admin
           - public
       contexts:
-        description: What the host answers, by comma. "preview" stands for all that a preview's host answers.
+        description: What the host answers, by comma. "preview" stands for all that a preview's host answers, "all" for all that it can.
         required: true
         default: preview
         type: string

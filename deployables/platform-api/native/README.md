@@ -808,11 +808,13 @@ Besides the routes that are left to it, this host needs first:
 ## In the development stack
 
 `CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
-contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
+contexts it names; `preview` stands for all that a preview's host answers and `all` for all that this build can. Unset, the stack has the
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
 `PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
 `platform-health`: the browser tests wait until the API says that it is ready. Streams of events are counted
-where the TypeScript API counts them, so the host answers those of the contexts it has too.
+where the TypeScript API counts them, so the host answers those of the contexts it has too. With `all` it asks
+stand-ins for Stripe and EasyPost (`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse
+everything and say in their log what they were asked.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
