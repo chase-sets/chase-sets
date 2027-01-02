@@ -151,14 +151,16 @@ describe("MTGJSON's sets of the decks", () => {
     return { adapter, fetch, imported };
   };
 
-  it.each([{ setName: "WC97" }, { setCode: " wc97 " }, { setCode: "WC97-JK" }, { setCode: "WC97", uuid: "u1" }])(
-    "gives no cards for %o, and is not asked",
-    async (values) => {
-      const { fetch, imported } = over();
-      await expect(imported(mtgjsonCards, values)).rejects.toThrow(refusal);
-      expect(fetch).not.toHaveBeenCalled();
-    },
-  );
+  it.each<Readonly<Record<string, string>>>([
+    { setName: "WC97" },
+    { setCode: " wc97 " },
+    { setCode: "WC97-JK" },
+    { setCode: "WC97", uuid: "u1" },
+  ])("gives no cards for %o, and is not asked", async (values) => {
+    const { fetch, imported } = over();
+    await expect(imported(mtgjsonCards, values)).rejects.toThrow(refusal);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it("gives no cards of any of the nine, and still gives each as a set", async () => {
     const { adapter, imported } = over();
