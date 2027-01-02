@@ -25,6 +25,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -220,6 +224,14 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return { checkpoints: rows, generation: await generation(db) };
+}
 async function variants(db: PgQueryable) {
   return (
     await db.query<{ catalog_item_id: string; blueprint_id: string | null; card_variant: string | null }>(
@@ -335,8 +347,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_ordering_variant_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -358,17 +378,33 @@ it.skipIf(!config)(
         appendTo(item(id), "field-value-set", { fieldId, value });
       const cleared = (id: string, fieldId: unknown = cardVariant) =>
         appendTo(item(id), "field-value-cleared", { fieldId });
-      const ts = (db = inc, c = otherControl, owner = "ordering-variant-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "ordering-variant-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "ordering-variant-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "ordering-variant-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
+      const synced = (label: string) =>
+        recorded
+          .ran(label, () =>
+            leased(otherControl, "ordering-variant-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(inc, source).group, ctx);
+              return "completed";
+            }),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
       async function parity() {
         expect(await variants(native)).toEqual(await variants(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
       }
       /** What an item's row keeps: its Blueprint and its Card Variant. */
       const row = async (id: string) => {
@@ -388,26 +424,15 @@ it.skipIf(!config)(
           steps.push(await probe({ step: "recover" }));
         return steps.join(",");
       };
-      const settleIncumbent = async () => {
-        let settled = "completed";
-        await leased(otherControl, "ordering-variant-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
-        return settled;
-      };
       const loseMarkers = async () => {
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
       };
-      const retryIncumbent = async (streamId: string) =>
-        String(
-          (
-            await leased(otherControl, "ordering-variant-incumbent", (ctx) =>
-              incumbent(inc, source).runner.retryBlockedStream(streamId, ctx),
-            )
-          ).state,
+      const retryIncumbent = (label: string, streamId: string) =>
+        recorded.ran(label, () =>
+          leased(otherControl, "ordering-variant-incumbent", async (ctx) =>
+            String((await incumbent(inc, source).runner.retryBlockedStream(streamId, ctx)).state),
+          ),
         );
       /** The streams still blocked. A retried one keeps its row, as resolved. */
       const blocked = async () =>
@@ -419,6 +444,7 @@ it.skipIf(!config)(
         );
 
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone) expect(await recoverUntilSettled(probe)).toMatch(/completed$/u);
         note("empty", await probe());
         // Each fact keeps its own column, in whichever order they come.
         await blueprint("whole", "bpr_card");
@@ -438,7 +464,7 @@ it.skipIf(!config)(
         await variant("rare", "Rare", catalogSeedIds.fields.rarity);
         await appendTo(item("whole"), "published", {});
         note("a", await probe());
-        await ts();
+        await ts("a");
         await parity();
         expect(await row("whole")).toEqual(["bpr_card", "Reverse Holo"]);
         expect(await row("first")).toEqual(["bpr_card", " Holo\u00a0"]);
@@ -461,7 +487,7 @@ it.skipIf(!config)(
         await appendTo(item("missing"), "blueprint-assigned", {});
         await appendTo(item("missing"), "field-value-set", { fieldId: cardVariant });
         note("o", await probe());
-        await ts();
+        await ts("o");
         await parity();
         for (let index = 0; index < 7; index++) expect(await row(`odd-${index}`)).toEqual([null, null]);
         expect(await row("missing")).toEqual([null, null]);
@@ -472,8 +498,7 @@ it.skipIf(!config)(
         for (let index = 0; index < 1_100; index++) await variant(`many-${index % 40}`, `Variant ${index}`);
         for (let step = 1; (await checkpoint(native))?.pos !== String(head) && step < 20; step++)
           note(`m-${step}`, await probe());
-        await ts();
-        for (let step = 0; (await checkpoint(inc))?.pos !== String(head) && step < 20; step++) await ts();
+        for (let step = 1; (await checkpoint(inc))?.pos !== String(head) && step < 20; step++) await ts(`m-${step}`);
         await parity();
         expect(await row("many-39")).toEqual([null, "Variant 1079"]);
         console.info("m: more facts than a page holds");
@@ -481,20 +506,35 @@ it.skipIf(!config)(
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await variant("whole", "incumbent");
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control)).processed));
+        if (recorded.alone) await probe();
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await checkpoint(native)).toMatchObject({ owner: "ordering-variant-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ owner: "ordering-variant-incumbent" });
         await variant("whole", "native");
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ owner: "ordering-variant-native" });
-        await ts();
+        await ts("b");
         await parity();
         expect(await row("whole")).toEqual(["bpr_card", "native"]);
         // A worker that holds the lease keeps the runner out.
         note("b-contended", await leased(control, "another-worker", () => probe()));
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A checkpoint set back delivers facts again, here fewer than a page holds. The ledger has them, so
+        // nothing changes.
+        const delivered = await variants(native);
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=$1::bigint`, [head - 30]);
+        note("r", await probe());
+        await ts("r");
+        await parity();
+        expect(await variants(native)).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // A server crash empties the unlogged table and its marker. Both sides replay
         // to the same rows and settle revision 1. A stray row stays: the reset only replays.
@@ -505,14 +545,13 @@ it.skipIf(!config)(
         }
         await loseMarkers();
         note("f-steps", await recoverUntilSettled(probe));
-        note("f-incumbent", await settleIncumbent());
+        note("f-incumbent", await synced("f"));
         await parity();
         expect(await row("stray")).toEqual([null, null]);
         for (const db of [native, inc])
           await db.query("DELETE FROM ordering_catalog_card_variants WHERE catalog_item_id='stray'");
         expect(await variants(native)).toEqual(kept);
         note("f-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: a replay settles revision 1 with the incumbent's rows");
@@ -539,7 +578,7 @@ it.skipIf(!config)(
         const good = head;
         const busy = await variant("busy", "Holo");
         note("t-native", await probe());
-        await expect(ts()).rejects.toThrow();
+        await expect(ts("t")).rejects.toThrow();
         for (const db of [native, inc]) {
           expect(await checkpoint(db)).toMatchObject({ pos: String(good) });
           expect((await ledger(db)).at(-1)).toMatchObject({ global_position: String(busy), status: "transient" });
@@ -547,19 +586,19 @@ it.skipIf(!config)(
         }
         await refuse("refused", "23514");
         note("t-again", await probe());
-        await ts();
+        await ts("t-again");
         await parity();
         await variant("refused", "Holo");
         await blueprint("refused", "bpr_card");
         await variant("first", "moved");
         note("d", await probe());
-        await ts();
+        await ts("d");
         await parity();
         note("d-blocked", await blocked());
         expect(await row("refused")).toBeUndefined();
         expect(await row("first")).toEqual(["bpr_card", "moved"]);
         note("d-retry", await probe({ retry: item("refused") }));
-        note("d-retry-incumbent", await retryIncumbent(item("refused")));
+        note("d-retry-incumbent", await retryIncumbent("d-retry", item("refused")));
         await parity();
         console.info("t, d: a refusal for now holds the group; one for good quarantines the item");
 
@@ -568,21 +607,19 @@ it.skipIf(!config)(
         // in order, and both rebuilds complete.
         await loseMarkers();
         note("e-steps", await recoverUntilSettled(probe));
-        note("e-incumbent", await settleIncumbent());
+        note("e-incumbent", await synced("e"));
         note("e-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         for (const db of [native, inc])
           await db.query(
             "DROP TRIGGER refuse_variant ON ordering_catalog_card_variants; DROP FUNCTION refuse_variant()",
           );
         note("e-retry", await probe({ retry: item("refused") }));
-        note("e-retry-incumbent", await retryIncumbent(item("refused")));
+        note("e-retry-incumbent", await retryIncumbent("e-retry", item("refused")));
         note("e-again", await recoverUntilSettled(probe));
-        note("e-again-incumbent", await settleIncumbent());
+        note("e-again-incumbent", await synced("e-again"));
         await parity();
         expect(await row("refused")).toEqual(["bpr_card", "Holo"]);
-        expect(await generation(native)).toEqual(await generation(inc));
         console.info("e: a blocked stream holds the rebuild open until it is retried");
 
         // A payload that is no object stalls both groups before the fact until
@@ -596,13 +633,13 @@ it.skipIf(!config)(
         await payload("[]");
         note("s-data", await probe());
         let refused = "applied";
-        await ts().catch(() => {
+        await ts("s-data").catch(() => {
           refused = "stalled";
         });
         note("s-data-incumbent", refused);
         await payload(JSON.stringify({ fieldId: cardVariant, value: "mended" }));
         note("s-mended", await probe());
-        await ts();
+        await ts("s-mended");
         await parity();
         expect(await row("whole")).toEqual(["bpr_card", "mended"]);
         console.info("s: a payload that is no object stalls");
@@ -617,11 +654,11 @@ it.skipIf(!config)(
         await appendTo(stray, "blueprint-assigned", { blueprintId: "bpr_card" });
         await variant("first", "last");
         note("q", await probe());
-        await ts();
+        await ts("q");
         await parity();
         note("q-blocked", await blocked());
         note("q-retry", await probe({ retry: stray }));
-        note("q-retry-incumbent", await retryIncumbent(stray));
+        note("q-retry-incumbent", await retryIncumbent("q-retry", stray));
         note("q-retry-none", await probe({ retry: item("none-blocked") }));
         await parity();
         console.info("q: a stream that is not an item's is quarantined");
@@ -643,9 +680,10 @@ it.skipIf(!config)(
         "m-9=applied 947 100",
         "m-10=applied 1047 100",
         "m-11=applied 1147 100",
-        "b-incumbent=1",
+        ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 1149 1",
         "b-contended=contended",
+        "r=applied 1149 30",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
@@ -677,6 +715,7 @@ it.skipIf(!config)(
         "q-retry-incumbent=still-blocked",
         "q-retry-none=already resolved",
       ]);
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }

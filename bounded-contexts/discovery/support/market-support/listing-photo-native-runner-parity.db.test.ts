@@ -24,6 +24,11 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
+import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
@@ -38,6 +43,9 @@ const key = identity + ":marketplace:v1";
 const leaseName = "projection-group:discovery." + identity;
 const roles = ["photo_source_reader", "photo_target_writer", "photo_lease_writer"] as const;
 const schemas = ["photo_events", "photo_native", "photo_control", "photo_incumbent", "incumbent_control"] as const;
+const eventTypes = ["photos-added", "photo-classified", "photo-replaced", "photo-removed", "photos-reordered"].map(
+  (type) => "marketplace.listing." + type,
+);
 
 function configuration() {
   const url = process.env.DISCOVERY_PHOTO_RUNNER_URL,
@@ -201,6 +209,14 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return { checkpoints: rows, generation: await generation(db) };
+}
 async function decisions(db: PgQueryable) {
   return (
     await db.query(
@@ -255,6 +271,15 @@ async function quarantineDetail(db: PgQueryable) {
   };
 }
 type ProbeInput = { retry?: string; step?: "recover" | "rebuild" };
+
+async function generation(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [identity],
+    )
+  ).rows[0];
+}
 
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -326,9 +351,24 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href, marketplace: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { native, control, inc, otherControl } = fixture;
+      const { native, control, otherControl } = fixture;
       const source = schemaPool(pools.marketplace, "photo_events");
-      const store = createPostgresEventStore({ pool: source });
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      // Recorded far ahead of any clock, which both sides take for a recent fact, so that the times are the same
+      // on every run.
+      const identities = fixedEventIdentity();
+      const store = createPostgresEventStore({
+        pool: source,
+        createEventId: identities.createEventId,
+        now: () => identities.now().replace("2026", "2099") as IsoUtcTimestamp,
+      });
       const context = {
         tenantId: "tnt_photo_fixture",
         audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
@@ -362,19 +402,25 @@ it.skipIf(!config)(
             [marketplaceKey, String(marker)],
           );
       }
-      const ts = (db = inc, c = otherControl, owner = "photo-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "photo-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
       // The incumbent's pass over a waiting fact throws its dependency wait.
-      const tsWaiting = (db = inc, c = otherControl) =>
-        ts(db, c).then(
-          (r) => "processed " + r.processed,
+      const tsWaiting = (label: string) =>
+        ts(label).then(
+          (processed) => "processed " + processed,
           (e: unknown) => (e instanceof Error && /has not applied/u.test(e.message) ? "waits" : "threw " + String(e)),
         );
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "photo-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "photo-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
 
       // The same Discovery listings on both targets: one an item page shows,
       // one only its own page shows (its seller is Away), and hidden ones.
@@ -399,6 +445,7 @@ it.skipIf(!config)(
         expect(await outbox(native)).toEqual(await outbox(inc));
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         for (const row of await outbox(native)) expect(row.payload_bytes).toBe(row.stored_bytes);
       }
@@ -408,6 +455,11 @@ it.skipIf(!config)(
         return receipt;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone)
+          for (let i = 0, step = ""; step !== "completed"; i++) {
+            step = await probe({ step: "recover" });
+            expect(i < 8 && ["reset", "completed"].includes(step), step).toBe(true);
+          }
         note("empty", await probe({}));
         // Every photo type, every visibility, a Listing Discovery never saw and
         // an unread type, all applied by Marketplace.
@@ -423,7 +475,7 @@ it.skipIf(!config)(
         await append("marketplace.listing-lst_vis", "marketplace.listing.renamed");
         await marketplace(head);
         note("a", await probe({}));
-        await ts();
+        await ts("a");
         await parity();
         note("a-patches", (await outbox(native)).map((r) => r.patch_key + "@" + r.topics).join(" "));
         note("a-notified", (await decisions(native)).map((d) => d.listing_id + ":" + d.notified).join(" "));
@@ -433,16 +485,30 @@ it.skipIf(!config)(
         await photo("lst_vis", "photo-replaced");
         await marketplace(head);
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control, "photo-incumbent")).processed));
+        if (recorded.alone) await probe({});
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await checkpoint(native)).toMatchObject({ owner: "photo-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ owner: "photo-incumbent" });
         await photo("lst_away");
         await marketplace(head);
         note("b-native", await probe({}));
         expect(await checkpoint(native)).toMatchObject({ owner: "photo-native" });
-        await ts();
+        await ts("b");
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = [await decisions(native), await outbox(native)];
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        note("r", await probe({}));
+        await ts("r");
+        await parity();
+        expect([await decisions(native), await outbox(native)]).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // Marketplace has not applied the fact: behind, its stream blocked, or
         // its recovery marker lost. Both wait without deciding, then apply.
@@ -452,12 +518,12 @@ it.skipIf(!config)(
           note(label + "-native", await probe({}));
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           expect((await ledger(native)).at(-1)).toMatchObject({ global_position: String(at), status: "transient" });
-          note(label + "-incumbent", await tsWaiting());
+          note(label + "-incumbent", await tsWaiting(label));
           expect(await decisions(native)).toEqual(await decisions(inc));
           await source.query("DELETE FROM event_projection_blocked_streams WHERE projection_key=$1", [marketplaceKey]);
           await marketplace(head);
           note(label + "-resume", await probe({}));
-          await ts();
+          await ts(label + "-resume");
           await parity();
         }
         await waits("c-behind", async (at) => marketplace(at - 1));
@@ -475,12 +541,12 @@ it.skipIf(!config)(
         // A fact past the window is dropped before it is read or decided.
         const old = await photo("lst_vis", "photos-reordered");
         await source.query(
-          "UPDATE event_store_events SET recorded_at = recorded_at - interval '6 minutes' WHERE global_position=$1",
+          "UPDATE event_store_events SET recorded_at='2026-07-01T00:00:00Z' WHERE global_position=$1",
           [String(old)],
         );
         await marketplace(head);
         note("d", await probe({}));
-        await ts();
+        await ts("d");
         await parity();
         expect((await decisions(native)).map((d) => d.position)).not.toContain(String(old));
         console.info("d: an old fact is dropped without a decision or patch");
@@ -503,17 +569,19 @@ it.skipIf(!config)(
         await photo("lst_away", "photos-reordered");
         await marketplace(head);
         note("f", await probe({}));
-        await ts();
+        await ts("f");
         note(
           "f-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
         );
         note("f-retry", await probe({ retry: "marketplace.listing-lst_bad" }));
         note("f-retry-none", await probe({ retry: "marketplace.listing-none" }));
-        const retried = await leased(otherControl, "photo-incumbent", (ctx) =>
-          incumbent(inc, source).runner.retryBlockedStream("marketplace.listing-lst_bad", ctx),
+        const retried = await recorded.ran("f-retry", () =>
+          leased(otherControl, "photo-incumbent", async (ctx) =>
+            String((await incumbent(inc, source).runner.retryBlockedStream("marketplace.listing-lst_bad", ctx)).state),
+          ),
         );
-        note("f-retry-incumbent", retried.state);
+        note("f-retry-incumbent", retried);
         // The rebuild re-recorded the native ledger; compare what both still hold.
         expect(await decisions(native)).toEqual(await decisions(inc));
         expect(await outbox(native)).toEqual(await outbox(inc));
@@ -526,8 +594,9 @@ it.skipIf(!config)(
         "a=applied 10 9",
         "a-patches=listing-photos:lst_vis@item:cat_1,listing:lst_vis listing-photos:lst_vis@item:cat_1,listing:lst_vis listing-photos:lst_away@listing:lst_away listing-photos:lst_unpriced@listing:lst_unpriced",
         "a-notified=lst_vis:true lst_vis:true lst_away:true lst_unpriced:true lst_paused:false lst_gone:false lst_held:false lst_unmeasured:false lst_ghost:false",
-        "b-incumbent=1",
+        ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 12 1",
+        "r=applied 12 11",
         "c-behind-native=page refused",
         "c-behind-incumbent=waits",
         "c-behind-resume=applied 13 1",
@@ -546,6 +615,7 @@ it.skipIf(!config)(
         "f-retry-none=already resolved",
         "f-retry-incumbent=still-blocked",
       ]);
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }

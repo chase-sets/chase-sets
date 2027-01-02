@@ -25,6 +25,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import { module as fulfillment } from "@chase-sets/fulfillment";
 import { module as ordering } from "@chase-sets/ordering";
 import { module as support } from "@chase-sets/platform-operations";
@@ -247,6 +251,14 @@ async function checkpoint(db: PgQueryable, g: Group) {
   return rows[0];
 }
 // Every column of every table the groups write, times as the server renders them.
+// Where each checkpoint and its recovery marker stand.
+async function checkpoints(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return rows;
+}
 async function rows(db: PgQueryable) {
   const all: Record<string, unknown[]> = {};
   for (const table of tables)
@@ -360,8 +372,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_dispute_report_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -388,20 +408,27 @@ it.skipIf(!config)(
           disputedAt: at(hours),
           ...more,
         });
-      const ts = (g: Group, db = inc, c = otherControl, owner = "dispute-report-incumbent") =>
-        leased(c, g, owner, (ctx) => incumbent(db, source, g).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const g of all)
-        for (const [db, c] of [
-          [inc, otherControl],
-          [native, control],
-        ] as const)
-          await leased(c, g, "dispute-report-setup", (ctx) =>
-            rebuildProjectionGroup(incumbent(db, source, g).group, ctx),
-          );
+      const pass = async (g: Group, db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, g, "dispute-report-incumbent", (ctx) =>
+            incumbent(db, source, g).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (g: Group, label: string) => recorded.ran(`${label} ${g}`, () => pass(g, inc, otherControl));
+      const rebuilt = (g: Group, db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, g, "dispute-report-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source, g).group, ctx);
+        });
+      for (const g of all) {
+        await recorded.ran(`setup ${g}`, () => rebuilt(g, inc, otherControl));
+        if (!recorded.alone) await rebuilt(g, native, control);
+      }
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        expect(await checkpoints(native)).toEqual(await checkpoints(inc));
+        for (const g of all) expect(await generation(native, g)).toEqual(await generation(inc, g));
       }
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
@@ -411,7 +438,7 @@ it.skipIf(!config)(
       async function round(label: string, probe: (input: ProbeInput) => Promise<string>) {
         for (const g of all) {
           note(label + "-" + g, await probe({ group: g }));
-          await ts(g);
+          await ts(g, label);
         }
         await parity();
       }
@@ -432,6 +459,7 @@ it.skipIf(!config)(
           .join(", ");
 
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone) for (const g of all) expect(await recoverUntilSettled(g, probe)).toMatch(/completed$/u);
         note("empty", await probe({ group: "ordering" }));
         // A dispute of two orders, one listed twice, that is won; an inquiry that closes, one that becomes a dispute
         // and is lost, and one whose bank says so only by the lifecycle; and one without an id of its own.
@@ -471,9 +499,13 @@ it.skipIf(!config)(
           // Hand the leased checkpoint to the incumbent on the native target and back.
           await disputed("handed_" + g, 1, "needs_response");
           const before = await token(control, g);
-          note("b-" + g + "-incumbent", String((await ts(g, native, control)).processed));
+          // Without TypeScript nothing is handed to it.
+          if (recorded.alone) await probe({ group: g });
+          else {
+            note("b-" + g + "-incumbent", String(await pass(g, native, control)));
+            expect(await checkpoint(native, g)).toMatchObject({ owner: "dispute-report-incumbent" });
+          }
           expect(BigInt((await token(control, g))!)).toBeGreaterThan(BigInt(before!));
-          expect(await checkpoint(native, g)).toMatchObject({ owner: "dispute-report-incumbent" });
           await disputed("handed_" + g, 2, "won");
           note("b-" + g, await probe({ group: g }));
           expect(await checkpoint(native, g)).toMatchObject({ owner: "dispute-report-native" });
@@ -481,22 +513,30 @@ it.skipIf(!config)(
         await round("b-all", probe);
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = await rows(native);
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        await round("r", probe);
+        expect(await rows(native)).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
+
         // A lost recovery marker makes the native step replay over the kept rows and settle revision 1, as the
         // incumbent's own sync does on its target. An operator's rebuild replays a current group the same way.
         for (const g of all) {
           for (const db of [native, inc])
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keyOf(g)]);
           note("f-" + g, await recoverUntilSettled(g, probe));
-          await leased(otherControl, g, "dispute-report-incumbent", (ctx) =>
-            syncProjectionGroup(incumbent(inc, source, g).group, ctx),
+          await recorded.ran(`f ${g}`, () =>
+            leased(otherControl, g, "dispute-report-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(inc, source, g).group, ctx);
+            }),
           );
           expect(await generation(native, g)).toEqual(await generation(inc, g));
           note("f-" + g + "-current", await probe({ group: g, step: "recover" }));
           note("g-" + g, await recoverUntilSettled(g, probe, await probe({ group: g, step: "rebuild" })));
-          await leased(otherControl, g, "dispute-report-incumbent", (ctx) =>
-            rebuildProjectionGroup(incumbent(inc, source, g).group, ctx),
-          );
-          expect(await generation(native, g)).toEqual(await generation(inc, g));
+          await recorded.ran(`g ${g}`, () => rebuilt(g, inc, otherControl));
         }
         await parity();
         console.info("f: a lost marker and an operator's rebuild replay over the kept rows");
@@ -520,10 +560,14 @@ it.skipIf(!config)(
         );
         for (const g of all) {
           note("d-retry-" + g, await probe({ group: g, retry: "payments.payment-pay_untimed" }));
-          const retried = await leased(otherControl, g, "dispute-report-incumbent", (ctx) =>
-            incumbent(inc, source, g).runner.retryBlockedStream("payments.payment-pay_untimed", ctx),
+          const retried = await recorded.ran(`d-retry ${g}`, () =>
+            leased(otherControl, g, "dispute-report-incumbent", async (ctx) =>
+              String(
+                (await incumbent(inc, source, g).runner.retryBlockedStream("payments.payment-pay_untimed", ctx)).state,
+              ),
+            ),
           );
-          note("d-retry-" + g + "-incumbent", String(retried.state));
+          note("d-retry-" + g + "-incumbent", retried);
         }
         note("d-retry-none", await probe({ group: "ordering", retry: "payments.payment-pay_won" }));
         await parity();
@@ -541,15 +585,18 @@ it.skipIf(!config)(
         "c-ordering=applied 22 11",
         "c-support=applied 22 11",
         "c-states=dp_again open, dp_asked open, dp_closed won, dp_lost lost, dp_nobody open, dp_tied lost, dp_won won, pay_unnamed-dispute open",
-        "b-fulfillment-incumbent=1",
+        ...(recorded.alone ? [] : ["b-fulfillment-incumbent=1"]),
         "b-fulfillment=applied 24 1",
-        "b-ordering-incumbent=3",
+        ...(recorded.alone ? [] : ["b-ordering-incumbent=3"]),
         "b-ordering=applied 26 1",
-        "b-support-incumbent=5",
+        ...(recorded.alone ? [] : ["b-support-incumbent=5"]),
         "b-support=applied 28 1",
         "b-all-fulfillment=applied 28 4",
         "b-all-ordering=applied 28 2",
         "b-all-support=applied 28 0",
+        "r-fulfillment=applied 28 27",
+        "r-ordering=applied 28 27",
+        "r-support=applied 28 27",
         "f-fulfillment=reset,completed",
         "f-fulfillment-current=current",
         "g-fulfillment=reset,completed",
@@ -571,6 +618,7 @@ it.skipIf(!config)(
         "d-retry-support-incumbent=still-blocked",
         "d-retry-none=already resolved",
       ]);
+      await recorded.finish(["payments.payment-disputed"]);
     } finally {
       await closeMultiContextTestPools(pools);
     }

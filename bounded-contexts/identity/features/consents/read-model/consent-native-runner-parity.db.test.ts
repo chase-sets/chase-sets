@@ -26,6 +26,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -238,6 +242,14 @@ async function checkpoint(g: Group, db: PgQueryable) {
   );
   return rows[0];
 }
+// Where each checkpoint and its recovery marker stand.
+async function checkpoints(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return rows;
+}
 // Timestamps as the server renders them, in byte order so a padded id sorts
 // the same under any collation.
 async function rows(g: Group, db: PgQueryable) {
@@ -361,8 +373,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const record = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = record.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_consent_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -384,20 +404,29 @@ it.skipIf(!config)(
         } as JsonObject);
       const withdrawn = (consentId: string, payload: Record<string, unknown>) =>
         appendTo(stream(consentId), "identity.consent.withdrawn", { consentId, ...payload } as JsonObject);
-      const ts = (g: Group, db = inc, c = otherControl, owner = "consent-incumbent") =>
-        leased(g, c, owner, (ctx) => incumbent(g, db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const g of groupNames)
-        for (const [db, c] of [
-          [inc, otherControl],
-          [native, control],
-        ] as const)
-          await leased(g, c, "consent-setup", (ctx) => rebuildProjectionGroup(incumbent(g, db, source).group, ctx));
+      const pass = async (g: Group, db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(g, c, "consent-incumbent", (ctx) =>
+            incumbent(g, db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (g: Group, label: string) => record.ran(`${label} ${g}`, () => pass(g, inc, otherControl));
+      const rebuilt = (g: Group, db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(g, c, "consent-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(g, db, source).group, ctx);
+        });
+      for (const g of groupNames) {
+        await record.ran(`setup ${g}`, () => rebuilt(g, inc, otherControl));
+        if (!record.alone) await rebuilt(g, native, control);
+      }
       async function parity() {
         for (const g of groupNames) {
           expect(await rows(g, native)).toEqual(await rows(g, inc));
           expect(await ledger(g, native)).toEqual(await ledger(g, inc));
           expect(await quarantineDetail(g, native)).toEqual(await quarantineDetail(g, inc));
+          expect(await generation(g, native)).toEqual(await generation(g, inc));
         }
+        expect(await checkpoints(native)).toEqual(await checkpoints(inc));
       }
       const receipts: Record<Group, string[]> = { consent: [], current: [] };
       const note = (g: Group, label: string, receipt: string) => {
@@ -412,18 +441,21 @@ it.skipIf(!config)(
           steps.push(await probe(g, { step: "recover" }));
         return steps.join(",");
       };
-      const incumbentSync = async (g: Group) => {
-        let settled = "completed";
-        await leased(g, otherControl, "consent-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(g, inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
-        return settled;
-      };
+      const incumbentSync = (g: Group, label: string) =>
+        record
+          .ran(`${label} ${g}`, () =>
+            leased(g, otherControl, "consent-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(g, inc, source).group, ctx);
+              return "completed";
+            }),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
 
       await withProbe(config, fixture.passwords, async (probe) => {
-        for (const g of groupNames) note(g, "empty", await probe(g));
+        for (const g of groupNames) {
+          if (record.alone) expect(await recoverUntilSettled(probe, g)).toMatch(/completed$/u);
+          note(g, "empty", await probe(g));
+        }
         // A user consent; an account consent inferred from its id with the
         // legacy policy and the event's time; an explicit account subject over
         // a user id, a blank policy key and a numeric version; a padded consent
@@ -468,7 +500,7 @@ it.skipIf(!config)(
         await appendTo(stream("con_1"), "identity.consent.viewed", { consentId: "con_1" });
         for (const g of groupNames) {
           note(g, "a", await probe(g));
-          await ts(g);
+          await ts(g, "a");
         }
         await parity();
         expect(
@@ -510,8 +542,12 @@ it.skipIf(!config)(
         await withdrawn("con_5", { subjectType: "user", userId: "usr_1", policyKey: "terms" });
         const before = await Promise.all(groupNames.map((g) => token(g, control)));
         for (const g of groupNames) {
-          note(g, "b-incumbent", String((await ts(g, native, control)).processed));
-          expect(await checkpoint(g, native)).toMatchObject({ owner: "consent-incumbent" });
+          // Without TypeScript nothing is handed to it.
+          if (record.alone) await probe(g);
+          else {
+            note(g, "b-incumbent", String(await pass(g, native, control)));
+            expect(await checkpoint(g, native)).toMatchObject({ owner: "consent-incumbent" });
+          }
         }
         const handedOver = await Promise.all(groupNames.map((g) => token(g, control)));
         handedOver.forEach((t, i) => expect(BigInt(t!)).toBeGreaterThan(BigInt(before[i]!)));
@@ -519,12 +555,25 @@ it.skipIf(!config)(
         for (const g of groupNames) {
           note(g, "b-native", await probe(g));
           expect(await checkpoint(g, native)).toMatchObject({ owner: "consent-native" });
-          await ts(g);
+          await ts(g, "b");
         }
         const handedBack = await Promise.all(groupNames.map((g) => token(g, control)));
         handedBack.forEach((t, i) => expect(BigInt(t!)).toBeGreaterThan(BigInt(handedOver[i]!)));
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = [await rows("consent", native), await rows("current", native)];
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        for (const g of groupNames) {
+          note(g, "r", await probe(g));
+          await ts(g, "r");
+        }
+        await parity();
+        expect([await rows("consent", native), await rows("current", native)]).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // A lost recovery marker makes the native step truncate and replay to
         // the incumbent's rows, then settle revision 1, as the incumbent's own
@@ -541,14 +590,13 @@ it.skipIf(!config)(
         }
         for (const g of groupNames) {
           note(g, "f-steps", await recoverUntilSettled(probe, g));
-          note(g, "f-incumbent", await incumbentSync(g));
+          note(g, "f-incumbent", await incumbentSync(g, "f"));
         }
         await parity();
         expect((await rows("consent", native)).map((c) => c.consent_id)).not.toContain("con_stray");
         expect((await rows("current", native)).map((c) => c.consent_id)).not.toContain("con_stray");
         for (const g of groupNames) {
           note(g, "f-generation", JSON.stringify(await generation(g, native)));
-          expect(await generation(g, native)).toEqual(await generation(g, inc));
           note(g, "f-current", await probe(g, { step: "recover" }));
           note(g, "f-after", await probe(g));
         }
@@ -594,7 +642,7 @@ it.skipIf(!config)(
         await recorded("con_7", { userId: "usr_7", recordedAt: "2026-12-10T00:00:00.000Z" });
         for (const g of groupNames) {
           note(g, "d", await probe(g));
-          await ts(g);
+          await ts(g, "d");
         }
         await parity();
         expect((await rows("consent", native)).find((c) => c.consent_id === "con_3")).toMatchObject({
@@ -612,10 +660,12 @@ it.skipIf(!config)(
           // still fails; retry counts match too.
           note(g, "d-retry", await probe(g, { retry: stream("con_4") }));
           note(g, "d-retry-none", await probe(g, { retry: stream("none_blocked") }));
-          const retried = await leased(g, otherControl, "consent-incumbent", (ctx) =>
-            incumbent(g, inc, source).runner.retryBlockedStream(stream("con_4"), ctx),
+          const retried = await record.ran(`d-retry ${g}`, () =>
+            leased(g, otherControl, "consent-incumbent", async (ctx) =>
+              String((await incumbent(g, inc, source).runner.retryBlockedStream(stream("con_4"), ctx)).state),
+            ),
           );
-          note(g, "d-retry-incumbent", String(retried.state));
+          note(g, "d-retry-incumbent", retried);
         }
         await parity();
         console.info("d: handler throws and PostgreSQL rejections quarantine the same streams; retries match");
@@ -626,7 +676,7 @@ it.skipIf(!config)(
           for (const db of [native, inc])
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key(g)]);
           note(g, "e-steps", await recoverUntilSettled(probe, g));
-          note(g, "e-incumbent", await incumbentSync(g));
+          note(g, "e-incumbent", await incumbentSync(g, "e"));
           const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
           expect(await generation(g, native)).toEqual(stalledGeneration);
           expect(await generation(g, inc)).toEqual(stalledGeneration);
@@ -641,8 +691,9 @@ it.skipIf(!config)(
         "empty=applied 0 0",
         // The stream and type filters pass over two facts.
         "a=applied 11 9",
-        "b-incumbent=1",
+        ...(record.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 13 1",
+        "r=applied 13 11",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
@@ -670,6 +721,7 @@ it.skipIf(!config)(
           groups.current.identity,
         ),
       });
+      await record.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }

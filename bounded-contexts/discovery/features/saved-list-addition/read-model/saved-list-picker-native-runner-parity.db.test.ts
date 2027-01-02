@@ -23,6 +23,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -37,6 +41,17 @@ const key = identity + ":collections:v1";
 const leaseName = "projection-group:discovery." + identity;
 const roles = ["picker_source_reader", "picker_target_writer", "picker_lease_writer"] as const;
 const schemas = ["picker_events", "picker_native", "picker_control", "picker_incumbent", "incumbent_control"] as const;
+const eventTypes = [
+  "created",
+  "details-changed",
+  "visibility-changed",
+  "cover-changed",
+  "line-added",
+  "line-changed",
+  "line-removed",
+  "line-reordered",
+  "archived",
+].map((type) => "collections.saved-list." + type);
 
 function configuration() {
   const url = process.env.DISCOVERY_PICKER_RUNNER_URL,
@@ -193,6 +208,14 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription' ORDER BY 1`,
+  );
+  return { checkpoints: rows, generation: await generation(db) };
+}
 async function rows(db: PgQueryable) {
   // Timestamps as the server renders them, to the microsecond.
   return (
@@ -334,8 +357,16 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
-      const store = createPostgresEventStore({ pool: source });
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        native,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
+      const store = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const context = {
         tenantId: "tnt_picker_fixture",
         audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
@@ -351,20 +382,32 @@ it.skipIf(!config)(
         head = Number(fact!.globalPosition);
         return head;
       }
-      const ts = (db = inc, c = otherControl, owner = "picker-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const)
-        await leased(c, "picker-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "picker-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
+      const rebuild = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "picker-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      await recorded.ran("setup", () => rebuild(inc, otherControl));
+      if (!recorded.alone) await rebuild(native, control);
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
       }
 
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone)
+          for (let i = 0, step = ""; step !== "completed"; i++) {
+            step = await probe({ step: "recover" });
+            expect(i < 6 && ["reset", "completed"].includes(step), step).toBe(true);
+          }
         expect(await probe({ checkpoint: 0, processed: 0 })).toBe("matched");
         // Every subscribed fact, with the timestamp spellings PostgreSQL accepts
         // from the incumbent's text bind: offsets, fractions and a space separator.
@@ -403,7 +446,7 @@ it.skipIf(!config)(
         });
         expect(await probe({ checkpoint: head + 1, processed: 13 })).toBe("matched");
         head += 1;
-        expect((await ts()).processed).toBe(13);
+        expect(await ts("a")).toBe(13);
         await parity();
         const [a, b] = await rows(native);
         expect(a).toMatchObject({
@@ -429,17 +472,32 @@ it.skipIf(!config)(
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await append("b", "details-changed", { title: "Incumbent", changedAt: "2026-04-01T00:00:00Z" });
         const before = await token(control);
-        expect((await ts(native, control, "picker-incumbent")).processed).toBe(1);
+        // Without TypeScript nothing is handed to it.
+        if (recorded.alone) expect(await probe({ checkpoint: head, processed: 1 })).toBe("matched");
+        else {
+          expect(await pass(native, control)).toBe(1);
+          expect(await checkpoint(native)).toMatchObject({ pos: String(head), owner: "picker-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ pos: String(head), owner: "picker-incumbent" });
         await append("b", "details-changed", { title: "Native", changedAt: "2026-04-02T00:00:00Z" });
         const handedBack = await token(control);
         expect(await probe({ checkpoint: head, processed: 1 })).toBe("matched");
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ pos: String(head), owner: "picker-native" });
-        await ts();
+        await ts("c");
         await parity();
         console.info("c: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A checkpoint set back delivers every fact again. The ledger has them, so nothing changes.
+        const delivered = await rows(native);
+        for (const db of [native, inc])
+          for (const table of ["event_subscription_checkpoints", "event_projection_recovery_markers"])
+            await db.query(`UPDATE ${table} SET last_global_position=0`);
+        expect(await probe({ checkpoint: head, processed: 15 })).toBe("matched");
+        await ts("r");
+        await parity();
+        expect(await rows(native)).toEqual(delivered);
+        console.info("r: facts delivered again are not applied again");
 
         // A lost recovery marker (as after a crash) makes the native step reset
         // and replay the group to the incumbent's rows, then settle revision 1.
@@ -493,7 +551,7 @@ it.skipIf(!config)(
         const impossible = head;
         await append("b", "details-changed", { title: "Still moving", changedAt: "2026-03-04T00:00:00Z" });
         expect(await probe({ checkpoint: head, processed: 6 })).toBe("matched");
-        await ts();
+        await ts("b");
         await parity();
         expect(await quarantine(native)).toEqual({
           blocked: [
@@ -540,11 +598,11 @@ it.skipIf(!config)(
         for (let i = 0; i < 6 && !["completed", "current", "recovery refused"].includes(blockedSteps.at(-1) ?? ""); i++)
           blockedSteps.push(await probe({ step: "recover" }));
         let incumbentRebuild = "completed";
-        await leased(otherControl, "picker-incumbent", (ctx) =>
-          rebuildProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          incumbentRebuild = error instanceof Error ? error.constructor.name : "rejected";
-        });
+        await recorded
+          .ran("e", () => rebuild(inc, otherControl))
+          .catch((error: unknown) => {
+            incumbentRebuild = error instanceof Error ? error.constructor.name : "rejected";
+          });
         // The group stays rebuilding on both until an operator resolves the streams.
         const stalled = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(blockedSteps).toEqual(["reset", "recovery refused"]);
@@ -565,6 +623,7 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(await rows(inc));
         console.info("e: " + blockedSteps.join(",") + " with blocked streams");
       });
+      await recorded.finish(eventTypes);
     } finally {
       await closeMultiContextTestPools(pools);
     }
