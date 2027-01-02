@@ -13,6 +13,9 @@ const READS: &[&str] = &[
     "/api/identity/internal/auth/users/{userId}/contact-proof",
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits/{accountId}",
+    // To be ported.
+    "/api/inventory/items/{id}/slab-correction",
+    "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
 ];
 const CHANGES: &[&str] = &[
     // The TypeScript Auth asks Identity these, over this host. They go with it.
@@ -35,6 +38,12 @@ const CHANGES: &[&str] = &[
     "/api/identity/internal/auth/invitations/{invitationId}/verify-acceptance-token",
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
+    // To be ported.
+    "/api/inventory/items/{id}/slab-correction",
+    "/api/inventory/items/{id}/slab-correction/draft",
+    "/api/marketplace/account/listings/{id}/activate-channel",
+    "/api/marketplace/account/listings/{id}/target-price",
+    "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",
 ];
 const LEFT: [(Method, &[&str]); 2] = [(Method::GET, READS), (Method::POST, CHANGES)];
 
@@ -101,7 +110,12 @@ mod tests {
         let known = ruled.chain(left).chain(listed);
         let known = known.map(|(method, path)| format!("{method} {}", shape(path)));
         let known: std::collections::BTreeSet<_> = known.collect();
-        let unknown = routes.iter().filter(|route| !known.contains(**route));
+        // The relay asks for the host's own health below `/api`.
+        let named = |route: &str| match route.strip_prefix("GET /health") {
+            Some(rest) => format!("GET /api/health{rest}"),
+            None => route.to_owned(),
+        };
+        let unknown = routes.iter().filter(|route| !known.contains(&named(route)));
         let unknown: Vec<_> = unknown.collect();
         assert!(
             unknown.is_empty(),
