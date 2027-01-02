@@ -180,6 +180,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,UPDATE ON inventory_channel_sku_links,inventory_channel_sku_fences,inventory_channel_sku_listing_marks
           TO live_exports_inventory_writer;
+        GRANT SELECT,UPDATE ON inventory_channel_sku_form_assertions TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON inventory_import_connector_shadows,inventory_import_batch_job_inputs,
           inventory_import_batch_jobs TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,DELETE ON inventory_import_batches TO live_exports_inventory_writer;
@@ -2436,6 +2437,82 @@ it.skipIf(!config)(
         note("once-settled-reads", ...(await reads("once")));
         await retired("once");
         console.info("once: cards printed in one edition");
+
+        // A question whether a card is raw is taken back by the next export of a seller who said that all
+        // their cards are. It was asked before they did, or for a graded copy they also have.
+        const said = [
+          ["raw", "all-raw"],
+          ["raw-rest", "raw-except-marked"],
+          ["raw-some", "some-graded"],
+          ["raw-unsaid", null],
+        ] as const;
+        const asks = async (
+          store: string,
+          sku: string,
+          over: Readonly<{ reason?: string; marked?: boolean; ignored?: boolean; selection?: readonly unknown[] }> = {},
+        ) => {
+          const { reason = "choose-form", marked = false, ignored = false, selection = [] } = over;
+          await inStock(
+            `INSERT INTO inventory_channel_sku_links
+              (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,dimension_id,
+                question_options,selected_options,seller_selection,seller_marked_slab,ignored,attempts,claim_generation,next_attempt_at,updated_at)
+              VALUES ($1,'tcgplayer',$2,$3,$4,'{}','needs-you',$5,$6::jsonb,'card-raw','form','["raw","graded"]',
+                '[{"dimensionId":"edition","optionId":"first"}]',$7::jsonb,$8,$9,3,2,$10,$10)`,
+            [
+              accountOf(store),
+              sku,
+              store,
+              "1".repeat(64),
+              reason,
+              JSON.stringify({ printing: "Normal", productId: sku }),
+              JSON.stringify(selection),
+              marked,
+              ignored,
+              ago(50),
+            ],
+          );
+        };
+        for (const [store, assertion] of said) {
+          await connected(store);
+          await inStock(
+            `INSERT INTO inventory_channel_sku_form_assertions (account_id,provider_key,assertion,asserted_at,asserted_by,updated_at)
+              VALUES ($1,'tcgplayer',$2,$3,$4,now())`,
+            [accountOf(store), assertion, assertion && ago(20), assertion && "usr_seller"],
+          );
+          await asks(store, "752");
+          await sent(store, "any", live(ago(5), { sku: "751" }));
+        }
+        await asks("raw", "7530");
+        await asks("raw", "753", { selection: confirmed });
+        await asks("raw", "754", { marked: true });
+        await asks("raw", "755", { ignored: true });
+        await asks("raw", "756", { reason: "choose-details" });
+        await asks("raw", "757", { reason: "confirm-raw-listings" });
+        await again("raw-said");
+        for (const [store] of said) note(`${store}-skus`, await skus(store));
+        await sent("raw", "more", live(ago(4), { sku: "751" }));
+        await again("raw-once-more");
+        note("raw-once-more-skus", await skus("raw"));
+
+        // They say something else while the export waits for them: what is asked then is no longer answered.
+        await asks("raw", "758");
+        await sent("raw", "changed", live(ago(3), { sku: "751" }));
+        const saying = (assertion: string) => (rival: PgQueryable) =>
+          rival.query(
+            "UPDATE inventory_channel_sku_form_assertions SET assertion=$2,revision=revision+1 WHERE account_id=$1",
+            [accountOf("raw"), assertion],
+          );
+        const nothingElse = async () => {};
+        await comeDue();
+        note(
+          "raw-changed",
+          await against(native.stock, saying("raw-except-marked"), () => probe(), nothingElse),
+          await against(inc.stock, saying("raw-except-marked"), () => ts(), nothingElse),
+          await skus("raw"),
+        );
+        await parity();
+        await retired(...said.map(([store]) => store));
+        console.info("raw: questions that the seller answered for all");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {

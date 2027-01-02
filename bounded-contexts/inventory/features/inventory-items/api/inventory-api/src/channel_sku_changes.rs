@@ -347,7 +347,7 @@ pub async fn ignore(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> 
         // A question of its form is answered by then, so it is matched again.
         let mut reopened = 0;
         if !ignored && said.is_all_raw() {
-            let skus = [sku];
+            let skus: &[&str] = &[sku];
             let binds = [bind(&account), (&skus, Type::TEXT_ARRAY), bind(&at)];
             reopened = i64::try_from(db.execute(REOPEN_FORMS, &binds).await?).unwrap_or_default();
         }

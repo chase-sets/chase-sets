@@ -335,7 +335,10 @@ type Link = Readonly<{
   claim_generation: number;
   revision: number;
   next_attempt_at: string;
+  /** What its seller answered about it before, which is kept when it is matched again. */
+  seller_selection?: readonly Choice[];
 }>;
+type Choice = Readonly<{ dimensionId: string; optionId: string }>;
 type Seed = Readonly<{
   items: readonly Item[];
   products: readonly Readonly<{ external_key: string; catalog_item_id: string; selected_options: unknown }>[];
@@ -382,6 +385,11 @@ const link = (account: string, sku: string, facts: unknown, over: Partial<Link> 
   next_attempt_at: listedAt,
   ...over,
 });
+/** A printing that its seller confirmed. */
+const confirmed = (printing: string): Choice => ({
+  dimensionId: "channel-sku:printing",
+  optionId: `printing:${printing.toLowerCase().replace(/[^a-z0-9]/gu, "")}`,
+});
 const factsOf = (sku: string, product: string, over: Readonly<Record<string, string>> = {}) => ({
   skuId: sku,
   productId: product,
@@ -420,6 +428,18 @@ function randomSeed(count: number, fitting = false): Seed {
         guards.chance(0.3) ? { ...option, appliesWhen: waitsOn(of) } : option,
       ),
     }));
+  };
+  const answers = generator(fitting ? 15378 : 15377);
+  const answered = (printing: string, item: Item | undefined): readonly Choice[] => {
+    const dimensions = (item?.product_schema as Schema | null | undefined)?.dimensions ?? [];
+    const forms = answers.chance(0.08) ? dimensions.filter(({ dimensionId }) => dimensionId === "dim_form") : [];
+    return [
+      ...forms.map(({ dimensionId, allowedOptions }) => ({
+        dimensionId,
+        optionId: answers.pick(allowedOptions).optionId,
+      })),
+      ...(answers.chance(0.3) ? [confirmed(answers.chance(0.9) ? printing : answers.pick(printings))] : []),
+    ];
   };
   const randomSchema = (): Schema => {
     const dimensions: Dimension[] = [];
@@ -585,6 +605,7 @@ function randomSeed(count: number, fitting = false): Seed {
           ...(chance(0.5) ? {} : { number }),
         },
         seller_marked_slab: chance(0.08),
+        seller_selection: answered(facts.printing, item),
         attempts: Math.floor(at % 4),
         claim_generation: at % 7,
         revision: 1 + (at % 5),
@@ -644,11 +665,12 @@ async function plant(db: PgQueryable, seed: Partial<Seed>) {
   );
   await db.query(
     `INSERT INTO inventory_channel_sku_links (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason,
-        facts, seller_marked_slab, ignored, attempts, claim_generation, next_attempt_at, revision, updated_at, candidate_product_id)
+        facts, seller_marked_slab, ignored, attempts, claim_generation, next_attempt_at, revision, updated_at, candidate_product_id, seller_selection)
       SELECT account_id, 'tcgplayer', sku_id, 'conn_1', repeat('a', 64), listing, state, CASE WHEN state = 'excluded' THEN 'not-in-catalog' END,
-        nullif(facts, 'null'::jsonb), seller_marked_slab, ignored, attempts, claim_generation, next_attempt_at, revision, $2::timestamptz, '610001'
+        nullif(facts, 'null'::jsonb), seller_marked_slab, ignored, attempts, claim_generation, next_attempt_at, revision, $2::timestamptz, '610001',
+        coalesce(seller_selection, '[]'::jsonb)
       FROM jsonb_to_recordset($1::jsonb) AS link (account_id text, sku_id text, listing jsonb, state text, facts jsonb, seller_marked_slab boolean,
-        ignored boolean, attempts integer, claim_generation bigint, next_attempt_at timestamptz, revision bigint)`,
+        ignored boolean, attempts integer, claim_generation bigint, next_attempt_at timestamptz, revision bigint, seller_selection jsonb)`,
     [JSON.stringify(seed.links ?? []), listedAt],
   );
 }
@@ -1100,6 +1122,104 @@ it.skipIf(!config)(
         }
         await parity();
         note("l-waits-kept", await outcomeOf(84202));
+
+        // What the seller answered is kept when a listing is matched again. A printing they confirmed is asked
+        // about once more where the card went to another one meanwhile, and no other answer is.
+        const answeredCases: readonly Readonly<{
+          name: string;
+          selection: readonly Choice[];
+          said?: string;
+          beside?: string;
+          graded?: boolean;
+          marked?: boolean;
+          printing?: string;
+        }>[] = [
+          { name: "a printing", selection: [confirmed("Unlimited")] },
+          { name: "a printing beside the same", selection: [confirmed("Unlimited")], beside: "Unlimited" },
+          { name: "a printing beside another", selection: [confirmed("Unlimited")], beside: "1st Edition" },
+          { name: "another printing than it has", selection: [confirmed("Limited")] },
+          { name: "another printing beside one", selection: [confirmed("Limited")], beside: "1st Edition" },
+          {
+            name: "a printing and its form beside another",
+            selection: [{ dimensionId: "dim_form", optionId: "dim_form-0-raw" }, confirmed("Unlimited")],
+            beside: "1st Edition",
+          },
+          {
+            name: "its form",
+            selection: [{ dimensionId: "dim_form", optionId: "dim_form-0-raw" }],
+            printing: "1st Edition",
+          },
+          { name: "a printing of a marked one", selection: [confirmed("Unlimited")], marked: true },
+          {
+            name: "a printing of a marked one beside another",
+            selection: [confirmed("Unlimited")],
+            marked: true,
+            beside: "1st Edition",
+          },
+          { name: "a printing of a card kept graded", selection: [confirmed("Unlimited")], graded: true },
+          {
+            name: "a printing of such a card after the rest",
+            selection: [confirmed("Unlimited")],
+            graded: true,
+            said: "raw-except-marked",
+          },
+          { name: "a printing before the form is said", selection: [confirmed("Unlimited")], said: "unanswered" },
+          {
+            name: "a printing before the form is said beside another",
+            selection: [confirmed("Unlimited")],
+            said: "unanswered",
+            beside: "1st Edition",
+          },
+          {
+            name: "a printing that is in no Catalog",
+            selection: [confirmed("Cold Foil")],
+            printing: "Cold Foil",
+            beside: "1st Edition",
+          },
+          { name: "nothing of a card kept graded", selection: [], printing: "1st Edition", graded: true },
+        ];
+        const keeper = (at: number) => `acc_keep_${at}`;
+        await plantBoth({
+          statements: answeredCases.map(({ said = "all-raw" }, at) => ({ account_id: keeper(at), assertion: said })),
+          stock: answeredCases.flatMap(({ graded = false }, at) =>
+            graded
+              ? [{ item_id: `itm_keep_${at}`, account_id: keeper(at), catalog_item_id: tin, graded, quantity: 1 }]
+              : [],
+          ),
+          links: answeredCases.flatMap(({ selection, marked = false, beside, printing = "Unlimited" }, at) => [
+            {
+              ...tinSku(keeper(at), String(85001 + at), printing),
+              seller_selection: selection,
+              seller_marked_slab: marked,
+            },
+            ...(beside === undefined ? [] : [{ ...tinSku(keeper(at), String(85101 + at), beside), ignored: true }]),
+          ]),
+        });
+        await onBoth(
+          `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs.ignored} WHERE sku_id::int BETWEEN 85101 AND 85199`,
+        );
+        await both("m-answered");
+        const answersOf = async (sku: number) =>
+          String(
+            (
+              await all(
+                native,
+                `SELECT state || coalesce(' ' || reason, '') || coalesce(' ' || (form_evidence->>'source'), '') ||
+                    CASE WHEN raw_candidate IS NOT NULL THEN ' ready' ELSE '' END || ' with ' ||
+                    coalesce((SELECT string_agg(entry->>'optionId', '+' ORDER BY at)
+                      FROM jsonb_array_elements(seller_selection) WITH ORDINALITY AS said (entry, at)), 'nothing') AS outcome
+                  FROM inventory_channel_sku_links WHERE sku_id=$1`,
+                [String(sku)],
+              )
+            )[0]!.outcome,
+          );
+        for (const [at, { name }] of answeredCases.entries()) note(`m-${name}`, await answersOf(85001 + at));
+        // Nothing is left to take back once it was asked about again.
+        await onBoth(
+          "UPDATE inventory_channel_sku_links SET state='matching', reason=NULL, dimension_id=NULL, question_options='[]', raw_candidate=NULL WHERE sku_id='85003'",
+        );
+        await both("m-once-more");
+        note("m-once-more-kept", await answersOf(85003));
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
