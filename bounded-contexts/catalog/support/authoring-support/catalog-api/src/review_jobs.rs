@@ -31,12 +31,6 @@ pub const CANDIDATES: &str = "/api/catalog/source-observations/merge-candidate-b
 pub const CANCEL: &str =
     "/api/catalog/source-observations/merge-candidate-bulk-jobs/{jobId}/cancel";
 
-/// Unless this says that it is off, the TypeScript API binds a job to the window in which its workers
-/// may ask the providers. A job without a binding then fails unit by unit.
-pub const SEND_WINDOW: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-/// What queues such a job, so that the host leaves it to the TypeScript API then.
-pub const BOUND: [&str; 4] = [DEFER, REJECT, REJECT_JOBS, CANDIDATES];
-
 const REVIEW: Lane = lane!(
     "catalog_source_observation_bulk_review_jobs",
     "catalog_source_observation_bulk_review_job_events",

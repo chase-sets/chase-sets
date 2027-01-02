@@ -25,7 +25,6 @@ import {
   isCatalogMergeCandidateFailureDiagnosticCode,
 } from "./promotion/catalog-merge-candidate-promotion-diagnostics";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import { recordBulkReviewWorkUnitTelemetry } from "./providers/provider-option-queries";
 import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 import {
@@ -186,7 +185,6 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
     });
     const storedKind = applies ? catalogMergeCandidatePromotionApplicationJobKind : input.kind;
     const jobId = createId("job");
-    await retainProviderSendJobBinding(deps, jobId);
     const job = await jobStore.enqueue({
       jobId,
       jobKind: storedKind,
@@ -250,9 +248,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         claimTtlMs: input.claimTtlMs,
         claimedAtMs,
       });
-      const outcome = await runProviderSendJob(deps, job.jobId, () =>
-        runSideEffect(() => reviewCandidate(job, claim.unit.unitId, candidateId, context)),
-      );
+      const outcome = await runSideEffect(() => reviewCandidate(job, claim.unit.unitId, candidateId, context));
       throwIfJobRunCancelled(input);
 
       const terminalState = unitTerminalState(outcome);
