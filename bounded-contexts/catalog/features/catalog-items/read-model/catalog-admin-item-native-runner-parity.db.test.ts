@@ -355,7 +355,8 @@ type Told = Awaited<ReturnType<typeof outbox>>[number];
 /** Facts of an item that may leave their refresh and their patch to the next one. */
 const leaves = (kind: string) =>
   kind.startsWith("catalog.catalog-item.") && !/\.(created|aliases-resolved|draft-removed)$/u.test(kind);
-const kindOf = (told: Told) => String(told.payload.changes[0].value.eventType);
+type Patch = Readonly<{ changes: readonly Readonly<{ value: Readonly<{ eventType: string }> }>[] }>;
+const kindOf = (told: Told) => String((told.payload as Patch).changes[0]?.value.eventType);
 /**
  * The incumbent's patches without those that the native runner left to the item's next one, which it
  * has to have told or left in turn, and how many it left.
