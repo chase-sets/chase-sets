@@ -12,7 +12,7 @@ How connected payout accounts run on Stripe's Accounts v2, what still has to be 
 | Staging | `v1`, from the time of the compatibility proof. It moves to `v2` with the steps below. |
 | Preview | `v2` unless the variable says otherwise. |
 
-Production does not go back to `v1`. Stripe recommends Accounts v2 for Connect, and its documentation names no approval to ask for first. Only the Stripe Dashboard shows whether the platform profile is complete and whether the platform has accepted liability for losses and for collecting requirements. Creating the first live account proves both.
+Production does not go back to `v1`. Stripe recommends Accounts v2 for Connect, and its documentation names no approval to ask for first. Only the Stripe Dashboard shows whether the platform profile is complete and whether the platform has accepted liability for losses and for collecting requirements. Creating the first live account proves both. In test mode the whole way was walked on 2027-01-02: create an account, open payout setup, add a bank account, have payouts turn active, change the bank account, close the account.
 
 ## What differs
 
@@ -42,13 +42,13 @@ With each account event Settlement reads the account at Stripe again, so it noti
 
 That endpoint is required in every environment with connected accounts and is never removed.
 
-`v2.core.account[requirements].updated` and `v2.core.account.updated` are understood too. Stripe sends them only to a v2 event destination, which has its own signing secret. Our hosts accept the Connect endpoint's secret and its predecessor only, so do not create that destination until they accept a second one. The v1 events above carry the same news meanwhile.
+`v2.core.account[requirements].updated` and `v2.core.account.updated` are understood too. Stripe sends them only to a v2 event destination, which has its own signing secret. Our hosts accept the Connect endpoint's secret and its predecessor only, so do not create that destination until they accept a second one. The v1 events above carry the same news meanwhile: the test account above sent both kinds for each of its changes.
 
 An account event for an account that no seller has on record is answered with 400, and Stripe sends it again. That settles by itself when the event overtook the recording of a new account.
 
 ## Accounts made through v1
 
-Stripe refuses to read some older v1 accounts through v2, with the code `v1_account_instead_of_v2_account`. In staging this was so for 9 of 21 accounts looked at. All 9 were made by 2026-11-14.
+Stripe refuses to read some older v1 accounts through v2, with the code `v1_account_instead_of_v2_account`. In staging this was so for 25 of 60 accounts looked at on 2027-01-02. All 25 were made by 2026-11-16. The 35 made from 2026-11-20 on read the same through both APIs. None of the 60 had finished payout setup.
 
 - There is no choice per account and no fallback to `v1`. After the switch such a seller can't refresh payout setup or ask for a payout.
 - Nothing replaces an account by itself. Operations decides about each one.
