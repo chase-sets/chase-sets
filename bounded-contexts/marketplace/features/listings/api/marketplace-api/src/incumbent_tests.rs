@@ -97,6 +97,7 @@ const CLIENT: &str = include_str!("../../../../../client.ts");
 const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
 const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
+const SAME_EARNINGS_ROUTES: &str = include_str!("../../../../same-earnings/api/route.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../reports/api/route.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const GATE_ROUTES: &str = include_str!("../../listing-gate-policy-route.ts");
@@ -3548,8 +3549,13 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The seller's desk, which has a crate of its own.
-const LEFT: [&str; 1] = ["GET /account/seller-attention-queue"];
+/// The seller's desk, which has a crate of its own, and the preview of prices per channel, which
+/// only the TypeScript answers.
+const LEFT: [&str; 3] = [
+    "GET /account/seller-attention-queue",
+    "GET /account/same-earnings",
+    "POST /account/same-earnings/preview",
+];
 
 /// What the TypeScript still changes.
 const LEFT_CHANGES: [&str; 2] = [
@@ -3565,7 +3571,7 @@ const MOUNTS: [(&str, &str); 3] = [
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 17] = [
+const PARTS: [(&str, &str); 18] = [
     ("createMarketplaceMutationRecoveryRoutes", ATTEMPT_ROUTES),
     ("createBuyerOfferPolicyRoutes", OFFER_POLICY_ROUTES),
     (
@@ -3577,6 +3583,7 @@ const PARTS: [(&str, &str); 17] = [
     ("createAccountOfferMatchRoutes", OFFER_ROUTES),
     ("createSellerAttentionQueueRoutes", DESK_ROUTES),
     ("createUnlistedStockRoutes", UNLISTED_ROUTES),
+    ("createSameEarningsRoutes", SAME_EARNINGS_ROUTES),
     ("createPublicListingRoutes", ROUTES),
     ("createMarketplaceReportRoutes", REPORT_ROUTES),
     ("createListingGatePolicyRoutes", GATE_ROUTES),

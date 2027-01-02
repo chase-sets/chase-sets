@@ -3684,6 +3684,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     }
                     if let Some(settings) = &detail.settings {
                         <PublicationSettingsForm t={t} screen={screen} detail={detail} settings={settings} />
+                        <p><a href={url::SameEarnings::default()}>{p.same_earnings_title()}</a></p>
                     }
                     if detail.connection.provider_key == "tcgplayer" {
                         <ShippedMessageForm t={t} screen={screen} detail={detail} />

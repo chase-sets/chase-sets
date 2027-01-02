@@ -6,6 +6,8 @@ export { createMountedOrderingApiBindings } from "./support/runtime-support/moun
 export { readOrderBuyer } from "./features/orders/api/order-buyer";
 /** Holds an open Order place for each Offer Marketplace is about to accept; the API host binds it to Marketplace. */
 export { createOfferOrderAdmission } from "./features/orders/api/offer-order-admission";
+/** Postage and Order Protection in force, for Marketplace's price preview; the API host binds it. */
+export { createOrderSaleTermsReader } from "./features/orders/api/order-sale-terms";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */
 export { listOrdersPastPaymentDeadline } from "./features/orders/read-model/queries";
 /** Unshipped orders whose payment was lost in a dispute, for its `listOrdersHeldAfterLostDispute` host port. */

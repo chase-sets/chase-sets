@@ -80,6 +80,7 @@ port task. Where a problem goes:
 | `marketplace/` | Seller Desk > Repricing, `/account/desk/repricing` |
 | `marketplace/` | Seller Desk > a repricing policy, `/account/desk/repricing/{id}` |
 | `marketplace/` | Bulk reprice, `/account/bulk-reprice` (`?jobId=`) |
+| `marketplace/` | The same earnings on every channel, `/account/same-earnings`: a preview of each channel's price, which changes nothing |
 | `marketplace/` | Pricing > Recommendations, `/account/repricing` (`?jobId=`) |
 | `marketplace/` | Seller Desk > Pricing Health, `/account/desk/pricing-health` (`?policyId=`) |
 | `marketplace/` | Channels > Connections, `/account/channels` (`?status=`, `?cursor=`), a connection, `/account/channels/{id}`, with its manual TCGplayer sync (`POST ../{id}/manual-sync`, `../ingest`, `../download`), Publication, `/account/channels/publication`, and a connection's publication, `/account/channels/publication/{id}`; Connect eBay Sandbox, `/account/channels/ebay` (consent, Authorize to eBay Sandbox's consent only, Disconnect, and seller setup: a pending or active connection's fulfillment, payment and return policies and its storage location pairs, saved to activate it, with Add location pair as a form), with eBay's return, `/channels/ebay/callback` and `/channels/ebay/declined` |

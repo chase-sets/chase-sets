@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import { module as orderingModule } from "../../index";
 import {
   context,
@@ -16,6 +17,7 @@ import {
   shippingAddress,
   type SupplyCandidate,
 } from "../../features/orders/api/runtime-test-harness";
+import { createOrderSaleTermsReader } from "../../features/orders/api/order-sale-terms";
 import {
   defaultShippingRates,
   shippingRatesPolicy,
@@ -235,6 +237,15 @@ describeDb("ordering Shipping Rates Policy db", () => {
       source: "policy",
       documentId,
       value: savedRates,
+    });
+
+    await expect(createOrderSaleTermsReader(pools.ordering)()).resolves.toEqual({
+      orderProtectionBps: 100,
+      letterMinor: 200,
+      parcelMinor: 600,
+      parcelIncludedOunces: 3,
+      parcelExtraOunceMinor: 50,
+      postagePolicy: defaultPostagePolicy,
     });
 
     const later = await previewAndCreateOrder("chk_after_revision");

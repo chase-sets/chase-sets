@@ -703,6 +703,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ if session.starts_with("intake_") => {
                 actor(&["inventory.view", "inventory.manage", "listings.view", "listings.manage"])
             }
+            // Sellers comparing channels (`same_earnings_api`), who need only look.
+            _ if session.starts_with("earnings_") => actor(&["listings.view"]),
             // Sellers with stock that is not for sale (`unlisted_stock_api`); `unlisted_viewer` may only look.
             "unlisted_viewer" => actor(&["inventory.view", "listings.view"]),
             _ if session.starts_with("unlisted_") => {
@@ -1136,6 +1138,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if session == "unlisted_slow" && uri.path() == UNLISTED_API {
         tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    }
+    if let Some(answer) = same_earnings_api(session, &uri, &body) {
+        return answer;
     }
     if let Some(answer) = unlisted_stock_api(session, &method, &uri, &body) {
         return answer;
@@ -5331,6 +5336,88 @@ fn stock_intake_api(
     *answer.body_mut() = axum::body::Body::from(json!({ "quantityAdded": copies, "lines": [], "status": "added" }).to_string());
     answer.headers_mut().remove(header::CONTENT_LENGTH);
     Some(answer)
+}
+
+const EARNINGS: &str = "/account/same-earnings";
+const EARNINGS_API: &str = "/api/marketplace/account/same-earnings";
+
+/// Marketplace's price preview: two listings of 120, and one without a measure. `earnings_refused`'s fees
+/// take too much, and `earnings_down` can't be read.
+fn same_earnings_api(session: &str, uri: &Uri, body: &str) -> Option<Response> {
+    let path = uri.path().strip_prefix(EARNINGS_API)?;
+    if session == "earnings_down" {
+        return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    }
+    let fees = |items: Value, total: u64| {
+        json!({
+            "asOf": "2027-01-02", "itemFees": items, "totalFeeBps": total, "totalFeeAbove": null, "orderFeeMinor": 30,
+            "orderFeeAbove": null, "buyerTaxBps": 750,
+            "buyerPostage": {"letterMinor": 149, "parcelMinor": 499, "freeFromMinor": 500},
+        })
+    };
+    let item = |bps: u64| json!({"bps": bps, "capMinor": 7500});
+    let (standard, pro) = (fees(json!([item(1075)]), 250), fees(json!([item(925), item(250)]), 250));
+    let mut ebay = fees(json!([]), 1325);
+    ebay["totalFeeAbove"] = json!({"aboveMinor": 750000, "bps": 235});
+    ebay["orderFeeAbove"] = json!({"aboveMinor": 1000, "amountMinor": 40});
+    ebay["buyerPostage"] = json!({"letterMinor": 0, "parcelMinor": 0, "freeFromMinor": null});
+    if path.is_empty() {
+        return Some(
+            Json(json!({
+                "defaults": {
+                    "reference": {"raw": "tcgplayer", "graded": "ebay"},
+                    "rules": {
+                        "restOfOrderMinor": 800, "mostBelowBps": 2500, "lowestPriceMinor": null,
+                        "fees": {"tcgplayer": standard, "ebay": ebay},
+                    },
+                },
+                "publishedFees": {
+                    "tcgplayer": {"standard": standard, "pro": pro}, "ebay": {"no-store": ebay, "store": null},
+                },
+            }))
+            .into_response(),
+        );
+    }
+    if session == "earnings_refused" {
+        return Some(refusal(StatusCode::BAD_REQUEST, "invalid-request", "invalid-request"));
+    }
+    let sent: Value = serde_json::from_str(body).unwrap();
+    let offset = sent["offset"].as_u64().unwrap();
+    let none = session == "earnings_none";
+    let earnings = |price: i64, alone: i64, limit: Value| json!({"priceMinor": price, "feesMinor": 12, "keepsMinor": price - 12, "aloneMinor": alone, "limit": limit});
+    let total = |price: i64, stopped: u64| {
+        json!({
+            "priceMinor": price, "feesMinor": 100, "keepsMinor": price - 100, "aloneMinor": price + 50,
+            "limits": {"never-above-reference": 0, "most-below": stopped, "lowest-price": 0},
+        })
+    };
+    let rows = json!([
+        {
+            "listingId": "lst_one", "title": "Pikachu", "summary": "Near Mint", "graded": false, "units": 2,
+            "reference": "tcgplayer", "referencePriceMinor": 500, "reason": null,
+            "channels": {
+                "tcgplayer": earnings(500, 649, Value::Null), "ebay": earnings(510, 510, Value::Null),
+                "chase-sets": earnings(375, 509, json!("most-below")),
+            },
+        },
+        {
+            "listingId": "lst_two", "title": null, "summary": null, "units": 1, "reference": "tcgplayer",
+            "referencePriceMinor": 900, "reason": "measure", "channels": null,
+        },
+    ]);
+    Some(
+        Json(json!({
+            "totals": {
+                "listings": if none { 0 } else { 120 }, "units": if none { 0 } else { 607 },
+                "unpriced": {"currency": 0, "price": 0, "too-high": 0, "fee-terms": 0, "measure": if none { 0 } else { 1 }},
+                "channels": {"tcgplayer": total(123456, 0), "ebay": total(130000, 0), "chase-sets": total(110000, 3)},
+            },
+            "listingsLeftOut": 0,
+            "items": if none { json!([]) } else { rows },
+            "nextOffset": if none || offset >= 100 { Value::Null } else { json!(offset + 50) },
+        }))
+        .into_response(),
+    )
 }
 
 const UNLISTED: &str = "/account/inventory/unlisted";
@@ -21173,6 +21260,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/same-earnings""#), "{html}");
     let page = text(&html);
     for words in [
         "Seller Listings Set prices, publish, pause or withdraw what you sell.",
@@ -38687,6 +38775,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/same-earnings""#), "{html}");
     let words = text(&html);
     assert!(words.contains("Back to channel sync TCGplayer Prices and quantities on this channel follow"), "{words}");
     assert!(
@@ -47775,6 +47864,95 @@ async fn stock_is_added_only_by_a_seller_who_may_and_has_somewhere_to_put_it() {
     let (status, _, _) = pilot.send(post(ADD, "reader", &intake_form(0, &[("1", "4")], "intent=add"), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(pilot.writes().is_empty());
+}
+
+/// What the page asked Marketplace to work out last.
+fn asked_earnings(pilot: &Pilot) -> Value {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let asked = calls.iter().rfind(|call| call.path == format!("{EARNINGS_API}/preview")).expect("a preview was asked for");
+    serde_json::from_str(&asked.body).unwrap()
+}
+
+#[tokio::test]
+async fn a_seller_compares_what_every_channel_leaves_them() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(EARNINGS, Some("earnings_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "This is a preview. It doesn’t change any price.",
+        "All 607 cards left to sell, on each channel",
+        "$1,234.56",
+        "$1,100.00",
+        "3 listings stop at the most you allow below.",
+        "1 listing isn’t counted.",
+        "a $5.00 card carries $0.12 of TCGplayer’s $0.30",
+        "Uses 10.75% if empty",
+        "Uses $75.00 if empty",
+        "Pikachu",
+        "Stopped at 25% below, so you keep more here.",
+        "We don’t know this card’s size and weight yet",
+        "1 to 50 of 120",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!html.contains(r#"method="post" action="/account/same-earnings""#), "nothing to save: {html}");
+    let asked = asked_earnings(&pilot);
+    assert_eq!((&asked["limit"], &asked["offset"]), (&json!(50), &json!(0)));
+    assert_eq!(asked["rules"]["restOfOrderMinor"], 800);
+    assert!(pilot.writes().iter().all(|call| call.path.starts_with(EARNINGS_API)), "only the preview is asked for");
+}
+
+#[tokio::test]
+async fn a_sellers_own_fees_replace_the_published_ones_on_every_page() {
+    let pilot = Pilot::new().await;
+    let query = "raw=ebay&tcgplayer_plan=pro&below=10&lowest=0.25&rest=12.50&tax=8.25&tcgplayer_pro=&tcgplayer_item=9.5\
+        &tcgplayer_free=0&ebay_order=0.35&offset=50";
+    let (status, _, html) = pilot.send(get(&format!("{EARNINGS}?{query}"), Some("earnings_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let asked = asked_earnings(&pilot);
+    let rules = &asked["rules"];
+    assert_eq!(asked["reference"], json!({"raw": "ebay", "graded": "ebay"}));
+    assert_eq!(
+        (&rules["mostBelowBps"], &rules["lowestPriceMinor"], &rules["restOfOrderMinor"]),
+        (&json!(1000), &json!(25), &json!(1250))
+    );
+    assert_eq!(rules["fees"]["tcgplayer"]["itemFees"], json!([{"bps": 950, "capMinor": 7500}, {"bps": 250, "capMinor": 7500}]));
+    assert_eq!(rules["fees"]["tcgplayer"]["buyerPostage"]["freeFromMinor"], Value::Null, "0 is never free");
+    assert_eq!(rules["fees"]["ebay"]["orderFeeMinor"], 35);
+    assert_eq!((&rules["fees"]["tcgplayer"]["buyerTaxBps"], &rules["fees"]["ebay"]["buyerTaxBps"]), (&json!(825), &json!(825)));
+    assert_eq!(asked["offset"], 50);
+    assert!(html.contains("tcgplayer_item=9.5") && html.contains("offset=100"), "the next page keeps the fees: {html}");
+}
+
+#[tokio::test]
+async fn no_prices_are_shown_for_fees_nobody_gave() {
+    let pilot = Pilot::new().await;
+    for (query, status, words) in [
+        ("?ebay_plan=store", StatusCode::OK, "We haven’t read the fees for eBay Stores."),
+        ("?tax=lots", StatusCode::UNPROCESSABLE_ENTITY, "Type a percent, like 10.75."),
+        ("?rest=-1", StatusCode::UNPROCESSABLE_ENTITY, "Type an amount, like 0.30."),
+    ] {
+        let (answered, _, html) = pilot.send(get(&format!("{EARNINGS}{query}"), Some("earnings_all"))).await;
+        assert_eq!(answered, status, "{query}: {html}");
+        assert!(text(&html).contains(words) && !html.contains("earnings-totals"), "{query}: {}", text(&html));
+    }
+    assert!(pilot.writes().is_empty(), "no preview is asked for");
+    // A Store's own fees are enough.
+    let store = "?ebay_plan=store&ebay_total=12.7&ebay_above=2.35&ebay_order=0.3&ebay_order_above=0.4";
+    let (status, _, html) = pilot.send(get(&format!("{EARNINGS}{store}"), Some("earnings_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(asked_earnings(&pilot)["rules"]["fees"]["ebay"]["totalFeeBps"], 1270);
+
+    let (status, _, html) = pilot.send(get(EARNINGS, Some("earnings_refused"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We can’t work out prices with these numbers."), "{}", text(&html));
+    let (_, _, html) = pilot.send(get(EARNINGS, Some("earnings_none"))).await;
+    assert!(text(&html).contains("You have no listings with a price to compare."), "{}", text(&html));
+    let (status, _, _) = pilot.send(get(EARNINGS, Some("earnings_down"))).await;
+    assert!(status.is_server_error(), "{status}");
+    let (status, _, _) = pilot.send(get(EARNINGS, Some("other"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 /// The writes to Marketplace's unlisted stock: the end of each path, and its body.

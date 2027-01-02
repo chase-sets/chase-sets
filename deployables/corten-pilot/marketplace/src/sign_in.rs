@@ -140,7 +140,7 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
 
 /// The account pages that send a seller to verify their email (`auth::unable_to_sell`), each with the
 /// pages under it.
-const SELLING: [&str; 7] = [
+const SELLING: [&str; 8] = [
     "/account/bulk-reprice",
     "/account/desk/pricing-health",
     "/account/desk/repricing",
@@ -148,6 +148,7 @@ const SELLING: [&str; 7] = [
     "/account/listings",
     "/account/offers/matches",
     "/account/repricing",
+    "/account/same-earnings",
 ];
 
 /// What the member verifies their email to do on `return_to`: its marker, on the page it is for.

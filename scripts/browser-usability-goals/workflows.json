@@ -634,6 +634,11 @@
           "pages": ["marketplace:/account/bulk-reprice"]
         },
         {
+          "id": "price-per-channel",
+          "task": "See what a card leaves you on each marketplace, and the price that would leave the same everywhere.",
+          "pages": ["marketplace:/account/same-earnings"]
+        },
+        {
           "id": "price-turnaround",
           "task": "Find which stock sells slowly.",
           "pages": ["marketplace:/account/desk/turnaround"]

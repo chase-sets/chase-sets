@@ -173,6 +173,7 @@
     "offers",
     "reports",
     "reviews",
+    "same-earnings",
     "seller-desk",
     "seller-metrics",
     "unlisted-stock"
@@ -942,6 +943,11 @@
       "portName": "offerOrderAdmission",
       "providedBy": "ordering",
       "purpose": "Ask Ordering for a place among the seller's open orders before an Offer is accepted, so an acceptance over their Order Capacity is refused before anything commits."
+    },
+    {
+      "portName": "readOrderSaleTerms",
+      "providedBy": "ordering",
+      "purpose": "Read the postage rates, postage policy and Order Protection rate in force, so a price preview counts what an order costs without Marketplace querying Ordering storage."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -1659,6 +1665,20 @@
     }
   ],
   "mutationConsistencyInventory": [
+    {
+      "id": "marketplace.same-earnings-preview",
+      "owner": "marketplace",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/marketplace/features/same-earnings/api/route.ts:POST /preview"],
+      "visibleDestination": {
+        "description": "The seller sees the prices, fees and earnings worked out for the rules in this request. Nothing is saved, so no other page changes."
+      },
+      "proof": {
+        "authoritativeResponse": "The route writes nothing. It reads the seller's listings once, works every price out from them and returns the result itself.",
+        "tests": ["bounded-contexts/marketplace/features/same-earnings/api/route.test.ts"]
+      }
+    },
     {
       "id": "marketplace.unlisted-stock-review-snapshots",
       "owner": "marketplace",
@@ -2552,6 +2572,11 @@
       "purpose": "Own post-transaction review behavior, review-summary read models, review eligibility, and UI contracts for the marketplace context.",
       "expectedConsumers": ["Internal marketplace module composition", "Discovery public-account presentation"]
     },
+    "same-earnings": {
+      "classification": "slice",
+      "purpose": "Work out the prices that leave a seller the same from a card on Chase Sets, TCGplayer and eBay, and show them for the seller's own listings before anything changes.",
+      "expectedConsumers": ["Marketplace account API"]
+    },
     "seller-desk": {
       "classification": "slice",
       "purpose": "Own the Seller Desk home surface and shared attention-queue composition, including marketplace-owned offer and listing sources, server-computed KPIs, and transport adapters while source contexts retain their read queries.",
@@ -2585,7 +2610,8 @@
         "offer-policy",
         "offers",
         "reports",
-        "reviews"
+        "reviews",
+        "same-earnings"
       ],
       "crossCuttingRuntimeComposition": true
     },

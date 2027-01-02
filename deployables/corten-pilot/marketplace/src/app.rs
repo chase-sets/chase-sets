@@ -279,6 +279,7 @@ pub mod url {
         PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, ReturnLabel, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
+    pub use same_earnings::SameEarnings;
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
@@ -1094,6 +1095,19 @@ pub mod url {
         /// The form as the address asks, and the create.
         #[route("/account/listings/new", get = crate::listing_new::page, post = crate::listing_new::create)]
         pub struct NewListing;
+    }
+
+    /// What each channel's price would be for the same earnings everywhere (Marketplace's
+    /// `same-earnings`, see `same_earnings`).
+    #[corten::routes(state = crate::app::Shared, area = SameEarnings, caller = crate::auth::ListingManager)]
+    pub mod same_earnings {
+        /// The preview for the choices its address holds.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/same-earnings", get = crate::same_earnings::page)]
+        pub struct SameEarnings {
+            #[route(query)]
+            pub place: crate::same_earnings::Place,
+        }
     }
 
     /// The seller's listings (marketplace's `account-listings` and `account-listing`): the list
@@ -2421,6 +2435,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .components(views::SELLER_LISTING)
                 .deadline(crate::seller_listing::DEADLINE)
         })
+        .area(|area| url::same_earnings::area(area, shared.clone()).components(views::SAME_EARNINGS))
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
         .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))

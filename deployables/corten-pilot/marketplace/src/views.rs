@@ -94,6 +94,7 @@ mod repricing_page;
 mod return_label_page;
 mod review_card;
 mod reviews_page;
+mod same_earnings_page;
 mod save_dialog;
 mod search_page;
 mod security_page;
@@ -192,6 +193,7 @@ pub use repricing_page::{
 pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
+pub use same_earnings_page::SameEarningsPage;
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
 pub use security_page::SecurityPage;
@@ -435,6 +437,9 @@ pub const SELLER_LISTING: &[Component] = &[
     platform::ui::select::Select,
     NewListingPage,
 ];
+
+/// What each channel leaves the seller (`/account/same-earnings`), with the fold its fees are in.
+pub const SAME_EARNINGS: &[Component] = &[SameEarningsPage, Fold];
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.

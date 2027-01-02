@@ -1,0 +1,107 @@
+.page,
+.intro,
+.summary,
+.form,
+.fees,
+.group,
+.field,
+.channel,
+.channels,
+.fields,
+.list,
+.listing {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.page {
+  gap: var(--space-4);
+  max-width: 64rem;
+  overflow-wrap: anywhere;
+}
+.page :is(h1, h2, h3, h4, p, ul, dl, dd) {
+  margin: 0;
+}
+.intro,
+.channel,
+.field {
+  gap: var(--space-1);
+}
+.form,
+.listing {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.muted {
+  color: var(--color-text-secondary);
+  font-size: 0.9375rem;
+}
+.wrong {
+  color: var(--color-danger);
+  font-size: 0.9375rem;
+}
+.strong {
+  font-weight: 600;
+}
+.name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.list {
+  padding: 0;
+  list-style: none;
+}
+.group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.group legend {
+  padding: 0;
+  font-weight: 600;
+}
+.typed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.typed input,
+.field select {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.figures {
+  font-variant-numeric: tabular-nums;
+}
+.figures > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.figures dt {
+  color: var(--color-text-secondary);
+}
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+@media (width >= 40rem) {
+  .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .channels {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+}
+@media (width >= 64rem) {
+  .fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

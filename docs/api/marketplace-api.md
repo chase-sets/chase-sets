@@ -175,6 +175,11 @@ An upload that has waited and worked for 40 seconds starts no further photo and 
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
+Comparing what each channel leaves a seller:
+
+1. `GET /api/marketplace/account/same-earnings` returns the default rules and the published TCGplayer and eBay fees with the day they were read.
+2. `POST /api/marketplace/account/same-earnings/preview` with `reference` and `rules`, as the defaults have them, works out the prices that leave the seller the same on Chase Sets, TCGplayer and eBay. It saves nothing and changes no price. Totals cover the 10,000 dearest Listings at most; `listingsLeftOut` counts the rest.
+
 Putting unlisted stock on sale:
 
 1. `GET /api/marketplace/account/unlisted-stock` returns how many Inventory Items are not for sale and the account's review of them, or `review: null` before the first one.
