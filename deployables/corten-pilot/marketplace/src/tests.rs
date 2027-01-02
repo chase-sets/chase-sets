@@ -37892,7 +37892,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
-                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null,"dismissKey":"not-lot"},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
@@ -37974,7 +37974,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
                 {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
                 {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
-                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"dismissKey":if chosen {Value::Null} else {json!("not-snorlax")},"choices":[]}
             ]
         })).into_response());
     }
@@ -41307,7 +41307,7 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
-    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert_eq!(html.matches("name=\"choices\"").count(), 2);
     assert!(
         html.contains(r#"<option value="">Decide later</option>"#)
             && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
@@ -41320,7 +41320,13 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
             && html.contains("Quantity changes: 0"),
         "{html}"
     );
-    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("Couldn’t identify") && html.contains("none of these cards is in my Chase Sets stock"), "{html}");
+    // Each unknown listing has an answer of its own, beside what it is, and nothing is ticked in advance.
+    let (_, unknown) = html.split_once("Snorlax · Jungle 11/64").unwrap();
+    let (card, _) = unknown.split_once("none of these cards is in my Chase Sets stock").unwrap();
+    assert!(card.contains(r#"type="checkbox" name="choices" value="not-snorlax""#), "{card}");
+    assert!(text(card).contains("$21.00") && text(card).contains("Quantity: 1"), "{card}");
+    assert!(!card.contains(" checked"), "{card}");
     assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
     let (status, headers, saved) = pilot
         .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
@@ -41331,6 +41337,10 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
         && c.body.contains(r#""intent":"review""#)
         && c.body.contains(r#""confirmUnknown":true"#)));
     assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    // One ticked listing is sent as its own choice, without an answer for the others.
+    pilot.send(post(path, "channeler", "intent=review&proof=snapshot&choices=not-snorlax&choices=", false)).await;
+    let alone = |body: &str| body.contains(r#""choices":["not-snorlax"]"#) && body.contains(r#""confirmUnknown":false"#);
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| alone(&c.body)));
     let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!managed.contains("Ready to manage"));

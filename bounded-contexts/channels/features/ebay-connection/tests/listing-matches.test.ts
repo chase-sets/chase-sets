@@ -66,6 +66,29 @@ const manage = (prior: Scan, offers = [offer], stock = [item]) =>
   matchEbayListings(scope, offers, stock, prior, { intent: "manage", proof: prior.proof, choices: [] }, complete);
 
 describe("existing eBay listing matches", () => {
+  it("lets the seller answer for one unknown offer alone", () => {
+    const offers = [
+      { ...offer, product: null },
+      { ...other, listingId: "124", product: null },
+    ];
+    const asked = scan(offers, []);
+    expect(asked.screen.rows).toMatchObject([
+      { status: "unknown", leaveKey: null, dismissKey: expect.any(String) },
+      { status: "unknown", leaveKey: null, dismissKey: expect.any(String) },
+    ]);
+    const one = matchEbayListings(
+      scope,
+      offers,
+      [],
+      asked.scan,
+      { intent: "review", proof: asked.screen.proof, choices: [asked.screen.rows[1]!.dismissKey!] },
+      complete,
+    );
+    expect(one.screen.rows).toMatchObject([{ status: "unknown" }, { status: "unmatched", dismissKey: null }]);
+    expect(one.scan.unidentified).toBe(true);
+    expect(one.scan.dismissed).toHaveLength(1);
+  });
+
   it("reserves a unique match without a publication identity until the seller accepts an exact preview", () => {
     const first = match([offer], [item]);
     expect(first.approved).toEqual([]);

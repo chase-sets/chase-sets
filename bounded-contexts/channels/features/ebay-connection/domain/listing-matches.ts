@@ -309,7 +309,13 @@ export function matchEbayListings(
     pending = 0;
   const visible = rows.map((row) => {
     const { offer, base, duplicate, identity, candidates, previousLink, matched, available, dismissal } = row;
-    const display = (status: string) => ({ ...base, status, choices: [], leaveKey: null });
+    const display = (status: string, dismissKey: string | null = null) => ({
+      ...base,
+      status,
+      choices: [],
+      leaveKey: null,
+      dismissKey,
+    });
     const hold = () => {
       for (const item of candidates.length ? candidates : identity) heldItems.add(item.itemId);
       if (!identity.length && offer.product) heldProducts.add(offer.product);
@@ -320,12 +326,17 @@ export function matchEbayListings(
       }
     };
     if (scope.writable && !offer.product && !identity.length && !previousLink) {
-      if ((command.intent === "review" && command.confirmUnknown) || prior?.dismissed.includes(dismissal)) {
+      const dismissKey = digest([snapshot, offer.offerId, "dismiss-unknown", dismissal]);
+      if (
+        selected.delete(dismissKey) ||
+        (command.intent === "review" && command.confirmUnknown) ||
+        prior?.dismissed.includes(dismissal)
+      ) {
         dismissed.push(dismissal);
         return display("unmatched");
       }
       unidentified = true;
-      return display("unknown");
+      return display("unknown", dismissKey);
     }
     // Once the seller manages this identity, price and stock changes are
     // updates to publish, not reasons to rematch it as a new offer.
@@ -370,6 +381,7 @@ export function matchEbayListings(
       return {
         ...base,
         leaveKey,
+        dismissKey: null,
         status: "review",
         choices: choices.map(({ item, key }) => ({
           key,
@@ -469,15 +481,23 @@ export function matchEbayListings(
       : listing.items.some((entry) => entry.product)
         ? "missing"
         : "unknown";
+    // The seller's answer for this listing alone.
+    let dismissKey: string | null = null;
     if (match === "unknown") {
       const dismissal = digest(["legacy", listing]);
+      const key = digest([snapshot, "dismiss-unknown", dismissal]);
       if (
         scope.writable &&
-        ((command.intent === "review" && command.confirmUnknown) || prior?.dismissed.includes(dismissal))
+        (selected.delete(key) ||
+          (command.intent === "review" && command.confirmUnknown) ||
+          prior?.dismissed.includes(dismissal))
       ) {
         dismissed.push(dismissal);
         match = "unmatched";
-      } else unidentified = true;
+      } else {
+        unidentified = true;
+        if (scope.writable) dismissKey = key;
+      }
     }
     const blocker: LegacyBlocker | null = open.includes(listing.listingId)
       ? "move-open"
@@ -499,6 +519,7 @@ export function matchEbayListings(
       matches: identity.length,
       blocker,
       adoptKey,
+      dismissKey,
     };
   });
   if (selected.size || moves.size || (command.intent === "manage" && !approved.length))
