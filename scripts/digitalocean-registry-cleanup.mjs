@@ -22,9 +22,9 @@ export const REPOSITORIES = [
 export const RELEASES_TO_KEEP = 250;
 // Production must run one of this many newest releases, or nothing is deleted. The rest is room to roll back by hand.
 export const PRODUCTION_WITHIN = RELEASES_TO_KEEP - 50;
-// For pull requests that are closed. Images of open ones stay.
-export const PREVIEW_DAYS = 7;
-export const MINIMUM_AGE_DAYS = 2;
+// Nothing younger is deleted. That covers what staging, production and recent previews run. It also covers the images of
+// a kept index that the listing does not show as its own, because they are pushed with it.
+export const MINIMUM_AGE_DAYS = 14;
 // The token allows 5,000 requests an hour, and listing the largest repository takes about 70.
 export const MAX_MANIFESTS_PER_RUN = 1500;
 // How many it deletes from one listing, and for how long it trusts that listing.
@@ -36,13 +36,11 @@ const LISTING_ATTEMPTS = 6;
 const pageSize = (attempt) => 207 - 7 * attempt;
 
 const DAY = 86_400_000;
-const WORKFLOW = "/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
+const WORKFLOW = "chase-sets/chase-sets/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const PREVIEW = /^pr-(\d+)-[0-9a-f]{40}$/;
 // A manifest with any other tag stays.
-const isKnownTag = (tag) => /^(?:tree-)?[0-9a-f]{40}$|^release-./.test(tag) || PREVIEW.test(tag);
-const keyOf = ({ repository, digest }) => `${repository}@${digest}`;
+const KNOWN_TAG = /^(?:(?:tree-|pr-\d+-)?[0-9a-f]{40}|release-.+)$/;
 
 /** Runs a command. The log is public, so a failure names the command and the HTTP status, not what it printed. */
 export async function commandOutput(command, args) {
@@ -65,12 +63,6 @@ export async function readRegistry(path) {
   return response.json();
 }
 
-/** How many manifests an image's own index must name. Fewer means that the listing left some out. */
-function fewestChildren({ repository, tags }) {
-  if (tags.some((tag) => PREVIEW.test(tag) || (COMMIT.test(tag) && repository !== PLATFORM))) return 2;
-  return tags.some((tag) => tag.startsWith("release-")) ? 1 : 0;
-}
-
 /** One repository's manifests with their parents and children. Throws unless the listing is whole. */
 async function readListing(read, repository, size) {
   const refuse = (problem) => {
@@ -78,38 +70,30 @@ async function readListing(read, repository, size) {
   };
   const { registry } = await read("");
   const rows = [];
-  let expected;
+  let total;
   for (let page = 1, last; !last; page += 1) {
     const path = `/${registry.name}/repositories/${repository}/digests?per_page=${size}&page=${page}`;
     const { manifests, meta } = await read(path);
+    total ??= meta.total;
+    if (meta.total !== total) refuse("changed while it was read");
     rows.push(...manifests);
-    expected = meta.total;
-    last = manifests.length === 0 || rows.length >= expected;
+    last = manifests.length === 0 || rows.length >= total;
   }
   if (rows.length === 0) refuse("is empty");
   const listing = new Map();
   for (const { digest, tags, blobs, updated_at } of rows) {
     const updatedAt = Date.parse(updated_at);
-    // Every manifest names itself among its blobs, and at least one layer or image.
-    const isWhole =
-      Number.isFinite(updatedAt) &&
-      Array.isArray(blobs) &&
-      blobs.length > 1 &&
-      blobs.every((blob) => DIGEST.test(blob?.digest)) &&
-      blobs.some((blob) => blob.digest === digest);
+    const isWhole = DIGEST.test(digest) && Number.isFinite(updatedAt) && Array.isArray(blobs);
     if (!isWhole) refuse("has a manifest without its digest, date or blobs");
     if (listing.has(digest)) refuse("names a manifest twice");
     // An untagged manifest has no tags in the listing, or an empty one just after its push.
     const named = (tags ?? []).filter(Boolean).sort();
     listing.set(digest, { repository, digest, tags: named, blobs, updatedAt, parents: [], children: [] });
   }
-  if (listing.size !== expected) refuse(`has ${listing.size} manifests where the registry counts ${expected}`);
+  if (listing.size !== total) refuse(`has ${listing.size} manifests where the registry counts ${total}`);
   for (const manifest of listing.values()) {
     const others = manifest.blobs.filter(({ digest }) => digest !== manifest.digest);
     manifest.children = others.map(({ digest }) => listing.get(digest)).filter(Boolean);
-    // An index names manifests and an image names layers, never both.
-    const isMixed = manifest.children.length > 0 && manifest.children.length < others.length;
-    if (isMixed || manifest.children.length < fewestChildren(manifest)) refuse("has an index without all its images");
     for (const child of manifest.children) child.parents.push(manifest);
   }
   return listing;
@@ -127,27 +111,18 @@ async function listManifests({ read, sleep }, repository) {
   }
 }
 
-async function readOpenPullRequests(output) {
-  const path = "repos/{owner}/{repo}/pulls?state=open&per_page=100";
-  const numbers = (await output("gh", ["api", "--paginate", path, "--jq", ".[].number"])).split(/\s+/).filter(Boolean);
-  if (numbers.length === 0 || !numbers.every((number) => /^\d+$/.test(number))) {
-    throw new Error("GitHub did not list the open pull requests.");
-  }
-  return new Set(numbers);
-}
-
 /** Manifests that are connected, parents before their children. They stay or go together. */
 function groupsOf(listing) {
   const seen = new Set();
-  const visit = (manifest, into, next) => {
-    if (into.has(manifest)) return;
-    into.add(manifest);
-    for (const other of next(manifest)) visit(other, into, next);
-  };
   return [...listing.values()].flatMap((manifest) => {
     if (seen.has(manifest)) return [];
     const group = new Set();
-    visit(manifest, group, ({ parents, children }) => [...parents, ...children]);
+    const visit = (member) => {
+      if (group.has(member)) return;
+      group.add(member);
+      [...member.parents, ...member.children].forEach(visit);
+    };
+    visit(manifest);
     const ordered = [];
     const place = (member) => {
       if (seen.has(member)) return;
@@ -164,7 +139,7 @@ function groupsOf(listing) {
  * Decides what stays and what this run deletes: first manifests with no tag, parent or child, then the oldest
  * groups. Throws when it cannot be sure that what production runs stays.
  */
-export function planCleanup({ listings, productionCommit, openPullRequests }, { now, limit = MAX_MANIFESTS_PER_RUN }) {
+export function planCleanup({ listings, productionCommit }, { now, limit = MAX_MANIFESTS_PER_RUN }) {
   const manifests = listings.flatMap((listing) => [...listing.values()]);
   // The newest date counts, so a release made from an older image that was tagged again is not taken for an old one.
   const taggedAt = new Map();
@@ -187,15 +162,10 @@ export function planCleanup({ listings, productionCommit, openPullRequests }, { 
 
   const keptReleases = releases.slice(0, RELEASES_TO_KEEP);
   const keepsRelease = new Set(keptReleases);
-  // A push stores an image's parts before the index that names them. Whatever is as young as a kept release stays,
-  // even if the listing does not show what it belongs to.
+  // With fewer releases, one that is kept can be older than the minimum. Its images then stay by their age as well.
   const youngest = Math.min(now - MINIMUM_AGE_DAYS * DAY, taggedAt.get(keptReleases.at(-1)) - DAY);
-  const keepsTag = (tag, updatedAt) => {
-    const pullRequest = PREVIEW.exec(tag)?.[1];
-    if (pullRequest) return openPullRequests.has(pullRequest) || now - updatedAt < PREVIEW_DAYS * DAY;
-    return keepsRelease.has(tag) || !isKnownTag(tag);
-  };
-  const stays = ({ tags, updatedAt }) => updatedAt > youngest || tags.some((tag) => keepsTag(tag, updatedAt));
+  const keepsTag = (tag) => keepsRelease.has(tag) || !KNOWN_TAG.test(tag);
+  const stays = ({ tags, updatedAt }) => updatedAt > youngest || tags.some(keepsTag);
 
   const groups = listings.flatMap(groupsOf);
   const kept = new Set(groups.filter((group) => group.some(stays)).flat());
@@ -229,7 +199,6 @@ export function planCleanup({ listings, productionCommit, openPullRequests }, { 
       repository,
       kept: [...kept].filter(isOwn).length,
       deletable: deletable.flatMap(({ group }) => group).filter(isOwn).length,
-      deletableAlone: deletable.filter(({ group, alone }) => alone && isOwn(group[0])).length,
       selected: mine.length,
       estimatedBytes,
       oldestKeptRelease: oldest ? { commit: oldest, taggedAt: new Date(taggedAt.get(oldest)).toISOString() } : null,
@@ -309,13 +278,12 @@ export async function cleanRegistry({ mode, limit }, dependencies = {}) {
   };
   try {
     // This stops a mistake, such as a run from a checkout. It is no protection against someone who sets the variable.
-    if (mode === "apply" && !env.GITHUB_WORKFLOW_REF?.endsWith(WORKFLOW)) {
+    if (mode === "apply" && env.GITHUB_WORKFLOW_REF !== WORKFLOW) {
       throw new Error("Registry cleanup deletes only in its GitHub workflow on main. Use --dry-run=true here.");
     }
     const marker = await tools.output("git", ["ls-remote", "origin", "refs/heads/production"]);
-    const openPullRequests = await readOpenPullRequests(tools.output);
     const listings = await Promise.all(REPOSITORIES.map((repository) => listManifests(tools, repository)));
-    const plan = planCleanup({ listings, productionCommit: marker.split("\t")[0], openPullRequests }, { now, limit });
+    const plan = planCleanup({ listings, productionCommit: marker.split("\t")[0] }, { now, limit });
     const { releases, productionPlace, repositories, selected } = plan;
     Object.assign(record, { releases, productionPlace, repositories, selected: selected.map(summaryOf) });
     await save(record);
@@ -332,8 +300,8 @@ export async function cleanRegistry({ mode, limit }, dependencies = {}) {
 
 export function summarize(record) {
   const rows = record.repositories.map(
-    ({ repository, kept, deletable, deletableAlone, selected, estimatedBytes, oldestKeptRelease: oldest }) =>
-      `| ${[repository, kept, deletable, deletableAlone, selected, (estimatedBytes / 1e9).toFixed(2), oldest ? `${oldest.commit.slice(0, 10)}, ${oldest.taggedAt}` : "none"].join(" | ")} |`,
+    ({ repository, kept, deletable, selected, estimatedBytes, oldestKeptRelease: oldest }) =>
+      `| ${[repository, kept, deletable, selected, (estimatedBytes / 1e9).toFixed(2), oldest ? `${oldest.commit.slice(0, 10)}, ${oldest.taggedAt}` : "none"].join(" | ")} |`,
   );
   return [
     "## DigitalOcean Registry Cleanup",
@@ -348,8 +316,8 @@ export function summarize(record) {
       ? [
           `- Production's release: number ${record.productionPlace} of ${record.releases}, newest first`,
           "",
-          "| Repository | Kept | Can be deleted | With no tag, parent or child | Selected | Estimated GB freed | Oldest kept release |",
-          "| --- | --- | --- | --- | --- | --- | --- |",
+          "| Repository | Kept | Can be deleted | Selected | Estimated GB freed | Oldest kept release |",
+          "| --- | --- | --- | --- | --- | --- |",
           ...rows,
         ]
       : []),

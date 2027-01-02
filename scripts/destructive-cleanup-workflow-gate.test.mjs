@@ -772,7 +772,7 @@ describe("registry cleanup workflow", () => {
     expect(Object.keys(registryWorkflow.on)).toEqual(["workflow_dispatch"]);
     expect(registryWorkflow.on.workflow_dispatch.inputs.dry_run.default).toBe("true");
     expect(registryWorkflow.concurrency).toEqual({ group: "platform-registry-cleanup", "cancel-in-progress": false });
-    expect(cleanup.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
+    expect(cleanup.permissions).toEqual({ contents: "read", issues: "write" });
     expect(environmentOwners(registryWorkflow, "DIGITALOCEAN_ACCESS_TOKEN")).toEqual([
       `jobs.cleanup.steps.${cleanup.steps.indexOf(deletion)}.env`,
     ]);
@@ -784,7 +784,6 @@ describe("registry cleanup workflow", () => {
       DRY_RUN: "${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}",
     });
     expect(deletion.env.LIMIT).toBe("${{ github.event.inputs.limit }}");
-    expect(deletion.env.GH_TOKEN).toBe("${{ github.token }}");
     for (const [DRY_RUN, LIMIT] of [
       ["true", ""],
       ["false", "20"],

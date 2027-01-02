@@ -8,7 +8,6 @@ import {
   CHUNK,
   MAX_MANIFESTS_PER_RUN,
   MINIMUM_AGE_DAYS,
-  PREVIEW_DAYS,
   PRODUCTION_WITHIN,
   RELEASES_TO_KEEP,
   REPOSITORIES,
@@ -39,17 +38,19 @@ const family = (repository, release) =>
   ["", " image", ...(repository === platform ? [] : [" attestation"])].map((part) => `r${release}${part}`);
 const FAMILIES = REPOSITORIES.flatMap((repository) => family(repository, 1)).length;
 
+/** How old a release is: one an hour, number 1 the newest, and four days between the last one to keep and the older ones. */
+const ageOf = (release) => release + (release > RELEASES_TO_KEEP ? 96 : 0);
+const MINIMUM_HOURS = MINIMUM_AGE_DAYS * 24;
+
 /**
- * A registry with one release every six hours, number 1 the newest, and four days between the last one to keep and
- * the older ones. As in the real one, the platform's commit tag is
- * on the image and the other repositories' on the index. It refuses to delete an image that an index still names.
+ * A registry with these releases. As in the real one, the platform's commit tag is on the image and the other
+ * repositories' on the index. It refuses to delete an image that an index still names.
  */
-function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, production = 1 } = {}) {
+function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, age = ageOf } = {}) {
   const repositories = new Map(REPOSITORIES.map((name) => [name, new Map()]));
   const calls = [];
   const fake = {
-    production: commit(production),
-    openPullRequests: "7\n8\n",
+    production: commit(1),
     now: NOW,
     calls,
     // What the commands answer can be changed, and a deletion can be refused or watched.
@@ -93,12 +94,11 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, production = 1 } = {}) 
       const all = [...repositories.get(repository).values()];
       const rows = fake.listed(all, repository, Number(size));
       const manifests = rows.slice((page - 1) * size, page * size);
-      return structuredClone({ manifests, meta: { total: fake.counted(all.length, repository) } });
+      return structuredClone({ manifests, meta: { total: fake.counted(all.length, repository, Number(page)) } });
     },
     async output(command, args) {
       calls.push([command, ...args]);
       if (command === "git") return `${fake.production}\trefs/heads/production\n`;
-      if (command === "gh") return fake.openPullRequests;
       const [, , action, repository, digest] = args;
       const manifests = repositories.get(repository);
       if (action !== "delete-manifest") throw new Error(`Unexpected command: ${args.join(" ")}`);
@@ -112,7 +112,7 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, production = 1 } = {}) 
     },
   };
   for (let release = 1; release <= releases; release += 1) {
-    fake.putRelease(release, release * 6 + (release > RELEASES_TO_KEEP ? 96 : 0));
+    fake.putRelease(release, age(release));
   }
   return fake;
 }
@@ -162,17 +162,15 @@ describe("registry cleanup", () => {
       [
         "api ",
         ...REPOSITORIES.map((repository) => `api /registry/repositories/${repository}/digests`),
-        "gh api --paginate repos/{owner}/{repo}/pulls?state=open&per_page=100 --jq .[].number",
         "git ls-remote origin refs/heads/production",
       ].sort(),
     );
 
-    const oldest = { commit: commit(RELEASES_TO_KEEP), taggedAt: new Date(NOW - RELEASES_TO_KEEP * 6 * HOUR) };
+    const oldest = { commit: commit(RELEASES_TO_KEEP), taggedAt: new Date(NOW - RELEASES_TO_KEEP * HOUR) };
     expect(record.repositories[0]).toEqual({
       repository: platform,
       kept: RELEASES_TO_KEEP * 2,
       deletable: 5,
-      deletableAlone: 1,
       selected: 5,
       // Each of two releases has an index and an image with a layer; the leftover has itself and a layer.
       estimatedBytes: 8_000_000,
@@ -181,7 +179,7 @@ describe("registry cleanup", () => {
     const summary = summarize(record);
     expect(summary).toContain(`- Production's release: number 1 of ${RELEASES_TO_KEEP + 2}, newest first`);
     expect(summary).toContain(
-      `| ${platform} | ${RELEASES_TO_KEEP * 2} | 5 | 1 | 5 | 0.01 | ${oldest.commit.slice(0, 10)}, ${oldest.taggedAt.toISOString()} |`,
+      `| ${platform} | ${RELEASES_TO_KEEP * 2} | 5 | 5 | 0.01 | ${oldest.commit.slice(0, 10)}, ${oldest.taggedAt.toISOString()} |`,
     );
   });
 
@@ -242,14 +240,16 @@ describe("registry cleanup", () => {
     });
   });
 
-  it("keeps young manifests, recent previews and every manifest with a tag it does not know", async () => {
+  it("keeps what is younger than the minimum age, and every manifest with a tag it does not know", async () => {
+    // So few releases that none is too old by its number.
     const fake = fakeRegistry({ releases: 3 });
-    const old = { ageHours: 24 * 100 };
+    const old = { ageHours: MINIMUM_HOURS + 1 };
+    const young = { ageHours: MINIMUM_HOURS - 1 };
     const preview = { tags: [`pr-12-${commit(999)}`], children: ["preview image", "preview attestation"] };
-    fake.put(platform, "young", { ageHours: MINIMUM_AGE_DAYS * 24 - 1 });
-    fake.put(platform, "old", { ageHours: 24 * 10 });
-    fake.put(platform, "recent preview", { ...preview, ageHours: PREVIEW_DAYS * 24 - 1 });
-    fake.put(admin, "old preview", { ...preview, ageHours: PREVIEW_DAYS * 24 + 1 });
+    fake.put(platform, "young", young);
+    fake.put(platform, "old", old);
+    fake.put(platform, "young preview", { ...preview, ...young });
+    fake.put(admin, "old preview", { ...preview, ...old });
     fake.put(platform, "old tree", { ...old, tags: [`tree-${commit(998)}`] });
     fake.put(platform, "unknown", { ...old, tags: ["release-1", "keep-this"], children: ["unknown image"] });
     // An image can be tagged itself. Then the index that names it stays too.
@@ -257,10 +257,25 @@ describe("registry cleanup", () => {
     fake.get(platform, "tagged image").tags = [commit(3)];
     await clean(fake);
 
-    const kept = ["young", "recent preview", "preview image", "preview attestation", "unknown", "unknown image"];
+    const kept = ["young", "young preview", "preview image", "preview attestation", "unknown", "unknown image"];
     kept.push("parent", "tagged image", "its sibling");
     expect(fake.names(platform, [...kept, "old", "old tree"])).toEqual(kept);
     expect(fake.names(admin, ["old preview", "preview image", "preview attestation"])).toEqual([]);
+  });
+
+  it("keeps a release that staging may still run, although many newer ones were built", async () => {
+    const fake = fakeRegistry({ releases: RELEASES_TO_KEEP + 60, age: (release) => release });
+    expect((await clean(fake)).selected).toEqual([]);
+  });
+
+  it("keeps an image whose index is kept, even if the listing does not show that it belongs to it", async () => {
+    const fake = fakeRegistry({ releases: 3 });
+    fake.put(admin, "index", { ageHours: 1, tags: ["release-9"], children: ["shown", "hidden"] });
+    fake.get(admin, "hidden").updated_at = new Date(NOW - (MINIMUM_HOURS - 1) * HOUR).toISOString();
+    changeRow(admin, "index", (row) => [
+      { ...row, blobs: row.blobs.filter(({ digest }) => digest !== digestOf(admin, "hidden")) },
+    ])(fake);
+    expect((await clean(fake)).selected).toEqual([]);
   });
 
   it("dates a release by its newest image", async () => {
@@ -271,24 +286,14 @@ describe("registry cleanup", () => {
     expect(fake.names(last, family(last, 5))).toEqual(family(last, 5));
   });
 
-  it("keeps what is as young as a kept release, even if no listed index names it", async () => {
-    const fake = fakeRegistry();
+  it("keeps what is about as old as the oldest release to keep, when releases are rare", async () => {
+    const fake = fakeRegistry({ age: (release) => release * 6 + (release > RELEASES_TO_KEEP ? 96 : 0) });
     const oldestKept = RELEASES_TO_KEEP * 6;
     fake.put(platform, "just older", { ageHours: oldestKept + 23 });
     fake.put(platform, "much older", { ageHours: oldestKept + 25 });
     await clean(fake);
     expect(fake.names(platform, ["just older", "much older"])).toEqual(["just older"]);
-  });
-
-  it("keeps every image of an open pull request, whatever its age", async () => {
-    const fake = fakeRegistry();
-    const images = (number) => [`pr ${number}`, `pr ${number} image`, `pr ${number} attestation`];
-    for (const number of [8, 80]) {
-      const [index, ...children] = images(number);
-      fake.put(admin, index, { ageHours: 24 * 100, tags: [`pr-${number}-${commit(number)}`], children });
-    }
-    await clean(fake);
-    expect(fake.names(admin, [...images(8), ...images(80)])).toEqual(images(8));
+    expect(fake.names(admin, family(admin, RELEASES_TO_KEEP))).toEqual(family(admin, RELEASES_TO_KEEP));
   });
 
   it("decides and deletes the same digest in two repositories separately", async () => {
@@ -306,14 +311,6 @@ describe("registry cleanup", () => {
     const digest = digestOf(repository, name);
     fake.listed = (all, listed) =>
       listed === repository ? all.flatMap((row) => (row.digest === digest ? change(row) : [row])) : all;
-  };
-  const withoutBlob = (row, name) => ({
-    ...row,
-    blobs: row.blobs.filter(({ digest }) => digest !== digestOf(admin, name)),
-  });
-  const renamed = (row) => {
-    const digest = digestOf(admin, "another");
-    return [{ ...row, digest, blobs: [{ digest }, row.blobs[1]] }];
   };
   it.each([
     [
@@ -348,11 +345,6 @@ describe("registry cleanup", () => {
       "without its digest",
     ],
     ["a manifest lists no blobs", changeRow(admin, "r9", (row) => [{ ...row, blobs: null }]), "without its digest"],
-    [
-      "a manifest names only itself",
-      changeRow(admin, "r9 image", (row) => [{ ...row, blobs: row.blobs.slice(0, 1) }]),
-      "without its digest",
-    ],
     ["a manifest is missing", changeRow(admin, "r9", () => []), "manifests where the registry counts"],
     [
       "the registry counts more",
@@ -361,48 +353,16 @@ describe("registry cleanup", () => {
     ],
     ["the registry has no count", (fake) => (fake.counted = () => undefined), "where the registry counts undefined"],
     [
-      "a kept index names only one of its images",
-      changeRow(admin, "r100", (row) => [withoutBlob(row, "r100 image")]),
-      "has an index without all its images",
+      "the count changes between two pages",
+      (fake) => (fake.counted = (count, _name, page) => count - (page > 1)),
+      "changed while it was read",
     ],
-    [
-      "a release index names an image that is not listed",
-      changeRow(platform, "r100 image", renamed),
-      "has an index without all its images",
-    ],
-    [
-      "a preview index names only one of its images",
-      (fake) => {
-        fake.put(admin, "preview", { ageHours: 1, tags: [`pr-7-${commit(7)}`], children: ["one", "two"] });
-        changeRow(admin, "preview", (row) => [withoutBlob(row, "one")])(fake);
-      },
-      "has an index without all its images",
-    ],
-    [
-      "any index names an image that is not listed",
-      (fake) => {
-        fake.put(admin, "other", { ageHours: 1, tags: ["keep-this"], children: ["one", "two"] });
-        changeRow(admin, "one", renamed)(fake);
-      },
-      "has an index without all its images",
-    ],
-    ["GitHub lists no open pull request", (fake) => (fake.openPullRequests = "\n"), "GitHub did not list"],
-    ["GitHub answers something else", (fake) => (fake.openPullRequests = "7\nnull\n"), "GitHub did not list"],
   ])("deletes nothing when %s", async (_name, change, message) => {
     const fake = fakeRegistry();
     change(fake);
     const record = await clean(fake);
     expect(record.result).toBe("failure");
     expect(record.errors[0]).toContain(message);
-    expect(fake.deletions()).toEqual([]);
-  });
-
-  it("deletes nothing when GitHub cannot be read", async () => {
-    const fake = fakeRegistry();
-    const output = (command, args) =>
-      command === "gh" ? Promise.reject(new Error("gh api failed (403).")) : fake.output(command, args);
-    const record = await clean(fake, {}, { output });
-    expect(record).toMatchObject({ result: "failure", errors: ["gh api failed (403)."] });
     expect(fake.deletions()).toEqual([]);
   });
 
@@ -539,6 +499,8 @@ describe("registry cleanup", () => {
   it("deletes only in its workflow on main", async () => {
     for (const GITHUB_WORKFLOW_REF of [
       undefined,
+      `another/${WORKFLOW_REF}`,
+      WORKFLOW_REF.replace("chase-sets/", "another/"),
       WORKFLOW_REF.replace("main", "other"),
       WORKFLOW_REF.replace("registry-cleanup", "production"),
     ]) {

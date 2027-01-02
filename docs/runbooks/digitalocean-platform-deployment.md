@@ -30,19 +30,24 @@ A garbage collection started by hand makes the DigitalOcean Container Registry r
 
 ### Registry Cleanup
 
-**Platform Registry Cleanup** keeps the newest releases and deletes older images by digest, in all four image repositories. It also keeps young manifests, every image of an open pull request, recent images of closed ones, and any image with a tag it does not know. An index stays or goes together with its images. A release that is no longer kept can come back only by building it again. How many releases and days it keeps are constants at the top of `scripts/digitalocean-registry-cleanup.mjs`.
+**Platform Registry Cleanup** deletes images by digest in all four image repositories, when they were pushed more than 14 days ago and do not belong to one of the newest 250 releases. An index stays or goes together with its images, and an image with a tag the cleanup does not know stays. Both numbers are constants at the top of `scripts/digitalocean-registry-cleanup.mjs`.
+
+The cleanup does not ask the clusters what they run. Production moves only after staging, and the cleanup deletes nothing unless production's release is among the newest 200 images. So neither environment runs anything that old, as long as nobody brings back an older release. What it deletes is gone:
+
+- A release that is no longer kept can come back only by building it again.
+- A pull request's preview whose image is older than 14 days cannot pull it again when its pod moves to another node. The next push to the pull request builds a new one.
 
 It starts no garbage collection and does not wait for releases. Deleting a manifest frees no storage by itself: DigitalOcean's automatic garbage collection does that later, and it is switched on for the registry in the control panel.
 
 1. Run it with `dry_run` set to `true`. The run summary shows, per repository, what stays, what can be deleted, what this run would delete and the oldest release it keeps. The artifact names every manifest.
-2. Check that no one is deploying, recovering or rolling back to a release older than the oldest kept one, and do not start that while a cleanup runs.
+2. Check that staging and production run one of the kept releases, and that no one is deploying, recovering or rolling back to an older one. Do not start that while a cleanup runs.
 3. Run it with `dry_run` set to `false` and the confirmation text. `limit` can only lower how many manifests the run deletes. Manifests with no tag, parent or child go first, then the oldest images.
 
-It deletes nothing unless production's release is among the newest ones with an image in all four repositories, GitHub names the open pull requests, and each listing is whole. A listing is refused when its length differs from the registry's own count, a manifest appears twice or lacks its digest, date or contents, or an index lacks some of its images. A push can cause that for a moment. The registry itself can also list one manifest twice and leave out another with the same time where a page ends. The cleanup therefore lists up to six times, each time with pages of another size, before it gives up.
+It deletes nothing unless production's release has an image in all four repositories and each listing is whole. A listing is refused when its length differs from the registry's own count, when that count changes between two pages, or when a manifest appears twice or lacks its digest, date or contents. A push can cause that for a moment. The registry itself can also list one manifest twice and leave out another with the same time where a page ends. The cleanup therefore lists up to six times, each time with pages of another size, before it gives up.
 
 It works through one repository after the other, in small chunks, and lists the repository again before each chunk. A manifest that was tagged, pushed again or added to another index since the plan stays, and the summary counts it. The run stops at the first failed deletion and when an image that had to stay is gone. Read the reason in the run summary and start with a dry run again; the artifact names what it already deleted.
 
-It cannot see what staging runs, and it can delete a manifest up to three minutes after listing it. If a deploy takes up an image that old in that time, the deploy fails its image check, or its rollout when the check has already passed. Start a new release run, not a rerun of the failed jobs: it finds no image and builds it.
+It can delete an image shortly after someone tagged or deployed it. Reading the largest repository takes about half a minute, and then the cleanup deletes for up to two minutes. The last deletion can take two more, and a slow registry makes the reading longer, because each page may take up to a minute. A deploy that takes up an image older than the kept ones in that time fails at its image check or in its rollout. A new release run, not a rerun of the failed jobs, builds a missing image again.
 
 ### Staging DNS Operations
 
