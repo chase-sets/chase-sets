@@ -139,19 +139,26 @@ async function readClient(input, stderr, fromStdin) {
 
 export async function seedSets({ sets, client, replaceUnactivated = false, repairChain = null }, ports) {
   const names = await ports.github.configuredSecrets();
-  let clientExists = names.has(CLIENT_NAME);
+  const clientExists = names.has(CLIENT_NAME);
   const savedFingerprint = await ports.github.readClientFingerprint();
   const fingerprint = clientFingerprint(client);
   if ((clientExists || savedFingerprint !== undefined) && savedFingerprint !== fingerprint) {
     throw new Error("OAuth client does not match the one registered in secret-rotation; refusing to seed");
   }
   const team = rotationData.teamId;
+  const seeded = [];
   for (const set of sets) {
     const config = setConfig(set);
     const state = await ports.github.readState(set, config.chains);
     if (state.pending || (state.active && !repairChain))
       throw new Error(`${set}: rotation is already active or pending`);
-    if (repairChain && (!state.active || !state.quarantine[repairChain] || repairChain === state.active.chain)) {
+    if (
+      repairChain &&
+      (!state.active ||
+        !state.quarantine[repairChain] ||
+        repairChain === state.active.chain ||
+        (state.repair && state.repair.chain !== repairChain))
+    ) {
       throw new Error(`${set}: only a quarantined idle chain may be repaired`);
     }
     if (repairChain && state.active.teamId !== team) throw new Error(`${set}: journal is for a different team`);
@@ -188,10 +195,31 @@ export async function seedSets({ sets, client, replaceUnactivated = false, repai
       entry[1] = await validate(chain, await ports.oauth.refresh(previous, randomUUID()));
       for (const [other, value] of bundles) if (other !== chain) await validate(other, value);
     }
-    if (!clientExists) {
-      if (savedFingerprint === undefined) await ports.github.saveClientFingerprint(fingerprint);
-      await ports.github.saveClient(client);
-      clientExists = true;
+    seeded.push({ set, config, state, validate, bundles });
+  }
+  // Only spend secrets that have not yet been stored. Prove refresh grants
+  // across the sets, not just continued access after a later set's consent.
+  for (const group of seeded.slice(0, -1)) {
+    for (const entry of group.bundles) {
+      const [chain, previous] = entry;
+      entry[1] = await group.validate(chain, await ports.oauth.refresh(previous, randomUUID()));
+    }
+  }
+  if (seeded.length > 1) {
+    for (const group of seeded) {
+      for (const [chain, value] of group.bundles) await group.validate(chain, value);
+    }
+  }
+  if (!clientExists) {
+    if (savedFingerprint === undefined) await ports.github.saveClientFingerprint(fingerprint);
+    await ports.github.saveClient(client);
+  }
+  for (const { set, config, state, bundles } of seeded) {
+    if (repairChain) {
+      await ports.github.saveState(set, {
+        ...state,
+        repair: { chain: repairChain, id: bundles[0][1].id, witness: null },
+      });
     }
     for (const [chain, b] of bundles) await ports.github.saveBundle(set, chain, b);
     if (config.protectDnsHandoff && !repairChain) {

@@ -58,6 +58,39 @@ it("requires the loopback callback, one exact state and one code", () => {
   expect(authorizeUrl({ ...authorize, scopes: ["account:read"] })).not.toContain(CLIENT.clientSecret);
 });
 
+it("requests and requires DigitalOcean's documented companion scopes without widening REGISTRY", () => {
+  // The per-scope Required Scopes tables in DigitalOcean's API scope reference.
+  const common = ["actions:read", "regions:read", "sizes:read"];
+  const droplet = [...common, "droplet:read", "image:read", "snapshot:read"];
+  const requirements = {
+    READONLY: droplet,
+    DEPLOY: [...droplet, "spaces:read", "tag:read", "vpc:read"],
+    SPACES_KEYS: [...common, "spaces:read"],
+  };
+  for (const [set, required] of Object.entries(requirements)) {
+    const scopes = Object.keys(rotationData.sets[set].scopes);
+    expect(scopes).toEqual(expect.arrayContaining(required));
+    const url = new URL(authorizeUrl({ clientId: CLIENT.clientId, state: STATE, challenge: "pkce", scopes }));
+    const granted = url.searchParams.get("scope").split(" ");
+    expect(checkScopes(granted, scopes)).toEqual({ ok: true, missing: [], extra: [] });
+    expect(
+      checkScopes(
+        granted.filter((scope) => !required.includes(scope)),
+        scopes,
+      ),
+    ).toMatchObject({
+      ok: false,
+      missing: [...required].sort(),
+    });
+  }
+  expect(Object.keys(setConfig("REGISTRY").scopes).sort()).toEqual([
+    "account:read",
+    "registry:delete",
+    "registry:read",
+    "registry:update",
+  ]);
+});
+
 it("sends credentials only in request bodies or the intended bearer header, and checks exact scope", async () => {
   const scopes = ["account:read", "database:read"];
   const response = {
@@ -190,6 +223,90 @@ it.each([false, true])("proves earlier refresh grants after all consents (lost e
     ]);
   }
   expect(github.saveClient).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("proves earlier sets after the last consent (later consent revokes: %s)", async (lost) => {
+  const issued = new Set();
+  const live = new Set();
+  const saved = new Map();
+  const settled = vi.fn(async (previous, id) => {
+    if (!live.delete(previous.id)) throw new Error("Earlier set refresh invalidated");
+    live.add(id);
+    return { ...previous, id };
+  });
+  const github = {
+    configuredSecrets: async () => new Set(["DIGITALOCEAN_OAUTH_CLIENT"]),
+    readClientFingerprint: async () => clientFingerprint(CLIENT),
+    readState: async () => emptyState(),
+    saveBundle: vi.fn(async (set, chain, value) => {
+      expect(live.has(value.id)).toBe(true);
+      expect(issued.size).toBe(6);
+      saved.set(`${set}/${chain}`, value.id);
+    }),
+  };
+  const run = seedSets(
+    { sets: ["READONLY", "REGISTRY"], client: CLIENT },
+    {
+      github,
+      consent: async ({ set, chain }) => {
+        const code = `${set}/${chain}`;
+        issued.add(code);
+        if (lost && code === "REGISTRY/C") {
+          const earlier = settled.mock.results.find((_, idx) => settled.mock.calls[idx][0].name === "READONLY/A");
+          live.delete((await earlier.value).id);
+        }
+        return { code, verifier: "fake" };
+      },
+      oauth: {
+        exchange: async (id, name) => {
+          live.add(id);
+          return { id, name };
+        },
+        refresh: settled,
+        validate: async () => ({ ok: true, teamId: TEAM }),
+      },
+    },
+  );
+  if (lost) {
+    await expect(run).rejects.toThrow("Earlier set refresh invalidated");
+    expect(github.saveBundle).not.toHaveBeenCalled();
+  } else {
+    await run;
+    expect(saved.size).toBe(6);
+    expect(settled.mock.calls.map(([value]) => value.name).slice(-3)).toEqual([
+      "READONLY/A",
+      "READONLY/B",
+      "READONLY/C",
+    ]);
+    expect([...saved.values()]).toEqual(expect.arrayContaining([...live]));
+    expect(live.size).toBe(6);
+  }
+});
+
+it("journals a repaired grant before storing it without clearing quarantine", async () => {
+  const state = { ...emptyState(), active: { chain: "A", teamId: TEAM }, quarantine: { B: "missing" } };
+  const saveState = vi.fn();
+  const saveBundle = vi.fn(async (set, chain, b) => {
+    expect(saveState).toHaveBeenCalledWith(set, { ...state, repair: { chain, id: b.id, witness: null } });
+  });
+  await seedSets(
+    { sets: ["READONLY"], client: CLIENT, repairChain: "B" },
+    {
+      github: {
+        configuredSecrets: async () => new Set(["DIGITALOCEAN_OAUTH_CLIENT"]),
+        readClientFingerprint: async () => clientFingerprint(CLIENT),
+        readState: async () => state,
+        saveState,
+        saveBundle,
+      },
+      consent: async () => ({ code: "B", verifier: "fake" }),
+      oauth: {
+        exchange: async (id) => ({ id }),
+        validate: async () => ({ ok: true, teamId: TEAM }),
+      },
+    },
+  );
+  expect(saveBundle).toHaveBeenCalledOnce();
 });
 
 it.each([undefined, clientFingerprint({ ...CLIENT, clientSecret: "different_secret" })])(

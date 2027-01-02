@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { clientFingerprint, setConfig } from "./digitalocean-oauth.mjs";
-import { bundleName, emptyState, rotateSet } from "./digitalocean-token-refresh.mjs";
+import { bundleName, emptyState, parseState, rotateSet } from "./digitalocean-token-refresh.mjs";
 import { runRotation } from "./digitalocean-token-rotation.mjs";
 
 const DAY = 86_400_000;
@@ -49,7 +49,7 @@ function model({ start = THEN + 12 * DAY, active = true, chains = ["A", "B", "C"
     }),
     refresh: vi.fn(async (previous, id) => {
       expect(stored.state.pending).toMatchObject({ id, previousId: previous.id, ready: false });
-      expect(previous.id).not.toBe(stored.state.active.id);
+      expect(previous.id).not.toBe(stored.state.active?.id);
       expect(consumed.has(previous.refreshToken)).toBe(false);
       events.push("refresh");
       consumed.add(previous.refreshToken);
@@ -62,7 +62,10 @@ function model({ start = THEN + 12 * DAY, active = true, chains = ["A", "B", "C"
     isRetiredSafe: vi.fn(async () => true),
   };
   const run = (options = {}, overrides = {}) =>
-    rotateSet({ config, ...structuredClone(stored), ...options }, { ...ports, ...overrides });
+    rotateSet(
+      { config, ...structuredClone(stored), state: parseState(JSON.stringify(stored.state), chains), ...options },
+      { ...ports, ...overrides },
+    );
   return { clock, events, ports, run, stored };
 }
 
@@ -157,6 +160,105 @@ describe("one-way refresh journal", () => {
   });
 });
 
+it("requires a seed proof of the exact bundles and never spends candidate A or writes targets during proof", async () => {
+  const m = model({ start: THEN, active: false });
+  const { A, B, C } = m.stored.bundles;
+  await expect(m.run({ activate: "A" })).rejects.toThrow("requires seed proof");
+  await expect(m.run({ prove: true })).resolves.toMatchObject({
+    action: "seed chain independence proved",
+    degraded: false,
+  });
+  expect(m.ports.refresh.mock.calls).toEqual([[B, m.stored.bundles.B.id]]);
+  expect(m.stored.state.seedProof).toEqual({ A: A.id, B: m.stored.bundles.B.id, C: C.id });
+  expect(m.ports.writeTarget).not.toHaveBeenCalled();
+  m.stored.bundles.C = bundle("reseeded");
+  await expect(m.run({ activate: "A" })).rejects.toThrow("requires seed proof");
+  await expect(m.run({ prove: true })).resolves.toMatchObject({
+    action: "seed chain independence proved",
+    degraded: false,
+  });
+  await expect(m.run({ activate: "A" })).resolves.toMatchObject({ action: "activated" });
+  expect(m.stored.bundles.A).toEqual(A);
+});
+
+it("does not repeat an ambiguous initial proof refresh or accept it for activation", async () => {
+  const m = model({ start: THEN, active: false });
+  await expect(
+    m.run(
+      { prove: true },
+      {
+        saveBundle: async () => {
+          throw new Error("lost after POST");
+        },
+      },
+    ),
+  ).rejects.toThrow("lost after POST");
+  await expect(m.run({ prove: true })).resolves.toMatchObject({
+    action: expect.stringContaining("quarantined"),
+    degraded: true,
+  });
+  expect(m.ports.refresh).toHaveBeenCalledOnce();
+  await expect(m.run({ activate: "A" })).rejects.toThrow("every configured chain seeded");
+  expect(m.ports.writeTarget).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("proves a repair after another safe idle chain refreshes (swap due: %s)", async (due) => {
+  const m = model({ start: due ? THEN + 12 * DAY : THEN });
+  const { A, B, C } = m.stored.bundles;
+  m.stored.state.quarantine.B = randomUUID();
+  m.stored.state.repair = { chain: "B", id: B.id, witness: null };
+  await expect(m.run()).resolves.toMatchObject({ action: due ? "swapped" : "spare refreshed", degraded: true });
+  expect(m.ports.refresh.mock.calls[0][0]).toEqual(C);
+  expect(m.stored.state.quarantine.B).toBeDefined();
+  expect(m.stored.state.repair.witness).toEqual({ chain: "C", id: m.stored.bundles.C.id });
+  await expect(m.run()).resolves.toMatchObject({ action: "repaired chain proved", degraded: false });
+  expect(m.ports.refresh.mock.calls[1][0]).toEqual(B);
+  expect(m.stored.bundles.A).toEqual(A);
+  expect(m.stored.state.repair).toBeUndefined();
+  expect(m.stored.state.quarantine.B).toBeUndefined();
+  expect(m.ports.writeTarget).toHaveBeenCalledTimes(due ? CFG.targets.length : 0);
+});
+
+it("keeps the repair quarantined when a witness refresh is unsafe or the repaired refresh is ambiguous", async () => {
+  const m = model({ start: THEN + 2 * DAY });
+  m.stored.state.quarantine.B = randomUUID();
+  m.stored.state.repair = { chain: "B", id: m.stored.bundles.B.id, witness: null };
+  m.stored.state.retiredAt.C = THEN;
+  await expect(m.run()).resolves.toMatchObject({ action: "idle", degraded: true });
+  expect(m.ports.refresh).not.toHaveBeenCalled();
+  m.clock.now = THEN + 8 * DAY;
+  await expect(m.run()).resolves.toMatchObject({ action: "spare refreshed", degraded: true });
+  await expect(
+    m.run(
+      {},
+      {
+        saveBundle: async () => {
+          throw new Error("lost after POST");
+        },
+      },
+    ),
+  ).rejects.toThrow("lost after POST");
+  await expect(m.run()).resolves.toMatchObject({ action: expect.stringContaining("quarantined"), degraded: true });
+  expect(m.stored.state.quarantine.B).toBe(m.stored.bundles.B.id);
+  expect(m.stored.state.repair).toBeUndefined();
+  expect(m.ports.refresh).toHaveBeenCalledTimes(2);
+  expect(m.ports.writeTarget).not.toHaveBeenCalled();
+});
+
+it("can prove a repair if an overdue swap has no other safe idle chain", async () => {
+  const m = model({ start: THEN + 14 * DAY });
+  const { A, B, C } = m.stored.bundles;
+  m.stored.state.quarantine.B = randomUUID();
+  m.stored.state.repair = { chain: "B", id: B.id, witness: { chain: "C", id: C.id } };
+  m.stored.state.retiredAt.C = THEN + 10 * DAY;
+  await expect(m.run()).resolves.toMatchObject({ action: "repaired chain proved", overdue: true, degraded: false });
+  expect(m.ports.refresh.mock.calls[0][0]).toEqual(B);
+  expect(m.ports.writeTarget).not.toHaveBeenCalled();
+  expect(m.stored.bundles.A).toEqual(A);
+  await expect(m.run()).resolves.toMatchObject({ action: "swapped", overdue: false, degraded: false });
+  expect(m.stored.state.active.chain).toBe("B");
+});
+
 it("activates DEPLOY only with proof for the chosen bundle, then removes the candidate", async () => {
   const m = model({ active: false, start: THEN });
   const github = {
@@ -180,20 +282,29 @@ it("activates DEPLOY only with proof for the chosen bundle, then removes the can
     DO_ROTATION_MODE: "activate",
     DO_ROTATION_SET: "DEPLOY",
     DO_ROTATION_PROOF_RUN: "123456789",
-    ...Object.fromEntries(
-      CFG.chains.map((chain) => [bundleName("DEPLOY", chain), JSON.stringify(m.stored.bundles[chain])]),
-    ),
   };
   const reports = [];
-  const run = () =>
-    runRotation(env, { github, createOauth: () => oauth, now: () => m.clock.now, write: (line) => reports.push(line) });
-  github.verifyDeployProof.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const run = (mode = "activate") =>
+    runRotation(
+      {
+        ...env,
+        DO_ROTATION_MODE: mode,
+        ...Object.fromEntries(
+          CFG.chains.map((chain) => [bundleName("DEPLOY", chain), JSON.stringify(m.stored.bundles[chain])]),
+        ),
+      },
+      { github, createOauth: () => oauth, now: () => m.clock.now, write: (line) => reports.push(line) },
+    );
+  github.verifyDeployProof.mockResolvedValueOnce(false).mockResolvedValue(true);
   await expect(run()).resolves.toBe(1);
+  await expect(run()).resolves.toBe(1);
+  expect(m.ports.writeTarget).not.toHaveBeenCalled();
+  await expect(run("prove")).resolves.toBe(0);
   expect(m.ports.writeTarget).not.toHaveBeenCalled();
   await expect(run()).resolves.toBe(0);
   expect(github.verifyDeployProof).toHaveBeenLastCalledWith("123456789", m.stored.bundles.A);
   expect(m.stored.state.active.chain).toBe("A");
   expect(github.cleanupDeployCandidate).toHaveBeenCalledOnce();
-  expect(m.ports.refresh).not.toHaveBeenCalled();
+  expect(m.ports.refresh).toHaveBeenCalledOnce();
   expect(reports.join(" ")).not.toContain("doo_v1_");
 });

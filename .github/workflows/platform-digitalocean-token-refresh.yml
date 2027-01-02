@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Maintain active chains or activate a previously seeded set
+        description: Maintain active chains, prove initial refresh, or activate a proven set
         type: choice
         default: rotate
-        options: [rotate, activate]
+        options: [rotate, prove, activate]
       scope_set:
-        description: Sets to maintain, or one set to activate
+        description: Sets to maintain or prove, or one set to activate
         type: choice
         default: ALL
         options: [ALL, READONLY, REGISTRY, DEPLOY, SPACES_KEYS]

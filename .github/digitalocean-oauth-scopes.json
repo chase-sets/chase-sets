@@ -19,11 +19,13 @@
         "database:read": "Drift digest databases and backups; convergence plan refresh",
         "domain:read": "Convergence plan DNS records",
         "droplet:read": "Drift digest Droplet inventory",
+        "image:read": "Required companion for Droplet, block-storage and monitoring reads",
         "monitoring:read": "Convergence plan database alerts",
         "project:read": "Convergence plan project assignments",
         "regions:read": "Implied by database read",
         "registry:read": "Drift digest registry tags",
         "sizes:read": "Implied by database read",
+        "snapshot:read": "Required companion for Droplet, block-storage and monitoring reads",
         "uptime:read": "Drift digest and convergence plan checks and alerts"
       }
     },
@@ -63,6 +65,8 @@
         "domain:delete": "DNS record removal and certificate solver cleanup",
         "domain:read": "Environment DNS plan and certificate solver record lookup",
         "domain:update": "Environment DNS updates and cert-manager DNS-01 changes",
+        "droplet:read": "Required companion for load-balancer and monitoring reads",
+        "image:read": "Required companion for load-balancer and monitoring reads",
         "kubernetes:access_cluster": "DOKS kubeconfig and temporary credentials",
         "kubernetes:create": "Foundation creates a cluster; registry integration requires it with update",
         "kubernetes:read": "DOKS cluster discovery, foundation and node-pool reads",
@@ -79,13 +83,17 @@
         "registry:read": "Registry lookup and credentials",
         "registry:update": "Registry credentials for release and preview image pushes",
         "sizes:read": "Implied by database read",
+        "snapshot:read": "Required companion for load-balancer and monitoring reads",
+        "spaces:read": "Required companion for Spaces key operations and CDN update/delete",
         "spaces_key:create_credentials": "Seed-pack Terraform provisions its scoped Spaces keys",
         "spaces_key:delete": "Seed-pack Terraform replaces its scoped keys",
         "spaces_key:read": "Seed-pack Terraform reads its scoped keys",
+        "tag:read": "Required companion for load-balancer read",
         "uptime:create": "Platform Terraform creates uptime checks and alerts",
         "uptime:delete": "Platform Terraform removes retired uptime checks and alerts",
         "uptime:read": "Platform Terraform reads uptime checks and alerts",
-        "uptime:update": "Platform Terraform updates uptime checks and alerts"
+        "uptime:update": "Platform Terraform updates uptime checks and alerts",
+        "vpc:read": "Required companion for load-balancer read"
       }
     },
     "SPACES_KEYS": {
@@ -95,6 +103,10 @@
       "targets": ["secret-rotation"],
       "scopes": {
         "account:read": "Liveness at /v2/account",
+        "actions:read": "Required companion for Spaces key operations",
+        "regions:read": "Required companion for Spaces key operations",
+        "sizes:read": "Required companion for Spaces key operations",
+        "spaces:read": "Required companion for Spaces key operations",
         "spaces_key:create_credentials": "Create a replacement Spaces key",
         "spaces_key:delete": "Retire an old Spaces key after uptake",
         "spaces_key:read": "Inspect a Spaces key and its grants"

@@ -20,9 +20,10 @@ export async function runRotation(env, dependencies = {}) {
   const mode = env.DO_ROTATION_MODE || "rotate";
   const selected = env.DO_ROTATION_SET || "ALL";
   if (
-    !["rotate", "activate"].includes(mode) ||
+    !["rotate", "prove", "activate"].includes(mode) ||
     (selected !== "ALL" && !Object.hasOwn(rotationData.sets, selected)) ||
-    (mode === "activate" && (selected === "ALL" || env.GITHUB_EVENT_NAME !== "workflow_dispatch"))
+    (mode !== "rotate" && env.GITHUB_EVENT_NAME !== "workflow_dispatch") ||
+    (mode === "activate" && selected === "ALL")
   ) {
     write("Invalid rotation mode or scope set.");
     return 1;
@@ -36,6 +37,10 @@ export async function runRotation(env, dependencies = {}) {
       const state = await github.readState(set, config.chains);
       if (!state.active && !state.pending && mode === "rotate") {
         write(`${set}: not activated`);
+        continue;
+      }
+      if ((mode === "prove" && state.active) || (mode === "activate" && state.active && !state.pending)) {
+        write(`${set}: already activated`);
         continue;
       }
       let client;
@@ -57,9 +62,15 @@ export async function runRotation(env, dependencies = {}) {
           }
         }),
       );
-      const activate = mode === "activate" && !state.active && !state.pending ? config.chains[0] : null;
+      if (mode === "activate" && state.pending && state.pending.mode !== "activate") {
+        write(`${set}: finish the journaled operation before activation`);
+        status = 1;
+        continue;
+      }
+      const activate = mode === "activate" && !state.active ? config.chains[0] : null;
       if (
         activate &&
+        !state.pending &&
         config.protectDnsHandoff &&
         !(await github.verifyDeployProof(env.DO_ROTATION_PROOF_RUN, bundles[activate]))
       ) {
@@ -68,7 +79,7 @@ export async function runRotation(env, dependencies = {}) {
         continue;
       }
       const result = await rotateSet(
-        { config, state, bundles, activate },
+        { config, state, bundles, activate, prove: mode === "prove" },
         {
           now,
           saveState: (value) => github.saveState(set, value),
