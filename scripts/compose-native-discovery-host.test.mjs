@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { verifyComposeNativeDiscoveryHost } from "./compose-native-discovery-host.mjs";
+import { assessWorkerWithoutNode, verifyComposeNativeDiscoveryHost } from "./compose-native-discovery-host.mjs";
 
 const native = { mode: "native", fallback: false, running: true, restarts: 0 };
 const reply = (body, status = 200) => ({ ok: status === 200, status, json: async () => body });
@@ -41,6 +41,29 @@ describe("compose native Discovery host verification", () => {
     await expect(
       run([reply({ discoveryCategoryHost: { ...native, mode: "off" }, discoverySearchHost: native })]),
     ).rejects.toThrow("the category host mode is off");
+  });
+
+  it("waits for a turn of every group where the worker runs without Node", () => {
+    const served = { mode: "native", confirmed: true };
+    const host = { ...served, running: true, restarts: 0 };
+    const status = (groups, more) => ({
+      runtime: "native",
+      discoveryCategoryHost: host,
+      discoverySearchHost: served,
+      nativeProjectionGroups: groups,
+      ...more,
+    });
+    expect(assessWorkerWithoutNode(status({ hold: served }))).toEqual({ done: true });
+    expect(assessWorkerWithoutNode(status({ hold: served, item: { mode: "native", confirmed: false } }))).toEqual({
+      done: false,
+      reason: "1 of 4 groups had no turn yet, first item",
+    });
+    expect(assessWorkerWithoutNode(status({ hold: served }, { runtime: undefined }))).toEqual({
+      failed: "the worker runs on Node",
+    });
+    expect(
+      assessWorkerWithoutNode(status({}, { discoveryCategoryHost: { ...host, restarts: 1 } })).failed,
+    ).toContain("restarted 1 times");
   });
 
   it("fails when the host never starts, naming the last state without the response body", async () => {

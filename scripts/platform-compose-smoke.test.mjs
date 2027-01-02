@@ -32,6 +32,7 @@ import {
   PREVIEW_POSTGRES_CA,
   previewHostUrl,
 } from "../deployables/platform-worker/src/discovery-category-host.ts";
+import { NATIVE_SHARED_GROUPS } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 function envValue(component, name) {
   return component.env.find((entry) => entry.name === name)?.value;
@@ -216,6 +217,38 @@ describe("platform-compose-smoke", () => {
       "-lc",
       buildComposeSmokeValues().components["platform-worker"].command,
     ]);
+  });
+
+  it("gives the worker without Node every list and database it needs, and changes nothing else", () => {
+    const deployed = buildComposeSmokeValues().components;
+    const without = buildComposeSmokeValues({ worker: "native" }).components;
+    for (const name of Object.keys(deployed).filter((name) => name !== "platform-worker"))
+      expect(without[name], name).toEqual(deployed[name]);
+    const worker = without["platform-worker"];
+    const names = worker.env.map(({ name }) => name);
+    expect(new Set(names).size).toBe(names.length);
+    const own = names.filter((name) => /^DATABASE_URL_(?!.*_WAITER$)/u.test(name));
+    expect(own.length).toBeGreaterThan(15);
+    for (const name of own) expect(envValue(worker, `BOOTSTRAP_${name}`), name).toBe(envValue(worker, name));
+    expect(envValue(worker, "WORKER_NATIVE_PROJECTION_GROUPS").split(",")).toEqual(
+      expect.arrayContaining(Object.keys(NATIVE_SHARED_GROUPS)),
+    );
+    expect(envValue(worker, "WORKER_NATIVE_JOBS").split(",").length).toBeGreaterThan(90);
+    // Neither a provider's key nor a bucket that exists.
+    for (const entry of deployed["platform-worker"].env.filter(({ name }) => /KEY|SECRET/u.test(name)))
+      if (!entry.name.startsWith("CATALOG_ASSET_S3_")) expect(envValue(worker, entry.name)).toBe(entry.value);
+    expect(new URL(envValue(worker, "CATALOG_ASSET_S3_ENDPOINT")).hostname).toBe("bucket.invalid");
+    expect(() => buildComposeSmokeValues({ worker: "deno" })).toThrow("Name a worker: node or native.");
+  });
+
+  it("starts the worker without Node where no provider can be reached", () => {
+    expect(parseYaml(readFileSync("docker-compose.native-worker.yml", "utf8")).services).toEqual({
+      "platform-worker": {
+        command: ["/usr/local/bin/chase-sets-discovery-projections", "--worker"],
+        dns: ["127.0.0.1"],
+        healthcheck: { disable: true },
+      },
+    });
   });
 
   it("points platform-api's internal API origin at the compose platform-api service", () => {

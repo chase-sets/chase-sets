@@ -11,7 +11,7 @@ name: Platform Compose Boot Smoke
 #     checkout, image, container, volume, provider, or cluster state exists.
 #   skipped PR caller -> a skipped job is ineligible evidence, never a pass.
 
-# Only a pull request run calls this.
+# A pull request run calls this, and native-browser.yml with the worker as its native program without Node.
 on:
   workflow_call:
     inputs:
@@ -22,6 +22,11 @@ on:
       expected_base_sha:
         description: Exact immutable base commit that must be an ancestor of target_sha.
         required: true
+        type: string
+      worker:
+        description: The worker of the stack, `node` as deployed or `native` for its program without Node.
+        required: false
+        default: node
         type: string
 
 permissions:
@@ -37,6 +42,7 @@ jobs:
       # teardown) can interpolate docker-compose.pr-smoke.yml -- a step-level
       # value here broke the diagnostic steps on the first real run.
       CHASE_SETS_COMPOSE_SMOKE_IMAGE: chase-sets-platform:compose-smoke
+      COMPOSE_SMOKE_WORKER: ${{ inputs.worker }}
     steps:
       # This is intentionally inline: it runs in the runner's empty workspace,
       # before actions/checkout can materialize target_sha. Its executable
@@ -154,7 +160,7 @@ jobs:
       # while ensuring docker compose diagnostics can parse the stack if the
       # image build itself is the real failure.
       - name: Render compose boot+smoke environment
-        run: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir artifacts/compose-smoke/env
+        run: node ./scripts/platform-compose-smoke.mjs render-env-all --out-dir artifacts/compose-smoke/env --worker "$COMPOSE_SMOKE_WORKER"
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         id: buildx
@@ -190,7 +196,11 @@ jobs:
             .
 
       - name: Boot compose stack
-        run: docker compose -f docker-compose.pr-smoke.yml up --detach --wait --wait-timeout 300
+        run: |
+          set -euo pipefail
+          files=(-f docker-compose.pr-smoke.yml)
+          if [ "$COMPOSE_SMOKE_WORKER" = native ]; then files+=(-f docker-compose.native-worker.yml); fi
+          docker compose "${files[@]}" up --detach --wait --wait-timeout 300
 
       - name: Compose service status
         if: always()
@@ -242,7 +252,7 @@ jobs:
       # A worker whose native Discovery host refused at boot stays live on the
       # TypeScript projections; only its status shows the fallback.
       - name: Verify the native Discovery host
-        run: node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status
+        run: node ./scripts/compose-native-discovery-host.mjs --status-url http://localhost:18191/internal/workers/status --worker "$COMPOSE_SMOKE_WORKER"
 
       - name: Worker registry boot evidence
         if: always()
