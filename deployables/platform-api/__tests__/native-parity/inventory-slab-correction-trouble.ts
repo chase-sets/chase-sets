@@ -364,9 +364,10 @@ export async function broken(bench: Bench) {
       for (const side of sides)
         await databases
           .on(side, "marketplace")
-          .query("UPDATE event_store_events SET trace_id = NULL, span_id = NULL WHERE stream_id = $1", [
-            `marketplace.listing-${draftOf(ids[side], source)}`,
-          ]);
+          .query(
+            "UPDATE event_store_events SET trace_id = NULL, span_id = NULL, parent_span_id = NULL WHERE stream_id = $1",
+            [`marketplace.listing-${draftOf(ids[side], source)}`],
+          );
     for (const context of ["inventory", "marketplace"] as const) await align(bench, context);
   }
   for (const death of strikes.deaths("marketplace.listing.created")) {
