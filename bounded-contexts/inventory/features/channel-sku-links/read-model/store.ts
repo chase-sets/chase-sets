@@ -8,7 +8,9 @@ import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observation
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
 import {
   channelSkuPrintingConfirmationDimensionId,
+  channelSkuPrintingConfirmationOptionId,
   provesOnlyEdition,
+  sameCardNumber,
   type ChannelSkuFormAssertion,
   type ChannelSkuFormEvidence,
   type ChannelSkuRawCandidate,
@@ -741,6 +743,88 @@ export type ChannelSkuCatalogEvidence = Readonly<{
   cardNumber: string | null;
 }>;
 
+/** Why a card cannot take the printing of the SKU being confirmed. */
+export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | "other-stock";
+
+/**
+ * A card without a printing of its own can stand for one printing only, so the seller's first
+ * confirmed SKU settles it for their other SKUs of the card: one of another printing is refused,
+ * also once the first is set aside, since its stock can be on the card already. `alone` is asked of
+ * an answer given for many SKUs at once. It also refuses a card with an open SKU of another printing
+ * or one not read yet, and a card with stock that no matched SKU accounts for, whose printing nobody
+ * knows. The caller holds the card's printing lock, so two printings are never confirmed together.
+ */
+async function printingRefusal(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    catalogItemId: string;
+    cardNumber: string | null;
+    skuId: string;
+    printing: string;
+    alone: boolean;
+  }>,
+): Promise<ChannelSkuPrintingRefusal | null> {
+  const asked = channelSkuPrintingConfirmationOptionId(input.printing);
+  const sku = [input.accountId, input.catalogItemId, input.skuId] as const;
+  // One that asks about its printing again confirmed it for another card.
+  const confirmed = "(state = 'matched' OR (seller_selection @> $4::jsonb AND dimension_id IS DISTINCT FROM $5))";
+  const placed = await db.query<{ printing: string | null; confirmed: boolean }>(
+    `SELECT facts->>'printing' AS printing,
+       ${confirmed} AS confirmed
+     FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND catalog_item_id = $2 AND sku_id <> $3
+       AND state IN ('matched', 'needs-you')
+       AND (NOT ignored OR ${confirmed})`,
+    [
+      ...sku,
+      JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }]),
+      channelSkuPrintingConfirmationDimensionId,
+    ],
+  );
+  const differs = (row: Readonly<{ printing: string | null }>) =>
+    row.printing !== null && channelSkuPrintingConfirmationOptionId(row.printing) !== asked;
+  if (placed.rows.some((row) => differs(row) && (row.confirmed || input.alone))) return "another-printing";
+  if (!input.alone) return null;
+  // The SKUs still being matched that may be this card: Catalog, their own facts or the product being
+  // read for them says so, or their name does and their number could be the card's. What names the card
+  // is read once, not for each of what can be thousands of links.
+  const open = await db.query<{ printing: string | null; named: boolean; number: string | null }>(
+    `WITH product AS MATERIALIZED (
+       SELECT split_part(external_key, ':', 2) AS id FROM inventory_catalog_external_catalog_item_references
+       WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2 AND external_key LIKE 'product:%'
+     ), open AS (
+       SELECT link.*, ('sku:' || link.sku_id IN (SELECT external_key FROM inventory_catalog_external_product_references
+             WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2)
+           OR coalesce(link.facts->>'productId', link.candidate_product_id, '') IN (SELECT id FROM product)) AS named
+       FROM inventory_channel_sku_links AS link
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching'
+         AND link.sku_id <> $3 AND NOT link.ignored
+     )
+     SELECT DISTINCT link.facts->>'printing' AS printing, link.named, link.listing->>'number' AS number
+     FROM open AS link
+     WHERE link.named OR (link.facts IS NULL
+       AND link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
+         WHERE item.catalog_item_id = $2)
+       AND EXISTS (SELECT 1 ${candidatesSql("link")} AND card.catalog_item_id = $2))`,
+    [...sku],
+  );
+  const matching = open.rows.filter((row) => row.named || sameCardNumber(row.number, input.cardNumber));
+  if (matching.some(differs)) return "another-printing";
+  if (matching.some((row) => row.printing === null)) return "still-matching";
+  const stock = await db.query<{ held: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM inventory_items AS item
+       WHERE item.account_id = $1 AND item.catalog_catalog_item_id = $2 AND item.total_quantity > 0
+         AND NOT EXISTS (SELECT 1 FROM inventory_channel_sku_links AS link
+           WHERE link.account_id = item.account_id AND link.provider_key = 'tcgplayer'
+             AND link.catalog_item_id = item.catalog_catalog_item_id AND link.state = 'matched'
+             AND link.product_id = item.product_id)) AS held`,
+    [input.accountId, input.catalogItemId],
+  );
+  return stock.rows[0]?.held === true ? "other-stock" : null;
+}
+
 /**
  * Writes a resolution that was computed against the given form statement, holding that statement
  * so it cannot change until the write commits. A statement changed since the resolution was
@@ -749,15 +833,30 @@ export type ChannelSkuCatalogEvidence = Readonly<{
  * caller read it refuses the write too, and the caller resolves again with it. The Catalog Item's
  * card evidence is held the same way (statement first, then the item): Catalog changing it since
  * the caller read it refuses the write, and a change that commits after this write reopens the link.
+ * A confirmed printing is checked against the card's other SKUs (`printingRefusal`) under the card's
+ * printing lock, which is taken between the statement and the item.
  */
 export async function writeChannelSkuResolutionUnderAssertion(
   pool: PgTransactionalPool,
   input: Parameters<typeof writeChannelSkuResolution>[1] &
-    Readonly<{ assertionRevision: number; catalogEvidence?: ChannelSkuCatalogEvidence | null }>,
-): Promise<"written" | "stale" | "assertion-changed" | "graded-stock-changed" | "catalog-changed"> {
+    Readonly<{
+      assertionRevision: number;
+      catalogEvidence?: ChannelSkuCatalogEvidence | null;
+      /** The printing the seller confirms with this write or did before, and whether the card may have no other at all. */
+      printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
+    }>,
+): Promise<
+  "written" | "stale" | "assertion-changed" | "graded-stock-changed" | "catalog-changed" | ChannelSkuPrintingRefusal
+> {
   return withPgTransaction(pool, async (db) => {
     const current = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
+    const confirmation = input.printingConfirmation;
+    if (confirmation && input.catalogEvidence) {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `inventory.channel-sku-printing:${input.accountId}:${input.catalogEvidence.catalogItemId}`,
+      ]);
+    }
     if (input.catalogEvidence) {
       const evidence = input.catalogEvidence;
       const item = await db.query<{
@@ -786,6 +885,16 @@ export async function writeChannelSkuResolutionUnderAssertion(
       (await holdsGradedChannelSkuUnit(db, { accountId: input.accountId, catalogItemId: write.catalogItemId }))
     ) {
       return "graded-stock-changed";
+    }
+    if (confirmation && write.state !== "excluded") {
+      const refusal = await printingRefusal(db, {
+        accountId: input.accountId,
+        catalogItemId: write.catalogItemId,
+        cardNumber: input.catalogEvidence?.cardNumber ?? null,
+        skuId: input.skuId,
+        ...confirmation,
+      });
+      if (refusal) return refusal;
     }
     return (await writeChannelSkuResolution(db, input)) ? "written" : "stale";
   });

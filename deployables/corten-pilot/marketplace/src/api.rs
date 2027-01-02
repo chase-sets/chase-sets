@@ -3879,7 +3879,7 @@ pub trait Search {
     /// The category with the slug; `None` when there is none.
     async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError>;
     /// The set with the slug (or an old one) and its first items; `None` when there is none.
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError>;
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError>;
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
@@ -3915,8 +3915,9 @@ impl Search for Caller<'_> {
         }
     }
 
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError> {
-        match self.read(&format!("/api/marketplace/sets/{}", segment(slug)), DISCOVERY).await {
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError> {
+        let edition = edition.map(|edition| format!("?edition={}", segment(edition))).unwrap_or_default();
+        match self.read(&format!("/api/marketplace/sets/{}{edition}", segment(slug)), DISCOVERY).await {
             Ok(set) => Ok(Some(set)),
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
@@ -3938,8 +3939,25 @@ pub struct SetPage {
     #[serde(default)]
     pub reference_card_count: Option<u64>,
     pub item_count: u64,
+    /// The editions of the set, each complete in itself; none when it was printed in one alone.
+    #[serde(default)]
+    pub editions: Vec<SetEdition>,
+    /// The edition this page is of, or None when it is of the whole set.
+    #[serde(default)]
+    pub edition: Option<SetEdition>,
     #[serde(default)]
     pub items: Vec<SearchItem>,
+}
+
+/// One edition of a set (`DiscoverySetEdition`), and the Field values its cards are found by.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetEdition {
+    pub key: String,
+    pub name: String,
+    pub item_count: u64,
+    pub field_id: String,
+    #[serde(default)]
+    pub field_values: Vec<String>,
 }
 
 /// What the item page reads for a seller (`GET /api/marketplace/items/{id}/seller-overlay`,
@@ -11812,15 +11830,50 @@ pub enum ChannelSkuAnswer {
     Ignore { sku: String, ignored: bool, revision: u64 },
 }
 
+/// How long a page of printings may take to confirm: each is checked and written by itself.
+const PRINTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What became of the listings one answer confirmed the printing of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuConfirmed {
+    pub confirmed: u64,
+    /// Answered or changed after the seller's page was drawn: left as they are.
+    pub changed: u64,
+    /// The card has, or may have, another printing of the seller's: each keeps its own question.
+    pub needs_look: u64,
+}
+
+/// What one answer did with each listing it confirmed the printing of.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ChannelSkuPrintings {
+    #[serde(flatten)]
+    pub counts: ChannelSkuConfirmed,
+    #[serde(default)]
+    pub skus: Vec<ChannelSkuPrinting>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuPrinting {
+    pub sku_id: String,
+    /// `confirmed`, `changed`, `another-printing`, `still-matching` or `other-stock`.
+    pub outcome: String,
+}
+
 /// The TCGplayer listing review's calls.
 pub trait ChannelSkuReviews {
     /// The summary: status, counts, the form answer and the first listings that need the seller.
     async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError>;
-    /// Fifty listings of `group`, after the listing `after` names; the awaiting list records the
-    /// page in the seller's look.
+    /// Fifty listings of `group` after the listing `after` names, or a hundred that need the seller, as
+    /// many as one answer confirms; the awaiting list records the page in the seller's look.
     async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
-    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
+    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale, and
+    /// `channel_sku_another_printing` when the card holds the seller's SKUs of another printing).
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
+    /// Confirm the printing of several listings (SKU and revision) at once. Each is decided by
+    /// itself, and sending them again changes nothing.
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuPrintings, ApiError>;
 }
 
 impl ChannelSkuReviews for Caller<'_> {
@@ -11830,7 +11883,8 @@ impl ChannelSkuReviews for Caller<'_> {
     }
 
     async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError> {
-        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit=50", group.param());
+        let limit = if group == ChannelSkuGroup::NeedsYou { 100 } else { 50 };
+        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit={limit}", group.param());
         if let Some(after) = after.filter(|a| !a.is_empty()) {
             path.push_str(&format!("&cursor={}", segment(after)));
         }
@@ -11854,6 +11908,15 @@ impl ChannelSkuReviews for Caller<'_> {
         };
         let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
         Ok(())
+    }
+
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuPrintings, ApiError> {
+        let skus: Vec<_> = skus.iter().map(|(sku, revision)| serde_json::json!({ "skuId": sku, "revision": revision })).collect();
+        let path = format!("{CHANNEL_SKUS}/tcgplayer/confirm-printings");
+        let body = serde_json::json!({ "skus": skus });
+        let request = self.request(Method::POST, &path, INVENTORY).timeout(PRINTINGS_TIMEOUT).json(&body);
+        let (confirmed, _) = self.write(request).await?;
+        Ok(confirmed)
     }
 }
 

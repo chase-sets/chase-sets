@@ -29,13 +29,6 @@ RETURNING checkpoint_key, source_context_name, target_context_name, projection_n
   ready_position, ready_cursor, schema_version, payload_version, correlation_id,
   metadata, recorded_at, expires_at"#;
 
-const SATISFY: &str = r#"UPDATE platform_projection_checkpoint_waiters
-SET satisfied_at = COALESCE(satisfied_at, now())
-WHERE checkpoint_key = $1
-  AND source_context_name = $2
-  AND required_position <= $3::bigint
-  AND expires_at > now()
-  AND satisfied_at IS NULL"#;
 const NOTIFY: &str = "SELECT pg_notify($1, $2)";
 const CHANNEL: &str = "platform_projection_checkpoint_readiness";
 const NOTIFICATION_BYTES: usize = 4 * 1024;
@@ -106,7 +99,6 @@ pub enum CheckpointReadyErrorCause<E> {
     Begin(E),
     Upsert(E),
     UnexpectedRow,
-    SatisfyWaiters(E),
     Notify(E),
     CommitUnconfirmed(E),
 }
@@ -119,8 +111,7 @@ pub struct CheckpointReadyError<E> {
 
 /// Port of `recordCheckpointReady` for the polling worker only. It does not
 /// accept arbitrary metadata, cursors, caller correlation IDs, or TTL policy.
-/// The returned row's actual position/cursor drive the notification; this
-/// call only satisfies waiters up to the position the polling pass requested.
+/// The returned row's actual position/cursor drive the notification.
 /// Do not submit a commit after observed lease loss. This local check does
 /// not fence a commit already submitted on the work-signal connection.
 pub async fn record_poll_checkpoint_ready<D: CheckpointReadyTransaction>(
@@ -227,17 +218,6 @@ async fn record<D: CheckpointReadyTransaction>(
         return Err(Cause::UnexpectedRow);
     }
 
-    db.execute(
-        SATISFY,
-        &[
-            Text(checkpoint.key),
-            Text(checkpoint.source),
-            Position(checkpoint.position),
-        ],
-    )
-    .await
-    .map_err(Cause::SatisfyWaiters)?;
-    require_live(lease_active)?;
     if let Some(notice) = iso_utc(now_ms()).and_then(|emitted_at| notification(&row, &emitted_at)) {
         // A serialization refusal does not abort the durable readiness write.
         // A SQL/transport error here is different: do not claim a successful

@@ -7,7 +7,10 @@ publish = false
 [features]
 native-postgres = [
   "chase-sets-catalog-bulk-review-jobs-runner/native-postgres",
+  "dep:catalog-control-plane-readiness",
+  "dep:catalog-scope-sync-count-quote",
   "dep:chase-sets-catalog-provider-scope-refresh-runner",
+  "dep:chase-sets-catalog-scrydex",
   "chase-sets-catalog-provider-scope-refresh-runner/native-postgres",
   "chase-sets-projection-runner/native-postgres",
   "dep:tokio",
@@ -15,22 +18,24 @@ native-postgres = [
 ]
 
 [dependencies]
+catalog-control-plane-readiness = { path = "../../read-model/control-plane-readiness-native", optional = true }
+catalog-scope-sync-count-quote = { path = "../../../scope-sync-batches/read-model/count-quote-backend", optional = true }
 chase-sets-catalog-admin-item-runner = { path = "../../../catalog-items/read-model/admin-catalog-item-runner" }
 chase-sets-catalog-api = { path = "../../../../support/authoring-support/catalog-api" }
 chase-sets-catalog-bulk-review-jobs-runner = { path = "../bulk-review-jobs-runner" }
 chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../provider-scope-discovery/api/provider-scope-refresh-runner", optional = true }
+chase-sets-catalog-scrydex = { path = "../providers/scrydex/account-native", optional = true }
 chase-sets-catalog-source-observation-runner = { path = "../../read-model/source-observation-runner" }
 chase-sets-catalog-sync-scope-planner = { path = "../providers/sync-scope-planner-native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 base64 = "0.22"
+regex = "1"
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 # What is hashed and what is cut into parts is a text, so members keep their order.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
 tokio-postgres = { version = "0.7", optional = true }
-
-[dev-dependencies]
 url = "2"
 
 [[example]]

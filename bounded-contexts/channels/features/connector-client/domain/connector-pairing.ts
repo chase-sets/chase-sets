@@ -7,6 +7,8 @@ export const pairingSessionKey = "channel-connector-pairing";
 export const workRefusedSessionKey = "channel-connector-work-refused";
 /** Session only: the kind and time of the last failure, and the connection it belongs to. */
 export const lastFailureSessionKey = "channel-connector-last-failure";
+/** Session only: when a token refresh that got no answer is asked for again, and the wait that was. */
+export const refreshWaitSessionKey = "channel-connector-refresh-wait";
 export const defaultPollWindowSeconds = 60;
 export function pollWindow(value: number = defaultPollWindowSeconds) {
   if (!Number.isInteger(value) || value < 1 || value > 3600) throw new Error("invalid-poll-window");
