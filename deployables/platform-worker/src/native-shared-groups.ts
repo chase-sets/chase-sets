@@ -729,6 +729,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "discovery-product-alert-page-projection",
     sourceContextName: "discovery",
   }),
+  // The logos and symbols of sets and games, for Discovery's set list and set pages.
+  "set-artwork": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-reference-artwork-projection",
+    sourceContextName: "catalog",
+  }),
   "listing-photo": Object.freeze({
     targetContextName: "discovery",
     projectionName: "discovery-listing-photo-projection",
